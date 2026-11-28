@@ -160,7 +160,8 @@ The causes and their fixes:
   type annotation on each `static let` the literal names.
 - One long array literal (`NFKMLXCatalogMeasurements.swift`: 1565 and 410 rows, 14.7 s and 11.5 s;
   the time grows faster than the row count) → `Tools/catalog/measure.py` writes each table as typed
-  literals of `SWIFT_CHUNK_ROWS` (25) rows joined in order, each under 60 ms.
+  literals of `SWIFT_CHUNK_ROWS` (10) rows joined in order, each under 25 ms. At 25 rows a literal of
+  variants reached 70 ms.
   `Tools/catalog/overhead.py` writes `NFKMLXCatalogLoadOverheads.swift` (344 rows, 0.4 s as one
   dictionary literal) the same way, as 25-row dictionaries one `Dictionary(uniqueKeysWithValues:)` joins.
 

@@ -626,8 +626,9 @@ def swift_structure(m):
 
 
 # The rows a single array literal holds. The type checker's time on one literal grows faster than its
-# length: one literal of every variant took over 10 s, which times out a hosted CI runner.
-SWIFT_CHUNK_ROWS = 25
+# length: one literal of every variant took over 10 s, which times out a hosted CI runner, and a 25-row
+# literal of variants took up to 70 ms. A 10-row literal takes under 25 ms.
+SWIFT_CHUNK_ROWS = 10
 
 
 def swift_table(name, element_type, elements):
