@@ -2157,6 +2157,10 @@ alternatives.
     schedule, read from Skywork's diffusers release directories and at reference parity against diffusers'
     diffusion-forcing pipelines on a test-dev release, with LoRA fine-tuning against finetrainers' Wan recipe over
     SkyReels' own forward.
+    **Self-Forcing is SHIPPED** (`NFKMLXSelfForcingGenerator`, `self-forcing-dmd`): four-step causal text-to-video
+    over Wan 2.1 T2V 1.3B, three latent frames a block through a key-value cache, read from the release's pickle
+    checkpoint and the base's original layout, at reference parity against guandeh17/Self-Forcing's causal pipeline
+    on a test-dev release, with its DMD distillation measured against the official trainer.
 
 One port waits on weight access here rather than on engineering: pyannote diarization (gated
 `pyannote/segmentation-3.0`). It needs a credential the way the gated Stable Diffusion 2.1 base does,

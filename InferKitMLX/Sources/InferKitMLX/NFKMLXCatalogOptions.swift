@@ -341,6 +341,11 @@ struct NFKMLXLoadProfile {
                                       defaultPrecision: NFKModelPrecisionCheckpoint, quantizes: true,
                                       widenedStages: [NFKMLXWanOriginalRelease.textEncoderFile: NFKModelPrecisionFloat32],
                                       streamedStages: [""], halvesSteps: true)],
+        // Self-Forcing widens umT5 where the budget holds it or packs the blocks' linear layers to 2 to 8 bits; its
+        // generator holds its stored float32 whole, since the layer stream reads no pickle archive.
+        "self-forcing": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint], defaultPrecision: NFKModelPrecisionCheckpoint,
+                                           quantizes: true,
+                                           widenedStages: [NFKMLXWanOriginalRelease.textEncoderFile: NFKModelPrecisionFloat32])],
         // Wan-Dancer widens umT5 where the budget holds it, streams the blocks of a transformer it cannot hold, or
         // packs the blocks' linear layers to 2 to 8 bits.
         "wan-dancer": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],

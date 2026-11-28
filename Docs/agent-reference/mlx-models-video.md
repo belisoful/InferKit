@@ -627,6 +627,109 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (28 blocks × 10, 8 injectors × 4).
   `testTheTransformerTrainsSavesAndReloadsThroughItsFactory` trains on an example the generator builds, saves in
   DiffSynth's layout, merges back into a fresh network (312 layers), and loads through `addAdapter(at:scale:global:)`.
+- `NFKMLXSkyReelsV2Generator` (`@objc`) — SkyReels V2 diffusion forcing (`Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers`
+  @958acd63, `-14B-540P-Diffusers` @34d48e43, `-14B-720P-Diffusers` @3d2ebd78, the Skywork Community License),
+  registered as `skyreels-v2-df`, `skyreels-v2-df-14b-540p`, and `skyreels-v2-df-14b-720p`. Measured at reference parity
+  against diffusers' `SkyReelsV2DiffusionForcingPipeline`, `…ImageToVideoPipeline`, and `…VideoToVideoPipeline`. A
+  release is the diffusers Wan layout with every weight at float32 (29 GB for 1.3B, 80 GB for each 14B); the 1.3B
+  transformer reads the clip's frame rate (`inject_sample_info`), the 14B ones do not. The defaults are diffusers':
+  960 × 544 clips of 97 frames, 50 UniPC steps, guidance 6 (5 from an image), and the shift SkyReels recommends, 8
+  (5 from an image), in place of the release scheduler's 1.
+  - **Diffusion forcing.** Every latent frame steps on its own UniPC scheduler over the frames the timestep matrix
+    (`generate_timestep_matrix`, `NFKSkyReelsTimestepMatrix`) names at each iteration. `arStep` 0 steps every frame
+    together; above 0 the frames step in a staggered wave of `causalBlockSize`-frame blocks. A `causalBlockSize` above
+    1 makes the self-attention block-causal (each block attends its own and the earlier ones); at 1 the reference
+    applies no mask. A clip longer than `baseFrames` grows window by window, each window reading the last
+    `overlapHistory` frames of the one before as a clean prefix, which `addNoiseCondition` blends toward noise at that
+    timestep. A first frame (and a last) or a video's tail enters as that prefix; a last image's latent frame leaves
+    the result.
+  - **The transformer** is `NFKMLXWanTransformerNet` with per-frame timesteps (`frameTimesteps`), the frame-rate class
+    (`fps_embedding`, 16 frames a second one class and every other rate the other) added to the blocks' modulation
+    and not the head's, and the block-causal mask. Its sinusoids are float64 (`get_1d_sincos_pos_embed_from_grid`).
+  - **The pipelines' aliased sample.** The pipelines pass each frame's scheduler a view of the latents
+    (`latents[:, :, idx]`) and assign the step's result into them, so UniPC's stored `last_sample` becomes the result
+    wherever a step ran no corrector (each frame's first). The next corrector reads that result in place of the
+    sample. `NFKMLXUniPCScheduler.lastSampleAliasesTheResult` reproduces it; without it the third call misses at
+    0.99993 and the clips at 0.9998.
+  - **Measured on a test-dev release** (`Tools/skyreels-v2-testdev/make_testdev.py`): the 1.3B release's layout, file
+    names, key names, and stored types at a small geometry with seeded random weights. `run_reference.py
+    skyreels_v2_pipeline` (the `wananimate` env) runs the three pipelines unchanged at float32, seven runs at 32 × 48:
+    text, a staggered wave over 2-frame blocks, a long clip over three windows with prefix noise at frame rate 16, an
+    image, a first and last image, a long clip from an image, and a video extension. Every guided call
+    0.9999999999900424 or closer, the final latents 0.9999999999996002 or closer, the clips 0.9999999999989612 or
+    closer, the prompt features 0.9999999999999111, and the timestep matrix exact over five settings. The three
+    released transformers are held by shape (`IK_SHAPES_ROOT` `skyreels-v2-df-1.3b-540p`, `-14b-540p`, `-14b-720p`):
+    830 and 1095 tensors, none missing, unconsumed, or mismatched. Every residency gives the held latents exactly; an
+    8-bit pack (32-wide groups) holds 0.9999999988558955. No released-weight run: the smallest release is 29 GB.
+  - Runtime: the residencies of a single-transformer Wan release (staged, streamed blocks, the precision ladder,
+    `quantizationBits` 2 to 8 on the blocks' linear layers). No key-value cache or draft; the backend reports progress
+    per request.
+- SkyReels V2 LoRA fine-tuning (`NFKMLXSkyReelsV2Generator.fineTune`, `NFKMLXSkyReelsV2Training.swift`) — SkyReels
+  publishes no trainer, so the recipe is finetrainers' Wan LoRA (`finetrainersPreset`, `NFKMLXWanTrainingPreset.finetrainers`:
+  the logit-normal draw over the unshifted table, the posterior mean, the attention projections at rank and alpha 32)
+  over SkyReels' own forward and the clip's frame-rate class. The per-frame noise levels SkyReels' own training draws
+  have no published recipe to follow. Measured (`run_reference.py skyreels_v2_lora_finetrainers`, the
+  wantrain-finetrainers env, `WanModelSpecification.forward` over the test-dev's own `SkyReelsV2Transformer3DModel`
+  under peft LoRA at rank 4, alpha 8): at frame-rate class 1 the prediction 0.9999999999999649, loss 2.18006492 against
+  2.18006492; at class 0 0.9999999999999718, loss 2.06521654 against 2.06521654; the lowest of the 32 adapter gradients
+  0.999999999845. The other class moves the prediction to 0.999992, so the frame-rate path is measured. The saved file
+  merges to 0.9999999999999667. `testTheTransformerTrainsSavesAndReloadsThroughItsFactory` trains on an example the
+  generator builds, saves, and loads through `addAdapter(at:scale:)`.
+- `NFKMLXSelfForcingGenerator` (`@objc`) — Self-Forcing (`gdhe17/Self-Forcing` @2f8b7792, Apache-2.0), registered as
+  `self-forcing-dmd`: Wan 2.1 T2V 1.3B made causal and distilled to four steps by DMD. Measured at reference parity
+  against guandeh17/Self-Forcing's `CausalInferencePipeline` (33593df) with `configs/self_forcing_dmd.yaml`. The release is
+  `checkpoints/self_forcing_dmd.pt` (5.68 GB, a pickle archive of `generator_ema`, 825 tensors at float32 under the
+  original Wan names) over `Wan-AI/Wan2.1-T2V-1.3B` @37ec5126 in the original layout (umT5 at bfloat16, the Wan 2.1
+  autoencoder), read under `wan_models/Wan2.1-T2V-1.3B/` as the reference reads it or beside `checkpoints/` as a
+  catalog download places it. CausVid is not ported: Self-Forcing supersedes it on the same base (decision
+  2026-11-26).
+  - **The sampler** (`NFKSelfForcingSampler`) denoises blocks of 3 latent frames over `warp_denoising_step`'s steps
+    (entries 1000 − s of the flow schedule at shift 5, `sigma_min` 0, `extra_one_step`; 1000, 750, 500, 250 warp to
+    1000, 937.5, 833.3, 625), each step's x0 `x − σ·v` noised to the next step's σ. After each block a pass at timestep 0
+    over its x0 records the block's keys and values (`NFKMLXWanKeyValueCache`); the later blocks attend the cache
+    ahead of their own tokens, and their rotary frames start at the cache's frame count. No guidance. The schedule is
+    torch's float32 `linspace` (a fused multiply-add over the float32 step, rounded once), exact over 1000 entries. The
+    reference fixes `frame_seq_length` at 1560 (480 × 832); the port places each frame by its own token count. The
+    cache holds 32,760 tokens, which bounds a clip at 21 latent frames at 832 × 480 (`maximumLatentFrames`).
+  - **Measured on a test-dev release** (`Tools/self-forcing-testdev/make_testdev.py`): the reference's working
+    directory at a small geometry with seeded random weights (the generator and the base 48 wide over 2 heads and 2
+    blocks, text 32; the teacher 64 wide over 3 blocks; umT5 32 wide over the released vocabulary; the autoencoder at
+    its released width). `run_reference.py self_forcing_pipeline` (the `wans2v` env with omegaconf,
+    `self_forcing_shims.py`) runs the pipeline unchanged at float32, overriding only the hardcoded positions and cache
+    sizes: 9 latent frames at 32 × 48 over the four released steps, every step's x0 0.9999999999999816 or closer, the
+    latents 0.9999999999999792, the clip 0.9999999999950675; 6 latent frames over steps 1000 and 600, x0
+    0.9999999999999873 or closer, latents 0.9999999999999857, clip 0.9999999999955387; the prompt features
+    0.999999999999873 and 0.9999999999999183. The released checkpoint's index matches the loader: 825 tensors, none
+    missing, unconsumed, or mismatched. Every residency gives the held latents exactly; an 8-bit pack holds
+    0.9999999991318186. No released-weight run yet: the release and its base are 17.6 GB.
+  - Runtime: staged residency (umT5, then the generator with the autoencoder), umT5 widened to float32 where the plan
+    affords it, `quantizationBits` 2 to 8 on the blocks' linear layers. Streamed blocks are unavailable: the checkpoint
+    is a pickle archive, which the layer stream does not read, so `.streamed` holds the generator whole. The release has
+    no experts, so `.paged` holds it as `.staged` does. The checkpoint is float32 and the reference runs it at bfloat16;
+    the port holds float32 until a bfloat16 parity run is measured. The key-value cache is the model's own; no draft,
+    and no streamed partial output (the blocks decode together at the end, as the reference decodes).
+- Self-Forcing DMD distillation (`NFKMLXSelfForcingGenerator.distill`, `NFKMLXSelfForcingTraining.swift`) — the official
+  trainer (`trainer/distillation.py`, `model/dmd.py`, `pipeline/self_forcing_training.py`), full weights. Every
+  iteration the critic, initialized from Wan 2.1 T2V 1.3B, learns the flow of a rollout (`critic_loss`); every fifth
+  the generator steps on `0.5 · mean((x − sg(x − grad))²)`, `grad` the critic's x0 less the teacher's x0 guided at 3,
+  over the teacher's mean distance to the rollout (`generator_loss`). A rollout runs 21 latent frames block by block
+  through the cache, every step outside the gradient but the one exit step, a single draw shared by every block; unlike
+  inference, its context pass noises x0 at timestep 0's nearest table entry first. The score timestep is drawn in 0 to
+  999, shifted by 5, clamped to 20 to 980; the critic and the teacher convert flow to x0 on their own shift-8 schedule
+  (`WanDiffusionWrapper`'s `timestep_shift`), the noising on the generator's shift 5. Both networks step through
+  `NFKMLXFineTune.run` under torch's AdamW at the configuration's rates (2e-6 and 4e-7), betas (0, 0.999), weight decay
+  0.01, clipped to 10; the generator's EMA (0.99) starts at `ema_start_step`. The reference's rollout caches the
+  cross-attention keys and values on its first call (`crossattn_cache`), so where that call is outside the gradient the
+  text embedding and every cross-attention key, value, and key norm get no gradient, and torch's AdamW leaves them
+  untouched; the port freezes them for that update. Measured (`run_reference.py self_forcing_dmd`, seven iterations
+  over two prompts at 4 × 6, the EMA from iteration 2, every one of the 178 draws replayed): the worst relative loss
+  5.3e-7, the final generator 0.9999999979865398, the critic 0.9999999999999809, the EMA 0.9999999983080121 (each the
+  worst tensor), and the ungraded parameters exactly the reference's. `saveCheckpoint(generator:ema:to:)` writes the
+  reference's names (`generator.model.`, `generator_ema.model.`) as safetensors, and
+  `testTheDistilledGeneratorSavesAndReloadsThroughItsFactory` reloads the average through
+  `generator(checkpointURL:baseDirectoryURL:residency:precision:quantizationBits:)`. A step at the released geometry
+  holds the 14B teacher, the critic, and the generator; its memory is unmeasured. VideoX-Fun's `wan2.1_self_forcing`
+  scripts distill from a 14B teacher as well and are not a second recipe.
 - `NFKMLXVJEPA2` (`@objc`) — V-JEPA 2 (`VJEPA2Model` and `VJEPA2ForVideoClassification`, Meta, MIT), a
   self-supervised video ViT that maps a clip to a per-token feature sequence for retrieval or as a video
   encoder for a vision-language model; the classification releases add an attentive pooler and a linear

@@ -34573,5 +34573,292 @@ def run_skyreels_v2_lora_finetrainers(image, checkpoint):
 CHECKPOINT_MODELS["skyreels_v2_lora_finetrainers"] = run_skyreels_v2_lora_finetrainers
 
 
+def self_forcing_reference(checkpoint):
+    """Imports guandeh17/Self-Forcing (`IK_SELF_FORCING_SRC`) under the CPU shims, with the reference's umT5 built at
+    the test-dev geometry `testdev-manifest.json` states, and enters the test-dev's root, which the reference's
+    relative `wan_models/` paths name. Both transformer classes list `text_dim` in `ignore_for_config`, so
+    `from_pretrained` builds them at the signature's 4096 (umT5-XXL's width); the test-dev's width replaces that
+    default."""
+    import os
+    import sys
+
+    source = os.environ.get("IK_SELF_FORCING_SRC")
+    if not source:
+        raise SystemExit("set IK_SELF_FORCING_SRC")
+    sys.path.insert(0, source)
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "self-forcing-testdev"))
+    import self_forcing_shims
+    from omegaconf import OmegaConf
+    from wan.modules import t5 as t5_module
+    import utils.wan_wrapper as wrapper
+
+    self_forcing_shims.install()
+    with open(os.path.join(checkpoint, "testdev-manifest.json")) as handle:
+        geometry = json.load(handle)["geometry"]
+    reduced = geometry["text_encoder"]
+    from wan.modules.causal_model import CausalWanModel
+    from wan.modules.model import WanModel
+    for model_class in (WanModel, CausalWanModel):
+        initializer = model_class.__init__.__wrapped__
+        names = initializer.__code__.co_varnames[1:initializer.__code__.co_argcount]
+        defaults = list(initializer.__defaults__)
+        defaults[names[-len(defaults):].index("text_dim")] = geometry["text_dim"]
+        initializer.__defaults__ = tuple(defaults)
+    wrapper.umt5_xxl = lambda **kwargs: t5_module.umt5_xxl(**{**kwargs, **reduced})
+    os.chdir(checkpoint)
+    config = OmegaConf.merge(OmegaConf.load(os.path.join(source, "configs", "default_config.yaml")),
+                             OmegaConf.load(os.path.join(source, "configs", "self_forcing_dmd.yaml")))
+    return config, geometry
+
+
+def self_forcing_caches(owner, model):
+    """Sizes a Self-Forcing pipeline's caches by its transformer, as `_initialize_kv_cache` and
+    `_initialize_crossattn_cache` size them for the released 1.3B (30 blocks, 12 heads of 128): `kv_cache_size`
+    tokens of self-attention keys and 512 of text."""
+    blocks, heads, width = len(model.blocks), model.num_heads, model.dim // model.num_heads
+    tokens = getattr(owner, "kv_cache_size", None)
+
+    def kv_cache(batch_size, dtype, device):
+        size = tokens or (owner.local_attn_size * owner.frame_seq_length if getattr(owner, "local_attn_size", -1) != -1
+                          else 32760)
+        owner.kv_cache1 = [{"k": torch.zeros([batch_size, size, heads, width], dtype=dtype, device=device),
+                            "v": torch.zeros([batch_size, size, heads, width], dtype=dtype, device=device),
+                            "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
+                            "local_end_index": torch.tensor([0], dtype=torch.long, device=device)}
+                           for _ in range(blocks)]
+
+    def crossattn_cache(batch_size, dtype, device):
+        owner.crossattn_cache = [{"k": torch.zeros([batch_size, 512, heads, width], dtype=dtype, device=device),
+                                  "v": torch.zeros([batch_size, 512, heads, width], dtype=dtype, device=device),
+                                  "is_init": False} for _ in range(blocks)]
+    owner.num_transformer_blocks = blocks
+    owner._initialize_kv_cache = kv_cache
+    owner._initialize_crossattn_cache = crossattn_cache
+
+
+def run_self_forcing_pipeline(image, checkpoint):
+    """Self-Forcing's few-step causal sampler, from the reference's own `CausalInferencePipeline.inference` with
+    `configs/self_forcing_dmd.yaml` over `default_config.yaml`, as `inference.py` runs it with `--use_ema`.
+
+    `--checkpoint` is a test-dev release (`Tools/self-forcing-testdev/make_testdev.py`), the reference's working
+    directory at a small geometry. Every component loads through the reference's own classes and runs at float32
+    (`inference.py` casts the pipeline to bfloat16; the float32 run is the one a float32 port is held to), with the
+    reference's attention at the query's dtype (`self_forcing_shims`). The pipeline states the released positions
+    (`frame_seq_length` 1560, for 480 × 832) and cache shapes; the test-dev's take their place
+    (`self_forcing_caches`). Clips are 32 × 48 (latents 4 × 6, 6 tokens a frame):
+
+    - `t2v`: 9 latent frames (33 frames) in three blocks of 3 over the released steps 1000, 750, 500, 250;
+    - `steps`: 6 latent frames over the steps 1000 and 600, another prompt.
+
+    Each run's record (`<run>.`) carries the starting noise (`noise`, `[frames, 16, 4, 6]`), every draw `add_noise`
+    takes (`step_noise.<k>`), every generator call's flow prediction, x0, timestep, and starting token
+    (`call.<k>`, `x0.<k>`, `call_timestep.<k>`, `call_start.<k>`; the cache passes included), the latent (`latent`),
+    and the clip (`video`, `[frames, height, width, 3]` in 0...1). `schedule.` holds the flow schedule's sigmas and
+    timesteps and each run's warped steps (`<run>.denoising_steps`); `<run>.prompt_embeds` the text features.
+    `image` unused.
+    """
+    config, geometry = self_forcing_reference(checkpoint)
+    import pipeline.causal_inference as causal_inference
+    from pipeline.causal_inference import CausalInferencePipeline
+
+    state = torch.load("checkpoints/self_forcing_dmd.pt", map_location="cpu", weights_only=True)
+    extra = {}
+    runs = [("t2v", "A paper boat drifts down a rain-soaked street, cinematic", [1000, 750, 500, 250], 9),
+            ("steps", "A lantern sways over a quiet harbor at dusk", [1000, 600], 6)]
+    for name, prompt, steps, frames in runs:
+        config.denoising_step_list = steps
+        pipe = CausalInferencePipeline(config, device="cpu").float().eval()
+        pipe.generator.load_state_dict(state["generator_ema"])
+        pipe.frame_seq_length = 2 * 3
+        self_forcing_caches(pipe, pipe.generator.model)
+        if name == "t2v":
+            extra["schedule.sigmas"] = pipe.scheduler.sigmas.clone().contiguous()
+            extra["schedule.timesteps"] = pipe.scheduler.timesteps.clone().contiguous()
+        extra[f"{name}.denoising_steps"] = pipe.denoising_step_list.clone().float().contiguous()
+
+        calls = []
+        generator_forward = pipe.generator.forward
+
+        def recording(*args, _forward=generator_forward, **kwargs):
+            flow, x0 = _forward(*args, **kwargs)
+            calls.append((flow[0].detach().clone(), x0[0].detach().clone(),
+                          kwargs["timestep"][0, 0].detach().clone().float(),
+                          torch.tensor(kwargs.get("current_start", 0), dtype=torch.int64)))
+            return flow, x0
+        pipe.generator.forward = recording
+        draws = []
+        randn_like = torch.randn_like
+
+        def recording_randn_like(value, *args, **kwargs):
+            drawn = randn_like(value, *args, **kwargs)
+            draws.append(drawn.detach().clone())
+            return drawn
+        torch.manual_seed(1234)
+        noise = torch.randn([1, frames, 16, 4, 6], dtype=torch.float32)
+        causal_inference.torch.randn_like = recording_randn_like
+        try:
+            with torch.no_grad():
+                embeds = pipe.text_encoder(text_prompts=[prompt])["prompt_embeds"]
+                video, latent = pipe.inference(noise=noise, text_prompts=[prompt], return_latents=True)
+        finally:
+            causal_inference.torch.randn_like = randn_like
+        extra[f"{name}.prompt_embeds"] = embeds[0].contiguous()
+        extra[f"{name}.noise"] = noise[0].contiguous()
+        for index, value in enumerate(draws):
+            extra[f"{name}.step_noise.{index}"] = value.contiguous()
+        for index, (flow, x0, timestep, start) in enumerate(calls):
+            extra[f"{name}.call.{index}"] = flow.contiguous()
+            extra[f"{name}.x0.{index}"] = x0.contiguous()
+            extra[f"{name}.call_timestep.{index}"] = timestep.reshape(1)
+            extra[f"{name}.call_start.{index}"] = start.reshape(1)
+        extra[f"{name}.latent"] = latent[0].contiguous()
+        extra[f"{name}.video"] = video[0].permute(0, 2, 3, 1).float().contiguous()
+        print(name, "calls", len(calls), "draws", len(draws), "video", tuple(extra[f"{name}.video"].shape))
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["t2v.latent"].clone()
+
+
+CHECKPOINT_MODELS["self_forcing_pipeline"] = run_self_forcing_pipeline
+
+
+def run_self_forcing_dmd(image, checkpoint):
+    """Self-Forcing's distribution-matching distillation, from the reference's own `DMD` model (`model/dmd.py`:
+    `generator_loss`, `critic_loss`, the rollout of `pipeline/self_forcing_training.py`) under the update loop of
+    `trainer/distillation.py` (`train`, `fwdbwd_one_step`): AdamW for each network at the configuration's rates,
+    betas, and weight decay, each update clipped to 10 (`clip_grad_norm_`), the generator stepping on every
+    `dfake_gen_update_ratio`-th iteration, the critic on every one, and the generator's EMA (`EMA_FSDP`'s arithmetic)
+    started at `ema_start_step`.
+
+    `--checkpoint` is a test-dev release (`Tools/self-forcing-testdev/make_testdev.py`). The generator starts from the
+    checkpoint's `generator_ema` (the trainer reads a `generator` entry, which the released file does not carry), the
+    critic from `wan_models/Wan2.1-T2V-1.3B`, the teacher from `wan_models/Wan2.1-T2V-14B`. Everything runs at float32
+    (`mixed_precision` off), without gradient checkpointing, with the test-dev's positions in place of the released
+    ones (`self_forcing_caches`). Rollouts are the reference's 21 latent frames at 4 × 6. Seven iterations over two
+    prompts with `ema_start_step` 2: the generator updates at iterations 0 and 5, the critic at every one, and the EMA
+    starts after iteration 1.
+
+    The record carries every draw the loop takes, in order (`draw.<k>`, an integer draw as `int64`, a normal draw as
+    drawn, `draw_kind.<k>` 0 or 1), each iteration's losses and clipped gradient norms (`loss.generator.<i>`,
+    `loss.critic.<i>`, `norm.generator.<i>`, `norm.critic.<i>`), the first update's gradients
+    (`grad.generator.<name>`, `grad.critic.<name>`, the wrapper's parameter names), the networks and the EMA after
+    the last iteration (`final.generator.<name>`, `final.critic.<name>`, `final.ema.<name>`), and the prompts' and
+    the negative prompt's features (`prompt_embeds.<j>`, `negative_embeds`). `image` unused.
+    """
+    config, geometry = self_forcing_reference(checkpoint)
+    from model.dmd import DMD
+
+    config.image_or_video_shape = [1, 21, 16, 4, 6]
+    config.mixed_precision = False
+    config.gradient_checkpointing = False
+    config.ema_start_step = 2
+    iterations = 7
+    torch.manual_seed(2024)
+    model = DMD(config, device="cpu")
+    state = torch.load("checkpoints/self_forcing_dmd.pt", map_location="cpu", weights_only=True)
+    model.generator.load_state_dict(state["generator_ema"])
+    model._initialize_inference_pipeline()
+    pipe = model.inference_pipeline
+    pipe.frame_seq_length = 2 * 3
+    pipe.kv_cache_size = 21 * pipe.frame_seq_length
+    self_forcing_caches(pipe, model.generator.model)
+
+    generator_optimizer = torch.optim.AdamW([p for p in model.generator.parameters() if p.requires_grad],
+                                            lr=config.lr, betas=(config.beta1, config.beta2),
+                                            weight_decay=config.weight_decay)
+    critic_optimizer = torch.optim.AdamW([p for p in model.fake_score.parameters() if p.requires_grad],
+                                         lr=config.lr_critic, betas=(config.beta1_critic, config.beta2_critic),
+                                         weight_decay=config.weight_decay)
+    prompts = ["A paper boat drifts down a rain-soaked street, cinematic",
+               "A lantern sways over a quiet harbor at dusk"]
+    extra = {}
+    with torch.no_grad():
+        conditional = [model.text_encoder(text_prompts=[prompt]) for prompt in prompts]
+        unconditional = model.text_encoder(text_prompts=[config.negative_prompt])
+    for index, features in enumerate(conditional):
+        extra[f"prompt_embeds.{index}"] = features["prompt_embeds"][0].contiguous()
+    extra["negative_embeds"] = unconditional["prompt_embeds"][0].contiguous()
+
+    draws = []
+    randint, randn, randn_like = torch.randint, torch.randn, torch.randn_like
+
+    def recording_randint(*args, **kwargs):
+        value = randint(*args, **kwargs)
+        draws.append((0, value.detach().clone().reshape(-1).to(torch.int64)))
+        return value
+
+    def recording_randn(*args, **kwargs):
+        value = randn(*args, **kwargs)
+        draws.append((1, value.detach().clone()))
+        return value
+
+    def recording_randn_like(tensor, *args, **kwargs):
+        value = randn_like(tensor, *args, **kwargs)
+        draws.append((1, value.detach().clone()))
+        return value
+
+    ema = None
+    shape = list(config.image_or_video_shape)
+    torch.manual_seed(77)
+    torch.randint, torch.randn, torch.randn_like = recording_randint, recording_randn, recording_randn_like
+    try:
+        for step in range(iterations):
+            conditional_dict = {k: v.detach() for k, v in conditional[step % len(prompts)].items()}
+            unconditional_dict = {k: v.detach() for k, v in unconditional.items()}
+            if step % config.dfake_gen_update_ratio == 0:
+                generator_optimizer.zero_grad(set_to_none=True)
+                loss, _ = model.generator_loss(image_or_video_shape=shape, conditional_dict=conditional_dict,
+                                               unconditional_dict=unconditional_dict, clean_latent=None)
+                loss.backward()
+                if step == 0:
+                    for name, parameter in model.generator.named_parameters():
+                        if parameter.grad is None:
+                            print("no generator gradient", name)
+                            continue
+                        extra[f"grad.generator.{name}"] = parameter.grad.detach().float().clone().contiguous()
+                norm = torch.nn.utils.clip_grad_norm_(model.generator.parameters(), config.get("max_grad_norm_generator", 10.0))
+                generator_optimizer.step()
+                if ema is not None:
+                    with torch.no_grad():
+                        for name, parameter in model.generator.named_parameters():
+                            ema[name].mul_(config.ema_weight).add_(parameter.detach().float(), alpha=1.0 - config.ema_weight)
+                extra[f"loss.generator.{step}"] = loss.detach().float().reshape(1)
+                extra[f"norm.generator.{step}"] = norm.detach().float().reshape(1)
+            critic_optimizer.zero_grad(set_to_none=True)
+            loss, _ = model.critic_loss(image_or_video_shape=shape, conditional_dict=conditional_dict,
+                                        unconditional_dict=unconditional_dict, clean_latent=None)
+            loss.backward()
+            if step == 0:
+                for name, parameter in model.fake_score.named_parameters():
+                    if parameter.grad is None:
+                        print("no critic gradient", name)
+                        continue
+                    extra[f"grad.critic.{name}"] = parameter.grad.detach().float().clone().contiguous()
+            norm = torch.nn.utils.clip_grad_norm_(model.fake_score.parameters(), config.get("max_grad_norm_critic", 10.0))
+            critic_optimizer.step()
+            extra[f"loss.critic.{step}"] = loss.detach().float().reshape(1)
+            extra[f"norm.critic.{step}"] = norm.detach().float().reshape(1)
+            if step + 1 >= config.ema_start_step and ema is None and config.ema_weight > 0:
+                ema = {name: parameter.detach().clone().float() for name, parameter in model.generator.named_parameters()}
+            print("iteration", step, {k: float(v) for k, v in extra.items()
+                                      if k.startswith(("loss.", "norm.")) and k.endswith(f".{step}")})
+    finally:
+        torch.randint, torch.randn, torch.randn_like = randint, randn, randn_like
+    for index, (kind, value) in enumerate(draws):
+        extra[f"draw_kind.{index}"] = torch.tensor([kind], dtype=torch.int64)
+        extra[f"draw.{index}"] = value.contiguous()
+    for name, parameter in model.generator.named_parameters():
+        extra[f"final.generator.{name}"] = parameter.detach().float().clone().contiguous()
+    for name, parameter in model.fake_score.named_parameters():
+        extra[f"final.critic.{name}"] = parameter.detach().float().clone().contiguous()
+    for name, value in (ema or {}).items():
+        extra[f"final.ema.{name}"] = value.contiguous()
+    print("draws", len(draws))
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["loss.critic.0"].clone()
+
+
+CHECKPOINT_MODELS["self_forcing_dmd"] = run_self_forcing_dmd
+
+
 if __name__ == "__main__":
     sys.exit(main())

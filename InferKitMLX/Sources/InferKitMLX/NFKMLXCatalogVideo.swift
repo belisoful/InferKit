@@ -209,6 +209,7 @@ enum NFKMLXCatalogVideo {
 
     static var generators: [NFKMLXCatalogEntry] {
         [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer] + skyReelsEntries
+            + [selfForcing]
     }
 
     /// The options a text-to-video generator reads.
@@ -603,6 +604,36 @@ enum NFKMLXCatalogVideo {
             source: NFKMLXCatalogImage.hubRelease(NFKMLXWanDancerGenerator.releaseRepo,
                                                   components: NFKMLXWanDancerGenerator.releaseComponents),
             residencies: NFKMLXCatalogImage.streamedStageResidencies)
+    }
+
+    /// Self-Forcing: its generator checkpoint and Wan 2.1 T2V 1.3B's text encoder, autoencoder, and configuration in
+    /// the original layout, at the paths each repository serves them.
+    static var selfForcing: NFKMLXCatalogEntry {
+        let checkpoint = [NFKMLXCatalogImage.file(NFKMLXSelfForcingGenerator.checkpointPath)]
+        let base = NFKMLXCatalogImage.componentFiles(NFKMLXSelfForcingGenerator.baseComponents).map {
+            NFKModelFile.file($0.path, role: $0.role, optional: $0.isOptional, repository: NFKMLXSelfForcingGenerator.baseRepo)
+        }
+        return NFKMLXCatalogImage.model(
+            NFKMLXSelfForcingGenerator.modelName, "Self-Forcing DMD", family: "self-forcing",
+            summary: "A causal Wan 2.1 transformer distilled to four steps that films a clip from a prompt three latent frames at a time, each block attending the blocks before it through a key-value cache.",
+            tasks: [NFKModelTaskVideoGeneration],
+            inputs: [.input(NFKInputPrompt, required: true, title: "Prompt", help: "What to film.")],
+            outputs: [clipOutput("The generated clip as a QuickTime movie.")],
+            parameters: [
+                .option(NFKParameterFrameCount, title: "Frames",
+                        help: "The frames generated, 4k + 1; at 832 × 480 the cache holds 81.", defaultValue: 81,
+                        minimum: 1, step: 4),
+                NFKMLXCatalogImage.widthOption(832, help: "The clip width in pixels, a multiple of 16."),
+                NFKMLXCatalogImage.heightOption(480, help: "The clip height in pixels, a multiple of 16."),
+                frameRateOption("The frame rate the clip is written at; 16 when absent."),
+                NFKMLXCatalogImage.seedOption(0),
+                .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
+                        help: "The shift of the four-step schedule.", defaultValue: 5.0, minimum: 1),
+            ],
+            license: .apache2(),
+            source: .hub(NFKMLXSelfForcingGenerator.releaseRepo, layout: NFKModelSourceLayoutDirectory,
+                         files: checkpoint + base),
+            residencies: NFKMLXCatalogImage.stagedResidencies)
     }
 
     /// The SkyReels V2 diffusion-forcing releases, each under its repository's Skywork Community License.

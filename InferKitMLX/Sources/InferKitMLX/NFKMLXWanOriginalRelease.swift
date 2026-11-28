@@ -85,6 +85,40 @@ enum NFKMLXWanOriginalRelease {
         "head.head": "proj_out",
     ]
 
+    /// The original name of a transformer module key, the inverse of ``transformerModuleKey(forRelease:)``, for a
+    /// checkpoint written in the original layout.
+    static func releaseName(forModuleKey key: String) -> String {
+        if key == "scale_shift_table" { return "head.modulation" }
+        if let renamed = topLevelNames.first(where: { key.hasPrefix($0.value + ".") }) {
+            return renamed.key + key.dropFirst(renamed.value.count)
+        }
+        let parts = key.split(separator: ".").map(String.init)
+        guard parts.count >= 3, parts[0] == "blocks" || parts[0] == "vace_blocks", Int(parts[1]) != nil else { return key }
+        let block = "\(parts[0]).\(parts[1])"
+        let rest = parts[2...].joined(separator: ".")
+        for (module, site) in [("attn1", "self_attn"), ("attn2", "cross_attn")] where rest.hasPrefix(module + ".") {
+            let tail = rest.dropFirst(module.count + 1)
+            for (released, renamed) in attentionNames where tail.hasPrefix(renamed + ".") {
+                return "\(block).\(site).\(released)" + tail.dropFirst(renamed.count)
+            }
+            return "\(block).\(site).\(tail)"
+        }
+        if rest.hasPrefix("norm2.") { return "\(block).norm3" + rest.dropFirst("norm2".count) }
+        if rest == "scale_shift_table" { return "\(block).modulation" }
+        if rest.hasPrefix("ffn.net.0.proj.") { return "\(block).ffn.0" + rest.dropFirst("ffn.net.0.proj".count) }
+        if rest.hasPrefix("ffn.net.2.") { return "\(block).ffn.2" + rest.dropFirst("ffn.net.2".count) }
+        return key
+    }
+
+    /// A module tensor in the original layout, the inverse of ``adaptedTransformer(key:value:)``.
+    static func releasedTransformer(key: String, value: MLXArray) -> (String, MLXArray) {
+        switch value.ndim {
+        case 5: return (releaseName(forModuleKey: key), value.transposed(0, 4, 1, 2, 3))
+        case 4: return (releaseName(forModuleKey: key), value.transposed(0, 3, 1, 2))
+        default: return (releaseName(forModuleKey: key), value)
+        }
+    }
+
     /// A renamed transformer tensor in the module's layout: the 5-D patch embedding moves to
     /// `[out, t, h, w, in]`, and a 4-D convolution (`ref_conv`, the control adapter's) to `[out, h, w, in]`.
     static func adaptedTransformer(key: String, value: MLXArray) -> (String, MLXArray) {

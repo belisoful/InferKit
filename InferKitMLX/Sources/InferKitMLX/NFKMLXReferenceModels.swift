@@ -142,6 +142,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXWanS2VGenerator.register()
         NFKMLXWanDancerGenerator.register()
         NFKMLXSkyReelsV2Generator.register()
+        NFKMLXSelfForcingGenerator.register()
         NFKMLXZImageGenerator.register()
         NFKMLXQwenImageGenerator.register()
         NFKMLXSD3Generator.register()

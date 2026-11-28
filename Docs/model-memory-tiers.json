@@ -1621,6 +1621,12 @@
       "24" : "resident 2276870689 fits",
       "32" : "resident 2276870689 fits"
     },
+    "self-forcing-dmd/default" : {
+      "8" : "staged 11361920418 refused",
+      "16" : "staged 11361920418 refused",
+      "24" : "staged 11361920418 refused",
+      "32" : "resident 17545782851 fits"
+    },
     "sgmse/voicebank" : {
       "8" : "resident 1312806643 fits",
       "16" : "resident 1312806643 fits",

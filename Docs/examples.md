@@ -3944,6 +3944,47 @@ try NFKMLXSkyReelsV2Generator.saveAdapters(of: skyReelsNet, to: skyReelsLoRAURL)
 try skyReels.addAdapter(at: skyReelsLoRAURL, scale: 1)  // Objective-C: addAdapterAtURL:scale:error:
 ```
 
+### Self-Forcing (`NFKMLXSelfForcingGenerator`)
+
+Self-Forcing makes Wan 2.1 T2V 1.3B causal and distills it to four steps. A clip films three latent frames at a
+time: each block denoises through a key-value cache of the blocks before it, and a pass at timestep 0 records the
+block in the cache. The generator reads the release's checkpoint beside Wan 2.1 T2V 1.3B's original layout:
+
+```swift
+let selfForcing = try NFKMLXSelfForcingGenerator.generator(directoryURL: selfForcingRelease, residency: .automatic)
+let clip = try selfForcing.video(forPrompt: "A paper boat drifts down a rain-soaked street")  // 81 frames, 832 × 480
+let backend = selfForcing.inferenceBackend()     // NFKInputPrompt in, NFKOutputVideo out
+```
+
+The defaults are the release's: 832 × 480 clips of 81 frames, the cache's limit at that size
+(`maximumLatentFrames(width:height:)`), at 16 frames per second, over the steps 1000, 750, 500, and 250 of a schedule
+shifted by 5. There is no guidance. The generator is 5.7 GB at float32 and umT5 11.4 GB at bfloat16;
+`generator(directoryURL:residency:precision:quantizationBits:)` packs the transformer's blocks. The sampler is at
+reference parity against guandeh17/Self-Forcing's `CausalInferencePipeline` over a small random release in the
+released layout.
+
+The generator trains as the official DMD trainer distills it: a critic, initialized from Wan 2.1 T2V 1.3B, learns
+the generator's rollouts every iteration, and every fifth the generator steps along the critic's x0 less the
+teacher's guided x0. Both use AdamW at the trainer's rates, and the generator keeps an EMA:
+
+```swift
+let models = selfForcingRelease.appendingPathComponent("wan_models")
+let networks = try NFKMLXSelfForcingGenerator.distillationNetworks(
+    checkpointURL: selfForcingRelease.appendingPathComponent(NFKMLXSelfForcingGenerator.checkpointPath),
+    baseDirectoryURL: models.appendingPathComponent("Wan2.1-T2V-1.3B"),
+    criticDirectoryURL: models.appendingPathComponent("Wan2.1-T2V-1.3B"),
+    teacherDirectoryURL: models.appendingPathComponent("Wan2.1-T2V-14B"))
+let features = try selfForcing.encodedFeatures(captions + [NFKMLXSelfForcingDistillation.negativePrompt])
+let (_, average) = try NFKMLXSelfForcingGenerator.distill(
+    generator: networks.generator, critic: networks.critic, teacher: networks.teacher,
+    prompts: { features[$0 % captions.count] }, negativePrompt: features[captions.count], steps: 1_000,
+    draws: NFKMLXSelfForcingSeededDraws(seed: 0))
+try NFKMLXSelfForcingGenerator.saveCheckpoint(generator: networks.generator, ema: average, to: selfForcingCheckpointURL)
+let distilled = try NFKMLXSelfForcingGenerator.generator(
+    checkpointURL: selfForcingCheckpointURL, baseDirectoryURL: models.appendingPathComponent("Wan2.1-T2V-1.3B"),
+    residency: .automatic, precision: .checkpoint, quantizationBits: 0)
+```
+
 ### V-JEPA 2 video features (`NFKMLXVJEPA2`)
 
 V-JEPA 2 is a self-supervised video encoder: a clip (or a single image) becomes a mean-pooled feature

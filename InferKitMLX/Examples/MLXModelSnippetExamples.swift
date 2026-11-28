@@ -268,6 +268,18 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(NFKMLXSkyReelsV2Generator.modelName, "skyreels-v2-df")
     }
 
+    func testExampleSelfForcing() throws {
+        try requireMLXRuntime()
+        XCTAssertThrowsError(try NFKMLXSelfForcingGenerator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-self-forcing"), residency: .automatic))
+        XCTAssertEqual(NFKMLXSelfForcingGenerator.maximumLatentFrames(width: 832, height: 480), 21)
+        XCTAssertEqual(NFKMLXSelfForcingGenerator.releaseRepo, "gdhe17/Self-Forcing")
+        XCTAssertEqual(NFKMLXSelfForcingGenerator.modelName, "self-forcing-dmd")
+        let configuration = NFKMLXSelfForcingDistillation()
+        XCTAssertEqual(configuration.denoisingSteps, [1000, 750, 500, 250])
+        XCTAssertEqual(configuration.criticUpdatesPerGeneratorUpdate, 5)
+    }
+
     func testExampleWanFun() throws {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXWanFunGenerator.generator(

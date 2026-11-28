@@ -804,6 +804,11 @@ models.
   transformer reads the clip's frame rate on the 1.3B release. Read from the diffusers release directory, at
   reference parity against diffusers' three diffusion-forcing pipelines; LoRA fine-tuning as finetrainers trains
   Wan, over SkyReels' own forward.
+- **`NFKMLXSelfForcingGenerator`** — Self-Forcing (Apache-2.0, `self-forcing-dmd`): Wan 2.1 T2V 1.3B made causal and
+  distilled to four steps. A clip films three latent frames at a time; each block denoises through a key-value
+  cache of the blocks before it, which a pass at timestep 0 extends. Read from the generator checkpoint beside Wan 2.1
+  T2V 1.3B's original layout, at reference parity against guandeh17/Self-Forcing's `CausalInferencePipeline`; the
+  distillation follows its DMD trainer, the critic and the teacher at any Wan 2.1 size.
 - **`NFKMLXWanPipeline`** — Wan text-to-video: the Wan DiT (`NFKMLXWanTransformerNet`), the streaming
   3-D causal VAE with its per-convolution feature cache (`NFKMLXWanVideoVAENet`, the 2.1 and 2.2 paths),
   a umT5 prompt, and the released UniPC sampler (`NFKMLXUniPCScheduler`). Released Wan LoRAs merge into

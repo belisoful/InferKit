@@ -3874,6 +3874,46 @@
       "note": "SkyReels-V2-DF-14B-720P (Skywork Community License, @3d2ebd78): only the small files are fetched; the transformer (float32) is held by shape under shapes/skyreels-v2-df-14b-720p."
     },
     {
+      "key": "SELF_FORCING",
+      "repo": "gdhe17/Self-Forcing",
+      "revision": "2f8b779212da279d212c22a509b66ad6552f350e",
+      "directory": "../InferKit/Self-Forcing",
+      "files": [
+        "checkpoints/self_forcing_dmd.pt"
+      ],
+      "config": {
+        "IK_VAL_SELF_FORCING_FILES": "",
+        "IK_VAL_SELF_FORCING_DMD": "checkpoints/self_forcing_dmd.pt"
+      },
+      "note": "Self-Forcing (Apache-2.0, @2f8b7792): the DMD generator checkpoint (5.68 GB, a pickle archive of generator_ema at float32), the release root in the reference's layout, with Wan2.1-T2V-1.3B's original layout under wan_models/Wan2.1-T2V-1.3B and the teacher's config under wan_models/Wan2.1-T2V-14B (the next two entries). The end-to-end parity runs on a test-dev release in the same layout at a small geometry with seeded random weights: Tools/self-forcing-testdev/make_testdev.py --release <wan_models/Wan2.1-T2V-1.3B> --teacher <wan_models/Wan2.1-T2V-14B> --out <dir> (with IK_SELF_FORCING_SRC set) -> IK_VAL_SELF_FORCING_TESTDEV. Records: run_reference.py self_forcing_pipeline and self_forcing_dmd --checkpoint <test-dev dir> -> IK_PARITY_SELF_FORCING_PIPELINE and IK_PARITY_SELF_FORCING_DMD (the wans2v oracle env)."
+    },
+    {
+      "key": "SELF_FORCING_WAN21_T2V_1_3B",
+      "repo": "Wan-AI/Wan2.1-T2V-1.3B",
+      "revision": "37ec512624d61f7aa208f7ea8140a131f93afc9a",
+      "directory": "../InferKit/Self-Forcing/wan_models/Wan2.1-T2V-1.3B",
+      "files": [
+        "config.json",
+        "google/umt5-xxl/special_tokens_map.json",
+        "google/umt5-xxl/spiece.model",
+        "google/umt5-xxl/tokenizer.json",
+        "google/umt5-xxl/tokenizer_config.json",
+        "Wan2.1_VAE.pth",
+        "models_t5_umt5-xxl-enc-bf16.pth"
+      ],
+      "note": "Wan2.1-T2V-1.3B (Apache-2.0, @37ec5126) in the original layout, the base Self-Forcing's generator loads over: its config, umT5-XXL at bfloat16 with its tokenizer, and the Wan 2.1 autoencoder (11.9 GB). The transformer is not fetched; the generator checkpoint replaces it."
+    },
+    {
+      "key": "SELF_FORCING_WAN21_T2V_14B_CONFIG",
+      "repo": "Wan-AI/Wan2.1-T2V-14B",
+      "revision": "a064a6c71f5be440641209c07bf2a5ce7a2ff5e4",
+      "directory": "../InferKit/Self-Forcing/wan_models/Wan2.1-T2V-14B",
+      "files": [
+        "config.json"
+      ],
+      "note": "Wan2.1-T2V-14B (Apache-2.0, @a064a6c7): only the config the DMD trainer's teacher reads, which make_testdev.py reduces to the teacher's test-dev geometry."
+    },
+    {
       "key": "QWEN_IMAGE",
       "repo": "Qwen/Qwen-Image-2.1",
       "directory": "qwen-image-2.1",
@@ -6699,10 +6739,12 @@
     },
     "wans2v": {
       "path": "wans2vvenv",
-      "create": "/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv ~/.inferkit-validation/wans2vvenv && echo ~/.inferkit-validation/videoxfunvenv/lib/python3.12/site-packages > ~/.inferkit-validation/wans2vvenv/lib/python3.12/site-packages/videoxfun-base.pth && echo ~/.inferkit-validation/wananimatevenv/lib/python3.12/site-packages > ~/.inferkit-validation/wans2vvenv/lib/python3.12/site-packages/wananimate-base.pth && ~/.inferkit-validation/wans2vvenv/bin/pip install --no-deps transformers==4.51.3 tokenizers==0.21.4 huggingface_hub==0.30.2 && ~/.inferkit-validation/videoxfunvenv/bin/pip install easydict",
-      "note": "Wan-Video/Wan2.2 at 1ea34ff (IK_WAN22_SRC) over the videoxfun env's packages, with transformers pinned to 4.51.3, the newest the official requirements.txt admits (>=4.49.0,<=4.51.3): transformers 5 lists the last wav2vec2 layer's raw output as the last hidden state where 4.x lists the encoder's final layer norm of it, which moves S2V's audio features to a cosine of 0.987. Tools/wan-s2v-testdev/wan_shims.py places decord and dashscope modules that raise when used, answers torch.cuda.current_device on a machine without CUDA, and gives flash_attention an exact float substitute (torch's attention over the keys k_lens keeps).",
+      "create": "/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv ~/.inferkit-validation/wans2vvenv && echo ~/.inferkit-validation/videoxfunvenv/lib/python3.12/site-packages > ~/.inferkit-validation/wans2vvenv/lib/python3.12/site-packages/videoxfun-base.pth && echo ~/.inferkit-validation/wananimatevenv/lib/python3.12/site-packages > ~/.inferkit-validation/wans2vvenv/lib/python3.12/site-packages/wananimate-base.pth && ~/.inferkit-validation/wans2vvenv/bin/pip install --no-deps transformers==4.51.3 tokenizers==0.21.4 huggingface_hub==0.30.2 && ~/.inferkit-validation/videoxfunvenv/bin/pip install easydict && ~/.inferkit-validation/wans2vvenv/bin/pip install omegaconf==2.3.1",
+      "note": "Wan-Video/Wan2.2 at 1ea34ff (IK_WAN22_SRC) over the videoxfun env's packages, with transformers pinned to 4.51.3, the newest the official requirements.txt admits (>=4.49.0,<=4.51.3): transformers 5 lists the last wav2vec2 layer's raw output as the last hidden state where 4.x lists the encoder's final layer norm of it, which moves S2V's audio features to a cosine of 0.987. Tools/wan-s2v-testdev/wan_shims.py places decord and dashscope modules that raise when used, answers torch.cuda.current_device on a machine without CUDA, and gives flash_attention an exact float substitute (torch's attention over the keys k_lens keeps). guandeh17/Self-Forcing at 33593df (IK_SELF_FORCING_SRC) runs here too, its configs merged by omegaconf; Tools/self-forcing-testdev/self_forcing_shims.py answers the CUDA device queries and the single-rank distributed calls, places the GUI demo's memory module, and gives its attention an exact float substitute over copies of the cached keys and values.",
       "modes": [
-        "wan_s2v_pipeline"
+        "wan_s2v_pipeline",
+        "self_forcing_pipeline",
+        "self_forcing_dmd"
       ]
     },
     "wandancer": {
@@ -8360,6 +8402,18 @@
       "record": "reference/skyreels-v2-lora-finetrainers.safetensors",
       "environment": "wantrain_finetrainers",
       "command": "skyreels_v2_lora_finetrainers --checkpoint $IK_VAL_SKYREELS_V2_DF_TESTDEV (finetrainers' logit-normal draw, WanModelSpecification.forward, and loss over the test-dev's own SkyReelsV2Transformer3DModel under peft LoRA at rank 4, alpha 8 on the attention projections, the frame-rate class reaching it through the latent conditions: two cases at classes 1 and 0, each with its draws, noised input, prediction, loss, and every adapter's gradient; the saved file under file::, and the merged prediction)"
+    },
+    {
+      "key": "IK_PARITY_SELF_FORCING_PIPELINE",
+      "record": "reference/self-forcing-pipeline.safetensors",
+      "environment": "wans2v",
+      "command": "self_forcing_pipeline --checkpoint $IK_VAL_SELF_FORCING_TESTDEV (guandeh17/Self-Forcing's CausalInferencePipeline with configs/self_forcing_dmd.yaml over default_config.yaml, as inference.py runs it with --use_ema, at float32 over the test-dev release: a clip of 9 latent frames over the four released steps, and one of 6 over two other steps; the schedule, the prompt features, every starting and step noise, every generator call's input, timestep, cache start and x0, the latents, and the clip)"
+    },
+    {
+      "key": "IK_PARITY_SELF_FORCING_DMD",
+      "record": "reference/self-forcing-dmd.safetensors",
+      "environment": "wans2v",
+      "command": "self_forcing_dmd --checkpoint $IK_VAL_SELF_FORCING_TESTDEV (the reference's DMD generator_loss and critic_loss under trainer/distillation.py's update loop at float32 over 21-frame rollouts at 4 x 6: AdamW at the configuration's rates, betas, and weight decay, clipped to 10, the generator every fifth iteration and the critic every one, the EMA from iteration 2; seven iterations over two prompts with every draw in order, each iteration's losses and norms, the first update's gradients, and the final generator, critic, and EMA)"
     },
     {
       "key": "IK_PARITY_WAN_DANCER_LORA_DIFFSYNTH",

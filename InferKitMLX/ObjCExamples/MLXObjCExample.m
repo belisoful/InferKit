@@ -2023,6 +2023,34 @@
 	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSkyReelsV2Generator.modelName]);
 }
 
+- (void)testObjectiveCReachesSelfForcing
+{
+	for (NSString *selector in @[ @"generatorWithDirectoryURL:error:", @"generatorWithDirectoryURL:residency:error:",
+								  @"generatorWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"generatorWithCheckpointURL:baseDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"backendWithDirectoryURL:error:", @"backendWithDirectoryURL:residency:error:",
+								  @"backendWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"maximumLatentFramesForWidth:height:", @"register" ]) {
+		XCTAssertTrue([NFKMLXSelfForcingGenerator respondsToSelector:NSSelectorFromString(selector)], @"+%@", selector);
+	}
+	for (NSString *selector in @[ @"inferenceBackend", @"framesForPrompt:frames:width:height:seed:error:",
+								  @"setDenoisingSteps:", @"setShift:", @"setFramesPerBlock:", @"setContextTimestep:",
+								  @"setFramesPerSecond:", @"quantizationBits", @"holdsStagesResident" ]) {
+		XCTAssertTrue([NFKMLXSelfForcingGenerator instancesRespondToSelector:NSSelectorFromString(selector)], @"-%@", selector);
+	}
+	XCTAssertEqual([NFKMLXSelfForcingGenerator maximumLatentFramesForWidth:832 height:480], 21);
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXSelfForcingGenerator generatorWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent-self-forcing"]
+															 residency:NFKMLXResidencyAutomatic error:&error]);
+	XCTAssertNotNil(error);
+	[NFKMLXReferenceModels registerAll];
+	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSelfForcingGenerator.modelName]);
+}
+
 // LTX-2: each release by its variant, the registry name and the repository its download factories read.
 - (void)testLTX2VariantsNameTheirReleases
 {

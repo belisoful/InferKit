@@ -1054,6 +1054,7 @@ let backend = try NFKMLXStableAudioGenerator.backend(directoryURL: dir)
 | Wan 2.2 VACE-Fun A14B | ``NFKMLXWanFunGenerator`` | ``NFKMLXWanTransformerNet`` | the original-layout release directory (`alibaba-pai/Wan2.2-VACE-Fun-A14B`); ``NFKMLXWanFunVariant/vaceA14B`` | `wan2.2-vace-fun-a14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` + `NFKInputVideo` and ``NFKMLXVideoInputKey/referenceImage`` → `NFKOutputVideo`) |
 | Wan 2.2 S2V 14B (speech to video) | ``NFKMLXWanS2VGenerator`` | ``NFKMLXWanS2VNet`` | the original-layout release directory (`Wan-AI/Wan2.2-S2V-14B`) | `wan2.2-s2v-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` + `NFKInputImage` + `NFKInputAudio` → `NFKOutputVideo`) |
 | SkyReels V2 diffusion forcing (1.3B 540P, 14B 540P, 14B 720P) | ``NFKMLXSkyReelsV2Generator`` | ``NFKMLXWanTransformerNet`` | the diffusers release directory (`Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers` and its two 14B siblings) | `skyreels-v2-df` · `-14b-540p` · `-14b-720p`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, optionally `NFKInputImage` or ``NFKMLXVideoInputKey/sourceVideo`` → `NFKOutputVideo`) |
+| Self-Forcing DMD (Wan 2.1 T2V 1.3B) | ``NFKMLXSelfForcingGenerator`` | ``NFKMLXWanTransformerNet`` | the release directory (`gdhe17/Self-Forcing`'s `checkpoints/self_forcing_dmd.pt` beside `Wan-AI/Wan2.1-T2V-1.3B`'s original layout) | `self-forcing-dmd`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` → `NFKOutputVideo`) |
 | Wan-Dancer 14B (music to dance) | ``NFKMLXWanDancerGenerator`` | ``NFKMLXWanDancerNet`` | the release directory (`Wan-AI/Wan-Dancer-14B`) | `wan-dancer-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` + `NFKInputImage` + `NFKInputAudio` → `NFKOutputVideo`) |
 | Stable Diffusion 3 / 3.5 | ``NFKMLXSD3Generator``, ``NFKMLXSD3Pipeline`` | ``NFKMLXSD3TransformerNet`` + ``NFKMLXSDAutoencoder`` + CLIP-L, CLIP-G and T5-XXL | `NFKMLXSD3Configuration`, the autoencoder configuration, and the flow shift, each read from the release | `sd3` · `sd3-medium` · `sd3.5-large` · `sd3.5-large-turbo` (4 steps, guidance 0); `backend(directoryURL:)`, `generator(directoryURL:residency:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
 | FLUX.1 (text-to-image) | ``NFKMLXFlux`` | ``NFKMLXFluxTextEncoder`` + ``NFKMLXFluxPipeline`` | read from the diffusers release directory | `flux.1-schnell`; `backend(directoryURL:)`, `flux(directoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
@@ -1158,6 +1159,12 @@ let backend = try NFKMLXSkyReelsV2Generator.backend(directoryURL: releaseDirecto
 let skyReels = try NFKMLXSkyReelsV2Generator.generator(directoryURL: releaseDirectory, residency: .automatic)
 let clip = try skyReels.video(forPrompt: "a paper boat on a rainy street", frames: 97)
 // Objective-C: [NFKMLXSkyReelsV2Generator backendWithDirectoryURL:dir error:&error]
+
+// Self-Forcing (four-step causal text-to-video over Wan 2.1 T2V 1.3B; registered as self-forcing-dmd)
+let backend = try NFKMLXSelfForcingGenerator.backend(directoryURL: releaseDirectory)
+let selfForcing = try NFKMLXSelfForcingGenerator.generator(directoryURL: releaseDirectory, residency: .automatic)
+let clip = try selfForcing.video(forPrompt: "a paper boat on a rainy street")
+// Objective-C: [NFKMLXSelfForcingGenerator backendWithDirectoryURL:dir error:&error]
 
 // Qwen-Image 2.1 (text-to-image; registered as qwen-image-2.1)
 let backend = try NFKMLXQwenImageGenerator.backend(directoryURL: releaseDirectory)

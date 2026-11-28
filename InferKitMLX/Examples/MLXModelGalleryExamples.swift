@@ -1331,6 +1331,28 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(velocity.shape, [16, 4, 4, 6])
     }
 
+    // MARK: Causal blocks through a key-value cache → video (Self-Forcing)
+
+    func testCausalBlocksThroughAKeyValueCache() throws {
+        try requireMLXRuntime()
+        // The released generator assembles from its release directory through
+        // NFKMLXSelfForcingGenerator.generator(directoryURL:residency:), then video(forPrompt:…) or inferenceBackend().
+        // Here a tiny Wan transformer denoises one 3-frame block, then records the block at timestep 0 in its cache,
+        // so the next block attends it.
+        NFKMLXRandom.seed(23)
+        let net = NFKMLXWanTransformerNet(NFKMLXWanConfiguration(
+            inChannels: 16, heads: 2, headDim: 24, layers: 2, ffnDim: 96, textDim: 10, formsSinusoidsInFloat64: true))
+        let text = MLXRandom.normal([512, 10])
+        let cache = NFKMLXWanKeyValueCache()
+        let block = MLXRandom.normal([16, 3, 4, 6])
+        let velocity = net(block, text: text, timestep: 1000, cache: cache)
+        cache.recordsContext = true
+        _ = net(block - velocity, text: text, timestep: 0, cache: cache)
+        cache.recordsContext = false
+        XCTAssertEqual(cache.frames, 3)
+        XCTAssertEqual(net(MLXRandom.normal([16, 3, 4, 6]), text: text, timestep: 1000, cache: cache).shape, [16, 3, 4, 6])
+    }
+
     // MARK: Control video, start and end images, or a camera → video (Wan 2.2 Fun)
 
     func testControlledVideoPipeline() throws {

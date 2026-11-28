@@ -301,6 +301,12 @@ extension NFKMLXLoadPlan {
         // SkyReels V2 holds a Wan release's stages, its transformer stored at float32.
         "skyreels-v2": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
                                       stages: [["text_encoder"], ["transformer", "vae"]]),
+        // Self-Forcing holds umT5 alone, then its float32 generator checkpoint beside the autoencoder.
+        "self-forcing": NFKMLXLoadPlan(precision: .stored,
+                                       directories: [NFKMLXWanOriginalRelease.textEncoderFile: .bfloat16,
+                                                     NFKMLXWanOriginalRelease.wan21AutoencoderFile: .float32],
+                                       stages: [[NFKMLXWanOriginalRelease.textEncoderFile],
+                                                ["checkpoints", NFKMLXWanOriginalRelease.wan21AutoencoderFile]]),
         // Each expert is a stage of its own after the autoencoder's, and umT5 counts as Wan's does.
         "wan-a14b": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
                                    stages: [["text_encoder"], ["vae"], ["transformer"], ["transformer_2"]]),

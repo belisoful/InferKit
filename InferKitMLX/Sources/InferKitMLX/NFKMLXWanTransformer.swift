@@ -127,17 +127,21 @@ final class NFKWanAttention: Module {
     /// `x` `[N, inner]`; `context` nil for self-attention (with rotary), else the cross-attention source.
     /// `causalBlockTokens`, where given, makes self-attention block-causal: the tokens of each run of that many
     /// attend their own run and every earlier one, as the SkyReels V2 transformer masks a clip whose frames it
-    /// denoises in causal blocks.
+    /// denoises in causal blocks. `keyValues`, where given, makes self-attention read the cached keys and values of
+    /// the frames before these ahead of this call's own (see ``NFKMLXWanKeyValueCache``).
     func callAsFunction(_ x: MLXArray, context: MLXArray?, cos c: MLXArray?, sin s: MLXArray?,
-                        causalBlockTokens: Int? = nil) -> MLXArray {
+                        causalBlockTokens: Int? = nil, keyValues: NFKWanKeyValueSite? = nil) -> MLXArray {
         let source = context ?? x
         let n = x.dim(0), m = source.dim(0)
         var q = Self.normalized(toQ(x), normQ).reshaped([n, heads, headDim])
         var k = Self.normalized(toK(source), normK).reshaped([m, heads, headDim])
-        let v = toV(source).reshaped([m, heads, headDim])
+        var v = toV(source).reshaped([m, heads, headDim])
         if let c, let s {
             q = zImageApplyRope(q, cos: c, sin: s)
             k = zImageApplyRope(k, cos: c, sin: s)
+        }
+        if let keyValues, context == nil {
+            (k, v) = keyValues.joined(keys: k, values: v)
         }
         let qh = q.transposed(1, 0, 2).expandedDimensions(axis: 0)
         let kh = k.transposed(1, 0, 2).expandedDimensions(axis: 0)
@@ -249,10 +253,11 @@ final class NFKWanBlock: Module {
     /// (`[K, 6, inner]`) for token `n`.
     func callAsFunction(_ x: MLXArray, context: MLXArray, temb: MLXArray, cos c: MLXArray, sin s: MLXArray,
                         firstFrame: (temb: MLXArray, mask: MLXArray)? = nil,
-                        tokens: NFKWanTokenModulation? = nil, causalBlockTokens: Int? = nil) -> MLXArray {
+                        tokens: NFKWanTokenModulation? = nil, causalBlockTokens: Int? = nil,
+                        keyValues: NFKWanKeyValueSite? = nil) -> MLXArray {
         if NFKReferenceRounding.isReduced(x) {
             return reduced(x, context: context, temb: temb, cos: c, sin: s, firstFrame: firstFrame, tokens: tokens,
-                           causalBlockTokens: causalBlockTokens)
+                           causalBlockTokens: causalBlockTokens, keyValues: keyValues)
         }
         let mod = tokens.map { $0.rows(adding: scaleShiftTable[0]) }
             ?? Self.modulation(scaleShiftTable[0] + temb,
@@ -261,7 +266,7 @@ final class NFKWanBlock: Module {
         let cShiftMSA = mod(3), cScaleMSA = mod(4), cGateMSA = mod(5)
 
         var h = x + attn1(norm1(x) * (1.0 + scaleMSA) + shiftMSA, context: nil, cos: c, sin: s,
-                          causalBlockTokens: causalBlockTokens) * gateMSA
+                          causalBlockTokens: causalBlockTokens, keyValues: keyValues) * gateMSA
         h = h + attn2(norm2(h), context: context, cos: nil, sin: nil)
         h = h + ffn(norm3(h) * (1.0 + cScaleMSA) + cShiftMSA) * cGateMSA
         return h
@@ -271,7 +276,7 @@ final class NFKWanBlock: Module {
     /// norms, and the gated residual sums are float32, each step rounded once to the stream's type.
     private func reduced(_ x: MLXArray, context: MLXArray, temb: MLXArray, cos c: MLXArray, sin s: MLXArray,
                          firstFrame: (temb: MLXArray, mask: MLXArray)?, tokens: NFKWanTokenModulation?,
-                         causalBlockTokens: Int?) -> MLXArray {
+                         causalBlockTokens: Int?, keyValues: NFKWanKeyValueSite?) -> MLXArray {
         let dtype = x.dtype
         let table = scaleShiftTable[0].asType(.float32)
         let row = tokens.map { $0.rows(adding: table, as: .float32) }
@@ -281,7 +286,7 @@ final class NFKWanBlock: Module {
             NFKReferenceRounding.layerNorm(y.asType(.float32), weight: nil, bias: nil, eps: eps)
         }
         let attended = attn1((normed(x) * (1 + row(1)) + row(0)).asType(dtype), context: nil, cos: c, sin: s,
-                             causalBlockTokens: causalBlockTokens)
+                             causalBlockTokens: causalBlockTokens, keyValues: keyValues)
         var h = (x.asType(.float32) + attended.asType(.float32) * row(2)).asType(dtype)
         let crossNormed = NFKReferenceRounding.layerNorm(h.asType(.float32), weight: norm2.weight?.asType(.float32),
                                                          bias: norm2.bias?.asType(.float32), eps: eps).asType(dtype)
@@ -431,6 +436,62 @@ struct NFKWanConditioning {
     var sampleInfo: Int?
     /// The latent frames each causal block of a block-causal self-attention spans; 1 attends every token.
     var causalBlockFrames = 1
+    /// The rotary frame of the clip's first latent frame, where the clip continues frames a cache holds.
+    var frameOffset = 0
+    /// The keys and values of the frames before this clip, read by every block's self-attention.
+    var keyValueCache: NFKMLXWanKeyValueCache?
+}
+
+/// The keys and values of the latent frames a causal Wan transformer has already generated, one entry per block,
+/// as Self-Forcing's `kv_cache` holds them: each block's self-attention reads the cached keys ahead of its own.
+///
+/// @discussion A pass reads the cache and leaves it unchanged unless ``recordsContext`` is set, in which case each
+/// block appends the pass's keys and values (rotated at their frames) after reading. Self-Forcing records a clip's
+/// frames once they are denoised, by a pass over the clean frames at timestep 0. The recorded arrays enter later passes
+/// as constants, as the reference records them under `torch.no_grad`. Introduced in InferKit 0.4.0.
+public final class NFKMLXWanKeyValueCache {
+    var keys: [Int: MLXArray] = [:]
+    var values: [Int: MLXArray] = [:]
+    /// Whether the next pass appends its keys and values. Introduced in InferKit 0.4.0.
+    public var recordsContext = false
+    /// The latent frames the cache holds. Introduced in InferKit 0.4.0.
+    public private(set) var frames = 0
+
+    /// An empty cache. Introduced in InferKit 0.4.0.
+    public init() {}
+
+    /// Empties the cache. Introduced in InferKit 0.4.0.
+    public func reset() {
+        keys = [:]
+        values = [:]
+        frames = 0
+    }
+
+    /// Counts `added` frames once a recording pass has appended them.
+    func recorded(frames added: Int) {
+        frames += added
+    }
+}
+
+/// One block's view of a ``NFKMLXWanKeyValueCache``.
+struct NFKWanKeyValueSite {
+    let cache: NFKMLXWanKeyValueCache
+    let layer: Int
+
+    /// The cached keys and values ahead of `keys` and `values` (`[M, heads, headDim]`), appended to the cache where
+    /// it records.
+    func joined(keys: MLXArray, values: MLXArray) -> (MLXArray, MLXArray) {
+        var joinedKeys = keys, joinedValues = values
+        if let cachedKeys = cache.keys[layer], let cachedValues = cache.values[layer] {
+            joinedKeys = concatenated([cachedKeys, keys], axis: 0)
+            joinedValues = concatenated([cachedValues, values], axis: 0)
+        }
+        if cache.recordsContext {
+            cache.keys[layer] = stopGradient(joinedKeys)
+            cache.values[layer] = stopGradient(joinedValues)
+        }
+        return (joinedKeys, joinedValues)
+    }
 }
 
 /// The Wan transformer.
@@ -613,6 +674,19 @@ public final class NFKMLXWanTransformerNet: Module {
         return self(x, text: text, t: 0, conditioning: conditioning)
     }
 
+    /// Velocity prediction for the next latent frames of a clip whose earlier frames `cache` holds, as Self-Forcing's
+    /// causal transformer runs: `x` `[inChannels, F, H, W]` at `timestep`, its rotary frames following the cached
+    /// ones, every block's self-attention reading the cached keys and values ahead of its own. Where the cache
+    /// ``NFKMLXWanKeyValueCache/recordsContext``, the pass appends its frames. The prediction is
+    /// `[outChannels, F, H, W]`. Introduced in InferKit 0.4.0.
+    public func callAsFunction(_ x: MLXArray, text: MLXArray, timestep: Double,
+                               cache: NFKMLXWanKeyValueCache) -> MLXArray {
+        var conditioning = NFKWanConditioning()
+        conditioning.frameOffset = cache.frames
+        conditioning.keyValueCache = cache
+        return self(x, text: text, t: timestep, conditioning: conditioning)
+    }
+
     /// The (frame, height, width) position of every token of a `frames × height × width` grid, `[N, 3]`.
     static func gridPositions(frames: Int, height: Int, width: Int) -> MLXArray {
         let n = frames * height * width
@@ -623,7 +697,7 @@ public final class NFKMLXWanTransformerNet: Module {
 
     /// The rotary tables of a `frames × height × width` grid with the angles formed in float64, as the
     /// original implementation's `rope_params` forms them.
-    func float64RopeTables(frames: Int, height: Int, width: Int) -> (cos: MLXArray, sin: MLXArray) {
+    func float64RopeTables(frames: Int, height: Int, width: Int, frameOffset: Int = 0) -> (cos: MLXArray, sin: MLXArray) {
         let axes = config.ropeAxes
         let inverse = axes.map { d in
             stride(from: 0, to: d, by: 2).map { 1.0 / Foundation.pow(Double(config.ropeTheta), Double($0) / Double(d)) }
@@ -635,7 +709,7 @@ public final class NFKMLXWanTransformerNet: Module {
         for fi in 0 ..< frames {
             for hi in 0 ..< height {
                 for wi in 0 ..< width {
-                    for (axis, position) in [fi, hi, wi].enumerated() {
+                    for (axis, position) in [fi + frameOffset, hi, wi].enumerated() {
                         for frequency in inverse[axis] {
                             let angle = Double(position) * frequency
                             cosines.append(Float(Foundation.cos(angle)))
@@ -710,8 +784,9 @@ public final class NFKMLXWanTransformerNet: Module {
         }
 
         let (cosT, sinT) = config.formsSinusoidsInFloat64
-            ? float64RopeTables(frames: frames, height: ht, width: wt)
-            : rope.table(positions: Self.gridPositions(frames: frames, height: ht, width: wt))
+            ? float64RopeTables(frames: frames, height: ht, width: wt, frameOffset: conditioning.frameOffset)
+            : rope.table(positions: Self.gridPositions(frames: frames, height: ht, width: wt)
+                + MLXArray([Float(conditioning.frameOffset), 0, 0]))
 
         let (temb, proj): (MLXArray, MLXArray)
         if config.formsSinusoidsInFloat64 {
@@ -733,9 +808,10 @@ public final class NFKMLXWanTransformerNet: Module {
 
         for (blockIndex, block) in blocks.enumerated() {
             let input = hidden
+            let keyValues = conditioning.keyValueCache.map { NFKWanKeyValueSite(cache: $0, layer: blockIndex) }
             let run = { (x: MLXArray) in
                 block(x, context: context, temb: proj, cos: cosT, sin: sinT, tokens: tokens,
-                      causalBlockTokens: causalBlockTokens)
+                      causalBlockTokens: causalBlockTokens, keyValues: keyValues)
             }
             guard let output = NFKMLXLayerStream.run(layerStream, layer: block, index: blockIndex, {
                 recomputesBlocksInBackward && layerStream == nil
@@ -747,6 +823,10 @@ public final class NFKMLXWanTransformerNet: Module {
             if let hint = hints[blockIndex] {
                 hidden = hidden + hint * conditioning.vaceScale
             }
+        }
+
+        if let cache = conditioning.keyValueCache, cache.recordsContext {
+            cache.recorded(frames: ft)
         }
 
         let head = NFKWanTokenModulation(proj: temb.reshaped([values.count, 1, inner]), index: index)
