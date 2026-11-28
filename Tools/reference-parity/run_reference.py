@@ -28976,13 +28976,15 @@ UMT5_TOKENIZER_PROMPTS = [
 def run_umt5_tokenizer(image, checkpoint):
     """Wan's umT5 tokenization, from the release's own fast tokenizer, as WanPipeline hands it to umT5.
 
-    `--checkpoint` is the release's `tokenizer/` directory. Each prompt is cleaned the way the pipeline
-    cleans it (whitespace collapsed and trimmed; `ftfy.fix_text` leaves these well-formed prompts as
-    they are), then tokenized with the end token, padded to 512, and masked. The record carries each
-    prompt's ids and mask, `ids_<n>` and `mask_<n>`.
+    `--checkpoint` is the release's `tokenizer/` directory. Each prompt is cleaned the way the pipeline's
+    `prompt_clean` cleans it (`ftfy.fix_text`, which brings the fullwidth comma to its standard width,
+    HTML unescaped twice, whitespace collapsed and trimmed), then tokenized with the end token, padded
+    to 512, and masked. The record carries each prompt's ids and mask, `ids_<n>` and `mask_<n>`.
     """
+    import html
     import re
 
+    import ftfy
     import torch
     from transformers import T5TokenizerFast
 
@@ -28990,7 +28992,7 @@ def run_umt5_tokenizer(image, checkpoint):
                                 eos_token="</s>", unk_token="<unk>", pad_token="<pad>", extra_ids=0)
     extra = {}
     for index, prompt in enumerate(UMT5_TOKENIZER_PROMPTS):
-        cleaned = re.sub(r"\s+", " ", prompt).strip()
+        cleaned = re.sub(r"\s+", " ", html.unescape(html.unescape(ftfy.fix_text(prompt))).strip()).strip()
         inputs = tokenizer(cleaned, padding="max_length", max_length=512, truncation=True,
                            add_special_tokens=True, return_attention_mask=True, return_tensors="pt")
         extra[f"ids_{index}"] = inputs.input_ids[0].to(torch.int32).contiguous()

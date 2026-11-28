@@ -1570,8 +1570,8 @@ What the glue had wrong or lacked before the oracle, all invisible to a shape te
   wan_ti2v_pipeline --checkpoint <IK_VAL_T5_TOKENIZER>` → `IK_PARITY_WAN_TI2V_PIPELINE`, wananimate env, tiny umT5, transformer, and residual Wan 2.2 autoencoder, a 40 × 56
   picture to 9 frames of 32 × 48, four guided steps): resize byte-exact, first-frame latent
   0.9999999999999997, final latents 0.9999999999990189, clip 0.9999999999999506.
-- `prompt_clean` runs `ftfy.fix_text`, which no oracle env carries and the port does not implement; it
-  changes only mis-decoded text. The oracle stubs it to identity and says so.
+- `prompt_clean` runs `ftfy.fix_text`. The TI2V oracle stubs it to identity and says so; its prompts are
+  ASCII, which `fix_text` leaves as they are. The port cleans as `NFKMLXWanPromptCleaning` does.
 
 `NFKMLXWanVideoGenerator.releasesTextEncoderAfterEncoding` (off by default) releases umT5 after the
 encode and loads it again for the next clip; the transformer and autoencoder stay resident. The staging
@@ -1631,7 +1631,8 @@ glue exact to double-precision noise. Notes:
 The umT5 vocabulary is measured on its own: the release's 256k `spiece.model` through the port's
 SentencePiece reader against the fast tokenizer the pipeline names (`run_reference.py umt5_tokenizer`,
 `IK_VAL_UMT5_TOKENIZER` / `IK_PARITY_UMT5_TOKENIZER`), 9 of 9 prompts token-exact across Latin, CJK,
-Cyrillic, accents, emoji, digits and runs of whitespace, padded and masked to 512. Unmeasured against a
+Cyrillic, accents, emoji, digits and runs of whitespace, padded and masked to 512. Both sides clean each
+prompt as `prompt_clean` does; `ftfy.fix_text` brings the CJK prompt's fullwidth comma to `,`. Unmeasured against a
 reference: LTX-Video and Wan end to end on released weights. The Wan 2.1 T2V 1.3B release runs end to end
 (`testWanReleaseRunsEndToEnd`). The
 0.9.1+ LTX autoencoder's decode timestep is refused, not ported. `framesForPrompt:` returns `[Any]`: an
