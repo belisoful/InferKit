@@ -156,8 +156,14 @@ public final class NFKMLXWanPipeline {
     /// The standardized latent `[zDim, 1, H', W']` of `image` (`[H, W, 3]` in −1…1) encoded as a one-frame
     /// clip, which Wan 2.2 TI2V holds as the first latent frame.
     func firstFrameLatent(_ image: MLXArray) -> MLXArray {
+        standardizedLatent(image.expandedDimensions(axis: 0))
+    }
+
+    /// The standardized latent `[zDim, T', H', W']` of a clip `[T, H, W, 3]` in −1…1: the posterior's mode,
+    /// normalized by the release's statistics.
+    func standardizedLatent(_ clip: MLXArray) -> MLXArray {
         let dtype = NFKReferenceRounding.parameterType(of: holder.vae)
-        var latent = holder.vae.encode(image.expandedDimensions(axes: [0, 1]).asType(dtype))[0].asType(.float32)
+        var latent = holder.vae.encode(clip.expandedDimensions(axis: 0).asType(dtype))[0].asType(.float32)
         if let latentsMean, let latentsStd {
             latent = (latent - latentsMean) * (1 / latentsStd)
         }

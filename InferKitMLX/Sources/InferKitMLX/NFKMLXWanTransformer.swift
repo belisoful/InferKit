@@ -56,13 +56,18 @@ public struct NFKMLXWanConfiguration: Sendable {
     /// The VACE context's channels (`vace_in_dim`): the inactive and reactive latents and the folded mask, 96
     /// over the Wan 2.1 autoencoder. Introduced in InferKit 0.4.0.
     public var vaceInChannels: Int
+    /// Whether the transformer reads the clip's frame rate (`inject_sample_info`, the SkyReels V2 1.3B releases):
+    /// an embedding of the rate's class whose projection adds to every block's modulation. Introduced in
+    /// InferKit 0.4.0.
+    public var injectsSampleInfo: Bool
 
     public init(inChannels: Int = 16, heads: Int = 40, headDim: Int = 128, layers: Int = 40,
                 ffnDim: Int = 13824, textDim: Int = 4096, freqDim: Int = 256,
                 patchSize: [Int] = [1, 2, 2], eps: Float = 1e-6, ropeTheta: Float = 10000.0,
                 outChannels: Int? = nil, referenceChannels: Int? = nil, controlAdapterChannels: Int? = nil,
                 controlAdapterDownscale: Int = 8, formsSinusoidsInFloat64: Bool = false, vaceLayers: [Int]? = nil,
-                vaceInChannels: Int = 96) {
+                vaceInChannels: Int = 96, injectsSampleInfo: Bool = false) {
+        self.injectsSampleInfo = injectsSampleInfo
         self.vaceLayers = vaceLayers
         self.vaceInChannels = vaceInChannels
         self.referenceChannels = referenceChannels
@@ -120,7 +125,11 @@ final class NFKWanAttention: Module {
     }
 
     /// `x` `[N, inner]`; `context` nil for self-attention (with rotary), else the cross-attention source.
-    func callAsFunction(_ x: MLXArray, context: MLXArray?, cos c: MLXArray?, sin s: MLXArray?) -> MLXArray {
+    /// `causalBlockTokens`, where given, makes self-attention block-causal: the tokens of each run of that many
+    /// attend their own run and every earlier one, as the SkyReels V2 transformer masks a clip whose frames it
+    /// denoises in causal blocks.
+    func callAsFunction(_ x: MLXArray, context: MLXArray?, cos c: MLXArray?, sin s: MLXArray?,
+                        causalBlockTokens: Int? = nil) -> MLXArray {
         let source = context ?? x
         let n = x.dim(0), m = source.dim(0)
         var q = Self.normalized(toQ(x), normQ).reshaped([n, heads, headDim])
@@ -134,7 +143,18 @@ final class NFKWanAttention: Module {
         let kh = k.transposed(1, 0, 2).expandedDimensions(axis: 0)
         let vh = v.transposed(1, 0, 2).expandedDimensions(axis: 0)
         let scale = 1.0 / sqrt(Float(headDim))
-        let out = NFKReferenceRounding.flashAttention(queries: qh, keys: kh, values: vh, scale: scale, mask: nil)
+        let out: MLXArray
+        if let block = causalBlockTokens, context == nil, block < n {
+            // A masked key adds nothing to its row's softmax, so each run of queries attends the keys up to its end.
+            out = concatenated(stride(from: 0, to: n, by: block).map { start -> MLXArray in
+                let end = min(start + block, n)
+                return NFKReferenceRounding.flashAttention(
+                    queries: qh[0..., 0..., start ..< end], keys: kh[0..., 0..., 0 ..< end],
+                    values: vh[0..., 0..., 0 ..< end], scale: scale, mask: nil)
+            }, axis: 2)
+        } else {
+            out = NFKReferenceRounding.flashAttention(queries: qh, keys: kh, values: vh, scale: scale, mask: nil)
+        }
         let merged = out[0].transposed(1, 0, 2).reshaped([n, heads * headDim])
         return (toOut[0] as! Linear)(merged)
     }
@@ -165,6 +185,27 @@ final class NFKWanFeedForward: Module {
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         (net[2] as! Linear)((net[0] as! NFKWanGELU)(x))
     }
+}
+
+/// The frame-rate projection of the SkyReels V2 transformer (`fps_projection`, a diffusers `FeedForward` with a
+/// `linear-silu` activation): `net.0.proj` then SiLU, and `net.2` to the six modulation rows.
+final class NFKWanSampleInfoProjection: Module {
+    @ModuleInfo(key: "net") var net: [Module]                             // [NFKWanSiLUProjection, marker, Linear]
+
+    init(dim: Int) {
+        _net.wrappedValue = [NFKWanSiLUProjection(dim), Module(), Linear(dim, 6 * dim)]
+    }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        (net[2] as! Linear)((net[0] as! NFKWanSiLUProjection)(x))
+    }
+}
+
+/// A linear layer under SiLU (diffusers `LinearActivation` with `silu`).
+final class NFKWanSiLUProjection: Module {
+    @ModuleInfo(key: "proj") var proj: Linear
+    init(_ dim: Int) { _proj.wrappedValue = Linear(dim, dim) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray { NFKReferenceRounding.silu(proj(x)) }
 }
 
 /// A Wan block: self-attention with rotary, cross-attention to the text, a gelu feed-forward, under the
@@ -208,9 +249,10 @@ final class NFKWanBlock: Module {
     /// (`[K, 6, inner]`) for token `n`.
     func callAsFunction(_ x: MLXArray, context: MLXArray, temb: MLXArray, cos c: MLXArray, sin s: MLXArray,
                         firstFrame: (temb: MLXArray, mask: MLXArray)? = nil,
-                        tokens: NFKWanTokenModulation? = nil) -> MLXArray {
+                        tokens: NFKWanTokenModulation? = nil, causalBlockTokens: Int? = nil) -> MLXArray {
         if NFKReferenceRounding.isReduced(x) {
-            return reduced(x, context: context, temb: temb, cos: c, sin: s, firstFrame: firstFrame, tokens: tokens)
+            return reduced(x, context: context, temb: temb, cos: c, sin: s, firstFrame: firstFrame, tokens: tokens,
+                           causalBlockTokens: causalBlockTokens)
         }
         let mod = tokens.map { $0.rows(adding: scaleShiftTable[0]) }
             ?? Self.modulation(scaleShiftTable[0] + temb,
@@ -218,7 +260,8 @@ final class NFKWanBlock: Module {
         let shiftMSA = mod(0), scaleMSA = mod(1), gateMSA = mod(2)
         let cShiftMSA = mod(3), cScaleMSA = mod(4), cGateMSA = mod(5)
 
-        var h = x + attn1(norm1(x) * (1.0 + scaleMSA) + shiftMSA, context: nil, cos: c, sin: s) * gateMSA
+        var h = x + attn1(norm1(x) * (1.0 + scaleMSA) + shiftMSA, context: nil, cos: c, sin: s,
+                          causalBlockTokens: causalBlockTokens) * gateMSA
         h = h + attn2(norm2(h), context: context, cos: nil, sin: nil)
         h = h + ffn(norm3(h) * (1.0 + cScaleMSA) + cShiftMSA) * cGateMSA
         return h
@@ -227,7 +270,8 @@ final class NFKWanBlock: Module {
     /// The block on a half-precision stream, rounded where the reference rounds: the modulation, the
     /// norms, and the gated residual sums are float32, each step rounded once to the stream's type.
     private func reduced(_ x: MLXArray, context: MLXArray, temb: MLXArray, cos c: MLXArray, sin s: MLXArray,
-                         firstFrame: (temb: MLXArray, mask: MLXArray)?, tokens: NFKWanTokenModulation?) -> MLXArray {
+                         firstFrame: (temb: MLXArray, mask: MLXArray)?, tokens: NFKWanTokenModulation?,
+                         causalBlockTokens: Int?) -> MLXArray {
         let dtype = x.dtype
         let table = scaleShiftTable[0].asType(.float32)
         let row = tokens.map { $0.rows(adding: table, as: .float32) }
@@ -236,7 +280,8 @@ final class NFKWanBlock: Module {
         func normed(_ y: MLXArray) -> MLXArray {
             NFKReferenceRounding.layerNorm(y.asType(.float32), weight: nil, bias: nil, eps: eps)
         }
-        let attended = attn1((normed(x) * (1 + row(1)) + row(0)).asType(dtype), context: nil, cos: c, sin: s)
+        let attended = attn1((normed(x) * (1 + row(1)) + row(0)).asType(dtype), context: nil, cos: c, sin: s,
+                             causalBlockTokens: causalBlockTokens)
         var h = (x.asType(.float32) + attended.asType(.float32) * row(2)).asType(dtype)
         let crossNormed = NFKReferenceRounding.layerNorm(h.asType(.float32), weight: norm2.weight?.asType(.float32),
                                                          bias: norm2.bias?.asType(.float32), eps: eps).asType(dtype)
@@ -381,6 +426,11 @@ struct NFKWanConditioning {
     var vaceContext: MLXArray?
     /// The weight of the VACE hints (`vace_context_scale`).
     var vaceScale: Float = 1
+    /// The frame-rate class a transformer that ``NFKMLXWanConfiguration/injectsSampleInfo`` reads: 0 for 16 frames
+    /// per second, 1 for any other rate.
+    var sampleInfo: Int?
+    /// The latent frames each causal block of a block-causal self-attention spans; 1 attends every token.
+    var causalBlockFrames = 1
 }
 
 /// The Wan transformer.
@@ -394,6 +444,8 @@ public final class NFKMLXWanTransformerNet: Module {
     @ModuleInfo(key: "control_adapter") var controlAdapter: NFKWanControlAdapter?
     @ModuleInfo(key: "vace_blocks") var vaceBlocks: [NFKWanBlock]?
     @ModuleInfo(key: "vace_patch_embedding") var vacePatchEmbedding: Conv3d?
+    @ModuleInfo(key: "fps_embedding") var fpsEmbedding: Embedding?
+    @ModuleInfo(key: "fps_projection") var fpsProjection: NFKWanSampleInfoProjection?
 
     let config: NFKMLXWanConfiguration
     let rope: NFKZImageRope
@@ -435,6 +487,10 @@ public final class NFKMLXWanTransformerNet: Module {
                                  downscale: config.controlAdapterDownscale)
         }
         _vaceBlocks.wrappedValue = config.vaceLayers.map { layers in layers.indices.map { NFKWanBlock(config, vaceIndex: $0) } }
+        if config.injectsSampleInfo {
+            _fpsEmbedding.wrappedValue = Embedding(embeddingCount: 2, dimensions: config.innerDim)
+            _fpsProjection.wrappedValue = NFKWanSampleInfoProjection(dim: config.innerDim)
+        }
         _vacePatchEmbedding.wrappedValue = config.vaceLayers.map { _ in
             Conv3d(inputChannels: config.vaceInChannels, outputChannels: config.innerDim,
                    kernelSize: IntOrTriple(config.patchSize), stride: IntOrTriple(config.patchSize))
@@ -532,6 +588,29 @@ public final class NFKMLXWanTransformerNet: Module {
         let grid = out.reshaped([ft, ht, wt, pt, ph, pw, c])
         // f h w pt ph pw c -> c (f pt) (h ph) (w pw)
         return grid.transposed(6, 0, 3, 1, 4, 2, 5).reshaped([c, f, h, w])
+    }
+
+    /// Velocity prediction with each latent frame at its own timestep, as SkyReels V2's diffusion forcing runs the
+    /// transformer. `x` `[inChannels, F, H, W]`, `text` `[Lc, textDim]`, `frameTimesteps` one per latent frame;
+    /// `frameRateClass` (0 for 16 frames per second, 1 otherwise) is read by a transformer that
+    /// ``NFKMLXWanConfiguration/injectsSampleInfo``, and `causalBlockFrames` above 1 makes the self-attention
+    /// block-causal over runs of that many frames. The prediction is `[outChannels, F, H, W]`. Introduced in
+    /// InferKit 0.4.0.
+    public func callAsFunction(_ x: MLXArray, text: MLXArray, frameTimesteps: [Double], frameRateClass: Int? = nil,
+                               causalBlockFrames: Int = 1) -> MLXArray {
+        precondition(frameTimesteps.count == x.dim(1) / config.patchSize[0], "one timestep per latent frame")
+        let tokensPerFrame = (x.dim(2) / config.patchSize[1]) * (x.dim(3) / config.patchSize[2])
+        var values = [Double](), frames = [Int32]()
+        for timestep in frameTimesteps {
+            let index = values.firstIndex(of: timestep) ?? values.count
+            if index == values.count { values.append(timestep) }
+            frames.append(Int32(index))
+        }
+        var conditioning = NFKWanConditioning()
+        conditioning.tokenTimesteps = (values, repeated(MLXArray(frames), count: tokensPerFrame, axis: 0))
+        conditioning.sampleInfo = frameRateClass
+        conditioning.causalBlockFrames = causalBlockFrames
+        return self(x, text: text, t: 0, conditioning: conditioning)
     }
 
     /// The (frame, height, width) position of every token of a `frames × height × width` grid, `[N, 3]`.
@@ -641,14 +720,22 @@ public final class NFKMLXWanTransformerNet: Module {
             let each = values.map { conditionEmbedder.timestep(MLXArray(Float($0)), dtype: text.dtype, freqDim: config.freqDim) }
             (temb, proj) = (stacked(each.map(\.temb)), stacked(each.map(\.proj)))
         }
-        let tokens = NFKWanTokenModulation(proj: proj.reshaped([values.count, 6, inner]), index: index)
+        var blockProj = proj
+        if let fpsEmbedding, let fpsProjection {
+            // The frame rate's projection joins the blocks' modulation; the head reads the timestep's alone.
+            let rate = MLXArray([Int32(conditioning.sampleInfo ?? 1)])
+            blockProj = proj + fpsProjection(fpsEmbedding(rate)).asType(proj.dtype)
+        }
+        let tokens = NFKWanTokenModulation(proj: blockProj.reshaped([values.count, 6, inner]), index: index)
         let context = conditionEmbedder.textEmbedder(text)
+        let causalBlockTokens = conditioning.causalBlockFrames > 1 ? conditioning.causalBlockFrames * ht * wt : nil
         let hints = vaceHints(conditioning, hidden: hidden, context: context, proj: proj, cos: cosT, sin: sinT, tokens: tokens)
 
         for (blockIndex, block) in blocks.enumerated() {
             let input = hidden
             let run = { (x: MLXArray) in
-                block(x, context: context, temb: proj, cos: cosT, sin: sinT, tokens: tokens)
+                block(x, context: context, temb: proj, cos: cosT, sin: sinT, tokens: tokens,
+                      causalBlockTokens: causalBlockTokens)
             }
             guard let output = NFKMLXLayerStream.run(layerStream, layer: block, index: blockIndex, {
                 recomputesBlocksInBackward && layerStream == nil

@@ -62,7 +62,15 @@ enum NFKMLXWanRelease {
             freqDim: json["freq_dim"] as? Int ?? base.freqDim,
             patchSize: json["patch_size"] as? [Int] ?? base.patchSize,
             eps: (json["eps"] as? NSNumber)?.floatValue ?? base.eps,
-            outChannels: json["out_channels"] as? Int)
+            outChannels: json["out_channels"] as? Int,
+            formsSinusoidsInFloat64: isSkyReels(json),
+            injectsSampleInfo: (json["inject_sample_info"] as? Bool) ?? false)
+    }
+
+    /// Whether a `transformer/config.json` names the SkyReels V2 transformer (`SkyReelsV2Transformer3DModel`),
+    /// which diffusers runs with its timestep sinusoid and rotary angles formed in float64.
+    static func isSkyReels(_ json: [String: Any]) -> Bool {
+        (json["_class_name"] as? String) == "SkyReelsV2Transformer3DModel"
     }
 
     /// Whether a release runs each token at its own timestep (`expand_timesteps` in `model_index.json`, Wan 2.2
@@ -706,10 +714,9 @@ public final class NFKMLXWanVideoGenerator: NSObject {
 
     // MARK: Generation
 
-    /// The prompt's whitespace collapsed and trimmed, the reference's `prompt_clean`. The reference also
-    /// runs `ftfy.fix_text` and unescapes HTML entities, which change only mis-decoded or escaped text.
+    /// The prompt as the reference's `prompt_clean` leaves it (``NFKMLXWanPromptCleaning``).
     static func cleaned(_ prompt: String) -> String {
-        prompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        NFKMLXWanPromptCleaning.cleaned(prompt)
     }
 
     /// The prompt as the encoder reads it.
@@ -823,6 +830,29 @@ public final class NFKMLXWanVideoGenerator: NSObject {
             }
             let latent = run.finalLatent
             return (try staging.use(pipelineStage) { decoded($0, latent) }, latent)
+        }
+    }
+
+    /// Encodes `prompts` from one load of umT5, then runs `body` with their features, the pipeline, and its
+    /// transformer, as one clip of a single-transformer release does.
+    func withEncodedPrompts<T>(_ prompts: [String],
+                               _ body: ([MLXArray], NFKMLXWanPipeline, NFKMLXWanTransformerNet) throws -> T) throws -> T {
+        guard expertStages.isEmpty else {
+            throw NFKMLXError.unsupportedConfiguration("this sampler runs a release with one transformer")
+        }
+        let encoded = prompts.map { prompt($0) }
+        return try staging.exclusively {
+            let features = try staging.with(textStage) { stage in encoded.map { stage.features($0) } }
+            if releasesTextEncoderAfterEncoding {
+                textStage.release()
+            }
+            NFKMLXGPU.clearCache()
+            return try staging.use(pipelineStage) { pipeline in
+                guard let transformer = pipeline.transformer else {
+                    throw NFKMLXError.unsupportedConfiguration("the pipeline holds no transformer")
+                }
+                return try body(features, pipeline, transformer)
+            }
         }
     }
 

@@ -244,10 +244,14 @@ public struct NFKMLXWanTrainingExample {
     /// A Wan 2.2 VACE-Fun release's context `[96, R + F', h, w]`, read by its VACE blocks; the latent then leads
     /// with the `R` subject images' latents. Introduced in InferKit 0.4.0.
     public var vaceContext: MLXArray?
+    /// The frame-rate class a SkyReels V2 1.3B transformer reads: 0 for a clip at 16 frames per second, 1 for any
+    /// other rate; nil for a transformer that reads none. Introduced in InferKit 0.4.0.
+    public var sampleInfo: Int?
 
     public init(latent: MLXArray, logVariance: MLXArray? = nil, text: MLXArray, condition: MLXArray? = nil,
                 reference: MLXArray? = nil, camera: MLXArray? = nil, latentMask: MLXArray? = nil,
-                vaceContext: MLXArray? = nil) {
+                vaceContext: MLXArray? = nil, sampleInfo: Int? = nil) {
+        self.sampleInfo = sampleInfo
         self.vaceContext = vaceContext
         self.latentMask = latentMask
         self.latent = latent
@@ -313,6 +317,7 @@ public struct NFKMLXWanObjective: Sendable {
         var conditioning = NFKWanConditioning(reference: example.reference?.asType(dtype),
                                               cameraControl: example.camera?.asType(dtype),
                                               vaceContext: example.vaceContext?.asType(dtype))
+        conditioning.sampleInfo = example.sampleInfo
         if let mask = example.latentMask, let condition = example.condition, !(mask[0] .!= 0).any().item(Bool.self) {
             let z = x0.dim(0)
             let kept = concatenated([mask[0 ..< 1], MLXArray.ones([mask.dim(0) - 1, mask.dim(1), mask.dim(2)])], axis: 0)
