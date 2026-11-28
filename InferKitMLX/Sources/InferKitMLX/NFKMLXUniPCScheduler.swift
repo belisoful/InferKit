@@ -39,6 +39,10 @@ public struct NFKMLXUniPCScheduler {
     private var lastSample: MLXArray?
     private var lowerOrderNums = 0
     private var currentOrder = 0
+    /// True where the caller writes each step's result over the sample it passed, which the scheduler holds: a step
+    /// that ran no corrector then leaves the result as the next corrector's last sample. diffusers' SkyReels V2
+    /// diffusion-forcing pipelines pass a view of the latents and assign the result into them.
+    var lastSampleAliasesTheResult = false
 
     public init(_ configuration: NFKMLXUniPCConfiguration = .wan) {
         self.configuration = configuration
@@ -96,7 +100,8 @@ public struct NFKMLXUniPCScheduler {
         let x0 = sample - NFKReferenceRounding.scaled(velocity, by: sigmas[i])   // flow → data prediction
 
         var corrected = sample
-        if i > 0, lastSample != nil {
+        let corrects = i > 0 && lastSample != nil
+        if corrects {
             corrected = corrector(thisX0: x0, order: currentOrder)
         }
 
@@ -108,6 +113,9 @@ public struct NFKMLXUniPCScheduler {
         lastSample = corrected
 
         let previous = predictor(currentX0: x0, sample: corrected, order: currentOrder)
+        if lastSampleAliasesTheResult, !corrects {
+            lastSample = previous
+        }
         if lowerOrderNums < configuration.solverOrder { lowerOrderNums += 1 }
         stepIndex += 1
         return previous

@@ -129,6 +129,7 @@ struct NFKSkyReelsSampler {
         let (count, base, long) = windows
         var schedule = NFKMLXUniPCScheduler(NFKMLXUniPCConfiguration(flowShift: run.shift))
         schedule.setTimesteps(run.steps)
+        schedule.lastSampleAliasesTheResult = true
         let template = schedule.timesteps.map { Int($0) }
         let overlap = run.overlapLatentFrames ?? 0
         var accumulated: MLXArray?
