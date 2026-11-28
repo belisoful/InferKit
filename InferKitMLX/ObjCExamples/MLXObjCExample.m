@@ -1985,6 +1985,44 @@
 	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXWanDancerGenerator.modelName]);
 }
 
+- (void)testObjectiveCReachesSkyReelsV2
+{
+	for (NSString *selector in @[ @"generatorWithDirectoryURL:error:", @"generatorWithDirectoryURL:residency:error:",
+								  @"generatorWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"backendWithDirectoryURL:error:", @"backendWithDirectoryURL:residency:error:",
+								  @"backendWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"register" ]) {
+		XCTAssertTrue([NFKMLXSkyReelsV2Generator respondsToSelector:NSSelectorFromString(selector)], @"+%@", selector);
+	}
+	for (NSString *selector in @[ @"inferenceBackend",
+								  @"framesForPrompt:negativePrompt:frames:width:height:seed:error:",
+								  @"framesForPrompt:image:lastImage:negativePrompt:frames:width:height:seed:error:",
+								  @"framesForPrompt:extendingFrames:negativePrompt:frames:width:height:seed:error:",
+								  @"setSteps:", @"setGuidance:", @"setImageGuidance:", @"setFlowShift:", @"setImageFlowShift:",
+								  @"setArStep:", @"setCausalBlockSize:", @"setBaseFrames:", @"setOverlapHistory:",
+								  @"setAddNoiseCondition:", @"setFramesPerSecond:", @"readsFrameRate", @"streamedLayerCount",
+								  @"quantizationBits", @"holdsStagesResident", @"addAdapterAtURL:scale:error:", @"removeAdapters",
+								  @"adapterCount" ]) {
+		XCTAssertTrue([NFKMLXSkyReelsV2Generator instancesRespondToSelector:NSSelectorFromString(selector)], @"-%@", selector);
+	}
+	XCTAssertEqualObjects(NFKMLXVideoInputKey.sourceVideo, @"NFKMLXInputSourceVideo");
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.autoregressiveStep, @"NFKMLXParameterAutoregressiveStep");
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.causalBlockSize, @"NFKMLXParameterCausalBlockSize");
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.baseFrameCount, @"NFKMLXParameterBaseFrameCount");
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.overlapFrameCount, @"NFKMLXParameterOverlapFrameCount");
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.prefixNoiseCondition, @"NFKMLXParameterPrefixNoiseCondition");
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXSkyReelsV2Generator generatorWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent-skyreels-v2"]
+															residency:NFKMLXResidencyAutomatic error:&error]);
+	XCTAssertNotNil(error);
+	[NFKMLXReferenceModels registerAll];
+	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSkyReelsV2Generator.modelName]);
+}
+
 // LTX-2: each release by its variant, the registry name and the repository its download factories read.
 - (void)testLTX2VariantsNameTheirReleases
 {

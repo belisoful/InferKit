@@ -797,6 +797,13 @@ models.
   transformer (`NFKMLXWanDancerNet`) adds the reference image's CLIP tokens, a music encoder over 35 librosa features
   (`NFKMLXWanDancerMusic`), and music injection to the Wan 2.1 image-to-video block. Read from the release directory,
   at reference parity against Wan-Video/Wan-Dancer's own pipeline; LoRA fine-tuning as DiffSynth-Studio trains it.
+- **`NFKMLXSkyReelsV2Generator`** — SkyReels V2 diffusion forcing (Skywork, Skywork Community License,
+  `skyreels-v2-df` · `-14b-540p` · `-14b-720p`): a clip of any length from a prompt, a first frame (and a last), or
+  a video it continues. Each latent frame denoises on its own UniPC schedule, together or in a staggered wave of
+  block-causal frames, and a clip longer than one window grows from the overlap of the window before. The Wan
+  transformer reads the clip's frame rate on the 1.3B release. Read from the diffusers release directory, at
+  reference parity against diffusers' three diffusion-forcing pipelines; LoRA fine-tuning as finetrainers trains
+  Wan, over SkyReels' own forward.
 - **`NFKMLXWanPipeline`** — Wan text-to-video: the Wan DiT (`NFKMLXWanTransformerNet`), the streaming
   3-D causal VAE with its per-convolution feature cache (`NFKMLXWanVideoVAENet`, the 2.1 and 2.2 paths),
   a umT5 prompt, and the released UniPC sampler (`NFKMLXUniPCScheduler`). Released Wan LoRAs merge into

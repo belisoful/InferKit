@@ -3908,6 +3908,42 @@ try NFKMLXWanDancerGenerator.saveAdapters(of: dancerNet, to: dancerLoRAURL)
 try dancer.addAdapter(at: dancerLoRAURL, scale: 1, global: false)  // Objective-C: addAdapterAtURL:scale:global:error:
 ```
 
+### SkyReels V2 diffusion forcing (`NFKMLXSkyReelsV2Generator`)
+
+SkyReels V2's diffusion-forcing releases film a clip of any length: every latent frame denoises on its own UniPC
+schedule, together or in a staggered wave of block-causal frames, and a clip longer than one window grows from the
+last frames of the window before. The generator reads Skywork's diffusers release directories:
+
+```swift
+let skyReels = try NFKMLXSkyReelsV2Generator.generator(directoryURL: skyReelsRelease, residency: .automatic)
+let clip = try skyReels.video(forPrompt: "A paper boat drifts down a rain-soaked street", frames: 97)
+skyReels.overlapHistory = 17                  // a long clip grows window by window
+skyReels.addNoiseCondition = 20
+let long = try skyReels.video(forPrompt: "A paper boat drifts down a rain-soaked street", frames: 257)
+let fromImage = try skyReels.video(forPrompt: "The boat sails on", image: firstFrame, frames: 97)
+let extended = try skyReels.video(forPrompt: "The boat sails on", extending: sourceFrames, frames: 120)
+skyReels.arStep = 5                           // the staggered wave, over 5-frame causal blocks
+skyReels.causalBlockSize = 5
+let backend = skyReels.inferenceBackend()     // NFKInputImage or NFKMLXVideoInputKey.sourceVideo in, NFKOutputVideo out
+```
+
+The defaults are diffusers': 960 × 544 clips, 50 steps, guidance 6 (5 from an image), and the flow shift SkyReels
+recommends, 8 (5 from an image). The 1.3B release also reads the frame rate, `framesPerSecond`. The 14B releases are
+80 GB at float32; `generator(directoryURL:residency:precision:quantizationBits:)` packs the transformer, and a
+staged load holds umT5 and the transformer one at a time. The sampler is at reference parity against diffusers'
+three diffusion-forcing pipelines over a small random release in the released layout.
+
+The transformer trains with LoRA as finetrainers trains Wan, over SkyReels' own forward and the clip's frame rate.
+SkyReels publishes no trainer, so the per-frame noise levels its own training draws have no recipe to follow:
+
+```swift
+let skyReelsExample = try skyReels.trainingExample(video: clipFrames, prompt: caption, framesPerSecond: 24)
+let skyReelsNet = try NFKMLXSkyReelsV2Generator.network(directoryURL: skyReelsRelease)
+try NFKMLXSkyReelsV2Generator.fineTune(skyReelsNet, examples: { _ in [skyReelsExample] }, steps: 1_000)
+try NFKMLXSkyReelsV2Generator.saveAdapters(of: skyReelsNet, to: skyReelsLoRAURL)
+try skyReels.addAdapter(at: skyReelsLoRAURL, scale: 1)  // Objective-C: addAdapterAtURL:scale:error:
+```
+
 ### V-JEPA 2 video features (`NFKMLXVJEPA2`)
 
 V-JEPA 2 is a self-supervised video encoder: a clip (or a single image) becomes a mean-pooled feature

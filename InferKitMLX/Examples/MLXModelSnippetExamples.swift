@@ -257,6 +257,17 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(NFKMLXWanDancerGenerator.releaseRepo, "Wan-AI/Wan-Dancer-14B")
     }
 
+    func testExampleSkyReelsV2() throws {
+        try requireMLXRuntime()
+        XCTAssertThrowsError(try NFKMLXSkyReelsV2Generator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-skyreels-v2"), residency: .automatic))
+        XCTAssertTrue(NFKMLXSkyReelsV2Generator.instancesRespond(to: NSSelectorFromString(
+            "framesForPrompt:extendingFrames:negativePrompt:frames:width:height:seed:error:")))
+        XCTAssertTrue(NFKMLXSkyReelsV2Generator.instancesRespond(to: NSSelectorFromString("addAdapterAtURL:scale:error:")))
+        XCTAssertEqual(NFKMLXSkyReelsV2Generator.releaseRepo, "Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers")
+        XCTAssertEqual(NFKMLXSkyReelsV2Generator.modelName, "skyreels-v2-df")
+    }
+
     func testExampleWanFun() throws {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXWanFunGenerator.generator(

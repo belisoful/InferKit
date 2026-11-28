@@ -208,7 +208,7 @@ enum NFKMLXCatalogVideo {
     // MARK: - Video generation
 
     static var generators: [NFKMLXCatalogEntry] {
-        [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer]
+        [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer] + skyReelsEntries
     }
 
     /// The options a text-to-video generator reads.
@@ -603,6 +603,60 @@ enum NFKMLXCatalogVideo {
             source: NFKMLXCatalogImage.hubRelease(NFKMLXWanDancerGenerator.releaseRepo,
                                                   components: NFKMLXWanDancerGenerator.releaseComponents),
             residencies: NFKMLXCatalogImage.streamedStageResidencies)
+    }
+
+    /// The SkyReels V2 diffusion-forcing releases, each under its repository's Skywork Community License.
+    static let skyReelsReleases: [NFKMLXCatalogImage.GeneratorRelease] = [
+        (NFKMLXSkyReelsV2Generator.modelName, NFKMLXSkyReelsV2Generator.releaseRepo, "SkyReels V2 DF 1.3B 540P"),
+        ("skyreels-v2-df-14b-540p", NFKMLXSkyReelsV2Generator.largeReleaseRepo, "SkyReels V2 DF 14B 540P"),
+        ("skyreels-v2-df-14b-720p", NFKMLXSkyReelsV2Generator.highResolutionReleaseRepo, "SkyReels V2 DF 14B 720P"),
+    ].map { name, repository, displayName in
+        NFKMLXCatalogImage.GeneratorRelease(
+            name: name, repository: repository, displayName: displayName,
+            license: .license(nil, name: "Skywork Community License",
+                              url: "https://huggingface.co/\(repository)/blob/main/LICENSE", note: "Use restrictions apply."))
+    }
+
+    static var skyReelsEntries: [NFKMLXCatalogEntry] {
+        skyReelsReleases.map { release in
+            NFKMLXCatalogImage.model(
+                release.name, release.displayName, family: "skyreels-v2",
+                summary: "A diffusion-forcing transformer that films a clip of any length from a prompt, a first frame, or a video it continues, each frame denoising on its own schedule.",
+                tasks: [NFKModelTaskVideoGeneration],
+                inputs: promptInputs + [
+                    .input(NFKInputImage, title: "First frame", help: "An image the clip starts from, resized to the clip's size."),
+                    .input(NFKMLXVideoInputKey.lastImage, title: "Last frame",
+                           help: "An image the clip ends at, beside a first frame; the clip then runs as one window."),
+                    .input(NFKMLXVideoInputKey.sourceVideo, title: "Source video",
+                           help: "A video the clip continues from its last frames; the result holds the video first."),
+                ],
+                outputs: [clipOutput("The generated clip as a QuickTime movie.")],
+                parameters: videoOptions(frames: 97, width: 960, height: 544, framesPerSecond: 24,
+                                         frameRateHelp: "The frame rate the clip is written at; the 1.3B release also reads it, 16 against any other.",
+                                         steps: 50, guidance: 6) + [
+                    .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
+                            help: "The shift of the sampler's schedule; 8, or 5 from a first frame, when absent.",
+                            defaultValue: nil, minimum: 1),
+                    .option(NFKMLXGenerationParameterKey.autoregressiveStep, title: "Autoregressive step",
+                            help: "The steps each causal block trails the one before it; 0 denoises every frame together.",
+                            defaultValue: 0, minimum: 0, step: 1),
+                    .option(NFKMLXGenerationParameterKey.causalBlockSize, title: "Causal block",
+                            help: "The latent frames of a causal block, each attending its own block and the earlier ones.",
+                            defaultValue: 1, minimum: 1, step: 1),
+                    .option(NFKMLXGenerationParameterKey.baseFrameCount, title: "Window frames",
+                            help: "The frames one window holds; a longer clip grows window by window.",
+                            defaultValue: 97, minimum: 1, step: 1),
+                    .option(NFKMLXGenerationParameterKey.overlapFrameCount, title: "Overlap frames",
+                            help: "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+                            defaultValue: 0, minimum: 0, step: 1),
+                    .option(NFKMLXGenerationParameterKey.prefixNoiseCondition, title: "Prefix noise",
+                            help: "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+                            defaultValue: 0, minimum: 0, step: 1),
+                ],
+                license: release.license,
+                source: NFKMLXCatalogImage.hubRelease(release.repository, components: NFKMLXWanVideoGenerator.releaseComponents),
+                residencies: NFKMLXCatalogImage.streamedStageResidencies)
+        }
     }
 
     // MARK: - Video tokenization

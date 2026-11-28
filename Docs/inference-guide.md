@@ -2152,6 +2152,11 @@ alternatives.
     track, keyframes planned over the whole track and rendered at 30 frames a second, read from Wan-AI's release
     directory and at reference parity against Wan-Video/Wan-Dancer's own pipeline on a test-dev release, librosa's
     music features ported, with LoRA fine-tuning against DiffSynth-Studio.
+    **SkyReels V2 diffusion forcing is SHIPPED** (`NFKMLXSkyReelsV2Generator`, `skyreels-v2-df`, `-14b-540p`,
+    `-14b-720p`): text-to-video, image-to-video, and video extension of any length, each latent frame on its own
+    schedule, read from Skywork's diffusers release directories and at reference parity against diffusers'
+    diffusion-forcing pipelines on a test-dev release, with LoRA fine-tuning against finetrainers' Wan recipe over
+    SkyReels' own forward.
 
 One port waits on weight access here rather than on engineering: pyannote diarization (gated
 `pyannote/segmentation-3.0`). It needs a credential the way the gated Stable Diffusion 2.1 base does,

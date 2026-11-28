@@ -401,7 +401,7 @@ enum NFKMLXOptionRegistrations {
         }
     }
 
-    /// Wan, Wan 2.2 A14B, Wan Animate, LTX-Video, and MiniMax Music 3.
+    /// Wan, Wan 2.2 A14B, SkyReels V2, Wan Animate, LTX-Video, and MiniMax Music 3.
     private static func registerVideoAndMusicGenerators() {
         let residency: Set<String> = [NFKModelLoadOptionResidency]
         let adapted = residency.union([NFKModelLoadOptionAdapters])
@@ -412,6 +412,17 @@ enum NFKMLXOptionRegistrations {
             let generator = try NFKMLXWanVideoGenerator.generator(
                 directoryURL: url, residency: options.residency,
                 transformerType: try options.bfloat16Cast(of: name, offersBFloat16: name != "wan2.2-ti2v-5b"))
+            report(generator.holdsStagesResident, to: options)
+            return generator.inferenceBackend()
+        }
+        registerDirectoryModels(registryNames(families: ["skyreels-v2"]),
+                                consumes: residency.union([NFKModelLoadOptionPrecision]).union(quantizationKeys)) {
+            url, _, options in
+            let generator = try NFKMLXSkyReelsV2Generator.generator(
+                directoryURL: url, residency: options.residency, transformerType: nil,
+                precision: options.precision ?? .checkpoint,
+                bits: (options.quantizationBits ?? 0) == 0 ? nil : options.quantizationBits,
+                groupSize: options.quantizationGroupSize)
             report(generator.holdsStagesResident, to: options)
             return generator.inferenceBackend()
         }

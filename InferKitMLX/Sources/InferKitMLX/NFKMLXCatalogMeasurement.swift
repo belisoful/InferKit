@@ -298,6 +298,9 @@ extension NFKMLXLoadPlan {
             plan.castDirectories = ["transformer"]
             return plan
         }(),
+        // SkyReels V2 holds a Wan release's stages, its transformer stored at float32.
+        "skyreels-v2": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
+                                      stages: [["text_encoder"], ["transformer", "vae"]]),
         // Each expert is a stage of its own after the autoencoder's, and umT5 counts as Wan's does.
         "wan-a14b": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
                                    stages: [["text_encoder"], ["vae"], ["transformer"], ["transformer_2"]]),

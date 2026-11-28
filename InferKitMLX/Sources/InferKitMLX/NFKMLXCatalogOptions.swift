@@ -317,6 +317,11 @@ struct NFKMLXLoadProfile {
                                           streamedStages: ["transformer"], halvesSteps: true)],
         // Wan 2.2 A14B stores both experts at float32, streams the blocks of an expert it cannot hold, or packs
         // the blocks' linear layers to 2 to 8 bits.
+        // SkyReels V2 widens umT5 where the budget holds it, streams the blocks of a transformer it cannot hold, or
+        // packs the blocks' linear layers to 2 to 8 bits; its transformer holds its stored float32.
+        "skyreels-v2": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint], defaultPrecision: NFKModelPrecisionCheckpoint,
+                                          quantizes: true, widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
+                                          streamedStages: ["transformer"], halvesSteps: true)],
         "wan-a14b": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint], defaultPrecision: NFKModelPrecisionCheckpoint,
                                        quantizes: true, widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
                                        streamedStages: ["transformer", "transformer_2"], halvesSteps: true)],

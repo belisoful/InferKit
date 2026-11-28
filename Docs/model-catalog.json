@@ -66011,6 +66011,1428 @@
       ]
     },
     {
+      "displayName" : "SkyReels V2 DF 1.3B 540P",
+      "engine" : "mlx",
+      "family" : "skyreels-v2",
+      "id" : "skyreels-v2-df",
+      "inputModalities" : [
+        "text",
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "What to film.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What to steer away from.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "An image the clip starts from, resized to the clip's size.",
+          "key" : "image",
+          "required" : false,
+          "title" : "First frame",
+          "valueType" : "image"
+        },
+        {
+          "help" : "An image the clip ends at, beside a first frame; the clip then runs as one window.",
+          "key" : "NFKMLXInputLastImage",
+          "required" : false,
+          "title" : "Last frame"
+        },
+        {
+          "help" : "A video the clip continues from its last frames; the result holds the video first.",
+          "key" : "NFKMLXInputSourceVideo",
+          "required" : false,
+          "title" : "Source video"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "name" : "Skywork Community License",
+        "note" : "Use restrictions apply.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers/blob/main/LICENSE"
+      },
+      "memoryModel" : {
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "text_encoder" : "bfloat16",
+          "transformer" : "loaded"
+        }
+      },
+      "options" : [
+        {
+          "default" : 97,
+          "help" : "The frames generated.",
+          "key" : "frameCount",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Frames"
+        },
+        {
+          "default" : 960,
+          "help" : "The clip width in pixels.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 544,
+          "help" : "The clip height in pixels.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "default" : 24,
+          "help" : "The frame rate the clip is written at; the 1.3B release also reads it, 16 against any other.",
+          "key" : "framesPerSecond",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Frame rate"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 6,
+          "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "help" : "The shift of the sampler's schedule; 8, or 5 from a first frame, when absent.",
+          "key" : "NFKMLXParameterFlowShift",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Flow shift"
+        },
+        {
+          "default" : 0,
+          "help" : "The steps each causal block trails the one before it; 0 denoises every frame together.",
+          "key" : "NFKMLXParameterAutoregressiveStep",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Autoregressive step"
+        },
+        {
+          "default" : 1,
+          "help" : "The latent frames of a causal block, each attending its own block and the earlier ones.",
+          "key" : "NFKMLXParameterCausalBlockSize",
+          "kind" : "json",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Causal block"
+        },
+        {
+          "default" : 97,
+          "help" : "The frames one window holds; a longer clip grows window by window.",
+          "key" : "NFKMLXParameterBaseFrameCount",
+          "kind" : "json",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Window frames"
+        },
+        {
+          "default" : 0,
+          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+          "key" : "NFKMLXParameterOverlapFrameCount",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Overlap frames"
+        },
+        {
+          "default" : 0,
+          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+          "key" : "NFKMLXParameterPrefixNoiseCondition",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Prefix noise"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 17611493580,
+                "residentBytes" : 17611493580
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "video"
+      ],
+      "outputs" : [
+        {
+          "help" : "The generated clip as a QuickTime movie.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
+          "id" : "fast",
+          "requestDefaults" : {
+            "steps" : 25
+          },
+          "suggested" : true,
+          "title" : "Fast"
+        }
+      ],
+      "registryName" : "skyreels-v2-df",
+      "requirements" : {
+        "minimumMemoryBytes" : 18419750551,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A diffusion-forcing transformer that films a clip of any length from a prompt, a first frame, or a video it continues, each frame denoising on its own schedule.",
+      "tasks" : [
+        "video-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "SkyReels V2 DF 1.3B 540P",
+          "downloadBytes" : 28978166814,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 11361820672,
+                  "checkpoint" : 22723641344,
+                  "float32" : 22723641344
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder",
+                "widenedPrecision" : "float32"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 3124836454,
+                  "checkpoint" : 6249672908,
+                  "float32" : 6249672908,
+                  "loaded" : 6249672908
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 92881408,
+                  "checkpoint" : 185762816,
+                  "float32" : 185762816
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 2786442240,
+                  "checkpoint" : 5572884480,
+                  "float32" : 5572884480
+                },
+                "layerCount" : 30,
+                "quantizableElements" : 1408598016,
+                "title" : "transformer, vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 18419750551,
+          "parameterCount" : 7243328563,
+          "peakBytes" : 11361820672,
+          "precision" : "float32",
+          "registryName" : "skyreels-v2-df",
+          "residentBytes" : 11361820672,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 429,
+                "optional" : false,
+                "path" : "model_index.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 525,
+                "optional" : false,
+                "path" : "scheduler/scheduler_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 811,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 22476,
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 4548313,
+                "optional" : false,
+                "path" : "tokenizer/spiece.model",
+                "role" : "tokenizer",
+                "sha256" : "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+              },
+              {
+                "bytes" : 61786,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7079,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 559,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 73740,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 724,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 507591892,
+                "optional" : false,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "958acd63685c7e632e4b194549f2a703e34bd98b",
+            "repository" : "Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "SkyReels V2 DF 14B 540P",
+      "engine" : "mlx",
+      "family" : "skyreels-v2",
+      "id" : "skyreels-v2-df-14b-540p",
+      "inputModalities" : [
+        "text",
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "What to film.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What to steer away from.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "An image the clip starts from, resized to the clip's size.",
+          "key" : "image",
+          "required" : false,
+          "title" : "First frame",
+          "valueType" : "image"
+        },
+        {
+          "help" : "An image the clip ends at, beside a first frame; the clip then runs as one window.",
+          "key" : "NFKMLXInputLastImage",
+          "required" : false,
+          "title" : "Last frame"
+        },
+        {
+          "help" : "A video the clip continues from its last frames; the result holds the video first.",
+          "key" : "NFKMLXInputSourceVideo",
+          "required" : false,
+          "title" : "Source video"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "name" : "Skywork Community License",
+        "note" : "Use restrictions apply.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/Skywork/SkyReels-V2-DF-14B-540P-Diffusers/blob/main/LICENSE"
+      },
+      "memoryModel" : {
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "text_encoder" : "bfloat16",
+          "transformer" : "loaded"
+        }
+      },
+      "options" : [
+        {
+          "default" : 97,
+          "help" : "The frames generated.",
+          "key" : "frameCount",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Frames"
+        },
+        {
+          "default" : 960,
+          "help" : "The clip width in pixels.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 544,
+          "help" : "The clip height in pixels.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "default" : 24,
+          "help" : "The frame rate the clip is written at; the 1.3B release also reads it, 16 against any other.",
+          "key" : "framesPerSecond",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Frame rate"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 6,
+          "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "help" : "The shift of the sampler's schedule; 8, or 5 from a first frame, when absent.",
+          "key" : "NFKMLXParameterFlowShift",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Flow shift"
+        },
+        {
+          "default" : 0,
+          "help" : "The steps each causal block trails the one before it; 0 denoises every frame together.",
+          "key" : "NFKMLXParameterAutoregressiveStep",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Autoregressive step"
+        },
+        {
+          "default" : 1,
+          "help" : "The latent frames of a causal block, each attending its own block and the earlier ones.",
+          "key" : "NFKMLXParameterCausalBlockSize",
+          "kind" : "json",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Causal block"
+        },
+        {
+          "default" : 97,
+          "help" : "The frames one window holds; a longer clip grows window by window.",
+          "key" : "NFKMLXParameterBaseFrameCount",
+          "kind" : "json",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Window frames"
+        },
+        {
+          "default" : 0,
+          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+          "key" : "NFKMLXParameterOverlapFrameCount",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Overlap frames"
+        },
+        {
+          "default" : 0,
+          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+          "key" : "NFKMLXParameterPrefixNoiseCondition",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Prefix noise"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 69023357132,
+                "residentBytes" : 69023357132
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 57661536460,
+                "residentBytes" : 57661536460
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 57661536460,
+                "residentBytes" : 57661536460
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 44488493260,
+                "residentBytes" : 44488493260
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 40975681740,
+                "residentBytes" : 40975681740
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39219275980,
+                "residentBytes" : 39219275980
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 37462870220,
+                "residentBytes" : 37462870220
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 35706464460,
+                "residentBytes" : 35706464460
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 33950058700,
+                "residentBytes" : 33950058700
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "video"
+      ],
+      "outputs" : [
+        {
+          "help" : "The generated clip as a QuickTime movie.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
+          "id" : "fast",
+          "requestDefaults" : {
+            "steps" : 25
+          },
+          "suggested" : true,
+          "title" : "Fast"
+        }
+      ],
+      "registryName" : "skyreels-v2-df-14b-540p",
+      "requirements" : {
+        "minimumMemoryBytes" : 72890004419,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A diffusion-forcing transformer that films a clip of any length from a prompt, a first frame, or a video it continues, each frame denoising on its own schedule.",
+      "tasks" : [
+        "video-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "SkyReels V2 DF 14B 540P",
+          "downloadBytes" : 80390081408,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 11361820672,
+                  "checkpoint" : 22723641344,
+                  "float32" : 22723641344
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder",
+                "widenedPrecision" : "float32"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 28830768230,
+                  "checkpoint" : 57661536460,
+                  "float32" : 57661536460,
+                  "loaded" : 57661536460
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 702788608,
+                  "checkpoint" : 1405577216,
+                  "float32" : 1405577216
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 28111544320,
+                  "checkpoint" : 56223088640,
+                  "float32" : 56223088640
+                },
+                "layerCount" : 40,
+                "quantizableElements" : 14051246080,
+                "title" : "transformer, vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 72890004419,
+          "parameterCount" : 20096294451,
+          "peakBytes" : 57661536460,
+          "precision" : "float32",
+          "registryName" : "skyreels-v2-df-14b-540p",
+          "residentBytes" : 57661536460,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 430,
+                "optional" : false,
+                "path" : "model_index.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 525,
+                "optional" : false,
+                "path" : "scheduler/scheduler_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 811,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 22476,
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 4548313,
+                "optional" : false,
+                "path" : "tokenizer/spiece.model",
+                "role" : "tokenizer",
+                "sha256" : "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+              },
+              {
+                "bytes" : 61786,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7079,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 561,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 97307,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 724,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 507591892,
+                "optional" : false,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "34d48e4314e985069934d2f43d397f48aa566fd3",
+            "repository" : "Skywork/SkyReels-V2-DF-14B-540P-Diffusers",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "SkyReels V2 DF 14B 720P",
+      "engine" : "mlx",
+      "family" : "skyreels-v2",
+      "id" : "skyreels-v2-df-14b-720p",
+      "inputModalities" : [
+        "text",
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "What to film.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What to steer away from.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "An image the clip starts from, resized to the clip's size.",
+          "key" : "image",
+          "required" : false,
+          "title" : "First frame",
+          "valueType" : "image"
+        },
+        {
+          "help" : "An image the clip ends at, beside a first frame; the clip then runs as one window.",
+          "key" : "NFKMLXInputLastImage",
+          "required" : false,
+          "title" : "Last frame"
+        },
+        {
+          "help" : "A video the clip continues from its last frames; the result holds the video first.",
+          "key" : "NFKMLXInputSourceVideo",
+          "required" : false,
+          "title" : "Source video"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "name" : "Skywork Community License",
+        "note" : "Use restrictions apply.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/Skywork/SkyReels-V2-DF-14B-720P-Diffusers/blob/main/LICENSE"
+      },
+      "memoryModel" : {
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "text_encoder" : "bfloat16",
+          "transformer" : "loaded"
+        }
+      },
+      "options" : [
+        {
+          "default" : 97,
+          "help" : "The frames generated.",
+          "key" : "frameCount",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Frames"
+        },
+        {
+          "default" : 960,
+          "help" : "The clip width in pixels.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 544,
+          "help" : "The clip height in pixels.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "default" : 24,
+          "help" : "The frame rate the clip is written at; the 1.3B release also reads it, 16 against any other.",
+          "key" : "framesPerSecond",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Frame rate"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 6,
+          "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "help" : "The shift of the sampler's schedule; 8, or 5 from a first frame, when absent.",
+          "key" : "NFKMLXParameterFlowShift",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Flow shift"
+        },
+        {
+          "default" : 0,
+          "help" : "The steps each causal block trails the one before it; 0 denoises every frame together.",
+          "key" : "NFKMLXParameterAutoregressiveStep",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Autoregressive step"
+        },
+        {
+          "default" : 1,
+          "help" : "The latent frames of a causal block, each attending its own block and the earlier ones.",
+          "key" : "NFKMLXParameterCausalBlockSize",
+          "kind" : "json",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Causal block"
+        },
+        {
+          "default" : 97,
+          "help" : "The frames one window holds; a longer clip grows window by window.",
+          "key" : "NFKMLXParameterBaseFrameCount",
+          "kind" : "json",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Window frames"
+        },
+        {
+          "default" : 0,
+          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+          "key" : "NFKMLXParameterOverlapFrameCount",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Overlap frames"
+        },
+        {
+          "default" : 0,
+          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+          "key" : "NFKMLXParameterPrefixNoiseCondition",
+          "kind" : "json",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Prefix noise"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 69023357132,
+                "residentBytes" : 69023357132
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 57661536460,
+                "residentBytes" : 57661536460
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 57661536460,
+                "residentBytes" : 57661536460
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 44488493260,
+                "residentBytes" : 44488493260
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 40975681740,
+                "residentBytes" : 40975681740
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39219275980,
+                "residentBytes" : 39219275980
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 37462870220,
+                "residentBytes" : 37462870220
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 35706464460,
+                "residentBytes" : 35706464460
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 33950058700,
+                "residentBytes" : 33950058700
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "video"
+      ],
+      "outputs" : [
+        {
+          "help" : "The generated clip as a QuickTime movie.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
+          "id" : "fast",
+          "requestDefaults" : {
+            "steps" : 25
+          },
+          "suggested" : true,
+          "title" : "Fast"
+        }
+      ],
+      "registryName" : "skyreels-v2-df-14b-720p",
+      "requirements" : {
+        "minimumMemoryBytes" : 72890004419,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A diffusion-forcing transformer that films a clip of any length from a prompt, a first frame, or a video it continues, each frame denoising on its own schedule.",
+      "tasks" : [
+        "video-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "SkyReels V2 DF 14B 720P",
+          "downloadBytes" : 80390081408,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 11361820672,
+                  "checkpoint" : 22723641344,
+                  "float32" : 22723641344
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder",
+                "widenedPrecision" : "float32"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 28830768230,
+                  "checkpoint" : 57661536460,
+                  "float32" : 57661536460,
+                  "loaded" : 57661536460
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 702788608,
+                  "checkpoint" : 1405577216,
+                  "float32" : 1405577216
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 28111544320,
+                  "checkpoint" : 56223088640,
+                  "float32" : 56223088640
+                },
+                "layerCount" : 40,
+                "quantizableElements" : 14051246080,
+                "title" : "transformer, vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 72890004419,
+          "parameterCount" : 20096294451,
+          "peakBytes" : 57661536460,
+          "precision" : "float32",
+          "registryName" : "skyreels-v2-df-14b-720p",
+          "residentBytes" : 57661536460,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 430,
+                "optional" : false,
+                "path" : "model_index.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 525,
+                "optional" : false,
+                "path" : "scheduler/scheduler_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 811,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 22476,
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 4548313,
+                "optional" : false,
+                "path" : "tokenizer/spiece.model",
+                "role" : "tokenizer",
+                "sha256" : "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+              },
+              {
+                "bytes" : 61786,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7079,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 561,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 97307,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 724,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 507591892,
+                "optional" : false,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "3d2ebd783060183743ef1d0ff884049aca4fe4f0",
+            "repository" : "Skywork/SkyReels-V2-DF-14B-720P-Diffusers",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "SMaLL-100",
       "engine" : "mlx",
       "family" : "m2m100",

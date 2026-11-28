@@ -1314,6 +1314,23 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(velocity.shape, [16, 2, 4, 8])
     }
 
+    // MARK: Diffusion forcing → long video (SkyReels V2)
+
+    func testDiffusionForcingTransformer() throws {
+        try requireMLXRuntime()
+        // The released generator assembles from its release directory through
+        // NFKMLXSkyReelsV2Generator.generator(directoryURL:residency:), then video(forPrompt:…) or inferenceBackend().
+        // Here a tiny SkyReels V2 transformer predicts one velocity for a 4-frame latent whose frames read their own
+        // timesteps, at a frame-rate class, under block-causal attention over 2-frame blocks.
+        NFKMLXRandom.seed(19)
+        let net = NFKMLXWanTransformerNet(NFKMLXWanConfiguration(
+            inChannels: 16, heads: 2, headDim: 24, layers: 2, ffnDim: 96, textDim: 10, formsSinusoidsInFloat64: true,
+            injectsSampleInfo: true))
+        let velocity = net(MLXRandom.normal([16, 4, 4, 6]), text: MLXRandom.normal([512, 10]),
+                           frameTimesteps: [0, 0, 750, 999], frameRateClass: 1, causalBlockFrames: 2)
+        XCTAssertEqual(velocity.shape, [16, 4, 4, 6])
+    }
+
     // MARK: Control video, start and end images, or a camera → video (Wan 2.2 Fun)
 
     func testControlledVideoPipeline() throws {

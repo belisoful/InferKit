@@ -34309,5 +34309,269 @@ CHECKPOINT_MODELS["wan_dancer_pipeline"] = run_wan_dancer_pipeline
 CHECKPOINT_MODELS["wan_dancer_lora_diffsynth"] = run_wan_dancer_lora_diffsynth
 
 
+def run_skyreels_v2_pipeline(image, checkpoint):
+    """SkyReels V2 diffusion forcing, from diffusers' own `SkyReelsV2DiffusionForcingPipeline`,
+    `SkyReelsV2DiffusionForcingImageToVideoPipeline`, and `SkyReelsV2DiffusionForcingVideoToVideoPipeline`, end to
+    end over a release directory.
+
+    `--checkpoint` is a test-dev release (`Tools/skyreels-v2-testdev/make_testdev.py`): the 1.3B release's layout,
+    file names, keys, stored types, and `inject_sample_info` at a small geometry with seeded random weights. Every
+    component loads through its own class and runs at float32. Clips are 32 × 48 (latents 4 × 6); each run sets the
+    scheduler's flow shift as the pipelines' documentation does (8 for text and video, 5 for an image):
+
+    - `t2v`: 17 frames, four steps, guidance 6, frame rate 24, every frame stepping together;
+    - `async`: 21 frames (six latent frames), `ar_step` 2 over causal blocks of two frames;
+    - `long`: 33 frames over 17-frame windows with a 9-frame overlap, the prefix noised to 20, frame rate 16;
+    - `i2v`, `i2v_last`: 17 frames from a 40 × 56 picture, and again ending at a second picture;
+    - `i2v_long`: 33 frames from the picture over 17-frame windows with a 9-frame overlap, the prefix noised to 20;
+    - `v2v`: 45 frames continuing a 13-frame 40 × 56 video over 21-frame windows with a 9-frame overlap, causal
+      blocks of two frames, the prefix noised to 20, three steps.
+
+    Each run's record (`<run>.`) carries every starting-noise draw (`noise.<k>`), every prefix-noise draw
+    (`prefix_noise.<k>`), every transformer call's prediction and timesteps (`call.<k>`, `call_timestep.<k>`; the
+    conditioned and the unconditioned pass of each iteration), the latents the autoencoder decodes (`decode_input`,
+    de-normalized), and the clip (`video`, `[frames, height, width, 3]` in 0...1). `matrix.<case>.` holds
+    `generate_timestep_matrix`'s steps, updates, and intervals for five settings. `image` unused.
+    """
+    import types
+
+    import PIL.Image
+    from diffusers import (AutoencoderKLWan, SkyReelsV2DiffusionForcingImageToVideoPipeline,
+                           SkyReelsV2DiffusionForcingPipeline, SkyReelsV2DiffusionForcingVideoToVideoPipeline,
+                           SkyReelsV2Transformer3DModel, UniPCMultistepScheduler)
+    from diffusers.pipelines.skyreels_v2 import (pipeline_skyreels_v2_diffusion_forcing as t2v_module,
+                                                 pipeline_skyreels_v2_diffusion_forcing_i2v as i2v_module,
+                                                 pipeline_skyreels_v2_diffusion_forcing_v2v as v2v_module)
+    from transformers import AutoTokenizer, UMT5EncoderModel
+
+    # The pipelines' cleanup runs `ftfy.fix_text`, which leaves well-formed text as it is; the oracle environment
+    # carries no ftfy, and these prompts are well formed.
+    modules = (t2v_module, i2v_module, v2v_module)
+    for module in modules:
+        module.ftfy = types.SimpleNamespace(fix_text=lambda text: text)
+
+    transformer = SkyReelsV2Transformer3DModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+    components = dict(
+        transformer=transformer,
+        vae=AutoencoderKLWan.from_pretrained(checkpoint, subfolder="vae").float().eval(),
+        text_encoder=UMT5EncoderModel.from_pretrained(checkpoint, subfolder="text_encoder").float().eval(),
+        tokenizer=AutoTokenizer.from_pretrained(checkpoint, subfolder="tokenizer"),
+        scheduler=UniPCMultistepScheduler.from_pretrained(checkpoint, subfolder="scheduler"))
+    base_scheduler = components["scheduler"]
+    pipelines = {"t2v": SkyReelsV2DiffusionForcingPipeline(**components),
+                 "i2v": SkyReelsV2DiffusionForcingImageToVideoPipeline(**components),
+                 "v2v": SkyReelsV2DiffusionForcingVideoToVideoPipeline(**components)}
+
+    calls, timesteps = [], []
+
+    def recording(module, args, kwargs, output):
+        calls.append(output[0][0].detach().clone())
+        timesteps.append(kwargs["timestep"][0].detach().clone().to(torch.int64))
+    transformer.register_forward_hook(recording, with_kwargs=True)
+    decoded_inputs = []
+    vae_decode = components["vae"].decode
+
+    def recording_decode(z, *args, **kwargs):
+        decoded_inputs.append(z[0].detach().clone())
+        return vae_decode(z, *args, **kwargs)
+    components["vae"].decode = recording_decode
+
+    draws, prefix_draws = [], []
+    for module in modules:
+        original = module.randn_tensor
+
+        def recording_randn(*args, _original=original, **kwargs):
+            value = _original(*args, **kwargs)
+            draws.append(value[0].detach().clone())
+            return value
+        module.randn_tensor = recording_randn
+    randn_like = torch.randn_like
+
+    def recording_randn_like(value, *args, **kwargs):
+        drawn = randn_like(value, *args, **kwargs)
+        prefix_draws.append(drawn[0].detach().clone())
+        return drawn
+
+    generator = np.random.default_rng(47)
+    pictures = [(generator.random((40, 56, 3)) * 255).astype(np.uint8) for _ in range(2)]
+    source = [(generator.random((40, 56, 3)) * 255).astype(np.uint8) for _ in range(13)]
+    prompt, negative = "A paper boat drifts down a rain-soaked street, cinematic", "worst quality, blurry"
+    common = dict(prompt=prompt, negative_prompt=negative, height=32, width=48, max_sequence_length=512)
+    runs = [
+        ("t2v", "t2v", 8.0, dict(num_frames=17, num_inference_steps=4, guidance_scale=6.0, fps=24)),
+        ("async", "t2v", 8.0, dict(num_frames=21, num_inference_steps=4, guidance_scale=6.0, ar_step=2,
+                                   causal_block_size=2, fps=24)),
+        ("long", "t2v", 8.0, dict(num_frames=33, base_num_frames=17, overlap_history=9, addnoise_condition=20,
+                                  num_inference_steps=3, guidance_scale=6.0, fps=16)),
+        ("i2v", "i2v", 5.0, dict(image=PIL.Image.fromarray(pictures[0]), num_frames=17, num_inference_steps=4,
+                                 guidance_scale=5.0, fps=24)),
+        ("i2v_last", "i2v", 5.0, dict(image=PIL.Image.fromarray(pictures[0]),
+                                      last_image=PIL.Image.fromarray(pictures[1]), num_frames=17,
+                                      num_inference_steps=4, guidance_scale=5.0, fps=24)),
+        ("i2v_long", "i2v", 5.0, dict(image=PIL.Image.fromarray(pictures[0]), num_frames=33, base_num_frames=17,
+                                      overlap_history=9, addnoise_condition=20, num_inference_steps=3,
+                                      guidance_scale=5.0, fps=24)),
+        ("v2v", "v2v", 8.0, dict(video=[PIL.Image.fromarray(frame) for frame in source], num_frames=45,
+                                 base_num_frames=21, overlap_history=9, causal_block_size=2, addnoise_condition=20,
+                                 num_inference_steps=3, guidance_scale=6.0, fps=24)),
+    ]
+    extra = {"picture": torch.from_numpy(pictures[0]).contiguous(),
+             "last_picture": torch.from_numpy(pictures[1]).contiguous(),
+             "source": torch.from_numpy(np.stack(source)).contiguous()}
+    for name, kind, shift, arguments in runs:
+        pipeline = pipelines[kind]
+        pipeline.scheduler = UniPCMultistepScheduler.from_config(base_scheduler.config, flow_shift=shift)
+        pipeline.transformer.register_to_config(num_frame_per_block=1)
+        for store in (calls, timesteps, decoded_inputs, draws, prefix_draws):
+            store.clear()
+        torch.manual_seed(1234)
+        torch.randn_like = recording_randn_like
+        try:
+            with torch.no_grad():
+                video = pipeline(generator=torch.Generator().manual_seed(77), output_type="np", return_dict=False,
+                                 **common, **arguments)[0]
+        finally:
+            torch.randn_like = randn_like
+        for label, store in (("noise", draws), ("prefix_noise", prefix_draws), ("call", calls),
+                             ("call_timestep", timesteps)):
+            for index, value in enumerate(store):
+                extra[f"{name}.{label}.{index}"] = value.contiguous()
+        extra[f"{name}.decode_input"] = decoded_inputs[-1].contiguous()
+        extra[f"{name}.video"] = torch.from_numpy(np.asarray(video[0])).float().contiguous()
+        print(name, "calls", len(calls), "draws", len(draws), "prefix draws", len(prefix_draws),
+              "video", tuple(extra[f"{name}.video"].shape))
+
+    scheduler = UniPCMultistepScheduler.from_config(base_scheduler.config, flow_shift=8.0)
+    scheduler.set_timesteps(6)
+    template = scheduler.timesteps
+    extra["matrix.template"] = template.clone().to(torch.int64)
+    cases = {"sync": (5, 5, 0, 0, 1), "wave": (6, 6, 2, 0, 2), "slide": (10, 5, 3, 0, 1),
+             "prefix": (10, 4, 5, 2, 2), "ready": (8, 8, 1, 3, 1)}
+    for case, (frames, base, ar_step, ready, block) in cases.items():
+        steps, _, updates, intervals = pipelines["t2v"].generate_timestep_matrix(
+            frames, template, base, ar_step, ready, block)
+        extra[f"matrix.{case}.settings"] = torch.tensor([frames, base, ar_step, ready, block], dtype=torch.int64)
+        extra[f"matrix.{case}.steps"] = steps.to(torch.int64).contiguous()
+        extra[f"matrix.{case}.updates"] = updates.to(torch.int64).contiguous()
+        extra[f"matrix.{case}.intervals"] = torch.tensor(intervals, dtype=torch.int64)
+    with torch.no_grad():
+        embeds, negative_embeds = pipelines["t2v"].encode_prompt(prompt=prompt, negative_prompt=negative,
+                                                                 do_classifier_free_guidance=True,
+                                                                 max_sequence_length=512)
+    extra.update({"prompt_embeds": embeds[0].contiguous(), "negative_embeds": negative_embeds[0].contiguous()})
+    globals()["_extra"] = extra
+    return extra["t2v.decode_input"].clone()
+
+
+CHECKPOINT_MODELS["skyreels_v2_pipeline"] = run_skyreels_v2_pipeline
+
+
+def run_skyreels_v2_lora_finetrainers(image, checkpoint):
+    """finetrainers' Wan LoRA objective over SkyReels V2's own transformer (huggingface/finetrainers at 684c0db,
+    `IK_FINETRAINERS_SRC` on PYTHONPATH), under the `wantrain-finetrainers` env. SkyReels publishes no trainer, so
+    the recipe is finetrainers' Wan recipe run on the release's diffusers `SkyReelsV2Transformer3DModel`, the clip's
+    frame-rate class reaching it through `WanModelSpecification.forward`'s pass-through of the latent conditions.
+
+    `--checkpoint` is the SkyReels test-dev release (`Tools/skyreels-v2-testdev/make_testdev.py`); its transformer
+    loads at float32 and peft adapts it as finetrainers' trainer does (`LoraConfig(r=4, lora_alpha=8,
+    init_lora_weights=True, target_modules="blocks.*(to_q|to_k|to_v|to_out.0)")`, the up weights redrawn so every
+    adapter has a gradient). Two cases, `fast.` (frame-rate class 1, any rate but 16) and `slow.` (class 0), each
+    draw `σ` by `prepare_sigmas` (`logit_normal` over the unshifted table), run `WanModelSpecification.forward` on
+    seeded random moments normalized by the release's latent statistics, take the trainer's loss
+    (`prepare_loss_weights`, a weighted MSE), and record its inputs, prediction, loss, and every adapter's gradient.
+    The adapter saves as finetrainers saves it (`file::`, `file_metadata::`), and `adapted` is the adapted model's
+    prediction at the `fast.` input, which a merge of that file reproduces. `image` unused.
+    """
+    import json as json_module
+    from unittest import mock
+
+    sys.modules.setdefault("decord", mock.MagicMock())
+    import peft.tuners.lora.torchao
+    peft.tuners.lora.torchao.is_torchao_available = lambda: False
+    from diffusers import FlowMatchEulerDiscreteScheduler, SkyReelsV2Transformer3DModel
+    from finetrainers.models.wan.base_specification import WanModelSpecification
+    from finetrainers.utils.diffusion import prepare_loss_weights, prepare_sigmas
+    from peft import LoraConfig
+    from peft.utils import get_peft_model_state_dict
+
+    model = SkyReelsV2Transformer3DModel.from_pretrained(checkpoint, subfolder="transformer").float()
+    with open(os.path.join(checkpoint, "vae/config.json")) as handle:
+        vae = json.load(handle)
+    target = "blocks.*(to_q|to_k|to_v|to_out.0)"
+    model.add_adapter(LoraConfig(r=4, lora_alpha=8, init_lora_weights=True, target_modules=target))
+    generator = torch.Generator().manual_seed(182)
+    for name, parameter in model.named_parameters():
+        if "lora_B" in name:
+            parameter.data = torch.randn(parameter.shape, generator=generator) * 0.1
+    extra = {}
+    adapters = {name: module for name, module in model.named_modules()
+                if hasattr(module, "lora_A") and "default" in getattr(module, "lora_A", {})}
+    for name, module in adapters.items():
+        extra[f"lora::{name}.lora_a"] = module.lora_A["default"].weight.detach().t().contiguous().float()
+        extra[f"lora::{name}.lora_b"] = module.lora_B["default"].weight.detach().t().contiguous().float()
+    extra["lora_scale"] = torch.tensor([8 / 4])
+
+    scheduler = FlowMatchEulerDiscreteScheduler()
+    table = scheduler.sigmas.clone().float()
+    latents_mean = torch.tensor(vae["latents_mean"])
+    latents_std = 1.0 / torch.tensor(vae["latents_std"])
+    stub = type("Specification", (), {"transformer_config": {}})()
+    stub._normalize_latents = WanModelSpecification._normalize_latents
+    shape = (16, 3, 4, 6)
+    for case, rate, seed in (("fast", 1, 183), ("slow", 0, 193)):
+        model.zero_grad()
+        inputs = torch.Generator().manual_seed(seed)
+        latent = torch.randn(*shape, generator=inputs)
+        log_variance = torch.randn(*shape, generator=inputs) * 0.5 - 2
+        text = torch.randn(512, 32, generator=inputs)
+        sigma = prepare_sigmas(scheduler, table, 1, 1000, "logit_normal", 0.0, 1.0,
+                               generator=torch.Generator().manual_seed(seed + 1))
+        captured = {}
+        handle = model.register_forward_pre_hook(
+            lambda m, args, kwargs: captured.update(noisy=kwargs["hidden_states"].detach().clone(),
+                                                    timestep=kwargs["timestep"].detach().clone()), with_kwargs=True)
+        moments = torch.cat([latent, log_variance], dim=0).unsqueeze(0)
+        pred, target_value, _ = WanModelSpecification.forward(
+            stub, transformer=model, condition_model_conditions={"encoder_hidden_states": text.unsqueeze(0)},
+            latent_model_conditions={"latents": moments, "latents_mean": latents_mean.view(1, -1, 1, 1, 1),
+                                     "latents_std": latents_std.view(1, -1, 1, 1, 1), "fps": [rate]},
+            sigmas=sigma.view(-1, 1, 1, 1, 1), generator=torch.Generator().manual_seed(seed + 2))
+        handle.remove()
+        weights = prepare_loss_weights(scheduler, sigmas=sigma.view(-1, 1, 1, 1, 1), flow_weighting_scheme="logit_normal")
+        loss = (weights.float() * (pred.float() - target_value.float()) ** 2).flatten(1).mean(1).mean()
+        loss.backward()
+        mean = (latent - latents_mean.view(-1, 1, 1, 1)) * latents_std.view(-1, 1, 1, 1)
+        spread = (log_variance - latents_mean.view(-1, 1, 1, 1)) * latents_std.view(-1, 1, 1, 1)
+        s = sigma.view(()).item()
+        clean = captured["noisy"][0] - s * target_value[0]
+        noise = target_value[0] + clean
+        std = torch.exp(0.5 * spread.clamp(-30.0, 20.0))
+        extra.update({f"{case}.rate": torch.tensor([rate]), f"{case}.sigma": sigma.contiguous(),
+                      f"{case}.timestep": captured["timestep"].float().contiguous(),
+                      f"{case}.latent": mean.contiguous(), f"{case}.log_variance": spread.contiguous(),
+                      f"{case}.epsilon": ((clean - mean) / std).contiguous(), f"{case}.noise": noise.contiguous(),
+                      f"{case}.text": text.contiguous(), f"{case}.noisy": captured["noisy"][0].contiguous(),
+                      f"{case}.prediction": pred[0].detach().float().contiguous(),
+                      f"{case}.loss": loss.detach().reshape(1)})
+        for name, module in adapters.items():
+            extra[f"{case}.grad::{name}.lora_a"] = module.lora_A["default"].weight.grad.detach().t().contiguous().float()
+            extra[f"{case}.grad::{name}.lora_b"] = module.lora_B["default"].weight.grad.detach().t().contiguous().float()
+        print(case, "sigma", s, "loss", float(loss), "adapters", len(adapters))
+
+    for key, value in get_peft_model_state_dict(model).items():
+        extra[f"file::transformer.{key}"] = value.detach().float().contiguous()
+    configuration = {"r": 4, "lora_alpha": 8, "init_lora_weights": True, "target_modules": target}
+    extra["file_metadata::lora_config"] = torch.tensor(list(json_module.dumps(configuration).encode()), dtype=torch.uint8)
+    with torch.no_grad():
+        adapted = model(hidden_states=extra["fast.noisy"].unsqueeze(0), encoder_hidden_states=extra["fast.text"].unsqueeze(0),
+                        timestep=extra["fast.timestep"].long(), fps=[1], return_dict=False)[0]
+    extra["adapted"] = adapted[0].float().contiguous()
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["fast.prediction"].clone()
+
+
+CHECKPOINT_MODELS["skyreels_v2_lora_finetrainers"] = run_skyreels_v2_lora_finetrainers
+
+
 if __name__ == "__main__":
     sys.exit(main())

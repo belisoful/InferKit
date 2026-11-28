@@ -1,0 +1,188 @@
+//
+//  NFKMLXSkyReelsV2Backend.swift
+//  InferKitMLX
+//
+//  SkyReels V2 diffusion forcing behind the InferKit contract: text-to-video, image-to-video, and video extension.
+//
+//  Introduced in InferKit 0.4.0.
+//
+
+import CoreGraphics
+import Foundation
+import InferKit
+import MLX
+
+extension NFKMLXVideoInputKey {
+    /// The video a video-to-video generator continues (an `NFKVideoAsset` with a file URL). SkyReels V2 reads it.
+    /// Introduced in InferKit 0.4.0.
+    @objc public static let sourceVideo = "NFKMLXInputSourceVideo"
+}
+
+extension NFKMLXGenerationParameterKey {
+    /// The iterations each causal block of a diffusion-forcing clip trails the one before it (`NSNumber` integer,
+    /// the reference's `ar_step`); 0 steps every frame together. Introduced in InferKit 0.4.0.
+    @objc public static let autoregressiveStep = "NFKMLXParameterAutoregressiveStep"
+    /// The latent frames of a diffusion-forcing causal block (`NSNumber` integer, `causal_block_size`).
+    /// Introduced in InferKit 0.4.0.
+    @objc public static let causalBlockSize = "NFKMLXParameterCausalBlockSize"
+    /// The frames one window of a long clip holds (`NSNumber` integer, `base_num_frames`). Introduced in
+    /// InferKit 0.4.0.
+    @objc public static let baseFrameCount = "NFKMLXParameterBaseFrameCount"
+    /// The frames each later window reads back from the one before (`NSNumber` integer, `overlap_history`); 0 runs
+    /// a clip as one window. Introduced in InferKit 0.4.0.
+    @objc public static let overlapFrameCount = "NFKMLXParameterOverlapFrameCount"
+    /// The timestep a clean prefix reads under a matching blend of noise (`NSNumber` integer,
+    /// `addnoise_condition`), 0 for none. Introduced in InferKit 0.4.0.
+    @objc public static let prefixNoiseCondition = "NFKMLXParameterPrefixNoiseCondition"
+}
+
+extension NFKMLXSkyReelsV2Generator {
+
+    /// The request inputs the backend reads.
+    static let backendInputKeys: Set<String> = [NFKInputPrompt, NFKInputNegativePrompt, NFKInputImage,
+                                                NFKMLXVideoInputKey.lastImage, NFKMLXVideoInputKey.sourceVideo]
+
+    /// The request parameters the backend reads.
+    static let backendParameterKeys: Set<String> = [
+        NFKParameterFrameCount, NFKParameterWidth, NFKParameterHeight, NFKParameterFramesPerSecond, NFKParameterSeed,
+        NFKParameterSteps, NFKParameterGuidanceScale, NFKMLXGenerationParameterKey.flowShift,
+        NFKMLXGenerationParameterKey.autoregressiveStep, NFKMLXGenerationParameterKey.causalBlockSize,
+        NFKMLXGenerationParameterKey.baseFrameCount, NFKMLXGenerationParameterKey.overlapFrameCount,
+        NFKMLXGenerationParameterKey.prefixNoiseCondition,
+    ]
+
+    /// The generator behind the InferKit contract.
+    ///
+    /// @discussion The backend reads `NFKInputPrompt` (required) and `NFKInputNegativePrompt`. Its mode follows its
+    /// inputs:
+    /// - an image under `NFKInputImage` (and a last one under ``NFKMLXVideoInputKey/lastImage``) → image-to-video;
+    /// - a video under ``NFKMLXVideoInputKey/sourceVideo`` → video extension, the result holding the source first;
+    /// - neither → text-to-video.
+    ///
+    /// It returns an `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`.
+    /// Parameters: `NFKParameterFrameCount` (97, or 120 for an extension), `NFKParameterWidth` (960),
+    /// `NFKParameterHeight` (544), `NFKParameterFramesPerSecond` (``framesPerSecond``, the movie's rate and the rate
+    /// the 1.3B transformer reads), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
+    /// `NFKParameterGuidanceScale` (``guidance``, or ``imageGuidance`` for image-to-video),
+    /// ``NFKMLXGenerationParameterKey/flowShift`` (``flowShift`` or ``imageFlowShift``),
+    /// ``NFKMLXGenerationParameterKey/autoregressiveStep`` (``arStep``),
+    /// ``NFKMLXGenerationParameterKey/causalBlockSize`` (``causalBlockSize``),
+    /// ``NFKMLXGenerationParameterKey/baseFrameCount`` (``baseFrames``),
+    /// ``NFKMLXGenerationParameterKey/overlapFrameCount`` (``overlapHistory``), and
+    /// ``NFKMLXGenerationParameterKey/prefixNoiseCondition`` (``addNoiseCondition``). A request's values apply to
+    /// that request only. Introduced in InferKit 0.4.0.
+    @objc(inferenceBackend)
+    public func inferenceBackend() -> any NFKInferenceBackend {
+        NFKMLXGenerationBackend(identifier: Self.modelName, inputKeys: Self.backendInputKeys,
+                                parameterKeys: Self.backendParameterKeys,
+                                outputKeys: [NFKOutputVideo]) { [self] request, job in
+            let prompt = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
+            let negative = NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt)
+            func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
+            let image = try NFKMLXGenerationBackend.image(request, NFKInputImage)
+            let lastImage = try NFKMLXGenerationBackend.image(request, NFKMLXVideoInputKey.lastImage)
+            let source = try NFKMLXWanFunGenerator.video(request, NFKMLXVideoInputKey.sourceVideo)
+            if image != nil, source != nil {
+                throw NFKMLXError.unsupportedConfiguration("a request starts at an image or continues a video, not both")
+            }
+            if lastImage != nil, image == nil {
+                throw NFKMLXError.unsupportedConfiguration("a last image needs a first one under NFKInputImage")
+            }
+            let saved = (steps, guidance, imageGuidance, flowShift, imageFlowShift, arStep)
+            let savedWindow = (causalBlockSize, baseFrames, overlapHistory, addNoiseCondition, framesPerSecond)
+            defer {
+                (steps, guidance, imageGuidance, flowShift, imageFlowShift, arStep) = saved
+                (causalBlockSize, baseFrames, overlapHistory, addNoiseCondition, framesPerSecond) = savedWindow
+            }
+            steps = parameter(NFKParameterSteps)?.intValue ?? steps
+            if let scale = parameter(NFKParameterGuidanceScale)?.floatValue {
+                (guidance, imageGuidance) = (scale, scale)
+            }
+            if let shift = parameter(NFKMLXGenerationParameterKey.flowShift)?.floatValue {
+                (flowShift, imageFlowShift) = (shift, shift)
+            }
+            arStep = parameter(NFKMLXGenerationParameterKey.autoregressiveStep)?.intValue ?? arStep
+            causalBlockSize = parameter(NFKMLXGenerationParameterKey.causalBlockSize)?.intValue ?? causalBlockSize
+            baseFrames = parameter(NFKMLXGenerationParameterKey.baseFrameCount)?.intValue ?? baseFrames
+            overlapHistory = parameter(NFKMLXGenerationParameterKey.overlapFrameCount)?.intValue ?? overlapHistory
+            addNoiseCondition = parameter(NFKMLXGenerationParameterKey.prefixNoiseCondition)?.intValue ?? addNoiseCondition
+            framesPerSecond = parameter(NFKParameterFramesPerSecond)?.intValue ?? framesPerSecond
+            let width = parameter(NFKParameterWidth)?.intValue ?? 960
+            let height = parameter(NFKParameterHeight)?.intValue ?? 544
+            let seed = NFKMLXGenerationBackend.seed(request)
+            job.reportProgress(0)
+            let clip: MLXArray
+            if let image {
+                clip = try video(forPrompt: prompt, image: image, lastImage: lastImage, negativePrompt: negative,
+                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 97, width: width, height: height,
+                                 seed: seed)
+            } else if let source {
+                clip = try video(forPrompt: prompt, extending: try Self.clip(source.frames), negativePrompt: negative,
+                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 120, width: width, height: height,
+                                 seed: seed)
+            } else {
+                clip = try video(forPrompt: prompt, negativePrompt: negative,
+                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 97, width: width, height: height,
+                                 seed: seed)
+            }
+            if job.status == .cancelled { return nil }
+            let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: Double(framesPerSecond),
+                                                                 identifier: Self.modelName)
+            job.reportProgress(1)
+            return result
+        }
+    }
+
+    // MARK: Backend factories
+
+    /// Assembles the model from a downloaded release directory, held as ``NFKMLXResidency/automatic`` decides,
+    /// behind the InferKit contract (``inferenceBackend()``). Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:error:)
+    public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
+        try generator(directoryURL: directoryURL).inferenceBackend()
+    }
+
+    /// ``backend(directoryURL:)`` holding the stages as `residency` says. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:residency:error:)
+    public static func backend(directoryURL: URL, residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+        try generator(directoryURL: directoryURL, residency: residency).inferenceBackend()
+    }
+
+    /// ``backend(directoryURL:residency:)`` with the transformer at `precision` and its block weights packed to
+    /// `quantizationBits`, as ``generator(directoryURL:residency:precision:quantizationBits:)`` reads them.
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:residency:precision:quantizationBits:error:)
+    public static func backend(directoryURL: URL, residency: NFKMLXResidency, precision: NFKMLXWeightPrecision,
+                               quantizationBits: Int) throws -> any NFKInferenceBackend {
+        try generator(directoryURL: directoryURL, residency: residency, precision: precision,
+                      quantizationBits: quantizationBits).inferenceBackend()
+    }
+
+    /// Downloads a release (``releaseRepo`` when `repo` is nil, ``largeReleaseRepo``, or
+    /// ``highResolutionReleaseRepo``) and returns the model behind the InferKit contract. The call blocks on the
+    /// network; run it off the main and render threads. Introduced in InferKit 0.4.0.
+    @objc(backendWithRepo:revision:cacheDirectoryURL:residency:error:)
+    public static func backend(repo: String?, revision: String?, cacheDirectoryURL: URL?,
+                               residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+        try NFKMLXBuildHolds.keeping {
+            try generator(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
+                          residency: residency).inferenceBackend()
+        }
+    }
+
+    /// The asynchronous form of ``backend(repo:revision:cacheDirectoryURL:residency:)``. The handler runs on a
+    /// background queue. Introduced in InferKit 0.4.0.
+    @objc(backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:)
+    public static func backend(repo: String?, revision: String?, cacheDirectoryURL: URL?, residency: NFKMLXResidency,
+                               completionHandler: @escaping ((any NFKInferenceBackend)?, Error?) -> Void) {
+        NFKMLXReleaseDownload.async(completionHandler) {
+            try backend(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL, residency: residency)
+        }
+    }
+
+    /// Registers the backend under ``modelName``. The registry's URL is the release directory; nil is refused.
+    /// Introduced in InferKit 0.4.0.
+    @objc public static func register() {
+        NFKMLXGenerationBackend.registerDirectoryModel(modelName) { try backend(directoryURL: $0) }
+    }
+}

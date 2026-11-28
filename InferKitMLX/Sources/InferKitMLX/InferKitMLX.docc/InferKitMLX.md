@@ -645,6 +645,7 @@ The figures have three limits:
 - ``NFKMLXWanDancerPicture``
 - ``NFKMLXWanDancerKeyframeVideo``
 - ``NFKMLXWanDancerTrainingExample``
+- ``NFKMLXSkyReelsV2Generator``
 - ``NFKMLXQwenImageGenerator``
 - ``NFKMLXQwenImage``
 - ``NFKMLXQwenImageNet``
