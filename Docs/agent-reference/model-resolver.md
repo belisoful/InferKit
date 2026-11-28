@@ -250,7 +250,9 @@ The loaders below read one release, or a model type no judge can tell apart, and
   a `config.yaml` with no `model_type`, and a tetrahedral grid from its code repository), and TRELLIS (four
   releases with a `pipeline.json` and per-checkpoint JSON, no `model_type`, read and refused field by field by
   `NFKMLXTrellisRelease`), and Self-Forcing (one release, a pickle checkpoint of `generator_ema` beside Wan 2.1 T2V
-  1.3B's original layout, whose `config.json` states the base's `model_type` `t2v`).
+  1.3B's original layout, whose `config.json` states the base's `model_type` `t2v`), and Krea Realtime (one release,
+  a `CausalWanModel` whose `config.json` states `model_type` `t2v` as every original Wan text-to-video
+  configuration does, so the type tells it from no other Wan release).
 - The diffusers pipelines state `_class_name`, not `model_type`, so no repository matches them by type.
   Wan 2.2 Animate 2 is one of them: its two releases share one geometry and differ in the scheduler. SkyReels V2
   diffusion forcing is another: its loader reads the Wan transformer config and refuses a `_class_name` other than

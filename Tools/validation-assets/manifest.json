@@ -3914,6 +3914,55 @@
       "note": "Wan2.1-T2V-14B (Apache-2.0, @a064a6c7): only the config the DMD trainer's teacher reads, which make_testdev.py reduces to the teacher's test-dev geometry."
     },
     {
+      "key": "KREA_RT",
+      "repo": "krea/krea-realtime-video",
+      "revision": "9a2ceea280e5d584c6a28d384a9c19e38c810f8c",
+      "directory": "../InferKit/krea-realtime-video",
+      "files": [
+        "README.md",
+        "__init__.py",
+        "before_denoise.py",
+        "decoders.py",
+        "denoise.py",
+        "encoders.py",
+        "modular_blocks.py",
+        "modular_config.json",
+        "modular_model_index.json",
+        "transformer/__init__.py",
+        "transformer/attention.py",
+        "transformer/causal_model.py",
+        "transformer/config.json",
+        "transformer/model.py",
+        "transformer/diffusion_pytorch_model.safetensors.index.json"
+      ],
+      "config": {
+        "IK_VAL_KREA_RT_CODE": "",
+        "IK_VAL_KREA_REALTIME_FILES": ""
+      },
+      "note": "Krea Realtime 14B (Apache-2.0, @9a2ceea2): the modular pipeline's code (WanRTBlocks, the inference reference) and the transformer's config and shard index; the transformer (28.6 GB at float16, three shards, or krea-realtime-video-14b.safetensors under model.) is held by shape under shapes/krea-realtime-14b. The end-to-end parity runs on a test-dev release at a small geometry with seeded random weights: Tools/krea-rt-testdev/make_testdev.py --release <this directory> --base <the next entry> --out <dir> (the videoxfun env, IK_VAL_KREA_RT_CODE set) -> IK_VAL_KREA_RT_TESTDEV, krea-realtime-video/ beside Wan2.1-T2V-14B-Diffusers/. Records: run_reference.py krea_rt_pipeline (the videoxfun env) and krea_rt_lora_diffsynth (the wantrain_diffsynth env) --checkpoint <test-dev dir> -> IK_PARITY_KREA_RT_PIPELINE and IK_PARITY_KREA_RT_LORA_DIFFSYNTH. krea-ai/realtime-video @acf4b7b (CC BY-NC-SA 4.0, the inference server and Krea's training code, IK_VAL_KREA_RT_REPO) is kept beside the sources and is not a reference."
+    },
+    {
+      "key": "KREA_RT_WAN21_T2V_14B_DIFFUSERS",
+      "repo": "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+      "revision": "38ec498cb3208fb688890f8cc7e94ede2cbd7f68",
+      "directory": "../InferKit/Wan2.1-T2V-14B-Diffusers",
+      "files": [
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "tokenizer/special_tokens_map.json",
+        "tokenizer/spiece.model",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "transformer/config.json",
+        "vae/config.json"
+      ],
+      "config": {
+        "IK_VAL_WAN21_T2V_14B_CONFIGS": ""
+      },
+      "note": "Wan2.1-T2V-14B-Diffusers (Apache-2.0, @38ec498c): the configs and the tokenizer of the components Krea Realtime's modular_model_index.json names (umT5-XXL, the Wan 2.1 autoencoder, the scheduler), no weights; make_testdev.py reduces them to the test-dev geometry."
+    },
+    {
       "key": "QWEN_IMAGE",
       "repo": "Qwen/Qwen-Image-2.1",
       "directory": "qwen-image-2.1",
@@ -6734,7 +6783,8 @@
       "modes": [
         "wan_fun_pipeline",
         "wan_vace_fun_pipeline",
-        "wan_fun_lora_videoxfun"
+        "wan_fun_lora_videoxfun",
+        "krea_rt_pipeline"
       ]
     },
     "wans2v": {
@@ -7082,7 +7132,8 @@
         "wan_lora_diffsynth",
         "wan_lora_diffsynth_experts",
         "wan_animate_lora_diffsynth",
-        "wan_dancer_lora_diffsynth"
+        "wan_dancer_lora_diffsynth",
+        "krea_rt_lora_diffsynth"
       ]
     },
     "wantrain_musubi": {
@@ -8414,6 +8465,18 @@
       "record": "reference/self-forcing-dmd.safetensors",
       "environment": "wans2v",
       "command": "self_forcing_dmd --checkpoint $IK_VAL_SELF_FORCING_TESTDEV (the reference's DMD generator_loss and critic_loss under trainer/distillation.py's update loop at float32 over 21-frame rollouts at 4 x 6: AdamW at the configuration's rates, betas, and weight decay, clipped to 10, the generator every fifth iteration and the critic every one, the EMA from iteration 2; seven iterations over two prompts with every draw in order, each iteration's losses and norms, the first update's gradients, and the final generator, critic, and EMA)"
+    },
+    {
+      "key": "IK_PARITY_KREA_RT_PIPELINE",
+      "record": "reference/krea-rt-pipeline.safetensors",
+      "environment": "videoxfun",
+      "command": "krea_rt_pipeline --checkpoint $IK_VAL_KREA_RT_TESTDEV (the release's own WanRTBlocks called once per block with a carried PipelineState, through Tools/krea-rt-testdev/krea_rt_shims.py, at float32 over the test-dev release at 32 x 48: text to video over 4 blocks and 4 steps, video to video over 3 blocks and 6 steps at strength 0.7 from a 33-frame input, and streamed video to video over 3 blocks at 0.6 with 12 input frames a block; the prompt features, the starting latents, every input and step noise, every transformer call's input, timestep, start, prediction, and whether it rebuilds the cache, every re-encoded context frame, every block's latent, the clip, and the denoising timesteps)"
+    },
+    {
+      "key": "IK_PARITY_KREA_RT_LORA_DIFFSYNTH",
+      "record": "reference/krea-rt-lora-diffsynth.safetensors",
+      "environment": "wantrain_diffsynth",
+      "command": "krea_rt_lora_diffsynth --checkpoint $IK_VAL_KREA_RT_TESTDEV (DiffSynth-Studio's FlowMatchSFTLoss over model_fn_wan_video and its WanModel, loaded from the test-dev's single file through WanVideoDiTStateDictConverter, under its LoRA at rank 4, alpha 8 on q,k,v,o,ffn.0,ffn.2: the draws, the inputs, the prediction, the loss, and every adapter's initialization and gradient)"
     },
     {
       "key": "IK_PARITY_WAN_DANCER_LORA_DIFFSYNTH",

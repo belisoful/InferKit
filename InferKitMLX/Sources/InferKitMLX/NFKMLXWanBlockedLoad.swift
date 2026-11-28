@@ -26,19 +26,23 @@ enum NFKMLXWanBlockedLoad {
         (key, value.ndim == 5 ? value.transposed(0, 2, 3, 4, 1) : value)
     }
 
-    /// What the transformer holds at `precision`, each block counted as a repeated layer.
-    static func footprint(directory: URL, precision: NFKMLXWeightPrecision) throws -> NFKMLXStageFootprint {
+    /// What the transformer holds at `precision`, each block counted as a repeated layer. `rename` maps a stored key
+    /// to its module key, as ``load(into:blocks:fromDirectory:precision:streamed:bits:groupSize:adapters:rename:adapt:)``
+    /// takes it.
+    static func footprint(directory: URL, precision: NFKMLXWeightPrecision,
+                          rename: @escaping (String) -> String = { $0 }) throws -> NFKMLXStageFootprint {
         try NFKMLXLayerStream.footprint(directory: directory, precision: precision, includes: { _ in true },
-                                        layerOf: { block(ofKey: $0)?.layer })
+                                        layerOf: { block(ofKey: rename($0))?.layer })
     }
 
     /// What the transformer holds with every block's linear layers packed to `bits` at `groupSize`: each
     /// packed matrix as its words plus a scale and a bias per group, everything else at `precision`.
-    static func quantizedFootprint(directory: URL, precision: NFKMLXWeightPrecision, bits: Int,
-                                   groupSize: Int) throws -> NFKMLXStageFootprint {
+    static func quantizedFootprint(directory: URL, precision: NFKMLXWeightPrecision, bits: Int, groupSize: Int,
+                                   rename: (String) -> String = { $0 }) throws -> NFKMLXStageFootprint {
         var layers = [Int: Int](), fixed = 0
         for url in try NFKMLXReleaseWeights.files(inDirectory: directory) {
-            for (key, entry) in try NFKMLXSafetensors.entries(inFile: url) {
+            for (stored, entry) in try NFKMLXSafetensors.entries(inFile: url) {
+                let key = rename(stored)
                 let element = precision == .float32 ? 4 : (NFKMLXSafetensors.dtype(entry.dtype)?.size ?? 2)
                 let count = entry.shape.reduce(1, *)
                 let packs = (block(ofKey: key) != nil || key.hasPrefix("vace_blocks.")) && key.hasSuffix(".weight")

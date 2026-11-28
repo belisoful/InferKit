@@ -307,6 +307,14 @@ extension NFKMLXLoadPlan {
                                                      NFKMLXWanOriginalRelease.wan21AutoencoderFile: .float32],
                                        stages: [[NFKMLXWanOriginalRelease.textEncoderFile],
                                                 ["checkpoints", NFKMLXWanOriginalRelease.wan21AutoencoderFile]]),
+        // Krea Realtime holds umT5 alone, then its float16 transformer beside the autoencoder. The precision option
+        // converts the transformer alone.
+        "krea-realtime": {
+            var plan = NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
+                                      stages: [["text_encoder"], ["transformer", "vae"]])
+            plan.castDirectories = ["transformer"]
+            return plan
+        }(),
         // Each expert is a stage of its own after the autoencoder's, and umT5 counts as Wan's does.
         "wan-a14b": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
                                    stages: [["text_encoder"], ["vae"], ["transformer"], ["transformer_2"]]),

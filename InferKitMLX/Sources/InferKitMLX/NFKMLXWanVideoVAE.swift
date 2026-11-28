@@ -95,6 +95,11 @@ public struct NFKMLXWanVAEConfiguration: Sendable {
 
 // MARK: Streaming cache
 
+/// A decode carried across calls: the decoder's per-convolution cache after the latent frames decoded so far.
+final class NFKWanDecodeStream {
+    let cache = NFKWanCache()
+}
+
 /// A per-convolution feature cache. Each causal convolution has a slot holding the last frames of its
 /// previous chunk's input; the slots persist across chunks while the index resets per chunk.
 final class NFKWanCache {
@@ -810,8 +815,15 @@ public final class NFKMLXWanVideoVAENet: Module {
     /// Decodes a latent `[1, T', H', W', zDim]` to a video `[1, T, H, W, inChannels]`, clamped to `-1...1`
     /// where `clamped`. DiffSynth-Studio's tiled decode clamps only the blended tiles.
     public func decode(_ latent: MLXArray, clamped: Bool = true) -> MLXArray {
+        decode(latent, continuing: NFKWanDecodeStream(), clamped: clamped)
+    }
+
+    /// Decodes the latent frames after those `stream` has decoded, its causal cache carried from the last call, so
+    /// a clip decoded a block at a time equals the clip decoded whole. As diffusers' `_decode` runs each call, the
+    /// first frame of every call is decoded as a first chunk.
+    func decode(_ latent: MLXArray, continuing stream: NFKWanDecodeStream, clamped: Bool = true) -> MLXArray {
         let frames = latent.dim(1)
-        let cache = NFKWanCache()
+        let cache = stream.cache
         let x = postQuantConv(latent, cache: .empty)
         var chunks = [MLXArray]()
         for i in 0 ..< frames {

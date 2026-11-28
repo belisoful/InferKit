@@ -19,20 +19,25 @@ struct NFKSelfForcingSchedule {
     let timesteps: [Float]
 
     init(shift: Float, trainingSteps: Int = 1000) {
-        // torch.linspace(1, 0, steps + 1)[:-1]: the first half from the start, the second from the end, each a fused
-        // multiply-add over the float32 step, rounded once.
-        let count = trainingSteps + 1
-        let step = Double(Float(0 - 1) / Float(count - 1))
-        let halfway = count / 2
-        let linear = (0 ..< trainingSteps).map { index -> Float in
-            index < halfway ? Float(step * Double(index) + 1) : Float(0 - step * Double(count - index - 1))
-        }
+        let linear = Self.linspace(from: 1, to: 0, count: trainingSteps + 1).dropLast()
         sigmas = linear.map { sigma -> Float in
             let numerator = shift * sigma
             let denominator = 1 + (shift - 1) * sigma
             return numerator / denominator
         }
         timesteps = sigmas.map { $0 * Float(trainingSteps) }
+    }
+
+    /// torch's float32 `linspace(start, end, count)` on the CPU: the first half counted from `start`, the second from
+    /// `end`, each a fused multiply-add over the float32 step, rounded once.
+    static func linspace(from start: Float, to end: Float, count: Int) -> [Float] {
+        guard count > 1 else { return count == 1 ? [start] : [] }
+        let step = Double((end - start) / Float(count - 1))
+        let halfway = count / 2
+        return (0 ..< count).map { index -> Float in
+            index < halfway ? Float(step * Double(index) + Double(start))
+                            : Float(Double(end) - step * Double(count - index - 1))
+        }
     }
 
     /// The denoising timesteps `warp_denoising_step` reads: entry `1000 − s` of the timesteps with 0 appended.

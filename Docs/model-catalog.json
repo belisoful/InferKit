@@ -25404,6 +25404,436 @@
       ]
     },
     {
+      "displayName" : "Krea Realtime 14B",
+      "engine" : "mlx",
+      "family" : "krea-realtime",
+      "id" : "krea-realtime-14b",
+      "inputModalities" : [
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "What to film.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A video the clip regenerates at its own size, sides multiples of 16; the result holds the blocks its frames fill.",
+          "key" : "NFKMLXInputSourceVideo",
+          "required" : false,
+          "title" : "Source video"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "text_encoder" : "bfloat16"
+        }
+      },
+      "options" : [
+        {
+          "default" : 81,
+          "help" : "The frames generated from a prompt, 4k + 1 in whole blocks of 3 latent frames.",
+          "key" : "frameCount",
+          "kind" : "integer",
+          "minimum" : 9,
+          "stage" : "request",
+          "step" : 12,
+          "title" : "Frames"
+        },
+        {
+          "default" : 832,
+          "help" : "The clip width in pixels, a multiple of 16.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 480,
+          "help" : "The clip height in pixels, a multiple of 16.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "help" : "The frame rate the clip is written at; 24 when absent.",
+          "key" : "framesPerSecond",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Frame rate"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 4,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 0.29999999999999999,
+          "help" : "How far a source video is regenerated: 0 keeps it, 1 regenerates it from noise.",
+          "key" : "strength",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Strength"
+        },
+        {
+          "default" : 5,
+          "help" : "The shift of the few-step schedule.",
+          "key" : "NFKMLXParameterFlowShift",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Flow shift"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 40446373964,
+                "residentBytes" : 40446373964
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 29084553292,
+                "residentBytes" : 29084553292
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 29084553292,
+                "residentBytes" : 29084553292
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 57661536460,
+                "residentBytes" : 57661536460
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the transformer loads at. As published keeps its own weights; another choice converts them as it loads. The other stages load as their parity records were measured.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 29084553292,
+                "residentBytes" : 29084553292
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 15764054092,
+                "residentBytes" : 15764054092
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 12211920972,
+                "residentBytes" : 12211920972
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11361820672,
+                "residentBytes" : 11361820672
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "video"
+      ],
+      "outputs" : [
+        {
+          "help" : "The generated clip as a QuickTime movie.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "krea-realtime-14b",
+      "requirements" : {
+        "minimumMemoryBytes" : 39270024222,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A causal Wan 2.1 14B transformer distilled to four steps that films a clip from a prompt or regenerates a video three latent frames at a time, rebuilding its key-value cache from the latest frames before each block so a stream has no length bound.",
+      "tasks" : [
+        "video-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Krea Realtime 14B",
+          "downloadBytes" : 51829935107,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 11361820672,
+                  "checkpoint" : 22723641344,
+                  "float32" : 22723641344
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder",
+                "widenedPrecision" : "float32"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 29084553292,
+                  "checkpoint" : 29084553292,
+                  "float32" : 57661536460,
+                  "loaded" : 29084553292
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 702788608,
+                  "checkpoint" : 702788608,
+                  "float32" : 1405577216
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 28111544320,
+                  "checkpoint" : 28111544320,
+                  "float32" : 56223088640
+                },
+                "layerCount" : 40,
+                "quantizableElements" : 14208532480,
+                "title" : "transformer, vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 39270024222,
+          "parameterCount" : 20096294451,
+          "peakBytes" : 29084553292,
+          "precision" : "float16",
+          "registryName" : "krea-realtime-14b",
+          "residentBytes" : 29084553292,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 1519,
+                "optional" : false,
+                "path" : "modular_model_index.json",
+                "role" : "other"
+              },
+              {
+                "bytes" : 372,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 96805,
+                "optional" : false,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 854,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "config"
+              },
+              {
+                "bytes" : 22476,
+                "optional" : false,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 4548313,
+                "optional" : false,
+                "path" : "tokenizer/spiece.model",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "tokenizer",
+                "sha256" : "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+              },
+              {
+                "bytes" : 16837459,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer.json",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "tokenizer",
+                "sha256" : "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef"
+              },
+              {
+                "bytes" : 61758,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7079,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 724,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "config"
+              },
+              {
+                "bytes" : 507591892,
+                "optional" : false,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "repository" : "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+                "role" : "weights",
+                "sha256" : "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "9a2ceea280e5d584c6a28d384a9c19e38c810f8c",
+            "repository" : "krea/krea-realtime-video",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "Big LaMa",
       "engine" : "mlx",
       "family" : "lama",

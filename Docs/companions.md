@@ -809,6 +809,12 @@ models.
   cache of the blocks before it, which a pass at timestep 0 extends. Read from the generator checkpoint beside Wan 2.1
   T2V 1.3B's original layout, at reference parity against guandeh17/Self-Forcing's `CausalInferencePipeline`; the
   distillation follows its DMD trainer, the critic and the teacher at any Wan 2.1 size.
+- **`NFKMLXKreaRealtimeGenerator`** — Krea Realtime 14B (Apache-2.0, `krea-realtime-14b`): Wan 2.1 T2V 14B made causal
+  and distilled to four steps with Self-Forcing. A clip films three latent frames at a time from a prompt or a source
+  video; before each block the key-value cache is rebuilt from the latest three latent frames, and each block decodes
+  as it is denoised, so a stream (`NFKMLXKreaRealtimeSession`) has no length bound and takes a new prompt or new input
+  frames per block. Read from the release's `transformer/` (or its single file) beside Wan 2.1 T2V 14B's diffusers
+  components, at reference parity against the release's own modular blocks; LoRA follows DiffSynth-Studio's script.
 - **`NFKMLXWanPipeline`** — Wan text-to-video: the Wan DiT (`NFKMLXWanTransformerNet`), the streaming
   3-D causal VAE with its per-convolution feature cache (`NFKMLXWanVideoVAENet`, the 2.1 and 2.2 paths),
   a umT5 prompt, and the released UniPC sampler (`NFKMLXUniPCScheduler`). Released Wan LoRAs merge into

@@ -209,7 +209,7 @@ enum NFKMLXCatalogVideo {
 
     static var generators: [NFKMLXCatalogEntry] {
         [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer] + skyReelsEntries
-            + [selfForcing]
+            + [selfForcing, kreaRealtime]
     }
 
     /// The options a text-to-video generator reads.
@@ -634,6 +634,38 @@ enum NFKMLXCatalogVideo {
             source: .hub(NFKMLXSelfForcingGenerator.releaseRepo, layout: NFKModelSourceLayoutDirectory,
                          files: checkpoint + base),
             residencies: NFKMLXCatalogImage.stagedResidencies)
+    }
+
+    /// Krea Realtime 14B: its transformer and pipeline configuration beside Wan 2.1 T2V 14B's text encoder, tokenizer,
+    /// and autoencoder, at the paths each repository serves them.
+    static var kreaRealtime: NFKMLXCatalogEntry {
+        NFKMLXCatalogImage.model(
+            NFKMLXKreaRealtimeGenerator.modelName, "Krea Realtime 14B", family: "krea-realtime",
+            summary: "A causal Wan 2.1 14B transformer distilled to four steps that films a clip from a prompt or regenerates a video three latent frames at a time, rebuilding its key-value cache from the latest frames before each block so a stream has no length bound.",
+            tasks: [NFKModelTaskVideoGeneration],
+            inputs: [.input(NFKInputPrompt, required: true, title: "Prompt", help: "What to film."),
+                     .input(NFKMLXVideoInputKey.sourceVideo, title: "Source video",
+                            help: "A video the clip regenerates at its own size, sides multiples of 16; the result holds the blocks its frames fill.")],
+            outputs: [clipOutput("The generated clip as a QuickTime movie.")],
+            parameters: [
+                .option(NFKParameterFrameCount, title: "Frames",
+                        help: "The frames generated from a prompt, 4k + 1 in whole blocks of 3 latent frames.",
+                        defaultValue: 81, minimum: 9, step: 12),
+                NFKMLXCatalogImage.widthOption(832, help: "The clip width in pixels, a multiple of 16."),
+                NFKMLXCatalogImage.heightOption(480, help: "The clip height in pixels, a multiple of 16."),
+                frameRateOption("The frame rate the clip is written at; 24 when absent."),
+                NFKMLXCatalogImage.seedOption(0),
+                NFKMLXCatalogImage.stepsOption(4),
+                NFKMLXCatalogImage.strengthOption(0.3, help: "How far a source video is regenerated: 0 keeps it, 1 regenerates it from noise."),
+                .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
+                        help: "The shift of the few-step schedule.", defaultValue: 5.0, minimum: 1),
+            ],
+            license: .apache2(),
+            source: NFKMLXCatalogImage.controlNetRelease(NFKMLXKreaRealtimeGenerator.releaseRepo,
+                                                         components: NFKMLXKreaRealtimeGenerator.releaseComponents,
+                                                         base: NFKMLXKreaRealtimeGenerator.baseRepo,
+                                                         baseComponents: NFKMLXKreaRealtimeGenerator.baseComponents),
+            residencies: NFKMLXCatalogImage.streamedStageResidencies)
     }
 
     /// The SkyReels V2 diffusion-forcing releases, each under its repository's Skywork Community License.

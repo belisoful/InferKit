@@ -1353,6 +1353,26 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(net(MLXRandom.normal([16, 3, 4, 6]), text: text, timestep: 1000, cache: cache).shape, [16, 3, 4, 6])
     }
 
+    func testABlockAfterItsCacheIsRebuilt() throws {
+        try requireMLXRuntime()
+        // The released generator assembles from its release directory through
+        // NFKMLXKreaRealtimeGenerator.generator(directoryURL:residency:), then video(forPrompt:…), session(width:height:seed:),
+        // or inferenceBackend(). Here a tiny Wan transformer rebuilds its cache from three context frames at timestep 0,
+        // as Krea Realtime does before every block, then denoises the next block over it.
+        NFKMLXRandom.seed(29)
+        let net = NFKMLXWanTransformerNet(NFKMLXWanConfiguration(
+            inChannels: 16, heads: 2, headDim: 24, layers: 2, ffnDim: 96, textDim: 10, formsSinusoidsInFloat64: true))
+        let text = MLXRandom.normal([512, 10])
+        let cache = NFKMLXWanKeyValueCache()
+        cache.recordsContext = true
+        _ = net(MLXRandom.normal([16, 3, 4, 6]), text: text, timestep: 0, cache: cache, causalBlockFrames: 3)
+        cache.recordsContext = false
+        XCTAssertEqual(cache.frames, 3)
+        XCTAssertEqual(net(MLXRandom.normal([16, 3, 4, 6]), text: text, timestep: 1000, cache: cache).shape, [16, 3, 4, 6])
+        cache.reset()
+        XCTAssertEqual(cache.frames, 0, "the next block's context replaces it")
+    }
+
     // MARK: Control video, start and end images, or a camera → video (Wan 2.2 Fun)
 
     func testControlledVideoPipeline() throws {

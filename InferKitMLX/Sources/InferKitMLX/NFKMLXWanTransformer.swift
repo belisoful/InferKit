@@ -677,13 +677,17 @@ public final class NFKMLXWanTransformerNet: Module {
     /// Velocity prediction for the next latent frames of a clip whose earlier frames `cache` holds, as Self-Forcing's
     /// causal transformer runs: `x` `[inChannels, F, H, W]` at `timestep`, its rotary frames following the cached
     /// ones, every block's self-attention reading the cached keys and values ahead of its own. Where the cache
-    /// ``NFKMLXWanKeyValueCache/recordsContext``, the pass appends its frames. The prediction is
-    /// `[outChannels, F, H, W]`. Introduced in InferKit 0.4.0.
+    /// ``NFKMLXWanKeyValueCache/recordsContext``, the pass appends its frames. `causalBlockFrames` above 1 makes the
+    /// pass's own self-attention block-causal, as Krea Realtime re-encodes its context frames into an emptied cache.
+    /// The prediction is `[outChannels, F, H, W]`. Introduced in InferKit 0.4.0.
     public func callAsFunction(_ x: MLXArray, text: MLXArray, timestep: Double,
-                               cache: NFKMLXWanKeyValueCache) -> MLXArray {
+                               cache: NFKMLXWanKeyValueCache, causalBlockFrames: Int = 1) -> MLXArray {
+        // The block-causal mask indexes the pass's own keys; cached keys ahead of them would shift it.
+        precondition(causalBlockFrames <= 1 || cache.frames == 0, "a block-causal pass reads an empty cache")
         var conditioning = NFKWanConditioning()
         conditioning.frameOffset = cache.frames
         conditioning.keyValueCache = cache
+        conditioning.causalBlockFrames = causalBlockFrames
         return self(x, text: text, t: timestep, conditioning: conditioning)
     }
 

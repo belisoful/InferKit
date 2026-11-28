@@ -730,6 +730,71 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `generator(checkpointURL:baseDirectoryURL:residency:precision:quantizationBits:)`. A step at the released geometry
   holds the 14B teacher, the critic, and the generator; its memory is unmeasured. VideoX-Fun's `wan2.1_self_forcing`
   scripts distill from a 14B teacher as well and are not a second recipe.
+- `NFKMLXKreaRealtimeGenerator` (`@objc`) — Krea Realtime 14B (`krea/krea-realtime-video` @9a2ceea2, Apache-2.0),
+  registered as `krea-realtime-14b`: Wan 2.1 T2V 14B made causal and distilled to four steps with Self-Forcing.
+  Measured at reference parity against the release's own modular blocks (`WanRTBlocks`, its `modular_blocks.py`,
+  `before_denoise.py`, `denoise.py`, `decoders.py`, `encoders.py`, and `transformer/causal_model.py`) called once per
+  block with a carried `PipelineState`, as its README streams a clip. The release is `transformer/` (`CausalWanModel`,
+  1095 tensors under the original Wan names in three shards, 28.6 GB at float16) or the same weights as one file under
+  `model.` (`krea-realtime-video-14b.safetensors`), and `modular_model_index.json` (`num_frames_per_block` 3,
+  `kv_cache_num_frames` 3), over `Wan-AI/Wan2.1-T2V-14B-Diffusers`'s `text_encoder/`, `tokenizer/`, and `vae/`. The
+  model card's "KV cache attention bias" is in neither released codebase. krea-ai/realtime-video (acf4b7b, the
+  inference server and Krea's training code) is CC BY-NC-SA 4.0 and is not a reference here.
+  - **The sampler** (`NFKKreaRealtimeSampler`) denoises blocks of 3 latent frames over `linspace(strength · 1000, 0,
+    n)` truncated to whole steps, each read as entry 1000 − s of Self-Forcing's shift-5 table with 0 appended (four
+    steps at strength 1 run 1000, 908.8, 714.0, and 0); each step's x0 `x − σ·v` is noised to the next step's σ. Before
+    every block after the first the cache is emptied and rebuilt (`WanRTRecomputeKVCache`): a pass at timestep 0 over
+    the last block's 3 latent frames, block-causal and at the rotary frames from 0. Once a block's worth has been
+    generated, the first of those frames is replaced by the oldest of the last 9 decoded frames encoded again as an
+    image's latent (the posterior mean, normalized). The block then denoises at the rotary frames after the context's.
+    There is no context pass after a block, unlike Self-Forcing, and no guidance. Each block decodes as it is denoised,
+    the decoder's causal cache carried across blocks (`NFKWanDecodeStream`), so the blocks decode as one clip; diffusers'
+    `_decode` reads each call's first latent frame as a first chunk, which changes nothing in the Wan 2.1 autoencoder.
+    Video to video encodes the source to the posterior mean and noises it to `latent · (1 − s) + noise · s` with `s`
+    the first timestep over 1000. Streamed video to video (`NFKMLXKreaRealtimeSession.nextBlock(prompt:inputFrames:)`)
+    keeps the last 24 input frames (`input_frames_cache`), encodes them together before each block, and noises the
+    last 3 latent frames. A session takes a new prompt per block; the reference's cross-attention cache is reset by
+    `update_prompt_embeds`, and the port computes the cross-attention keys on every pass. The cache never holds more
+    than 6 frames, so a stream has no length bound.
+  - **Reference traps**: the self-attention places cached frames by a fixed `frame_seqlen = 1560` (one 480 × 832 latent
+    frame), which the oracle replaces with the grid's own count, the line the reference comments out;
+    `CausalWanModel` ignores `text_dim` in a configuration, so the oracle sets the constructor's default to the
+    test-dev's; the recompute's flex attention runs as torch attention over the dense mask `get_block_mask` states;
+    the attention and the cross-attention fallback cast to bfloat16, replaced by float attention over copies of the
+    keys and values; the re-encoded frame is cast with `.half()` for the release's float16 autoencoder, which the
+    float32 oracle casts to the autoencoder's dtype; `input_frames_cache`'s default is one `deque(maxlen=24)` shared by
+    every pipeline, so the oracle passes a fresh one; the sinusoid places its table on `torch.cuda.current_device()`.
+  - **Measured on a test-dev release** (`Tools/krea-rt-testdev/make_testdev.py`, the release's layout beside the base's
+    at a small geometry with seeded random weights: the transformer 48 wide over 2 heads and 2 blocks, text 32, at
+    float16; umT5 32 wide over the released vocabulary; the autoencoder at a base width of 8). `run_reference.py
+    krea_rt_pipeline` (the `videoxfun` env: diffusers 0.40 with ftfy; the `wans2v` env's huggingface_hub breaks
+    diffusers' modular pipelines; `krea_rt_shims.py`) runs the blocks at float32 at 32 × 48. Text to video, 4 blocks over
+    4 steps: every call 0.9999999999997414 or closer, the re-encoded frames 0.9999999999995492 or closer, every block's
+    latent 0.9999999999999789 or closer, the clip 0.9999999999985849. Video to video, 3 blocks over 6 steps at 0.7:
+    calls 0.9999999999996396, re-encoded frame 0.9999999999993835, blocks 0.9999999999999767, clip
+    0.9999999999987537. Streamed, 3 blocks over 4 steps at 0.6 with 12 input frames a block: calls 0.9999999999997086,
+    re-encoded frame 0.9999999999995598, blocks 0.9999999999999799, clip 0.999999999998838. Prompt features
+    0.9999999999998349 or closer. The released shards' headers match the loader: 1095 tensors, none missing,
+    unconsumed, or mismatched, and the single file's names map to the same modules. Every residency and the single
+    file give the held latents exactly; an 8-bit pack holds 0.9999997879920534. No released-weight run yet: the
+    transformer and its base are 51.8 GB.
+  - Runtime: staged, streamed, and packed residencies (umT5, then the transformer with the autoencoder; the shards
+    stream their blocks), umT5 widened to float32 where the plan affords it, the transformer at its stored float16 or
+    widened to float32, `quantizationBits` 2 to 8 on the blocks' linear layers. A bfloat16 cast, which the README
+    loads at, is not offered until a bfloat16 parity run is measured. The release has no experts, so `.paged` holds
+    it as `.staged` does. A 32 GB machine streams the transformer (17.8 GB working set). Each block's frames are the
+    streamed partial output: a session returns them as each block decodes. The key-value cache is the model's own; no
+    draft.
+- Krea Realtime LoRA fine-tuning (`NFKMLXKreaRealtimeGenerator.fineTune`, `NFKMLXKreaRealtimeTraining.swift`) —
+  DiffSynth-Studio's `lora/krea-realtime-video.sh` (1e8ae1d), which trains the release as a plain Wan 2.1 `WanModel`
+  over whole clips (no cache, no causal mask): `diffSynthPreset` (the shift-5 table's uniform index, its Gaussian loss
+  weight, the posterior mean, `q,k,v,o,ffn.0,ffn.2` at rank 32, AdamW at 1e-4). The adapters load into the streaming
+  sampler through `addAdapter(at:scale:)`. Measured (`run_reference.py krea_rt_lora_diffsynth`, the
+  `wantrain-diffsynth` env, DiffSynth's `WanModel` loaded from the test-dev's single file through its own
+  `WanVideoDiTStateDictConverter`, rank 4, alpha 8): prediction 0.9999999999999559, loss 1.4552835 against
+  1.4552834, the lowest of the 40 adapter gradients 0.999999999977. `testTheTransformerTrainsSavesAndReloadsThroughItsFactory`
+  trains three steps, saves in DiffSynth's layout, merges the file into a fresh network, and applies it through the
+  generator.
 - `NFKMLXVJEPA2` (`@objc`) — V-JEPA 2 (`VJEPA2Model` and `VJEPA2ForVideoClassification`, Meta, MIT), a
   self-supervised video ViT that maps a clip to a per-token feature sequence for retrieval or as a video
   encoder for a vision-language model; the classification releases add an attentive pooler and a linear

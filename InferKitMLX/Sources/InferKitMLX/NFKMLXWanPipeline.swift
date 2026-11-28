@@ -190,11 +190,17 @@ public final class NFKMLXWanPipeline {
     /// Decodes a latent `[C, F, H, W]` into a clip `[1, T, H, W, 3]` in −1…1, after de-normalizing it by
     /// the release's statistics.
     public func decode(_ latent: MLXArray) -> MLXArray {
+        decode(latent, continuing: NFKWanDecodeStream())
+    }
+
+    /// ``decode(_:)`` of the latent frames after those `stream` has decoded, so a clip decoded a block at a time
+    /// equals the clip decoded whole.
+    func decode(_ latent: MLXArray, continuing stream: NFKWanDecodeStream) -> MLXArray {
         var channelsLast = latent.transposed(1, 2, 3, 0).expandedDimensions(axis: 0)
         if let latentsMean, let latentsStd {
             channelsLast = channelsLast * latentsStd.reshaped([1, 1, 1, 1, -1]) + latentsMean.reshaped([1, 1, 1, 1, -1])
         }
-        let video = holder.vae.decode(channelsLast)
+        let video = holder.vae.decode(channelsLast, continuing: stream)
         eval(video)
         return video
     }

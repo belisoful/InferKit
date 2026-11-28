@@ -679,6 +679,12 @@
       "24" : "resident 3138444482 fits",
       "32" : "resident 3138444482 fits"
     },
+    "krea-realtime-14b/default" : {
+      "8" : "streamed 11361820672 refused",
+      "16" : "streamed 11361820672 refused",
+      "24" : "streamed 11361820672 refused",
+      "32" : "streamed 17839935564 fits"
+    },
     "lama-inpaint/default" : {
       "8" : "resident 3398487989 refused",
       "16" : "resident 3398487989 fits",

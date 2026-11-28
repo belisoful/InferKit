@@ -3985,6 +3985,44 @@ let distilled = try NFKMLXSelfForcingGenerator.generator(
     residency: .automatic, precision: .checkpoint, quantizationBits: 0)
 ```
 
+### Krea Realtime (`NFKMLXKreaRealtimeGenerator`)
+
+Krea Realtime 14B is Wan 2.1 T2V 14B made causal and distilled to four steps with Self-Forcing. A clip films three
+latent frames at a time. Before each block the key-value cache is rebuilt from the latest three latent frames, so a
+stream has no length bound, and each block decodes as soon as it is denoised. The generator reads the release's
+`transformer/` (or its single file) beside Wan 2.1 T2V 14B's diffusers text encoder, tokenizer, and autoencoder:
+
+```swift
+let krea = try NFKMLXKreaRealtimeGenerator.generator(directoryURL: kreaRelease, residency: .automatic)
+let clip = try krea.video(forPrompt: "A paper boat drifts down a rain-soaked street")      // 81 frames, 832 × 480
+let restyled = try krea.video(forPrompt: "A car racing down a snowy mountain", transforming: clipFrames,
+                              strength: 0.3)
+let backend = krea.inferenceBackend()   // NFKInputPrompt (and NFKMLXVideoInputKey.sourceVideo) in, NFKOutputVideo out
+
+let session = try krea.session(width: 832, height: 480, seed: 0)
+let first = try session.nextBlock(prompt: "A lantern sways over a quiet harbor at dusk")   // 9 frames
+let next = try session.nextBlock(prompt: "The lantern's flame gutters in the wind")        // 12 frames, the new prompt
+```
+
+The defaults are the pipeline's: four steps of a schedule shifted by 5, no guidance, 832 × 480, written at 24 frames
+per second. Video to video encodes the source, noises it to the first step's level, and denoises it a block at a time;
+a session takes either a prompt alone or the input frames that arrived since the last block
+(`nextBlock(prompt:inputFrames:)`), which it encodes with the 24 before them. The transformer is 28.6 GB at float16 and
+umT5 11.4 GB at bfloat16; a 32 GB machine streams the transformer's blocks, and
+`generator(directoryURL:residency:precision:quantizationBits:)` packs them. The sampler is at reference parity against
+the release's own modular blocks over a small random release in the released layout.
+
+The transformer trains as DiffSynth-Studio's Krea Realtime LoRA script trains it, as a Wan 2.1 transformer over whole
+clips, and the adapters load into the streaming sampler:
+
+```swift
+let kreaExample = try krea.trainingExample(video: clipFrames, prompt: caption)
+let kreaNet = try NFKMLXKreaRealtimeGenerator.network(directoryURL: kreaRelease, quantizationBits: 4)
+try NFKMLXKreaRealtimeGenerator.fineTune(kreaNet, examples: { _ in [kreaExample] }, steps: 1_000)
+try NFKMLXKreaRealtimeGenerator.saveAdapters(of: kreaNet, to: kreaLoRAURL)
+try krea.addAdapter(at: kreaLoRAURL, scale: 1)  // Objective-C: addAdapterAtURL:scale:error:
+```
+
 ### V-JEPA 2 video features (`NFKMLXVJEPA2`)
 
 V-JEPA 2 is a self-supervised video encoder: a clip (or a single image) becomes a mean-pooled feature
@@ -6408,6 +6446,18 @@ let funNet = try NFKMLXWanFunGenerator.network(directoryURL: funRelease, expert:
 try NFKMLXWanFunGenerator.fineTune(funNet, examples: { _ in [funExample] }, preset: funPreset, steps: 1_000)
 try NFKMLXWanFunGenerator.saveAdapters(of: funNet, to: funLoRAURL, preset: funPreset)
 try fun.addAdapter(at: funLoRAURL, scale: 1, expert: .lowNoise)  // Objective-C: addAdapterAtURL:scale:expert:error:
+```
+
+Krea Realtime 14B trains as DiffSynth-Studio's Krea Realtime script trains it: the causal transformer as a Wan 2.1
+transformer over whole clips (`NFKMLXKreaRealtimeGenerator.diffSynthPreset`), and the adapters load into the
+streaming sampler:
+
+```swift
+let kreaClip = try krea.trainingExample(video: clipFrames, prompt: caption)
+let kreaTuned = try NFKMLXKreaRealtimeGenerator.network(directoryURL: kreaRelease, quantizationBits: 4)
+try NFKMLXKreaRealtimeGenerator.fineTune(kreaTuned, examples: { _ in [kreaClip] }, steps: 1_000)
+try NFKMLXKreaRealtimeGenerator.saveAdapters(of: kreaTuned, to: kreaAdaptersURL)
+try krea.addAdapter(at: kreaAdaptersURL, scale: 1)  // Objective-C: addAdapterAtURL:scale:error:
 ```
 
 Every preset noises the clean latent to `(1 − σ)·clean + σ·noise` and holds the prediction to

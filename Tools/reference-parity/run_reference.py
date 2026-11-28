@@ -27830,8 +27830,8 @@ def run_wan_pipeline(image, checkpoint):
     from diffusers.pipelines.wan import pipeline_wan
     from transformers import T5TokenizerFast, UMT5Config, UMT5EncoderModel
 
-    # The pipeline's cleanup runs `ftfy.fix_text`, which repairs mis-decoded text and leaves well-formed
-    # text as it is; no oracle environment carries ftfy, and this prompt is well formed.
+    # The pipeline's cleanup runs `ftfy.fix_text`, which this env may not carry. It returns these ASCII prompts
+    # unchanged; it does change fullwidth forms, curly quotes, and ligatures (`run_umt5_tokenizer` runs it).
     pipeline_wan.ftfy = types.SimpleNamespace(fix_text=lambda text: text)
 
     tokenizer = T5TokenizerFast(tokenizer_file=os.path.join(checkpoint, "tokenizer.json"),
@@ -27909,8 +27909,8 @@ def run_wan_ti2v_pipeline(image, checkpoint):
     from diffusers.pipelines.wan import pipeline_wan_i2v
     from transformers import T5TokenizerFast, UMT5Config, UMT5EncoderModel
 
-    # The pipeline's cleanup runs `ftfy.fix_text`, which repairs mis-decoded text and leaves well-formed
-    # text as it is; no oracle environment carries ftfy, and this prompt is well formed.
+    # The pipeline's cleanup runs `ftfy.fix_text`, which this env may not carry. It returns these ASCII prompts
+    # unchanged; it does change fullwidth forms, curly quotes, and ligatures (`run_umt5_tokenizer` runs it).
     pipeline_wan_i2v.ftfy = types.SimpleNamespace(fix_text=lambda text: text)
 
     tokenizer = T5TokenizerFast(tokenizer_file=os.path.join(checkpoint, "tokenizer.json"),
@@ -28009,8 +28009,8 @@ def run_wan22_a14b_pipeline(image, checkpoint):
     from diffusers.pipelines.wan import pipeline_wan, pipeline_wan_i2v
     from transformers import AutoTokenizer, UMT5EncoderModel
 
-    # The pipelines' cleanup runs `ftfy.fix_text`, which repairs mis-decoded text and leaves well-formed
-    # text as it is; no oracle environment carries ftfy, and these prompts are well formed.
+    # The pipelines' cleanup runs `ftfy.fix_text`, which this env may not carry. It returns these ASCII prompts
+    # unchanged; it does change fullwidth forms, curly quotes, and ligatures (`run_umt5_tokenizer` runs it).
     for module in (pipeline_wan, pipeline_wan_i2v):
         module.ftfy = types.SimpleNamespace(fix_text=lambda text: text)
 
@@ -34346,8 +34346,8 @@ def run_skyreels_v2_pipeline(image, checkpoint):
                                                  pipeline_skyreels_v2_diffusion_forcing_v2v as v2v_module)
     from transformers import AutoTokenizer, UMT5EncoderModel
 
-    # The pipelines' cleanup runs `ftfy.fix_text`, which leaves well-formed text as it is; the oracle environment
-    # carries no ftfy, and these prompts are well formed.
+    # The pipelines' cleanup runs `ftfy.fix_text`, which this env may not carry. It returns these ASCII prompts
+    # unchanged; it does change fullwidth forms, curly quotes, and ligatures (`run_umt5_tokenizer` runs it).
     modules = (t2v_module, i2v_module, v2v_module)
     for module in modules:
         module.ftfy = types.SimpleNamespace(fix_text=lambda text: text)
@@ -34860,6 +34860,249 @@ def run_self_forcing_dmd(image, checkpoint):
 
 
 CHECKPOINT_MODELS["self_forcing_dmd"] = run_self_forcing_dmd
+
+
+KREA_RT_RUNS = [
+    # name, prompt, blocks, steps, strength (None: text to video), streamed input
+    ("t2v", "A paper boat drifts down a rain-soaked street, cinematic", 4, 4, None, False),
+    ("v2v", "A lantern sways over a quiet harbor at dusk", 3, 6, 0.7, False),
+    ("stream", "A red fox walking through fresh snow", 3, 4, 0.6, True),
+]
+
+
+def run_krea_rt_pipeline(image, checkpoint):
+    """Krea Realtime 14B's streaming sampler, from the release's own modular blocks (`WanRTBlocks`, diffusers'
+    `ModularPipeline`), called once per block with a carried `PipelineState`, as the release's README streams a clip.
+
+    `--checkpoint` is a test-dev release (`Tools/krea-rt-testdev/make_testdev.py`): `krea-realtime-video/` beside
+    `Wan2.1-T2V-14B-Diffusers/`. Every component loads through its own class from the test-dev and runs at float32,
+    through `krea_rt_shims` (the release's code imported from `IK_VAL_KREA_RT_CODE`, its positions placed by the
+    grid's token count, float attention). The pipeline's `frame_seq_length` is the test-dev's 6 tokens a frame
+    (32 × 48 pixels, latents 4 × 6); the block and cache sizes stay at the release's 3 and 3. Two runs:
+
+    - `t2v`: 4 blocks (12 latent frames, 45 frames) over 4 steps, so the recompute re-encodes the first context frame
+      from decoded pixels twice;
+    - `v2v`: 3 blocks over 6 steps at strength 0.7 from a 33-frame input clip (`<run>.input`, uint8
+      `[33, 32, 48, 3]`);
+    - `stream`: 3 blocks over 4 steps at strength 0.6, each block handed 12 new input frames (`video_stream`,
+      `<run>.input` `[36, 32, 48, 3]`), the input window a fresh `deque(maxlen=24)` (the step's default is one
+      deque shared by every pipeline).
+
+    Each run's record (`<run>.`) carries the prompt features (`prompt_embeds`), the starting latents
+    (`init_latents`), each input latent's noise where the run has one (`input_noise.<k>`), every draw the denoising loop
+    takes (`step_noise.<k>`), every transformer call's input, timestep, starting token, prediction, and whether it
+    recomputes the cache (`call_x.<k>`, `call_t.<k>`, `call_start.<k>`, `call.<k>`, `call_recompute.<k>`), each
+    re-encoded first context frame (`anchor.<k>`), each block's denoised latents (`block.<b>`), and the decoded clip
+    (`video`, `[frames, height, width, 3]` in 0...1). `<run>.timesteps` holds the run's denoising timesteps.
+    `image` unused.
+    """
+    import os
+    import sys
+    from collections import deque
+
+    import PIL.Image
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "krea-rt-testdev"))
+    import krea_rt_shims
+    with open(os.path.join(checkpoint, "testdev-manifest.json")) as handle:
+        geometry = json.load(handle)["geometry"]
+    krea_rt_shims.text_dim(geometry["text_dim"])
+    krea_rt_shims.load()
+    import krea_rt.before_denoise as before_denoise
+    import krea_rt.denoise as denoise
+    from krea_rt.modular_blocks import WanRTBlocks
+    from krea_rt.transformer.causal_model import CausalWanModel
+    from diffusers import AutoencoderKLWan, UniPCMultistepScheduler
+    from diffusers.modular_pipelines import PipelineState
+    from transformers import AutoTokenizer, UMT5EncoderModel
+
+    release = os.path.join(checkpoint, "krea-realtime-video")
+    base = os.path.join(checkpoint, "Wan2.1-T2V-14B-Diffusers")
+    height, width = 32, 48
+    extra = {}
+    for name, prompt, blocks, steps, strength, streamed in KREA_RT_RUNS:
+        pipe = WanRTBlocks().init_pipeline(release)
+        pipe.update_components(
+            transformer=CausalWanModel.from_pretrained(release, subfolder="transformer").float().eval(),
+            vae=AutoencoderKLWan.from_pretrained(base, subfolder="vae").float().eval(),
+            text_encoder=UMT5EncoderModel.from_pretrained(base, subfolder="text_encoder").float().eval(),
+            tokenizer=AutoTokenizer.from_pretrained(base, subfolder="tokenizer"),
+            scheduler=UniPCMultistepScheduler.from_pretrained(base, subfolder="scheduler"))
+        pipe.register_to_config(frame_seq_length=(height // 16) * (width // 16))
+
+        calls, draws, anchors = [], [], []
+        forward = pipe.transformer.forward
+
+        def recording(*args, _forward=forward, _owner=pipe.transformer, **kwargs):
+            recompute = _owner.block_mask is not None
+            out = _forward(*args, **kwargs)
+            calls.append((kwargs["x"][0].detach().clone(), kwargs["t"].reshape(-1)[0].detach().clone().float(),
+                          torch.tensor(kwargs.get("current_start", 0), dtype=torch.int64), out[0].detach().clone(),
+                          torch.tensor(int(recompute), dtype=torch.int64)))
+            return out
+        pipe.transformer.forward = recording
+
+        step_randn, input_randn = denoise.randn_tensor, before_denoise.randn_tensor
+
+        def recording_randn(*args, **kwargs):
+            drawn = step_randn(*args, **kwargs)
+            draws.append(drawn.detach().clone())
+            return drawn
+        prepare = before_denoise.WanRTRecomputeKVCache.prepare_latents
+
+        def recording_prepare(self, components, frames, _prepare=prepare):
+            latent = _prepare(self, components, frames)
+            anchors.append(latent[0].detach().clone())
+            return latent
+        input_draws = []
+
+        def recording_input_randn(*args, **kwargs):
+            drawn = input_randn(*args, **kwargs)
+            input_draws.append(drawn.detach().clone())
+            return drawn
+        denoise.randn_tensor = recording_randn
+        before_denoise.randn_tensor = recording_input_randn
+        before_denoise.WanRTRecomputeKVCache.prepare_latents = recording_prepare
+
+        arguments = dict(prompt=[prompt], num_inference_steps=steps, num_blocks=blocks, height=height, width=width,
+                         output_type="pt")
+        pixels = None
+        if strength is not None:
+            frames = 12 * blocks if streamed else 1 + 4 * (blocks * 3 - 1)
+            generator = torch.Generator().manual_seed(4321)
+            pixels = torch.randint(0, 256, (frames, height, width, 3), generator=generator, dtype=torch.uint8)
+            extra[f"{name}.input"] = pixels.contiguous()
+            arguments.update(strength=strength)
+            if streamed:
+                arguments.update(input_frames_cache=deque(maxlen=24))
+            else:
+                arguments.update(video=[PIL.Image.fromarray(frame.numpy()) for frame in pixels])
+        generator = torch.Generator().manual_seed(42)
+        state = PipelineState()
+        clips, latents = [], []
+        try:
+            with torch.no_grad():
+                for block in range(blocks):
+                    if streamed:
+                        arguments["video_stream"] = [PIL.Image.fromarray(frame.numpy())
+                                                     for frame in pixels[12 * block:12 * (block + 1)]]
+                    state = pipe(state, block_idx=block, generator=generator, **arguments)
+                    if streamed:
+                        arguments.pop("input_frames_cache", None)
+                    clips.append(state.values["videos"][0])
+                    latents.append(state.values["current_denoised_latents"][0].clone())
+        finally:
+            denoise.randn_tensor = step_randn
+            before_denoise.randn_tensor = input_randn
+            before_denoise.WanRTRecomputeKVCache.prepare_latents = prepare
+        extra[f"{name}.prompt_embeds"] = state.values["prompt_embeds"][0].contiguous()
+        if not streamed:
+            extra[f"{name}.init_latents"] = state.values["init_latents"][0].contiguous()
+        extra[f"{name}.timesteps"] = state.values["timesteps"].float().contiguous()
+        for index, value in enumerate(input_draws):
+            extra[f"{name}.input_noise.{index}"] = value[0].contiguous()
+        for index, value in enumerate(draws):
+            extra[f"{name}.step_noise.{index}"] = value.contiguous()
+        for index, (x, t, start, out, recompute) in enumerate(calls):
+            extra[f"{name}.call_x.{index}"] = x.contiguous()
+            extra[f"{name}.call_t.{index}"] = t.reshape(1)
+            extra[f"{name}.call_start.{index}"] = start.reshape(1)
+            extra[f"{name}.call.{index}"] = out.contiguous()
+            extra[f"{name}.call_recompute.{index}"] = recompute.reshape(1)
+        for index, value in enumerate(anchors):
+            extra[f"{name}.anchor.{index}"] = value.contiguous()
+        for index, value in enumerate(latents):
+            extra[f"{name}.block.{index}"] = value.contiguous()
+        video = torch.cat(clips, dim=0)
+        extra[f"{name}.video"] = video.permute(0, 2, 3, 1).float().contiguous()
+        print(name, "calls", len(calls), "draws", len(draws), "anchors", len(anchors), "video",
+              tuple(extra[f"{name}.video"].shape), "timesteps", extra[f"{name}.timesteps"].tolist())
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["t2v.block.3"].clone()
+
+
+CHECKPOINT_MODELS["krea_rt_pipeline"] = run_krea_rt_pipeline
+
+
+def run_krea_rt_lora_diffsynth(image, checkpoint):
+    """DiffSynth-Studio's Krea Realtime LoRA objective (modelscope/DiffSynth-Studio at 1e8ae1d,
+    `examples/wanvideo/model_training/lora/krea-realtime-video.sh`), under the `wantrain-diffsynth` env, over a
+    test-dev release (`Tools/krea-rt-testdev/make_testdev.py`). DiffSynth trains the release as a plain Wan 2.1
+    text-to-video `WanModel` (its `model_configs.py` entry for `krea-realtime-video-14b.safetensors`, at the test-dev
+    geometry), loaded from the single file through its own `WanVideoDiTStateDictConverter`, adapted by its
+    `add_lora_to_model` (rank 4, alpha 8, the script's `q,k,v,o,ffn.0,ffn.2`) in eval mode, and scored by its
+    `FlowMatchSFTLoss` over `model_fn_wan_video`, at float32. The inputs are random: the clip's latents and a
+    512-token prompt. The record holds the inputs, the draws, the prediction, the loss, and each adapter's
+    initialization and gradient under the release's names (`lora::<name>.lora_a` `[in, rank]`, `lora_b`
+    `[rank, out]`). `image` unused.
+    """
+    import json as json_module
+
+    from diffsynth.diffusion.flow_match import FlowMatchScheduler
+    from diffsynth.diffusion.loss import FlowMatchSFTLoss
+    from diffsynth.diffusion.training_module import DiffusionTrainingModule
+    from diffsynth.models.wan_video_dit import WanModel
+    from diffsynth.pipelines.wan_video import model_fn_wan_video
+    from diffsynth.utils.state_dict_converters.wan_video_dit import WanVideoDiTStateDictConverter
+    from safetensors.torch import load_file
+
+    release = os.path.join(checkpoint, "krea-realtime-video")
+    with open(os.path.join(release, "transformer", "config.json")) as handle:
+        config = json_module.load(handle)
+    scheduler = FlowMatchScheduler("Wan")
+    scheduler.set_timesteps(1000, training=True)
+    seed = 191
+    model = WanModel(has_image_input=False, patch_size=[1, 2, 2], in_dim=config["in_dim"], dim=config["dim"],
+                     ffn_dim=config["ffn_dim"], freq_dim=config["freq_dim"], text_dim=config["text_dim"],
+                     out_dim=config["out_dim"], num_heads=config["num_heads"], num_layers=config["num_layers"],
+                     eps=config["eps"])
+    state = WanVideoDiTStateDictConverter(load_file(os.path.join(release, "krea-realtime-video-14b.safetensors")))
+    model.load_state_dict({k: v.float() for k, v in state.items()}, strict=True)
+    model = model.float().eval()
+    # peft draws the down projections from torch's global generator.
+    torch.manual_seed(seed)
+    model = DiffusionTrainingModule.add_lora_to_model(None, model, ["q", "k", "v", "o", "ffn.0", "ffn.2"], 4, 8)
+    generator = torch.Generator().manual_seed(seed)
+    for name, parameter in model.named_parameters():
+        if "lora_B" in name:
+            parameter.data = torch.randn(parameter.shape, generator=generator) * 0.1
+    for name, parameter in model.named_parameters():
+        parameter.requires_grad_("lora_" in name)
+    frames, height, width = 3, 8, 16
+    latent = torch.randn(16, frames, height, width, generator=generator)
+    text = torch.randn(512, config["text_dim"], generator=generator)
+    call = dict(context=text.unsqueeze(0))
+    inputs = dict(input_latents=latent.unsqueeze(0), max_timestep_boundary=1, min_timestep_boundary=0, **call)
+    pipe = type("Pipeline", (), {})()
+    pipe.scheduler, pipe.torch_dtype, pipe.device = scheduler, torch.float32, "cpu"
+    pipe.in_iteration_models, pipe.dit = ("dit",), model
+    pipe.model_fn = model_fn_wan_video
+    torch.manual_seed(seed + 1)
+    loss = FlowMatchSFTLoss(pipe, **inputs)
+    loss.backward()
+    torch.manual_seed(seed + 1)
+    index = torch.randint(0, len(scheduler.timesteps), (1,))
+    noise = torch.randn_like(latent.unsqueeze(0))[0]
+    timestep = scheduler.timesteps[index]
+    sigma = scheduler.sigmas[torch.argmin((scheduler.timesteps - timestep).abs())]
+    noisy = (1 - sigma) * latent + sigma * noise
+    with torch.no_grad():
+        prediction = model_fn_wan_video(dit=model, latents=noisy.unsqueeze(0), timestep=timestep, **call)[0]
+    extra = {"index": index.float(), "timestep": timestep.float().reshape(1), "sigma": sigma.float().reshape(1),
+             "weight": scheduler.training_weight(timestep).float().reshape(1), "latent": latent, "text": text,
+             "noise": noise, "prediction": prediction.float(), "loss": loss.detach().reshape(1)}
+    for name, module in model.named_modules():
+        if hasattr(module, "lora_A") and "default" in getattr(module, "lora_A", {}):
+            a, b = module.lora_A["default"].weight, module.lora_B["default"].weight
+            extra[f"lora::{name}.lora_a"] = a.detach().t().contiguous().float()
+            extra[f"lora::{name}.lora_b"] = b.detach().t().contiguous().float()
+            extra[f"grad::{name}.lora_a"] = a.grad.detach().t().contiguous().float()
+            extra[f"grad::{name}.lora_b"] = b.grad.detach().t().contiguous().float()
+    print("loss", float(loss), "adapters", sum(1 for k in extra if k.startswith("lora::")) // 2)
+    globals()["_extra"] = {key: value.clone().contiguous() for key, value in extra.items()}
+    return extra["prediction"].clone()
+
+
+CHECKPOINT_MODELS["krea_rt_lora_diffsynth"] = run_krea_rt_lora_diffsynth
 
 
 if __name__ == "__main__":

@@ -585,6 +585,10 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(NFKMLXWanS2VGenerator.diffSynthPreset.rank, 32)
         XCTAssertEqual(NFKMLXWanS2VGenerator.diffSynthPreset.targets, .attentionAndFeedForward)
 
+        // Krea Realtime trains under DiffSynth-Studio's recipe, as a Wan 2.1 transformer over whole clips.
+        XCTAssertEqual(NFKMLXKreaRealtimeGenerator.diffSynthPreset.targets, .attentionAndFeedForward)
+        XCTAssertEqual(NFKMLXKreaRealtimeGenerator.diffSynthPreset.learningRate, 1e-4)
+
         // A Wan 2.2 A14B expert trains over its side of the release's boundary; a real run builds the expert with
         // NFKMLXWanVideoGenerator.network(directoryURL:expert:quantizationBits:).
         let expert = NFKMLXWanTrainingPreset.diffSynth(expert: .lowNoise, imageToVideo: true)

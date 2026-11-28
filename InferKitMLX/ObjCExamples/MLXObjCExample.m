@@ -2051,6 +2051,39 @@
 	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSelfForcingGenerator.modelName]);
 }
 
+// Krea Realtime: the factories, the streaming session, and the registry name.
+- (void)testObjectiveCReachesKreaRealtime
+{
+	for (NSString *selector in @[ @"generatorWithDirectoryURL:error:", @"generatorWithDirectoryURL:residency:error:",
+								  @"generatorWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"generatorWithReleaseDirectoryURL:baseDirectoryURL:residency:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"backendWithDirectoryURL:error:", @"backendWithDirectoryURL:residency:error:",
+								  @"backendWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:", @"register" ]) {
+		XCTAssertTrue([NFKMLXKreaRealtimeGenerator respondsToSelector:NSSelectorFromString(selector)], @"+%@", selector);
+	}
+	for (NSString *selector in @[ @"inferenceBackend", @"framesForPrompt:frames:width:height:seed:error:",
+								  @"framesForPrompt:transformingFrames:strength:seed:error:", @"sessionWithWidth:height:seed:error:",
+								  @"addAdapterAtURL:scale:error:", @"removeAdapters", @"adapterCount", @"setInferenceSteps:",
+								  @"setShift:", @"framesPerBlock", @"contextFrames", @"setFramesPerSecond:", @"quantizationBits",
+								  @"streamedLayerCount", @"holdsStagesResident" ]) {
+		XCTAssertTrue([NFKMLXKreaRealtimeGenerator instancesRespondToSelector:NSSelectorFromString(selector)], @"-%@", selector);
+	}
+	for (NSString *selector in @[ @"framesForNextBlockWithPrompt:error:", @"framesForNextBlockWithPrompt:inputFrames:error:",
+								  @"setStrength:", @"blockCount", @"width", @"height" ]) {
+		XCTAssertTrue([NFKMLXKreaRealtimeSession instancesRespondToSelector:NSSelectorFromString(selector)], @"-%@", selector);
+	}
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXKreaRealtimeGenerator generatorWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent-krea-realtime"]
+															   residency:NFKMLXResidencyAutomatic error:&error]);
+	XCTAssertNotNil(error);
+	[NFKMLXReferenceModels registerAll];
+	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXKreaRealtimeGenerator.modelName]);
+}
+
 // LTX-2: each release by its variant, the registry name and the repository its download factories read.
 - (void)testLTX2VariantsNameTheirReleases
 {

@@ -346,6 +346,12 @@ struct NFKMLXLoadProfile {
         "self-forcing": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint], defaultPrecision: NFKModelPrecisionCheckpoint,
                                            quantizes: true,
                                            widenedStages: [NFKMLXWanOriginalRelease.textEncoderFile: NFKModelPrecisionFloat32])],
+        // Krea Realtime widens umT5 where the budget holds it, widens the transformer to float32, streams the blocks of
+        // a transformer it cannot hold, or packs the blocks' linear layers to 2 to 8 bits.
+        "krea-realtime": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],
+                                            defaultPrecision: NFKModelPrecisionCheckpoint, precisionStage: "transformer",
+                                            quantizes: true, widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
+                                            streamedStages: ["transformer"])],
         // Wan-Dancer widens umT5 where the budget holds it, streams the blocks of a transformer it cannot hold, or
         // packs the blocks' linear layers to 2 to 8 bits.
         "wan-dancer": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],

@@ -280,6 +280,21 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(configuration.criticUpdatesPerGeneratorUpdate, 5)
     }
 
+    func testExampleKreaRealtime() throws {
+        try requireMLXRuntime()
+        XCTAssertThrowsError(try NFKMLXKreaRealtimeGenerator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-krea-realtime"), residency: .automatic))
+        XCTAssertEqual(NFKMLXKreaRealtimeGenerator.releaseRepo, "krea/krea-realtime-video")
+        XCTAssertEqual(NFKMLXKreaRealtimeGenerator.baseRepo, "Wan-AI/Wan2.1-T2V-14B-Diffusers")
+        XCTAssertEqual(NFKMLXKreaRealtimeGenerator.modelName, "krea-realtime-14b")
+        XCTAssertTrue(NFKMLXKreaRealtimeGenerator.instancesRespond(to: NSSelectorFromString("sessionWithWidth:height:seed:error:")))
+        XCTAssertTrue(NFKMLXKreaRealtimeSession.instancesRespond(to: NSSelectorFromString(
+            "framesForNextBlockWithPrompt:inputFrames:error:")))
+        let preset = NFKMLXKreaRealtimeGenerator.diffSynthPreset
+        XCTAssertEqual(preset.rank, 32)
+        XCTAssertEqual(preset.learningRate, 1e-4)
+    }
+
     func testExampleWanFun() throws {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXWanFunGenerator.generator(
