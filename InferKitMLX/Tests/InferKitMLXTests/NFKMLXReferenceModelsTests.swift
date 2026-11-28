@@ -22,7 +22,7 @@ final class NFKMLXReferenceModelsTests: XCTestCase {
                          "marigold-depth", "sd-x4-upscaler", "basic-pitch", "allin1", "muscriptor", "muscriptor-small", "muscriptor-large", "hft-transformer",
                          "parakeet-tdt", "canary-1b-v2", "voxtral-mini-3b", "granite-speech-3.3-2b", "phi-4-multimodal",
                          "codestral-mamba", "granite-4.0-h", "nemotron-nano-2", "qwen4-exp", "qwen3.5",
-                         "chronos-bolt-base", "sam2-video", "rife-clip", "video-super-resolution-clip",
+                         "chronos-bolt-base", "sam2-video", "rife-clip", "rife-v4-clip", "video-super-resolution-clip",
                          "robust-video-matting-clip", "robust-video-matting-resnet50-clip",
                          "ltx-video-0.9.0", "wan", "z-image", "qwen-image-2.1", "sd3", "flux.1-schnell",
                          "flux.2-klein-4b", "smolvlm2-500m", "qwen3-vl-2b", "pixtral-12b", "gte-reranker-modernbert-base",

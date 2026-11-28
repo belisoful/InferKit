@@ -125,6 +125,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### RT-DETR v1, U²-Net, RIFE HDv3, and Table Transformer structure v1 move to support level 3
+
+- `NFKMLXRIFEv4.clipBackend(weightsURL:)` and its download peers (`rife-v4-clip`, `+registerClip`) double a
+  clip's frame rate, as `rife-clip` does for HDv3: each adjacent pair gains its frame at timestep 0.5.
+- The live entries move to the successors: `rtdetr-v2-r18vd` replaces `rtdetr-r18vd`, and `isnet` replaces
+  `u2netp`, each timed on its released weights. `IK_TIME_LIVE_MODELS` times only the named live models.
+- RT-DETR v1's four releases, U²-Net and U²-Net-p, RIFE HDv3, and Table Transformer structure v1.0 stay
+  shipped; their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. Table
+  Transformer's backend, confidence-threshold, and offline-download tests run on v1.1-all, and RIFE v4's
+  parity test now covers its backend path too.
+
 #### LTX-Video 0.9.0 moves to support level 3
 
 - LTX-Video 0.9.0 and its LoRA recipe stay shipped; its four reference-parity tests and the recipe's step on

@@ -112,6 +112,7 @@ final class NFKMLXTorchParityTests: XCTestCase {
     }
 
     func testTheU2NetLoaderTranslatesTheRawNamesItself() throws {
+        try NFKMLXSupportLevels.skipIfRetired("u2net")
         // The raw legacy .pth carries `rebnconvN` names the offline converter used to rename; the
         // loader's own translation must land the identical parameters.
         try requireMLXRuntime()
@@ -197,6 +198,7 @@ final class NFKMLXTorchParityTests: XCTestCase {
     }
 
     func testTheRIFELoaderTakesTheRawCheckpoint() throws {
+        try NFKMLXSupportLevels.skipIfRetired("rife")
         // RIFE's remap already lives in Swift; the raw flownet.pkl adds only the teacher subtrees,
         // which the coverage rule ignores as extras.
         try requireMLXRuntime()

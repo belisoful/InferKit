@@ -3772,7 +3772,7 @@ frames than it took, and BasicVSR propagates state forward and backward through 
 ```swift
 // Frame interpolation: n frames become 2n - 1, at twice the source rate. The clip plays smoother,
 // not slower — the duration is what stays fixed.
-let interpolator = try NFKMLXRIFE.clipBackend(weightsURL: weights)
+let interpolator = try NFKMLXRIFEv4.clipBackend(weightsURL: weights)   // RIFE v4; NFKMLXRIFE.clipBackend is HDv3
 let request = NFKInferenceRequest(inputs: [NFKInputVideo: NFKVideoAsset(fileURL: sourceURL)])
 let smoothed = try interpolator.runInference(for: request).output(forKey: NFKOutputVideo) as? NFKVideoAsset
 
@@ -4982,6 +4982,7 @@ let siglip2 = try NFKMLXSigLIP2.backend(weightsURL: nil)                       /
 let taesd   = try NFKMLXTAESD.backend(weightsURL: nil)                         // tiny AE: image → latent → image (NFKMLXTAESD.encode/decode for previews)
 let videoSR = try NFKMLXVideoSR.backend(weightsURL: nil)                       // "video-super-resolution"
 let rifeV4  = try NFKMLXRIFEv4.backend(weightsURL: nil)                        // "rife-v4"; frame0 + frame1 → the frame at .timestepKey (0...1, default 0.5)
+let rifeV4Clip = try NFKMLXRIFEv4.clipBackend(weightsURL: nil)                // "rife-v4-clip"; a clip → n frames become 2n − 1, at twice the source rate
 let cosmos  = try NFKMLXCosmosTokenizer.backend(variant: .discreteImage8x8, weightsURL: nil)  // image/clip → latent or tokens → reconstruction; "cosmos-tokenizer-di8x8" (one name per variant)
 let sam     = try NFKMLXSAM.backend(weightsURL: nil)                           // plate + point under NFKSAMPointKey; .vitB / .vitL / .vitH
 let sam3    = NFKMLXSAM3.makeImageModel()                                      // SAM 3: detect(image:tokens:valid:) → boxes, masks, and scores for every instance a text prompt names

@@ -253,6 +253,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   0.9999999999901055 / 0.999999999885731 / 0.9999999990654127 / 0.9999999997898816. Oracle:
   `run_reference.py rtdetr_v2` for the tiny configuration and `rtdetr_v2_real` for a released checkpoint
   directory, both under the `llm` env, with the one real mode serving all four sizes.
+  The v1 releases are at support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)):
+  their released-weight parity tests skip by default, and `IK_TEST_RETIRED=1` runs them. v2 runs the same
+  class, and `rtdetr-v2-r18vd` holds the live entry `rtdetr-r18vd` held.
   **Customization ships: a class retarget and each release's own fine-tune** (`NFKMLXRTDetrTraining.swift`,
   lyuwenyu/RT-DETR at 29320b6, `rtdetr_pytorch` and `rtdetrv2_pytorch`). The references disagree, and the
   recipe follows the original repository:
@@ -404,6 +407,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Objective-C through `backend(directoryURL:)` and its asynchronous peer; the model loads a whole release
   directory, so it takes a directory factory rather than the file-based registry, like Florence-2 and
   TrOCR.
+  Structure v1.0 is at support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)):
+  its seam test skips by default, and `IK_TEST_RETIRED=1` runs it. The backend, confidence-threshold, and
+  offline-download tests run on v1.1-all, which recognizes the same six classes.
 - **Customization: head retarget, or the reference's own run.** microsoft/table-transformer trains
   with its vendored DETR: `SetCriterion` behind a `HungarianMatcher` (class 1, L1 5, GIoU 2 in the cost;
   `loss_ce` × 1, `loss_bbox` × 5, `loss_giou` × 2; the no-object class weighted 0.4), scored on the last

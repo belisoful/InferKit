@@ -24555,6 +24555,35 @@
         "restrictsCommercialUse" : false,
         "url" : "https://github.com/xuebinqin/DIS/blob/main/LICENSE.md"
       },
+      "live" : {
+        "inputs" : [
+          "image"
+        ],
+        "outputs" : [
+          "image",
+          "mask"
+        ],
+        "stateful" : false,
+        "timings" : [
+          {
+            "chip" : "Apple M1 Max",
+            "height" : 720,
+            "measured" : "2026-11-27",
+            "milliseconds" : 178.84999999999999,
+            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "width" : 1280
+          },
+          {
+            "chip" : "Apple M1 Max",
+            "height" : 1080,
+            "measured" : "2026-11-27",
+            "milliseconds" : 205.75,
+            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "width" : 1920
+          }
+        ],
+        "unit" : "videoFrame"
+      },
       "options" : [
 
       ],
@@ -53529,6 +53558,87 @@
       ]
     },
     {
+      "displayName" : "RIFE v4.13 (clip)",
+      "engine" : "mlx",
+      "family" : "rife",
+      "id" : "rife-v4-clip",
+      "inputModalities" : [
+        "video"
+      ],
+      "inputs" : [
+        {
+          "help" : "The clip to interpolate.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "MIT",
+        "name" : "MIT License",
+        "restrictsCommercialUse" : false,
+        "url" : "https://github.com/hzwer/Practical-RIFE/blob/main/LICENSE"
+      },
+      "options" : [
+        {
+          "help" : "The frame rate the clip is written at. Twice the source's when absent.",
+          "key" : "framesPerSecond",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Frame rate"
+        }
+      ],
+      "outputModalities" : [
+        "video"
+      ],
+      "outputs" : [
+        {
+          "help" : "The clip with the frame at timestep 0.5 between each adjacent pair: n frames become 2n − 1.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "registryName" : "rife-v4-clip",
+      "requirements" : {
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "A frame interpolator that doubles a clip's frame rate.",
+      "tasks" : [
+        "frame-interpolation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "RIFE v4.13 (clip)",
+          "id" : "default",
+          "isDefault" : true,
+          "registryName" : "rife-v4-clip",
+          "source" : {
+            "files" : [
+
+            ],
+            "kind" : "page",
+            "layout" : "file",
+            "requiresConversion" : true,
+            "url" : "https://github.com/hzwer/Practical-RIFE"
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "Robust Video Matting MobileNetV3 (one frame)",
       "engine" : "mlx",
       "family" : "robust-video-matting",
@@ -54275,32 +54385,6 @@
         "restrictsCommercialUse" : false,
         "url" : "https://github.com/lyuwenyu/RT-DETR/blob/main/LICENSE"
       },
-      "live" : {
-        "inputs" : [
-          "image"
-        ],
-        "outputs" : [
-          "detections"
-        ],
-        "stateful" : false,
-        "timings" : [
-          {
-            "chip" : "Apple M1 Max",
-            "height" : 720,
-            "measured" : "2026-11-11",
-            "milliseconds" : 36.18,
-            "width" : 1280
-          },
-          {
-            "chip" : "Apple M1 Max",
-            "height" : 1080,
-            "measured" : "2026-11-11",
-            "milliseconds" : 44.509999999999998,
-            "width" : 1920
-          }
-        ],
-        "unit" : "videoFrame"
-      },
       "options" : [
         {
           "default" : 0.29999999999999999,
@@ -54639,6 +54723,34 @@
         "name" : "Apache License 2.0",
         "restrictsCommercialUse" : false,
         "url" : "https://github.com/lyuwenyu/RT-DETR/blob/main/LICENSE"
+      },
+      "live" : {
+        "inputs" : [
+          "image"
+        ],
+        "outputs" : [
+          "detections"
+        ],
+        "stateful" : false,
+        "timings" : [
+          {
+            "chip" : "Apple M1 Max",
+            "height" : 720,
+            "measured" : "2026-11-27",
+            "milliseconds" : 37.369999999999997,
+            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "width" : 1280
+          },
+          {
+            "chip" : "Apple M1 Max",
+            "height" : 1080,
+            "measured" : "2026-11-27",
+            "milliseconds" : 46.780000000000001,
+            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "width" : 1920
+          }
+        ],
+        "unit" : "videoFrame"
       },
       "options" : [
         {
@@ -75707,33 +75819,6 @@
         "name" : "Apache License 2.0",
         "restrictsCommercialUse" : false,
         "url" : "https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE"
-      },
-      "live" : {
-        "inputs" : [
-          "image"
-        ],
-        "outputs" : [
-          "image",
-          "mask"
-        ],
-        "stateful" : false,
-        "timings" : [
-          {
-            "chip" : "Apple M1 Max",
-            "height" : 720,
-            "measured" : "2026-11-11",
-            "milliseconds" : 282.43000000000001,
-            "width" : 1280
-          },
-          {
-            "chip" : "Apple M1 Max",
-            "height" : 1080,
-            "measured" : "2026-11-11",
-            "milliseconds" : 600.75,
-            "width" : 1920
-          }
-        ],
-        "unit" : "videoFrame"
       },
       "options" : [
 

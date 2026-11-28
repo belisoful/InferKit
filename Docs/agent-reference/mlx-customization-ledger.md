@@ -55,6 +55,10 @@ round trip keep running. A training test that loads a retired release's weights 
 | SAM, the original | 3 | `sam-vit-b`, `sam-vit-l`, `sam-vit-h` | none |
 | Hunyuan-MT 7B | 3 | `hunyuan-mt-7b` | none; Chimera 7B stays at level 0 |
 | Whisper large-v2 | 3 | `whisper-large-v2` | none; the other Whisper sizes stay at level 0 |
+| RT-DETR v1 | 3 | `rtdetr`, `rtdetr-r18vd`, `rtdetr-r34vd`, `rtdetr-r101vd` | none; RT-DETRv2 tests all four geometries |
+| U²-Net | 3 | `u2net`, `u2netp` | none; IS-Net and BiRefNet stay at level 0 |
+| RIFE HDv3 | 3 | `rife` | none; RIFE v4 tests the frame and clip backends |
+| Table Transformer structure v1 | 3 | `table-transformer-structure-recognition` | none; v1.1-all carries its seam, backend, and loss tests |
 | DeepSeek V4 Flash, V4 Pro | 3 | none existed | none |
 | Qwen2 dense | 3 | none existed | none |
 | SD3 Medium | 3 | none existed | none |
@@ -63,7 +67,6 @@ round trip keep running. A training test that loads a retired release's weights 
 | Gemma 2 | 2 | `gemma-2-9b`, `gemma-2-27b` | 2B |
 | M2M-100 | 2 | `m2m100-1.2b` | 418M |
 | Gemma 3n | 2 | `gemma3n-e4b` | E2B |
-| RT-DETR v1 | 2 | `rtdetr-r18vd`, `rtdetr-r34vd`, `rtdetr-r101vd` | r50vd |
 | Stable Diffusion 2.1 base, BiSeNet V1, SimpleBaseline pose, Colorizer SIGGRAPH-17, fast style transfer, Demucs v2, Parakeet-TDT v2, Qwen2-MoE, Mixtral, FastSpeech2 with HiFi-GAN, TripoSR, LTX-2.3, Chronos-Bolt | 2 | none; each already tests one size at one precision | the one size |
 
 ## Summary
@@ -107,7 +110,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXSAM3` | ships | head-retarget | public | `odinw_text_only_train.yaml`'s matcher and losses. A full fine-tune is offline at 3.44 GB. |
 | `NFKMLXSegFormer` | ships | head-retarget | public | Shipped end to end: mmseg's cross entropy, measured by `run_reference.py segformer_loss`. |
 | `NFKMLXSAM` | trainable | head-retarget | internal | No SAM 1 training source is vendored. The shipped SAM 2 objective covers the same two-way decoder. |
-| `NFKMLXU2Net` | trainable | full | internal | 44M parameters, BCE over the side maps. `xuebinqin/U-2-Net`'s training script pins the optimizer. |
+| `NFKMLXU2Net` | trainable | full | internal | 44M parameters, BCE over the side maps. `xuebinqin/U-2-Net`'s training script pins the optimizer. Both releases are at support level 3 (`u2net`, `u2netp`): their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
 | `NFKMLXISNet` | trainable | full | internal | The vendored `isnet.py` itself ships `muti_loss_fusion` and its `ISNetGTEncoder` teacher. Read on disk. |
 | `NFKMLXBiRefNet` | trainable | head-retarget | internal | The decoder trains with Swin-v1-L frozen. `ZhengPeng7/BiRefNet` pins the terms. |
 | `NFKMLXRVM` | trainable | full | internal | An existing test already trains the tiny net to a falling loss with an ad-hoc alpha term. `PeterL1n/RobustVideoMatting` holds the real terms. |
@@ -127,10 +130,10 @@ Demucs, and HT Demucs ship.
 
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
-| `NFKMLXTableTransformer` | ships | full | public | The vendored DETR `SetCriterion` behind a Hungarian matcher, measured term by term. The default trains what the reference trains; `.heads` retargets the class and box heads alone. |
+| `NFKMLXTableTransformer` | ships | full | public | The vendored DETR `SetCriterion` behind a Hungarian matcher, measured term by term. The default trains what the reference trains; `.heads` retargets the class and box heads alone. Structure v1.0 is at support level 3: its seam test skips by default, and v1.1-all carries the backend tests and the loss. |
 | `NFKMLXYOLO` | ships | full | public | ultralytics' `v8DetectionLoss`, `optimizer=auto`, schedule, and `ModelEMA`, each matched; the class retarget transfers shapes alike. |
 | `NFKMLXYOLOGenerations` | ships | full | public | YOLOv8's recipe, with `E2ELoss` for the v10 and YOLO26 end-to-end heads, matched on both. |
-| `NFKMLXRTDetr` | ships | full | public | The original repository's criterion, denoising queries, and each release's configuration (freezing, AdamW groups, v2's warm-up), all eight releases matched; the class retarget transfers shapes alike. |
+| `NFKMLXRTDetr` | ships | full | public | The original repository's criterion, denoising queries, and each release's configuration (freezing, AdamW groups, v2's warm-up), all eight releases matched; the class retarget transfers shapes alike. The v1 releases are at support level 3: their released-weight tests skip by default, and v2's released-weight tests, the loss, the training forward, and all eight training setups keep running. |
 | `NFKMLXRFDetr` | trainable | head-retarget | partial | transformers `LwDetrForObjectDetectionLoss`. Read on disk. |
 | `NFKMLXRFDetrSegmentationNet` | trainable | head-retarget | public | transformers `RfDetrForSegmentationLoss`. Its point-sampled mask terms reduce to gathers MLX has. |
 | `NFKMLXPose` | trainable | head-retarget | internal | Heatmap MSE. The objective is in mmpose's own losses. |
@@ -160,7 +163,7 @@ Demucs, and HT Demucs ship.
 | --- | --- | --- | --- | --- |
 | `NFKMLXVJEPA2` | ships | probe | public | `evals/video_classification_frozen` freezes the encoder and trains the attentive pooler and classifier. |
 | `NFKMLXCosmosTokenizer` | ships | full | public | cosmos-predict1's post-training objective, with `.everything` and `.decoder` policies. |
-| `NFKMLXRIFE` | trainable | full | internal | The reference distills through the `block_tea` teacher the entry records as dropped at load. |
+| `NFKMLXRIFE` | trainable | full | internal | The reference distills through the `block_tea` teacher the entry records as dropped at load. The release is at support level 3 (`rife`): its released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
 | `NFKMLXRAFT` | trainable | full | internal | 5.3M parameters. The sequence loss needs ground-truth flow, and the correlation volume bounds the crop size. |
 | `NFKMLXVideoSR` | trainable | full | internal | BasicVSR's mmediting configuration supplies the loss and the reduced SPyNet rate. Memory scales with clip length. |
 | `NFKMLXWanAnimate` | ships | LoRA | public | DiffSynth-Studio's Animate 2 recipe: LoRA on the blocks' self-attention query, key, and value, both passes in one forward with the reference image's latent noised in the loss, its sampler and AdamW, over a float or packed base (QLoRA); objective and gradients held to DiffSynth's own model (`wan_animate_lora_diffsynth`, its flex attention evaluated densely). The adapters save in DiffSynth's layout and load through `NFKMLXWanLoRA`. Each block's reference and generation passes are recomputed in the backward as the recipe's `--use_gradient_checkpointing` does: at the release's geometry over a 13-frame 640 × 352 clip a recomputed block adds 1.258 GB to a step and a plain one 15.825 GB; the 40-block release's step is unmeasured. |

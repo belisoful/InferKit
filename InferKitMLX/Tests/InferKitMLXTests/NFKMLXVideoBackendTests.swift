@@ -264,6 +264,7 @@ final class NFKMLXVideoBackendTests: XCTestCase {
     // more like the moment between its neighbours than like either neighbour, which is the only thing
     // that distinguishes interpolation from copying a frame.
     func testRIFEInterpolatesARealClipToTheMidpoint() throws {
+        try NFKMLXSupportLevels.skipIfRetired("rife")
         try requireMLXRuntime()
         guard let weights = config["IK_VAL_RIFE"] else { throw XCTSkip("set IK_VAL_RIFE") }
 
@@ -291,6 +292,40 @@ final class NFKMLXVideoBackendTests: XCTestCase {
         let toFirst = correlation(synthesized, written.frames[0])
         let toLast = correlation(synthesized, written.frames[2])
         print("VALIDATION video: RIFE midpoint correlation \(toMidpoint), "
+              + "to neighbours \(toFirst) / \(toLast)")
+        XCTAssertGreaterThan(toMidpoint, toFirst, "the synthesized frame is nearer the true midpoint")
+        XCTAssertGreaterThan(toMidpoint, toLast, "than either neighbour")
+    }
+
+    // RIFE v4's clip backend through the same decode, bridge, run, and encode path, on its released weights.
+    func testRIFEv4InterpolatesARealClipToTheMidpoint() throws {
+        try requireMLXRuntime()
+        guard let weights = config["IK_VAL_RIFEV4"] else { throw XCTSkip("set IK_VAL_RIFEV4") }
+
+        // Frames at 0 and 8 pixels; the true midpoint is 4.
+        let sourceURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        try NFKMLXVideoFile.write([try translatedFrame(0), try translatedFrame(8)],
+                                  framesPerSecond: 30, to: sourceURL)
+        let trueMidpoint = try translatedFrame(4)
+
+        let backend = try NFKMLXRIFEv4.clipBackend(weightsURL: URL(fileURLWithPath: weights))
+        let request = NFKInferenceRequest(inputs: [NFKInputVideo: NFKVideoAsset(fileURL: sourceURL)])
+        let asset = try XCTUnwrap(try backend.runInference(for: request)
+            .output(forKey: NFKOutputVideo) as? NFKVideoAsset)
+        let outputURL = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: outputURL) }
+
+        let written = try NFKMLXVideoFile.read(outputURL)
+        XCTAssertEqual(written.frames.count, 3, "2n - 1 frames")
+        XCTAssertEqual(asset.framesPerSecond, 60, accuracy: 0.5)
+
+        let synthesized = written.frames[1]
+        let toMidpoint = correlation(synthesized, trueMidpoint)
+        let toFirst = correlation(synthesized, written.frames[0])
+        let toLast = correlation(synthesized, written.frames[2])
+        print("VALIDATION video: RIFE v4 midpoint correlation \(toMidpoint), "
               + "to neighbours \(toFirst) / \(toLast)")
         XCTAssertGreaterThan(toMidpoint, toFirst, "the synthesized frame is nearer the true midpoint")
         XCTAssertGreaterThan(toMidpoint, toLast, "than either neighbour")

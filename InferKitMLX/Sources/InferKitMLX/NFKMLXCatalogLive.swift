@@ -64,6 +64,7 @@ enum NFKMLXCatalogLive {
         "depth-anything-3-small": [video(1280, 720, 191.70), video(1920, 1080, 204.34)],
         "depth-anything-v2-small": [video(1280, 720, 60.18), video(1920, 1080, 74.06)],
         "frcrn": [audio(48.98)],
+        "isnet": [video(1280, 720, 178.85, note: later, date: laterDate), video(1920, 1080, 205.75, note: later, date: laterDate)],
         "gtcrn": [audio(15.26)],
         "modnet": [video(1280, 720, 137.20), video(1920, 1080, 302.63)],
         "nemotron-asr-streaming": [audio(30.96)],
@@ -75,7 +76,7 @@ enum NFKMLXCatalogLive {
         "rf-detr-small": [video(1280, 720, 29.46), video(1920, 1080, 37.67)],
         "robust-video-matting": [video(1280, 720, 52.45), video(1920, 1080, 81.91)],
         "robust-video-matting-resnet50": [video(1280, 720, 61.73), video(1920, 1080, 91.24)],
-        "rtdetr-r18vd": [video(1280, 720, 36.18), video(1920, 1080, 44.51)],
+        "rtdetr-v2-r18vd": [video(1280, 720, 37.37, note: later, date: laterDate), video(1920, 1080, 46.78, note: later, date: laterDate)],
         "segformer-b0": [video(1280, 720, 102.18), video(1920, 1080, 268.66)],
         "silero-vad": [audio(0.849)],
         "swinir-lightweight-x2": [
@@ -90,16 +91,28 @@ enum NFKMLXCatalogLive {
             video(1280, 720, 4181.4, note: "The median of 15 frames, as many as a minute of timing holds."),
             video(1920, 1080, 15999.8, note: "The median of 4 frames, as many as a minute of timing holds."),
         ],
-        "u2netp": [video(1280, 720, 282.43), video(1920, 1080, 600.75)],
     ]
 
     /// The machine and the day of the measurements in ``timings``.
     static let measuredChip = "Apple M1 Max"
     static let measuredDate = "2026-11-11"
 
-    private static func video(_ width: Int, _ height: Int, _ milliseconds: Double, note: String? = nil) -> NFKModelLiveTiming {
+    /// The live entries measured after ``measuredDate``, on the same machine, and the day of their measurements.
+    static let laterEntries: Set<String> = ["isnet", "rtdetr-v2-r18vd"]
+    static let laterDate = "2026-11-27"
+
+    /// The note on each of ``laterEntries``' timings.
+    private static let later = "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures."
+
+    /// The day of `identifier`'s measurements.
+    static func measuredDate(of identifier: String) -> String {
+        laterEntries.contains(identifier) ? laterDate : measuredDate
+    }
+
+    private static func video(_ width: Int, _ height: Int, _ milliseconds: Double, note: String? = nil,
+                              date: String = measuredDate) -> NFKModelLiveTiming {
         NFKModelLiveTiming(variantIdentifier: nil, chip: measuredChip, width: width, height: height,
-                           millisecondsPerUnit: milliseconds, measuredDate: measuredDate, note: note, extensions: nil)
+                           millisecondsPerUnit: milliseconds, measuredDate: date, note: note, extensions: nil)
     }
 
     private static func audio(_ milliseconds: Double, note: String? = nil) -> NFKModelLiveTiming {
@@ -136,7 +149,7 @@ enum NFKMLXCatalogLive {
     /// The output keys of each stateless video-frame model, by catalog identifier.
     static let videoFrameOutputs: [String: [String]] = [
         "modnet": [NFKOutputImage, NFKOutputMask],
-        "u2netp": [NFKOutputImage, NFKOutputMask],
+        "isnet": [NFKOutputImage, NFKOutputMask],
         "bisenet": [NFKOutputImage],
         "bisenet-v2": [NFKOutputImage],
         "segformer-b0": [NFKOutputImage],
@@ -148,7 +161,7 @@ enum NFKMLXCatalogLive {
         "rf-detr-nano": [NFKOutputDetections],
         "rf-detr-small": [NFKOutputDetections],
         "rf-detr-seg-small": [NFKOutputDetections, NFKOutputMask],
-        "rtdetr-r18vd": [NFKOutputDetections],
+        "rtdetr-v2-r18vd": [NFKOutputDetections],
         "real-esrgan-general-x4v3": [NFKOutputImage],
         "swinir-lightweight-x2": [NFKOutputImage],
         "swinir-lightweight-x3": [NFKOutputImage],

@@ -459,7 +459,8 @@ models.
 - **`NFKMLXRIFE`** / **`NFKMLXRIFEv4`** — real frame interpolation: the RIFE HDv3 and v4 IFNets in
   MLXNN with a flow-based warp, run through the tensor backend (two frames → the interpolated middle
   frame) for slow-motion / retiming. v4 interpolates at any point between the frames: an `NSNumber`
-  under `NFKMLXRIFEv4.timestepKey`, from 0 to 1.
+  under `NFKMLXRIFEv4.timestepKey`, from 0 to 1. Each has a clip backend (`rife-clip`, `rife-v4-clip`) that
+  doubles a clip's frame rate.
 - **`NFKMLXRAFT`** — real optical flow: the RAFT correlation-and-ConvGRU pipeline in MLXNN, run through
   the tensor backend (two frames → a dense flow field) for motion vectors, warping, retiming.
 - **`NFKMLXLaMa`** — a real single-forward inpainter: the LaMa FFC-ResNet generator in MLXNN, with an
@@ -1109,7 +1110,8 @@ models.
   W2V-BERT recipe: the output adapter and a CTC head added, every parameter trained.
 - **`NFKMLXVideoBackend`** — the first backend that produces video: an `NFKVideoAsset` in, every frame
   through a whole-sequence transform, a new clip out through `NFKMLXVideoFile` (AVFoundation).
-  `NFKMLXRIFE.clipBackend` doubles a clip's frame rate and `NFKMLXVideoSR.clipBackend` upscales one.
+  `NFKMLXRIFEv4.clipBackend` and `NFKMLXRIFE.clipBackend` double a clip's frame rate, and
+  `NFKMLXVideoSR.clipBackend` upscales one.
 - Customizing a model on device — `NFKMLXTrainer` runs supervised and zero-reference fine-tuning
   with clipping, gradient accumulation, half precision, validation, early stop, and checkpoints that
   resume with the optimizer's state. `NFKMLXLoRA` adapts attention blocks and merges the result back

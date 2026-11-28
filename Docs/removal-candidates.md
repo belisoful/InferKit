@@ -87,6 +87,14 @@ tables in [the model index](model-index.md) and the
 | SAM, the original | `sam-vit-h` | 3 | |
 | Hunyuan-MT 7B | `hunyuan-mt-7b` | 3 | nothing; HY-MT1.5 7B and Hy-MT2 7B run the same network at both precisions. Chimera 7B stays: it alone reads candidate translations |
 | Whisper large-v2 | `whisper-large-v2` | 3 | nothing; large-v3 tests the large geometry and medium the 80-mel front end |
+| RT-DETR v1 | `rtdetr` | 3 | nothing; RT-DETRv2 runs the same class and tests all four geometries on released weights, and `rtdetr-v2-r18vd` holds the live entry. The tiny oracles, the loss, the training forward, and every release's training setup keep running |
+| RT-DETR v1 | `rtdetr-r18vd` | 3 | |
+| RT-DETR v1 | `rtdetr-r34vd` | 3 | |
+| RT-DETR v1 | `rtdetr-r101vd` | 3 | |
+| U²-Net | `u2net` | 3 | nothing; IS-Net holds the live saliency entry, and the denoiser's raw checkpoint test keeps the legacy `.pth` reader |
+| U²-Net | `u2netp` | 3 | |
+| RIFE HDv3 | `rife` | 3 | nothing; RIFE v4 tests the frame backend and the clip backend (`rife-v4-clip`) on its released weights, and BasicVSR's clip test keeps the video file path |
+| Table Transformer structure v1 | `table-transformer-structure-recognition` | 3 | nothing; v1.1-all carries the seam, backend, and confidence-threshold tests and the loss |
 | YOLOv8 | `yolov8s` | 2 | nano, the only released-weight test of the pickled ultralytics model loader |
 | YOLOv8 | `yolov8m` | 2 | |
 | YOLOv8 | `yolov8l` | 2 | |
@@ -97,9 +105,6 @@ tables in [the model index](model-index.md) and the
 | Gemma 2 | `gemma-2-27b` | 2 | |
 | M2M-100 | `m2m100-1.2b` | 2 | 418M, with its probe pairs and the long-paragraph test |
 | Gemma 3n | `gemma3n-e4b` | 2 | E2B at both precisions; the MatFormer extraction test still reads E4B |
-| RT-DETR v1 | `rtdetr-r18vd` | 2 | r50vd; RT-DETRv2 tests all four geometries, and the r18vd live timing still runs |
-| RT-DETR v1 | `rtdetr-r34vd` | 2 | |
-| RT-DETR v1 | `rtdetr-r101vd` | 2 | |
 
 Recorded at a level with no test change, because the level already describes their state:
 
@@ -114,13 +119,6 @@ mirror. No test loads the base release. The `IK_VAL_SD21*` keys hold the 768 v-p
 `friedrichor/stable-diffusion-2-1-realistic`, which is the only released-weight test of the OpenCLIP-H text
 tower, the v-prediction sampler path, and `upcast_attention` in the shared SD pipeline. Those tests stay
 until another shipped model covers the three.
-
-Held for a prerequisite:
-
-- RT-DETR v1 to level 3: the `rtdetr-r18vd` live entry moves to `rtdetr-v2-r18vd`.
-- U²-Net to level 3: the `u2netp` live entry moves to IS-Net or is dropped.
-- RIFE HDv3 to level 3: RIFE v4 gains the clip backend `rife-clip` provides.
-- Table Transformer structure v1 to level 3: its seam and backend tests move to v1.1-all.
 
 ## Strong candidates
 
@@ -215,7 +213,6 @@ HunyuanVideo-1.5 stores each transformer variant as 33.3 GB of float32, about 17
 
 ## Open work
 
-- The prerequisites under "Applied levels".
 - A precision audit: which families ship bfloat16 and float32 and which smaller formats they could take.
 - The validation store keeps the retired releases' weights. Removing them needs the
   approval of the validation store's maintainer.

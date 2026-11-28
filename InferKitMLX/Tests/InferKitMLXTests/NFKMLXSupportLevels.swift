@@ -21,6 +21,14 @@ enum NFKMLXSupportLevels {
         "sam-vit-h": 3,
         "hunyuan-mt-7b": 3,
         "whisper-large-v2": 3,
+        "rtdetr": 3,
+        "rtdetr-r18vd": 3,
+        "rtdetr-r34vd": 3,
+        "rtdetr-r101vd": 3,
+        "u2net": 3,
+        "u2netp": 3,
+        "rife": 3,
+        "table-transformer-structure-recognition": 3,
         "yolov8s": 2,
         "yolov8m": 2,
         "yolov8l": 2,
@@ -31,9 +39,6 @@ enum NFKMLXSupportLevels {
         "gemma-2-27b": 2,
         "m2m100-1.2b": 2,
         "gemma3n-e4b": 2,
-        "rtdetr-r18vd": 2,
-        "rtdetr-r34vd": 2,
-        "rtdetr-r101vd": 2,
     ]
 
     /// Whether the released-weight tests of `release` are retired in this run.

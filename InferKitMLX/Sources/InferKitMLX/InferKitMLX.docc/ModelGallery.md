@@ -213,7 +213,7 @@ Every translator reads `NFKInputPrompt` with `NFKParameterTargetLanguage` (BCP-4
 | Model | Name | Task |
 | --- | --- | --- |
 | ``NFKMLXRIFE`` | `rife` | frame interpolation (HDv3, midpoint) |
-| ``NFKMLXRIFEv4`` | `rife-v4` | frame interpolation (v4): any point between the frames under ``NFKMLXRIFEv4/timestepKey``, the midpoint by default |
+| ``NFKMLXRIFEv4`` | `rife-v4` · `rife-v4-clip` | frame interpolation (v4): any point between the frames under ``NFKMLXRIFEv4/timestepKey``, the midpoint by default; the clip backend doubles a clip's frame rate |
 | ``NFKMLXRAFT`` | `raft` | optical flow |
 | ``NFKMLXVideoSR`` | `video-super-resolution` | recurrent video super-resolution (BasicVSR ×4) |
 | ``NFKMLXVJEPA2`` | `backend(directoryURL:)` | self-supervised video features, and ranked classes from the Something-Something v2 and Diving48 releases, MIT (V-JEPA 2, Meta; 3D-RoPE ViT-L, ViT-H, or ViT-g) |

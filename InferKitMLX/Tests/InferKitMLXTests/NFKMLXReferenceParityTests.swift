@@ -3436,6 +3436,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // not exercise). Runs on the reference's own preprocessed pixels and its query selection, so the
     // logits and boxes are exact.
     func testRTDetrMatchesTheReferenceOnReleasedWeights() throws {
+        try NFKMLXSupportLevels.skipIfRetired("rtdetr")
         try requireMLXRuntime()
         guard let path = config["IK_PARITY_RTDETR_REAL"], let directory = config["IK_VAL_RTDETR"],
               FileManager.default.fileExists(atPath: path) else {
@@ -4641,6 +4642,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // its public backend, so the preprocessing is inside the comparison.
 
     func testU2NetMatchesTheReferenceSaliency() throws {
+        try NFKMLXSupportLevels.skipIfRetired("u2net")
         try requireMLXRuntime()
         let (inputTensor, referenceOutput) = try record("IK_PARITY_U2NET")
         let backend = try NFKMLXU2Net.backend(variant: .full, weightsURL: weights("IK_VAL_U2NET"))
@@ -5101,6 +5103,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // superseded IFBlock — a flat eight-convolution trunk with one residual and a single combined
     // head — which no released checkpoint fits; this scores the rewrite against the real weights.
     func testRIFEMatchesTheReferenceInterpolation() throws {
+        try NFKMLXSupportLevels.skipIfRetired("rife")
         try requireMLXRuntime()
         let (inputTensor, referenceOutput) = try record("IK_PARITY_RIFE")
         guard let path = config["IK_PARITY_RIFE"] else { throw XCTSkip("set IK_PARITY_RIFE") }
@@ -5143,6 +5146,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // coarsest scale's stride and crops back. The parity plate is 256 — a multiple — so the main
     // record cannot speak for an arbitrary frame size.
     func testRIFEMatchesTheReferenceOnAFrameThatNeedsPadding() throws {
+        try NFKMLXSupportLevels.skipIfRetired("rife")
         try requireMLXRuntime()
         guard let path = config["IK_PARITY_RIFE_ODD"] else { throw XCTSkip("set IK_PARITY_RIFE_ODD") }
         let arrays = try loadArrays(url: URL(fileURLWithPath: path))
@@ -5278,6 +5282,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
 
     // `u2netp` is the light saliency network — a separate class in the reference, not a configuration.
     func testU2NetLightMatchesTheReferenceSaliency() throws {
+        try NFKMLXSupportLevels.skipIfRetired("u2netp")
         try requireMLXRuntime()
         let (inputTensor, referenceOutput) = try record("IK_PARITY_U2NETP")
         let backend = try NFKMLXU2Net.backend(variant: .light, weightsURL: weights("IK_VAL_U2NETP"))
@@ -6113,6 +6118,22 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         print("VALIDATION PARITY rife-v4: interpolated cosine \(similarity), mean |difference| \(error)")
         XCTAssertGreaterThan(similarity, 0.99, "the interpolated frame matches the reference implementation")
         XCTAssertLessThan(error, 0.02, "and agrees pixelwise, not just in shape")
+
+        // The public path: two CGImages in under the frame keys, one out under NFKOutputImage, through the
+        // tensor backend's bridging and port wiring.
+        let backend = try NFKMLXRIFEv4.backend(weightsURL: weights("IK_VAL_RIFEV4"))
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [
+            NFKMLXRIFE.frame0Key: try image(from: inputTensor),
+            NFKMLXRIFE.frame1Key: try image(from: second),
+        ]))
+        let throughBackend = rgbValues(try XCTUnwrap(result.output(forKey: NFKOutputImage).map { $0 as! CGImage }))
+        let referencePixels = referenceOutput.reshaped([-1]).asArray(Float.self).map { Double(max(0, min(1, $0))) }
+        XCTAssertEqual(throughBackend.count, referencePixels.count, "same frame size through the backend")
+        let backendSimilarity = cosine(throughBackend, referencePixels)
+        let backendError = zip(throughBackend, referencePixels).map { abs($0 - $1) }.reduce(0, +) / Double(throughBackend.count)
+        print("VALIDATION PARITY rife-v4 backend: cosine \(backendSimilarity), mean |difference| \(backendError)")
+        XCTAssertGreaterThan(backendSimilarity, 0.99, "the backend path matches the reference too")
+        XCTAssertLessThan(backendError, 0.02, "within the 8-bit bridge's rounding")
     }
 
     // MARK: BiSeNetV2

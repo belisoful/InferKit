@@ -423,6 +423,7 @@ final class NFKMLXTorchCheckpointTests: XCTestCase {
     }
 
     func testTheU2NetLegacyCheckpointParses() throws {
+        try NFKMLXSupportLevels.skipIfRetired("u2net")
         let contents = try NFKMLXTorchFormat.read(url: try rawPath("IK_RAW_U2NET", "u2net.pth"))
         XCTAssertEqual(contents.tensors.count, 686)
         let first = try XCTUnwrap(contents.tensors["stage1.rebnconvin.conv_s1.weight"])

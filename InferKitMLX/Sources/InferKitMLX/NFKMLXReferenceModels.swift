@@ -66,6 +66,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXRIFE.register()
         NFKMLXRIFE.registerClip()
         NFKMLXRIFEv4.register()
+        NFKMLXRIFEv4.registerClip()
         NFKMLXRAFT.register()
         NFKMLXLaMa.register()
         NFKMLXStableDiffusionInpaint.register()

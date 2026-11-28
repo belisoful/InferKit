@@ -20,6 +20,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   parity against the released HDv3 `flownet.pkl` (interpolated cosine 0.9999999999993, mean |difference|
   2.7e-7). Warp, interpolate, remap, and round-trip tested. Weights: `huggingface.co/yow46228/RIFE`
   ships the checkpoint together with its own `IFNet_HDv3.py`, which pins the architecture.
+  Support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)): the parity, raw
+  checkpoint, and real-clip tests skip by default, and `IK_TEST_RETIRED=1` runs them. RIFE v4 covers the
+  frame backend, the clip backend, and the video file path on its released weights.
 - `NFKMLXRIFEv4` (`@objc`) — the third IFNet generation, a separate architecture from HDv3. Reference
   parity on the released `rife-flownet-4.13.2` weights (interpolated cosine 0.9999999999995, mean
   |difference| 2.3e-7). Four blocks instead of three (widths 192/128/96/64), a learned frame `encode`
@@ -32,7 +35,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   model on `NFKMLXTensorBackend`'s request-aware init. Its convolutions activate with a parameter-free
   leaky ReLU where HDv3 used a PReLU; that difference surfaced as exactly eight uncovered parameters,
   the coverage guard naming a structural mistake rather than a number going quietly wrong. `+register`
-  under `rife-v4`; pads to a multiple of 64 and runs scales `[8, 4, 2, 1]`. Oracle: the architecture
+  under `rife-v4`; pads to a multiple of 64 and runs scales `[8, 4, 2, 1]`. `clipBackend(weightsURL:)` and
+  its download peers (`+registerClip`, `rife-v4-clip`) double a clip's frame rate through
+  `NFKMLXVideoBackend`, as HDv3's `rife-clip` does: each adjacent pair gains its frame at timestep 0.5, so
+  `n` frames become `2n - 1`, written at twice the source rate. Oracle: the architecture
   vendored by ComfyUI-Frame-Interpolation (`rife_arch.py`, `arch_ver="4.17"`), whose own `IFNet.py`
   ships inside the model zip rather than in the repository; only one ComfyUI device helper needs
   stubbing.

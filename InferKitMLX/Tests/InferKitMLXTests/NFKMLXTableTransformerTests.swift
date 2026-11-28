@@ -4,9 +4,10 @@
 //
 //  Table Transformer (microsoft/table-transformer-*, MIT) — a vanilla DETR with a ResNet-18 backbone:
 //  table detection and the structure-recognition v1.0 and v1.1 releases. The network evaluates MLX arrays, so these skip without a Metal library for MLX
-//  (see Tools/mlx-metallib.sh). The parity tests are gated on the released directory
-//  (`IK_VAL_TABLE_TRANSFORMER`) + the recorded oracle (`IK_PARITY_TABLE_TRANSFORMER`, from
-//  `run_reference.py table_transformer`), compared seam by seam.
+//  (see Tools/mlx-metallib.sh). The parity tests are gated on each released directory
+//  (`IK_VAL_TABLE_TRANSFORMER_<RELEASE>`) + its recorded oracle (`IK_PARITY_TABLE_TRANSFORMER_<RELEASE>`, from
+//  `run_reference.py table_transformer`), compared seam by seam. The backend tests run on v1.1-all; v1.0 is
+//  at support level 3, so its seam test skips by default.
 //
 
 import XCTest
@@ -103,6 +104,7 @@ final class NFKMLXTableTransformerTests: XCTestCase {
     /// PARITY: the whole forward against the recorded oracle, seam by seam (the ResNet-18 feature map,
     /// the encoder output, the decoder output, the class logits, and the predicted boxes).
     func testSeamParityOnTheReleasedWeights() throws {
+        try NFKMLXSupportLevels.skipIfRetired("table-transformer-structure-recognition")
         try requireMLXRuntime()
         let env = NFKMLXValidationConfig.environment
         guard let directory = env["IK_VAL_TABLE_TRANSFORMER"], let recordPath = env["IK_PARITY_TABLE_TRANSFORMER"] else {
@@ -181,11 +183,11 @@ final class NFKMLXTableTransformerTests: XCTestCase {
     }
 
     /// The backend recognizes a table's structure end to end (image processor + backbone + DETR
-    /// transformer + post-processing): a clean grid yields a table with its rows and columns.
+    /// transformer + post-processing) on v1.1-all: a clean grid yields a table with its rows and columns.
     func testTheBackendDetectsTableStructure() throws {
         try requireMLXRuntime()
         let env = NFKMLXValidationConfig.environment
-        guard let directory = env["IK_VAL_TABLE_TRANSFORMER"] else { throw XCTSkip("set IK_VAL_TABLE_TRANSFORMER") }
+        guard let directory = env["IK_VAL_TABLE_TRANSFORMER_V11_ALL"] else { throw XCTSkip("set IK_VAL_TABLE_TRANSFORMER_V11_ALL") }
         guard let imagePath = env["IK_VAL_TABLE_TRANSFORMER_IMAGE"], let image = Self.loadImage(imagePath) else {
             throw XCTSkip("set IK_VAL_TABLE_TRANSFORMER_IMAGE to a table image")
         }
@@ -205,9 +207,9 @@ final class NFKMLXTableTransformerTests: XCTestCase {
     func testARequestSetsTheConfidenceThreshold() throws {
         try requireMLXRuntime()
         let env = NFKMLXValidationConfig.environment
-        guard let directory = env["IK_VAL_TABLE_TRANSFORMER"], let imagePath = env["IK_VAL_TABLE_TRANSFORMER_IMAGE"],
+        guard let directory = env["IK_VAL_TABLE_TRANSFORMER_V11_ALL"], let imagePath = env["IK_VAL_TABLE_TRANSFORMER_IMAGE"],
               let image = Self.loadImage(imagePath) else {
-            throw XCTSkip("set IK_VAL_TABLE_TRANSFORMER and IK_VAL_TABLE_TRANSFORMER_IMAGE")
+            throw XCTSkip("set IK_VAL_TABLE_TRANSFORMER_V11_ALL and IK_VAL_TABLE_TRANSFORMER_IMAGE")
         }
         let backend = try NFKMLXTableTransformer.backend(directoryURL: URL(fileURLWithPath: directory))
         XCTAssertEqual(backend.supportedParameterKeys, [NFKMLXDetectionParameterKey.confidenceThreshold])
@@ -215,8 +217,8 @@ final class NFKMLXTableTransformerTests: XCTestCase {
             let request = NFKInferenceRequest(inputs: [NFKInputImage: image], parameters: parameters)
             return try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputDetections) as? [NFKDetection])
         }
-        // The released model scores its regions above 0.95 and its other queries far below 0.1, so the cuts
-        // are 0, where every query passes, and the middle of the released regions' own scores.
+        // The release scores its regions far above its other queries, so the cuts are 0, where every query
+        // passes, and the middle of the released regions' own scores.
         let key = NFKMLXDetectionParameterKey.confidenceThreshold
         let released = try regions([:])
         let every = try regions([key: 0])

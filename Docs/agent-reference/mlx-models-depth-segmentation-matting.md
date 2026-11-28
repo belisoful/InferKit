@@ -135,6 +135,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `train(false)` after applying the weights: MLXNN modules start in training mode, and a `BatchNorm`
   left there normalizes over the plate instead of reading its released running statistics, which cost
   three digits of parity before it was fixed.
+  Support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)): the parity, matte,
+  and raw-checkpoint tests of both releases skip by default, and `IK_TEST_RETIRED=1` runs them. IS-Net took
+  the live entry `u2netp` held.
 - `NFKMLXISNet` (`@objc`) — the IS-Net dichotomous segmentation network (`ISNetDIS`, the DIS project),
   U²-Net's successor by the same authors, run through `NFKMLXMattingBackend` and registered as `isnet`.
   The Residual U-blocks are U²-Net's, so `NFKU2NetRSU` and `NFKMLXU2Net.remapReferenceKey` carry over
@@ -145,6 +148,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `0...1`, normalizes with mean 0.5 and unit standard deviation, and min-max stretches the returned map.
   Reference parity against the DIS `isnet.py` on `isnet-general-use.pth`: stem 0.9999999999990618,
   stage 1 0.9999999999987647, stage 6 0.9999999999996586, and every side map ≥ 0.9999999999999148.
+  IS-Net is the catalog's live saliency entry (`NFKMLXCatalogLive`): its matting backend opens a stateless
+  frame stream, image in and the foreground and matte out.
 - `NFKMLXBiRefNet` (`@objc`) — high-resolution background removal (`ZhengPeng7/BiRefNet`, MIT), run
   through `NFKMLXMattingBackend` and registered as `birefnet`. Three parts: a **Swin-v1-L backbone**
   that reuses SwinIR's window attention, a neck that concatenates a downscaled second view

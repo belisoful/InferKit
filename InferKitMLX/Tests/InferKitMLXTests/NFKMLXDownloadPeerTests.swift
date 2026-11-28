@@ -122,6 +122,43 @@ final class NFKMLXDownloadPeerTests: XCTestCase {
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputVideo])
     }
 
+    func testTheRIFEv4ClipBackendBuildsFromACachedCheckpointAndDoublesTheRate() throws {
+        try requireMLXRuntime()
+        let cache = temporaryCache()
+        defer { try? FileManager.default.removeItem(at: cache) }
+        try place(NFKMLXRIFEv4.makeNet(), in: cache, repo: "test-org/rife-v4", weightsPath: "flownet.safetensors")
+
+        let backend = try NFKMLXRIFEv4.clipBackend(repo: "test-org/rife-v4", weightsPath: "flownet.safetensors",
+                                                   revision: nil, cacheDirectoryURL: cache)
+        XCTAssertEqual(backend.backendIdentifier, NFKMLXRIFEv4.clipModelName)
+        let source = try writeClip(3)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputVideo: NFKVideoAsset(fileURL: source)]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputVideo) as? NFKVideoAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try NFKMLXVideoFile.read(url).frames.count, 5, "three frames gain two between them")
+        XCTAssertEqual(asset.framesPerSecond, 48, accuracy: 0.5)
+
+        let done = expectation(description: "async clip backend")
+        NFKMLXRIFEv4.clipBackend(repo: "test-org/rife-v4", weightsPath: "flownet.safetensors", revision: nil,
+                                 cacheDirectoryURL: cache) { backend, error in
+            XCTAssertNil(error)
+            XCTAssertEqual(backend?.backendIdentifier, NFKMLXRIFEv4.clipModelName)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 60)
+    }
+
+    func testTheRIFEv4ClipBackendIsRegistered() throws {
+        try requireMLXRuntime()
+        NFKMLXRIFEv4.registerClip()
+        XCTAssertTrue(NFKMLXModelRegistry.isModelRegistered("rife-v4-clip"))
+        let backend = try NFKMLXModelRegistry.backend(named: NFKMLXRIFEv4.clipModelName, weightsURL: nil)
+        XCTAssertEqual(backend.backendIdentifier, "rife-v4-clip")
+        XCTAssertEqual(backend.supportedInputKeys, [NFKInputVideo])
+    }
+
     // MARK: BasicVSR
 
     func testTheVideoSRClipBackendBuildsFromACachedCheckpoint() throws {

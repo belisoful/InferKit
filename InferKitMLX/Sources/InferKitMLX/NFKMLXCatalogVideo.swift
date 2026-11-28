@@ -77,6 +77,10 @@ enum NFKMLXCatalogVideo {
 
     static let rifeSource = NFKMLXCatalogImage.hubFile("yow46228/RIFE", "flownet.pkl", requiresConversion: true)
 
+    static let rifeV4License = NFKModelLicense.mit(url: "https://github.com/hzwer/Practical-RIFE/blob/main/LICENSE")
+
+    static let rifeV4Source = NFKMLXCatalogImage.releasePage("https://github.com/hzwer/Practical-RIFE", requiresConversion: true)
+
     static var interpolators: [NFKMLXCatalogEntry] {
         [
             NFKMLXCatalogImage.model(NFKMLXRIFE.modelName, "RIFE HDv3", family: "rife",
@@ -103,9 +107,14 @@ enum NFKMLXCatalogVideo {
                                                           title: "Timestep",
                                                           help: "Where the frame lands between the first frame (0) and the second (1).",
                                                           defaultValue: 0.5, minimum: 0, maximum: 1)],
-                                     license: .mit(url: "https://github.com/hzwer/Practical-RIFE/blob/main/LICENSE"),
-                                     source: NFKMLXCatalogImage.releasePage("https://github.com/hzwer/Practical-RIFE",
-                                                                            requiresConversion: true)),
+                                     license: rifeV4License, source: rifeV4Source),
+            NFKMLXCatalogImage.model(NFKMLXRIFEv4.clipModelName, "RIFE v4.13 (clip)", family: "rife",
+                                     summary: "A frame interpolator that doubles a clip's frame rate.",
+                                     tasks: [NFKModelTaskFrameInterpolation],
+                                     inputs: [clipInput("The clip to interpolate.")],
+                                     outputs: [clipOutput("The clip with the frame at timestep 0.5 between each adjacent pair: n frames become 2n − 1.")],
+                                     parameters: [frameRateOption("The frame rate the clip is written at. Twice the source's when absent.")],
+                                     license: rifeV4License, source: rifeV4Source),
         ]
     }
 

@@ -5,7 +5,8 @@
 //  The measured time per unit of every live model in the package's catalog, through the live stream a
 //  client opens: a video frame at 1280 × 720 and 1920 × 1080, an audio chunk of the profile's duration.
 //  Set IK_TIME_LIVE to the path of the JSON report to write; each model reads its released weights from
-//  its validation key. Runs only in a release build, under the Large Model Coordination lock, on a quiet
+//  its validation key. IK_TIME_LIVE_MODELS, a comma-separated list of catalog identifiers, times only
+//  those models. Runs only in a release build, under the Large Model Coordination lock, on a quiet
 //  machine.
 //
 
@@ -21,7 +22,7 @@ final class NFKMLXLiveTimingTests: XCTestCase {
     /// The validation key of each live model's released weights, by catalog identifier.
     static let weightKeys: [String: String] = [
         "modnet": "IK_VAL_MODNET",
-        "u2netp": "IK_VAL_U2NETP",
+        "isnet": "IK_VAL_ISNET",
         "bisenet": "IK_VAL_BISENET",
         "bisenet-v2": "IK_VAL_BISENETV2",
         "segformer-b0": "IK_VAL_SEGFORMER",
@@ -33,7 +34,7 @@ final class NFKMLXLiveTimingTests: XCTestCase {
         "rf-detr-nano": "IK_VAL_RFDETR_NANO",
         "rf-detr-small": "IK_VAL_RFDETR_SMALL",
         "rf-detr-seg-small": "IK_VAL_RF_DETR_SEG_SMALL",
-        "rtdetr-r18vd": "IK_VAL_RTDETR_R18VD",
+        "rtdetr-v2-r18vd": "IK_VAL_RTDETR_V2_R18VD",
         "real-esrgan-general-x4v3": "IK_VAL_REALESRGAN_GENERAL_V3",
         "swinir-lightweight-x2": "IK_VAL_SWINIR_LIGHT_X2",
         "swinir-lightweight-x3": "IK_VAL_SWINIR_LIGHT_X3",
@@ -52,7 +53,7 @@ final class NFKMLXLiveTimingTests: XCTestCase {
     static let weightFiles: [String: String] = [
         "rf-detr-nano": "model.safetensors",
         "rf-detr-small": "model.safetensors",
-        "rtdetr-r18vd": "model.safetensors",
+        "rtdetr-v2-r18vd": "model.safetensors",
     ]
 
     /// The frame sizes a video model is timed at.
@@ -101,7 +102,8 @@ final class NFKMLXLiveTimingTests: XCTestCase {
             .filter { $0.liveProfile != nil }
             .sorted { $0.identifier < $1.identifier }
         XCTAssertEqual(Set(descriptors.map(\.identifier)), Set(Self.weightKeys.keys), "every live model has a weight key")
-        for descriptor in descriptors {
+        let named = Self.setting("IK_TIME_LIVE_MODELS").map { Set($0.split(separator: ",").map(String.init)) }
+        for descriptor in descriptors where named?.contains(descriptor.identifier) ?? true {
             let profile = try XCTUnwrap(descriptor.liveProfile)
             let variant = descriptor.defaultVariant
             guard let key = Self.weightKeys[descriptor.identifier], let path = Self.setting(key) else {

@@ -39,7 +39,7 @@ final class NFKMLXCatalogLiveTests: XCTestCase {
             for timing in profile.timings {
                 XCTAssertNil(timing.variantIdentifier, "\(descriptor.identifier): the default variant was measured")
                 XCTAssertEqual(timing.chip, NFKMLXCatalogLive.measuredChip, descriptor.identifier)
-                XCTAssertEqual(timing.measuredDate, NFKMLXCatalogLive.measuredDate, descriptor.identifier)
+                XCTAssertEqual(timing.measuredDate, NFKMLXCatalogLive.measuredDate(of: descriptor.identifier), descriptor.identifier)
                 XCTAssertGreaterThan(timing.millisecondsPerUnit, 0, descriptor.identifier)
             }
         }

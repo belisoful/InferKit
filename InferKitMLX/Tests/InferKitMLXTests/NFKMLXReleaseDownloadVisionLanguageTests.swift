@@ -167,8 +167,8 @@ final class NFKMLXReleaseDownloadVisionLanguageTests: XCTestCase {
 
     func testTableTransformerBuildsFromItsListsOfflineThroughTheCompletionHandler() throws {
         try requireMLXRuntime()
-        let root = try store("IK_VAL_TABLE_TRANSFORMER")
-        let repo = "microsoft/table-transformer-structure-recognition"
+        let root = try store("IK_VAL_TABLE_TRANSFORMER_V11_ALL")
+        let repo = "microsoft/table-transformer-structure-recognition-v1.1-all"
         let backend = try NFKMLXReleaseStore.offline(store: root, repo: repo,
                                                      required: NFKMLXTableTransformer.requiredFiles,
                                                      optional: NFKMLXTableTransformer.optionalFiles,

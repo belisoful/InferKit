@@ -646,6 +646,8 @@ public final class NFKMLXRIFEv4: NSObject {
 
     /// The registry name the model builds under.
     @objc public static let modelName = "rife-v4"
+    /// The registry name and identifier of the clip backend. Introduced in InferKit 0.4.0.
+    @objc public static let clipModelName = "rife-v4-clip"
     /// The request parameter (NSNumber, `0...1`) that places the interpolated frame between the two
     /// inputs. A value outside the range clamps to it; leaving it out interpolates the midpoint.
     /// Introduced in InferKit 0.4.0.
@@ -674,6 +676,35 @@ public final class NFKMLXRIFEv4: NSObject {
         }
     }
 
+    /// Builds a RIFE v4 backend that interpolates a whole clip, doubling its frame rate.
+    ///
+    /// @discussion Reads an `NFKVideoAsset` under `NFKInputVideo` and returns one under
+    /// `NFKOutputVideo`. Every adjacent pair contributes its own frame and the frame at timestep 0.5
+    /// between them, so a clip of `n` frames becomes `2n - 1`. The result is written at twice the source
+    /// rate, so it plays at the source's speed. A nil `weightsURL` builds random weights. Run inference
+    /// off the render thread; a clip is many forward passes. Introduced in InferKit 0.4.0.
+    @objc(clipBackendWithWeightsURL:error:)
+    public static func clipBackend(weightsURL: URL?) throws -> any NFKInferenceBackend {
+        let net = NFKMLXRIFEv4Net()
+        if let weightsURL {
+            try loadWeights(into: net, from: weightsURL)
+        }
+        let holder = NFKMLXRIFEv4Holder(net)
+        var configuration = NFKMLXVideoConfiguration()
+        configuration.frameRateMultiplier = 2
+        return NFKMLXVideoBackend(identifier: clipModelName, configuration: configuration) { frames in
+            guard frames.count > 1 else { return frames }
+            var output = [MLXArray]()
+            output.reserveCapacity(frames.count * 2 - 1)
+            for index in 0 ..< frames.count - 1 {
+                output.append(frames[index])
+                output.append(holder.net.interpolate(frames[index], frames[index + 1]))
+            }
+            output.append(frames[frames.count - 1])
+            return output
+        }
+    }
+
     /// Downloads the checkpoint, then builds the backend. Blocking on the network; run off the render
     /// thread.
     @objc(backendWithRepo:weightsPath:revision:cacheDirectoryURL:error:)
@@ -694,11 +725,41 @@ public final class NFKMLXRIFEv4: NSObject {
                                completionHandler: completionHandler)
     }
 
+    /// Downloads the checkpoint from Hugging Face, then builds the clip backend
+    /// (``clipBackend(weightsURL:)``). A file already in the cache is not fetched again. The call blocks
+    /// on the network, so run it off the render thread. Introduced in InferKit 0.4.0.
+    @objc(clipBackendWithRepo:weightsPath:revision:cacheDirectoryURL:error:)
+    public static func clipBackend(repo: String, weightsPath: String, revision: String?,
+                                   cacheDirectoryURL: URL?) throws -> any NFKInferenceBackend {
+        try NFKMLXBuildHolds.keeping {
+            let url = try NFKMLXDownload.weightsURL(repo: repo, weightsPath: weightsPath, revision: revision,
+                                                    cacheDirectoryURL: cacheDirectoryURL)
+            return try clipBackend(weightsURL: url)
+        }
+    }
+
+    /// The asynchronous form of ``clipBackend(repo:weightsPath:revision:cacheDirectoryURL:)``. The handler
+    /// runs on the download's background queue. Introduced in InferKit 0.4.0.
+    @objc(clipBackendWithRepo:weightsPath:revision:cacheDirectoryURL:completionHandler:)
+    public static func clipBackend(repo: String, weightsPath: String, revision: String?, cacheDirectoryURL: URL?,
+                                   completionHandler: @escaping ((any NFKInferenceBackend)?, Error?) -> Void) {
+        NFKMLXDownload.backend(repo: repo, weightsPath: weightsPath, revision: revision,
+                               cacheDirectoryURL: cacheDirectoryURL,
+                               build: { try clipBackend(weightsURL: $0) },
+                               completionHandler: completionHandler)
+    }
+
     /// Registers RIFE v4 (`rife-v4`) with `NFKMLXModelRegistry`.
     @objc public static func register() {
         NFKMLXModelRegistry.register(name: modelName) { weightsURL in
             try backend(weightsURL: weightsURL)
         }
+    }
+
+    /// Registers the clip backend (`rife-v4-clip`) with `NFKMLXModelRegistry`, delegating to
+    /// ``clipBackend(weightsURL:)``. Introduced in InferKit 0.4.0.
+    @objc public static func registerClip() {
+        NFKMLXModelRegistry.register(name: clipModelName) { weightsURL in try clipBackend(weightsURL: weightsURL) }
     }
 
     /// Maps the released names onto the module's. The v4 releases ship without the training wrapper's

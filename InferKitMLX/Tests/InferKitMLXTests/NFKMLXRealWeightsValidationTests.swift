@@ -191,6 +191,7 @@ final class NFKMLXRealWeightsValidationTests: XCTestCase {
     // MARK: Image → matte (background removal)
 
     func testU2NetProducesAForegroundMatte() throws {
+        try NFKMLXSupportLevels.skipIfRetired("u2net")
         try requireMLXRuntime()
         let backend = try NFKMLXU2Net.backend(variant: .full, weightsURL: weights("IK_VAL_U2NET"))
         let input = try inputImage()

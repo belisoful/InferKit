@@ -41,6 +41,10 @@ download path, and its tiny-geometry and unit tests. Only the released-weight te
 | SAM, the original | 3 | `sam-vit-b`, `sam-vit-l`, `sam-vit-h` | none |
 | Hunyuan-MT 7B | 3 | `hunyuan-mt-7b` | none; Chimera 7B stays at level 0 |
 | Whisper large-v2 | 3 | `whisper-large-v2` | none; the other Whisper sizes stay at level 0 |
+| RT-DETR v1 | 3 | `rtdetr`, `rtdetr-r18vd`, `rtdetr-r34vd`, `rtdetr-r101vd` | none; RT-DETRv2 tests all four geometries |
+| U²-Net | 3 | `u2net`, `u2netp` | none; IS-Net and BiRefNet stay at level 0 |
+| RIFE HDv3 | 3 | `rife` | none; RIFE v4 tests the frame and clip backends |
+| Table Transformer structure v1 | 3 | `table-transformer-structure-recognition` | none; v1.1-all carries its seam, backend, and loss tests |
 | DeepSeek V4 Flash, V4 Pro | 3 | none existed | none |
 | Qwen2 dense | 3 | none existed | none |
 | SD3 Medium | 3 | none existed | none |
@@ -49,7 +53,6 @@ download path, and its tiny-geometry and unit tests. Only the released-weight te
 | Gemma 2 | 2 | `gemma-2-9b`, `gemma-2-27b` | 2B |
 | M2M-100 | 2 | `m2m100-1.2b` | 418M |
 | Gemma 3n | 2 | `gemma3n-e4b` | E2B |
-| RT-DETR v1 | 2 | `rtdetr-r18vd`, `rtdetr-r34vd`, `rtdetr-r101vd` | r50vd |
 | Stable Diffusion 2.1 base, BiSeNet V1, SimpleBaseline pose, Colorizer SIGGRAPH-17, fast style transfer, Demucs v2, Parakeet-TDT v2, Qwen2-MoE, Mixtral, FastSpeech2 with HiFi-GAN, TripoSR, LTX-2.3, Chronos-Bolt | 2 | none; each already tests one size at one precision | the one size |
 
 ## Image to image
@@ -196,7 +199,7 @@ Every translator reads `NFKInputPrompt`, `NFKParameterTargetLanguage` (required)
 | Model | Entry class | Network | Configuration for the released weights | Registered name | Copy-and-paste (Swift · Objective-C) | Base backend |
 | --- | --- | --- | --- | --- | --- | --- |
 | RIFE HDv3 | `NFKMLXRIFE` | `NFKMLXRIFENet` | fixed geometry (three IFBlocks, width 90, scales 4/2/1) | `rife` · `rife-clip` | `let backend = try NFKMLXRIFE.backend(weightsURL: url)`<br>`[NFKMLXRIFE backendWithWeightsURL:url error:&error]`<br>clip: `try NFKMLXRIFE.clipBackend(weightsURL: url)` · `[NFKMLXRIFE clipBackendWithWeightsURL:url error:&error]`; download: `clipBackend(repo:weightsPath:revision:cacheDirectoryURL:)` · `clipBackendWithRepo:weightsPath:revision:cacheDirectoryURL:error:` | `NFKMLXTensorBackend` (`frame0` / `frame1`); `clipBackend(weightsURL:)` for a clip |
-| RIFE v4 | `NFKMLXRIFEv4` | `NFKMLXRIFEv4Net` | fixed geometry (four blocks, timestep input, scales 8/4/2/1) | `rife-v4` | `let backend = try NFKMLXRIFEv4.backend(weightsURL: url)`<br>`[NFKMLXRIFEv4 backendWithWeightsURL:url error:&error]`<br>fine-tune: `let net = try NFKMLXRIFEv4.network(weightsURL: url)` with `NFKMLXRIFEv4Objective(vggWeightsURL:net:)`, then `fineTune` and `NFKMLXWeights.save`; `backend(weightsURL:)` reloads the result | `NFKMLXTensorBackend` |
+| RIFE v4 | `NFKMLXRIFEv4` | `NFKMLXRIFEv4Net` | fixed geometry (four blocks, timestep input, scales 8/4/2/1) | `rife-v4` · `rife-v4-clip` | `let backend = try NFKMLXRIFEv4.backend(weightsURL: url)`<br>`[NFKMLXRIFEv4 backendWithWeightsURL:url error:&error]`<br>clip: `try NFKMLXRIFEv4.clipBackend(weightsURL: url)` · `[NFKMLXRIFEv4 clipBackendWithWeightsURL:url error:&error]`; download: `clipBackend(repo:weightsPath:revision:cacheDirectoryURL:)` · `clipBackendWithRepo:weightsPath:revision:cacheDirectoryURL:error:`<br>fine-tune: `let net = try NFKMLXRIFEv4.network(weightsURL: url)` with `NFKMLXRIFEv4Objective(vggWeightsURL:net:)`, then `fineTune` and `NFKMLXWeights.save`; `backend(weightsURL:)` reloads the result | `NFKMLXTensorBackend` (`frame0` / `frame1`); `clipBackend(weightsURL:)` for a clip |
 | RAFT | `NFKMLXRAFT` | `NFKMLXRAFTNet` | RAFT-large (feature 256, 4 levels, radius 4); `iterations` (default 6) | `raft` | `let backend = try NFKMLXRAFT.backend(weightsURL: url)`<br>`[NFKMLXRAFT backendWithWeightsURL:url error:&error]` | `NFKMLXTensorBackend` |
 | BasicVSR | `NFKMLXVideoSR` | `NFKMLXVideoSRNet` + `NFKVSRSPyNet` | `NFKMLXVideoSRConfiguration.base` (×4) | `video-super-resolution` · `video-super-resolution-clip` | `let backend = try NFKMLXVideoSR.backend(weightsURL: url)`<br>`[NFKMLXVideoSR backendWithWeightsURL:url error:&error]`<br>clip: `try NFKMLXVideoSR.clipBackend(weightsURL: url)` · `[NFKMLXVideoSR clipBackendWithWeightsURL:url error:&error]`; download: `clipBackend(repo:weightsPath:revision:cacheDirectoryURL:)` · `clipBackendWithRepo:weightsPath:revision:cacheDirectoryURL:error:` | `NFKMLXModuleBackend` (frame) / `clipBackend(weightsURL:)` |
 | SD ×4 upscaler | `NFKMLXSDUpscaler` | `NFKMLXSDUNet` + `NFKMLXSDAutoencoder` | `NFKMLXSDUNetConfiguration.upscaler`, `NFKMLXSDVAEConfiguration.upscaler`; `noiseLevel` (20) | `sd-x4-upscaler` | `let backend = try NFKMLXSDUpscaler.backend(unetWeightsURL: unetURL, vaeWeightsURL: vaeURL, textContextURL: contextURL, noiseLevel: 20)`<br>`[NFKMLXSDUpscaler backendWithUNetWeightsURL:unetURL vaeWeightsURL:vaeURL textContextURL:contextURL noiseLevel:20 error:&error]` | `NFKMLXDiffusionBackend` |

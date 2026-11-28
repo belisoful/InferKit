@@ -1460,6 +1460,8 @@ final class MLXModelGalleryExamples: XCTestCase {
         // plays smoother rather than slower.
         let interpolator = try NFKMLXRIFE.clipBackend(weightsURL: nil)
         XCTAssertEqual(interpolator.backendIdentifier, "rife-clip")
+        let timestepInterpolator = try NFKMLXRIFEv4.clipBackend(weightsURL: nil)
+        XCTAssertEqual(timestepInterpolator.backendIdentifier, "rife-v4-clip")
 
         // Video super-resolution: ×4, same rate, propagation both directions through the clip.
         let upscaler = try NFKMLXVideoSR.clipBackend(weightsURL: nil)
