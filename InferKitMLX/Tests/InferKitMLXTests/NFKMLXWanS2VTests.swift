@@ -241,10 +241,17 @@ final class NFKMLXWanS2VTests: XCTestCase {
         XCTAssertEqual(streamed.streamedLayerCount, 1)
         XCTAssertEqual((try generatorRun(streamed, record) - held).abs().max().item(Float.self), 0, "streamed")
 
+        // At the test-dev's 48 width a 32-wide group packs each block's feed-forward output (96 wide in).
         let packed = try NFKMLXWanS2VGenerator.generator(directoryURL: directory, residency: .resident,
-                                                         precision: .float32, quantizationBits: 8)
+                                                         precision: .float32, bits: 8, groupSize: 32)
         XCTAssertEqual(packed.quantizationBits, 8)
-        XCTAssertGreaterThan(cosine(try generatorRun(packed, record), held), 0.999, "8-bit")
+        let packedLayers = try packed.withPipeline { pipeline in
+            pipeline.net.leafModules().flattened().filter { $0.1 is QuantizedLinear }.count
+        }
+        XCTAssertEqual(packedLayers, 2, "every block's feed-forward output packs")
+        let packedFigure = cosine(try generatorRun(packed, record), held)
+        print("wan s2v generator 8-bit: \(String(format: "%.16f", packedFigure))")
+        XCTAssertGreaterThan(packedFigure, 0.999, "8-bit")
     }
 
     func testTheClipSizeFollowsTheOfficialSearch() {
