@@ -47750,7 +47750,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "Resident",
@@ -47758,7 +47758,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 4054244736,
+                "peakBytes" : 3586579840,
                 "residentBytes" : 2765544832
               },
               "title" : "Streamed",
@@ -47777,7 +47777,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "As published",
@@ -47785,7 +47785,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 20196595712,
+                "peakBytes" : 19728930816,
                 "residentBytes" : 18907895808
               },
               "title" : "Float32",
@@ -47804,7 +47804,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "None",
@@ -47812,7 +47812,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6378940928,
+                "peakBytes" : 5911276032,
                 "residentBytes" : 5090241024
               },
               "title" : "8-bit",
@@ -47820,7 +47820,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 5215283712,
+                "peakBytes" : 4747618816,
                 "residentBytes" : 3926583808
               },
               "title" : "6-bit",
@@ -47828,7 +47828,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 4633455104,
+                "peakBytes" : 4165790208,
                 "residentBytes" : 3344755200
               },
               "title" : "5-bit",
@@ -47836,7 +47836,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 4051626496,
+                "peakBytes" : 3583961600,
                 "residentBytes" : 2762926592
               },
               "title" : "4-bit",
@@ -47844,7 +47844,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 3469797888,
+                "peakBytes" : 3002132992,
                 "residentBytes" : 2181097984
               },
               "title" : "3-bit",
@@ -47852,7 +47852,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 2887969280,
+                "peakBytes" : 2420304384,
                 "residentBytes" : 1599269376
               },
               "title" : "2-bit",
@@ -47884,7 +47884,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "None",
@@ -47892,7 +47892,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10679740928,
+                "peakBytes" : 10212076032,
                 "residentBytes" : 9391041024
               },
               "title" : "8-bit",
@@ -47900,7 +47900,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10662963712,
+                "peakBytes" : 10195298816,
                 "residentBytes" : 9374263808
               },
               "title" : "6-bit",
@@ -47908,7 +47908,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10654575104,
+                "peakBytes" : 10186910208,
                 "residentBytes" : 9365875200
               },
               "title" : "5-bit",
@@ -47916,7 +47916,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10646186496,
+                "peakBytes" : 10178521600,
                 "residentBytes" : 9357486592
               },
               "title" : "4-bit",
@@ -47924,7 +47924,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10637797888,
+                "peakBytes" : 10170132992,
                 "residentBytes" : 9349097984
               },
               "title" : "3-bit",
@@ -47932,7 +47932,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10629409280,
+                "peakBytes" : 10161744384,
                 "residentBytes" : 9340709376
               },
               "title" : "2-bit",
@@ -47951,7 +47951,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "32",
@@ -47959,7 +47959,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "64",
@@ -47967,7 +47967,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "128",
@@ -47986,7 +47986,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 15341131968,
+                "peakBytes" : 14873467072,
                 "residentBytes" : 14052432064
               },
               "title" : "Qwen3.5 2B",
@@ -48004,7 +48004,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "None",
@@ -48012,7 +48012,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "8-bit",
@@ -48020,7 +48020,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "6-bit",
@@ -48028,7 +48028,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "5-bit",
@@ -48036,7 +48036,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "4-bit",
@@ -48044,7 +48044,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "3-bit",
@@ -48052,7 +48052,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10742655488,
+                "peakBytes" : 10274990592,
                 "residentBytes" : 9453955584
               },
               "title" : "2-bit",
@@ -48172,7 +48172,7 @@
       ],
       "registryName" : "qwen3.5",
       "requirements" : {
-        "minimumMemoryBytes" : 17691320923,
+        "minimumMemoryBytes" : 17141126928,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -48198,7 +48198,7 @@
           "memoryFacts" : {
             "basis" : "measured",
             "keyValueBytesPerToken" : 32768,
-            "loadOverheadBytes" : 1288699904,
+            "loadOverheadBytes" : 821035008,
             "maximumContextLength" : 262144,
             "stages" : [
               {
@@ -48225,9 +48225,9 @@
             ],
             "vocabularySize" : 248320
           },
-          "minimumMemoryBytes" : 17691320923,
+          "minimumMemoryBytes" : 17141126928,
           "parameterCount" : 4659865088,
-          "peakBytes" : 10742655488,
+          "peakBytes" : 10274990592,
           "precision" : "bfloat16",
           "registryName" : "qwen3.5",
           "residentBytes" : 9453955584,
@@ -48484,7 +48484,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "Resident",
@@ -48492,7 +48492,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 3799527616,
+                "peakBytes" : 3362271424,
                 "residentBytes" : 2087203008
               },
               "title" : "Streamed",
@@ -48511,7 +48511,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "As published",
@@ -48519,7 +48519,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10909267200,
+                "peakBytes" : 10472011008,
                 "residentBytes" : 9196942592
               },
               "title" : "Float32",
@@ -48538,7 +48538,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "None",
@@ -48546,7 +48546,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 4183379648,
+                "peakBytes" : 3746123456,
                 "residentBytes" : 2471055040
               },
               "title" : "8-bit",
@@ -48554,7 +48554,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 3616067264,
+                "peakBytes" : 3178811072,
                 "residentBytes" : 1903742656
               },
               "title" : "6-bit",
@@ -48562,7 +48562,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 3332411072,
+                "peakBytes" : 2895154880,
                 "residentBytes" : 1620086464
               },
               "title" : "5-bit",
@@ -48570,7 +48570,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 3048754880,
+                "peakBytes" : 2611498688,
                 "residentBytes" : 1336430272
               },
               "title" : "4-bit",
@@ -48578,7 +48578,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 2765098688,
+                "peakBytes" : 2327842496,
                 "residentBytes" : 1052774080
               },
               "title" : "3-bit",
@@ -48586,7 +48586,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 2481442496,
+                "peakBytes" : 2044186304,
                 "residentBytes" : 769117888
               },
               "title" : "2-bit",
@@ -48618,7 +48618,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "None",
@@ -48626,7 +48626,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6287208128,
+                "peakBytes" : 5849951936,
                 "residentBytes" : 4574883520
               },
               "title" : "8-bit",
@@ -48634,7 +48634,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6280916672,
+                "peakBytes" : 5843660480,
                 "residentBytes" : 4568592064
               },
               "title" : "6-bit",
@@ -48642,7 +48642,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6277770944,
+                "peakBytes" : 5840514752,
                 "residentBytes" : 4565446336
               },
               "title" : "5-bit",
@@ -48650,7 +48650,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6274625216,
+                "peakBytes" : 5837369024,
                 "residentBytes" : 4562300608
               },
               "title" : "4-bit",
@@ -48658,7 +48658,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6271479488,
+                "peakBytes" : 5834223296,
                 "residentBytes" : 4559154880
               },
               "title" : "3-bit",
@@ -48666,7 +48666,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6268333760,
+                "peakBytes" : 5831077568,
                 "residentBytes" : 4556009152
               },
               "title" : "2-bit",
@@ -48685,7 +48685,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "32",
@@ -48693,7 +48693,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "64",
@@ -48701,7 +48701,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6310801088,
+                "peakBytes" : 5873544896,
                 "residentBytes" : 4598476480
               },
               "title" : "128",
@@ -48810,7 +48810,7 @@
       ],
       "registryName" : "qwen3.5-2b",
       "requirements" : {
-        "minimumMemoryBytes" : 12477374570,
+        "minimumMemoryBytes" : 11962955520,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -48835,7 +48835,7 @@
           "memoryFacts" : {
             "basis" : "measured",
             "keyValueBytesPerToken" : 12288,
-            "loadOverheadBytes" : 1712324608,
+            "loadOverheadBytes" : 1275068416,
             "maximumContextLength" : 262144,
             "stages" : [
               {
@@ -48862,9 +48862,9 @@
             ],
             "vocabularySize" : 248320
           },
-          "minimumMemoryBytes" : 12477374570,
+          "minimumMemoryBytes" : 11962955520,
           "parameterCount" : 2274069824,
-          "peakBytes" : 6310801088,
+          "peakBytes" : 5873544896,
           "precision" : "bfloat16",
           "registryName" : "qwen3.5-2b",
           "residentBytes" : 4598476480,
@@ -49123,7 +49123,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "Resident",
@@ -49131,7 +49131,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 8535383904,
+                "peakBytes" : 7787749216,
                 "residentBytes" : 6474932064
               },
               "title" : "Streamed",
@@ -49150,7 +49150,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "As published",
@@ -49158,7 +49158,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 40941304768,
+                "peakBytes" : 40193670080,
                 "residentBytes" : 38880852928
               },
               "title" : "Float32",
@@ -49177,7 +49177,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "None",
@@ -49185,7 +49185,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 12582149984,
+                "peakBytes" : 11834515296,
                 "residentBytes" : 10521698144
               },
               "title" : "8-bit",
@@ -49193,7 +49193,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 10203820384,
+                "peakBytes" : 9456185696,
                 "residentBytes" : 8143368544
               },
               "title" : "6-bit",
@@ -49201,7 +49201,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 9014655584,
+                "peakBytes" : 8267020896,
                 "residentBytes" : 6954203744
               },
               "title" : "5-bit",
@@ -49209,7 +49209,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 7825490784,
+                "peakBytes" : 7077856096,
                 "residentBytes" : 5765038944
               },
               "title" : "4-bit",
@@ -49217,7 +49217,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 6636325984,
+                "peakBytes" : 5888691296,
                 "residentBytes" : 4575874144
               },
               "title" : "3-bit",
@@ -49225,7 +49225,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 5447161184,
+                "peakBytes" : 4699526496,
                 "residentBytes" : 3386709344
               },
               "title" : "2-bit",
@@ -49257,7 +49257,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "None",
@@ -49265,7 +49265,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21437971424,
+                "peakBytes" : 20690336736,
                 "residentBytes" : 19377519584
               },
               "title" : "8-bit",
@@ -49273,7 +49273,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21421194208,
+                "peakBytes" : 20673559520,
                 "residentBytes" : 19360742368
               },
               "title" : "6-bit",
@@ -49281,7 +49281,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21412805600,
+                "peakBytes" : 20665170912,
                 "residentBytes" : 19352353760
               },
               "title" : "5-bit",
@@ -49289,7 +49289,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21404416992,
+                "peakBytes" : 20656782304,
                 "residentBytes" : 19343965152
               },
               "title" : "4-bit",
@@ -49297,7 +49297,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21396028384,
+                "peakBytes" : 20648393696,
                 "residentBytes" : 19335576544
               },
               "title" : "3-bit",
@@ -49305,7 +49305,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21387639776,
+                "peakBytes" : 20640005088,
                 "residentBytes" : 19327187936
               },
               "title" : "2-bit",
@@ -49324,7 +49324,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "32",
@@ -49332,7 +49332,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "64",
@@ -49340,7 +49340,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "128",
@@ -49359,7 +49359,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 26099362464,
+                "peakBytes" : 25351727776,
                 "residentBytes" : 24038910624
               },
               "title" : "Qwen3.5 2B",
@@ -49367,7 +49367,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 30954841568,
+                "peakBytes" : 30207206880,
                 "residentBytes" : 28894389728
               },
               "title" : "Qwen3.5 4B",
@@ -49385,7 +49385,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "None",
@@ -49393,7 +49393,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "8-bit",
@@ -49401,7 +49401,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "6-bit",
@@ -49409,7 +49409,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "5-bit",
@@ -49417,7 +49417,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "4-bit",
@@ -49425,7 +49425,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "3-bit",
@@ -49433,7 +49433,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 21500885984,
+                "peakBytes" : 20753251296,
                 "residentBytes" : 19440434144
               },
               "title" : "2-bit",
@@ -49553,7 +49553,7 @@
       ],
       "registryName" : "qwen3.5-9b",
       "requirements" : {
-        "minimumMemoryBytes" : 30348062683,
+        "minimumMemoryBytes" : 29468492462,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -49579,7 +49579,7 @@
           "memoryFacts" : {
             "basis" : "measured",
             "keyValueBytesPerToken" : 32768,
-            "loadOverheadBytes" : 2060451840,
+            "loadOverheadBytes" : 1312817152,
             "maximumContextLength" : 262144,
             "stages" : [
               {
@@ -49606,9 +49606,9 @@
             ],
             "vocabularySize" : 248320
           },
-          "minimumMemoryBytes" : 30348062683,
+          "minimumMemoryBytes" : 29468492462,
           "parameterCount" : 9653104368,
-          "peakBytes" : 21500885984,
+          "peakBytes" : 20753251296,
           "precision" : "bfloat16",
           "registryName" : "qwen3.5-9b",
           "residentBytes" : 19440434144,
@@ -49867,7 +49867,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "Resident",
@@ -49875,7 +49875,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 11234342240,
+                "peakBytes" : 10299012448,
                 "residentBytes" : 8657991008
               },
               "title" : "Streamed",
@@ -49894,7 +49894,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "As published",
@@ -49902,7 +49902,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 114238933952,
+                "peakBytes" : 113303604160,
                 "residentBytes" : 111662582720
               },
               "title" : "Float32",
@@ -49921,7 +49921,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "None",
@@ -49929,7 +49929,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 32495094112,
+                "peakBytes" : 31559764320,
                 "residentBytes" : 29918742880
               },
               "title" : "8-bit",
@@ -49937,7 +49937,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 25585081184,
+                "peakBytes" : 24649751392,
                 "residentBytes" : 23008729952
               },
               "title" : "6-bit",
@@ -49945,7 +49945,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 22130074720,
+                "peakBytes" : 21194744928,
                 "residentBytes" : 19553723488
               },
               "title" : "5-bit",
@@ -49953,7 +49953,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 18675068256,
+                "peakBytes" : 17739738464,
                 "residentBytes" : 16098717024
               },
               "title" : "4-bit",
@@ -49961,7 +49961,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 15220061792,
+                "peakBytes" : 14284732000,
                 "residentBytes" : 12643710560
               },
               "title" : "3-bit",
@@ -49969,7 +49969,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 11765055328,
+                "peakBytes" : 10829725536,
                 "residentBytes" : 9188704096
               },
               "title" : "2-bit",
@@ -50001,7 +50001,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "None",
@@ -50009,7 +50009,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58281813472,
+                "peakBytes" : 57346483680,
                 "residentBytes" : 55705462240
               },
               "title" : "8-bit",
@@ -50017,7 +50017,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58248259040,
+                "peakBytes" : 57312929248,
                 "residentBytes" : 55671907808
               },
               "title" : "6-bit",
@@ -50025,7 +50025,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58231481824,
+                "peakBytes" : 57296152032,
                 "residentBytes" : 55655130592
               },
               "title" : "5-bit",
@@ -50033,7 +50033,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58214704608,
+                "peakBytes" : 57279374816,
                 "residentBytes" : 55638353376
               },
               "title" : "4-bit",
@@ -50041,7 +50041,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58197927392,
+                "peakBytes" : 57262597600,
                 "residentBytes" : 55621576160
               },
               "title" : "3-bit",
@@ -50049,7 +50049,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58181150176,
+                "peakBytes" : 57245820384,
                 "residentBytes" : 55604798944
               },
               "title" : "2-bit",
@@ -50068,7 +50068,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "32",
@@ -50076,7 +50076,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "64",
@@ -50084,7 +50084,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "128",
@@ -50103,7 +50103,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 63006119072,
+                "peakBytes" : 62070789280,
                 "residentBytes" : 60429767840
               },
               "title" : "Qwen3.5 2B",
@@ -50111,7 +50111,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 67861598176,
+                "peakBytes" : 66926268384,
                 "residentBytes" : 65285246944
               },
               "title" : "Qwen3.5 4B",
@@ -50119,7 +50119,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 77848076736,
+                "peakBytes" : 76912746944,
                 "residentBytes" : 75271725504
               },
               "title" : "Qwen3.5 9B",
@@ -50137,7 +50137,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "None",
@@ -50145,7 +50145,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "8-bit",
@@ -50153,7 +50153,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "6-bit",
@@ -50161,7 +50161,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "5-bit",
@@ -50169,7 +50169,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "4-bit",
@@ -50177,7 +50177,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "3-bit",
@@ -50185,7 +50185,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 58407642592,
+                "peakBytes" : 57472312800,
                 "residentBytes" : 55831291360
               },
               "title" : "2-bit",
@@ -50294,7 +50294,7 @@
       ],
       "registryName" : "qwen3.8-27b",
       "requirements" : {
-        "minimumMemoryBytes" : 73767776339,
+        "minimumMemoryBytes" : 72667388349,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -50320,7 +50320,7 @@
           "memoryFacts" : {
             "basis" : "measured",
             "keyValueBytesPerToken" : 65536,
-            "loadOverheadBytes" : 2576351232,
+            "loadOverheadBytes" : 1641021440,
             "maximumContextLength" : 262144,
             "stages" : [
               {
@@ -50347,9 +50347,9 @@
             ],
             "vocabularySize" : 248320
           },
-          "minimumMemoryBytes" : 73767776339,
+          "minimumMemoryBytes" : 72667388349,
           "parameterCount" : 27781427952,
-          "peakBytes" : 58407642592,
+          "peakBytes" : 57472312800,
           "precision" : "bfloat16",
           "registryName" : "qwen3.8-27b",
           "residentBytes" : 55831291360,

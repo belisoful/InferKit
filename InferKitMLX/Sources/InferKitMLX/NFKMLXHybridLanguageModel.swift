@@ -401,7 +401,10 @@ final class NFKHybridLinearAttention: Module {
                                                                     dtype: projected.dtype)
             let joined = concatenated([history, projected], axis: 1)
             mixed = NFKReferenceRounding.silu(convolution(joined))
-            cache.convolutionInputs = joined[0..., (joined.dim(1) - (c.linearConvolutionKernel - 1))...]
+            let recent = joined[0..., (joined.dim(1) - (c.linearConvolutionKernel - 1))...]
+            // A slice shares its source's buffer: kept as a slice, the last inputs would hold the layer's
+            // whole convolution window. The product is an exact copy in a buffer of its own.
+            cache.convolutionInputs = (recent * 1).asType(recent.dtype)
         } else {
             mixed = convolved(projected)
         }
@@ -459,7 +462,13 @@ final class NFKHybridLinearAttention: Module {
         // The normalized read times `silu(gate)`, formed in float32 and rounded once.
         let wideGate = gate.asType(.float32)
         let gated = (norm(read).asType(.float32) * (wideGate * sigmoid(wideGate))).asType(x.dtype)
-        return outputProjection(gated.reshaped([batch, length, c.linearValueWidth]))
+        let output = outputProjection(gated.reshaped([batch, length, c.linearValueWidth]))
+        // The output waits on the cache's last inputs, so they are copied while the layer runs rather than
+        // when the cache is next read, and the window they come from is released with the layer.
+        guard let lastInputs = cache?.convolutionInputs else {
+            return output
+        }
+        return depends(inputs: [output], dependencies: [lastInputs])[0]
     }
 }
 

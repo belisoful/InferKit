@@ -116,7 +116,7 @@ states. `NFKMLXLoadOverheadTests` measures one variant per process from MLX's ow
   wait and fails no allocation, so it cannot bound the peak.
 - Records live outside `/private/tmp`, which macOS clears of files untouched for a few days.
 
-Measured 2026-11-11 to 11-25 on an M1 Max with 32 GB: 346 variants measured (155 from stored releases, 191
+Measured 2026-11-11 to 11-28 on an M1 Max with 32 GB: 346 variants measured (155 from stored releases, 191
 on initial values) and 30 that take their family's figure. The median overhead is 1.4 GiB. The largest:
 NU-Wave 2 15.6 GiB (30 s), Real-ESRGAN ×4 14.5 GiB (1024², ×4), MossFormer2 SR 13.3 GiB, Marigold 10.8 GiB,
 SDXL and its LoRAs 10.6 GiB, HT Demucs 6s 9.8 GiB.
@@ -133,6 +133,17 @@ logits and one scan window (`mlx-runtime-gotchas.md`):
 | Gemma 3n E2B | 8.8 GiB | 2.2 GiB |
 | Gemma 3n E4B | 8.2 GiB | 2.3 GiB |
 
+A Qwen3.5 linear-attention layer's cached call keeps a copy of its convolution's last inputs. A slice of the
+pass's convolution window held the whole window (the pass's positions times the fused projection's width) in
+every linear layer until the next pass. After the 4096-token request the cache holds 439 MB less on the 2B
+(18 layers of 24.4 MB) and 780 MB less on the 9B (24 layers of 32.6 MB), each at the residency of its
+earlier figure. Qwen3.5 4B and Qwen3.8 27B take the 9B's figure.
+
+| Variant | Before | After |
+|---|---|---|
+| Qwen3.5 2B, resident | 1.6 GiB | 1.2 GiB |
+| Qwen3.5 9B, streamed | 1.9 GiB | 1.2 GiB |
+
 The four with a stale figure are measured past the budget check at the options they were measured at
 before, since their old figures refuse them on the measuring machine.
 
@@ -147,7 +158,8 @@ before, since their old figures refuse them on the measuring machine.
 
 With the figures, the variants refused at their defaults went from 145 / 80 / 41 / 13 of 409 to
 251 / 143 / 98 / 58 of 411 at 8 / 16 / 24 / 32 GB, and with the prefill figures from 252 / 144 / 99 / 58 to
-253 / 146 / 98 / 54 of 412. Codestral Mamba and Nemotron Nano 2 counted no overhead before theirs was
+253 / 146 / 98 / 54 of 412, and with the Qwen3.5 figures to 253 / 146 / 97 / 54: Qwen3.5 4B fits resident at
+24 GB. Codestral Mamba and Nemotron Nano 2 counted no overhead before theirs was
 measured, so each is now refused at more sizes: Codestral at 8, 16, and 24 GB, and Nemotron Nano 2 at 16,
 24, and 32 GB. At 32 GB the estimate places Nemotron Nano 2 resident by its weights alone (17.8 GB) and
 then refuses the placement with its overhead, where a streamed placement fits.

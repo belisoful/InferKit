@@ -218,13 +218,13 @@ extension NFKMLXCatalogMeasurements {
         "qwen3-vl-8b/qwen3-vl-8b-instruct": NFKMLXLoadOverhead(bytes: 1388314624, basis: .measured, loadBytes: 1244659712, requestBytes: 1388314624, weights: .stored),
         "qwen3-vl-embedding-2b/qwen3-vl-embedding-2b": NFKMLXLoadOverhead(bytes: 709885952, basis: .measured, loadBytes: 177209344, requestBytes: 709885952, weights: .stored),
         "qwen3-vl-reranker-2b/qwen3-vl-reranker-2b": NFKMLXLoadOverhead(bytes: 715128832, basis: .measured, loadBytes: 177209344, requestBytes: 715128832, weights: .stored),
-        "qwen3.5-2b/qwen3.5-2b": NFKMLXLoadOverhead(bytes: 1712324608, basis: .measured, loadBytes: 1048576, requestBytes: 1712324608, weights: .stored),
-        "qwen3.5-9b/qwen3.5-9b": NFKMLXLoadOverhead(bytes: 2060451840, basis: .measured, loadBytes: 1048576, requestBytes: 2060451840, weights: .stored),
+        "qwen3.5-2b/qwen3.5-2b": NFKMLXLoadOverhead(bytes: 1275068416, basis: .measured, loadBytes: 1048576, requestBytes: 1275068416, weights: .stored),
+        "qwen3.5-9b/qwen3.5-9b": NFKMLXLoadOverhead(bytes: 1312817152, basis: .measured, loadBytes: 1048576, requestBytes: 1312817152, weights: .stored),
     ]
 
     private static let loadOverheads7: [String: NFKMLXLoadOverhead] = [
-        "qwen3.5/qwen3.5-4b": NFKMLXLoadOverhead(bytes: 1288699904, basis: .family, source: "qwen3.5-9b/qwen3.5-9b"),
-        "qwen3.8-27b/qwen3.8-27b": NFKMLXLoadOverhead(bytes: 2576351232, basis: .family, source: "qwen3.5-9b/qwen3.5-9b"),
+        "qwen3.5/qwen3.5-4b": NFKMLXLoadOverhead(bytes: 821035008, basis: .family, source: "qwen3.5-9b/qwen3.5-9b"),
+        "qwen3.8-27b/qwen3.8-27b": NFKMLXLoadOverhead(bytes: 1641021440, basis: .family, source: "qwen3.5-9b/qwen3.5-9b"),
         "raft/default": NFKMLXLoadOverhead(bytes: 3087007744, basis: .measured, loadBytes: 0, requestBytes: 3087007744, weights: .initial),
         "real-esrgan-anime-video-x4v3/default": NFKMLXLoadOverhead(bytes: 2228224000, basis: .measured, loadBytes: 0, requestBytes: 2228224000, weights: .initial),
         "real-esrgan-general-x4v3/default": NFKMLXLoadOverhead(bytes: 2228224000, basis: .measured, loadBytes: 0, requestBytes: 2228224000, weights: .initial),

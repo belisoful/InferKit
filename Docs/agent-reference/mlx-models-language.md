@@ -668,7 +668,9 @@ attention and feed-forward.
   channel, its `keyWidth`-float column of the state in registers, at most 256), a single cached position of
   a recurrence layer runs as one compiled step (`NFKHybridBlock`, `compile(inputs: [self])`, skipped for a
   streamed layer whose weights move), and an attention layer reads the cache through
-  `MLXFast.scaledDotProductAttention`. Through the cache the float32 2B matches the uncached pass token for
+  `MLXFast.scaledDotProductAttention`. A cached call keeps an exact copy of its convolution's last inputs, which
+  the layer's output waits on, so a pass leaves no layer's convolution window held
+  (`testALongCachedPassKeepsOnlyTheConvolutionsLastInputs`; `mlx-runtime-gotchas.md`). Through the cache the float32 2B matches the uncached pass token for
   token, worst logit cosine 0.9999999999947 over 16 steps after a 201-token prompt
   (`IK_PARITY_QWEN3_5_CACHED`).
   **Conversations (2026-11-10):** the cached `NFKMLXDecoderBackend` keeps an `NFKMLXHybridConversation` per

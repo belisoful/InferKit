@@ -120,12 +120,13 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
     float32: Nemotron Nano 2's one 21.1 GB buffer (4032 · 128 · 80 · 128 · 4 bytes)
   - every state held at once is as large again
   - a convolution cache kept as an unevaluated slice of its window holds the layer's whole input
-    projection: 152 MB a layer in Codestral Mamba, 9.3 GB over its 64 layers
+    projection: 152 MB a layer in Codestral Mamba, 9.3 GB over its 64 layers. Qwen3.5's gated delta-rule cache
+    held its evaluated window the same way: 32.6 MB a layer in the 9B, 780 MB over its 24 linear layers
   `depends(inputs:dependencies:)` orders the graph without an evaluation and holds under a gradient. Every 64
   steps the state depends on the window's outputs, and a layer's output depends on its cache's last inputs,
   kept as an exact copy (`x * 1`; MLX donates an input buffer only within 16 KB of the output's size). The
-  values are unchanged, and the six decoders' request peaks fell to 1.9 to 2.4 GiB above their weights
-  (`hardware-and-model-sizing.md`, "Load overhead").
+  values are unchanged. The six decoders' request peaks fell to 1.9 to 2.4 GiB above their weights, and
+  Qwen3.5 2B's and 9B's to 1.2 GiB (`hardware-and-model-sizing.md`, "Load overhead").
 - Never pass `padding:` to an mlx-swift pooling layer. `Pool.callAsFunction` (mlx-swift 0.31.6)
   builds its pad widths as `[0, 0] + padding + [0, 0]`, two entries too many: a four-axis input gets the
   first four, so a 2-D pool pads width and channels instead of height and width. It raises nothing —
