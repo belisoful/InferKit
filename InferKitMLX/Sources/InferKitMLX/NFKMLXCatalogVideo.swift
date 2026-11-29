@@ -288,6 +288,27 @@ enum NFKMLXCatalogVideo {
                  defaultValue: false)]
     }
 
+    /// The decode-side switches a release's components admit: LTX-2.5's three and its prompt enhancement, and for
+    /// LTX-2.3's distilled 1.1 release the two-stage refinement and the temporal upsampling its upscalers serve.
+    static func decodePathOptions(_ variant: NFKMLXLTX2Variant) -> [NFKModelOption] {
+        switch variant {
+        case .ltx23: return []
+        case .ltx23Distilled11: return ltx25DecodePathOptions.filter { $0.key != NFKMLXLTX2ParameterKey.diffusionDecode }
+        case .ltx25, .ltx25Full: return ltx25DecodePathOptions + [ltx2PromptEnhancementOption]
+        }
+    }
+
+    /// A release's files: the diffusers repository's components, and for a variant that reads Lightricks' single
+    /// files, those files naming their own repository.
+    static func ltx2Source(_ variant: NFKMLXLTX2Variant) -> NFKModelSource {
+        guard let fileRepo = variant.transformerFileRepo else {
+            return NFKMLXCatalogImage.hubRelease(variant.releaseRepo, components: NFKMLXLTX2Generator.releaseComponents(for: variant))
+        }
+        return NFKMLXCatalogImage.controlNetRelease(variant.releaseRepo,
+                                                    components: NFKMLXLTX2Generator.releaseComponents(for: variant),
+                                                    base: fileRepo, baseComponents: NFKMLXLTX2Generator.fileComponents(for: variant))
+    }
+
     /// LTX-2.5's Diffusion Fidelity Rendering switches, off by default.
     static var ltx25DFROptions: [NFKModelOption] {
         [.option(NFKMLXLTX2ParameterKey.dfr, kind: NFKModelOptionKindBoolean, title: "Diffusion Fidelity Rendering",
@@ -306,7 +327,7 @@ enum NFKMLXCatalogVideo {
         NFKMLXLTX2Variant.allCases.map { variant in
             let license: NFKModelLicense
             switch variant {
-            case .ltx23:
+            case .ltx23, .ltx23Distilled11:
                 license = .license(nil, name: "LTX-2 Community License Agreement",
                                    url: "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
                                    restrictsCommercialUse: true,
@@ -330,11 +351,10 @@ enum NFKMLXCatalogVideo {
                 parameters: videoOptions(frames: 121, width: 768, height: 512, framesPerSecond: 24,
                                          frameRateHelp: "The frame rate the clip is conditioned on and written at.",
                                          steps: 30, guidance: 3) + ltx2GuidanceOptions
-                    + (variant == .ltx23 ? [] : ltx25DecodePathOptions + [ltx2PromptEnhancementOption])
+                    + decodePathOptions(variant)
                     + (variant == .ltx25 ? ltx25DFROptions : []),
                 license: license,
-                source: NFKMLXCatalogImage.hubRelease(variant.releaseRepo,
-                                                      components: NFKMLXLTX2Generator.releaseComponents(for: variant)),
+                source: ltx2Source(variant),
                 residencies: NFKMLXCatalogImage.streamedStageResidencies)
         }
     }

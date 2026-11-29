@@ -52,6 +52,47 @@ public enum NFKMLXLTX2LoRA {
         return path
     }
 
+    /// Fuses a LoRA in Lightricks' format into the transformer's weights, `W + (B · strength) @ A` for every layer
+    /// `arrays` names, as ltx-core's `apply_loras` fuses one: the delta formed in float32, its rule on Apple's GPU,
+    /// added to the weight, and the sum cast to the weight's type. ltx-core reads no alpha, so each layer's own rank
+    /// takes no scale. Returns how many layers it fused. Introduced in InferKit 0.4.0.
+    ///
+    /// - Throws: `NFKMLXError.loRANotApplicable` when a layer is not a float linear layer of the transformer or its
+    ///   halves do not fit its weight.
+    @discardableResult
+    public static func fuse(_ arrays: [String: MLXArray], into transformer: NFKMLXLTX2TransformerNet,
+                            strength: Float = 1) throws -> Int {
+        let layers = Dictionary(transformer.leafModules().flattened(), uniquingKeysWith: { first, _ in first })
+        var fused = [(String, MLXArray)]()
+        for (key, down) in arrays where key.hasSuffix(".lora_A.weight") {
+            let stem = String(key.dropLast(".lora_A.weight".count))
+            guard let path = modulePath(stem), let up = arrays[stem + ".lora_B.weight"] else {
+                throw NFKMLXError.loRANotApplicable("\(key) names no transformer layer with both halves")
+            }
+            guard let linear = layers[path] as? Linear, !(linear is QuantizedLinear) else {
+                throw NFKMLXError.loRANotApplicable("\(path) is not a float linear layer of the transformer")
+            }
+            let weight = linear.weight
+            guard down.ndim == 2, up.ndim == 2, down.dim(1) == weight.dim(1), up.dim(0) == weight.dim(0),
+                  up.dim(1) == down.dim(0) else {
+                throw NFKMLXError.loRANotApplicable("\(path)'s halves \(down.shape) and \(up.shape) do not fit \(weight.shape)")
+            }
+            fused.append(("\(path).weight", fusedWeight(weight, down: down, up: up, strength: strength)))
+        }
+        guard !fused.isEmpty else {
+            throw NFKMLXError.loRANotApplicable("the LoRA names no lora_A / lora_B pair")
+        }
+        transformer.update(parameters: ModuleParameters.unflattened(fused))
+        eval(fused.map(\.1))
+        return fused.count
+    }
+
+    /// One layer's fused weight, `(B · strength) @ A + W` in float32, cast to the weight's type.
+    static func fusedWeight(_ weight: MLXArray, down: MLXArray, up: MLXArray, strength: Float) -> MLXArray {
+        let delta = matmul(up.asType(.float32) * strength, down.asType(.float32))
+        return (delta + weight.asType(.float32)).asType(weight.dtype)
+    }
+
     /// Adapts every module `arrays` names and loads its `A` and `B`, at `strength`. Returns how many layers it
     /// adapted.
     ///

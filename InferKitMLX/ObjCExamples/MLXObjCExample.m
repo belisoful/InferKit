@@ -2094,6 +2094,12 @@
 	XCTAssertNotNil(NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale);
 	XCTAssertEqualObjects([NFKMLXLTX2Generator modelNameForVariant:NFKMLXLTX2VariantLtx25Full], @"ltx-2.5-full");
 	XCTAssertEqualObjects([NFKMLXLTX2Generator releaseRepoForVariant:NFKMLXLTX2VariantLtx25Full], @"Lightricks/LTX-2.5-Diffusers");
+	XCTAssertEqualObjects([NFKMLXLTX2Generator modelNameForVariant:NFKMLXLTX2VariantLtx23Distilled11], @"ltx-2.3-distilled-1.1");
+	XCTAssertEqualObjects([NFKMLXLTX2Generator releaseRepoForVariant:NFKMLXLTX2VariantLtx23Distilled11], @"diffusers/LTX-2.3-Diffusers");
+	XCTAssertEqualObjects([NFKMLXLTX2Generator transformerFileRepoForVariant:NFKMLXLTX2VariantLtx23Distilled11], @"Lightricks/LTX-2.3");
+	XCTAssertEqualObjects([NFKMLXLTX2Generator transformerFileForVariant:NFKMLXLTX2VariantLtx23Distilled11],
+						  @"ltx-2.3-22b-distilled-1.1.safetensors");
+	XCTAssertNil([NFKMLXLTX2Generator transformerFileForVariant:NFKMLXLTX2VariantLtx23]);
 }
 
 // LTX-2.5's customization and front-end surface: a fine-tune's saved adapters apply to a generator, the duration

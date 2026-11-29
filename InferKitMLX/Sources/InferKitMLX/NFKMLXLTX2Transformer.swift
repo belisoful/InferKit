@@ -956,11 +956,12 @@ public final class NFKMLXLTX2TransformerNet: Module {
     /// the blocks (the input and output projections, the modulation heads) stay at the stored type, as the
     /// reference trainer's quantizer excludes them.
     static func loadQuantizedWeights(into net: NFKMLXLTX2TransformerNet, from directory: URL, bits: Int,
-                                     groupSize: Int) throws {
+                                     groupSize: Int, rename: @escaping (String) -> String? = { $0 }) throws {
         // Evaluating the whole network would materialize every block's initial weights, so the layers
         // outside the blocks are placed and evaluated by themselves, and each block on its own.
         let outside = try NFKMLXReleaseWeights.materializedArrays(
-            inDirectory: directory, precision: .checkpoint, remap: { block(ofKey: $0) == nil ? $0 : nil })
+            inDirectory: directory, precision: .checkpoint,
+            remap: { stored in rename(stored).flatMap { block(ofKey: $0) == nil ? $0 : nil } })
         let provided = Set(outside.map(\.0))
         let missing = net.parameters().flattened().map(\.0)
             .filter { !$0.hasPrefix("transformer_blocks.") && !provided.contains($0) }
@@ -973,7 +974,7 @@ public final class NFKMLXLTX2TransformerNet: Module {
         for (index, layer) in net.transformerBlocks.enumerated() {
             let arrays = try NFKMLXReleaseWeights.materializedArrays(
                 inDirectory: directory, precision: .checkpoint,
-                remap: { key in block(ofKey: key).flatMap { $0.layer == index ? $0.name : nil } })
+                remap: { stored in rename(stored).flatMap(block(ofKey:)).flatMap { $0.layer == index ? $0.name : nil } })
             try NFKMLXWeights.apply(arrays, to: layer, verifyShapes: true)
             try NFKMLXQuantization.quantize(module: layer, bits: bits, groupSize: groupSize)
             eval(layer)
@@ -988,20 +989,31 @@ public final class NFKMLXLTX2TransformerNet: Module {
 
     /// What a released transformer directory holds at `precision`, each block counted as a repeated
     /// layer.
-    static func footprint(directory: URL, precision: NFKMLXWeightPrecision) throws -> NFKMLXStageFootprint {
-        try NFKMLXLayerStream.footprint(directory: directory, precision: precision, includes: { _ in true },
-                                        layerOf: { block(ofKey: $0)?.layer })
+    static func footprint(directory: URL, precision: NFKMLXWeightPrecision,
+                          rename: @escaping (String) -> String? = { $0 }) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: precision, includes: { rename($0) != nil },
+                                        layerOf: { rename($0).flatMap { block(ofKey: $0)?.layer } })
+    }
+
+    /// The module key of a tensor in Lightricks' single-file checkpoint (`ltx-2.3-22b-distilled-1.1.safetensors`):
+    /// `model.diffusion_model.<name>` renamed as ``NFKMLXLTX2LoRA/modulePath(_:)`` renames it, or nil for the
+    /// autoencoders, the vocoder, the text projection, and the embeddings connectors, which the release's own
+    /// folders hold. Introduced in InferKit 0.4.0.
+    static func singleFileModuleKey(_ key: String) -> String? {
+        guard key.hasPrefix("model.diffusion_model."), !key.contains("embeddings_connector.") else { return nil }
+        return NFKMLXLTX2LoRA.modulePath(String(key.dropFirst("model.".count)))
     }
 
     /// Loads a released transformer directory into `net`, leaving the `streamed` blocks in the release to
     /// be read in their turn on every pass (``layerStream``).
     static func loadWeights(into net: NFKMLXLTX2TransformerNet, from directory: URL, precision: NFKMLXWeightPrecision,
-                            streamed: Set<Int>) throws {
+                            streamed: Set<Int>, rename: @escaping (String) -> String? = { $0 }) throws {
         let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.transformerBlocks, prefix: "transformer_blocks.",
                                                      directory: directory, precision: precision,
-                                                     layerOf: block(ofKey:))
-        let held: (String) -> String? = { key in
-            block(ofKey: key).map { streamed.contains($0.layer) } == true ? nil : key
+                                                     layerOf: { rename($0).flatMap(block(ofKey:)) })
+        let held: (String) -> String? = { stored in
+            guard let key = rename(stored) else { return nil }
+            return block(ofKey: key).map { streamed.contains($0.layer) } == true ? nil : key
         }
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
         try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)

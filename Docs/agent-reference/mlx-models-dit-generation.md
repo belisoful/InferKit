@@ -439,6 +439,48 @@ arithmetic as before.
   download fetches `transformer_full/` and not `transformer/`. Its catalog family is `ltx-2-full`, whose
   load plan stages `transformer_full`. That schedule is LTX-2.3's own arrangement, which the LTX-2.3 pipeline
   record measures (`testTheFullTransformerVariantReadsItsOwnFolder` checks the wiring).
+- **LTX-2.3's distilled 1.1 refresh** (`NFKMLXLTX2Variant.ltx23Distilled11`, registry `ltx-2.3-distilled-1.1`;
+  `Lightricks/LTX-2.3` @c1521179, LTX-2 Community License). The shipped `ltx-2.3` reads the dev transformer
+  (`diffusers/LTX-2.3-Diffusers` equals `ltx-2.3-22b-dev` tensor for tensor); against dev, every distilled 1.1
+  component but the transformer is byte-identical. The variant reads `ltx-2.3-22b-distilled-1.1.safetensors`, one
+  file of 5947 tensors in Lightricks' own names, for the transformer alone: `model.diffusion_model.<name>` renamed
+  as diffusers renames a Lightricks LoRA (`NFKMLXLTX2TransformerNet.singleFileModuleKey`, the renames of
+  `NFKMLXLTX2LoRA.modulePath`). That gives the dev transformer's 4186 tensors at their shapes, and the file's 258
+  embeddings-connector tensors, its autoencoders, vocoder, and text projection are left to `diffusers/LTX-2.3-Diffusers`'s
+  own folders (`testTheDistilled11TransformerMatchesTheLoader`, over the released headers). The configuration is
+  the dev release's `transformer/config.json`. It samples `DISTILLED_SIGMAS` unguided, as ltx-pipelines'
+  `DistilledPipeline` does; the file's `model_version` is 2.3.0, below the 2.5 at which ltx-pipelines switches a
+  distilled checkpoint to its ancestral sampler, so the steps are plain Euler. The single file streams and packs
+  as `transformer/` does, and `measure.py` counts the file's transformer tensors alone (`READ_TENSORS`).
+  A download fetches the diffusers release's components with `transformer/config.json` alone, and from
+  `Lightricks/LTX-2.3` the transformer and the spatial ×2 1.1 and temporal ×2 1.0 upscalers.
+  - **The upscalers** are single files whose geometry is a `config` JSON in the safetensors metadata (ltx-core's
+    `LatentUpsampler`: `spatial_scale` and `rational_resampler` where diffusers' configuration says
+    `rational_spatial_scale` and `use_rational_resampler`), read by `NFKMLXLTX2LatentUpsamplers.load(fileURL:)`
+    under the diffusers module names, which they share. The spatial ×2 1.1 is the pixel-shuffle arrangement, the
+    ×1.5 1.0 the rational resampler (`upsampler.conv` and the computed blur kernel), and the temporal ×2 1.0 the
+    temporal arrangement at a width of 512. A release directory without `latent_upsampler/` or
+    `temporal_latent_upsampler/` reads the ×2 1.1 and the temporal 1.0 files from its root (or from the
+    single files' download), so `refinesUpsampled` and `upsamplesTemporally` run on LTX-2.3 too; the ×1.5 loads
+    through `load(fileURL:)`. The two-stage recipe itself is LTX-2.5's (the record `ltx2_two_stage` holds it to
+    diffusers), ltx-pipelines' `DistilledPipeline` order: stage 1 at half the size, the ×2 upsampler, stage 2 over
+    `STAGE_2_DISTILLED_SIGMAS`.
+  - **The distilled LoRA 1.1** (`ltx-2.3-22b-distilled-lora-384-1.1.safetensors`, 3320 tensors, no alpha tensors;
+    its metadata states rank and alpha 384) adapts 1660 linear layers of the dev transformer at rank
+    min(384, in, out): 1360 at 384, the 288 gate projections at 32, the 8 timestep embedders' first layers at 256,
+    and the 4 patch projections at 128. Every layer's halves fit its weight (`testTheDistilledLoRA11FitsTheDevTransformer`,
+    over the released header). `fuseLoRA(at:strength:)` fuses it as ltx-pipelines fuses a LoRA it loads
+    (`apply_loras`): `W + (B · strength) @ A` with no alpha over rank, the delta formed in float32 (ltx-core's rule on
+    Apple's GPU), the sum cast to the weight's type, before a packed load packs the transformer. Measured
+    (`run_reference.py ltx23_lora_fuse`, the real LoRA's rank-384, rank-32, and rank-256 layers over seeded bfloat16
+    bases at strength 0.8): every element of all three fused weights equal to ltx-core's; ltx-core's CPU rule, which
+    forms the delta in bfloat16, comes to 0.9999998 against it. A streamed transformer refuses a fused LoRA, since
+    its blocks are read from the release on every pass. The upscalers measured at their released weights against
+    ltx-core's `LatentUpsampler` (`run_reference.py ltx23_upscalers`, a seeded latent `[1, 128, 3, 8, 12]`): ×2 1.1
+    0.999999999991412, ×1.5 1.0 0.999999999963792, temporal ×2 1.0 0.9999999999915984.
+  - Customization: Lightricks' trainer fine-tunes any LTX-2 checkpoint it is pointed at, and
+    `network(directoryURL:variant:quantizationBits:quantizationGroupSize:)` builds the distilled 1.1 transformer from
+    the single file, whole or packed, for the shipped LTX-2 LoRA recipe.
 
   **Partial spatio-temporal guidance.** `NFKMLXLTX2Pass.perturbationMask` (`[B]`, 0 where the perturbed
   blocks apply) blends each perturbed self-attention per example, `value + mask · (attended − value)`, the

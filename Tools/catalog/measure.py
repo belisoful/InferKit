@@ -229,9 +229,10 @@ def tensor_stats(url):
         if url in _headers:
             return _headers[url]
     header = _with_backoff(lambda: shapes.header(url), url)
+    reads = READ_TENSORS.get(os.path.basename(urllib.parse.urlparse(url).path), lambda _: True)
     by_dtype, elements, tensors = {}, 0, []
     for name, entry in header.items():
-        if name == "__metadata__":
+        if name == "__metadata__" or not reads(name):
             continue
         start, end = entry["data_offsets"]
         by_dtype[entry["dtype"]] = by_dtype.get(entry["dtype"], 0) + end - start
@@ -369,9 +370,19 @@ def geometry(repo, revision, files):
 # The original Wan layout keeps umT5 and the autoencoder as files at the release's root beside its
 # transformer (`NFKMLXWanOriginalRelease`); each loads as a stage of its own, so each is its own directory.
 # Wan-Dancer adds the CLIP checkpoint and keeps its two transformers as root files too.
+# LTX-2.3's distilled 1.1 release reads its transformer and both upscalers from Lightricks' single files.
 ROOT_FILE_DIRECTORIES = {"models_t5_umt5-xxl-enc-bf16.pth", "Wan2.1_VAE.pth", "Wan2.2_VAE.pth",
                          "models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth", "global_model.safetensors",
-                         "local_model.safetensors"}
+                         "local_model.safetensors", "ltx-2.3-22b-distilled-1.1.safetensors",
+                         "ltx-2.3-spatial-upscaler-x2-1.1.safetensors", "ltx-2.3-temporal-upscaler-x2-1.0.safetensors"}
+
+# The tensors a loader reads from a file that bundles more than it reads, by file name; every other file's
+# tensors all load. LTX-2.3's distilled 1.1 single file bundles the autoencoders, the vocoder, the text projection,
+# and the embeddings connectors, which the release's own folders hold (`NFKMLXLTX2TransformerNet.singleFileModuleKey`).
+READ_TENSORS = {
+    "ltx-2.3-22b-distilled-1.1.safetensors":
+        lambda name: name.startswith("model.diffusion_model.") and "embeddings_connector." not in name,
+}
 
 
 def directory_of(path):

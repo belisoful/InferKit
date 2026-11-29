@@ -1027,3 +1027,206 @@ extension NFKMLXLTX2StageTests {
                       released: connectors.shapes) { _, shape in shape }
     }
 }
+
+// MARK: - LTX-2.3 1.1
+
+extension NFKMLXLTX2StageTests {
+
+    // LTX-2.3's distilled 1.1 single file: its `model.diffusion_model.` tensors, renamed as Lightricks' LoRAs are,
+    // are the dev transformer's every tensor at its shape; the embeddings connectors, the autoencoders, the vocoder,
+    // and the text projection are left to the release's own folders.
+    func testTheDistilled11TransformerMatchesTheLoader() throws {
+        let dev = try releasedShapes("ltx2-23-22b")
+        let distilled = try releasedShapes("ltx2-23-distilled-1.1")
+        let configuration = try NFKMLXLTX2TransformerNet.configuration(fromHuggingFace: dev.config)
+        XCTAssertEqual(NFKMLXLTX2Generator.variant(of: configuration), .ltx23)
+        var mapped = [String: [Int]](), skipped = 0
+        for (key, shape) in distilled.shapes {
+            guard let module = NFKMLXLTX2TransformerNet.singleFileModuleKey(key) else {
+                skipped += 1
+                continue
+            }
+            XCTAssertNil(mapped[module], "two tensors map to \(module)")
+            mapped[module] = shape
+        }
+        XCTAssertEqual(distilled.shapes.count, 5947)
+        XCTAssertEqual(mapped.count, 4186, "the transformer's tensors, the 258 connector tensors left out")
+        XCTAssertEqual(skipped, 5947 - 4186)
+        assertMatches("ltx2-23-distilled-1.1", NFKMLXLTX2TransformerNet(configuration), released: mapped) { _, shape in shape }
+    }
+
+    // LTX-2.3's distilled LoRA 1.1 over the dev transformer: every one of its 1660 adapted layers is a linear layer
+    // of the transformer whose halves fit its weight, at rank min(384, in, out). It carries no alpha tensor, and
+    // Lightricks' ltx-core fuses `B · strength @ A` with no alpha over rank, as a missing alpha reads here.
+    func testTheDistilledLoRA11FitsTheDevTransformer() throws {
+        guard let root = config["IK_VAL_LTX2_3_1_1_FILES"] else { throw XCTSkip("set IK_VAL_LTX2_3_1_1_FILES") }
+        let dev = try releasedShapes("ltx2-23-22b")
+        let url = URL(fileURLWithPath: root).appendingPathComponent("ltx-2.3-22b-distilled-lora-384-1.1.safetensors")
+        let entries = try NFKMLXSafetensors.entries(inFile: url)
+        let net = NFKMLXLTX2TransformerNet(try NFKMLXLTX2TransformerNet.configuration(fromHuggingFace: dev.config))
+        let layers = Dictionary(net.leafModules().flattened(), uniquingKeysWith: { first, _ in first })
+        var adapted = 0
+        var ranks = [Int: Int]()
+        for (key, down) in entries where key.hasSuffix(".lora_A.weight") {
+            let stem = String(key.dropLast(".lora_A.weight".count))
+            let path = try XCTUnwrap(NFKMLXLTX2LoRA.modulePath(stem), key)
+            let up = try XCTUnwrap(entries[stem + ".lora_B.weight"], "\(key)'s up half")
+            guard let linear = layers[path] as? Linear else {
+                XCTFail("\(path) is not a linear layer of the transformer")
+                continue
+            }
+            let rank = min(384, linear.weight.dim(0), linear.weight.dim(1))
+            XCTAssertEqual(down.shape, [rank, linear.weight.dim(1)], path)
+            XCTAssertEqual(up.shape, [linear.weight.dim(0), rank], path)
+            ranks[rank, default: 0] += 1
+            adapted += 1
+        }
+        print("STRUCTURE ltx2-23-distilled-lora-384-1.1: \(adapted) layers adapted, \(entries.count) tensors")
+        XCTAssertEqual(adapted, 1660)
+        XCTAssertEqual(ranks, [384: 1360, 32: 288, 256: 8, 128: 4], "the gates, the timestep embedders, and the patch projections at their widths")
+        XCTAssertEqual(entries.count, 2 * adapted, "no alpha tensor")
+        let (_, metadata) = try MLX.loadArraysAndMetadata(url: url)
+        XCTAssertEqual(metadata["lora_rank"], "384")
+        XCTAssertEqual(metadata["lora_alpha"], "384")
+    }
+
+    // LTX-2.3's distilled LoRA 1.1 fused into three of the transformer's layers (rank 384, 32, and 256) over seeded
+    // bfloat16 bases, against ltx-core's `apply_loras` under its Apple-GPU rule (the delta in float32, the sum cast to
+    // bfloat16); its CPU rule, which forms the delta in bfloat16, is reported beside it.
+    func testTheDistilledLoRA11FusesAsLTXCoreDoes() throws {
+        let arrays = try record("IK_PARITY_LTX23_LORA_FUSE", oracle: "ltx23_lora_fuse")
+        let layers = ["diffusion_model.transformer_blocks.7.attn1.to_q",
+                      "diffusion_model.transformer_blocks.7.attn1.to_gate_logits",
+                      "diffusion_model.adaln_single.emb.timestep_embedder.linear_1"]
+        for layer in layers {
+            func value(_ name: String) throws -> MLXArray { try XCTUnwrap(arrays["\(layer).\(name)"]).asType(.bfloat16) }
+            let fused = NFKMLXLTX2LoRA.fusedWeight(try value("weight"), down: try value("lora_A"), up: try value("lora_B"),
+                                                   strength: 0.8)
+            XCTAssertEqual(fused.dtype, .bfloat16)
+            let reference = try value("mps"), cpuRule = try value("bf16")
+            let equal = (fused .== reference).asType(.float32).mean().item(Float.self)
+            let largest = (fused.asType(.float32) - reference.asType(.float32)).abs().max().item(Float.self)
+            let spacing = reference.asType(.float32).abs().max().item(Float.self) / 128
+            let similarity = cosine(fused, reference)
+            print("VALIDATION PARITY ltx2-23-lora-fuse \(layer): \(similarity), \(equal) of elements equal, largest gap "
+                  + "\(largest); the CPU rule \(cosine(fused, cpuRule))")
+            XCTAssertGreaterThan(similarity, 0.99999999, layer)
+            XCTAssertGreaterThan(equal, 0.99999, "the float32 delta rounds to ltx-core's bfloat16 sum, every element as measured")
+            XCTAssertLessThanOrEqual(largest, spacing, "a disagreement is one bfloat16 step at the weight's scale")
+        }
+    }
+
+    // A LoRA in Lightricks' format fused through the generator: the transformer's weights become `W + (B · s) @ A`,
+    // reload with it, and return to the release's once the LoRA is removed; a streamed transformer refuses one.
+    func testAFusedLoRAChangesTheWeightsAndIsRemoved() throws {
+        let arrays = try record("IK_PARITY_LTX2_PIPELINE", oracle: "ltx2_pipeline")
+        let release = try tinyRelease(arrays)
+        defer { try? FileManager.default.removeItem(at: release) }
+        let generator = try NFKMLXLTX2Generator.generator(directoryURL: release, variant: .ltx23, residency: .resident)
+        let base = Dictionary(try generator.withTransformer { $0.parameters().flattened() }, uniquingKeysWith: { a, _ in a })
+        let target = "transformer_blocks.0.attn1.to_q.weight"
+        let weight = try XCTUnwrap(base[target])
+        MLXRandom.seed(41)
+        let down = MLXRandom.normal([4, weight.dim(1)]) * 0.1, up = MLXRandom.normal([weight.dim(0), 4]) * 0.1
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ltx2-lora-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try MLX.save(arrays: ["diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight": down,
+                              "diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight": up], url: url)
+        try generator.fuseLoRA(at: url, strength: 0.5)
+        XCTAssertEqual(generator.fusedLoRACount, 1)
+        let fused = try generator.withTransformer { $0.parameters().flattened() }
+        let expected = (matmul(up * 0.5, down) + weight.asType(.float32)).asType(weight.dtype)
+        for (key, value) in fused {
+            let reference = key == target ? expected : base[key]!
+            XCTAssertEqual(value.asType(.float32).asArray(Float.self), reference.asType(.float32).asArray(Float.self), key)
+        }
+        try generator.removeFusedLoRAs()
+        XCTAssertEqual(generator.fusedLoRACount, 0)
+        let restored = try generator.withTransformer { $0.parameters().flattened() }
+        for (key, value) in restored {
+            XCTAssertEqual(value.asType(.float32).asArray(Float.self), base[key]!.asType(.float32).asArray(Float.self), key)
+        }
+        try MLX.save(arrays: ["diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight": down,
+                              "diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight": up[0..., 0 ..< 3]], url: url)
+        XCTAssertThrowsError(try generator.fuseLoRA(at: url, strength: 1), "halves that do not fit")
+        XCTAssertEqual(generator.fusedLoRACount, 0, "a LoRA that fails to fuse is not kept")
+    }
+
+    // LTX-2.3's three released upscalers, each read from its single file, its geometry from the file's metadata,
+    // against Lightricks' own ltx-core `LatentUpsampler` at float32.
+    func testTheReleasedUpscalersMatchLTXCore() throws {
+        guard let root = config["IK_VAL_LTX2_3_1_1_FILES"] else { throw XCTSkip("set IK_VAL_LTX2_3_1_1_FILES") }
+        let arrays = try record("IK_PARITY_LTX23_UPSCALERS", oracle: "ltx23_upscalers")
+        let cases: [(String, String, [Int])] = [
+            ("x2", "ltx-2.3-spatial-upscaler-x2-1.1.safetensors", [128, 3, 16, 24]),
+            ("x1_5", "ltx-2.3-spatial-upscaler-x1.5-1.0.safetensors", [128, 3, 12, 18]),
+            ("temporal", "ltx-2.3-temporal-upscaler-x2-1.0.safetensors", [128, 5, 8, 12]),
+        ]
+        for (name, file, shape) in cases {
+            let net = try NFKMLXLTX2LatentUpsamplers.load(fileURL: URL(fileURLWithPath: root).appendingPathComponent(file))
+            let input = try XCTUnwrap(arrays["\(name).input"])
+            let output = net(input.transposed(1, 2, 3, 0).expandedDimensions(axis: 0))[0].transposed(3, 0, 1, 2)
+            let reference = try XCTUnwrap(arrays["\(name).output"])
+            XCTAssertEqual(output.shape, reference.shape, name)
+            XCTAssertEqual(reference.shape, shape, name)
+            let similarity = cosine(output, reference)
+            print("VALIDATION PARITY ltx2-23-upscaler-\(name): \(similarity)")
+            XCTAssertGreaterThan(similarity, 0.9999999, name)
+        }
+    }
+
+    // The distilled 1.1 variant reads its transformer from the single file at the release's root, in Lightricks'
+    // names under `model.diffusion_model.`, and leaves the file's other tensors to the release's folders; it samples
+    // the distilled sigmas unguided, refuses a directory without the file, and downloads the transformer's
+    // configuration alone beside the single files.
+    func testTheDistilled11VariantReadsTheSingleFile() throws {
+        let arrays = try record("IK_PARITY_LTX2_PIPELINE", oracle: "ltx2_pipeline")
+        let release = try tinyRelease(arrays)
+        defer { try? FileManager.default.removeItem(at: release) }
+        XCTAssertThrowsError(try NFKMLXLTX2Generator.generator(directoryURL: release, variant: .ltx23Distilled11,
+                                                               residency: .staged), "no single file")
+        var single = [String: MLXArray]()
+        for (key, value) in arrays where key.hasPrefix("w::transformer.") {
+            single["model.diffusion_model." + key.dropFirst("w::transformer.".count)] = value
+        }
+        single["model.diffusion_model.video_embeddings_connector.learnable_registers"] = MLXArray.zeros([4, 32])
+        single["vae.per_channel_statistics.mean-of-means"] = MLXArray.zeros([8])
+        try MLX.save(arrays: single, url: release.appendingPathComponent(NFKMLXLTX2Variant.ltx23Distilled11.transformerFile!))
+
+        let dev = try NFKMLXLTX2Generator.generator(directoryURL: release, variant: .ltx23, residency: .resident)
+        try FileManager.default.removeItem(at: release.appendingPathComponent("transformer/diffusion_pytorch_model.safetensors"))
+        let distilled = try NFKMLXLTX2Generator.generator(directoryURL: release, variant: .ltx23Distilled11,
+                                                          residency: .resident)
+        XCTAssertEqual(distilled.variant, .ltx23Distilled11)
+        XCTAssertEqual(distilled.modelName, "ltx-2.3-distilled-1.1")
+        XCTAssertEqual(distilled.sigmas?.map(\.floatValue), NFKMLXLTX2Generator.distilledSigmas)
+        XCTAssertEqual(distilled.guidance, 1)
+        XCTAssertEqual(distilled.spatioTemporalGuidance, 0)
+        let devWeights = Dictionary(try dev.withTransformer { $0.parameters().flattened() }, uniquingKeysWith: { a, _ in a })
+        let read = try distilled.withTransformer { $0.parameters().flattened() }
+        XCTAssertEqual(read.count, devWeights.count)
+        for (key, value) in read {
+            XCTAssertEqual(value.asType(.float32).asArray(Float.self), devWeights[key]!.asType(.float32).asArray(Float.self), key)
+        }
+        distilled.steps = 1
+        distilled.sigmas = [1, 0.5]
+        XCTAssertEqual(try distilled.clip(forPrompt: "a red fox", frames: 9, width: 96, height: 64, seed: 4).video.shape,
+                       [9, 64, 96, 3])
+
+        let components = NFKMLXLTX2Generator.releaseComponents(for: .ltx23Distilled11)
+        XCTAssertTrue(components.contains { $0.required == ["transformer/config.json"] && $0.weights.isEmpty })
+        XCTAssertEqual(NFKMLXLTX2Generator.fileComponents(for: .ltx23Distilled11).flatMap(\.required),
+                       ["ltx-2.3-22b-distilled-1.1.safetensors", "ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+                        "ltx-2.3-temporal-upscaler-x2-1.0.safetensors"])
+        XCTAssertEqual(NFKMLXLTX2Variant.ltx23Distilled11.transformerFileRepo, "Lightricks/LTX-2.3")
+
+        // The training builder reads the same single file, whole or packed.
+        let network = try NFKMLXLTX2Generator.network(directoryURL: release, variant: .ltx23Distilled11)
+        let built = Dictionary(network.parameters().flattened(), uniquingKeysWith: { a, _ in a })
+        XCTAssertEqual(built.count, devWeights.count)
+        XCTAssertEqual(built["proj_in.weight"]?.asType(.float32).asArray(Float.self),
+                       devWeights["proj_in.weight"]?.asType(.float32).asArray(Float.self))
+        XCTAssertNoThrow(try NFKMLXLTX2Generator.network(directoryURL: release, variant: .ltx23Distilled11,
+                                                         quantizationBits: 8, quantizationGroupSize: 32))
+    }
+}

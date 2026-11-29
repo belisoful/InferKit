@@ -721,6 +721,12 @@
       "24" : "resident 8865332032 fits",
       "32" : "resident 8865332032 fits"
     },
+    "ltx-2.3-distilled-1.1/default" : {
+      "8" : "streamed 8551223980 refused",
+      "16" : "streamed 8551223980 refused",
+      "24" : "streamed 10098398636 fits",
+      "32" : "streamed 18098478304 fits"
+    },
     "ltx-2.3/default" : {
       "8" : "streamed 6035879596 refused",
       "16" : "streamed 6035879596 refused",

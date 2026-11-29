@@ -742,6 +742,10 @@ models.
   Its full transformer (`ltx-2.5-full`) samples guided over the dynamically shifted schedule, its duration
   head sets a clip's length from its prompt when no frame count is given, and its Gemma 4 E2B prompt enhancer
   rewrites a short request into the caption style the model was trained on where a request asks for it.
+  LTX-2.3's distilled 1.1 refresh (`ltx-2.3-distilled-1.1`) reads Lightricks' single-file transformer beside the
+  dev release's components and samples the distilled sigmas unguided; its spatial ×2 1.1 and temporal ×2 1.0
+  upscalers serve the two-stage refinement and the temporal upsampling, and the distilled LoRA 1.1 fuses into the
+  dev transformer (`fuseLoRAAtURL:strength:error:`) as ltx-pipelines fuses it.
 - **LTX-2 fine-tuning** — Lightricks' trainer recipe: LoRA on the attention projections of every block over
   a float or 4-bit base (QLoRA), each clip encoded by the video and audio encoders
   (`NFKMLXLTX2VideoEncoderNet`, `NFKMLXLTX2AudioEncoderNet`) and the trainer's log-mel front end

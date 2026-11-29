@@ -1987,7 +1987,10 @@ alternatives.
     rounds, the tiled third spatial stage, image conditions), each stage at parity against diffusers. LTX-2.5's full
     transformer (`ltx-2.5-full`), duration head (released weights 3.6821983 s against 3.682198 s), and prompt enhancer ship too, with
     LoRA and QLoRA fine-tuning measured against Lightricks' own trainer (loss 4.416752 equal, worst of 96
-    adapter gradients 0.99999913).
+    adapter gradients 0.99999913). **LTX-2.3's distilled 1.1 refresh is SHIPPED** (`ltx-2.3-distilled-1.1`): the
+    single-file distilled transformer over the dev release's components, the three LTX-2.3 upscalers (spatial
+    ×2 1.1, ×1.5 1.0, temporal ×2 1.0) at their released weights against Lightricks' ltx-core, and the distilled
+    LoRA 1.1 over the dev transformer.
   - `Qwen-Image 2.1` (7.1B, Qwen Research License) — **SHIPPED end to end.** A single-stream DiT whose
     attention is BLOCK-CAUSAL (`q >= kv or same image block`), so the caption reads causally while each
     image block stays bidirectional within itself, and whose text half modulates from timestep zero so

@@ -260,11 +260,15 @@ extension NFKMLXLTX2Generator {
         let transformerDirectory = directoryURL.appendingPathComponent(variant?.transformerFolder ?? "transformer")
         let net = NFKMLXLTX2TransformerNet(try NFKMLXLTX2TransformerNet.configuration(
             fromHuggingFace: transformerDirectory.appendingPathComponent("config.json")))
+        // A variant that reads a single file (the distilled 1.1 transformer) trains from it.
+        let weights = variant?.transformerFile.map { directoryURL.appendingPathComponent($0) } ?? transformerDirectory
+        let rename: (String) -> String? = variant?.transformerFile == nil ? { $0 } : NFKMLXLTX2TransformerNet.singleFileModuleKey
         if let quantizationBits {
-            try NFKMLXLTX2TransformerNet.loadQuantizedWeights(into: net, from: transformerDirectory,
-                                                              bits: quantizationBits, groupSize: quantizationGroupSize)
+            try NFKMLXLTX2TransformerNet.loadQuantizedWeights(into: net, from: weights, bits: quantizationBits,
+                                                              groupSize: quantizationGroupSize, rename: rename)
         } else {
-            try NFKMLXLTX2TransformerNet.loadWeights(into: net, from: transformerDirectory, precision: .checkpoint)
+            try NFKMLXLTX2TransformerNet.loadWeights(into: net, from: weights, precision: .checkpoint, streamed: [],
+                                                     rename: rename)
         }
         return net
     }

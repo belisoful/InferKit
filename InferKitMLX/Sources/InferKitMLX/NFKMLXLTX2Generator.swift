@@ -28,6 +28,10 @@ public enum NFKMLXLTX2Variant: Int, CaseIterable, Sendable {
     /// arrangement, sampled guided over the release's schedule with dynamic shifting and a terminal stretch
     /// to 0.1, the arrangement Lightricks' trainer fine-tunes.
     case ltx25Full = 2
+    /// LTX-2.3's distilled 1.1 transformer, `Lightricks/LTX-2.3`'s `ltx-2.3-22b-distilled-1.1.safetensors`, over
+    /// `diffusers/LTX-2.3-Diffusers`'s other components (byte-identical to the 1.1 file's): sampled unguided over the
+    /// distilled sigmas. Introduced in InferKit 0.4.0.
+    case ltx23Distilled11 = 3
 
     /// The registry name.
     public var modelName: String {
@@ -35,13 +39,14 @@ public enum NFKMLXLTX2Variant: Int, CaseIterable, Sendable {
         case .ltx23: return "ltx-2.3"
         case .ltx25: return "ltx-2.5"
         case .ltx25Full: return "ltx-2.5-full"
+        case .ltx23Distilled11: return "ltx-2.3-distilled-1.1"
         }
     }
 
     /// The Hugging Face repository the download factories read.
     public var releaseRepo: String {
         switch self {
-        case .ltx23: return "diffusers/LTX-2.3-Diffusers"
+        case .ltx23, .ltx23Distilled11: return "diffusers/LTX-2.3-Diffusers"
         case .ltx25, .ltx25Full: return "Lightricks/LTX-2.5-Diffusers"
         }
     }
@@ -52,8 +57,17 @@ public enum NFKMLXLTX2Variant: Int, CaseIterable, Sendable {
         case .ltx23: return "LTX-2.3"
         case .ltx25: return "LTX-2.5"
         case .ltx25Full: return "LTX-2.5 (full transformer)"
+        case .ltx23Distilled11: return "LTX-2.3 distilled 1.1"
         }
     }
+
+    /// The repository holding the single-file transformer the variant reads in place of `transformer/`'s weights,
+    /// or nil for a variant that reads `transformer/`. Introduced in InferKit 0.4.0.
+    public var transformerFileRepo: String? { self == .ltx23Distilled11 ? "Lightricks/LTX-2.3" : nil }
+
+    /// The single-file transformer's name in ``transformerFileRepo`` and in a release directory. Introduced in
+    /// InferKit 0.4.0.
+    public var transformerFile: String? { self == .ltx23Distilled11 ? "ltx-2.3-22b-distilled-1.1.safetensors" : nil }
 
     /// The release folder the transformer loads from.
     public var transformerFolder: String { self == .ltx25Full ? "transformer_full" : "transformer" }
@@ -196,6 +210,19 @@ final class NFKLTX2EncoderStage {
     }
 }
 
+/// The LoRAs in Lightricks' format a generator fuses into its transformer's weights each time the transformer loads,
+/// before any packing.
+final class NFKLTX2FusedLoRAs {
+    var entries = [(url: URL, strength: Float)]()
+
+    func fuse(into net: NFKMLXLTX2TransformerNet) throws {
+        for entry in entries {
+            try NFKMLXLTX2LoRA.fuse(try MLX.loadArrays(url: entry.url), into: net, strength: entry.strength)
+            NFKMLXGPU.clearCache()
+        }
+    }
+}
+
 /// The LoRA adapters a generator places over its transformer each time the transformer loads.
 final class NFKLTX2AdapterSet {
     var arrays: [String: MLXArray]?
@@ -249,11 +276,23 @@ public final class NFKMLXLTX2Generator: NSObject {
     @objc(releaseRepoForVariant:)
     public static func releaseRepo(for variant: NFKMLXLTX2Variant) -> String { variant.releaseRepo }
 
+    /// The repository of `variant`'s single-file transformer, ``NFKMLXLTX2Variant/transformerFileRepo`` for
+    /// Objective-C. Introduced in InferKit 0.4.0.
+    @objc(transformerFileRepoForVariant:)
+    public static func transformerFileRepo(for variant: NFKMLXLTX2Variant) -> String? { variant.transformerFileRepo }
+
+    /// The name of `variant`'s single-file transformer, ``NFKMLXLTX2Variant/transformerFile`` for Objective-C.
+    /// Introduced in InferKit 0.4.0.
+    @objc(transformerFileForVariant:)
+    public static func transformerFile(for variant: NFKMLXLTX2Variant) -> String? { variant.transformerFile }
+
     let staging: NFKMLXStagedModel
     let textStage: NFKMLXStage<NFKLTX2TextStage>
     let connectorStage: NFKMLXStage<NFKMLXLTX2ConnectorsNet>
     private let pipelineStage: NFKMLXStage<NFKLTX2PipelineStage>
     private let adapters = NFKLTX2AdapterSet()
+    /// The LoRAs ``fuseLoRA(at:strength:)`` added, which the pipeline's loader fuses.
+    var fusedLoRAs = NFKLTX2FusedLoRAs()
     private let encoderStage: NFKMLXStage<NFKLTX2EncoderStage>?
     private let durationStage: NFKMLXStage<NFKMLXLTX2DurationHeadNet>?
     private let enhancerStage: NFKMLXStage<NFKMLXLTX2PromptEnhancer>?
@@ -345,8 +384,8 @@ public final class NFKMLXLTX2Generator: NSObject {
         self.schedule = schedule
         super.init()
         perturbedBlocks = [min(28, layerCount - 1)]
-        if variant == .ltx25 {
-            // The distilled transformer LTX-2.5's `transformer/` holds samples its own sigmas unguided.
+        if variant == .ltx25 || variant == .ltx23Distilled11 {
+            // A distilled transformer samples its own sigmas unguided.
             sigmas = Self.distilledSigmas.map { NSNumber(value: $0) }
             (guidance, audioGuidance, spatioTemporalGuidance, modalityGuidance) = (1, 1, 0, 1)
         }
@@ -375,6 +414,56 @@ public final class NFKMLXLTX2Generator: NSObject {
         adapters.alpha = alpha
         if pipelineStage.isHeld {
             try staging.use(pipelineStage) { try adapters.apply(to: $0.pipeline.transformer) }
+        }
+    }
+
+    /// Fuses a LoRA in Lightricks' own format (`diffusion_model.<module>.lora_A.weight`, such as LTX-2.3's distilled
+    /// LoRA 1.1, `ltx-2.3-22b-distilled-lora-384-1.1.safetensors`, over ``NFKMLXLTX2Variant/ltx23``) into the
+    /// transformer's weights at `strength`, as ltx-pipelines fuses a LoRA it loads (`apply_loras`). A loaded
+    /// transformer is loaded again with every fused LoRA, before a packed load packs it.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a streamed transformer, whose blocks are read from the
+    ///   release on every pass, and `NFKMLXError.loRANotApplicable` when the LoRA does not fit the transformer.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(fuseLoRAAtURL:strength:error:)
+    public func fuseLoRA(at url: URL, strength: Float) throws {
+        guard streamedBlockCount == 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(variant.modelName) streams \(streamedBlockCount) transformer blocks from the release, whose weights "
+                + "take no fused LoRA; load it with a residency that holds the transformer")
+        }
+        try staging.exclusively {
+            fusedLoRAs.entries.append((url, strength))
+            do {
+                try reloadPipeline()
+            } catch {
+                fusedLoRAs.entries.removeLast()
+                try? reloadPipeline()
+                throw error
+            }
+        }
+    }
+
+    /// Removes every LoRA ``fuseLoRA(at:strength:)`` fused; a loaded transformer loads again without them.
+    /// Introduced in InferKit 0.4.0.
+    @objc public func removeFusedLoRAs() throws {
+        try staging.exclusively {
+            fusedLoRAs.entries.removeAll()
+            try reloadPipeline()
+        }
+    }
+
+    /// The LoRAs ``fuseLoRA(at:strength:)`` fused. Introduced in InferKit 0.4.0.
+    @objc public var fusedLoRACount: Int { staging.exclusively { fusedLoRAs.entries.count } }
+
+    /// Releases a loaded pipeline stage and, for a resident generator, loads it again.
+    private func reloadPipeline() throws {
+        guard pipelineStage.isHeld else { return }
+        pipelineStage.release()
+        NFKMLXGPU.clearCache()
+        if staging.resident {
+            try staging.use(pipelineStage) { _ in }
         }
     }
 
@@ -431,9 +520,9 @@ public final class NFKMLXLTX2Generator: NSObject {
     /// ``generator(directoryURL:variant:residency:)`` with the load `options`, refusing a directory that
     /// holds another release than `variant`.
     static func generator(directoryURL: URL, residency: NFKMLXResidency, options: NFKMLXLoadOptions,
-                          variant: NFKMLXLTX2Variant) throws -> NFKMLXLTX2Generator {
+                          variant: NFKMLXLTX2Variant, filesDirectoryURL: URL? = nil) throws -> NFKMLXLTX2Generator {
         let generator = try generator(directoryURL: directoryURL, residency: residency, options: options,
-                                      transformer: variant)
+                                      transformer: variant, filesDirectoryURL: filesDirectoryURL)
         guard generator.variant == variant else {
             throw NFKMLXError.unsupportedConfiguration(
                 "\(directoryURL.lastPathComponent) holds \(generator.variant.displayName), not \(variant.displayName)")
@@ -445,9 +534,22 @@ public final class NFKMLXLTX2Generator: NSObject {
     /// against `budget` bytes.
     static func generator(directoryURL: URL, residency: NFKMLXResidency, options: NFKMLXLoadOptions,
                           budget: Int = NFKMLXResidencyBudget.current(),
-                          transformer requested: NFKMLXLTX2Variant? = nil) throws -> NFKMLXLTX2Generator {
+                          transformer requested: NFKMLXLTX2Variant? = nil,
+                          filesDirectoryURL: URL? = nil) throws -> NFKMLXLTX2Generator {
         let directory = { (name: String) in directoryURL.appendingPathComponent(name) }
+        // Lightricks' single files (a transformer, LTX-2.3's upscalers) sit at the release's root or in their own
+        // repository's directory.
+        let files = filesDirectoryURL ?? directoryURL
         let full = requested == .ltx25Full
+        let transformerFile = requested?.transformerFile.map { files.appendingPathComponent($0) }
+        if let transformerFile, !FileManager.default.fileExists(atPath: transformerFile.path) {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(directoryURL.lastPathComponent) holds no \(transformerFile.lastPathComponent) for \(requested!.displayName)")
+        }
+        // The single file names the transformer under `model.diffusion_model.`, in Lightricks' own names, beside the
+        // autoencoders, the vocoder, and the embeddings connectors that `connectors/` holds.
+        let transformerWeights = transformerFile ?? directory(full ? NFKMLXLTX2Variant.ltx25Full.transformerFolder : "transformer")
+        let rename: (String) -> String? = transformerFile == nil ? { $0 } : NFKMLXLTX2TransformerNet.singleFileModuleKey
         let transformerFolder = full ? NFKMLXLTX2Variant.ltx25Full.transformerFolder : "transformer"
         let transformerConfiguration = try NFKMLXLTX2TransformerNet.configuration(
             fromHuggingFace: directory("\(transformerFolder)/config.json"))
@@ -458,6 +560,13 @@ public final class NFKMLXLTX2Generator: NSObject {
                     "\(directoryURL.lastPathComponent)'s transformer_full is not in LTX-2.5's arrangement")
             }
             variant = .ltx25Full
+        }
+        if requested == .ltx23Distilled11 {
+            guard variant == .ltx23 else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "\(directoryURL.lastPathComponent)'s transformer configuration is not LTX-2.3's arrangement")
+            }
+            variant = .ltx23Distilled11
         }
         let text = try NFKLTX2TextEncoder.reading(directory("text_encoder/config.json"))
         let connectorConfiguration = try NFKMLXLTX2Connectors.configuration(
@@ -483,14 +592,14 @@ public final class NFKMLXLTX2Generator: NSObject {
         let textNarrow = try text.footprint(directory: directory("text_encoder"), converting: textType)
         let textWide = textType == nil ? nil : try text.footprint(directory: directory("text_encoder"), converting: .float32)
         let connectorBytes = try NFKMLXStageWeights.bytes(inDirectory: directory("connectors"), precision: .checkpoint)
-        let transformer = try NFKMLXLTX2TransformerNet.footprint(directory: directory(transformerFolder),
-                                                                 precision: precision)
+        let transformer = try NFKMLXLTX2TransformerNet.footprint(directory: transformerWeights, precision: precision,
+                                                                 rename: rename)
         let decoderBytes = try ["vae", "audio_vae", "vocoder"].reduce(0) {
             $0 + (try NFKMLXStageWeights.bytes(inDirectory: directory($1), precision: .float32))
         }
         let textFootprint = NFKMLXStageFootprint(bytes: textNarrow.bytes, widenedBytes: textWide?.bytes,
                                                  layerBytes: textNarrow.layerBytes)
-        let decodePathBytes = try NFKLTX2DecodePaths.footprint(directory: directoryURL)
+        let decodePathBytes = try NFKLTX2DecodePaths.footprint(directory: directoryURL, files: files)
         let pipelineFootprint = NFKMLXStageFootprint(bytes: transformer.bytes + decoderBytes + decodePathBytes.upsamplers,
                                                      layerBytes: transformer.layerBytes)
         let plan = try NFKMLXResidencyBudget.plan(
@@ -508,6 +617,7 @@ public final class NFKMLXLTX2Generator: NSObject {
                 + "\(streamed.count) of its blocks, so load it unquantized or with a residency that holds it")
         }
         let quantization = options.quantizationBits.map { ($0, options.quantizationGroupSize) }
+        let fused = NFKLTX2FusedLoRAs()
         let durationDirectory = directory("duration_head")
         let durationHead: (() throws -> NFKMLXLTX2DurationHeadNet)? =
             FileManager.default.fileExists(atPath: durationDirectory.appendingPathComponent("config.json").path) ? {
@@ -532,8 +642,9 @@ public final class NFKMLXLTX2Generator: NSObject {
             },
             loadPipeline: {
                 let net = NFKMLXLTX2TransformerNet(transformerConfiguration)
-                try NFKMLXLTX2TransformerNet.loadWeights(into: net, from: directory(transformerFolder), precision: precision,
-                                                         streamed: streamed)
+                try NFKMLXLTX2TransformerNet.loadWeights(into: net, from: transformerWeights, precision: precision,
+                                                         streamed: streamed, rename: rename)
+                try fused.fuse(into: net)
                 if let (bits, groupSize) = quantization {
                     try NFKMLXQuantization.quantize(module: net, bits: bits, groupSize: groupSize)
                 }
@@ -551,7 +662,8 @@ public final class NFKMLXLTX2Generator: NSObject {
             loadEnhancer: ["prompt_enhancer/config.json", "processor/tokenizer.json"].allSatisfy {
                 FileManager.default.fileExists(atPath: directory($0).path)
             } ? { try NFKMLXLTX2PromptEnhancer.enhancer(directoryURL: directoryURL) } : nil)
-        generator.decodePaths = NFKLTX2DecodePaths(directory: directoryURL)
+        generator.decodePaths = NFKLTX2DecodePaths(directory: directoryURL, files: files)
+        generator.fusedLoRAs = fused
         generator.streamedBlockCount = streamed.count
         generator.streamedTextLayerCount = textStreamed.count
         options.reportResidency(plan.holdsStagesResident ? .resident
@@ -602,6 +714,16 @@ public final class NFKMLXLTX2Generator: NSObject {
         NFKMLXReleaseComponent(required: ["vocoder/config.json", "vocoder/diffusion_pytorch_model.safetensors"]),
     ]
 
+    /// The single files a download fetches from `variant`'s ``NFKMLXLTX2Variant/transformerFileRepo``: the
+    /// transformer, and LTX-2.3's spatial and temporal ×2 upscalers, which the two-stage recipe and the temporal
+    /// upsampling read.
+    static func fileComponents(for variant: NFKMLXLTX2Variant) -> [NFKMLXReleaseComponent] {
+        guard let file = variant.transformerFile else { return [] }
+        return [NFKMLXReleaseComponent(required: [file]),
+                NFKMLXReleaseComponent(required: [NFKLTX2DecodePaths.spatialUpsamplerFile,
+                                                  NFKLTX2DecodePaths.temporalUpsamplerFile])]
+    }
+
     static func transformerComponent(_ folder: String) -> NFKMLXReleaseComponent {
         NFKMLXReleaseComponent(required: ["\(folder)/config.json"],
                                weights: ["\(folder)/diffusion_pytorch_model.safetensors",
@@ -623,7 +745,13 @@ public final class NFKMLXLTX2Generator: NSObject {
             let directory = try NFKMLXReleaseDownload.directory(repo: repo ?? variant.releaseRepo, revision: revision,
                                                                 cacheDirectoryURL: cacheDirectoryURL,
                                                                 components: releaseComponents(for: variant))
-            return try generator(directoryURL: directory, variant: variant, residency: residency)
+            guard let fileRepo = variant.transformerFileRepo else {
+                return try generator(directoryURL: directory, variant: variant, residency: residency)
+            }
+            let files = try NFKMLXReleaseDownload.directory(repo: fileRepo, revision: nil, cacheDirectoryURL: cacheDirectoryURL,
+                                                            components: fileComponents(for: variant))
+            return try generator(directoryURL: directory, residency: residency, options: NFKMLXLoadOptions(),
+                                 variant: variant, filesDirectoryURL: files)
         }
     }
 

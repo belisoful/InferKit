@@ -34,7 +34,7 @@ final class NFKLTX2DecodePaths {
     let diffusionDecoder: NFKMLXStage<NFKMLXLTX2DiffusionDecoder>?
 
     /// The folders of `directory` the paths read; a folder the release lacks leaves its path unavailable.
-    init(directory: URL?) {
+    init(directory: URL?, files: URL? = nil) {
         func present(_ name: String) -> URL? {
             guard let url = directory?.appendingPathComponent(name),
                   FileManager.default.fileExists(atPath: url.appendingPathComponent("config.json").path) else {
@@ -42,11 +42,22 @@ final class NFKLTX2DecodePaths {
             }
             return url
         }
+        func file(_ name: String) -> URL? {
+            guard let url = (files ?? directory)?.appendingPathComponent(name), FileManager.default.fileExists(atPath: url.path) else {
+                return nil
+            }
+            return url
+        }
+        // LTX-2.5 ships its upsamplers as folders; LTX-2.3 as single files at the release's root.
         spatialUpsampler = present("latent_upsampler").map { url in
             NFKMLXStage { try NFKMLXLTX2LatentUpsamplers.load(from: url) }
+        } ?? file(Self.spatialUpsamplerFile).map { url in
+            NFKMLXStage { try NFKMLXLTX2LatentUpsamplers.load(fileURL: url) }
         }
         temporalUpsampler = present("temporal_latent_upsampler").map { url in
             NFKMLXStage { try NFKMLXLTX2LatentUpsamplers.load(from: url) }
+        } ?? file(Self.temporalUpsamplerFile).map { url in
+            NFKMLXStage { try NFKMLXLTX2LatentUpsamplers.load(fileURL: url) }
         }
         diffusionDecoder = present("diffusion_decoder").map { url in
             NFKMLXStage { try NFKMLXLTX2DiffusionDecoders.load(from: url) }
@@ -61,17 +72,27 @@ final class NFKLTX2DecodePaths {
         }
     }
 
+    /// LTX-2.3's spatial ×2 upscaler, read where a release holds no `latent_upsampler/`.
+    static let spatialUpsamplerFile = "ltx-2.3-spatial-upscaler-x2-1.1.safetensors"
+    /// LTX-2.3's temporal ×2 upscaler, read where a release holds no `temporal_latent_upsampler/`.
+    static let temporalUpsamplerFile = "ltx-2.3-temporal-upscaler-x2-1.0.safetensors"
+
     /// The autoencoder's encoder, which the DFR epilogue rebuilds its keyframes through.
     let videoEncoder: NFKMLXStage<NFKMLXLTX2VideoEncoderNet>?
 
     /// The bytes the upsamplers and the diffusion decoder hold at float32, for the residency plan.
-    static func footprint(directory: URL) throws -> (upsamplers: Int, decoder: Int) {
-        func bytes(_ name: String) throws -> Int {
+    static func footprint(directory: URL, files: URL? = nil) throws -> (upsamplers: Int, decoder: Int) {
+        let files = files ?? directory
+        func bytes(_ name: String, file: String? = nil) throws -> Int {
             let url = directory.appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: url.appendingPathComponent("config.json").path) else { return 0 }
-            return try NFKMLXStageWeights.bytes(inDirectory: url, precision: .float32)
+            if FileManager.default.fileExists(atPath: url.appendingPathComponent("config.json").path) {
+                return try NFKMLXStageWeights.bytes(inDirectory: url, precision: .float32)
+            }
+            guard let file, FileManager.default.fileExists(atPath: files.appendingPathComponent(file).path) else { return 0 }
+            return try NFKMLXStageWeights.bytes(inDirectory: files.appendingPathComponent(file), precision: .float32)
         }
-        return (try bytes("latent_upsampler") + bytes("temporal_latent_upsampler"), try bytes("diffusion_decoder"))
+        return (try bytes("latent_upsampler", file: spatialUpsamplerFile)
+                    + bytes("temporal_latent_upsampler", file: temporalUpsamplerFile), try bytes("diffusion_decoder"))
     }
 
     /// Throws when a switch is on whose component the release lacks.
@@ -207,6 +228,12 @@ extension NFKMLXLTX2Generator {
     /// transformer's folder in place of the distilled one.
     static func releaseComponents(for variant: NFKMLXLTX2Variant) -> [NFKMLXReleaseComponent] {
         guard variant != .ltx23 else { return releaseComponents }
+        if variant.transformerFile != nil {
+            // The transformer's weights are the single file; `transformer/` gives its configuration alone.
+            return releaseComponents.map {
+                $0.required.contains("transformer/config.json") ? NFKMLXReleaseComponent(required: ["transformer/config.json"]) : $0
+            }
+        }
         let components = releaseComponents.map {
             $0.required.contains("transformer/config.json") ? transformerComponent(variant.transformerFolder) : $0
         }

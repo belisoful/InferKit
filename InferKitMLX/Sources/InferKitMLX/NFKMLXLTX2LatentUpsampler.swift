@@ -205,6 +205,25 @@ public enum NFKMLXLTX2LatentUpsamplers {
         if let kind = json["_class_name"] as? String, kind != "LTX2LatentUpsamplerModel" {
             throw NFKMLXError.unsupportedConfiguration("this reads an LTX-2 latent upsampler, not \(kind)")
         }
+        return try configuration(json)
+    }
+
+    /// The geometry a single-file upsampler states in its safetensors metadata (`config`), as Lightricks' ltx-core
+    /// writes it for `LatentUpsampler`: `spatial_scale` and `rational_resampler` in place of diffusers'
+    /// `rational_spatial_scale` and `use_rational_resampler`. Introduced in InferKit 0.4.0.
+    public static func configuration(fromMetadataConfig text: String) throws -> NFKMLXLTX2LatentUpsamplerConfiguration {
+        guard var json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            throw NFKMLXError.unsupportedConfiguration("the upsampler's metadata config is not a JSON object")
+        }
+        if let kind = json["_class_name"] as? String, kind != "LatentUpsampler" {
+            throw NFKMLXError.unsupportedConfiguration("this reads an LTX-2 latent upsampler, not \(kind)")
+        }
+        json["rational_spatial_scale"] = json["spatial_scale"]
+        json["use_rational_resampler"] = json["rational_resampler"] ?? false
+        return try configuration(json)
+    }
+
+    static func configuration(_ json: [String: Any]) throws -> NFKMLXLTX2LatentUpsamplerConfiguration {
         let dims = (json["dims"] as? NSNumber)?.intValue ?? 3
         guard dims == 3 else {
             throw NFKMLXError.unsupportedConfiguration("this builds the 3-D latent upsampler; the release asks for dims \(dims)")
@@ -250,6 +269,25 @@ public enum NFKMLXLTX2LatentUpsamplers {
     static func apply(_ arrays: [(String, MLXArray)], to net: NFKMLXLTX2LatentUpsamplerNet) throws {
         let mapped = arrays.compactMap { key, value in moduleKey(key, rational: net.rational).map { ($0, value) } }
         try NFKMLXWeights.apply(mapped, to: net, verifyShapes: true)
+    }
+
+    /// Loads a single-file upsampler (LTX-2.3's `ltx-2.3-spatial-upscaler-x2-1.1.safetensors`, `-x1.5-1.0`, and
+    /// `ltx-2.3-temporal-upscaler-x2-1.0`), its geometry read from the file's metadata, at `precision`.
+    /// Introduced in InferKit 0.4.0.
+    public static func load(fileURL: URL, precision: NFKMLXWeightPrecision = .float32) throws
+        -> NFKMLXLTX2LatentUpsamplerNet {
+        let (stored, metadata) = try MLX.loadArraysAndMetadata(url: fileURL)
+        guard let config = metadata["config"] else {
+            throw NFKMLXError.unsupportedConfiguration("\(fileURL.lastPathComponent) states no upsampler config")
+        }
+        let net = NFKMLXLTX2LatentUpsamplerNet(try configuration(fromMetadataConfig: config))
+        let arrays = stored.map { key, value -> (String, MLXArray) in
+            let typed = precision == .float32 && value.dtype.isFloatingPoint ? value.asType(.float32) : value
+            return (key, laid(typed))
+        }
+        try apply(arrays, to: net)
+        eval(net)
+        return net
     }
 
     /// Loads a release's upsampler directory (`latent_upsampler/` or `temporal_latent_upsampler/`) at

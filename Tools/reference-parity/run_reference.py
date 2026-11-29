@@ -35105,5 +35105,103 @@ def run_krea_rt_lora_diffsynth(image, checkpoint):
 CHECKPOINT_MODELS["krea_rt_lora_diffsynth"] = run_krea_rt_lora_diffsynth
 
 
+LTX23_UPSCALERS = [
+    # name, file, input latent frames, height, width
+    ("x2", "ltx-2.3-spatial-upscaler-x2-1.1.safetensors", 3, 8, 12),
+    ("x1_5", "ltx-2.3-spatial-upscaler-x1.5-1.0.safetensors", 3, 8, 12),
+    ("temporal", "ltx-2.3-temporal-upscaler-x2-1.0.safetensors", 3, 8, 12),
+]
+
+
+def run_ltx23_upscalers(image, checkpoint):
+    """LTX-2.3's three released latent upscalers, from Lightricks' own ltx-core (`LatentUpsamplerConfigurator.from_metadata`
+    over each file's safetensors metadata, `LatentUpsampler.forward`), at float32 under the `ltxtrain` env.
+
+    `--checkpoint` is the directory holding `Lightricks/LTX-2.3`'s single files (`IK_VAL_LTX2_3_1_1_FILES`): the
+    spatial x2 1.1, the spatial x1.5 1.0 (the rational resampler), and the temporal x2 1.0. Each runs on a seeded
+    normal latent `[1, 128, 3, 8, 12]`. The record carries each upscaler's input (`<name>.input`) and output
+    (`<name>.output`). `image` unused.
+    """
+    import json as json_module
+
+    from ltx_core.model.upsampler.model_configurator import LatentUpsamplerConfigurator
+    from safetensors import safe_open
+    from safetensors.torch import load_file
+
+    extra = {}
+    for index, (name, file, frames, height, width) in enumerate(LTX23_UPSCALERS):
+        path = os.path.join(checkpoint, file)
+        with safe_open(path, framework="pt") as handle:
+            metadata = handle.metadata()
+        model = LatentUpsamplerConfigurator.from_metadata({"config": json_module.loads(metadata["config"])})
+        model.load_state_dict({k: v.float() for k, v in load_file(path).items()}, strict=True)
+        model = model.float().eval()
+        generator = torch.Generator().manual_seed(811 + index)
+        latent = torch.randn(1, 128, frames, height, width, generator=generator)
+        with torch.no_grad():
+            output = model(latent)
+        extra[f"{name}.input"] = latent[0].contiguous()
+        extra[f"{name}.output"] = output[0].float().contiguous()
+        print(name, tuple(latent.shape), "->", tuple(output.shape))
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["x2.output"].clone()
+
+
+CHECKPOINT_MODELS["ltx23_upscalers"] = run_ltx23_upscalers
+
+
+LTX23_FUSED_LAYERS = [
+    # The real LoRA's layers: a rank-384 attention projection, a rank-32 gate, and a rank-256 timestep embedder.
+    "diffusion_model.transformer_blocks.7.attn1.to_q",
+    "diffusion_model.transformer_blocks.7.attn1.to_gate_logits",
+    "diffusion_model.adaln_single.emb.timestep_embedder.linear_1",
+]
+
+
+def run_ltx23_lora_fuse(image, checkpoint):
+    """LTX-2.3's distilled LoRA 1.1 fused by Lightricks' ltx-core (`ltx_core.loader.fuse_loras.apply_loras`) into three
+    of the transformer's layers, under the `ltxtrain` env.
+
+    `--checkpoint` is `IK_VAL_LTX2_3_1_1_FILES`. The dev transformer's weights are not in the store, so each layer's
+    base is a seeded normal weight at the released shape and bfloat16 (scale 0.02). The LoRA's own halves fuse at
+    strength 0.8 under both of ltx-core's rules: `mps` aggregates the delta in float32, as `device_fuse_rule` does on
+    Apple's GPU, and `bf16` in bfloat16, its CPU and CUDA rule. The record holds each layer's halves
+    (`<layer>.lora_A`, `<layer>.lora_B`), its base (`<layer>.weight`), and both fused weights (`<layer>.mps`,
+    `<layer>.bf16`), each as float32 over the stored bfloat16. `image` unused.
+    """
+    from dataclasses import replace
+
+    from ltx_core.loader.fuse_loras import apply_loras, bf16_fuse_rule
+    from ltx_core.loader.primitives import LoraStateDictWithStrength, StateDict
+    from safetensors import safe_open
+
+    path = os.path.join(checkpoint, "ltx-2.3-22b-distilled-lora-384-1.1.safetensors")
+    lora, model = {}, {}
+    with safe_open(path, framework="pt") as handle:
+        for index, layer in enumerate(LTX23_FUSED_LAYERS):
+            down = handle.get_tensor(layer + ".lora_A.weight")
+            up = handle.get_tensor(layer + ".lora_B.weight")
+            lora[layer + ".lora_A.weight"], lora[layer + ".lora_B.weight"] = down, up
+            generator = torch.Generator().manual_seed(831 + index)
+            model[layer + ".weight"] = (0.02 * torch.randn(up.shape[0], down.shape[1], generator=generator)).to(torch.bfloat16)
+    extra = {}
+    for name, rule in (("mps", replace(bf16_fuse_rule, aggregation_dtype=torch.float32)), ("bf16", bf16_fuse_rule)):
+        sd = StateDict(dict(model), torch.device("cpu"), 0, {torch.bfloat16})
+        loras = [LoraStateDictWithStrength(StateDict(lora, torch.device("cpu"), 0, {torch.bfloat16}), 0.8)]
+        fused = apply_loras(sd, loras, fuse_rule=rule)
+        for layer in LTX23_FUSED_LAYERS:
+            extra[f"{layer}.{name}"] = fused.sd[layer + ".weight"].float().contiguous()
+    for layer in LTX23_FUSED_LAYERS:
+        extra[f"{layer}.lora_A"] = lora[layer + ".lora_A.weight"].float().contiguous()
+        extra[f"{layer}.lora_B"] = lora[layer + ".lora_B.weight"].float().contiguous()
+        extra[f"{layer}.weight"] = model[layer + ".weight"].float().contiguous()
+        print(layer, tuple(lora[layer + ".lora_A.weight"].shape), tuple(model[layer + ".weight"].shape))
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra[LTX23_FUSED_LAYERS[0] + ".mps"].clone()
+
+
+CHECKPOINT_MODELS["ltx23_lora_fuse"] = run_ltx23_lora_fuse
+
+
 if __name__ == "__main__":
     sys.exit(main())

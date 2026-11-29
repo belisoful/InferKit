@@ -240,6 +240,20 @@ extension NFKMLXLoadPlan {
 
     /// The models whose plan differs from their family's.
     private static let modelPlans: [String: NFKMLXLoadPlan] = [
+        // LTX-2.3's distilled 1.1 release reads its transformer and both upscalers from single files at the root,
+        // each its own directory to the measurement (`measure.py` counts the transformer file's tensors the loader
+        // reads alone). The precision option converts the transformer alone.
+        NFKMLXLTX2Variant.ltx23Distilled11.modelName: {
+            let transformer = NFKMLXLTX2Variant.ltx23Distilled11.transformerFile!
+            let upsamplers = [NFKLTX2DecodePaths.spatialUpsamplerFile, NFKLTX2DecodePaths.temporalUpsamplerFile]
+            var plan = NFKMLXLoadPlan(precision: .stored,
+                                      directories: ["text_encoder": .bfloat16, "vae": .float32, "audio_vae": .float32,
+                                                    "vocoder": .float32, upsamplers[0]: .float32, upsamplers[1]: .float32],
+                                      stages: [["text_encoder"], ["connectors"],
+                                               [transformer, "vae", "audio_vae", "vocoder"] + upsamplers])
+            plan.castDirectories = [transformer]
+            return plan
+        }(),
         NFKMLXTranslateGemma.modelName: .stored,
         NFKMLXQwen3Embedding.modelName: .float32,
         NFKMLXFluxControlNetGenerator.modelName: staged(textEncoders(clip: .stored, t5: .float32), denoiser: [:],

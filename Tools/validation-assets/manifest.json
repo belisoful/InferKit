@@ -3914,6 +3914,23 @@
       "note": "Wan2.1-T2V-14B (Apache-2.0, @a064a6c7): only the config the DMD trainer's teacher reads, which make_testdev.py reduces to the teacher's test-dev geometry."
     },
     {
+      "key": "LTX2_3_1_1",
+      "repo": "Lightricks/LTX-2.3",
+      "revision": "c1521179de480464f366a98a9d9b2acc4cc097b9",
+      "directory": "../InferKit/LTX-2.3",
+      "files": [
+        "README.md",
+        "ltx-2.3-22b-distilled-lora-384-1.1.safetensors",
+        "ltx-2.3-spatial-upscaler-x1.5-1.0.safetensors",
+        "ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+        "ltx-2.3-temporal-upscaler-x2-1.0.safetensors"
+      ],
+      "config": {
+        "IK_VAL_LTX2_3_1_1_FILES": ""
+      },
+      "note": "LTX-2.3's 1.1 refresh (LTX-2 Community License, @c1521179): the distilled LoRA 1.1 (7.6 GB, rank and alpha 384 over the dev transformer) and the three upscalers (spatial x2 1.1, x1.5 1.0, temporal x2 1.0), each a single file whose geometry is its safetensors metadata's config. The distilled 1.1 transformer (ltx-2.3-22b-distilled-1.1.safetensors, 46.2 GB, 5947 tensors under model.diffusion_model., vae., audio_vae., vocoder., and text_embedding_projection.) is held by shape under shapes/ltx2-23-distilled-1.1. Record: run_reference.py ltx23_upscalers --checkpoint <this directory> -> IK_PARITY_LTX23_UPSCALERS (the ltxtrain oracle env)."
+    },
+    {
       "key": "KREA_RT",
       "repo": "krea/krea-realtime-video",
       "revision": "9a2ceea280e5d584c6a28d384a9c19e38c810f8c",
@@ -7109,7 +7126,9 @@
         "wan_lora",
         "ltx2_dfr",
         "ltx2_real_dfr_lora",
-        "ltxv_loss"
+        "ltxv_loss",
+        "ltx23_upscalers",
+        "ltx23_lora_fuse"
       ]
     },
     "wantrain_finetrainers": {
@@ -8477,6 +8496,18 @@
       "record": "reference/krea-rt-lora-diffsynth.safetensors",
       "environment": "wantrain_diffsynth",
       "command": "krea_rt_lora_diffsynth --checkpoint $IK_VAL_KREA_RT_TESTDEV (DiffSynth-Studio's FlowMatchSFTLoss over model_fn_wan_video and its WanModel, loaded from the test-dev's single file through WanVideoDiTStateDictConverter, under its LoRA at rank 4, alpha 8 on q,k,v,o,ffn.0,ffn.2: the draws, the inputs, the prediction, the loss, and every adapter's initialization and gradient)"
+    },
+    {
+      "key": "IK_PARITY_LTX23_UPSCALERS",
+      "record": "reference/ltx23-upscalers.safetensors",
+      "environment": "ltxtrain",
+      "command": "ltx23_upscalers --checkpoint $IK_VAL_LTX2_3_1_1_FILES (Lightricks' ltx-core LatentUpsamplerConfigurator.from_metadata over each released single file's metadata and LatentUpsampler.forward at float32 over the stored bfloat16: the spatial x2 1.1, the spatial x1.5 1.0, and the temporal x2 1.0 upscalers, each on a seeded normal latent [1, 128, 3, 8, 12], its input and output)"
+    },
+    {
+      "key": "IK_PARITY_LTX23_LORA_FUSE",
+      "record": "reference/ltx23-lora-fuse.safetensors",
+      "environment": "ltxtrain",
+      "command": "ltx23_lora_fuse --checkpoint $IK_VAL_LTX2_3_1_1_FILES (ltx-core's apply_loras fusing the distilled LoRA 1.1 at strength 0.8 into three layers, a rank-384 attention projection, a rank-32 gate, and a rank-256 timestep embedder, over seeded bfloat16 bases, under the float32-aggregating rule device_fuse_rule picks on Apple's GPU and the bfloat16 CPU rule: each layer's halves, base, and both fused weights)"
     },
     {
       "key": "IK_PARITY_WAN_DANCER_LORA_DIFFSYNTH",
