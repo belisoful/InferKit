@@ -172,6 +172,23 @@ public final class NFKMLXWanPipeline {
         return channelsFirst
     }
 
+    /// A sample `[zDim, T', H', W']` of the posterior of a clip `[T, H, W, 3]` in −1…1, normalized by the release's
+    /// statistics: `μ + exp(½·clamp(log σ², −30, 20)) · noise`, as diffusers' `DiagonalGaussianDistribution.sample`
+    /// draws one. `noise` is `[zDim, T', H', W']`.
+    func sampledLatent(_ clip: MLXArray, noise: MLXArray) -> MLXArray {
+        let dtype = NFKReferenceRounding.parameterType(of: holder.vae)
+        let moments = holder.vae.encodeMoments(clip.expandedDimensions(axis: 0).asType(dtype))[0].asType(.float32)
+        let z = moments.dim(-1) / 2
+        let mean = moments[0..., 0..., 0..., 0 ..< z], logVariance = MLX.clip(moments[0..., 0..., 0..., z...], min: -30, max: 20)
+        var latent = mean + exp(0.5 * logVariance) * noise.transposed(1, 2, 3, 0)
+        if let latentsMean, let latentsStd {
+            latent = (latent - latentsMean) * (1 / latentsStd)
+        }
+        let channelsFirst = latent.transposed(3, 0, 1, 2)
+        eval(channelsFirst)
+        return channelsFirst
+    }
+
     /// The image-to-video mask `[4, latentFrames, height, width]`: the first latent frame stands for four
     /// copies of pixel frame 0, each later one for four pixel frames in turn, and a channel is 1 where its
     /// pixel frame is `marked`.

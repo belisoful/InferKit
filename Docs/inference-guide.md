@@ -2168,6 +2168,10 @@ alternatives.
     text-to-video and video-to-video over Wan 2.1 T2V 14B, the cache rebuilt from the latest frames before each block,
     at reference parity against the release's own modular blocks on a test-dev release, with LoRA fine-tuning
     against DiffSynth-Studio's recipe.
+    **SkyReels V3 reference-to-video is SHIPPED** (`NFKMLXSkyReelsV3ReferenceGenerator`, `skyreels-v3-r2v-14b`): up
+    to four reference images read as latent frames after the clip's, eight steps without guidance, at reference parity
+    against SkyReels-V3's own pipeline on a test-dev release. Its video extension (V2V-14B) and talking avatar
+    (A2V-19B) are not yet ported.
 
 One port waits on weight access here rather than on engineering: pyannote diarization (gated
 `pyannote/segmentation-3.0`). It needs a credential the way the gated Stable Diffusion 2.1 base does,

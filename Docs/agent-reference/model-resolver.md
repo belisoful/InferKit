@@ -256,7 +256,8 @@ The loaders below read one release, or a model type no judge can tell apart, and
 - The diffusers pipelines state `_class_name`, not `model_type`, so no repository matches them by type.
   Wan 2.2 Animate 2 is one of them: its two releases share one geometry and differ in the scheduler. SkyReels V2
   diffusion forcing is another: its loader reads the Wan transformer config and refuses a `_class_name` other than
-  `SkyReelsV2Transformer3DModel`.
+  `SkyReelsV2Transformer3DModel`. SkyReels V3 reference-to-video is a third: its loader refuses a `_class_name` other than
+  `SkyReelsC1WanI2v3DModel`.
 - The Wan 2.2 Fun and VACE-Fun releases (`NFKMLXWanFunGenerator`). A 5B release's root `config.json` states the original
   Wan code's `model_type` (`ti2v`, or `i2v` for InP), which Wan-AI's own original-layout releases share and this
   loader does not read, and two of its three weight files are pickles (`.pth`) that the judgment's safetensors

@@ -280,6 +280,18 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(configuration.criticUpdatesPerGeneratorUpdate, 5)
     }
 
+    func testExampleSkyReelsV3Reference() throws {
+        try requireMLXRuntime()
+        XCTAssertThrowsError(try NFKMLXSkyReelsV3ReferenceGenerator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-skyreels-v3"), residency: .automatic))
+        XCTAssertEqual(NFKMLXSkyReelsV3ReferenceGenerator.releaseRepo, "Skywork/SkyReels-V3-R2V-14B")
+        XCTAssertEqual(NFKMLXSkyReelsV3ReferenceGenerator.maximumReferences, 4)
+        let size = try NFKMLXSkyReelsV3ReferenceGenerator.size(width: 1920, height: 1080, resolution: "720P")
+        XCTAssertEqual(size.height % 16, 0)
+        XCTAssertTrue(NFKMLXSkyReelsV3ReferenceGenerator.instancesRespond(to: NSSelectorFromString(
+            "framesForPrompt:references:negativePrompt:seconds:seed:error:")))
+    }
+
     func testExampleKreaRealtime() throws {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXKreaRealtimeGenerator.generator(

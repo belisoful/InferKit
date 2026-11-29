@@ -819,6 +819,12 @@ models.
   as it is denoised, so a stream (`NFKMLXKreaRealtimeSession`) has no length bound and takes a new prompt or new input
   frames per block. Read from the release's `transformer/` (or its single file) beside Wan 2.1 T2V 14B's diffusers
   components, at reference parity against the release's own modular blocks; LoRA follows DiffSynth-Studio's script.
+- **`NFKMLXSkyReelsV3ReferenceGenerator`** — SkyReels V3 reference-to-video (Skywork Community License,
+  `skyreels-v3-r2v-14b`): a Wan 2.1 14B transformer distilled to eight steps that films the subjects of up to four
+  reference images. Each image, letterboxed onto white at the clip's size, is encoded as one latent frame and read
+  after the clip's own; the clip's size is the closest of SkyReels' sizes to the first image's shape. Read from the
+  diffusers release directory, at reference parity against SkyReels-V3's own pipeline; LoRA follows finetrainers' Wan
+  recipe.
 - **`NFKMLXWanPipeline`** — Wan text-to-video: the Wan DiT (`NFKMLXWanTransformerNet`), the streaming
   3-D causal VAE with its per-convolution feature cache (`NFKMLXWanVideoVAENet`, the 2.1 and 2.2 paths),
   a umT5 prompt, and the released UniPC sampler (`NFKMLXUniPCScheduler`). Released Wan LoRAs merge into

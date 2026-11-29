@@ -4023,6 +4023,25 @@ try NFKMLXKreaRealtimeGenerator.saveAdapters(of: kreaNet, to: kreaLoRAURL)
 try krea.addAdapter(at: kreaLoRAURL, scale: 1)  // Objective-C: addAdapterAtURL:scale:error:
 ```
 
+### SkyReels V3 reference-to-video (`NFKMLXSkyReelsV3ReferenceGenerator`)
+
+SkyReels V3's R2V release films the subjects of up to four reference images. Each image is letterboxed onto white at
+the clip's size and read as a latent frame after the clip's own; the clip's size is the closest of SkyReels' sizes
+for `resolution` (`480P`, `540P`, or `720P`) to the first image's shape, and it runs `24 · seconds + 1` frames:
+
+```swift
+let skyReelsV3 = try NFKMLXSkyReelsV3ReferenceGenerator.generator(directoryURL: skyReelsV3Release, residency: .automatic)
+skyReelsV3.resolution = "540P"
+let clip = try skyReelsV3.video(forPrompt: "The woman walks her dog along the beach at sunset",
+                                references: [womanPhoto, dogPhoto], seconds: 5)
+let backend = skyReelsV3.inferenceBackend()   // NFKInputPrompt and NFKInputImage (1 to 4 images) in, NFKOutputVideo out
+```
+
+The release is distilled: eight UniPC steps at a shift of 5 without guidance. A `guidance` above 1 adds a pass without
+the prompt and one without the prompt or the references, weighted by `guidance` and `imageGuidance`. The transformer is
+28.6 GB at bfloat16 and streams its blocks on a 32 GB machine. The sampler is at reference parity against SkyReels-V3's
+own `WanSkyReelsA2WanT2VPipeline` over a small random release in the released layout.
+
 ### V-JEPA 2 video features (`NFKMLXVJEPA2`)
 
 V-JEPA 2 is a self-supervised video encoder: a clip (or a single image) becomes a mean-pooled feature

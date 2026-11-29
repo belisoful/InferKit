@@ -2051,6 +2051,30 @@
 	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSelfForcingGenerator.modelName]);
 }
 
+// SkyReels V3 reference-to-video: the factories, the frames call, and the registry name.
+- (void)testObjectiveCReachesSkyReelsV3Reference
+{
+	for (NSString *selector in @[ @"generatorWithDirectoryURL:error:", @"generatorWithDirectoryURL:residency:error:",
+								  @"generatorWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"backendWithDirectoryURL:error:", @"backendWithDirectoryURL:residency:error:",
+								  @"backendWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:", @"register" ]) {
+		XCTAssertTrue([NFKMLXSkyReelsV3ReferenceGenerator respondsToSelector:NSSelectorFromString(selector)], @"+%@", selector);
+	}
+	for (NSString *selector in @[ @"inferenceBackend", @"framesForPrompt:references:negativePrompt:seconds:seed:error:",
+								  @"addAdapterAtURL:scale:error:", @"removeAdapters", @"setSteps:", @"setGuidance:",
+								  @"setImageGuidance:", @"setFlowShift:", @"setResolution:", @"setFramesPerSecond:",
+								  @"quantizationBits", @"streamedLayerCount", @"holdsStagesResident" ]) {
+		XCTAssertTrue([NFKMLXSkyReelsV3ReferenceGenerator instancesRespondToSelector:NSSelectorFromString(selector)], @"-%@", selector);
+	}
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.referenceGuidanceScale, @"NFKMLXParameterReferenceGuidanceScale");
+	[NFKMLXReferenceModels registerAll];
+	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSkyReelsV3ReferenceGenerator.modelName]);
+}
+
 // Krea Realtime: the factories, the streaming session, and the registry name.
 - (void)testObjectiveCReachesKreaRealtime
 {

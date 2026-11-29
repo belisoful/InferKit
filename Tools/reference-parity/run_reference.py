@@ -35203,5 +35203,149 @@ def run_ltx23_lora_fuse(image, checkpoint):
 CHECKPOINT_MODELS["ltx23_lora_fuse"] = run_ltx23_lora_fuse
 
 
+SKYREELS_V3_R2V_RUNS = [
+    # name, prompt, negative prompt, reference sizes (width, height), steps, guidance, reference guidance
+    ("plain", "A girl in a red coat walks her dog along a beach", "", [(40, 56), (64, 40)], 4, 1.0, 1.0),
+    ("guided", "A man reads a newspaper on a park bench", "blurry, low quality", [(56, 56)], 3, 3.0, 2.0),
+]
+
+
+def run_skyreels_v3_r2v_pipeline(image, checkpoint):
+    """SkyReels V3 reference-to-video, from SkyReels-V3's own `WanSkyReelsA2WanT2VPipeline` and `resize_ref_images`
+    (`skyreels_v3/pipelines/reference_to_video_pipeline.py`, `IK_SKYREELS_V3_SRC`) over a test-dev release
+    (`Tools/skyreels-v3-testdev/make_testdev.py`), with the scheduler `ReferenceToVideoPipeline` sets
+    (`UniPCMultistepScheduler`, flow prediction, flow sigmas, shift 5), at float32 under the `videoxfun` env.
+
+    Clips are 9 frames at 32 x 48. Each run's references are seeded uint8 pictures (`<run>.reference.<k>`) letterboxed
+    onto white at 48 x 32 by `resize_ref_images` (`<run>.letterboxed.<k>`). Two runs:
+
+    - `plain`: two references, four steps, guidance 1 and 1 (one pass a step, as the release runs);
+    - `guided`: one reference, three steps, guidance 3 and reference guidance 2 (three passes a step).
+
+    Each run's record carries the prompt features (`prompt_embeds`, `negative_embeds`), the starting noise (`noise`),
+    each reference's posterior draw (`reference_noise.<k>`), the condition (`condition`), every transformer call's
+    prediction (`call.<k>`), the final latent (`latent`), and the clip (`video`, `[frames, height, width, 3]` in
+    0...1). `sizes.<resolution>` holds `get_height_width_from_image`'s picks for twelve picture shapes
+    (`sizes.shapes`). `image` unused.
+    """
+    import importlib.util
+    import sys
+    import types
+
+    import PIL.Image
+    source = os.environ.get("IK_SKYREELS_V3_SRC")
+    if not source:
+        raise SystemExit("set IK_SKYREELS_V3_SRC")
+    sys.path.insert(0, source)
+    for name in ("skyreels_v3.pipelines", "skyreels_v3.utils"):
+        package = types.ModuleType(name)
+        package.__path__ = [os.path.join(source, *name.split("."))]
+        sys.modules[name] = package
+    import importlib.machinery
+
+    import diffusers  # noqa: F401  (its availability checks read every module's spec before the stub below)
+    if "av" not in sys.modules:
+        try:
+            import av  # noqa: F401
+        except ImportError:
+            # `skyreels_v3.utils.util` imports PyAV for its video readers, which this oracle does not call.
+            stub = types.ModuleType("av")
+            stub.__spec__ = importlib.machinery.ModuleSpec("av", None)
+            sys.modules["av"] = stub
+
+    def load(name):
+        path = os.path.join(source, *name.split(".")) + ".py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        return module
+    r2v = load("skyreels_v3.pipelines.reference_to_video_pipeline")
+    util = load("skyreels_v3.utils.util")
+    import diffusers.models.autoencoders.vae as vae_module
+    from diffusers import UniPCMultistepScheduler
+
+    extra = {}
+    shapes = [(40, 56), (56, 40), (64, 64), (1920, 1080), (1080, 1920), (1000, 1300), (720, 960), (300, 900),
+              (900, 300), (512, 384), (384, 512), (1024, 1024)]
+    extra["sizes.shapes"] = torch.tensor(shapes, dtype=torch.int32)
+    for resolution in ("480P", "540P", "720P"):
+        picks = [util.get_height_width_from_image(PIL.Image.new("RGB", shape), resolution) for shape in shapes]
+        extra[f"sizes.{resolution}"] = torch.tensor(picks, dtype=torch.int32)
+
+    # The pipeline names CUDA as its execution device; the oracle runs on the CPU.
+    r2v.WanSkyReelsA2WanT2VPipeline._execution_device = property(lambda self: torch.device("cpu"))
+    pipe = r2v.WanSkyReelsA2WanT2VPipeline.from_pretrained(checkpoint, torch_dtype=torch.float32)
+    pipe.transformer = r2v.SkyReelsA2WanI2v3DModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+    pipe.vae = pipe.vae.float().eval()
+    pipe.text_encoder = pipe.text_encoder.float().eval()
+    pipe.scheduler = UniPCMultistepScheduler(prediction_type="flow_prediction", use_flow_sigmas=True,
+                                             num_train_timesteps=1000, flow_shift=5.0)
+    height, width, frames = 32, 48, 9
+    for index, (name, prompt, negative, sizes, steps, guidance, reference_guidance) in enumerate(SKYREELS_V3_R2V_RUNS):
+        generator = torch.Generator().manual_seed(5150 + index)
+        pictures = [torch.randint(0, 256, (h, w, 3), generator=generator, dtype=torch.uint8) for w, h in sizes]
+        letterboxed = r2v.resize_ref_images([PIL.Image.fromarray(p.numpy()) for p in pictures], (width, height))
+        for k, (picture, boxed) in enumerate(zip(pictures, letterboxed)):
+            extra[f"{name}.reference.{k}"] = picture.contiguous()
+            extra[f"{name}.letterboxed.{k}"] = torch.from_numpy(np.array(boxed)).contiguous()
+        calls, draws = [], []
+        forward = pipe.transformer.forward
+
+        def recording(*args, _forward=forward, **kwargs):
+            out = _forward(*args, **kwargs)
+            calls.append(out[0][0].detach().clone())
+            return out
+        pipe.transformer.forward = recording
+        vae_randn = vae_module.randn_tensor
+
+        def recording_randn(*args, **kwargs):
+            drawn = vae_randn(*args, **kwargs)
+            draws.append(drawn.detach().clone())
+            return drawn
+        vae_module.randn_tensor = recording_randn
+        noise = torch.randn(1, 16, (frames - 1) // 4 + 1, height // 8, width // 8, generator=generator)
+        conditions = []
+        prepare = pipe.prepare_latents
+
+        def recording_prepare(*args, _prepare=prepare, **kwargs):
+            latents, condition = _prepare(*args, **kwargs)
+            conditions.append(condition.detach().clone())
+            return latents, condition
+        pipe.prepare_latents = recording_prepare
+        latents_out = {}
+        try:
+            with torch.no_grad():
+                embeds, negative_embeds = pipe.encode_prompt(prompt=prompt, negative_prompt=negative,
+                                                             do_classifier_free_guidance=True, max_sequence_length=512,
+                                                             device="cpu")
+                video = pipe(letterboxed, prompt=prompt, negative_prompt=negative, height=height, width=width,
+                             num_frames=frames, num_inference_steps=steps, guidance_scale=guidance,
+                             guidance_scale_img=reference_guidance, generator=generator, latents=noise.clone(),
+                             output_type="pt",
+                             callback_on_step_end=lambda p, i, t, kw: latents_out.update(latent=kw["latents"]) or {},
+                             callback_on_step_end_tensor_inputs=["latents"]).frames
+        finally:
+            pipe.transformer.forward = forward
+            vae_module.randn_tensor = vae_randn
+            pipe.prepare_latents = prepare
+        extra[f"{name}.prompt_embeds"] = embeds[0].contiguous()
+        extra[f"{name}.negative_embeds"] = negative_embeds[0].contiguous()
+        extra[f"{name}.noise"] = noise[0].contiguous()
+        for k, value in enumerate(draws):
+            extra[f"{name}.reference_noise.{k}"] = value[0].contiguous()
+        extra[f"{name}.condition"] = conditions[0][0].contiguous()
+        for k, value in enumerate(calls):
+            extra[f"{name}.call.{k}"] = value.contiguous()
+        extra[f"{name}.latent"] = latents_out["latent"][0].contiguous()
+        extra[f"{name}.video"] = video[0].permute(0, 2, 3, 1).float().contiguous()
+        print(name, "calls", len(calls), "draws", len(draws), "video", tuple(extra[f"{name}.video"].shape))
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["plain.latent"].clone()
+
+
+CHECKPOINT_MODELS["skyreels_v3_r2v_pipeline"] = run_skyreels_v3_r2v_pipeline
+
+
 if __name__ == "__main__":
     sys.exit(main())

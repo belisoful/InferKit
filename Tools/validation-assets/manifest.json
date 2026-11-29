@@ -3914,6 +3914,27 @@
       "note": "Wan2.1-T2V-14B (Apache-2.0, @a064a6c7): only the config the DMD trainer's teacher reads, which make_testdev.py reduces to the teacher's test-dev geometry."
     },
     {
+      "key": "SKYREELS_V3_R2V_TESTDEV_SOURCE",
+      "repo": "Skywork/SkyReels-V3-R2V-14B",
+      "revision": "8df04fa97e062099633b366d19a6b0b2dabd5a69",
+      "directory": "../InferKit/SkyReels-V3-R2V-14B",
+      "files": [
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "tokenizer/special_tokens_map.json",
+        "tokenizer/spiece.model",
+        "tokenizer/tokenizer.json",
+        "tokenizer/tokenizer_config.json",
+        "transformer/config.json",
+        "vae/config.json"
+      ],
+      "config": {
+        "IK_VAL_SKYREELS_V3_R2V_FILES": ""
+      },
+      "note": "SkyReels V3 R2V-14B (Skywork Community License, @8df04fa9): the small files; the transformer (bfloat16) is held by shape under shapes/skyreels-v3-r2v-14b. The end-to-end parity runs on a test-dev release at a small geometry with seeded random weights: Tools/skyreels-v3-testdev/make_testdev.py --release <this directory> --out <dir> (the videoxfun env, IK_SKYREELS_V3_SRC set) -> IK_VAL_SKYREELS_V3_R2V_TESTDEV. Record: run_reference.py skyreels_v3_r2v_pipeline --checkpoint <test-dev dir> -> IK_PARITY_SKYREELS_V3_R2V_PIPELINE (the videoxfun env)."
+    },
+    {
       "key": "LTX2_3_1_1",
       "repo": "Lightricks/LTX-2.3",
       "revision": "c1521179de480464f366a98a9d9b2acc4cc097b9",
@@ -6801,7 +6822,8 @@
         "wan_fun_pipeline",
         "wan_vace_fun_pipeline",
         "wan_fun_lora_videoxfun",
-        "krea_rt_pipeline"
+        "krea_rt_pipeline",
+        "skyreels_v3_r2v_pipeline"
       ]
     },
     "wans2v": {
@@ -8508,6 +8530,12 @@
       "record": "reference/ltx23-lora-fuse.safetensors",
       "environment": "ltxtrain",
       "command": "ltx23_lora_fuse --checkpoint $IK_VAL_LTX2_3_1_1_FILES (ltx-core's apply_loras fusing the distilled LoRA 1.1 at strength 0.8 into three layers, a rank-384 attention projection, a rank-32 gate, and a rank-256 timestep embedder, over seeded bfloat16 bases, under the float32-aggregating rule device_fuse_rule picks on Apple's GPU and the bfloat16 CPU rule: each layer's halves, base, and both fused weights)"
+    },
+    {
+      "key": "IK_PARITY_SKYREELS_V3_R2V_PIPELINE",
+      "record": "reference/skyreels-v3-r2v-pipeline.safetensors",
+      "environment": "videoxfun",
+      "command": "skyreels_v3_r2v_pipeline --checkpoint $IK_VAL_SKYREELS_V3_R2V_TESTDEV (SkyReels-V3's WanSkyReelsA2WanT2VPipeline and resize_ref_images with ReferenceToVideoPipeline's UniPC at a shift of 5, at float32 over the test-dev release: 9 frames at 32 x 48 from two references over four unguided steps and from one over three guided steps; get_height_width_from_image's picks, the letterboxed references, the prompt features, every noise and posterior draw, the condition, every transformer call, the latent, and the clip)"
     },
     {
       "key": "IK_PARITY_WAN_DANCER_LORA_DIFFSYNTH",

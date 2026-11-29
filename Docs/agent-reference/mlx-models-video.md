@@ -795,6 +795,43 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   1.4552834, the lowest of the 40 adapter gradients 0.999999999977. `testTheTransformerTrainsSavesAndReloadsThroughItsFactory`
   trains three steps, saves in DiffSynth's layout, merges the file into a fresh network, and applies it through the
   generator.
+- `NFKMLXSkyReelsV3ReferenceGenerator` (`@objc`) — SkyReels V3 reference-to-video (`Skywork/SkyReels-V3-R2V-14B`
+  @8df04fa9, Skywork Community License), registered as `skyreels-v3-r2v-14b`. Measured at reference parity against
+  SkyReels-V3's own `WanSkyReelsA2WanT2VPipeline` (`skyreels_v3/pipelines/reference_to_video_pipeline.py`,
+  SkyworkAI/SkyReels-V3). The release is the diffusers Wan layout; its transformer, under the class name
+  `SkyReelsC1WanI2v3DModel` (the code's `SkyReelsA2WanI2v3DModel`), is diffusers' Wan 2.1 14B text-to-video
+  transformer: 1095 tensors at bfloat16, 16 input channels, diffusers' float32 sinusoid and float64 rotary angles.
+  The generator wraps `NFKMLXWanVideoGenerator` and its residencies.
+  - **The sampler.** `ReferenceToVideoPipeline` replaces the release's scheduler (flow shift 3) with UniPC at a shift
+    of 5, and runs 8 steps at guidance 1 and reference guidance 1, a distilled release's one pass a step. The clip's
+    size is `get_height_width_from_image`'s: the entry of `ASPECT_RATIO_CONFIG[resolution]` (480P, 540P, 720P) whose
+    height ÷ width is closest to the first reference's, the first of a tie, each side rounded down to a multiple of
+    16. It runs `24 · seconds + 1` frames. Each reference is letterboxed onto white (`resize_ref_images`: PIL's Lanczos
+    to fit with its aspect kept, centered), encoded as one frame, and read as a sample of the posterior, which the
+    pipeline draws from its generator after the starting noise (`retrieve_latents`' `sample` mode), normalized. The
+    references fill four latent frames (`MAX_ALLOWED_REF_IMG_LENGTH`, zeros after the images) after the clip's latent
+    frames on the frame axis, and the clip's frames of the prediction step UniPC. With guidance above 1, a pass with the
+    negative prompt and one with the negative prompt and zeroed references join the guided one:
+    `u₀ + s_ref · (u₁ − u₀) + s · (c − u₁)`.
+  - **Measured on a test-dev release** (`Tools/skyreels-v3-testdev/make_testdev.py`: the release's layout with the
+    transformer 48 wide over 2 heads and 2 blocks at bfloat16, umT5 32 wide, the autoencoder at a base width of 8).
+    `run_reference.py skyreels_v3_r2v_pipeline` (the `videoxfun` env; the pipeline module is loaded without the
+    package's other pipelines, its CUDA execution device answered with the CPU, PyAV stubbed for the unread video
+    readers) at float32, 9 frames at 32 × 48. Two references over four unguided steps: every step 0.9999999999983722
+    or closer, latent 0.9999999999999547, clip 0.999999999999487. One reference over three steps at guidance 3 and 2:
+    every combined step 0.9999999999975572 or closer, latent 0.9999999999998179, clip 0.9999999999993936. Prompt
+    features 0.9999999999999064 or closer; the conditions 0.999999999999985 or closer; the letterboxed references
+    byte-exact; the size picks exact for twelve shapes at each resolution. The released headers match the loader:
+    1095 tensors, none missing, unconsumed, or mismatched. No released-weight run yet: the release is 51.8 GB.
+  - Runtime: the Wan generator's staged, streamed, and packed residencies, umT5 widened where the plan affords it, the
+    transformer at its stored bfloat16 or widened to float32, `quantizationBits` 2 to 8. A 32 GB machine streams the
+    transformer (17.8 GB working set). No draft or cache.
+  - Customization: finetrainers' Wan LoRA recipe (`finetrainersPreset`) over the transformer, whose objective
+    `wan_lora_finetrainers` holds for diffusers' Wan transformer; the clips train without reference frames, since
+    SkyReels publishes no V3 trainer and no recipe defines the loss over them. Train, save, and reload through the
+    factory (`testTheTransformerTrainsSavesAndReloadsThroughItsFactory`, the reloaded prediction 0.99999088 of the trained
+    one at bfloat16).
+  - V2V-14B (single-shot and shot-switching extension) and A2V-19B (talking avatar) are not yet ported.
 - `NFKMLXVJEPA2` (`@objc`) — V-JEPA 2 (`VJEPA2Model` and `VJEPA2ForVideoClassification`, Meta, MIT), a
   self-supervised video ViT that maps a clip to a per-token feature sequence for retrieval or as a video
   encoder for a vision-language model; the classification releases add an attentive pooler and a linear

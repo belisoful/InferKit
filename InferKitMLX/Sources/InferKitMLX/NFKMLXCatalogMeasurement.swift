@@ -312,6 +312,9 @@ extension NFKMLXLoadPlan {
             plan.castDirectories = ["transformer"]
             return plan
         }(),
+        // SkyReels V3 reference-to-video holds a Wan release's stages, its transformer stored at bfloat16.
+        "skyreels-v3-r2v": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
+                                          stages: [["text_encoder"], ["transformer", "vae"]]),
         // SkyReels V2 holds a Wan release's stages, its transformer stored at float32.
         "skyreels-v2": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
                                       stages: [["text_encoder"], ["transformer", "vae"]]),

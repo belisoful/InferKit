@@ -144,6 +144,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXSkyReelsV2Generator.register()
         NFKMLXSelfForcingGenerator.register()
         NFKMLXKreaRealtimeGenerator.register()
+        NFKMLXSkyReelsV3ReferenceGenerator.register()
         NFKMLXZImageGenerator.register()
         NFKMLXQwenImageGenerator.register()
         NFKMLXSD3Generator.register()

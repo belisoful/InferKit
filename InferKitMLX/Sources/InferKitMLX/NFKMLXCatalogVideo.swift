@@ -209,7 +209,7 @@ enum NFKMLXCatalogVideo {
 
     static var generators: [NFKMLXCatalogEntry] {
         [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer] + skyReelsEntries
-            + [selfForcing, kreaRealtime]
+            + [selfForcing, kreaRealtime, skyReelsV3Reference]
     }
 
     /// The options a text-to-video generator reads.
@@ -740,6 +740,41 @@ enum NFKMLXCatalogVideo {
                 source: NFKMLXCatalogImage.hubRelease(release.repository, components: NFKMLXWanVideoGenerator.releaseComponents),
                 residencies: NFKMLXCatalogImage.streamedStageResidencies)
         }
+    }
+
+    /// SkyReels V3 reference-to-video, under its repository's Skywork Community License.
+    static var skyReelsV3Reference: NFKMLXCatalogEntry {
+        let repository = NFKMLXSkyReelsV3ReferenceGenerator.releaseRepo
+        return NFKMLXCatalogImage.model(
+            NFKMLXSkyReelsV3ReferenceGenerator.modelName, "SkyReels V3 R2V 14B", family: "skyreels-v3-r2v",
+            summary: "A Wan 2.1 transformer distilled to eight steps that films a clip of the subjects in up to four reference images, each read as a latent frame after the clip's own.",
+            tasks: [NFKModelTaskVideoGeneration],
+            inputs: promptInputs + [
+                .input(NFKInputImage, required: true, title: "Reference images",
+                       help: "One to four images of the subjects, letterboxed onto white at the clip's size; the first sets the clip's shape."),
+            ],
+            outputs: [clipOutput("The generated clip as a QuickTime movie.")],
+            parameters: [
+                .option(NFKParameterDurationSeconds, kind: NFKModelOptionKindNumber, title: "Duration",
+                        help: "The clip's length in seconds; the clip holds 24 frames a second and one more.",
+                        defaultValue: 5, minimum: 0, step: 1),
+                .option(NFKMLXGenerationParameterKey.resolution, kind: NFKModelOptionKindChoice, title: "Resolution",
+                        help: "The size table the clip's size is picked from, by the first image's shape.",
+                        defaultValue: "720P", choices: [("480P", "480P"), ("540P", "540P"), ("720P", "720P")]),
+                frameRateOption("The frame rate the clip is written at; 24 when absent."),
+                NFKMLXCatalogImage.seedOption(0),
+                NFKMLXCatalogImage.stepsOption(8),
+                NFKMLXCatalogImage.guidanceOption(1, help: "The text guidance weight; 1, the release's, runs one pass a step."),
+                .option(NFKMLXGenerationParameterKey.referenceGuidanceScale, kind: NFKModelOptionKindNumber,
+                        title: "Reference guidance", help: "The reference images' guidance weight, read where the text guidance is above 1.",
+                        defaultValue: 1.0, minimum: 0),
+                .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
+                        help: "The shift of the sampler's schedule.", defaultValue: 5.0, minimum: 1),
+            ],
+            license: .license(nil, name: "Skywork Community License", url: "https://huggingface.co/\(repository)/blob/main/LICENSE",
+                              note: "Use restrictions apply."),
+            source: NFKMLXCatalogImage.hubRelease(repository, components: NFKMLXWanVideoGenerator.releaseComponents),
+            residencies: NFKMLXCatalogImage.streamedStageResidencies)
     }
 
     // MARK: - Video tokenization

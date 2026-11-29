@@ -1056,6 +1056,7 @@ let backend = try NFKMLXStableAudioGenerator.backend(directoryURL: dir)
 | SkyReels V2 diffusion forcing (1.3B 540P, 14B 540P, 14B 720P) | ``NFKMLXSkyReelsV2Generator`` | ``NFKMLXWanTransformerNet`` | the diffusers release directory (`Skywork/SkyReels-V2-DF-1.3B-540P-Diffusers` and its two 14B siblings) | `skyreels-v2-df` · `-14b-540p` · `-14b-720p`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, optionally `NFKInputImage` or ``NFKMLXVideoInputKey/sourceVideo`` → `NFKOutputVideo`) |
 | Self-Forcing DMD (Wan 2.1 T2V 1.3B) | ``NFKMLXSelfForcingGenerator`` | ``NFKMLXWanTransformerNet`` | the release directory (`gdhe17/Self-Forcing`'s `checkpoints/self_forcing_dmd.pt` beside `Wan-AI/Wan2.1-T2V-1.3B`'s original layout) | `self-forcing-dmd`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` → `NFKOutputVideo`) |
 | Krea Realtime 14B | ``NFKMLXKreaRealtimeGenerator`` | ``NFKMLXWanTransformerNet`` | the release directory (`krea/krea-realtime-video`'s `transformer/` or single file beside `Wan-AI/Wan2.1-T2V-14B-Diffusers`'s `text_encoder/`, `tokenizer/`, and `vae/`) | `krea-realtime-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, `NFKMLXVideoInputKey.sourceVideo` → `NFKOutputVideo`) |
+| SkyReels V3 R2V 14B | ``NFKMLXSkyReelsV3ReferenceGenerator`` | ``NFKMLXWanTransformerNet`` | the diffusers release directory (`Skywork/SkyReels-V3-R2V-14B`) | `skyreels-v3-r2v-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, `NFKInputImage` → `NFKOutputVideo`) |
 | Wan-Dancer 14B (music to dance) | ``NFKMLXWanDancerGenerator`` | ``NFKMLXWanDancerNet`` | the release directory (`Wan-AI/Wan-Dancer-14B`) | `wan-dancer-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` + `NFKInputImage` + `NFKInputAudio` → `NFKOutputVideo`) |
 | Stable Diffusion 3 / 3.5 | ``NFKMLXSD3Generator``, ``NFKMLXSD3Pipeline`` | ``NFKMLXSD3TransformerNet`` + ``NFKMLXSDAutoencoder`` + CLIP-L, CLIP-G and T5-XXL | `NFKMLXSD3Configuration`, the autoencoder configuration, and the flow shift, each read from the release | `sd3` · `sd3-medium` · `sd3.5-large` · `sd3.5-large-turbo` (4 steps, guidance 0); `backend(directoryURL:)`, `generator(directoryURL:residency:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
 | FLUX.1 (text-to-image) | ``NFKMLXFlux`` | ``NFKMLXFluxTextEncoder`` + ``NFKMLXFluxPipeline`` | read from the diffusers release directory | `flux.1-schnell`; `backend(directoryURL:)`, `flux(directoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
@@ -1173,6 +1174,12 @@ let krea = try NFKMLXKreaRealtimeGenerator.generator(directoryURL: releaseDirect
 let session = try krea.session(width: 832, height: 480, seed: 0)
 let frames = try session.nextBlock(prompt: "a paper boat on a rainy street")
 // Objective-C: [NFKMLXKreaRealtimeGenerator backendWithDirectoryURL:dir error:&error]
+
+// SkyReels V3 reference-to-video (up to four reference images; registered as skyreels-v3-r2v-14b)
+let backend = try NFKMLXSkyReelsV3ReferenceGenerator.backend(directoryURL: releaseDirectory)
+let skyReelsV3 = try NFKMLXSkyReelsV3ReferenceGenerator.generator(directoryURL: releaseDirectory, residency: .automatic)
+let clip = try skyReelsV3.video(forPrompt: "the two of them walk along a beach", references: [person, dog])
+// Objective-C: [NFKMLXSkyReelsV3ReferenceGenerator backendWithDirectoryURL:dir error:&error]
 
 // Qwen-Image 2.1 (text-to-image; registered as qwen-image-2.1)
 let backend = try NFKMLXQwenImageGenerator.backend(directoryURL: releaseDirectory)
