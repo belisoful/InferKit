@@ -831,7 +831,71 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     SkyReels publishes no V3 trainer and no recipe defines the loss over them. Train, save, and reload through the
     factory (`testTheTransformerTrainsSavesAndReloadsThroughItsFactory`, the reloaded prediction 0.99999088 of the trained
     one at bfloat16).
-  - V2V-14B (single-shot and shot-switching extension) and A2V-19B (talking avatar) are not yet ported.
+  - A2V-19B (talking avatar) is not yet ported.
+- `NFKMLXSkyReelsV3ExtensionGenerator` (`@objc`) — SkyReels V3 video extension (`Skywork/SkyReels-V3-V2V-14B` @68def611,
+  Skywork Community License), registered as `skyreels-v3-v2v-14b`. Measured at reference parity against SkyReels-V3's
+  own `SingleShotExtensionPipeline` and `ShotSwitchingExtensionPipeline` (`skyreels_v3/pipelines/`,
+  SkyworkAI/SkyReels-V3). The release is the original Wan layout: `transformer/` (single shot) and `shot_transformer/`
+  (shot switching), each one bfloat16 file of 1095 tensors under the original names, `Wan2.1_VAE.pth`,
+  `models_t5_umt5-xxl-enc-bf16.pth`, and `google/umt5-xxl/`; its root `model.safetensors.index.json` names shards the
+  release does not hold, and the loader does not read it. Each transformer is SkyReels' copy of `WanModel` at Wan 2.1 14B
+  text-to-video geometry: per-frame modulation (each latent frame its own timestep, the head's too), the float64
+  sinusoid, and rotary angles formed in float32 (`rope_params` casts the exponents to float32, where the original
+  forms them in float64), which `NFKMLXWanConfiguration.formsRotaryAnglesInFloat64` states. The two transformers share
+  the autoencoder; each loads with it as its mode runs (`NFKMLXSkyReelsV3ExtensionMode`).
+  - **The samplers.** Both run 8 steps of the original flow UniPC (`FlowUniPCMultistepScheduler`, built at shift 1 and
+    stepped at 8) with guidance 1. The source's last frames are read as bytes `u / 127.5 − 1`, resized (torch's
+    `nearest`, `⌊i · in / out⌋` in float32) to the closest of `ASPECT_RATIO_CONFIG[resolution]` to the source's
+    height ÷ width, each side rounded down to a multiple of 16, and encoded to the autoencoder's normalized mean; the
+    condition's latent frames run at timestep 0.
+    - Single shot (5 to 30 seconds): rolls of 5 seconds and the remainder (`split_m_n`), each of `6 · seconds` latent
+      frames moved to keep the condition and the clip a whole number of 8 latent frames (`padding_frames` carried
+      between rolls). The last 25 frames lead the roll's latent frames into the transformer; the prediction's clip
+      frames step UniPC; the condition and the clip decode together, the frames are cut to bytes by truncation
+      (numpy's `uint8`), and the roll keeps the frames after the first 25. The next roll's condition is the last 25 of
+      them. Each roll draws its noise from a generator seeded anew with the same seed.
+    - Shot switching (2 to 5 seconds, `24 · seconds + 1` frames): the last 9, 17, 25, or 33 frames
+      (`SHOT_NUM_CONDITION_FRAMES_MAP`) follow the new shot's latent frames as a context whose rotary frames start at
+      1024, and the prediction leaves them out (the transformer's list input); the shot decodes alone.
+    - Guidance above 1 adds a pass with the negative prompt, `u + s · (c − u)`.
+    Both pipelines read a source of more frames than the condition, since `get_prefix_and_raw_video` stacks the frames
+    before it.
+  - **Reference traps**: the transformer's `forward` reads `x.device` before it tests that `x` is a tensor, which fails
+    for the shot transformer's list input unless `block_offload` (the `low_vram` path, which moves every module to
+    CUDA) is set, so the oracle tests the type first; `WanModel` keeps `text_dim` out of its configuration, so the oracle builds it with the
+    test-dev's; `T5EncoderModel` builds umT5-XXL's geometry and moves its mask to CUDA, `_video_vae` fixes the
+    autoencoder's width at 96, and the pipelines' constructors load from CUDA, so the oracle builds the components and
+    the pipelines over them; `attention`'s SDPA path casts the queries, keys, and values to bfloat16 and each block
+    returns `x.to(torch.bfloat16)`, the CUDA deployment's half-precision placements, which the float32 oracle runs at
+    float32.
+  - **Measured on a test-dev release** (`Tools/skyreels-v3-v2v-testdev/make_testdev.py`: the release's layout with both
+    transformers 48 wide over 2 heads and 2 blocks at bfloat16, text 32; umT5 32 wide over the released vocabulary; the
+    autoencoder at its released width). `run_reference.py skyreels_v3_v2v_pipeline` (the `videoxfun` env) at float32,
+    32 × 48 from seeded 40 × 60 sources. Results:
+    - single shot, 7 seconds in two rolls (33 and 9 latent frames) of 8 steps: every step 0.9999999999995433 or closer,
+      the latents 0.9999999999999463 or closer, the first roll's condition 0.9999999999951634, the first roll's clip
+      0.999999989887322;
+    - shot switch, 2 seconds over 8 steps: every step 0.9999999999998757 or closer, condition 0.9999999999968434, latent
+      0.9999999999999813, clip 0.9999999916621404;
+    - guided shot switch, 3 steps at guidance 3: every combined step 0.9999999999988392 or closer, condition
+      0.9999999999967719, latent 0.9999999999999098, clip 0.9999999925340398;
+    - prompt features 0.9999999999998732 or closer; the roll plan and the nearest resize's rows exact.
+
+    The clips are bytes cut by truncation, so a value within its rounding of a boundary turns a byte: 87 and 79 of
+    225,792 bytes are one apart in the shot switches, none more. The single shot's second roll reads the first roll's
+    last 25 frames as bytes, so a turned byte enters its condition (0.9999999625010482 from the port's own frames,
+    0.9999999999946387 from the reference's) and the whole clip has 4537 of 774,144 bytes one apart (0.999999869197415),
+    none more. Both released transformers match the loader by their headers: 1095 tensors each, none missing,
+    unconsumed, or mismatched. No released-weight run yet: the release is 69 GB.
+  - Runtime: staged residency (umT5, then the mode's transformer with the autoencoder), umT5 widened to float32 where the
+    plan affords it, the transformers at their stored bfloat16 or widened to float32, streamed blocks, and
+    `quantizationBits` 2 to 8 on the blocks' linear layers. A 32 GB machine streams the transformer (18.0 GB working
+    set). No draft or cache.
+  - Customization: DiffSynth-Studio's Wan 2.1 LoRA recipe (`diffSynthPreset`) over either transformer, the original
+    `WanModel` DiffSynth trains under the original names, whose objective `wan_lora_diffsynth` holds; the clips train
+    without condition frames, since SkyReels publishes no V3 trainer and no recipe defines the loss over them. Train,
+    save, and reload through the factory for each transformer (`testEachTransformerTrainsSavesAndReloadsThroughItsFactory`,
+    the reloaded prediction 0.9999999999999817 and 0.999999999999986 of the trained one at float32).
 - `NFKMLXVJEPA2` (`@objc`) — V-JEPA 2 (`VJEPA2Model` and `VJEPA2ForVideoClassification`, Meta, MIT), a
   self-supervised video ViT that maps a clip to a per-token feature sequence for retrieval or as a video
   encoder for a vision-language model; the classification releases add an attentive pooler and a linear

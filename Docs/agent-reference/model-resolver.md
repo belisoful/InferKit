@@ -258,6 +258,9 @@ The loaders below read one release, or a model type no judge can tell apart, and
   diffusion forcing is another: its loader reads the Wan transformer config and refuses a `_class_name` other than
   `SkyReelsV2Transformer3DModel`. SkyReels V3 reference-to-video is a third: its loader refuses a `_class_name` other than
   `SkyReelsC1WanI2v3DModel`.
+- SkyReels V3 video extension (`NFKMLXSkyReelsV3ExtensionGenerator`). Its two transformers' `config.json` files are the
+  original Wan code's (`WanModel`, `model_type` `t2v`), which Wan-AI's own Wan 2.1 releases state byte for byte, so no
+  judge tells them apart; the loader reads `transformer/` and `shot_transformer/` beside the original layout's root files.
 - The Wan 2.2 Fun and VACE-Fun releases (`NFKMLXWanFunGenerator`). A 5B release's root `config.json` states the original
   Wan code's `model_type` (`ti2v`, or `i2v` for InP), which Wan-AI's own original-layout releases share and this
   loader does not read, and two of its three weight files are pickles (`.pth`) that the judgment's safetensors

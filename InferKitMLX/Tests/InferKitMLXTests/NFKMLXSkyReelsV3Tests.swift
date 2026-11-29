@@ -167,7 +167,6 @@ final class NFKMLXSkyReelsV3Tests: XCTestCase {
         XCTAssertNoThrow(try NFKMLXModelRegistry.backend(named: NFKMLXSkyReelsV3ReferenceGenerator.modelName,
                                                           weightsURL: directory))
         let generator = try NFKMLXSkyReelsV3ReferenceGenerator.generator(directoryURL: directory)
-        generator.resolution = "480P"
         let record = try record()
         let picture = try image(record["plain.reference.0"]!)
         let size = try NFKMLXSkyReelsV3ReferenceGenerator.size(width: picture.width, height: picture.height,

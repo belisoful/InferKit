@@ -209,7 +209,7 @@ enum NFKMLXCatalogVideo {
 
     static var generators: [NFKMLXCatalogEntry] {
         [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer] + skyReelsEntries
-            + [selfForcing, kreaRealtime, skyReelsV3Reference]
+            + [selfForcing, kreaRealtime, skyReelsV3Reference, skyReelsV3Extension]
     }
 
     /// The options a text-to-video generator reads.
@@ -774,6 +774,41 @@ enum NFKMLXCatalogVideo {
             license: .license(nil, name: "Skywork Community License", url: "https://huggingface.co/\(repository)/blob/main/LICENSE",
                               note: "Use restrictions apply."),
             source: NFKMLXCatalogImage.hubRelease(repository, components: NFKMLXWanVideoGenerator.releaseComponents),
+            residencies: NFKMLXCatalogImage.streamedStageResidencies)
+    }
+
+    /// SkyReels V3 video extension, under its repository's Skywork Community License.
+    static var skyReelsV3Extension: NFKMLXCatalogEntry {
+        let repository = NFKMLXSkyReelsV3ExtensionGenerator.releaseRepo
+        return NFKMLXCatalogImage.model(
+            NFKMLXSkyReelsV3ExtensionGenerator.modelName, "SkyReels V3 V2V 14B", family: "skyreels-v3-v2v",
+            summary: "Two Wan 2.1 transformers distilled to eight steps that continue a video, one within its shot for 5 to 30 seconds and one across a cut to a new shot of 2 to 5 seconds.",
+            tasks: [NFKModelTaskVideoGeneration],
+            inputs: promptInputs + [
+                .input(NFKMLXVideoInputKey.sourceVideo, required: true, title: "Source video",
+                       help: "The video to continue; its last frames condition the continuation, and its shape picks the clip's size."),
+            ],
+            outputs: [clipOutput("The continuation alone as a QuickTime movie.")],
+            parameters: [
+                .option(NFKMLXGenerationParameterKey.extensionMode, kind: NFKModelOptionKindChoice, title: "Mode",
+                        help: "Whether the shot continues or cuts to a new one; a cut's prompt names it with a prefix such as [ZOOM_IN_CUT].",
+                        defaultValue: 0, choices: [(0, "Same shot"), (1, "Shot switch")]),
+                .option(NFKParameterDurationSeconds, kind: NFKModelOptionKindNumber, title: "Duration",
+                        help: "The continuation's length in seconds: 5 to 30 in the same shot, 2 to 5 across a cut.",
+                        defaultValue: 5, minimum: 2, maximum: 30, step: 1),
+                .option(NFKMLXGenerationParameterKey.resolution, kind: NFKModelOptionKindChoice, title: "Resolution",
+                        help: "The size table the clip's size is picked from, by the source's shape.",
+                        defaultValue: "720P", choices: [("480P", "480P"), ("540P", "540P"), ("720P", "720P")]),
+                frameRateOption("The frame rate the clip is written at; 24 when absent."),
+                NFKMLXCatalogImage.seedOption(0),
+                NFKMLXCatalogImage.stepsOption(8),
+                NFKMLXCatalogImage.guidanceOption(1, help: "The classifier-free guidance weight; 1, the release's, runs one pass a step."),
+                .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
+                        help: "The shift of the sampler's schedule.", defaultValue: 8.0, minimum: 1),
+            ],
+            license: .license(nil, name: "Skywork Community License", url: "https://huggingface.co/\(repository)/blob/main/LICENSE",
+                              note: "Use restrictions apply."),
+            source: NFKMLXCatalogImage.hubRelease(repository, components: NFKMLXSkyReelsV3ExtensionGenerator.releaseComponents),
             residencies: NFKMLXCatalogImage.streamedStageResidencies)
     }
 

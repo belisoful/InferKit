@@ -1765,6 +1765,12 @@
       "24" : "streamed 11361820672 refused",
       "32" : "streamed 17839935564 fits"
     },
+    "skyreels-v3-v2v-14b/default" : {
+      "8" : "streamed 11361920418 refused",
+      "16" : "streamed 11361920418 refused",
+      "24" : "streamed 11361920418 refused",
+      "32" : "streamed 18035154048 fits"
+    },
     "small100/small100" : {
       "8" : "resident 2099548160 fits",
       "16" : "resident 2099548160 fits",

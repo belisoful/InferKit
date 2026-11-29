@@ -4042,6 +4042,27 @@ the prompt and one without the prompt or the references, weighted by `guidance` 
 28.6 GB at bfloat16 and streams its blocks on a 32 GB machine. The sampler is at reference parity against SkyReels-V3's
 own `WanSkyReelsA2WanT2VPipeline` over a small random release in the released layout.
 
+### SkyReels V3 video extension (`NFKMLXSkyReelsV3ExtensionGenerator`)
+
+SkyReels V3's V2V release continues a video with one of two transformers. In the same shot (`.singleShot`, 5 to 30
+seconds) the last 25 frames lead each roll of up to 5 seconds; across a cut (`.shotSwitching`, 2 to 5 seconds) the last
+frames follow the new shot, whose prompt names the cut with a prefix such as `[ZOOM_IN_CUT]`. The result is the new
+frames alone, at the closest of SkyReels' sizes for `resolution` to the source's shape:
+
+```swift
+let extender = try NFKMLXSkyReelsV3ExtensionGenerator.generator(directoryURL: skyReelsV3V2VRelease, residency: .automatic)
+let more = try extender.video(forPrompt: "The man keeps walking along the path", extending: sourceClip,
+                              mode: .singleShot, seconds: 10)
+let cut = try extender.video(forPrompt: "[ZOOM_IN_CUT] A close-up of the man's face", extending: sourceClip,
+                             mode: .shotSwitching, seconds: 3)
+let backend = extender.inferenceBackend()   // NFKMLXVideoInputKey.sourceVideo in, NFKOutputVideo out
+```
+
+Both transformers are distilled to eight steps of the original flow UniPC at a shift of 8 without guidance; each is
+28.6 GB at bfloat16, loads with the autoencoder when its mode runs, and streams its blocks on a 32 GB machine. The
+samplers are at reference parity against SkyReels-V3's own `SingleShotExtensionPipeline` and
+`ShotSwitchingExtensionPipeline` over a small random release in the released layout.
+
 ### V-JEPA 2 video features (`NFKMLXVJEPA2`)
 
 V-JEPA 2 is a self-supervised video encoder: a clip (or a single image) becomes a mean-pooled feature

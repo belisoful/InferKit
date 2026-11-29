@@ -1367,6 +1367,23 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(velocity[0..., 0 ..< 3].shape, [16, 3, 4, 6])
     }
 
+    func testAShotBeforeItsEarlierShotsFrames() throws {
+        try requireMLXRuntime()
+        // The released generator assembles from its release directory through
+        // NFKMLXSkyReelsV3ExtensionGenerator.generator(directoryURL:residency:), then video(forPrompt:extending:mode:…) or
+        // inferenceBackend(). Here a tiny Wan transformer reads three latent frames of a new shot followed by two clean
+        // frames of the earlier one at timestep 0, their rotary frames from 1024, and predicts the new shot's frames, as
+        // SkyReels V3's shot transformer steps them.
+        NFKMLXRandom.seed(37)
+        let net = NFKMLXWanTransformerNet(NFKMLXWanConfiguration(
+            inChannels: 16, heads: 2, headDim: 24, layers: 2, ffnDim: 96, textDim: 10, formsSinusoidsInFloat64: true,
+            formsRotaryAnglesInFloat64: false))
+        let shot = MLXRandom.normal([16, 3, 4, 6]), earlier = MLXRandom.normal([16, 2, 4, 6])
+        let velocity = net(concatenated([shot, earlier], axis: 1), text: MLXRandom.normal([512, 10]),
+                           frameTimesteps: [750, 750, 750, 0, 0], contextFrames: 2)
+        XCTAssertEqual(velocity.shape, [16, 3, 4, 6])
+    }
+
     func testABlockAfterItsCacheIsRebuilt() throws {
         try requireMLXRuntime()
         // The released generator assembles from its release directory through

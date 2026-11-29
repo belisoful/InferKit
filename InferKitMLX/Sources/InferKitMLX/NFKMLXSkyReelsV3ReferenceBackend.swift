@@ -141,7 +141,7 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
             guidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? guidance
             imageGuidance = parameter(NFKMLXGenerationParameterKey.referenceGuidanceScale)?.floatValue ?? imageGuidance
             flowShift = parameter(NFKMLXGenerationParameterKey.flowShift)?.floatValue ?? flowShift
-            resolution = NFKMLXGenerationBackend.text(request, NFKMLXGenerationParameterKey.resolution) ?? resolution
+            resolution = request.parameter(forKey: NFKMLXGenerationParameterKey.resolution) as? String ?? resolution
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, references: references, negativePrompt: negative,

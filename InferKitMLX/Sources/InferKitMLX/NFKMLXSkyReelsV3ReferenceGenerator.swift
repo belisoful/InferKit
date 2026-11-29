@@ -79,6 +79,12 @@ public final class NFKMLXSkyReelsV3ReferenceGenerator: NSObject {
     /// The clip's (height, width) for a first reference of `width` × `height` (`get_height_width_from_image`): the
     /// entry whose ratio is closest to `height / width`, the first of a tie, each side rounded down to a multiple of 16.
     static func size(width: Int, height: Int, resolution: String) throws -> (height: Int, width: Int) {
+        try size(width: width, height: height, resolution: resolution, sizes: sizes)
+    }
+
+    /// ``size(width:height:resolution:)`` over another size table.
+    static func size(width: Int, height: Int, resolution: String,
+                     sizes: [String: [(ratio: String, height: Int, width: Int)]]) throws -> (height: Int, width: Int) {
         guard let table = sizes[resolution] else {
             throw NFKMLXError.unsupportedConfiguration("SkyReels V3 sizes clips at 480P, 540P, or 720P, not \(resolution)")
         }

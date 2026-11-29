@@ -650,6 +650,8 @@ The figures have three limits:
 - ``NFKMLXKreaRealtimeGenerator``
 - ``NFKMLXKreaRealtimeSession``
 - ``NFKMLXSkyReelsV3ReferenceGenerator``
+- ``NFKMLXSkyReelsV3ExtensionGenerator``
+- ``NFKMLXSkyReelsV3ExtensionMode``
 - ``NFKMLXQwenImageGenerator``
 - ``NFKMLXQwenImage``
 - ``NFKMLXQwenImageNet``

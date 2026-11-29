@@ -825,6 +825,12 @@ models.
   after the clip's own; the clip's size is the closest of SkyReels' sizes to the first image's shape. Read from the
   diffusers release directory, at reference parity against SkyReels-V3's own pipeline; LoRA follows finetrainers' Wan
   recipe.
+- **`NFKMLXSkyReelsV3ExtensionGenerator`** — SkyReels V3 video extension (Skywork Community License,
+  `skyreels-v3-v2v-14b`): two Wan 2.1 14B transformers distilled to eight steps that continue a video. In the same shot
+  (`NFKMLXSkyReelsV3ExtensionMode.singleShot`) the last 25 frames lead each roll of up to 5 seconds, for 5 to 30 seconds;
+  across a cut (`.shotSwitching`) the last 9 to 33 frames follow a new shot of 2 to 5 seconds as a context at rotary
+  frames from 1024. Read from the original-layout release directory, at reference parity against SkyReels-V3's own
+  pipelines; LoRA follows DiffSynth-Studio's Wan recipe on either transformer.
 - **`NFKMLXWanPipeline`** — Wan text-to-video: the Wan DiT (`NFKMLXWanTransformerNet`), the streaming
   3-D causal VAE with its per-convolution feature cache (`NFKMLXWanVideoVAENet`, the 2.1 and 2.2 paths),
   a umT5 prompt, and the released UniPC sampler (`NFKMLXUniPCScheduler`). Released Wan LoRAs merge into

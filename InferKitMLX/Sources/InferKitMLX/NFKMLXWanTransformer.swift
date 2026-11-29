@@ -50,6 +50,10 @@ public struct NFKMLXWanConfiguration: Sendable {
     /// implementation computes them (Wan-Video, VideoX-Fun); diffusers forms them in float32.
     /// Introduced in InferKit 0.4.0.
     public var formsSinusoidsInFloat64: Bool
+    /// Whether the rotary angles form in float64. The original Wan implementation forms them so beside its float64
+    /// sinusoid; SkyReels V3's copy of it (`rope_params`) forms the inverse frequencies and the angles in float32.
+    /// Defaults to ``formsSinusoidsInFloat64``. Introduced in InferKit 0.4.0.
+    public var formsRotaryAnglesInFloat64: Bool
     /// The blocks a VACE transformer's control blocks feed (`vace_layers`, the eight of `[0, 5, …, 35]` in the
     /// Wan 2.2 VACE-Fun releases), nil for a transformer without VACE. Introduced in InferKit 0.4.0.
     public var vaceLayers: [Int]?
@@ -66,8 +70,9 @@ public struct NFKMLXWanConfiguration: Sendable {
                 patchSize: [Int] = [1, 2, 2], eps: Float = 1e-6, ropeTheta: Float = 10000.0,
                 outChannels: Int? = nil, referenceChannels: Int? = nil, controlAdapterChannels: Int? = nil,
                 controlAdapterDownscale: Int = 8, formsSinusoidsInFloat64: Bool = false, vaceLayers: [Int]? = nil,
-                vaceInChannels: Int = 96, injectsSampleInfo: Bool = false) {
+                vaceInChannels: Int = 96, injectsSampleInfo: Bool = false, formsRotaryAnglesInFloat64: Bool? = nil) {
         self.injectsSampleInfo = injectsSampleInfo
+        self.formsRotaryAnglesInFloat64 = formsRotaryAnglesInFloat64 ?? formsSinusoidsInFloat64
         self.vaceLayers = vaceLayers
         self.vaceInChannels = vaceInChannels
         self.referenceChannels = referenceChannels
@@ -440,6 +445,13 @@ struct NFKWanConditioning {
     var frameOffset = 0
     /// The keys and values of the frames before this clip, read by every block's self-attention.
     var keyValueCache: NFKMLXWanKeyValueCache?
+    /// The latent frames at the end of the input that are a clean context after the clip, as SkyReels V3's shot
+    /// transformer appends the earlier shot's frames: their rotary frames start at ``contextRotaryStart`` and the
+    /// prediction leaves them out.
+    var contextFrames = 0
+
+    /// The rotary frame of the first context frame (SkyReels V3's `rope_apply`).
+    static let contextRotaryStart = 1024
 }
 
 /// The keys and values of the latent frames a causal Wan transformer has already generated, one entry per block,
@@ -659,6 +671,16 @@ public final class NFKMLXWanTransformerNet: Module {
     /// InferKit 0.4.0.
     public func callAsFunction(_ x: MLXArray, text: MLXArray, frameTimesteps: [Double], frameRateClass: Int? = nil,
                                causalBlockFrames: Int = 1) -> MLXArray {
+        callAsFunction(x, text: text, frameTimesteps: frameTimesteps, frameRateClass: frameRateClass,
+                       causalBlockFrames: causalBlockFrames, contextFrames: 0)
+    }
+
+    /// ``callAsFunction(_:text:frameTimesteps:frameRateClass:causalBlockFrames:)`` with the last `contextFrames`
+    /// latent frames of `x` read as a clean context after the clip, as SkyReels V3's shot transformer reads the
+    /// earlier shot: their rotary frames start at 1024, and the prediction `[outChannels, F − contextFrames, H, W]`
+    /// leaves them out. Introduced in InferKit 0.4.0.
+    public func callAsFunction(_ x: MLXArray, text: MLXArray, frameTimesteps: [Double], frameRateClass: Int? = nil,
+                               causalBlockFrames: Int = 1, contextFrames: Int) -> MLXArray {
         precondition(frameTimesteps.count == x.dim(1) / config.patchSize[0], "one timestep per latent frame")
         let tokensPerFrame = (x.dim(2) / config.patchSize[1]) * (x.dim(3) / config.patchSize[2])
         var values = [Double](), frames = [Int32]()
@@ -671,6 +693,7 @@ public final class NFKMLXWanTransformerNet: Module {
         conditioning.tokenTimesteps = (values, repeated(MLXArray(frames), count: tokensPerFrame, axis: 0))
         conditioning.sampleInfo = frameRateClass
         conditioning.causalBlockFrames = causalBlockFrames
+        conditioning.contextFrames = contextFrames
         return self(x, text: text, t: 0, conditioning: conditioning)
     }
 
@@ -702,22 +725,42 @@ public final class NFKMLXWanTransformerNet: Module {
     /// The rotary tables of a `frames × height × width` grid with the angles formed in float64, as the
     /// original implementation's `rope_params` forms them.
     func float64RopeTables(frames: Int, height: Int, width: Int, frameOffset: Int = 0) -> (cos: MLXArray, sin: MLXArray) {
+        originalRopeTables(framePositions: Array(frameOffset ..< frameOffset + frames), height: height, width: width,
+                           inFloat64: true)
+    }
+
+    /// The rotary tables of a grid whose frames take the rotary frames `framePositions`, as the original
+    /// implementation's `rope_params` forms them: in float64, or, where `inFloat64` is false, with the inverse
+    /// frequencies `1 / θ^(k/d)` and the angles in float32 as SkyReels V3's copy forms them.
+    func originalRopeTables(framePositions: [Int], height: Int, width: Int, inFloat64: Bool) -> (cos: MLXArray, sin: MLXArray) {
         let axes = config.ropeAxes
         let inverse = axes.map { d in
             stride(from: 0, to: d, by: 2).map { 1.0 / Foundation.pow(Double(config.ropeTheta), Double($0) / Double(d)) }
         }
+        let inverse32 = axes.map { d in
+            stride(from: 0, to: d, by: 2).map { 1 / Foundation.powf(config.ropeTheta, Float($0) / Float(d)) }
+        }
         let width64 = inverse.reduce(0) { $0 + $1.count }
+        let frames = framePositions.count
         var cosines = [Float](), sines = [Float]()
         cosines.reserveCapacity(frames * height * width * width64)
         sines.reserveCapacity(frames * height * width * width64)
-        for fi in 0 ..< frames {
+        for frame in framePositions {
             for hi in 0 ..< height {
                 for wi in 0 ..< width {
-                    for (axis, position) in [fi + frameOffset, hi, wi].enumerated() {
-                        for frequency in inverse[axis] {
-                            let angle = Double(position) * frequency
-                            cosines.append(Float(Foundation.cos(angle)))
-                            sines.append(Float(Foundation.sin(angle)))
+                    for (axis, position) in [frame, hi, wi].enumerated() {
+                        if inFloat64 {
+                            for frequency in inverse[axis] {
+                                let angle = Double(position) * frequency
+                                cosines.append(Float(Foundation.cos(angle)))
+                                sines.append(Float(Foundation.sin(angle)))
+                            }
+                        } else {
+                            for frequency in inverse32[axis] {
+                                let angle = Float(position) * frequency
+                                cosines.append(Foundation.cos(angle))
+                                sines.append(Foundation.sin(angle))
+                            }
                         }
                     }
                 }
@@ -787,10 +830,19 @@ public final class NFKMLXWanTransformerNet: Module {
             frames += 1
         }
 
-        let (cosT, sinT) = config.formsSinusoidsInFloat64
-            ? float64RopeTables(frames: frames, height: ht, width: wt, frameOffset: conditioning.frameOffset)
-            : rope.table(positions: Self.gridPositions(frames: frames, height: ht, width: wt)
+        let contextFrames = conditioning.contextFrames
+        let (cosT, sinT): (MLXArray, MLXArray)
+        if config.formsSinusoidsInFloat64 || contextFrames > 0 {
+            let clipFrames = frames - contextFrames
+            let start = NFKWanConditioning.contextRotaryStart
+            let positions = Array(conditioning.frameOffset ..< conditioning.frameOffset + clipFrames)
+                + Array(start ..< start + contextFrames)
+            (cosT, sinT) = originalRopeTables(framePositions: positions, height: ht, width: wt,
+                                              inFloat64: config.formsRotaryAnglesInFloat64)
+        } else {
+            (cosT, sinT) = rope.table(positions: Self.gridPositions(frames: frames, height: ht, width: wt)
                 + MLXArray([Float(conditioning.frameOffset), 0, 0]))
+        }
 
         let (temb, proj): (MLXArray, MLXArray)
         if config.formsSinusoidsInFloat64 {
@@ -842,9 +894,10 @@ public final class NFKMLXWanTransformerNet: Module {
         } else {
             hidden = normOut(hidden) * (1.0 + scale) + shift
         }
-        let out = projOut(hidden[referenceTokens...])
+        let out = projOut(hidden[referenceTokens ..< (hidden.dim(0) - contextFrames * ht * wt)])
 
-        let grid = out.reshaped([ft, ht, wt, pt, ph, pw, c])
-        return grid.transposed(6, 0, 3, 1, 4, 2, 5).reshaped([c, f, h, w])
+        let clipFrames = ft - contextFrames
+        let grid = out.reshaped([clipFrames, ht, wt, pt, ph, pw, c])
+        return grid.transposed(6, 0, 3, 1, 4, 2, 5).reshaped([c, clipFrames * pt, h, w])
     }
 }

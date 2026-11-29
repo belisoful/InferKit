@@ -3935,6 +3935,24 @@
       "note": "SkyReels V3 R2V-14B (Skywork Community License, @8df04fa9): the small files; the transformer (bfloat16) is held by shape under shapes/skyreels-v3-r2v-14b. The end-to-end parity runs on a test-dev release at a small geometry with seeded random weights: Tools/skyreels-v3-testdev/make_testdev.py --release <this directory> --out <dir> (the videoxfun env, IK_SKYREELS_V3_SRC set) -> IK_VAL_SKYREELS_V3_R2V_TESTDEV. Record: run_reference.py skyreels_v3_r2v_pipeline --checkpoint <test-dev dir> -> IK_PARITY_SKYREELS_V3_R2V_PIPELINE (the videoxfun env)."
     },
     {
+      "key": "SKYREELS_V3_V2V_TESTDEV_SOURCE",
+      "repo": "Skywork/SkyReels-V3-V2V-14B",
+      "revision": "68def6119d5731ab5f11faeda18a4a6bf65ff52e",
+      "directory": "../InferKit/SkyReels-V3-V2V-14B",
+      "files": [
+        "transformer/config.json",
+        "shot_transformer/config.json",
+        "google/umt5-xxl/special_tokens_map.json",
+        "google/umt5-xxl/spiece.model",
+        "google/umt5-xxl/tokenizer.json",
+        "google/umt5-xxl/tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_SKYREELS_V3_V2V_FILES": ""
+      },
+      "note": "SkyReels V3 V2V-14B (Skywork Community License, @68def611): the small files; the two transformers (bfloat16) are held by shape under shapes/skyreels-v3-v2v-14b and shapes/skyreels-v3-v2v-14b-shot. The root model.safetensors.index.json names shards the release does not hold. The end-to-end parity runs on a test-dev release at a small geometry with seeded random weights: Tools/skyreels-v3-v2v-testdev/make_testdev.py --release <this directory> --out <dir> (the videoxfun env, IK_SKYREELS_V3_SRC set) -> IK_VAL_SKYREELS_V3_V2V_TESTDEV. Record: run_reference.py skyreels_v3_v2v_pipeline --checkpoint <test-dev dir> -> IK_PARITY_SKYREELS_V3_V2V_PIPELINE (the videoxfun env)."
+    },
+    {
       "key": "LTX2_3_1_1",
       "repo": "Lightricks/LTX-2.3",
       "revision": "c1521179de480464f366a98a9d9b2acc4cc097b9",
@@ -8536,6 +8554,12 @@
       "record": "reference/skyreels-v3-r2v-pipeline.safetensors",
       "environment": "videoxfun",
       "command": "skyreels_v3_r2v_pipeline --checkpoint $IK_VAL_SKYREELS_V3_R2V_TESTDEV (SkyReels-V3's WanSkyReelsA2WanT2VPipeline and resize_ref_images with ReferenceToVideoPipeline's UniPC at a shift of 5, at float32 over the test-dev release: 9 frames at 32 x 48 from two references over four unguided steps and from one over three guided steps; get_height_width_from_image's picks, the letterboxed references, the prompt features, every noise and posterior draw, the condition, every transformer call, the latent, and the clip)"
+    },
+    {
+      "key": "IK_PARITY_SKYREELS_V3_V2V_PIPELINE",
+      "record": "reference/skyreels-v3-v2v-pipeline.safetensors",
+      "environment": "videoxfun",
+      "command": "skyreels_v3_v2v_pipeline --checkpoint $IK_VAL_SKYREELS_V3_V2V_TESTDEV (SkyReels-V3's SingleShotExtensionPipeline and ShotSwitchingExtensionPipeline at float32 over the test-dev release, the components built in place of the CUDA loaders, attention's bfloat16 cast and each block's bfloat16 return run at float32, a TEST size table of one 32 x 48 entry: a 7-second single-shot extension in two rolls of 8 steps, a 2-second shot switch of 8 steps, and a guided 2-second shot switch of 3 steps at guidance 3, from seeded 40 x 60 uint8 sources; the prompt features, each roll's condition, noise, and latent, every transformer call, and the clip)"
     },
     {
       "key": "IK_PARITY_WAN_DANCER_LORA_DIFFSYNTH",

@@ -292,6 +292,17 @@ final class MLXModelSnippetExamples: XCTestCase {
             "framesForPrompt:references:negativePrompt:seconds:seed:error:")))
     }
 
+    func testExampleSkyReelsV3Extension() throws {
+        try requireMLXRuntime()
+        XCTAssertThrowsError(try NFKMLXSkyReelsV3ExtensionGenerator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-skyreels-v3-v2v"), residency: .automatic))
+        XCTAssertEqual(NFKMLXSkyReelsV3ExtensionGenerator.releaseRepo, "Skywork/SkyReels-V3-V2V-14B")
+        XCTAssertEqual(NFKMLXSkyReelsV3ExtensionGenerator.conditionFrames, 25)
+        XCTAssertEqual(NFKMLXSkyReelsV3ExtensionMode.allCases.count, 2)
+        XCTAssertTrue(NFKMLXSkyReelsV3ExtensionGenerator.instancesRespond(to: NSSelectorFromString(
+            "framesForPrompt:extendingFrames:mode:seconds:negativePrompt:seed:error:")))
+    }
+
     func testExampleKreaRealtime() throws {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXKreaRealtimeGenerator.generator(

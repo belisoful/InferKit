@@ -2170,8 +2170,10 @@ alternatives.
     against DiffSynth-Studio's recipe.
     **SkyReels V3 reference-to-video is SHIPPED** (`NFKMLXSkyReelsV3ReferenceGenerator`, `skyreels-v3-r2v-14b`): up
     to four reference images read as latent frames after the clip's, eight steps without guidance, at reference parity
-    against SkyReels-V3's own pipeline on a test-dev release. Its video extension (V2V-14B) and talking avatar
-    (A2V-19B) are not yet ported.
+    against SkyReels-V3's own pipeline on a test-dev release. **Its video extension is SHIPPED**
+    (`NFKMLXSkyReelsV3ExtensionGenerator`, `skyreels-v3-v2v-14b`): a video continued in its shot for 5 to 30 seconds or
+    across a cut for 2 to 5, each by its own transformer, at reference parity against SkyReels-V3's own pipelines on a
+    test-dev release. Its talking avatar (A2V-19B) is not yet ported.
 
 One port waits on weight access here rather than on engineering: pyannote diarization (gated
 `pyannote/segmentation-3.0`). It needs a credential the way the gated Stable Diffusion 2.1 base does,
