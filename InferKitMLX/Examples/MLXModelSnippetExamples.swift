@@ -303,6 +303,15 @@ final class MLXModelSnippetExamples: XCTestCase {
             "framesForPrompt:extendingFrames:mode:seconds:negativePrompt:seed:error:")))
     }
 
+    func testExampleSkyReelsV3Avatar() throws {
+        try requireMLXRuntime()
+        XCTAssertThrowsError(try NFKMLXSkyReelsV3AvatarGenerator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-skyreels-v3-a2v"), residency: .automatic))
+        XCTAssertEqual(NFKMLXSkyReelsV3AvatarGenerator.releaseRepo, "Skywork/SkyReels-V3-A2V-19B")
+        XCTAssertTrue(NFKMLXSkyReelsV3AvatarGenerator.instancesRespond(to: NSSelectorFromString(
+            "framesForPrompt:image:speech:negativePrompt:seed:error:")))
+    }
+
     func testExampleKreaRealtime() throws {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXKreaRealtimeGenerator.generator(

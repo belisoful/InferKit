@@ -652,6 +652,8 @@ The figures have three limits:
 - ``NFKMLXSkyReelsV3ReferenceGenerator``
 - ``NFKMLXSkyReelsV3ExtensionGenerator``
 - ``NFKMLXSkyReelsV3ExtensionMode``
+- ``NFKMLXSkyReelsV3AvatarGenerator``
+- ``NFKMLXSkyReelsV3AvatarNet``
 - ``NFKMLXQwenImageGenerator``
 - ``NFKMLXQwenImage``
 - ``NFKMLXQwenImageNet``

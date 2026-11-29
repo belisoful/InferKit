@@ -1057,6 +1057,7 @@ let backend = try NFKMLXStableAudioGenerator.backend(directoryURL: dir)
 | Self-Forcing DMD (Wan 2.1 T2V 1.3B) | ``NFKMLXSelfForcingGenerator`` | ``NFKMLXWanTransformerNet`` | the release directory (`gdhe17/Self-Forcing`'s `checkpoints/self_forcing_dmd.pt` beside `Wan-AI/Wan2.1-T2V-1.3B`'s original layout) | `self-forcing-dmd`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` → `NFKOutputVideo`) |
 | Krea Realtime 14B | ``NFKMLXKreaRealtimeGenerator`` | ``NFKMLXWanTransformerNet`` | the release directory (`krea/krea-realtime-video`'s `transformer/` or single file beside `Wan-AI/Wan2.1-T2V-14B-Diffusers`'s `text_encoder/`, `tokenizer/`, and `vae/`) | `krea-realtime-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, `NFKMLXVideoInputKey.sourceVideo` → `NFKOutputVideo`) |
 | SkyReels V3 R2V 14B | ``NFKMLXSkyReelsV3ReferenceGenerator`` | ``NFKMLXWanTransformerNet`` | the diffusers release directory (`Skywork/SkyReels-V3-R2V-14B`) | `skyreels-v3-r2v-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, `NFKInputImage` → `NFKOutputVideo`) |
+| SkyReels V3 A2V 19B (talking avatar) | ``NFKMLXSkyReelsV3AvatarGenerator`` | ``NFKMLXSkyReelsV3AvatarNet`` | the original-layout release directory (`Skywork/SkyReels-V3-A2V-19B`) | `skyreels-v3-a2v-19b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, `NFKInputImage`, `NFKInputAudio` → `NFKOutputVideo`) |
 | SkyReels V3 V2V 14B (video extension) | ``NFKMLXSkyReelsV3ExtensionGenerator`` | ``NFKMLXWanTransformerNet`` | the original-layout release directory (`Skywork/SkyReels-V3-V2V-14B`) | `skyreels-v3-v2v-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt`, ``NFKMLXVideoInputKey/sourceVideo`` → `NFKOutputVideo`) |
 | Wan-Dancer 14B (music to dance) | ``NFKMLXWanDancerGenerator`` | ``NFKMLXWanDancerNet`` | the release directory (`Wan-AI/Wan-Dancer-14B`) | `wan-dancer-14b`; `generator(directoryURL:residency:precision:quantizationBits:)` | ``NFKMLXGenerationBackend`` (`NFKInputPrompt` + `NFKInputImage` + `NFKInputAudio` → `NFKOutputVideo`) |
 | Stable Diffusion 3 / 3.5 | ``NFKMLXSD3Generator``, ``NFKMLXSD3Pipeline`` | ``NFKMLXSD3TransformerNet`` + ``NFKMLXSDAutoencoder`` + CLIP-L, CLIP-G and T5-XXL | `NFKMLXSD3Configuration`, the autoencoder configuration, and the flow shift, each read from the release | `sd3` · `sd3-medium` · `sd3.5-large` · `sd3.5-large-turbo` (4 steps, guidance 0); `backend(directoryURL:)`, `generator(directoryURL:residency:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
@@ -1187,6 +1188,12 @@ let backend = try NFKMLXSkyReelsV3ExtensionGenerator.backend(directoryURL: relea
 let skyReelsV3V2V = try NFKMLXSkyReelsV3ExtensionGenerator.generator(directoryURL: releaseDirectory, residency: .automatic)
 let more = try skyReelsV3V2V.video(forPrompt: "the man keeps walking", extending: clip, mode: .singleShot, seconds: 10)
 // Objective-C: [NFKMLXSkyReelsV3ExtensionGenerator backendWithDirectoryURL:dir error:&error]
+
+// SkyReels V3 talking avatar (a portrait speaking 16 kHz speech; registered as skyreels-v3-a2v-19b)
+let backend = try NFKMLXSkyReelsV3AvatarGenerator.backend(directoryURL: releaseDirectory)
+let avatar = try NFKMLXSkyReelsV3AvatarGenerator.generator(directoryURL: releaseDirectory, residency: .automatic)
+let speaking = try avatar.video(forPrompt: "a woman gives a speech", image: portrait, speech: samples)
+// Objective-C: [NFKMLXSkyReelsV3AvatarGenerator backendWithDirectoryURL:dir error:&error]
 
 // Qwen-Image 2.1 (text-to-image; registered as qwen-image-2.1)
 let backend = try NFKMLXQwenImageGenerator.backend(directoryURL: releaseDirectory)

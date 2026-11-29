@@ -1759,6 +1759,12 @@
       "24" : "staged 11361820672 refused",
       "32" : "resident 17611493580 fits"
     },
+    "skyreels-v3-a2v-19b/default" : {
+      "8" : "staged 43044062495 refused",
+      "16" : "staged 43044062495 refused",
+      "24" : "staged 43044062495 refused",
+      "32" : "staged 43044062495 refused"
+    },
     "skyreels-v3-r2v-14b/default" : {
       "8" : "streamed 11361820672 refused",
       "16" : "streamed 11361820672 refused",

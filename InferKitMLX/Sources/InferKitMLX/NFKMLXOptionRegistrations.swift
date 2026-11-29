@@ -401,8 +401,8 @@ enum NFKMLXOptionRegistrations {
         }
     }
 
-    /// Wan, Wan 2.2 A14B, SkyReels V2, Self-Forcing, Krea Realtime, SkyReels V3 reference-to-video and video extension,
-    /// Wan Animate, LTX-Video, and MiniMax Music 3.
+    /// Wan, Wan 2.2 A14B, SkyReels V2, Self-Forcing, Krea Realtime, SkyReels V3 reference-to-video, video extension,
+    /// and talking avatar, Wan Animate, LTX-Video, and MiniMax Music 3.
     private static func registerVideoAndMusicGenerators() {
         let residency: Set<String> = [NFKModelLoadOptionResidency]
         let adapted = residency.union([NFKModelLoadOptionAdapters])
@@ -431,6 +431,16 @@ enum NFKMLXOptionRegistrations {
                                 consumes: residency.union([NFKModelLoadOptionPrecision]).union(quantizationKeys)) {
             url, _, options in
             let generator = try NFKMLXSkyReelsV3ReferenceGenerator.generator(
+                directoryURL: url, residency: options.residency, precision: options.precision ?? .checkpoint,
+                bits: (options.quantizationBits ?? 0) == 0 ? nil : options.quantizationBits,
+                groupSize: options.quantizationGroupSize)
+            report(generator.holdsStagesResident, to: options)
+            return generator.inferenceBackend()
+        }
+        registerDirectoryModels(registryNames(families: ["skyreels-v3-a2v"]),
+                                consumes: residency.union([NFKModelLoadOptionPrecision]).union(quantizationKeys)) {
+            url, _, options in
+            let generator = try NFKMLXSkyReelsV3AvatarGenerator.generator(
                 directoryURL: url, residency: options.residency, precision: options.precision ?? .checkpoint,
                 bits: (options.quantizationBits ?? 0) == 0 ? nil : options.quantizationBits,
                 groupSize: options.quantizationGroupSize)

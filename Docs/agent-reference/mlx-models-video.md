@@ -831,7 +831,6 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     SkyReels publishes no V3 trainer and no recipe defines the loss over them. Train, save, and reload through the
     factory (`testTheTransformerTrainsSavesAndReloadsThroughItsFactory`, the reloaded prediction 0.99999088 of the trained
     one at bfloat16).
-  - A2V-19B (talking avatar) is not yet ported.
 - `NFKMLXSkyReelsV3ExtensionGenerator` (`@objc`) — SkyReels V3 video extension (`Skywork/SkyReels-V3-V2V-14B` @68def611,
   Skywork Community License), registered as `skyreels-v3-v2v-14b`. Measured at reference parity against SkyReels-V3's
   own `SingleShotExtensionPipeline` and `ShotSwitchingExtensionPipeline` (`skyreels_v3/pipelines/`,
@@ -896,6 +895,73 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     without condition frames, since SkyReels publishes no V3 trainer and no recipe defines the loss over them. Train,
     save, and reload through the factory for each transformer (`testEachTransformerTrainsSavesAndReloadsThroughItsFactory`,
     the reloaded prediction 0.9999999999999817 and 0.999999999999986 of the trained one at float32).
+- `NFKMLXSkyReelsV3AvatarGenerator` (`@objc`) — SkyReels V3 talking avatar (`Skywork/SkyReels-V3-A2V-19B` @fdad4053,
+  Skywork Community License), registered as `skyreels-v3-a2v-19b`. Measured at reference parity against SkyReels-V3's own
+  `TalkingAvatarPipeline` and audio preprocessing (`skyreels_v3/pipelines/talking_avatar_pipeline.py`,
+  `skyreels_v3/utils/avatar_preprocess.py`). The release is the original Wan layout at its root: `config.json` and four
+  shards of the 19B transformer at bfloat16 (1633 tensors), `Wan2.1_VAE.pth`, `models_t5_umt5-xxl-enc-bf16.pth`,
+  `models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth` at float16, `chinese-wav2vec2-base/`, and the tokenizers.
+  - **The transformer** (`NFKMLXSkyReelsV3AvatarNet`, `transformer_a2v.py`, MultiTalk's architecture for one speaker) is
+    Wan 2.1 14B image-to-video in the original names (Wan-Dancer's attention, image projection, and head) with an audio
+    cross-attention in every block after the text and image cross-attention: the visual stream, layer-normalized
+    (`norm_x`), queries the 32 audio tokens of its own latent frame (`SingleStreamAttention`, no query or key norm). The
+    audio tokens come from `AudioProjModel`: the first frame's five wav2vec2 windows, and for each later latent frame its
+    first video frame's leading three windows, one centre window of each middle frame, and the last frame's trailing
+    three, flattened over the twelve hidden states and projected to 32 tokens of 768, layer-normalized. Rotary angles,
+    the sinusoid, and the rotation run in float64.
+  - **The speech** (`NFKMLXSkyReelsV3AvatarAudio`): 16 kHz mono loudness-normalized to −23 LUFS as pyloudnorm 0.2.0
+    measures it (the K-weighting biquads of the RBJ cookbook, 400 ms blocks at 75 % overlap, the −70 LUFS and relative
+    gates; silence beyond ±100 LUFS left as it is), then chinese-wav2vec2-base (no input normalization): its
+    convolutional features interpolated linearly (align corners) to `ceil(seconds · 25)` frames before the feature
+    projection, and every encoder layer's output, `[frames, 12, 768]`. Each video frame reads the five frames around it,
+    clamped.
+  - **The sampler** (`generate_video.py`'s settings: 81-frame clips, 4 steps, shift 11, text and audio guidance 1,
+    5 motion and 12 dropped frames, at most 5000 frames). The portrait is resized (PIL bilinear) to cover the closest of
+    `ASPECT_RATIO_627` (480P) or `ASPECT_RATIO_960` (720P) and center-cropped. The schedule is `linspace(1000, 1, steps)`
+    and 0, shifted by `shift·t / (1 + (shift − 1)·t)`, stepped by Euler (`x − v · Δt / 1000`); guidance above 1 adds the
+    passes without the text and without the speech (zeros through the projection). Each clip's condition is the mask
+    (1 over the leading and trailing frames) beside the latents of its leading frames, zeros, and its pseudo frames, and
+    its CLIP features are the first leading frame's. A track shorter than a clip makes one clip of the portrait. A longer
+    one is padded to whole segments with its last frames reversed; a reference clip of the portrait over the track's
+    opening is filmed first, and its color-matched frames at `generate_idx` (the segment boundaries of the padded
+    track, spread over the clip and rounded half to even) become the pseudo last five frames of the clips that follow.
+    Each of those reads ``connectionPrompt`` and its stretch of the track, continues the last five frames of the one
+    before (their two latent frames reset to each step's noise level, `(1 − t)·x + t·ε`, before the first step and
+    after each), and drops its last 12 frames unless it is the last. Every clip is color-matched to the portrait in
+    L*a*b* (kornia's `rgb_to_lab` and `lab_to_rgb`, each frame's channel mean and deviation moved to the portrait's)
+    and cut to bytes by truncation.
+  - **Reference traps**: `TalkingAvatarPipeline.__init__` loads every component to CUDA and the transformer at
+    bfloat16, so the oracle builds the components (umT5 and CLIP at the test-dev's geometries through their factories) and
+    the pipeline over them with the configuration's `param_dtype`, `clip_dtype`, and `t5_dtype` at float32;
+    `flash_attention` and the SDPA fallback of `attention`, which casts to bfloat16, run as float SDPA; xfuser and
+    torchao are stubbed; `generate_idx` reads the speech's padded length, not its real one.
+  - **Measured on a test-dev release** (`Tools/skyreels-v3-a2v-testdev/make_testdev.py`: the release's layout with the
+    transformer 48 wide over 2 heads and 2 blocks and its audio projection 32 wide over 4 tokens at bfloat16; CLIP's vision
+    tower at its released width over 3 blocks; wav2vec2 at its released 768 × 12 with 32 convolutional channels; umT5 32
+    wide; the autoencoder at its released width). `run_reference.py skyreels_v3_a2v_pipeline` (the `wans2v` env with
+    kornia 0.9.2 and pyloudnorm 0.2.0) at float32, 32 × 48 from seeded 44 × 70 portraits and tone-and-noise speech,
+    21-frame clips with 5 motion and 4 dropped frames. Results:
+    - 2 s of speech (50 frames, padded to 57) over the reference clip and four clips of 2 steps: every step
+      0.9999999999644641 or closer, the latents 0.999999999988803 or closer, the conditions 0.9999999999299694 or closer,
+      CLIP 0.9999999997172659 or closer, the video 0.9999999914075083 with 69 of 230,400 bytes one apart;
+    - 0.6 s (one clip) at text and audio guidance 2/1.5, 2/1, and 1/2 over 3, 2, and 2 steps: every combined step
+      0.9999999999982814 or closer, latents 0.9999999999997864 or closer, the videos 0.9999999942517774 or closer with
+      11, 5, and 14 of 69,120 bytes one apart;
+    - the loudness within 1e-6 LU, the normalized speech 0.9999999999999936 or closer, the speech features
+      0.9999999999993091 or closer, the prompt features 0.9999999999998809.
+
+    The released headers match the loader: 1633 tensors, none missing, unconsumed, or mismatched. No released-weight run
+    yet: the files the generator reads are 54.8 GB.
+  - Runtime: staged residency (umT5, wav2vec2, then the transformer with the autoencoder and the CLIP tower), umT5 widened
+    to float32 where the plan affords it, the transformer and CLIP at their stored types or widened to float32, streamed
+    blocks, `quantizationBits` 2 to 8 on the blocks' linear layers. No draft or cache. The catalog's tiers plan the
+    root-layout transformer as one staged stage (its layers are not listed), as they plan Wan 2.2 S2V's.
+  - Customization: DiffSynth-Studio's Wan 2.1 LoRA recipe (`diffSynthPreset`) over the transformer's own forward, the
+    objective `wan_lora_diffsynth` holding for the original `WanModel` it extends; peft's name match reaches the blocks'
+    attentions and feed-forwards, not the audio cross-attention. Each example carries its first frame's condition and
+    CLIP features and its speech windows. Train, save, and reload through the factory
+    (`testTheTransformerTrainsSavesAndReloadsThroughItsFactory`, the reloaded prediction 0.9999999999999848 of the trained
+    one at float32).
 - `NFKMLXVJEPA2` (`@objc`) — V-JEPA 2 (`VJEPA2Model` and `VJEPA2ForVideoClassification`, Meta, MIT), a
   self-supervised video ViT that maps a clip to a per-token feature sequence for retrieval or as a video
   encoder for a vision-language model; the classification releases add an attentive pooler and a linear

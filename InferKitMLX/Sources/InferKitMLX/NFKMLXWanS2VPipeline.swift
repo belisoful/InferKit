@@ -84,8 +84,13 @@ final class NFKMLXWanS2VPipeline {
     /// `F.interpolate(mode="linear", align_corners=True)` to `int(T / inputRate · outputRate)` frames, the source
     /// positions and weights in float32 as torch's CPU kernel forms them).
     static func interpolated(_ features: MLXArray, inputRate: Int, outputRate: Int) -> MLXArray {
+        interpolated(features, to: Int(Double(features.dim(1)) / Double(inputRate) * Double(outputRate)))
+    }
+
+    /// `features` `[L, T, C]` resampled along `T` to `output` frames by `F.interpolate(mode="linear",
+    /// align_corners=True)`, the source positions and weights in float32 as torch's CPU kernel forms them.
+    static func interpolated(_ features: MLXArray, to output: Int) -> MLXArray {
         let input = features.dim(1)
-        let output = Int(Double(input) / Double(inputRate) * Double(outputRate))
         let scale: Float = output > 1 ? Float(input - 1) / Float(output - 1) : 0
         var lower = [Int32](), upper = [Int32](), weights = [Float]()
         for index in 0 ..< output {

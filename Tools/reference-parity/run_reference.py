@@ -35552,5 +35552,238 @@ def run_skyreels_v3_v2v_pipeline(image, checkpoint):
 CHECKPOINT_MODELS["skyreels_v3_v2v_pipeline"] = run_skyreels_v3_v2v_pipeline
 
 
+SKYREELS_V3_A2V_RUNS = [
+    # (name, prompt, negative prompt, speech seconds, steps, text guidance, audio guidance)
+    ("long", "A woman is giving a speech. She is confident, poised, and joyful.", "", 2.0, 2, 1.0, 1.0),
+    ("short_both", "A man explains a chart to the camera.", "blurry, static", 0.6, 3, 2.0, 1.5),
+    ("short_text", "A child reads a poem aloud.", "", 0.6, 2, 2.0, 1.0),
+    ("short_audio", "An old man tells a story by the fire.", "", 0.6, 2, 1.0, 2.0),
+]
+
+
+def run_skyreels_v3_a2v_pipeline(image, checkpoint):
+    """SkyReels V3 talking avatar, from SkyReels-V3's own `TalkingAvatarPipeline.generate` and audio preprocessing
+    (`_preprocess_audio`, `skyreels_v3/pipelines/talking_avatar_pipeline.py`, `skyreels_v3/utils/avatar_preprocess.py`,
+    `IK_SKYREELS_V3_SRC`) over a test-dev release (`Tools/skyreels-v3-a2v-testdev/make_testdev.py`), at float32 under the
+    `wans2v` env with kornia and pyloudnorm.
+
+    The pipeline is built over the test-dev's components in place of its CUDA loaders: the transformer is
+    `transformer_a2v.WanModel` with the test-dev's `text_dim` and audio sizes, umT5 is `T5EncoderModel` with `umt5_xxl`
+    at the test-dev's geometry, CLIP is `CLIPModel` with `clip_xlm_roberta_vit_h_14` at the test-dev's geometry, and the
+    configuration's `param_dtype`, `clip_dtype`, and `t5_dtype` are float32. `flash_attention` and the SDPA fallback of
+    `attention` (which casts to bfloat16) run as float SDPA; xfuser and torchao are stubbed. `ASPECT_RATIO_627` is one
+    32 x 48 entry, and the runs use 21-frame clips with 5 motion frames and 4 dropped frames. Each run's portrait is a
+    seeded 44 x 70 uint8 picture (`<run>.portrait`) and its speech a seeded tone-and-noise track (`<run>.speech`)
+    written as a float WAV and read by `_preprocess_audio` with the test-dev's wav2vec2. Four runs:
+
+    - `long`: 2 s of speech (50 frames), 2 steps, guidance 1 and 1: the reference clip and four clips;
+    - `short_both`, `short_text`, `short_audio`: 0.6 s (15 frames, one clip), at text and audio guidance 2 and 1.5,
+      2 and 1, 1 and 2.
+
+    Each run's record carries the loudness (`loudness`) and the normalized speech (`normalized`), the speech features
+    (`embedding`), the prompt features (`prompt_embeds`, `negative_embeds`, `connection_embeds`), every random draw in
+    order (`draw.<k>`, with `draw_kinds` 0 for a clip's starting noise and 1 for a motion draw), each clip's condition
+    (`condition.<clip>`), CLIP features (`clip.<clip>`), audio windows (`audio.<clip>`), and latent (`latent.<clip>`),
+    every transformer call's prediction (`call.<k>`), and the video (`video`, the uint8 frames over 255). `image` unused.
+    """
+    import copy
+    import importlib.machinery
+    import importlib.util
+    import sys
+    import tempfile
+    import types
+
+    import PIL.Image
+    import soundfile
+    from safetensors.torch import load_file
+    source = os.environ.get("IK_SKYREELS_V3_SRC")
+    if not source:
+        raise SystemExit("set IK_SKYREELS_V3_SRC")
+    sys.path.insert(0, source)
+    for name in ("skyreels_v3", "skyreels_v3.modules", "skyreels_v3.pipelines", "skyreels_v3.utils",
+                 "skyreels_v3.configs"):
+        package = types.ModuleType(name)
+        package.__path__ = [os.path.join(source, *name.split("."))]
+        sys.modules[name] = package
+    import diffusers  # noqa: F401  (its availability checks read every module's spec before the stubs below)
+    for name in ("xfuser", "xfuser.core", "xfuser.core.distributed", "torchao", "torchao.quantization"):
+        if name not in sys.modules:
+            stub = types.ModuleType(name)
+            stub.__spec__ = importlib.machinery.ModuleSpec(name, None)
+            stub.__path__ = []
+            sys.modules[name] = stub
+    sys.modules["xfuser.core.distributed"].get_sp_group = None
+    sys.modules["torchao.quantization"].float8_weight_only = None
+    sys.modules["torchao.quantization"].quantize_ = None
+
+    def load(name):
+        path = os.path.join(source, *name.split(".")) + ".py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+        return module
+    for name in ("modules.attention", "modules.tokenizers", "modules.xlm_roberta", "utils.avatar_util"):
+        load(f"skyreels_v3.{name}")
+    t5 = load("skyreels_v3.modules.t5")
+    vae_module = load("skyreels_v3.modules.vae")
+    clip_module = load("skyreels_v3.modules.clip")
+    transformer_module = load("skyreels_v3.modules.transformer_a2v")
+    shared = load("skyreels_v3.configs.shared_config")
+    sys.modules["skyreels_v3.configs"].wan_shared_cfg = shared.wan_shared_cfg
+    configs = load("skyreels_v3.configs.talking_avatar_19B")
+    wav2vec2_module = load("skyreels_v3.modules.wav2vec2")
+    preprocess = load("skyreels_v3.utils.avatar_preprocess")
+    avatar = load("skyreels_v3.pipelines.talking_avatar_pipeline")
+
+    def float_flash(q, k, v, q_lens=None, k_lens=None, dropout_p=0.0, softmax_scale=None, causal=False, **_):
+        out = torch.nn.functional.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2),
+                                                               is_causal=causal, scale=softmax_scale)
+        return out.transpose(1, 2).contiguous()
+    for module in (transformer_module, clip_module):
+        module.flash_attention = float_flash
+    transformer_module.attention = float_flash
+    avatar.ASPECT_RATIO_627 = {"0.67": ([32, 48], 1)}
+
+    with open(os.path.join(checkpoint, "testdev-manifest.json")) as handle:
+        geometry = json.load(handle)["geometry"]
+    text_geometry = dict(geometry["text_encoder"])
+    text_geometry.update(vocab_size=text_geometry.pop("vocab"), encoder_layers=text_geometry.pop("num_layers"),
+                         decoder_layers=0)
+    t5.umt5_xxl = lambda **kwargs: t5._t5("umt5-xxl", **{**text_geometry, **kwargs})
+    original_clip = clip_module.clip_xlm_roberta_vit_h_14
+    clip_module.clip_xlm_roberta_vit_h_14 = lambda **kwargs: original_clip(**{**kwargs, **geometry["clip"]})
+
+    config = copy.deepcopy(configs.talking_avatar_19B)
+    config.param_dtype = config.clip_dtype = config.t5_dtype = torch.float32
+    with open(os.path.join(checkpoint, "config.json")) as handle:
+        model_config = json.load(handle)
+    keys = ("model_type", "in_dim", "dim", "ffn_dim", "freq_dim", "text_dim", "out_dim", "num_heads", "num_layers", "eps",
+            "text_len", "intermediate_dim", "output_dim", "context_tokens")
+    model = transformer_module.WanModel(**{k: model_config[k] for k in keys}).float().eval()
+    state = {}
+    for file in sorted(os.listdir(checkpoint)):
+        if file.endswith(".safetensors"):
+            state.update(load_file(os.path.join(checkpoint, file)))
+    model.load_state_dict(state)
+    model = model.float()
+
+    pipe = object.__new__(avatar.TalkingAvatarPipeline)
+    pipe.device, pipe.config, pipe.rank, pipe.use_usp, pipe.sp_size = "cpu", config, 0, False, 1
+    pipe.num_train_timesteps, pipe.param_dtype = config.num_train_timesteps, torch.float32
+    pipe.text_encoder = t5.T5EncoderModel(text_len=config.text_len,
+                                          checkpoint_path=os.path.join(checkpoint, config.t5_checkpoint),
+                                          tokenizer_path=os.path.join(checkpoint, config.t5_tokenizer)).float()
+    pipe.clip = clip_module.CLIPModel(dtype=torch.float32, device="cpu",
+                                      checkpoint_path=os.path.join(checkpoint, config.clip_checkpoint),
+                                      tokenizer_path=os.path.join(checkpoint, config.clip_tokenizer))
+    pipe.clip.model = pipe.clip.model.float()
+    pipe.vae_stride, pipe.patch_size = config.vae_stride, config.patch_size
+    pipe.vae = vae_module.WanVAE(vae_pth=os.path.join(checkpoint, config.vae_checkpoint)).to("cpu").to(torch.float32)
+    pipe.model = model
+    pipe.sample_neg_prompt, pipe.num_timesteps, pipe.use_timestep_transform = config.sample_neg_prompt, 1000, True
+    pipe.offload, pipe.low_vram = False, False
+
+    w2v_dir = os.path.join(checkpoint, "chinese-wav2vec2-base")
+    audio_encoder = wav2vec2_module.Wav2Vec2Model.from_pretrained(w2v_dir, local_files_only=True).float().eval()
+    from transformers import Wav2Vec2FeatureExtractor
+    feature_extractor = Wav2Vec2FeatureExtractor.from_pretrained(w2v_dir, local_files_only=True)
+
+    extra = {}
+    workspace = tempfile.mkdtemp(prefix="skyreels-v3-a2v-")
+    cuda, randn, randn_like = torch.Tensor.cuda, torch.randn, torch.randn_like
+    torch.Tensor.cuda = lambda self, *args, **kwargs: self   # T5EncoderModel.encode moves its mask to CUDA.
+    try:
+        for index, (name, prompt, negative, seconds, steps, text_guidance, audio_guidance) in enumerate(SKYREELS_V3_A2V_RUNS):
+            generator = torch.Generator().manual_seed(8180 + index)
+            portrait = torch.randint(0, 256, (44, 70, 3), generator=generator, dtype=torch.uint8)
+            count = int(seconds * 16000)
+            t = torch.arange(count, dtype=torch.float64) / 16000
+            tone = 0.2 * torch.sin(2 * math.pi * 180 * t) * (0.6 + 0.4 * torch.sin(2 * math.pi * 3 * t))
+            speech = (tone + 0.05 * torch.randn(count, generator=generator, dtype=torch.float64)).float()
+            extra[f"{name}.portrait"] = portrait.contiguous()
+            extra[f"{name}.speech"] = speech.contiguous()
+            image_path, audio_path = os.path.join(workspace, f"{name}.png"), os.path.join(workspace, f"{name}.wav")
+            PIL.Image.fromarray(portrait.numpy()).save(image_path)
+            soundfile.write(audio_path, speech.numpy(), 16000, subtype="FLOAT")
+            normalized = preprocess.audio_prepare_single(audio_path)
+            extra[f"{name}.loudness"] = torch.tensor([preprocess.pyln.Meter(16000).integrated_loudness(
+                preprocess.librosa.load(audio_path, sr=16000)[0])], dtype=torch.float64)
+            extra[f"{name}.normalized"] = torch.from_numpy(np.asarray(normalized, dtype=np.float32)).contiguous()
+            input_data, _ = preprocess._preprocess_audio(feature_extractor, audio_encoder,
+                                                         {"prompt": prompt, "cond_image": image_path,
+                                                          "cond_audio": {"person1": audio_path}},
+                                                         os.path.join(workspace, name))
+            extra[f"{name}.embedding"] = torch.load(input_data["cond_audio"]["person1"]).float().contiguous()
+
+            draws, kinds, calls, latents, texts = [], [], [], [], []
+            per_clip = {"condition": [], "clip": [], "audio": []}
+
+            def recording_randn(*args, **kwargs):
+                out = randn(*args, **kwargs)
+                draws.append(out.clone()); kinds.append(0)
+                return out
+
+            def recording_randn_like(*args, **kwargs):
+                out = randn_like(*args, **kwargs)
+                draws.append(out.clone()); kinds.append(1)
+                return out
+            forward, decode, encode = model.forward, pipe.vae.decode, pipe.text_encoder.encode
+
+            def recording_forward(x, t, context, seq_len, clip_fea=None, y=None, audio=None, **kwargs):
+                if not per_clip["condition"] or per_clip["condition"][-1] is not y:
+                    per_clip["condition"].append(y)
+                    per_clip["clip"].append(clip_fea)
+                    per_clip["audio"].append(audio)
+                out = forward(x, t, context, seq_len, clip_fea=clip_fea, y=y, audio=audio, **kwargs)
+                calls.append(out[0].detach().clone())
+                return out
+
+            def recording_decode(z):
+                latents.append(z.detach().clone())
+                return decode(z)
+
+            def recording_encode(prompts):
+                out = encode(prompts)
+                texts.append(out.detach().clone())
+                return out
+            torch.randn, torch.randn_like = recording_randn, recording_randn_like
+            model.forward, pipe.vae.decode, pipe.text_encoder.encode = recording_forward, recording_decode, recording_encode
+            try:
+                with torch.no_grad():
+                    out = pipe.generate(input_data, size_buckget="480P", motion_frame=5, drop_frame=4, frame_num=21,
+                                        shift=11, sampling_steps=steps, text_guide_scale=text_guidance,
+                                        audio_guide_scale=audio_guidance, n_prompt=negative, seed=9000 + index,
+                                        max_frames_num=5000, progress=False)
+            finally:
+                torch.randn, torch.randn_like = randn, randn_like
+                model.forward, pipe.vae.decode, pipe.text_encoder.encode = forward, decode, encode
+            extra[f"{name}.prompt_embeds"] = texts[0][0].contiguous()
+            extra[f"{name}.negative_embeds"] = texts[0][1].contiguous()
+            extra[f"{name}.connection_embeds"] = texts[0][2].contiguous()
+            for k, value in enumerate(draws):
+                extra[f"{name}.draw.{k}"] = value.contiguous()
+            extra[f"{name}.draw_kinds"] = torch.tensor(kinds, dtype=torch.int32)
+            for clip, (condition, features, audio) in enumerate(zip(per_clip["condition"], per_clip["clip"],
+                                                                    per_clip["audio"])):
+                extra[f"{name}.condition.{clip}"] = condition[0].contiguous()
+                extra[f"{name}.clip.{clip}"] = features[0].contiguous()
+                extra[f"{name}.audio.{clip}"] = audio[0].contiguous()
+            for clip, latent in enumerate(latents):
+                extra[f"{name}.latent.{clip}"] = latent.contiguous()
+            for k, call in enumerate(calls):
+                extra[f"{name}.call.{k}"] = call.contiguous()
+            extra[f"{name}.video"] = (torch.from_numpy(np.asarray(out)).float() / 255).contiguous()
+            print(name, "calls", len(calls), "clips", len(latents), "draws", len(draws), "video",
+                  tuple(extra[f"{name}.video"].shape))
+    finally:
+        torch.Tensor.cuda = cuda
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["long.latent.0"].clone()
+
+
+CHECKPOINT_MODELS["skyreels_v3_a2v_pipeline"] = run_skyreels_v3_a2v_pipeline
+
+
 if __name__ == "__main__":
     sys.exit(main())

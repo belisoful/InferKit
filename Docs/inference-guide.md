@@ -2173,7 +2173,9 @@ alternatives.
     against SkyReels-V3's own pipeline on a test-dev release. **Its video extension is SHIPPED**
     (`NFKMLXSkyReelsV3ExtensionGenerator`, `skyreels-v3-v2v-14b`): a video continued in its shot for 5 to 30 seconds or
     across a cut for 2 to 5, each by its own transformer, at reference parity against SkyReels-V3's own pipelines on a
-    test-dev release. Its talking avatar (A2V-19B) is not yet ported.
+    test-dev release. **Its talking avatar is SHIPPED** (`NFKMLXSkyReelsV3AvatarGenerator`, `skyreels-v3-a2v-19b`): a
+    portrait speaking a track as long as the track, at reference parity against SkyReels-V3's own pipeline and audio
+    preprocessing on a test-dev release.
 
 One port waits on weight access here rather than on engineering: pyannote diarization (gated
 `pyannote/segmentation-3.0`). It needs a credential the way the gated Stable Diffusion 2.1 base does,

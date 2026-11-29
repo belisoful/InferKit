@@ -831,6 +831,13 @@ models.
   across a cut (`.shotSwitching`) the last 9 to 33 frames follow a new shot of 2 to 5 seconds as a context at rotary
   frames from 1024. Read from the original-layout release directory, at reference parity against SkyReels-V3's own
   pipelines; LoRA follows DiffSynth-Studio's Wan recipe on either transformer.
+- **`NFKMLXSkyReelsV3AvatarGenerator`** — SkyReels V3 talking avatar (Skywork Community License, `skyreels-v3-a2v-19b`):
+  a Wan 2.1 14B image-to-video transformer with an audio cross-attention in every block, distilled to four steps, that
+  films a portrait speaking a 16 kHz track for as long as the track runs, at 25 frames a second. The speech is
+  loudness-normalized and read by chinese-wav2vec2-base; a long track is filmed clip after clip, each continuing the last
+  five frames of the one before toward keyframes of a reference clip, every clip's colors matched to the portrait's.
+  Read from the original-layout release directory, at reference parity against SkyReels-V3's own pipeline; LoRA follows
+  DiffSynth-Studio's Wan recipe.
 - **`NFKMLXWanPipeline`** — Wan text-to-video: the Wan DiT (`NFKMLXWanTransformerNet`), the streaming
   3-D causal VAE with its per-convolution feature cache (`NFKMLXWanVideoVAENet`, the 2.1 and 2.2 paths),
   a umT5 prompt, and the released UniPC sampler (`NFKMLXUniPCScheduler`). Released Wan LoRAs merge into

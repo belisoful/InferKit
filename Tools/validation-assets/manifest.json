@@ -3953,6 +3953,30 @@
       "note": "SkyReels V3 V2V-14B (Skywork Community License, @68def611): the small files; the two transformers (bfloat16) are held by shape under shapes/skyreels-v3-v2v-14b and shapes/skyreels-v3-v2v-14b-shot. The root model.safetensors.index.json names shards the release does not hold. The end-to-end parity runs on a test-dev release at a small geometry with seeded random weights: Tools/skyreels-v3-v2v-testdev/make_testdev.py --release <this directory> --out <dir> (the videoxfun env, IK_SKYREELS_V3_SRC set) -> IK_VAL_SKYREELS_V3_V2V_TESTDEV. Record: run_reference.py skyreels_v3_v2v_pipeline --checkpoint <test-dev dir> -> IK_PARITY_SKYREELS_V3_V2V_PIPELINE (the videoxfun env)."
     },
     {
+      "key": "SKYREELS_V3_A2V_TESTDEV_SOURCE",
+      "repo": "Skywork/SkyReels-V3-A2V-19B",
+      "revision": "fdad4053f492aba389b5a8c3c6982118c6a1ecf3",
+      "directory": "../InferKit/SkyReels-V3-A2V-19B",
+      "files": [
+        "config.json",
+        "diffusion_pytorch_model.safetensors.index.json",
+        "chinese-wav2vec2-base/config.json",
+        "chinese-wav2vec2-base/preprocessor_config.json",
+        "google/umt5-xxl/special_tokens_map.json",
+        "google/umt5-xxl/spiece.model",
+        "google/umt5-xxl/tokenizer.json",
+        "google/umt5-xxl/tokenizer_config.json",
+        "xlm-roberta-large/sentencepiece.bpe.model",
+        "xlm-roberta-large/special_tokens_map.json",
+        "xlm-roberta-large/tokenizer.json",
+        "xlm-roberta-large/tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_SKYREELS_V3_A2V_FILES": ""
+      },
+      "note": "SkyReels V3 A2V-19B (Skywork Community License, @fdad4053): the small files; the transformer (bfloat16, four shards) is held by shape under shapes/skyreels-v3-a2v-19b. The end-to-end parity runs on a test-dev release at a small geometry with seeded random weights: Tools/skyreels-v3-a2v-testdev/make_testdev.py --release <this directory> --out <dir> (the wans2v env, IK_SKYREELS_V3_SRC set) -> IK_VAL_SKYREELS_V3_A2V_TESTDEV. Record: run_reference.py skyreels_v3_a2v_pipeline --checkpoint <test-dev dir> -> IK_PARITY_SKYREELS_V3_A2V_PIPELINE (the wans2v env with kornia 0.9.2, kornia-rs 0.2.0, and pyloudnorm 0.2.0, which it reads from videoxfunvenv's site-packages)."
+    },
+    {
       "key": "LTX2_3_1_1",
       "repo": "Lightricks/LTX-2.3",
       "revision": "c1521179de480464f366a98a9d9b2acc4cc097b9",
@@ -8560,6 +8584,12 @@
       "record": "reference/skyreels-v3-v2v-pipeline.safetensors",
       "environment": "videoxfun",
       "command": "skyreels_v3_v2v_pipeline --checkpoint $IK_VAL_SKYREELS_V3_V2V_TESTDEV (SkyReels-V3's SingleShotExtensionPipeline and ShotSwitchingExtensionPipeline at float32 over the test-dev release, the components built in place of the CUDA loaders, attention's bfloat16 cast and each block's bfloat16 return run at float32, a TEST size table of one 32 x 48 entry: a 7-second single-shot extension in two rolls of 8 steps, a 2-second shot switch of 8 steps, and a guided 2-second shot switch of 3 steps at guidance 3, from seeded 40 x 60 uint8 sources; the prompt features, each roll's condition, noise, and latent, every transformer call, and the clip)"
+    },
+    {
+      "key": "IK_PARITY_SKYREELS_V3_A2V_PIPELINE",
+      "record": "reference/skyreels-v3-a2v-pipeline.safetensors",
+      "environment": "wans2v",
+      "command": "skyreels_v3_a2v_pipeline --checkpoint $IK_VAL_SKYREELS_V3_A2V_TESTDEV (SkyReels-V3's TalkingAvatarPipeline.generate and _preprocess_audio at float32 over the test-dev release, the components built in place of the CUDA loaders, flash_attention and the bfloat16 SDPA fallback as float SDPA, xfuser and torchao stubbed, ASPECT_RATIO_627 one 32 x 48 entry, 21-frame clips with 5 motion and 4 dropped frames: a 2-second speech over five clips of 2 steps, and three 0.6-second clips at text and audio guidance 2/1.5, 2/1, 1/2, from seeded 44 x 70 portraits and tone-and-noise speech; the loudness, the normalized speech, the speech features, the prompt features, every random draw, each clip's condition, CLIP features, audio windows, and latent, every transformer call, and the video)"
     },
     {
       "key": "IK_PARITY_WAN_DANCER_LORA_DIFFSYNTH",

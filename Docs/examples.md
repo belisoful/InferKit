@@ -4063,6 +4063,24 @@ Both transformers are distilled to eight steps of the original flow UniPC at a s
 samplers are at reference parity against SkyReels-V3's own `SingleShotExtensionPipeline` and
 `ShotSwitchingExtensionPipeline` over a small random release in the released layout.
 
+### SkyReels V3 talking avatar (`NFKMLXSkyReelsV3AvatarGenerator`)
+
+SkyReels V3's A2V release films a portrait speaking a 16 kHz track, a frame for each 40 ms of speech. The portrait is
+resized and center-cropped to the closest of the release's sizes for `resolution` (`480P` or `720P`); a long track is
+filmed clip after clip:
+
+```swift
+let avatar = try NFKMLXSkyReelsV3AvatarGenerator.generator(directoryURL: skyReelsV3A2VRelease, residency: .automatic)
+let speaking = try avatar.video(forPrompt: "A woman gives a speech, confident and joyful", image: portrait,
+                                speech: speechSamples)   // 16 kHz mono
+let backend = avatar.inferenceBackend()   // NFKInputImage and NFKInputAudio in, NFKOutputVideo out
+```
+
+The transformer is distilled to four Euler steps at a shift of 11 without guidance; it is 37.8 GB at bfloat16 and
+shares its stage with the autoencoder and the CLIP vision tower. The sampler and the speech front end are at reference
+parity against SkyReels-V3's own `TalkingAvatarPipeline` and audio preprocessing over a small random release in the
+released layout.
+
 ### V-JEPA 2 video features (`NFKMLXVJEPA2`)
 
 V-JEPA 2 is a self-supervised video encoder: a clip (or a single image) becomes a mean-pooled feature

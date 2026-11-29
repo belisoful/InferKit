@@ -2101,6 +2101,32 @@
 	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSkyReelsV3ExtensionGenerator.modelName]);
 }
 
+// SkyReels V3 talking avatar: the factories, the frames call, and the registry name.
+- (void)testObjectiveCReachesSkyReelsV3Avatar
+{
+	for (NSString *selector in @[ @"generatorWithDirectoryURL:error:", @"generatorWithDirectoryURL:residency:error:",
+								  @"generatorWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"generatorWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"backendWithDirectoryURL:error:", @"backendWithDirectoryURL:residency:error:",
+								  @"backendWithDirectoryURL:residency:precision:quantizationBits:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:error:",
+								  @"backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:", @"register" ]) {
+		XCTAssertTrue([NFKMLXSkyReelsV3AvatarGenerator respondsToSelector:NSSelectorFromString(selector)], @"+%@", selector);
+	}
+	for (NSString *selector in @[ @"inferenceBackend", @"framesForPrompt:image:speech:negativePrompt:seed:error:",
+								  @"addAdapterAtURL:scale:error:", @"removeAdapters", @"adapterCount", @"setSteps:",
+								  @"setShift:", @"setTextGuidance:", @"setAudioGuidance:", @"setFramesPerClip:",
+								  @"setMotionFrames:", @"setDroppedFrames:", @"setMaximumFrames:", @"setResolution:",
+								  @"setConnectionPrompt:", @"framesPerSecond", @"quantizationBits", @"streamedLayerCount",
+								  @"holdsStagesResident" ]) {
+		XCTAssertTrue([NFKMLXSkyReelsV3AvatarGenerator instancesRespondToSelector:NSSelectorFromString(selector)], @"-%@", selector);
+	}
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.audioGuidanceScale, @"NFKMLXParameterAudioGuidanceScale");
+	[NFKMLXReferenceModels registerAll];
+	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSkyReelsV3AvatarGenerator.modelName]);
+}
+
 // Krea Realtime: the factories, the streaming session, and the registry name.
 - (void)testObjectiveCReachesKreaRealtime
 {

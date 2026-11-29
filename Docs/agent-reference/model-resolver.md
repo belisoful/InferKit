@@ -258,6 +258,9 @@ The loaders below read one release, or a model type no judge can tell apart, and
   diffusion forcing is another: its loader reads the Wan transformer config and refuses a `_class_name` other than
   `SkyReelsV2Transformer3DModel`. SkyReels V3 reference-to-video is a third: its loader refuses a `_class_name` other than
   `SkyReelsC1WanI2v3DModel`.
+- SkyReels V3's talking avatar (`NFKMLXSkyReelsV3AvatarGenerator`). Its `config.json` is the original Wan code's (`WanModel`,
+  `model_type` `i2v`), which Wan-AI's own image-to-video releases state byte for byte; the audio sizes it reads are
+  defaults no configuration states, so no judge tells it apart.
 - SkyReels V3 video extension (`NFKMLXSkyReelsV3ExtensionGenerator`). Its two transformers' `config.json` files are the
   original Wan code's (`WanModel`, `model_type` `t2v`), which Wan-AI's own Wan 2.1 releases state byte for byte, so no
   judge tells them apart; the loader reads `transformer/` and `shot_transformer/` beside the original layout's root files.

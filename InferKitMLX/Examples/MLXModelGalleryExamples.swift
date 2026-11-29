@@ -1384,6 +1384,23 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(velocity.shape, [16, 3, 4, 6])
     }
 
+    func testAPortraitFrameListeningToItsSpeech() throws {
+        try requireMLXRuntime()
+        // The released generator assembles from its release directory through
+        // NFKMLXSkyReelsV3AvatarGenerator.generator(directoryURL:residency:), then video(forPrompt:image:speech:…) or
+        // inferenceBackend(). Here a tiny talking-avatar transformer reads two latent frames beside their condition, a
+        // portrait's CLIP tokens, and the wav2vec2 windows of the five video frames they stand for.
+        NFKMLXRandom.seed(41)
+        let net = NFKMLXSkyReelsV3AvatarNet(NFKMLXSkyReelsV3AvatarConfiguration(
+            dim: 48, heads: 2, layers: 2, ffnDim: 96, textDim: 10, imageDim: 16, audioBlocks: 2, audioChannels: 8,
+            audioIntermediate: 16, audioOutput: 16, audioTokens: 4))
+        let inputs = NFKMLXSkyReelsV3AvatarInputs(condition: MLXRandom.normal([20, 2, 4, 6]),
+                                                  imageFeatures: MLXRandom.normal([257, 16]),
+                                                  audio: MLXRandom.normal([5, 5, 2, 8]))
+        let velocity = net(MLXRandom.normal([16, 2, 4, 6]), text: MLXRandom.normal([512, 10]), t: 750, inputs: inputs)
+        XCTAssertEqual(velocity.shape, [16, 2, 4, 6])
+    }
+
     func testABlockAfterItsCacheIsRebuilt() throws {
         try requireMLXRuntime()
         // The released generator assembles from its release directory through

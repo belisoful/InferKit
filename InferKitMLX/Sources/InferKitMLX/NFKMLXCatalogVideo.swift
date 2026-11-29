@@ -209,7 +209,7 @@ enum NFKMLXCatalogVideo {
 
     static var generators: [NFKMLXCatalogEntry] {
         [ltxVideo] + ltx2Entries + wanEntries + wanExpertEntries + wanAnimateEntries + wanFunEntries + [wanVACEFun, wanS2V, wanDancer] + skyReelsEntries
-            + [selfForcing, kreaRealtime, skyReelsV3Reference, skyReelsV3Extension]
+            + [selfForcing, kreaRealtime, skyReelsV3Reference, skyReelsV3Extension, skyReelsV3Avatar]
     }
 
     /// The options a text-to-video generator reads.
@@ -809,6 +809,40 @@ enum NFKMLXCatalogVideo {
             license: .license(nil, name: "Skywork Community License", url: "https://huggingface.co/\(repository)/blob/main/LICENSE",
                               note: "Use restrictions apply."),
             source: NFKMLXCatalogImage.hubRelease(repository, components: NFKMLXSkyReelsV3ExtensionGenerator.releaseComponents),
+            residencies: NFKMLXCatalogImage.streamedStageResidencies)
+    }
+
+    /// SkyReels V3 talking avatar, under its repository's Skywork Community License.
+    static var skyReelsV3Avatar: NFKMLXCatalogEntry {
+        let repository = NFKMLXSkyReelsV3AvatarGenerator.releaseRepo
+        return NFKMLXCatalogImage.model(
+            NFKMLXSkyReelsV3AvatarGenerator.modelName, "SkyReels V3 A2V 19B", family: "skyreels-v3-a2v",
+            summary: "A Wan 2.1 image-to-video transformer with an audio cross-attention in every block, distilled to four steps, that films a portrait speaking a track for as long as the track runs.",
+            tasks: [NFKModelTaskVideoGeneration],
+            inputs: [NFKMLXCatalogImage.imageInput("The portrait to animate; it is resized and center-cropped to the closest of the release's sizes.",
+                                                   title: "Portrait"),
+                     .input(NFKInputAudio, required: true, title: "Speech",
+                            help: "The speech the portrait speaks, 16 kHz audio of at least 0.4 s; the video is as long as it."),
+                     .input(NFKInputPrompt, required: true, title: "Prompt", help: "A description of the opening clip."),
+                     .input(NFKInputNegativePrompt, title: "Negative prompt",
+                            help: "What to steer away from, read where a guidance is above 1; the release's own by default.")],
+            outputs: [clipOutput("The video as a QuickTime movie at 25 frames per second, the speech not muxed.")],
+            parameters: [
+                .option(NFKMLXGenerationParameterKey.resolution, kind: NFKModelOptionKindChoice, title: "Resolution",
+                        help: "The size table the video's size is picked from, by the portrait's shape.",
+                        defaultValue: "720P", choices: [("480P", "480P"), ("720P", "720P")]),
+                NFKMLXCatalogImage.seedOption(0),
+                NFKMLXCatalogImage.stepsOption(4),
+                NFKMLXCatalogImage.guidanceOption(1, help: "The text guidance weight; 1, the release's, runs one pass a step."),
+                .option(NFKMLXGenerationParameterKey.audioGuidanceScale, kind: NFKModelOptionKindNumber,
+                        title: "Speech guidance", help: "The speech's guidance weight; 1, the release's, runs one pass a step.",
+                        defaultValue: 1.0, minimum: 0),
+                .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
+                        help: "The shift of the sampler's schedule.", defaultValue: 11.0, minimum: 1),
+            ],
+            license: .license(nil, name: "Skywork Community License", url: "https://huggingface.co/\(repository)/blob/main/LICENSE",
+                              note: "Use restrictions apply."),
+            source: NFKMLXCatalogImage.hubRelease(repository, components: NFKMLXSkyReelsV3AvatarGenerator.releaseComponents),
             residencies: NFKMLXCatalogImage.streamedStageResidencies)
     }
 

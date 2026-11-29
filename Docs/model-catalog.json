@@ -68766,6 +68766,431 @@
       ]
     },
     {
+      "displayName" : "SkyReels V3 A2V 19B",
+      "engine" : "mlx",
+      "family" : "skyreels-v3-a2v",
+      "id" : "skyreels-v3-a2v-19b",
+      "inputModalities" : [
+        "image",
+        "audio",
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "The portrait to animate; it is resized and center-cropped to the closest of the release's sizes.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Portrait",
+          "valueType" : "image"
+        },
+        {
+          "help" : "The speech the portrait speaks, 16 kHz audio of at least 0.4 s; the video is as long as it.",
+          "key" : "audio",
+          "required" : true,
+          "title" : "Speech",
+          "valueType" : "audio"
+        },
+        {
+          "help" : "A description of the opening clip.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What to steer away from, read where a guidance is above 1; the release's own by default.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "name" : "Skywork Community License",
+        "note" : "Use restrictions apply.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/Skywork/SkyReels-V3-A2V-19B/blob/main/LICENSE"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency"
+      },
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "480P",
+              "value" : "480P"
+            },
+            {
+              "title" : "720P",
+              "value" : "720P"
+            }
+          ],
+          "default" : "720P",
+          "help" : "The size table the video's size is picked from, by the portrait's shape.",
+          "key" : "NFKMLXParameterResolution",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Resolution"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 4,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 1,
+          "help" : "The text guidance weight; 1, the release's, runs one pass a step.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "default" : 1,
+          "help" : "The speech's guidance weight; 1, the release's, runs one pass a step.",
+          "key" : "NFKMLXParameterAudioGuidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Speech guidance"
+        },
+        {
+          "default" : 11,
+          "help" : "The shift of the sampler's schedule.",
+          "key" : "NFKMLXParameterFlowShift",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Flow shift"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 54786244750,
+                "residentBytes" : 54786244750
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 80808156063,
+                "residentBytes" : 80808156063
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 43044062495,
+                "residentBytes" : 43044062495
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "video"
+      ],
+      "outputs" : [
+        {
+          "help" : "The video as a QuickTime movie at 25 frames per second, the speech not muxed.",
+          "key" : "video",
+          "required" : true,
+          "title" : "Clip",
+          "valueType" : "video"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "skyreels-v3-a2v-19b",
+      "requirements" : {
+        "minimumMemoryBytes" : 55692976225,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A Wan 2.1 image-to-video transformer with an audio cross-attention in every block, distilled to four steps, that films a portrait speaking a track for as long as the track runs.",
+      "tasks" : [
+        "video-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "SkyReels V3 A2V 19B",
+          "downloadBytes" : 54808020750,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "stored-dtype",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "checkpoint" : 11361920418
+                },
+                "id" : "models_t5_umt5-xxl-enc-bf16.pth",
+                "title" : "models_t5_umt5-xxl-enc-bf16.pth",
+                "widenedPrecision" : "float32"
+              },
+              {
+                "bytesByPrecision" : {
+                  "checkpoint" : 380261837
+                },
+                "id" : "chinese-wav2vec2-base",
+                "title" : "chinese-wav2vec2-base"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 43044062495,
+                  "checkpoint" : 43044062495,
+                  "float32" : 80808156063
+                },
+                "id" : "model",
+                "title" : "root, Wan2.1_VAE.pth, models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 55692976225,
+          "peakBytes" : 43044062495,
+          "precision" : "bfloat16",
+          "registryName" : "skyreels-v3-a2v-19b",
+          "residentBytes" : 43044062495,
+          "residentEstimate" : "stored-dtype",
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 11361920418,
+                "optional" : false,
+                "path" : "models_t5_umt5-xxl-enc-bf16.pth",
+                "role" : "weights",
+                "sha256" : "7cace0da2b446bbbbc57d031ab6cf163a3d59b366da94e5afe36745b746fd81d"
+              },
+              {
+                "bytes" : 4548313,
+                "optional" : false,
+                "path" : "google/umt5-xxl/spiece.model",
+                "role" : "tokenizer",
+                "sha256" : "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"
+              },
+              {
+                "bytes" : 16837417,
+                "optional" : true,
+                "path" : "google/umt5-xxl/tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "6e197b4d3dbd71da14b4eb255f4fa91c9c1f2068b20a2de2472967ca3d22602b"
+              },
+              {
+                "bytes" : 61728,
+                "optional" : true,
+                "path" : "google/umt5-xxl/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 6623,
+                "optional" : true,
+                "path" : "google/umt5-xxl/special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 250,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 507609880,
+                "optional" : false,
+                "path" : "Wan2.1_VAE.pth",
+                "role" : "weights",
+                "sha256" : "38071ab59bd94681c686fa51d75a1968f64e470262043be31f7a094e442fd981"
+              },
+              {
+                "bytes" : 4772359047,
+                "optional" : false,
+                "path" : "models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth",
+                "role" : "weights",
+                "sha256" : "628c9998b613391f193eb67ff68da9667d75f492911e4eb3decf23460a158c38"
+              },
+              {
+                "bytes" : 148414,
+                "optional" : false,
+                "path" : "diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1951,
+                "optional" : false,
+                "path" : "chinese-wav2vec2-base/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 160,
+                "optional" : false,
+                "path" : "chinese-wav2vec2-base/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 380261837,
+                "optional" : false,
+                "path" : "chinese-wav2vec2-base/pytorch_model.bin",
+                "role" : "weights",
+                "sha256" : "be2da40c9e7ae26bfc904a3ed79ebb9e8f060bec6dba85d6a6ae86114bc38901"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "fdad4053f492aba389b5a8c3c6982118c6a1ecf3",
+            "repository" : "Skywork/SkyReels-V3-A2V-19B",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "SkyReels V3 R2V 14B",
       "engine" : "mlx",
       "family" : "skyreels-v3-r2v",

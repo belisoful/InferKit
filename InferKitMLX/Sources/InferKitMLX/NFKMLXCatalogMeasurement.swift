@@ -315,6 +315,16 @@ extension NFKMLXLoadPlan {
         // SkyReels V3 reference-to-video holds a Wan release's stages, its transformer stored at bfloat16.
         "skyreels-v3-r2v": NFKMLXLoadPlan(precision: .stored, directories: ["text_encoder": .bfloat16, "vae": .float32],
                                           stages: [["text_encoder"], ["transformer", "vae"]]),
+        // SkyReels V3's talking avatar keeps the original layout's root files: its transformer shares a stage with the
+        // autoencoder and the CLIP vision tower.
+        "skyreels-v3-a2v": NFKMLXLoadPlan(precision: .stored,
+                                          directories: [NFKMLXWanOriginalRelease.textEncoderFile: .bfloat16,
+                                                        NFKMLXSkyReelsV3AvatarGenerator.wav2vec2Directory: .float32,
+                                                        NFKMLXWanOriginalRelease.wan21AutoencoderFile: .float32],
+                                          stages: [[NFKMLXWanOriginalRelease.textEncoderFile],
+                                                   [NFKMLXSkyReelsV3AvatarGenerator.wav2vec2Directory],
+                                                   ["", NFKMLXWanOriginalRelease.wan21AutoencoderFile,
+                                                    NFKMLXSkyReelsV3AvatarGenerator.imageEncoderFile]]),
         // SkyReels V3 video extension keeps the original layout's root files beside two transformers; a clip reads one,
         // a stage with the autoencoder.
         "skyreels-v3-v2v": NFKMLXLoadPlan(precision: .stored,
