@@ -64,7 +64,7 @@ enum NFKMLXCatalogLive {
         "depth-anything-3-small": [video(1280, 720, 191.70), video(1920, 1080, 204.34)],
         "depth-anything-v2-small": [video(1280, 720, 60.18), video(1920, 1080, 74.06)],
         "frcrn": [audio(48.98)],
-        "isnet": [video(1280, 720, 178.85, note: later, date: laterDate), video(1920, 1080, 205.75, note: later, date: laterDate)],
+        "isnet": [video(1280, 720, 175.52, date: laterDate), video(1920, 1080, 204.10, date: laterDate)],
         "gtcrn": [audio(15.26)],
         "modnet": [video(1280, 720, 137.20), video(1920, 1080, 302.63)],
         "nemotron-asr-streaming": [audio(30.96)],
@@ -76,7 +76,7 @@ enum NFKMLXCatalogLive {
         "rf-detr-small": [video(1280, 720, 29.46), video(1920, 1080, 37.67)],
         "robust-video-matting": [video(1280, 720, 52.45), video(1920, 1080, 81.91)],
         "robust-video-matting-resnet50": [video(1280, 720, 61.73), video(1920, 1080, 91.24)],
-        "rtdetr-v2-r18vd": [video(1280, 720, 37.37, note: later, date: laterDate), video(1920, 1080, 46.78, note: later, date: laterDate)],
+        "rtdetr-v2-r18vd": [video(1280, 720, 36.14, date: laterDate), video(1920, 1080, 45.51, date: laterDate)],
         "segformer-b0": [video(1280, 720, 102.18), video(1920, 1080, 268.66)],
         "silero-vad": [audio(0.849)],
         "swinir-lightweight-x2": [
@@ -99,10 +99,7 @@ enum NFKMLXCatalogLive {
 
     /// The live entries measured after ``measuredDate``, on the same machine, and the day of their measurements.
     static let laterEntries: Set<String> = ["isnet", "rtdetr-v2-r18vd"]
-    static let laterDate = "2026-11-27"
-
-    /// The note on each of ``laterEntries``' timings.
-    private static let later = "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures."
+    static let laterDate = "2026-11-29"
 
     /// The day of `identifier`'s measurements.
     static func measuredDate(of identifier: String) -> String {

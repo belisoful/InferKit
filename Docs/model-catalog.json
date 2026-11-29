@@ -24568,17 +24568,15 @@
           {
             "chip" : "Apple M1 Max",
             "height" : 720,
-            "measured" : "2026-11-27",
-            "milliseconds" : 178.84999999999999,
-            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "measured" : "2026-11-29",
+            "milliseconds" : 175.52000000000001,
             "width" : 1280
           },
           {
             "chip" : "Apple M1 Max",
             "height" : 1080,
-            "measured" : "2026-11-27",
-            "milliseconds" : 205.75,
-            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "measured" : "2026-11-29",
+            "milliseconds" : 204.09999999999999,
             "width" : 1920
           }
         ],
@@ -54736,17 +54734,15 @@
           {
             "chip" : "Apple M1 Max",
             "height" : 720,
-            "measured" : "2026-11-27",
-            "milliseconds" : 37.369999999999997,
-            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "measured" : "2026-11-29",
+            "milliseconds" : 36.140000000000001,
             "width" : 1280
           },
           {
             "chip" : "Apple M1 Max",
             "height" : 1080,
-            "measured" : "2026-11-27",
-            "milliseconds" : 46.780000000000001,
-            "note" : "Measured beside a background CPU load, so an upper bound beside the 2026-11-11 figures.",
+            "measured" : "2026-11-29",
+            "milliseconds" : 45.509999999999998,
             "width" : 1920
           }
         ],

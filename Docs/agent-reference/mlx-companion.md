@@ -1068,9 +1068,9 @@ analyzer by throughput, since its stream answers a unit before the analyzer has 
   `Tools/mlx-metallib.sh --release`). Each test skips in a debug build. A debug build's per-pixel conversion
   loops alone take about 2 s of BiSeNet's 2.2 s at 720p, against 89 ms for the whole request in release.
 - The 2026-11-11 figures are an M1 Max at rest. Per frame at 720p: detectors 17 to 30 ms, matting, depth, and
-  segmentation models 52 to 280 ms, Real-ESRGAN 673 ms, SwinIR 4.1 s. IS-Net (179 ms at 720p, 206 ms at 1080p)
-  and RT-DETRv2 R18vd (37 ms, 47 ms) were measured on 2026-11-27 on the same machine beside a background CPU
-  load, so their figures are upper bounds; v1 R18vd timed 36 ms and 45 ms at rest on 11-11 with the same geometry. Real-time factors per chunk: Silero VAD 0.027,
+  segmentation models 52 to 280 ms, Real-ESRGAN 673 ms, SwinIR 4.1 s. IS-Net (176 ms at 720p, 205 ms at 1080p)
+  and RT-DETRv2 R18vd (37 ms, 46 ms) were measured at rest on 2026-11-29 on the same machine; v1 R18vd timed
+  36 ms and 45 ms on 11-11 with the same geometry. Real-time factors per chunk: Silero VAD 0.027,
   Nemotron ASR Streaming 0.028, FRCRN 0.065, DeepFilterNet3 0.63, and GTCRN 0.95, which keeps up by 0.7 ms
   per 16 ms hop.
 
