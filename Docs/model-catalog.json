@@ -68906,8 +68906,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -68960,48 +68960,48 @@
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 25419261215,
+                "residentBytes" : 25419261215
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 20719314207,
+                "residentBytes" : 20719314207
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 18369340703,
+                "residentBytes" : 18369340703
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 16019367199,
+                "residentBytes" : 16019367199
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 13669393695,
+                "residentBytes" : 13669393695
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 43044062495,
-                "residentBytes" : 43044062495
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "2-bit",
               "value" : 2
@@ -69090,6 +69090,18 @@
                   "float32" : 80808156063
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 928324608,
+                  "checkpoint" : 928324608,
+                  "float32" : 1856649216
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 37132984320,
+                  "checkpoint" : 37132984320,
+                  "float32" : 74265968640
+                },
+                "layerCount" : 40,
+                "quantizableElements" : 18799788032,
                 "title" : "root, Wan2.1_VAE.pth, models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth"
               }
             ]
@@ -85836,8 +85848,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -85890,48 +85902,48 @@
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 12822057986,
-                "residentBytes" : 12822057986
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "2-bit",
               "value" : 2
@@ -86022,6 +86034,18 @@
                   "float32" : 22825276802
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 327313408,
+                  "checkpoint" : 327313408,
+                  "float32" : 654626816
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 9819402240,
+                  "checkpoint" : 9819402240,
+                  "float32" : 19638804480
+                },
+                "layerCount" : 30,
+                "quantizableElements" : 4964548608,
                 "title" : "root, Wan2.2_VAE.pth"
               }
             ]
@@ -86257,8 +86281,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -86311,48 +86335,48 @@
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 13310444546,
-                "residentBytes" : 13310444546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "2-bit",
               "value" : 2
@@ -86443,6 +86467,18 @@
                   "float32" : 23802049922
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 327313408,
+                  "checkpoint" : 327313408,
+                  "float32" : 654626816
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 9819402240,
+                  "checkpoint" : 9819402240,
+                  "float32" : 19638804480
+                },
+                "layerCount" : 30,
+                "quantizableElements" : 4964548608,
                 "title" : "root, Wan2.2_VAE.pth"
               }
             ]
@@ -86672,8 +86708,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -86726,48 +86762,48 @@
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 12819692546,
-                "residentBytes" : 12819692546
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "2-bit",
               "value" : 2
@@ -86858,6 +86894,18 @@
                   "float32" : 22820545922
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 327313408,
+                  "checkpoint" : 327313408,
+                  "float32" : 654626816
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 9819402240,
+                  "checkpoint" : 9819402240,
+                  "float32" : 19638804480
+                },
+                "layerCount" : 30,
+                "quantizableElements" : 4964548608,
                 "title" : "root, Wan2.2_VAE.pth"
               }
             ]
@@ -88990,8 +89038,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -89044,48 +89092,48 @@
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 17984559498,
+                "residentBytes" : 17984559498
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 13954009738,
+                "residentBytes" : 13954009738
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 11938734858,
+                "residentBytes" : 11938734858
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 33099121098,
-                "residentBytes" : 33099121098
+                "peakBytes" : 11361920418,
+                "residentBytes" : 11361920418
               },
               "title" : "2-bit",
               "value" : 2
@@ -89185,6 +89233,18 @@
                   "float32" : 65690632316
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 702788608,
+                  "checkpoint" : 702788608,
+                  "float32" : 1405577216
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 28111544320,
+                  "checkpoint" : 28111544320,
+                  "float32" : 56223088640
+                },
+                "layerCount" : 40,
+                "quantizableElements" : 16122199040,
                 "title" : "root, Wan2.1_VAE.pth"
               }
             ]

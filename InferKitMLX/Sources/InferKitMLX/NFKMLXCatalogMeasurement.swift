@@ -551,6 +551,7 @@ struct NFKMLXFactsRecipe {
     var keyValue: NFKMLXKeyValueRule? = nil
     var widenedStages: [String: String] = [:]
     /// The stages that stream their layers and pack their weights, empty where every stage with layers does.
+    /// A stage is named by its identifier or by its first directory, `""` for a release's root.
     var streamedStages: Set<String> = []
     /// The repeated layers a streamed load holds whatever its budget.
     var heldLayerCount = 0
@@ -611,6 +612,7 @@ struct NFKMLXVariantFacts {
             let pageable = recipe.pagesExperts
                 ? Self.bytesByPrecision(loads, tensors: measurement.expertBytes, opaque: [:]) : [:]
             let holdsBlocks = recipe.streamedStages.isEmpty || recipe.streamedStages.contains(split.identifier)
+                || split.directories.first.map(recipe.streamedStages.contains) == true
             var layerCount = 0
             var largestLayer = [String: NSNumber]()
             var layerTotal = [String: NSNumber]()

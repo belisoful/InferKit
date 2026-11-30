@@ -1760,10 +1760,10 @@
       "32" : "resident 17611493580 fits"
     },
     "skyreels-v3-a2v-19b/default" : {
-      "8" : "staged 43044062495 refused",
-      "16" : "staged 43044062495 refused",
-      "24" : "staged 43044062495 refused",
-      "32" : "staged 43044062495 refused"
+      "8" : "streamed 11361920418 refused",
+      "16" : "streamed 11361920418 refused",
+      "24" : "streamed 11361920418 refused",
+      "32" : "streamed 17979298079 fits"
     },
     "skyreels-v3-r2v-14b/default" : {
       "8" : "streamed 11361820672 refused",
@@ -2204,21 +2204,21 @@
       "32" : "streamed 17951466060 fits"
     },
     "wan2.2-fun-5b-control-camera/default" : {
-      "8" : "staged 13310444546 refused",
-      "16" : "staged 13310444546 refused",
-      "24" : "staged 13310444546 refused",
+      "8" : "streamed 11361920418 refused",
+      "16" : "streamed 11361920418 refused",
+      "24" : "streamed 11361920418 refused",
       "32" : "staged 13310444546 fits"
     },
     "wan2.2-fun-5b-control/default" : {
-      "8" : "staged 12822057986 refused",
-      "16" : "staged 12822057986 refused",
-      "24" : "staged 12822057986 refused",
+      "8" : "streamed 11361920418 refused",
+      "16" : "streamed 11361920418 refused",
+      "24" : "streamed 11361920418 refused",
       "32" : "staged 12822057986 fits"
     },
     "wan2.2-fun-5b-inp/default" : {
-      "8" : "staged 12819692546 refused",
-      "16" : "staged 12819692546 refused",
-      "24" : "staged 12819692546 refused",
+      "8" : "streamed 11361920418 refused",
+      "16" : "streamed 11361920418 refused",
+      "24" : "streamed 11361920418 refused",
       "32" : "staged 12819692546 fits"
     },
     "wan2.2-fun-a14b-control-camera/default" : {
@@ -2246,10 +2246,10 @@
       "32" : "streamed 17799442688 fits"
     },
     "wan2.2-s2v-14b/default" : {
-      "8" : "staged 33099121098 refused",
-      "16" : "staged 33099121098 refused",
-      "24" : "staged 33099121098 refused",
-      "32" : "staged 33099121098 refused"
+      "8" : "streamed 11361920418 refused",
+      "16" : "streamed 11361920418 refused",
+      "24" : "streamed 11361920418 refused",
+      "32" : "streamed 18340560330 fits"
     },
     "wan2.2-t2v-a14b/default" : {
       "8" : "streamed 11361820672 refused",

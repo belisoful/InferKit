@@ -941,6 +941,11 @@ Memory facts, load options, and presets (`NFKMLXCatalogOptions.swift`, 2026-10-1
   factory does not offer: experts only for an entry that pages, layers only for one that streams,
   quantizable elements only where the profile quantizes, the key-value cache only with a context option
   (a model without one would be estimated at its maximum context).
+- A profile's `streamedStages` names a stage by its identifier or by its first directory. A stage whose
+  first directory is the release's root (`""`) is identified as `model`, so the original Wan layout's
+  root transformer (Wan 2.2 S2V, the Fun 5B releases, SkyReels V3 A2V) is named `""`. A name that
+  matches neither leaves the stage without layers or quantizable elements, and its tier rows plan it
+  staged.
 - A stage whose directories load at different precisions states `"loaded"` bytes and the memory model's
   `stagePrecisions` names it; a uniform stage names its precision. The precision option, where declared,
   replaces `stagePrecisions` for the stages it governs: every stage, or the profile's `precisionStage`

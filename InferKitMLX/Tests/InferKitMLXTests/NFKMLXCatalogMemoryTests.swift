@@ -120,6 +120,17 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
         XCTAssertEqual(animate.stages.map(\.layerCount), [0, 40])
     }
 
+    func testARootTransformerStreamsItsBlocks() throws {
+        let s2v = try XCTUnwrap(try descriptor("wan2.2-s2v-14b").defaultVariant?.memoryFacts)
+        XCTAssertEqual(s2v.stages.map(\.identifier),
+                       [NFKMLXWanOriginalRelease.textEncoderFile, NFKMLXWanS2VGenerator.wav2vec2Directory, "model"])
+        XCTAssertEqual(s2v.stages.map(\.layerCount), [0, 0, 40])
+        XCTAssertEqual(s2v.stages.map { $0.quantizableElementCount > 0 }, [false, false, true])
+        let fun = try XCTUnwrap(try descriptor("wan2.2-fun-5b-inp").defaultVariant?.memoryFacts)
+        XCTAssertEqual(fun.stages.map(\.identifier), [NFKMLXWanOriginalRelease.textEncoderFile, "model"])
+        XCTAssertEqual(fun.stages.map(\.layerCount), [0, 30])
+    }
+
     // 48 blocks in each T5 stack, less block 0 of each and the other stream's read ahead.
     func testMADLADStreamsBothT5StacksAndHoldsWhatItsLoaderHolds() throws {
         let facts = try XCTUnwrap(try descriptor("madlad400-7b-mt").defaultVariant?.memoryFacts)
