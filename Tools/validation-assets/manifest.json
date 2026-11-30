@@ -3901,6 +3901,7 @@
         "Wan2.1_VAE.pth",
         "models_t5_umt5-xxl-enc-bf16.pth"
       ],
+      "config": {},
       "note": "Wan2.1-T2V-1.3B (Apache-2.0, @37ec5126) in the original layout, the base Self-Forcing's generator loads over: its config, umT5-XXL at bfloat16 with its tokenizer, and the Wan 2.1 autoencoder (11.9 GB). The transformer is not fetched; the generator checkpoint replaces it."
     },
     {
@@ -3911,6 +3912,7 @@
       "files": [
         "config.json"
       ],
+      "config": {},
       "note": "Wan2.1-T2V-14B (Apache-2.0, @a064a6c7): only the config the DMD trainer's teacher reads, which make_testdev.py reduces to the teacher's test-dev geometry."
     },
     {
