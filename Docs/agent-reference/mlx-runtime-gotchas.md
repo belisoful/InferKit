@@ -122,11 +122,17 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   - a convolution cache kept as an unevaluated slice of its window holds the layer's whole input
     projection: 152 MB a layer in Codestral Mamba, 9.3 GB over its 64 layers. Qwen3.5's gated delta-rule cache
     held its evaluated window the same way: 32.6 MB a layer in the 9B, 780 MB over its 24 linear layers
+  - a cached state that no output reads stays unevaluated and holds what it reads: under the reference
+    arithmetic, Qwen3.5's state after the last chunk reads that chunk's slice of the chunked rule's decayed keys,
+    so it holds the whole pass's (`heads × positions × keyWidth` float32 a layer) and the previous state until
+    the next pass. A 2,048-position test layer held 4,365 KiB after its pass, and 140 KiB once its output
+    depended on the state
   `depends(inputs:dependencies:)` orders the graph without an evaluation and holds under a gradient. Every 64
   steps the state depends on the window's outputs, and a layer's output depends on its cache's last inputs,
-  kept as an exact copy (`x * 1`; MLX donates an input buffer only within 16 KB of the output's size). The
-  values are unchanged. The six decoders' request peaks fell to 1.9 to 2.4 GiB above their weights, and
-  Qwen3.5 2B's and 9B's to 1.2 GiB (`hardware-and-model-sizing.md`, "Load overhead").
+  kept as an exact copy (`x * 1`; MLX donates an input buffer only within 16 KB of the output's size), and in
+  Qwen3.5 on its state as well. The values are unchanged. The six decoders' request peaks fell to 1.9 to
+  2.4 GiB above their weights, and Qwen3.5 2B's and 9B's to 1.2 GiB (`hardware-and-model-sizing.md`,
+  "Load overhead").
 - Never pass `padding:` to an mlx-swift pooling layer. `Pool.callAsFunction` (mlx-swift 0.31.6)
   builds its pad widths as `[0, 0] + padding + [0, 0]`, two entries too many: a four-axis input gets the
   first four, so a 2-D pool pads width and channels instead of height and width. It raises nothing —

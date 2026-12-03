@@ -463,12 +463,15 @@ final class NFKHybridLinearAttention: Module {
         let wideGate = gate.asType(.float32)
         let gated = (norm(read).asType(.float32) * (wideGate * sigmoid(wideGate))).asType(x.dtype)
         let output = outputProjection(gated.reshaped([batch, length, c.linearValueWidth]))
-        // The output waits on the cache's last inputs, so they are copied while the layer runs rather than
-        // when the cache is next read, and the window they come from is released with the layer.
-        guard let lastInputs = cache?.convolutionInputs else {
+        // The output waits on the cache's last inputs and state, so both are computed while the layer runs
+        // rather than when the cache is next read. The window the inputs come from is released with the layer,
+        // and so are the chunked rule's whole-pass intermediates, which the state after the last chunk reads and
+        // no output does.
+        let held = [cache?.convolutionInputs, cache?.state].compactMap { $0 }
+        guard !held.isEmpty else {
             return output
         }
-        return depends(inputs: [output], dependencies: [lastInputs])[0]
+        return depends(inputs: [output], dependencies: held)[0]
     }
 }
 

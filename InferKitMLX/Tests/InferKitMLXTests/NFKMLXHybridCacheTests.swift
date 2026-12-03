@@ -123,10 +123,12 @@ final class NFKMLXHybridCacheTests: XCTestCase {
         XCTAssertLessThan(worst(joined, stepped), 1e-4)
     }
 
-    // After a long cached pass the cache holds its state and the convolution's last three inputs alone. At 2,048
-    // positions of a 1,024-wide fused projection the layer's float32 convolution window is 8 MiB, which a slice
-    // kept as the last inputs would hold; the state is 128 KiB and the last inputs 12 KiB.
-    func testALongCachedPassKeepsOnlyTheConvolutionsLastInputs() throws {
+    // After a long cached pass the cache holds its state and the convolution's last three inputs alone, in both
+    // arithmetics. At 2,048 positions of a 1,024-wide fused projection the layer's float32 convolution window is
+    // 8 MiB, which a slice kept as the last inputs would hold. Under the reference arithmetic an unevaluated state
+    // reads the last chunk's slice of the chunked rule's decayed keys and holds the whole pass's, 4 MiB. The state
+    // is 128 KiB and the last inputs 12 KiB.
+    func testALongCachedPassKeepsOnlyItsStateAndTheConvolutionsLastInputs() throws {
         try requireMLXRuntime()
         let configuration = NFKMLXHybridConfiguration(
             hiddenSize: 256, layerCount: 1, intermediateSize: 256, vocabularySize: 16, headCount: 4,
@@ -138,19 +140,24 @@ final class NFKMLXHybridCacheTests: XCTestCase {
                                 to: layer)
         let hidden = MLXRandom.normal([1, 2048, configuration.hiddenSize])
         eval(layer.parameters().flattened().map(\.1) + [hidden])
-        var cache: NFKMLXHybridLinearCache? = NFKMLXHybridLinearCache()
-        NFKMLXGPU.clearCache()
-        do {
-            let output = layer(hidden, cache: cache)
-            eval(output)
+        defer { NFKMLXHalfPrecision.arithmetic = .fast }
+        for arithmetic in [NFKMLXArithmetic.fast, .reference] {
+            NFKMLXHalfPrecision.arithmetic = arithmetic
+            var cache: NFKMLXHybridLinearCache? = NFKMLXHybridLinearCache()
+            NFKMLXGPU.clearCache()
+            do {
+                let output = layer(hidden, cache: cache)
+                eval(output)
+            }
+            NFKMLXGPU.synchronize()
+            let withCache = NFKMLXGPU.activeMemory
+            cache = nil
+            NFKMLXGPU.synchronize()
+            let kept = withCache - NFKMLXGPU.activeMemory
+            print("VALIDATION hybrid linear long pass (\(arithmetic == .fast ? "fast" : "reference")): "
+                  + "the cache holds \(kept >> 10) KiB")
+            XCTAssertLessThan(kept, 1 << 20, "reference arithmetic: \(arithmetic == .reference)")
         }
-        NFKMLXGPU.synchronize()
-        let withCache = NFKMLXGPU.activeMemory
-        cache = nil
-        NFKMLXGPU.synchronize()
-        let kept = withCache - NFKMLXGPU.activeMemory
-        print("VALIDATION hybrid linear long pass: the cache holds \(kept >> 10) KiB")
-        XCTAssertLessThan(kept, 1 << 20)
     }
 
     // The pass length keeps the score budget and a whole number of the delta rule's chunks.
