@@ -38,6 +38,7 @@ Deprecation:
   is no longer fully supported.
 - Deprecation removes testing. It deletes no code or weights. A deprecated model stays in the source
   tree and in the model store (`/Volumes/InferKit Models`) until it is retired from support entirely.
+  Level 3 is the lowest support level and is not that step.
 
 ## Deprecation levels
 
@@ -50,6 +51,35 @@ Deprecation:
 
 A subsystem exemplar (see "Models kept as subsystem exemplars") cannot go below the level that keeps its
 subsystem tested on released weights.
+
+## Retired releases in the validation store
+
+A support level selects which tests run by default. It changes nothing in the validation store. The
+"retired" table in `NFKMLXSupportLevels` names a release's support level. It does not remove the release.
+
+- A retired release's files stay in the store at their current paths.
+- Its `Tools/validation-assets/manifest.json` entries and its `~/.inferkit-validation.json` keys stay, and
+  `fetch.py` keeps fetching it. `IK_TEST_RETIRED=1` runs the skipped tests against those same keys.
+- Removing, moving, or archiving a retired release's files needs the user's approval for that release. An
+  approved move also removes the release's manifest entries, or `fetch.py` downloads the files again.
+- A key can be read by a retired release's tests and also by live tests. Grep the key across
+  `InferKitMLX/Tests` and `Tools/` before acting on it.
+
+The store keys of the releases retired on 2026-11-28. On 2026-12-02, with the user's approval, the
+files behind the first column moved to `/Volumes/InferKit Models/io-retired/` in their store layout, and
+those keys left `~/.inferkit-validation.json`. Their tests skip even under `IK_TEST_RETIRED=1` until the
+keys point at the files again. The manifest entries that fetched them (the `U2NET` asset and the
+`TABLE_TRANSFORMER`, `RTDETR`, `RTDETR_R18VD`, `RTDETR_R34VD`, and `RTDETR_R101VD` releases) were removed
+in the same step, so `fetch.py` does not download them again. `IK_VAL_TABLE_TRANSFORMER_IMAGE` moved to the
+`TABLE_TRANSFORMER_V11_ALL` release. The `RIFE` asset stays, because `IK_VAL_RIFE` stays. The second
+column's keys stay in the store.
+
+| Model | Keys read only by tests that skip by default | Keys that live tests still read |
+| --- | --- | --- |
+| U²-Net | `IK_VAL_U2NET`, `IK_VAL_U2NETP`, `IK_PARITY_U2NET`, `IK_PARITY_U2NETP`, `IK_RAW_U2NET` | none |
+| RIFE HDv3 | `IK_PARITY_RIFE`, `IK_PARITY_RIFE_ODD`, `IK_RAW_RIFE` | `IK_VAL_RIFE`: its file is also `IK_TRIAGE_RIFE`, which `NFKMLXCheckpointTriageTests` reads |
+| RT-DETR v1 | `IK_VAL_RTDETR`, `IK_VAL_RTDETR_R18VD`, `IK_VAL_RTDETR_R34VD`, `IK_VAL_RTDETR_R101VD`, `IK_PARITY_RTDETR_REAL`, `IK_PARITY_RTDETR_R18VD`, `IK_PARITY_RTDETR_R34VD`, `IK_PARITY_RTDETR_R101VD` | `IK_PARITY_RTDETR` (the tiny oracle), `IK_PARITY_RTDETR_LOSS`, `IK_PARITY_RTDETR_TRAINING`, `IK_PARITY_RTDETR_TRAINING_SETUP` |
+| Table Transformer structure v1 | `IK_VAL_TABLE_TRANSFORMER`, `IK_PARITY_TABLE_TRANSFORMER` | `IK_VAL_TABLE_TRANSFORMER_IMAGE` (shared with v1.1), `IK_TABLE_TRANSFORMER_SRC` (the oracle source) |
 
 ## How a candidate is chosen
 
@@ -214,5 +244,5 @@ HunyuanVideo-1.5 stores each transformer variant as 33.3 GB of float32, about 17
 ## Open work
 
 - A precision audit: which families ship bfloat16 and float32 and which smaller formats they could take.
-- The validation store keeps the retired releases' weights. Removing them needs the
-  approval of the validation store's maintainer.
+- The validation store keeps the retired releases' weights (see "Retired releases in the validation
+  store"). Removing them waits on the user's approval, release by release.

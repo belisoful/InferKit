@@ -555,6 +555,16 @@ A release prints `ready` only when every file landed; a failed file names its ow
 `Tools/validation-assets/test_fetch.py` covers the helper and the loop against a fake curl and a fake
 listing, so it runs without a network.
 
+### Retired releases stay in the store
+
+A release at support level 3 (`NFKMLXSupportLevels.retired`) keeps its files, its manifest entries, and
+its keys. Its released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them against the same
+keys. Removing, moving, or archiving its files waits on the user's approval for that release. Approved
+moves go to `/Volumes/InferKit Models/io-retired/` in the store layout, their keys leave the key file,
+and their manifest entries leave `manifest.json`, so `fetch.py` does not fetch them again.
+The keys each retired release reads, the ones live tests share, and the moves made are in
+`Docs/removal-candidates.md` ("Retired releases in the validation store").
+
 ### What the key file already resolves stays where it is
 
 The store spans two trees on the InferKit Models volume (`inferkit-validation/`, the root `fetch.py`

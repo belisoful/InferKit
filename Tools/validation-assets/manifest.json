@@ -34,17 +34,6 @@
       ]
     },
     {
-      "key": "U2NET",
-      "file": "u2net.safetensors",
-      "raw": "u2net.pth",
-      "bytes": 176290937,
-      "url": "https://huggingface.co/Carve/u2net-universal/resolve/main/full_weights.pth",
-      "converter": "u2net-to-safetensors",
-      "config": [
-        "IK_VAL_U2NET"
-      ]
-    },
-    {
       "key": "WHISPER",
       "file": "whisper-tiny.safetensors",
       "raw": "whisper_tiny.pt",
@@ -2981,22 +2970,6 @@
       "note": "TrOCR small-stage1 (microsoft/trocr-small-stage1, Microsoft, MIT). A DeiT-small encoder (a distillation token after the class token, query/key/value bias) and a 256-wide 6-layer decoder over XLM-R's SentencePiece vocabulary (64,044 ids); the processor resamples bicubic. Record: `run_reference.py trocr <dir>/record.safetensors --checkpoint <dir> --size 384 --image <line image>` under llmvenv. The oracle needs protobuf >= 3.20 (transformers converts the slow XLM-R tokenizer to a fast one) and the llm env pins 3.19.6 for descript-audiotools: run it with PYTHONPATH=<root>/protobuf-4 (`pip install --target <root>/protobuf-4 protobuf==4.25.3`)."
     },
     {
-      "key": "TABLE_TRANSFORMER",
-      "repo": "microsoft/table-transformer-structure-recognition",
-      "directory": "table-transformer",
-      "files": [
-        "config.json",
-        "preprocessor_config.json",
-        "model.safetensors"
-      ],
-      "config": {
-        "IK_VAL_TABLE_TRANSFORMER": "table-transformer",
-        "IK_PARITY_TABLE_TRANSFORMER": "table-transformer/record.safetensors",
-        "IK_VAL_TABLE_TRANSFORMER_IMAGE": "/Volumes/InferKit Models/inferkit-validation/table_structure.png"
-      },
-      "note": "Table Transformer (microsoft/table-transformer-structure-recognition, Microsoft, MIT), ~110 MB float32, table-structure recognition (a vanilla DETR: a timm ResNet-18 backbone with frozen batch norm, a normalized 2D sine position embedding, a pre-norm encoder-decoder over 125 object queries, and the class / box heads). The oracle is the transformers-NATIVE TableTransformerForObjectDetection with its DETR image processor: `run_reference.py table_transformer --checkpoint <dir> --size 800 --image table_structure.png` records the preprocessed pixels, the ResNet-18 feature map, the encoder and decoder outputs, the class logits, the predicted boxes, and the post-processed detections. IK_VAL_TABLE_TRANSFORMER is the release directory; IK_PARITY_TABLE_TRANSFORMER is the record. IK_VAL_TABLE_TRANSFORMER_IMAGE is a locally rendered grid table (any table crop works; the backend test asserts the port finds a table with its rows and columns). Ported at reference parity (backbone 1.0000001, encoder 0.9999998, decoder 1.0, logits 0.9999999, boxes 0.99999994); the pre-norm placement is the one difference from post-norm DETR. Offline-only to customize."
-    },
-    {
       "key": "TABLE_TRANSFORMER_DETECTION",
       "repo": "microsoft/table-transformer-detection",
       "directory": "table-transformer-detection",
@@ -3024,7 +2997,8 @@
       "config": {
         "IK_VAL_TABLE_TRANSFORMER_V11_ALL": "",
         "IK_PARITY_TABLE_TRANSFORMER_V11_ALL": "record.safetensors",
-        "IK_PARITY_TABLE_TRANSFORMER_V11_ALL_LOSS": "loss_record.safetensors"
+        "IK_PARITY_TABLE_TRANSFORMER_V11_ALL_LOSS": "loss_record.safetensors",
+        "IK_VAL_TABLE_TRANSFORMER_IMAGE": "/Volumes/InferKit Models/inferkit-validation/table_structure.png"
       },
       "note": "Table Transformer structure recognition v1.1 (all; microsoft/table-transformer-structure-recognition-v1.1-all, Microsoft, MIT), ~110 MB: the v1.0 structure model's geometry (125 queries, six classes) with transformers' own ResNet-18 backbone (`use_timm_backbone` false, keys under `embedder` / `encoder.stages`) and a preprocessor of `longest_edge` 800 only, which transformers 4.57's DetrImageProcessor rejects; the port resizes the longest edge to 800 as the official repo's MaxResize does. Record: `run_reference.py table_transformer <dir>/record.safetensors --checkpoint <dir> --size 800 --image table_structure.png`. The fine-tuning objective's record: `run_reference.py table_transformer_loss <dir>/loss_record.safetensors --checkpoint <dir> --image table_structure.png` (IK_TABLE_TRANSFORMER_SRC set)."
     },
@@ -4247,20 +4221,6 @@
       "note": "T5-XXL v1.1 text encoder for LTX-Video (also the text encoder family for Wan/PixArt/SD3/Flux). ~19 GB fp32 sharded. Loads directly (keys mirror T5EncoderModel). Parity via run_reference.py ltx_t5 under the ltx oracle env."
     },
     {
-      "key": "RTDETR",
-      "repo": "PekingU/rtdetr_r50vd",
-      "directory": "raw/rtdetr-r50vd",
-      "files": [
-        "config.json",
-        "preprocessor_config.json",
-        "model.safetensors"
-      ],
-      "config": {
-        "IK_VAL_RTDETR": ""
-      },
-      "note": "RT-DETR r50vd object detector (Apache-2.0, the license-clean YOLO alternative). 172 MB single-file. Loads directly through NFKMLXRTDetr.loadWeights (model. prefix stripped, tied top-level heads and num_batches_tracked dropped, stage-1 stride-1 shortcut re-indexed). Real-weights parity via run_reference.py rtdetr_real under the llm oracle env; the tiny-config architecture parity is run_reference.py rtdetr (no weights)."
-    },
-    {
       "key": "RFDETR",
       "repo": "Roboflow/rf-detr-base",
       "directory": "raw/rf-detr-base",
@@ -4718,48 +4678,6 @@
         "IK_VAL_DEPTH3_LARGE_WEIGHTS": "model.safetensors"
       },
       "note": "Depth Anything 3 LARGE (vitl: 1024/24/16, hooks 11/15/19/23, alternation from block 8, DualDPT 256 over [256,512,1024,1024]; `.large`, CC-BY-NC). All 637 tensors load, every branch (depth, aux/ray, cam_dec, cam_enc). Record as DA3_BASE with IK_DEPTH3_VARIANT=large -> IK_PARITY_DEPTH3_LARGE, with the same aux/ray/camera seams."
-    },
-    {
-      "key": "RTDETR_R18VD",
-      "repo": "PekingU/rtdetr_r18vd",
-      "directory": "raw/rtdetr-r18vd",
-      "files": [
-        "config.json",
-        "preprocessor_config.json",
-        "model.safetensors"
-      ],
-      "config": {
-        "IK_VAL_RTDETR_R18VD": ""
-      },
-      "note": "RT-DETR r18vd: basic-block ResNet-18-vd, half CSP expansion, a three-layer decoder (`.r18vd`). Record: `run_reference.py rtdetr_real --checkpoint <this directory> --image subject384.jpg --size 640` (llm env) -> IK_PARITY_RTDETR_R18VD."
-    },
-    {
-      "key": "RTDETR_R34VD",
-      "repo": "PekingU/rtdetr_r34vd",
-      "directory": "raw/rtdetr-r34vd",
-      "files": [
-        "config.json",
-        "preprocessor_config.json",
-        "model.safetensors"
-      ],
-      "config": {
-        "IK_VAL_RTDETR_R34VD": ""
-      },
-      "note": "RT-DETR r34vd: basic-block ResNet-34-vd, a four-layer decoder (`.r34vd`). Record: `run_reference.py rtdetr_real --checkpoint <this directory> --image subject384.jpg --size 640` (llm env) -> IK_PARITY_RTDETR_R34VD."
-    },
-    {
-      "key": "RTDETR_R101VD",
-      "repo": "PekingU/rtdetr_r101vd",
-      "directory": "raw/rtdetr-r101vd",
-      "files": [
-        "config.json",
-        "preprocessor_config.json",
-        "model.safetensors"
-      ],
-      "config": {
-        "IK_VAL_RTDETR_R101VD": ""
-      },
-      "note": "RT-DETR r101vd: ResNet-101-vd with a 384-wide hybrid encoder (`.r101vd`). Record: `run_reference.py rtdetr_real --checkpoint <this directory> --image subject384.jpg --size 640` (llm env) -> IK_PARITY_RTDETR_R101VD."
     },
     {
       "key": "RTDETR_V2_R18VD",
