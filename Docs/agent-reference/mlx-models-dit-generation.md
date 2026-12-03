@@ -276,6 +276,43 @@ arithmetic as before.
   (connectors), and 41.6 GB (transformer, decoders, vocoder), and every stage fits a 512 GB Mac resident at
   float32.
 
+  **The distilled sampler: diffusers and ltx-pipelines disagree** (checked 2026-12-02). The port steps the
+  distilled transformer with plain Euler, as diffusers does. The release's scheduler is
+  `FlowMatchEulerDiscreteScheduler` with `stochastic_sampling` false, unchanged from 4791a11 through 6c8059af
+  (2026-11-30). The model card's distilled snippets and `LTX2DFRPipeline`'s stages 1 and 2 and its epilogue
+  step it as given. Lightricks' ltx-pipelines samples the same checkpoint generation ancestrally. From its
+  1.4.0 release (2026-09-29, unchanged at `main` c3a7efb1, 2026-11-24), `DistilledPipeline` and `DFRPipeline`
+  read the transformer checkpoint's `model_version` metadata (`should_use_ancestral_sampler`, from 2.5). They
+  then run every distilled pass through `euler_ancestral_denoising_loop` at `eta` 1 and `s_noise` 1: both
+  stages of the two-stage recipe, and DFR's stages 1 and 2 and its epilogue. The changelog states that output
+  for those checkpoints changes. DFR's temporal tiles stay at `eta` 0.5 in both references. The native
+  checkpoints (`Lightricks/LTX-2.5` at 69ecadd: the distilled and dev transformers and the distilled LoRA)
+  state `model_version` 2.5.0, so ltx-pipelines samples them ancestrally. The diffusers shards carry only
+  `format: pt`, and ltx-pipelines does not read the diffusers layout. The port therefore matches diffusers'
+  sampler and not ltx-pipelines' sampler for this checkpoint.
+
+  The ancestral step is `ltx_core`'s `EulerAncestralDiffusionStep`, with `α = 1 − σ`:
+  - `σ↓ = σₙ (1 + (σₙ / σ − 1) η)`, which is `σₙ² / σ` at `η` 1;
+  - `x ← (σ↓ / σ) x + (1 − σ↓ / σ) x̂₀`;
+  - `x ← (αₙ / α↓) x + s_noise · √max(σₙ² − σ↓² αₙ² / α↓², 0) · ε`;
+  - a terminal zero sigma returns `x̂₀`.
+
+  Each pass seeds its own generator (the seed plus 10000 for stage 1, 20000 for stage 2, and 30000 for DFR's
+  epilogue). Each step draws `ε` at bfloat16, video before audio. The conditioning mask is re-applied after
+  the renoise, and the state is rounded to bfloat16 after each step, as the reference's plain Euler loop also
+  does. `NFKMLXLTX2AncestralScheduler` (DFR's temporal round, held to diffusers' `LTXEulerAncestralRFScheduler`)
+  computes the same step, except that it adds 1e-12 to `α↓` in its two denominators and ltx-core does not.
+  Noise from two frameworks never matches draw for draw, so a parity oracle injects `ε`.
+
+  Recommendation: offer the ancestral sampler as an option on the distilled `ltx-2.5` paths, measured against
+  `euler_ancestral_denoising_loop` with injected noise. Those paths are the single-stage default, both stages
+  of the two-stage recipe, and DFR's stages 1 and 2 and its epilogue. Keep plain Euler as the default, because
+  `Lightricks/LTX-2.5-Diffusers`, the release the port reads, still names it. Make ancestral the default if
+  the diffusers release adopts it or if the user prefers to follow ltx-pipelines. The option needs an `@objc`
+  request key in `NFKMLXLTX2ParameterKey` and a sampler switch on `NFKMLXLTX2Generator`. It reuses
+  `NFKMLXLTX2AncestralScheduler` at `eta` 1, with per-pass seed offsets matching the reference's. `ltx-2.5-full`
+  is unaffected, because ltx-pipelines' dev pipelines keep their own samplers.
+
   The generator tells the releases apart by the transformer's two switches, and the registry refuses one
   release's directory under the other's name.
 
