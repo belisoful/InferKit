@@ -317,7 +317,7 @@ arithmetic as before.
     the `ltxtrain` environment): ltx-pipelines' own `euler_ancestral_denoising_loop` at `eta` 1 and seed
     59 + 10000 drives the tiny diffusers transformer of `ltx2_pipeline25` with each step's recorded call, at
     float32 state, and records every `ε` it draws. The port replays the four draws and the starting states:
-    video FIGURE_VIDEO, audio FIGURE_AUDIO after the last step. Stage 2 runs the same `denoise` through
+    video 0.9999999999999873, audio 0.9999999999999939 after the last step. Stage 2 runs the same `denoise` through
     `refine`.
   - DFR's unfrozen soundtrack under the ancestral sampler (`testTheAncestralSamplerStepsADFRPassAndItsSoundtrack`):
     `eta` 0 reproduces the Euler pass exactly and draws nothing; `eta` 1 draws video then audio per step.
