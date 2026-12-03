@@ -27245,6 +27245,24 @@
         {
           "choices" : [
             {
+              "title" : "Euler",
+              "value" : 0
+            },
+            {
+              "title" : "Euler ancestral",
+              "value" : 1
+            }
+          ],
+          "default" : 0,
+          "help" : "Euler steps as diffusers samples, or Euler-ancestral steps that renoise at every step, as Lightricks' ltx-pipelines samples LTX-2.5's distilled transformer.",
+          "key" : "NFKMLXLTX2ParameterSampler",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Sampler"
+        },
+        {
+          "choices" : [
+            {
               "title" : "Automatic",
               "value" : "automatic"
             },
@@ -27797,6 +27815,24 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Guidance rescale"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Euler",
+              "value" : 0
+            },
+            {
+              "title" : "Euler ancestral",
+              "value" : 1
+            }
+          ],
+          "default" : 0,
+          "help" : "Euler steps as diffusers samples, or Euler-ancestral steps that renoise at every step, as Lightricks' ltx-pipelines samples LTX-2.5's distilled transformer.",
+          "key" : "NFKMLXLTX2ParameterSampler",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Sampler"
         },
         {
           "default" : false,
@@ -28390,6 +28426,24 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Guidance rescale"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Euler",
+              "value" : 0
+            },
+            {
+              "title" : "Euler ancestral",
+              "value" : 1
+            }
+          ],
+          "default" : 0,
+          "help" : "Euler steps as diffusers samples, or Euler-ancestral steps that renoise at every step, as Lightricks' ltx-pipelines samples LTX-2.5's distilled transformer.",
+          "key" : "NFKMLXLTX2ParameterSampler",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Sampler"
         },
         {
           "default" : false,
@@ -29066,6 +29120,24 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Guidance rescale"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Euler",
+              "value" : 0
+            },
+            {
+              "title" : "Euler ancestral",
+              "value" : 1
+            }
+          ],
+          "default" : 0,
+          "help" : "Euler steps as diffusers samples, or Euler-ancestral steps that renoise at every step, as Lightricks' ltx-pipelines samples LTX-2.5's distilled transformer.",
+          "key" : "NFKMLXLTX2ParameterSampler",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Sampler"
         },
         {
           "default" : false,
