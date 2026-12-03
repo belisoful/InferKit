@@ -452,6 +452,38 @@ final class NFKMLXReleaseDownloadProgressTests: XCTestCase {
         XCTAssertTrue(NFKStubReleaseProtocol.requests.isEmpty, "nothing is fetched")
     }
 
+    func testTheCatalogCallFailsAtOnceForAVariantTheModelDoesNotHave() throws {
+        NFKStubReleaseProtocol.serve(repo: repo, files: files)
+        let name = "release-progress-\(UUID().uuidString)"
+        nonisolated(unsafe) var buildCount = 0
+        NFKMLXModelRegistry.register(name: name) { _ in
+            buildCount += 1
+            return NFKPassthroughBackend()
+        }
+        defer { NFKMLXModelRegistry.unregisterModel(named: name) }
+        let source = NFKModelSource(kind: NFKModelSourceKindHuggingFace, repository: repo, revision: nil, url: nil,
+                                    layout: NFKModelSourceLayoutDirectory,
+                                    files: [NFKModelFile(path: "config.json", role: NFKModelFileRoleConfig)],
+                                    requiresConversion: false, extensions: nil)
+        let model = try descriptor(registryName: name, source: source)
+        let done = expectation(description: "refusal")
+        nonisolated(unsafe) var refusal: Error?
+        let download = NFKMLXReleaseDownload.using(hub) {
+            NFKMLXHub.backend(for: model, variant: "absent", cacheDirectoryURL: nil, progressHandler: nil) { built, error in
+                XCTAssertNil(built)
+                refusal = error
+                done.fulfill()
+            }
+        }
+        wait(for: [done], timeout: 5)
+        let error = try XCTUnwrap(refusal as NSError?)
+        XCTAssertEqual(error.code, NFKInferenceError.error_InferenceNotReady.rawValue)
+        XCTAssertEqual(error.localizedDescription, "release-model has no variant absent", "no fallback to the default variant")
+        XCTAssertEqual(download.state.rawValue, NFKDownloadState.failed.rawValue)
+        XCTAssertTrue(NFKStubReleaseProtocol.requests.isEmpty, "nothing is fetched")
+        XCTAssertEqual(buildCount, 0)
+    }
+
     func testTheFactoryHubIsTheOneTheFactoriesUse() {
         let folder = cache.appendingPathComponent("factories")
         XCTAssertEqual(NFKMLXHub.hub(cacheDirectoryURL: folder).cacheDirectoryURL, folder)
