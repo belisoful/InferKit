@@ -187,7 +187,8 @@ extension NFKMLXLTX2Generator {
             text: text, audioText: audioText, frames: frames, latentHeight: height / 2 / 32, latentWidth: width / 2 / 32,
             frameRate: frameRate, sigmas: stageOneSigmas,
             conditions: try conditions(width: width / 2, height: height / 2, frames: canvasFrames), schedule: schedule,
-            sequenceNoise: draw, audioNoise: draw, onStep: reporter(reported))
+            ancestral: ancestralSampling(seed: seed, pass: .stageOne), sequenceNoise: draw, audioNoise: draw,
+            onStep: reporter(reported))
         reported += stageOneSigmas.count
         let (video, slots) = try staging.use(paths.spatialUpsampler!) { upsampler -> (MLXArray, MLXArray) in
             let up = (NFKMLXLTX2Pipeline.upsampled(first.video, by: upsampler),
@@ -201,7 +202,8 @@ extension NFKMLXLTX2Generator {
             frameRate: frameRate, sigmas: NFKMLXLTX2Pipeline.refinementSigmas, latents: video, audio: first.audio,
             slotInitials: slots, slotPositions: first.positions, reference: detailing ? first.video : nil,
             conditions: try conditions(width: width, height: height, frames: canvasFrames), schedule: schedule,
-            sequenceNoise: draw, audioNoise: draw, onStep: reporter(reported))
+            ancestral: ancestralSampling(seed: seed, pass: .stageTwo), sequenceNoise: draw, audioNoise: draw,
+            onStep: reporter(reported))
         reported += NFKMLXLTX2Pipeline.refinementSigmas.count
         NFKMLXLTX2LoRA.setStrength(0, in: pipeline.transformer)
 
@@ -258,7 +260,8 @@ extension NFKMLXLTX2Generator {
                 guidanceKeyframes: (rebuilt, result.positions, NFKMLXLTX2DFR.epilogueKeyframeStrength),
                 conditions: try conditions(width: upsampled.dim(3) * 32, height: upsampled.dim(2) * 32,
                                            frames: result.canvasFrames), tiles: tiles,
-                schedule: schedule, sequenceNoise: draw, audioNoise: draw, onStep: reporter(reported))
+                schedule: schedule, ancestral: ancestralSampling(seed: seed, pass: .epilogue), sequenceNoise: draw,
+                audioNoise: draw, onStep: reporter(reported))
             NFKMLXLTX2LoRA.setStrength(0, in: pipeline.transformer)
         }
 

@@ -114,13 +114,15 @@ public final class NFKMLXLTX2Pipeline {
     /// positive's when classifier-free guidance runs; `perturbedBlocks` are the blocks spatio-temporal
     /// guidance perturbs. `schedule` is the release's flow schedule, and `sigmas`, where given, is the
     /// ramp it warps in place of the pipeline's `linspace(1, 1 / steps, steps)`; a distilled release
-    /// samples from its own sigmas and `steps` is then their count. `onStep` receives each completed
-    /// step's index.
+    /// samples from its own sigmas and `steps` is then their count. `ancestral`, where given, steps both
+    /// modalities with the Euler-ancestral sampler over the schedule's sigmas in place of the Euler step, the
+    /// video's renoise drawn before the audio's. `onStep` receives each completed step's index.
     public func denoise(video initialVideo: MLXArray, audio initialAudio: MLXArray, text: MLXArray,
                         audioText: MLXArray, frames: Int, height: Int, width: Int, audioFrames: Int,
                         frameRate: Float, steps: Int, videoGuidance: NFKMLXLTX2Guidance = .video,
                         audioGuidance: NFKMLXLTX2Guidance = .audio, perturbedBlocks: Set<Int>,
                         schedule: NFKMLXFlowMatchConfiguration = .ltxVideoPipeline, sigmas: [Float]? = nil,
+                        ancestral: NFKMLXLTX2AncestralSampling? = nil,
                         onStep: ((Int) -> Void)? = nil) throws -> (video: MLXArray, audio: MLXArray) {
         let usesText = videoGuidance.textScale > 1 || audioGuidance.textScale > 1
         let usesPerturbation = (videoGuidance.spatioTemporalScale > 0 || audioGuidance.spatioTemporalScale > 0)
@@ -136,6 +138,7 @@ public final class NFKMLXLTX2Pipeline {
             scheduler.setTimesteps(steps, sequenceLength: initialVideo.dim(1))
         }
         let steps = scheduler.timesteps.count
+        let ancestralScheduler = ancestral?.scheduler(scheduler.sigmas)
         var video = initialVideo.asType(.float32), audio = initialAudio.asType(.float32)
         let dtype = transformer.projIn.weight.dtype
 
@@ -188,8 +191,13 @@ public final class NFKMLXLTX2Pipeline {
             let audioVelocity = guidedVelocity(
                 audio, conditional: audioConditional, unconditional: usesText ? audioPair[0 ..< 1] : nil,
                 perturbed: perturbed?.1, isolated: isolated?.1, guidance: audioGuidance)
-            video = scheduler.step(velocity: videoVelocity, sample: video, index: index)
-            audio = scheduler.step(velocity: audioVelocity, sample: audio, index: index)
+            if let ancestral, let ancestralScheduler {
+                video = ancestralScheduler.step(velocity: videoVelocity, sample: video, index: index, noise: ancestral.noise)
+                audio = ancestralScheduler.step(velocity: audioVelocity, sample: audio, index: index, noise: ancestral.noise)
+            } else {
+                video = scheduler.step(velocity: videoVelocity, sample: video, index: index)
+                audio = scheduler.step(velocity: audioVelocity, sample: audio, index: index)
+            }
             eval(video, audio)
             try transformer.verifyStream()
             onStep?(index)

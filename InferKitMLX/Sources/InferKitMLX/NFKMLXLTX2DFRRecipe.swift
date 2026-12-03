@@ -9,6 +9,7 @@ import CoreGraphics
 import Foundation
 import InferKit
 import MLX
+import MLXRandom
 
 // The stages of LTX-2.5's DFR recipe over an `NFKMLXLTX2Pipeline`: one DFR pass (`LTX2DFRPipeline`), one
 // temporal refine round (`LTX2DFRTemporalRefinePipeline`), and the epilogue's keyframe rebuild. A caller
@@ -61,7 +62,8 @@ extension NFKMLXLTX2Pipeline {
     /// `slotInitials`. `latents` seeds the grid (a later stage's upsampled video). `audio` is renoised at
     /// `noiseScale` unless `freezesAudio`; nil draws it whole. `reference` is the IC-LoRA's half-size latent.
     /// `guidanceKeyframes` pins given keyframes (the epilogue's). `tiles` runs each step tile by tile.
-    /// `sequenceNoise` and `audioNoise` draw the starting noise, in the reference's order.
+    /// `sequenceNoise` and `audioNoise` draw the starting noise, in the reference's order. `ancestral`, where
+    /// given, steps the pass with the Euler-ancestral sampler in place of `schedule`'s Euler step.
     public func dfrPass(text: MLXArray, audioText: MLXArray, frames: Int, latentHeight: Int, latentWidth: Int,
                         frameRate: Float, sigmas: [Float], noiseScale given: Float? = nil, latents: MLXArray? = nil,
                         audio: MLXArray? = nil, freezesAudio: Bool = false, generatesSlots: Bool = true,
@@ -69,8 +71,9 @@ extension NFKMLXLTX2Pipeline {
                         referenceScale: Float = 2,
                         guidanceKeyframes: (latents: MLXArray, positions: [Int], strength: Float)? = nil,
                         conditions: [NFKMLXLTX2DFRCondition] = [], tiles: [NFKMLXLTX2DFRLayout.EpilogueTile]? = nil,
-                        schedule: NFKMLXFlowMatchConfiguration, sequenceNoise: ([Int]) -> MLXArray,
-                        audioNoise: ([Int]) -> MLXArray, onStep: ((Int) -> Void)? = nil) throws -> NFKMLXLTX2DFRResult {
+                        schedule: NFKMLXFlowMatchConfiguration, ancestral: NFKMLXLTX2AncestralSampling? = nil,
+                        sequenceNoise: ([Int]) -> MLXArray, audioNoise: ([Int]) -> MLXArray,
+                        onStep: ((Int) -> Void)? = nil) throws -> NFKMLXLTX2DFRResult {
         guard transformer.config.usesKeyframeEmbedding || !generatesSlots else {
             throw NFKMLXError.unsupportedConfiguration("DFR slots need a transformer with the keyframe embedding (LTX-2.5)")
         }
@@ -107,7 +110,8 @@ extension NFKMLXLTX2Pipeline {
         }
         let (packed, audioOut) = try NFKMLXLTX2DFR.denoise(
             sequence, audio: startAudio, transformer: transformer, text: text, audioText: audioText, sigmas: sigmas,
-            sampler: .euler(schedule), freezesAudio: freezesAudio, fps: fps, tilePlan: plan, onStep: onStep)
+            sampler: ancestral.map { .ancestral(eta: $0.eta) } ?? .euler(schedule), freezesAudio: freezesAudio, fps: fps,
+            tilePlan: plan, noise: ancestral?.noise ?? { MLXRandom.normal($0) }, onStep: onStep)
 
         let video = rawVideo(packed[0..., 0 ..< sequence.gridTokens]
             .reshaped([1, latentFrames, latentHeight, latentWidth, -1]))

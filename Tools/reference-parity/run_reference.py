@@ -27096,6 +27096,122 @@ def run_ltx2_pipeline25(image):
 MODELS["ltx2_pipeline25"] = run_ltx2_pipeline25
 
 
+def run_ltx2_ancestral(image):
+    """LTX-2.5's distilled sampling under Lightricks' Euler-ancestral sampler: `ltx2_pipeline25`'s tiny
+    pipeline (the same models, starting latents, and three distilled sigmas, unguided) with its denoising
+    loop replaced by ltx-pipelines' `euler_ancestral_denoising_loop` at `distilled.py`'s `ANCESTRAL_ETA` and
+    `ANCESTRAL_S_NOISE` (both 1), the state kept at float32.
+
+    The loop's denoiser calls the transformer as diffusers' `LTX2Pipeline` does at each step: the arguments
+    of the pipeline's own call at that step, with the latents replaced by the loop's state. It returns
+    `x − σ v` for each modality. The loop's generator is seeded at the pipeline seed (59) plus
+    `ANCESTRAL_NOISE_SEED_OFFSET`, and every renoise it draws (video before audio at each step, none at the
+    terminal sigma) is recorded in draw order as `ancestral.noise.<i>`. The record holds the starting states
+    (`ancestral.start.video`, `.audio`, the audio normalized as the pipeline normalizes it), the state after
+    every step (`ancestral.step<i>.video`, `.audio`), and the whole `ltx2_pipeline25` record.
+
+    ltx-pipelines is read from `IK_LTX2_PIPELINES_SRC` (default
+    `<validation root>/sources/refsrc/ltx2-e98f6d9/packages/ltx-pipelines/src`). Its media-file module imports
+    `OpenImageIO`, which the sampler never reaches; where the env lacks it, an empty module stands in. Runs
+    under the `ltxtrain` oracle env. `image` unused.
+    """
+    import importlib.abc
+    import importlib.machinery
+    import types
+    from diffusers.models.transformers.transformer_ltx2 import LTX2VideoTransformer3DModel
+
+    source = os.environ.get("IK_LTX2_PIPELINES_SRC") or os.path.join(
+        VALIDATION_ROOT, "sources", "refsrc", "ltx2-e98f6d9", "packages", "ltx-pipelines", "src")
+    if source not in sys.path:
+        sys.path.insert(0, source)
+
+    class EmptyMediaModule(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+        def find_spec(self, name, path, target=None):
+            if name.split(".")[0] != "OpenImageIO":
+                return None
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+
+        def create_module(self, spec):
+            return types.ModuleType(spec.name)
+
+        def exec_module(self, module):
+            module.__path__ = []
+
+    try:
+        import OpenImageIO  # noqa: F401
+    except ImportError:
+        sys.meta_path.append(EmptyMediaModule())
+    from ltx_core.types import DenoiseMask, LatentState
+    from ltx_pipelines.distilled import ANCESTRAL_ETA, ANCESTRAL_NOISE_SEED_OFFSET, ANCESTRAL_S_NOISE
+    from ltx_pipelines.utils.samplers import euler_ancestral_denoising_loop
+    from ltx_pipelines.utils.types import DenoisedLatentResult, VideoAudio
+
+    calls = []
+    original = LTX2VideoTransformer3DModel.forward
+
+    def recording(self, *args, **kwargs):
+        calls.append((self, dict(kwargs)))
+        return original(self, *args, **kwargs)
+
+    LTX2VideoTransformer3DModel.forward = recording
+    try:
+        run_ltx2_pipeline25(image)
+    finally:
+        LTX2VideoTransformer3DModel.forward = original
+    extra = dict(globals()["_extra"])
+    transformer = calls[0][0]
+    sigmas = extra["sigmas"].clone()
+    assert len(calls) == len(sigmas) - 1, "one unguided transformer call a step"
+
+    def state(latent):
+        return LatentState(latent=latent, denoise_mask=DenoiseMask(torch.ones(latent.shape[0], latent.shape[1], 1)),
+                           positions=torch.zeros(1), clean_latent=torch.zeros_like(latent))
+
+    steps = []
+
+    def denoiser(model, video_state, audio_state, schedule, step_index):
+        sigma = schedule[step_index]
+        arguments = dict(calls[step_index][1])
+        dtype = arguments["hidden_states"].dtype
+        arguments["hidden_states"] = video_state.latent.to(dtype)
+        arguments["audio_hidden_states"] = audio_state.latent.to(dtype)
+        with torch.no_grad():
+            velocity, audio_velocity = original(model, **arguments)
+        if step_index > 0:
+            steps.append((video_state.latent.clone(), audio_state.latent.clone()))
+        return VideoAudio(DenoisedLatentResult(denoised=video_state.latent.float() - velocity.float() * sigma),
+                          DenoisedLatentResult(denoised=audio_state.latent.float() - audio_velocity.float() * sigma))
+
+    draws = []
+
+    def recorded_noise(latent, generator):
+        noise = torch.randn(latent.shape, generator=generator, dtype=latent.dtype, device=latent.device)
+        draws.append(noise.clone())
+        return noise
+
+    start_video = calls[0][1]["hidden_states"].float().clone()
+    start_audio = calls[0][1]["audio_hidden_states"].float().clone()
+    with torch.no_grad():
+        final = euler_ancestral_denoising_loop(
+            sigmas, state(start_video.clone()), state(start_audio.clone()), transformer, denoiser,
+            noise_seed=59 + ANCESTRAL_NOISE_SEED_OFFSET, new_noise_fn=recorded_noise, model_dtype=torch.float32,
+            eta=ANCESTRAL_ETA, s_noise=ANCESTRAL_S_NOISE)
+    steps.append((final.video.latent.clone(), final.audio.latent.clone()))
+
+    extra["ancestral.start.video"] = start_video.contiguous()
+    extra["ancestral.start.audio"] = start_audio.contiguous()
+    for index, noise in enumerate(draws):
+        extra[f"ancestral.noise.{index}"] = noise.float().contiguous()
+    for index, (video, audio) in enumerate(steps):
+        extra[f"ancestral.step{index}.video"] = video.float().contiguous()
+        extra[f"ancestral.step{index}.audio"] = audio.float().contiguous()
+    globals()["_extra"] = extra
+    return final.video.latent.float().clone().contiguous()
+
+
+MODELS["ltx2_ancestral"] = run_ltx2_ancestral
+
+
 # `ltx_core` names the LTX-2 transformer's modules apart from diffusers; the `av_ca_*` rules run before
 # the general `adaln_single` one they contain.
 _LTX_CORE_TO_DIFFUSERS = [

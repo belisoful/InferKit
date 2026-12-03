@@ -271,7 +271,8 @@ extension NFKMLXLTX2Generator {
             video: videoNoise, audio: audioNoise, text: text, audioText: audioText, frames: grid.frames,
             height: grid.height, width: grid.width, audioFrames: grid.audioFrames, frameRate: frameRate, steps: steps,
             videoGuidance: videoGuidance, audioGuidance: audioGuidance, perturbedBlocks: perturbedBlocks,
-            schedule: schedule, sigmas: sigmas?.map(\.floatValue), onStep: onStep)
+            schedule: schedule, sigmas: sigmas?.map(\.floatValue),
+            ancestral: ancestralSampling(seed: seed, pass: .stageOne), onStep: onStep)
         var (latentHeight, latentWidth) = (grid.height, grid.width)
         if refines, let stage = decodePaths.spatialUpsampler {
             let first = (sigmas?.count ?? steps)
@@ -287,6 +288,7 @@ extension NFKMLXLTX2Generator {
                     audioFrames: grid.audioFrames, frameRate: frameRate, sigmas: decodePaths.refinementSigmas,
                     noiseScale: decodePaths.refinementNoiseScale, videoGuidance: videoGuidance,
                     audioGuidance: audioGuidance, perturbedBlocks: perturbedBlocks, schedule: schedule,
+                    ancestral: ancestralSampling(seed: seed, pass: .stageTwo),
                     onStep: onStep.map { report in { report(first + $0) } })
                 eval(result.video, result.audio)
                 return result

@@ -154,6 +154,18 @@ final class MLXModelSnippetExamples: XCTestCase {
         let waveform = pipeline.decodeAudio(audioLatents)
         XCTAssertEqual(clip.shape, [1, 9, 64, 96, 3], "eight frames per latent frame after the first")
         XCTAssertEqual(waveform.shape, [1, 990, 2], "a stereo soundtrack")
+
+        var draws = 0
+        let unguided = NFKMLXLTX2Guidance(textScale: 1, spatioTemporalScale: 0, modalityScale: 1, rescale: 0.7)
+        let renoise = NFKMLXLTX2AncestralSampling(eta: 1) { shape in draws += 1; return MLXRandom.normal(shape) }
+        let (ancestralVideo, ancestralAudio) = try pipeline.denoise(
+            video: videoNoise, audio: audioNoise, text: videoText[1 ..< 2], audioText: audioText[1 ..< 2],
+            frames: 2, height: 2, width: 3, audioFrames: 9, frameRate: 24, steps: 2,
+            videoGuidance: unguided, audioGuidance: unguided, perturbedBlocks: [],
+            sigmas: [1.0, 0.5], ancestral: renoise)
+        XCTAssertEqual(ancestralVideo.shape, videoLatents.shape)
+        XCTAssertEqual(ancestralAudio.shape, audioLatents.shape)
+        XCTAssertEqual(draws, 2, "a video and an audio draw per step before the last")
     }
 
     // Docs/examples.md: LTX-2.5's DFR recipe. The generator's switches and loaders are reachable; the canvas, the
@@ -185,6 +197,8 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertTrue(NFKMLXLTX2Generator.instancesRespond(to: NSSelectorFromString("setDecodesWithDiffusionDecoder:")))
         XCTAssertTrue(NFKMLXLTX2Generator.instancesRespond(to: NSSelectorFromString("setUpsamplesTemporally:")))
         XCTAssertTrue(NFKMLXLTX2Generator.instancesRespond(to: NSSelectorFromString("outputFrameRate")))
+        XCTAssertTrue(NFKMLXLTX2Generator.instancesRespond(to: NSSelectorFromString("setSampler:")))
+        XCTAssertEqual(NFKMLXLTX2Sampler.allCases, [.euler, .eulerAncestral])
         NFKMLXRandom.seed(19)
         let decoder = NFKMLXLTX2DiffusionDecoder(
             decoder: NFKMLXLTX2DiffusionDecoderNet(.tiny), statistics: (MLXArray.zeros([8]), MLXArray.ones([8])))

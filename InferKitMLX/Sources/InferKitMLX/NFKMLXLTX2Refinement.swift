@@ -56,13 +56,14 @@ extension NFKMLXLTX2Pipeline {
     /// @discussion The video latent is denormalized, upsampled by `upsampler`, normalized and packed
     /// again, and renoised with `videoNoise`; the audio latent is renoised with `audioNoise`; both at
     /// `noiseScale` (the first of `sigmas` where nil). Stage 2 then samples `sigmas` as `denoise` does,
-    /// with the prompt streams and guidance of stage 1.
+    /// with the prompt streams and guidance of stage 1, and with `ancestral` where given.
     public func refine(video: MLXArray, audio: MLXArray, frames: Int, height: Int, width: Int,
                        upsampler: NFKMLXLTX2LatentUpsamplerNet, videoNoise: MLXArray, audioNoise: MLXArray,
                        text: MLXArray, audioText: MLXArray, audioFrames: Int, frameRate: Float,
                        sigmas: [Float] = refinementSigmas, noiseScale: Float? = nil,
                        videoGuidance: NFKMLXLTX2Guidance, audioGuidance: NFKMLXLTX2Guidance, perturbedBlocks: Set<Int>,
-                       schedule: NFKMLXFlowMatchConfiguration, onStep: ((Int) -> Void)? = nil) throws
+                       schedule: NFKMLXFlowMatchConfiguration, ancestral: NFKMLXLTX2AncestralSampling? = nil,
+                       onStep: ((Int) -> Void)? = nil) throws
         -> (video: MLXArray, audio: MLXArray, height: Int, width: Int) {
         let upsampledLatent = Self.upsampled(videoLatent(video, frames: frames, height: height, width: width),
                                              by: upsampler)
@@ -75,7 +76,7 @@ extension NFKMLXLTX2Pipeline {
             video: startVideo, audio: startAudio, text: text, audioText: audioText, frames: frames,
             height: refinedHeight, width: refinedWidth, audioFrames: audioFrames, frameRate: frameRate,
             steps: sigmas.count, videoGuidance: videoGuidance, audioGuidance: audioGuidance,
-            perturbedBlocks: perturbedBlocks, schedule: schedule, sigmas: sigmas, onStep: onStep)
+            perturbedBlocks: perturbedBlocks, schedule: schedule, sigmas: sigmas, ancestral: ancestral, onStep: onStep)
         return (refined.video, refined.audio, refinedHeight, refinedWidth)
     }
 }

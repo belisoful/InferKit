@@ -274,6 +274,16 @@ enum NFKMLXCatalogVideo {
                  defaultValue: 0.7, minimum: 0, maximum: 1)]
     }
 
+    /// The step LTX-2's denoising passes take.
+    static var ltx2SamplerOption: NFKModelOption {
+        .option(NFKMLXLTX2ParameterKey.sampler, kind: NFKModelOptionKindChoice, title: "Sampler",
+                help: "Euler steps as diffusers samples, or Euler-ancestral steps that renoise at every step, as "
+                    + "Lightricks' ltx-pipelines samples LTX-2.5's distilled transformer.",
+                defaultValue: NFKMLXLTX2Sampler.euler.rawValue,
+                choices: [(NFKMLXLTX2Sampler.euler.rawValue, "Euler"),
+                          (NFKMLXLTX2Sampler.eulerAncestral.rawValue, "Euler ancestral")])
+    }
+
     /// The LTX-2.5 decode-side switches: the diffusion decoder, the two-stage distilled recipe, and the
     /// temporal latent upsampler, each off by default.
     static var ltx25DecodePathOptions: [NFKModelOption] {
@@ -350,7 +360,7 @@ enum NFKMLXCatalogVideo {
                                   help: "The generated soundtrack alone, a stereo WAV at 48 kHz.")],
                 parameters: videoOptions(frames: 121, width: 768, height: 512, framesPerSecond: 24,
                                          frameRateHelp: "The frame rate the clip is conditioned on and written at.",
-                                         steps: 30, guidance: 3) + ltx2GuidanceOptions
+                                         steps: 30, guidance: 3) + ltx2GuidanceOptions + [ltx2SamplerOption]
                     + decodePathOptions(variant)
                     + (variant == .ltx25 ? ltx25DFROptions : []),
                 license: license,

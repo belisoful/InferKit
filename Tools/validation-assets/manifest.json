@@ -7097,12 +7097,13 @@
     },
     "ltxtrain": {
       "interpreter": "~/.inferkit-validation/ltxtrainvenv/bin/python",
-      "why": "Lightricks' trainer (`ltx-trainer`) and its model (`ltx-core`) at Lightricks/LTX-2 e98f6d9, installed --no-deps -e from sources/refsrc/ltx2-e98f6d9 over qwenimagevenv's exact freeze (torch 2.14.0, diffusers fbf49e7 = 0.41.0.dev0, transformers 5.17.0), plus peft, optimum-quanto, pydantic, and torchaudio 2.11.0 (the newest macOS arm64 build, --no-deps). The LoRA objective runs the trainer's own strategies over `ltx_core`'s own `LTXModel` under peft; the encoders, the duration head, and the prompt enhancer run diffusers. ltx-core pins transformers < 5.15 for its Gemma 4 text encoder, which no mode here builds.",
+      "why": "Lightricks' trainer (`ltx-trainer`) and its model (`ltx-core`) at Lightricks/LTX-2 e98f6d9, installed --no-deps -e from sources/refsrc/ltx2-e98f6d9 over qwenimagevenv's exact freeze (torch 2.14.0, diffusers fbf49e7 = 0.41.0.dev0, transformers 5.17.0), plus peft, optimum-quanto, pydantic, and torchaudio 2.11.0 (the newest macOS arm64 build, --no-deps). The LoRA objective runs the trainer's own strategies over `ltx_core`'s own `LTXModel` under peft; the encoders, the duration head, and the prompt enhancer run diffusers. ltx-core pins transformers < 5.15 for its Gemma 4 text encoder, which no mode here builds. `ltx2_ancestral` reads ltx-pipelines from the same commit through sys.path (IK_LTX2_PIPELINES_SRC) rather than an install, with an empty stand-in for its media-file import OpenImageIO.",
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/ltxtrainvenv && ~/.inferkit-validation/ltxtrainvenv/bin/pip install -r <(~/.inferkit-validation/qwenimagevenv/bin/pip freeze) peft optimum-quanto pydantic einops colour-science av scipy rich typer sentencepiece pandas && ~/.inferkit-validation/ltxtrainvenv/bin/pip install --no-deps torchaudio==2.11.0 && ~/.inferkit-validation/ltxtrainvenv/bin/pip install --no-deps -e ~/.inferkit-validation/sources/refsrc/ltx2-e98f6d9/packages/ltx-core -e ~/.inferkit-validation/sources/refsrc/ltx2-e98f6d9/packages/ltx-trainer",
       "modes": [
         "ltx2_loss",
         "ltx2_video_encoder",
         "ltx2_audio_encoder",
+        "ltx2_ancestral",
         "ltx2_stg_mask",
         "ltx2_duration_head",
         "ltx2_real_duration_head",

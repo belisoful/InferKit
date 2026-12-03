@@ -29,8 +29,9 @@ import MLX
 // Latents here are VAE-NORMALIZED and channels-last: `[1, F, H, W, C]` unpacked, `[1, tokens, C]` packed.
 // Every noise draw is the caller's, through a `([Int]) -> MLXArray` closure given the shape.
 
-/// The Euler-ancestral rectified-flow sampler the DFR temporal round steps with, the reference's
-/// `LTXEulerAncestralRFScheduler` (ComfyUI's `sample_euler_ancestral_RF`).
+/// The Euler-ancestral rectified-flow sampler, diffusers' `LTXEulerAncestralRFScheduler` and ltx-core's
+/// `EulerAncestralDiffusionStep` (ComfyUI's `sample_euler_ancestral_RF`). The DFR temporal round steps it at
+/// `eta` 0.5, and ``NFKMLXLTX2Sampler/eulerAncestral`` at `eta` 1.
 public struct NFKMLXLTX2AncestralScheduler: Sendable {
     /// The schedule, ending at 0.
     public let sigmas: [Float]
@@ -69,6 +70,27 @@ public struct NFKMLXLTX2AncestralScheduler: Sendable {
             result = (alphaNext / (alphaDown + 1e-12)) * result + noise(x.shape) * renoise * noiseScale
         }
         return result
+    }
+}
+
+/// The Euler-ancestral sampling a denoising loop steps with in place of the flow-match Euler step: the
+/// noise fraction, and the renoise draw given its shape. A loop draws the video's renoise before the
+/// audio's at each step, as ltx-pipelines' `euler_ancestral_denoising_loop` does. Introduced in InferKit
+/// 0.4.0.
+public struct NFKMLXLTX2AncestralSampling {
+    /// The ancestral noise fraction: 0 is a plain Euler step, 1 fully ancestral.
+    public var eta: Float
+    /// Draws standard normal noise of the given shape.
+    public var noise: ([Int]) -> MLXArray
+
+    public init(eta: Float = 1, noise: @escaping ([Int]) -> MLXArray) {
+        self.eta = eta
+        self.noise = noise
+    }
+
+    /// The scheduler that steps `sigmas` (the terminal 0 included or not) at ``eta``.
+    func scheduler(_ sigmas: [Float]) -> NFKMLXLTX2AncestralScheduler {
+        NFKMLXLTX2AncestralScheduler(sigmas: sigmas, eta: eta)
     }
 }
 
@@ -221,8 +243,9 @@ public enum NFKMLXLTX2DFR {
             slotTokens: slotTokens, latentFrames: latentFrames, latentHeight: latentHeight, latentWidth: latentWidth)
     }
 
-    /// The sampler a pass steps: the release's flow-match Euler (the DFR passes and the epilogue), or the
-    /// ancestral sampler (the temporal rounds).
+    /// The sampler a pass steps: the release's flow-match Euler (the DFR passes and the epilogue by default), or
+    /// the ancestral sampler (the temporal rounds, and the DFR passes and the epilogue under
+    /// ``NFKMLXLTX2Sampler/eulerAncestral``).
     public enum Sampler {
         case euler(NFKMLXFlowMatchConfiguration)
         case ancestral(eta: Float)
@@ -234,7 +257,8 @@ public enum NFKMLXLTX2DFR {
     /// @discussion `audio` `[1, L, C·M]` is normalized; `freezesAudio` holds it at sigma 0 with no step.
     /// `text` and `audioText` are the positive prompt's streams: the distilled schedules sample unguided.
     /// `tilePlan`, where given, runs the transformer once a step for each tile of the grid and blends the
-    /// predictions by the plan's weights. `noise` draws the ancestral sampler's renoise, given its shape.
+    /// predictions by the plan's weights. `noise` draws the ancestral sampler's renoise, given its shape, the
+    /// video's before the audio's at each step.
     public static func denoise(_ sequence: NFKMLXLTX2DFRSequence, audio initialAudio: MLXArray,
                                transformer: NFKMLXLTX2TransformerNet, text: MLXArray, audioText: MLXArray,
                                sigmas: [Float], sampler: Sampler, freezesAudio: Bool, fps: Float,
@@ -252,9 +276,6 @@ public enum NFKMLXLTX2DFR {
             scheduleSigmas = scheduler.sigmas
             timesteps = scheduler.timesteps
         case .ancestral(let eta):
-            guard freezesAudio else {
-                throw NFKMLXError.unsupportedConfiguration("the ancestral DFR sampler steps a frozen audio stream only")
-            }
             let scheduler = NFKMLXLTX2AncestralScheduler(sigmas: sigmas, eta: eta)
             ancestral = scheduler
             scheduleSigmas = scheduler.sigmas
@@ -318,9 +339,13 @@ public enum NFKMLXLTX2DFR {
                 latents = ancestral.step(velocity: velocity, sample: latents, index: index, noise: noise)
                 latents = latents * free + sequence.clean * held
             }
-            if !freezesAudio, let euler {
-                let audioDenoised = audio - audioPrediction * sigma
-                audio = euler.step(velocity: (audio - audioDenoised) / sigma, sample: audio, index: index)
+            if !freezesAudio {
+                let audioVelocity = (audio - (audio - audioPrediction * sigma)) / sigma
+                if let euler {
+                    audio = euler.step(velocity: audioVelocity, sample: audio, index: index)
+                } else if let ancestral {
+                    audio = ancestral.step(velocity: audioVelocity, sample: audio, index: index, noise: noise)
+                }
             }
             eval(latents, audio)
             onStep?(index)

@@ -3628,7 +3628,7 @@ NFKAudioAsset *soundtrack = [clip outputForKey:NFKOutputAudio];  // the soundtra
 
 The release's transformer says which release it is, and `generator(variant:repo:revision:cacheDirectoryURL:residency:)`
 downloads one by `NFKMLXLTX2Variant`: `.ltx23` reads `diffusers/LTX-2.3-Diffusers` (about 95 GB) and `.ltx25`
-the gated `Lightricks/LTX-2.5-Diffusers` (about 70 GB), whose distilled transformer samples `NFKMLXLTX2Generator.distilledSigmas` unguided by default; `.ltx25Full` reads the same repository's full transformer (`transformer_full/`) and samples it guided. `.ltx23Distilled11` reads `Lightricks/LTX-2.3`'s distilled 1.1 single file (`ltx-2.3-22b-distilled-1.1.safetensors`, 46 GB) in place of the dev transformer, over `diffusers/LTX-2.3-Diffusers`'s other components, and samples the distilled sigmas unguided; its download also fetches the spatial ×2 1.1 and temporal ×2 1.0 upscalers that `refinesUpsampled` and `upsamplesTemporally` read. The distilled LoRA 1.1 (`ltx-2.3-22b-distilled-lora-384-1.1.safetensors`) fuses into `.ltx23`'s transformer through `fuseLoRA(at:strength:)` (Objective-C: `fuseLoRAAtURL:strength:error:`), as ltx-pipelines fuses a LoRA it loads. LTX-2.5 picks a clip's length from its prompt when `frames` is nil, and rewrites the prompt with its enhancer where `enhancesPrompts` is set and the release directory holds `prompt_enhancer/` and `processor/`. The stages load in turn where they do not fit together, and a stage
+the gated `Lightricks/LTX-2.5-Diffusers` (about 70 GB), whose distilled transformer samples `NFKMLXLTX2Generator.distilledSigmas` unguided by default. Its distilled passes step plain Euler, as diffusers' release does; `sampler = .eulerAncestral` (request key `NFKMLXLTX2ParameterKey.sampler`) steps them with ltx-pipelines' Euler ancestral sampler at `eta` 1, which renoises each step from the clip's seed; `.ltx25Full` reads the same repository's full transformer (`transformer_full/`) and samples it guided. `.ltx23Distilled11` reads `Lightricks/LTX-2.3`'s distilled 1.1 single file (`ltx-2.3-22b-distilled-1.1.safetensors`, 46 GB) in place of the dev transformer, over `diffusers/LTX-2.3-Diffusers`'s other components, and samples the distilled sigmas unguided; its download also fetches the spatial ×2 1.1 and temporal ×2 1.0 upscalers that `refinesUpsampled` and `upsamplesTemporally` read. The distilled LoRA 1.1 (`ltx-2.3-22b-distilled-lora-384-1.1.safetensors`) fuses into `.ltx23`'s transformer through `fuseLoRA(at:strength:)` (Objective-C: `fuseLoRAAtURL:strength:error:`), as ltx-pipelines fuses a LoRA it loads. LTX-2.5 picks a clip's length from its prompt when `frames` is nil, and rewrites the prompt with its enhancer where `enhancesPrompts` is set and the release directory holds `prompt_enhancer/` and `processor/`. The stages load in turn where they do not fit together, and a stage
 that does not fit alone streams its layers from the release on every pass. The 22B transformer is 38 GB at
 the released bfloat16, so LTX-2 runs streamed on a 32 GB machine and resident on a large one.
 
@@ -3657,6 +3657,7 @@ rate. A download of `.ltx25` fetches all three.
 
 ```swift
 ltx25.refinesUpsampled = true              // stage 1 at 384×256, refined at 768×512
+ltx25.sampler = .eulerAncestral            // both stages renoise each step, as ltx-pipelines samples LTX-2.5
 ltx25.decodesWithDiffusionDecoder = true
 ltx25.upsamplesTemporally = true           // 121 frames become 241, at ltx25.outputFrameRate (48)
 let (refined, refinedSoundtrack) = try ltx25.clip(forPrompt: "a drummer playing in the rain", frames: 121,
@@ -3669,7 +3670,8 @@ NFKInferenceRequest *twoStage = [[NFKInferenceRequest alloc]
     initWithInputs:@{ NFKInputPrompt: @"a drummer playing in the rain" }
         parameters:@{ NFKMLXLTX2ParameterKey.twoStageRefinement: @YES,
                       NFKMLXLTX2ParameterKey.diffusionDecode: @YES,
-                      NFKMLXLTX2ParameterKey.temporalUpsampling: @NO }];
+                      NFKMLXLTX2ParameterKey.temporalUpsampling: @NO,
+                      NFKMLXLTX2ParameterKey.sampler: @(NFKMLXLTX2SamplerEulerAncestral) }];
 NFKInferenceResult *refinedClip = [ltx25 runInferenceForRequest:twoStage error:&error];
 ```
 

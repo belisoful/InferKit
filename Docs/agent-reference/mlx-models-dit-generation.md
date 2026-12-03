@@ -304,14 +304,26 @@ arithmetic as before.
   computes the same step, except that it adds 1e-12 to `α↓` in its two denominators and ltx-core does not.
   Noise from two frameworks never matches draw for draw, so a parity oracle injects `ε`.
 
-  Recommendation: offer the ancestral sampler as an option on the distilled `ltx-2.5` paths, measured against
-  `euler_ancestral_denoising_loop` with injected noise. Those paths are the single-stage default, both stages
-  of the two-stage recipe, and DFR's stages 1 and 2 and its epilogue. Keep plain Euler as the default, because
-  `Lightricks/LTX-2.5-Diffusers`, the release the port reads, still names it. Make ancestral the default if
-  the diffusers release adopts it or if the user prefers to follow ltx-pipelines. The option needs an `@objc`
-  request key in `NFKMLXLTX2ParameterKey` and a sampler switch on `NFKMLXLTX2Generator`. It reuses
-  `NFKMLXLTX2AncestralScheduler` at `eta` 1, with per-pass seed offsets matching the reference's. `ltx-2.5-full`
-  is unaffected, because ltx-pipelines' dev pipelines keep their own samplers.
+  The option (`NFKMLXLTX2Generator.sampler`, request key `NFKMLXLTX2ParameterKey.sampler`, catalog option
+  "Sampler") steps every distilled pass ancestrally at `eta` 1: the single-stage default, both stages of the
+  two-stage recipe, and DFR's stages 1 and 2 and its epilogue. Plain Euler stays the default, because
+  `Lightricks/LTX-2.5-Diffusers`, the release the port reads, names it. Each pass draws from its own key, the
+  seed plus the reference's offset (`NFKMLXLTX2Generator.AncestralSeedOffset`), video before audio, at
+  float32 from MLX's generator. `NFKMLXLTX2Pipeline.denoise`, `refine`, and `NFKMLXLTX2DFR.dfrPass` take an
+  `NFKMLXLTX2AncestralSampling` (`eta` and the noise closure). DFR's temporal rounds keep `eta` 0.5 under
+  either sampler. The switch also steps the guided releases (`ltx-2.5-full`, LTX-2.3) ancestrally;
+  ltx-pipelines samples only its `model_version` 2.5 distilled passes this way.
+  - `testLTX25AncestralSamplingMatchesLTXPipelines` (`IK_PARITY_LTX2_ANCESTRAL`, oracle `ltx2_ancestral` in
+    the `ltxtrain` environment): ltx-pipelines' own `euler_ancestral_denoising_loop` at `eta` 1 and seed
+    59 + 10000 drives the tiny diffusers transformer of `ltx2_pipeline25` with each step's recorded call, at
+    float32 state, and records every `ε` it draws. The port replays the four draws and the starting states:
+    video FIGURE_VIDEO, audio FIGURE_AUDIO after the last step. Stage 2 runs the same `denoise` through
+    `refine`.
+  - DFR's unfrozen soundtrack under the ancestral sampler (`testTheAncestralSamplerStepsADFRPassAndItsSoundtrack`):
+    `eta` 0 reproduces the Euler pass exactly and draws nothing; `eta` 1 draws video then audio per step.
+    DFR's video renoise is the temporal round's step, measured there.
+  - ltx-pipelines rounds the state to bfloat16 after every step and draws `ε` at bfloat16. The port keeps the
+    state at float32 between steps, as diffusers does.
 
   The generator tells the releases apart by the transformer's two switches, and the registry refuses one
   release's directory under the other's name.

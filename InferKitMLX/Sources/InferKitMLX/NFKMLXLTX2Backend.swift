@@ -32,6 +32,9 @@ public final class NFKMLXLTX2ParameterKey: NSObject {
     /// Whether the prompt is first rewritten by LTX-2.5's prompt enhancer (an `NSNumber` Boolean), the
     /// generator's ``NFKMLXLTX2Generator/enhancesPrompts`` by default. Introduced in InferKit 0.4.0.
     @objc public static let promptEnhancement = "NFKMLXLTX2ParameterPromptEnhancement"
+    /// The step the denoising passes take, an `NSNumber` holding an ``NFKMLXLTX2Sampler`` raw value; the
+    /// generator's ``NFKMLXLTX2Generator/sampler`` by default. Introduced in InferKit 0.4.0.
+    @objc public static let sampler = "NFKMLXLTX2ParameterSampler"
 }
 
 extension NFKMLXLTX2Generator {
@@ -45,6 +48,7 @@ extension NFKMLXLTX2Generator {
         NFKParameterSeed, NFKParameterSteps, NFKParameterGuidanceScale, NFKMLXLTX2ParameterKey.audioGuidanceScale,
         NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale, NFKMLXLTX2ParameterKey.modalityGuidanceScale,
         NFKMLXLTX2ParameterKey.guidanceRescale, NFKMLXLTX2ParameterKey.promptEnhancement,
+        NFKMLXLTX2ParameterKey.sampler,
     ]).union(decodePathParameterKeys).union(dfrParameterKeys)
 
     /// The generator behind the InferKit contract.
@@ -56,7 +60,8 @@ extension NFKMLXLTX2Generator {
     /// prediction where the release ships one, else 121),
     /// `NFKParameterWidth` (768), `NFKParameterHeight` (512), `NFKParameterFramesPerSecond` (the generator's
     /// ``frameRate``), `NFKParameterSeed` (0), `NFKParameterSteps` and `NFKParameterGuidanceScale` (the
-    /// generator's ``steps`` and ``guidance``), and the ``NFKMLXLTX2ParameterKey`` scales. A request's values
+    /// generator's ``steps`` and ``guidance``), the ``NFKMLXLTX2ParameterKey`` scales, and
+    /// ``NFKMLXLTX2ParameterKey/sampler`` (the generator's ``sampler``). A request's values
     /// apply to that request only. The job reports progress after each denoising step. Introduced in
     /// InferKit 0.4.0.
     @objc(inferenceBackend)
@@ -68,10 +73,16 @@ extension NFKMLXLTX2Generator {
             let negative = NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt)
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
             let saved = (steps, guidance, audioGuidance, spatioTemporalGuidance, modalityGuidance, guidanceRescale,
-                         frameRate, enhancesPrompts)
+                         frameRate, enhancesPrompts, sampler)
             defer {
                 (steps, guidance, audioGuidance, spatioTemporalGuidance, modalityGuidance, guidanceRescale,
-                 frameRate, enhancesPrompts) = saved
+                 frameRate, enhancesPrompts, sampler) = saved
+            }
+            if let value = parameter(NFKMLXLTX2ParameterKey.sampler) {
+                guard let chosen = NFKMLXLTX2Sampler(rawValue: value.intValue) else {
+                    throw NFKMLXError.unsupportedConfiguration("\(value) names no NFKMLXLTX2Sampler")
+                }
+                sampler = chosen
             }
             enhancesPrompts = parameter(NFKMLXLTX2ParameterKey.promptEnhancement)?.boolValue ?? enhancesPrompts
             steps = parameter(NFKParameterSteps)?.intValue ?? steps

@@ -73,6 +73,17 @@ public enum NFKMLXLTX2Variant: Int, CaseIterable, Sendable {
     public var transformerFolder: String { self == .ltx25Full ? "transformer_full" : "transformer" }
 }
 
+/// The step an LTX-2 generator's denoising passes take. Introduced in InferKit 0.4.0.
+@objc(NFKMLXLTX2Sampler)
+public enum NFKMLXLTX2Sampler: Int, CaseIterable, Sendable {
+    /// The flow-match Euler step over the release's schedule, as diffusers' `LTX2Pipeline` samples.
+    @objc(NFKMLXLTX2SamplerEuler) case euler = 0
+    /// The Euler-ancestral step at `eta` 1 and a noise scale of 1, as ltx-pipelines samples a distilled checkpoint
+    /// from LTX-2.5 on (`euler_ancestral_denoising_loop`): each step lowers the sigma past the next one and
+    /// renoises back up to it.
+    @objc(NFKMLXLTX2SamplerEulerAncestral) case eulerAncestral = 1
+}
+
 /// The text encoder of an LTX-2 release: a Gemma decoder whose hidden state at every layer conditions the
 /// connectors, and the tokenizer that feeds it.
 final class NFKLTX2TextStage {
@@ -323,6 +334,11 @@ public final class NFKMLXLTX2Generator: NSObject {
     /// schedule. LTX-2.5's distilled transformer samples from ``distilledSigmas``, its default; nil
     /// elsewhere.
     @objc public var sigmas: [NSNumber]?
+    /// The step every denoising pass takes, ``NFKMLXLTX2Sampler/euler`` by default. Under
+    /// ``NFKMLXLTX2Sampler/eulerAncestral`` the single stage, both stages of the two-stage recipe, and DFR's two
+    /// passes and its epilogue step ancestrally, each pass drawing its renoise from its own seed; the DFR
+    /// temporal rounds keep their own ancestral step at `eta` 0.5. Introduced in InferKit 0.4.0.
+    @objc public var sampler: NFKMLXLTX2Sampler = .euler
     /// The release's flow schedule.
     let schedule: NFKMLXFlowMatchConfiguration
     /// The video's classifier-free guidance scale, 3 by the reference's default.
@@ -678,6 +694,26 @@ public final class NFKMLXLTX2Generator: NSObject {
     /// video feed-forward's bias.
     static func variant(of configuration: NFKMLXLTX2Configuration) -> NFKMLXLTX2Variant {
         configuration.usesKeyframeEmbedding && !configuration.feedForwardBias ? .ltx25 : .ltx23
+    }
+
+    /// The offsets ltx-pipelines adds to a clip's seed for each pass's ancestral renoise
+    /// (`ANCESTRAL_NOISE_SEED_OFFSET`, `ANCESTRAL_STAGE_2_NOISE_SEED_OFFSET`, and DFR's epilogue offset).
+    enum AncestralSeedOffset: UInt64 {
+        case stageOne = 10000
+        case stageTwo = 20000
+        case epilogue = 30000
+    }
+
+    /// The renoise a pass draws under ``NFKMLXLTX2Sampler/eulerAncestral``, or nil under
+    /// ``NFKMLXLTX2Sampler/euler``: one key from `seed` plus the pass's offset, split at every draw.
+    func ancestralSampling(seed: UInt64, pass: AncestralSeedOffset) -> NFKMLXLTX2AncestralSampling? {
+        guard sampler == .eulerAncestral else { return nil }
+        var key = MLXRandom.key(seed &+ pass.rawValue)
+        return NFKMLXLTX2AncestralSampling(eta: 1) { shape in
+            let (next, draw) = MLXRandom.split(key: key)
+            key = next
+            return MLXRandom.normal(shape, key: draw)
+        }
     }
 
     /// The sigmas LTX-2.5's distilled transformer samples from, the reference's `DISTILLED_SIGMA_VALUES`.

@@ -294,6 +294,68 @@ extension NFKMLXLTX2StageTests {
                                  audioGuidance: unguided)
     }
 
+    // LTX-2.5's distilled sampling under ltx-pipelines' Euler-ancestral loop at eta 1 (`ltx2_ancestral`): the
+    // `ltx2_pipeline25` models and starting latents, the reference's connector streams, and every renoise the
+    // reference drew, replayed in its draw order.
+    func testLTX25AncestralSamplingMatchesLTXPipelines() throws {
+        let arrays = try record("IK_PARITY_LTX2_ANCESTRAL", oracle: "ltx2_ancestral")
+        let pipeline = try tinyPipeline(arrays) { $0.feedForwardBias = false; $0.usesKeyframeEmbedding = true }
+        let startAudio = try XCTUnwrap(arrays["ancestral.start.audio"])
+        compare("ltx2.5-ancestral start audio", pipeline.normalizedAudio(try XCTUnwrap(arrays["audio_latents"])),
+                startAudio)
+        var draws = 0
+        let ancestral = NFKMLXLTX2AncestralSampling(eta: 1) { shape in
+            defer { draws += 1 }
+            guard let noise = arrays["ancestral.noise.\(draws)"] else {
+                XCTFail("the record has no renoise \(draws)")
+                return MLXArray.zeros(shape)
+            }
+            XCTAssertEqual(noise.shape, shape, "renoise \(draws) shape")
+            return noise
+        }
+        let unguided = NFKMLXLTX2Guidance(textScale: 1, spatioTemporalScale: 0, modalityScale: 1, rescale: 0.7)
+        var schedule = NFKMLXFlowMatchConfiguration(baseShift: 1, shiftTerminal: nil, useDynamicShifting: false)
+        schedule.rampEndsAtStepFraction = true
+        let (video, audio) = try pipeline.denoise(
+            video: try XCTUnwrap(arrays["ancestral.start.video"]), audio: startAudio,
+            text: try XCTUnwrap(arrays["seam.connector_video"]), audioText: try XCTUnwrap(arrays["seam.connector_audio"]),
+            frames: 2, height: 2, width: 3, audioFrames: 9, frameRate: 24, steps: 3, videoGuidance: unguided,
+            audioGuidance: unguided, perturbedBlocks: [1], schedule: schedule, sigmas: [1.0, 0.909375, 0.421875],
+            ancestral: ancestral)
+        XCTAssertEqual(draws, 4, "a video and an audio renoise at each step before the terminal sigma")
+        let videoSimilarity = compare("ltx2.5-ancestral final video latent", video, arrays["ancestral.step2.video"])
+        let audioSimilarity = compare("ltx2.5-ancestral final audio latent", audio, arrays["ancestral.step2.audio"])
+        print("VALIDATION PARITY ltx2.5-ancestral: final video latent cosine \(videoSimilarity), "
+              + "final audio latent \(audioSimilarity)")
+    }
+
+    /// The record's tiny transformer, decoders, and vocoder, the transformer in the arrangement `transformerSwitches`
+    /// sets.
+    private func tinyPipeline(_ arrays: [String: MLXArray],
+                              transformerSwitches: (inout NFKMLXLTX2Configuration) -> Void) throws -> NFKMLXLTX2Pipeline {
+        var transformerConfiguration = NFKMLXLTX2Configuration.tiny
+        transformerConfiguration.audioInChannels = 8
+        transformerConfiguration.audioOutChannels = 8
+        transformerSwitches(&transformerConfiguration)
+        let transformer = NFKMLXLTX2TransformerNet(transformerConfiguration)
+        try NFKMLXWeights.apply(weights(arrays, prefix: "transformer"), to: transformer)
+        let videoDecoder = NFKMLXLTX2VideoDecoderNet(.tiny)
+        let videoStatistics = try NFKMLXLTX2VideoVAE.apply(weights(arrays, prefix: "vae").map { key, value in
+            (key, value.ndim == 5 ? value.transposed(0, 2, 3, 4, 1) : value)
+        }, to: videoDecoder)
+        let audioDecoder = NFKMLXLTX2AudioDecoderNet(.tiny)
+        let audioStatistics = try NFKMLXLTX2AudioVAE.apply(weights(arrays, prefix: "audio_vae").map { key, value in
+            (key, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+        }, to: audioDecoder)
+        var vocoderConfiguration = NFKMLXLTX2VocoderConfiguration.tiny
+        vocoderConfiguration.vocoder.inChannels = 32
+        let vocoder = NFKMLXLTX2VocoderNet(vocoderConfiguration)
+        try NFKMLXWeights.apply(weights(arrays, prefix: "vocoder").compactMap(NFKMLXLTX2Vocoder.mapped), to: vocoder)
+        return NFKMLXLTX2Pipeline(transformer: transformer, videoDecoder: videoDecoder,
+                                          videoStatistics: videoStatistics, audioDecoder: audioDecoder,
+                                          audioStatistics: audioStatistics, vocoder: vocoder)
+    }
+
     private func assertPipelineParity(key: String, oracle: String, label: String,
                                       transformerSwitches: (inout NFKMLXLTX2Configuration) -> Void,
                                       schedule: NFKMLXFlowMatchConfiguration, sigmas: [Float]?,
@@ -336,27 +398,8 @@ extension NFKMLXLTX2StageTests {
         compare("\(label) connector video", guided ? text : text[1 ..< 2], arrays["seam.connector_video"])
         compare("\(label) connector audio", guided ? audioText : audioText[1 ..< 2], arrays["seam.connector_audio"])
 
-        var transformerConfiguration = NFKMLXLTX2Configuration.tiny
-        transformerConfiguration.audioInChannels = 8
-        transformerConfiguration.audioOutChannels = 8
-        transformerSwitches(&transformerConfiguration)
-        let transformer = NFKMLXLTX2TransformerNet(transformerConfiguration)
-        try NFKMLXWeights.apply(weights(arrays, prefix: "transformer"), to: transformer)
-        let videoDecoder = NFKMLXLTX2VideoDecoderNet(.tiny)
-        let videoStatistics = try NFKMLXLTX2VideoVAE.apply(weights(arrays, prefix: "vae").map { key, value in
-            (key, value.ndim == 5 ? value.transposed(0, 2, 3, 4, 1) : value)
-        }, to: videoDecoder)
-        let audioDecoder = NFKMLXLTX2AudioDecoderNet(.tiny)
-        let audioStatistics = try NFKMLXLTX2AudioVAE.apply(weights(arrays, prefix: "audio_vae").map { key, value in
-            (key, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
-        }, to: audioDecoder)
-        var vocoderConfiguration = NFKMLXLTX2VocoderConfiguration.tiny
-        vocoderConfiguration.vocoder.inChannels = 32
-        let vocoder = NFKMLXLTX2VocoderNet(vocoderConfiguration)
-        try NFKMLXWeights.apply(weights(arrays, prefix: "vocoder").compactMap(NFKMLXLTX2Vocoder.mapped), to: vocoder)
-        let pipeline = NFKMLXLTX2Pipeline(transformer: transformer, videoDecoder: videoDecoder,
-                                          videoStatistics: videoStatistics, audioDecoder: audioDecoder,
-                                          audioStatistics: audioStatistics, vocoder: vocoder)
+        let pipeline = try tinyPipeline(arrays, transformerSwitches: transformerSwitches)
+        let (videoStatistics, audioStatistics) = (pipeline.videoStatistics, pipeline.audioStatistics)
 
         let grid = NFKMLXLTX2Pipeline.grid(frames: 9, width: 96, height: 64, frameRate: 24, video: .tiny,
                                            audio: .tiny)
@@ -466,6 +509,63 @@ extension NFKMLXLTX2StageTests {
         return root
     }
 
+    /// ``tinyRelease(_:)`` in LTX-2.5's arrangement: the transformer's two switches and the distilled release's
+    /// static scheduler.
+    private func tinyLTX25Release(_ arrays: [String: MLXArray]) throws -> URL {
+        let release = try tinyRelease(arrays)
+        let transformerConfig = release.appendingPathComponent("transformer/config.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: transformerConfig)) as? [String: Any])
+        json["ff_bias"] = false
+        json["use_keyframes_abs_pos_embedding"] = true
+        try JSONSerialization.data(withJSONObject: json).write(to: transformerConfig)
+        try JSONSerialization.data(withJSONObject: [
+            "_class_name": "FlowMatchEulerDiscreteScheduler", "base_image_seq_len": 1024, "base_shift": 0.95,
+            "max_image_seq_len": 4096, "max_shift": 2.05, "shift": 1.0, "use_dynamic_shifting": false,
+        ]).write(to: release.appendingPathComponent("scheduler/scheduler_config.json"))
+        return release
+    }
+
+    // The Euler-ancestral sampler through the public generator and backend on a tiny LTX-2.5 release: off by
+    // default, a fixed seed repeats the clip, the seed moves the renoise, and the request key applies to its
+    // request only and refuses a value that names no sampler.
+    func testTheAncestralSamplerIsAGeneratorAndRequestOption() throws {
+        let release = try tinyLTX25Release(try record("IK_PARITY_LTX2_PIPELINE25", oracle: "ltx2_pipeline25"))
+        defer { try? FileManager.default.removeItem(at: release) }
+        let generator = try NFKMLXLTX2Generator.generator(directoryURL: release, residency: .resident)
+        XCTAssertEqual(generator.variant, .ltx25)
+        XCTAssertEqual(generator.sampler, .euler)
+        generator.sigmas = [1.0, 0.909375, 0.421875].map { NSNumber(value: $0) }
+        func clip(seed: UInt64) throws -> MLXArray {
+            try generator.clip(forPrompt: "a red fox", frames: 9, width: 96, height: 64, seed: seed).video
+        }
+        let euler = try clip(seed: 4)
+        generator.sampler = .eulerAncestral
+        let ancestral = try clip(seed: 4)
+        XCTAssertEqual(ancestral.shape, euler.shape)
+        XCTAssertGreaterThan(abs(ancestral - euler).max().item(Float.self), 1e-4, "the renoise moves the clip")
+        XCTAssertEqual(abs(try clip(seed: 4) - ancestral).max().item(Float.self), 0, "a seed repeats its clip")
+        XCTAssertGreaterThan(abs(try clip(seed: 5) - ancestral).max().item(Float.self), 1e-4)
+        XCTAssertEqual(generator.ancestralSampling(seed: 4, pass: .stageOne)?.eta, 1)
+
+        generator.sampler = .euler
+        XCTAssertNil(generator.ancestralSampling(seed: 4, pass: .stageOne), "the Euler sampler draws no renoise")
+        let backend = generator.inferenceBackend()
+        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKMLXLTX2ParameterKey.sampler) == true)
+        let parameters: [String: Any] = [NFKParameterFrameCount: 9, NFKParameterWidth: 96, NFKParameterHeight: 64,
+                                         NFKMLXLTX2ParameterKey.sampler: NFKMLXLTX2Sampler.eulerAncestral.rawValue]
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "a red fox"],
+                                                                       parameters: parameters))
+        let movie = try XCTUnwrap(result.output(forKey: NFKOutputVideo) as? NFKVideoAsset)
+        let wave = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        movie.fileURL.map { try? FileManager.default.removeItem(at: $0) }
+        wave.fileURL.map { try? FileManager.default.removeItem(at: $0) }
+        XCTAssertEqual(generator.sampler, .euler, "a request's sampler applies to that request only")
+        var unknown = parameters
+        unknown[NFKMLXLTX2ParameterKey.sampler] = 7
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "a red fox"],
+                                                                               parameters: unknown)))
+    }
+
     // A release that ships a duration head: a clip without a frame count takes the length the head predicts
     // for its prompt, which is the head's own prediction over the prompt's connector streams.
     func testAReleaseWithADurationHeadPredictsTheClipLength() throws {
@@ -511,18 +611,8 @@ extension NFKMLXLTX2StageTests {
     // dynamically shifted schedule the distilled release's static scheduler turns off, refuses the directory
     // under another release's name, and downloads the full folder in place of the distilled one.
     func testTheFullTransformerVariantReadsItsOwnFolder() throws {
-        let arrays = try record("IK_PARITY_LTX2_PIPELINE25", oracle: "ltx2_pipeline25")
-        let release = try tinyRelease(arrays)
+        let release = try tinyLTX25Release(try record("IK_PARITY_LTX2_PIPELINE25", oracle: "ltx2_pipeline25"))
         defer { try? FileManager.default.removeItem(at: release) }
-        let transformerConfig = release.appendingPathComponent("transformer/config.json")
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: transformerConfig)) as? [String: Any])
-        json["ff_bias"] = false
-        json["use_keyframes_abs_pos_embedding"] = true
-        try JSONSerialization.data(withJSONObject: json).write(to: transformerConfig)
-        try JSONSerialization.data(withJSONObject: [
-            "_class_name": "FlowMatchEulerDiscreteScheduler", "base_image_seq_len": 1024, "base_shift": 0.95,
-            "max_image_seq_len": 4096, "max_shift": 2.05, "shift": 1.0, "use_dynamic_shifting": false,
-        ]).write(to: release.appendingPathComponent("scheduler/scheduler_config.json"))
         try FileManager.default.copyItem(at: release.appendingPathComponent("transformer"),
                                          to: release.appendingPathComponent("transformer_full"))
 

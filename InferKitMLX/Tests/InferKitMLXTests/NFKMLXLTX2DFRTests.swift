@@ -257,6 +257,38 @@ final class NFKMLXLTX2DFRTests: XCTestCase {
                        (sample - 0.5 * velocity).asArray(Float.self), "the last step returns x0")
     }
 
+    // The ancestral sampler on a DFR pass that generates its soundtrack, as stage 1 runs under
+    // NFKMLXLTX2Sampler.eulerAncestral: at eta 0 it is the Euler pass on both streams, and at eta 1 it draws a
+    // video and then a soundtrack renoise at every step before the last and moves both streams.
+    func testTheAncestralSamplerStepsADFRPassAndItsSoundtrack() throws {
+        let arrays = try record()
+        let s = try stages(arrays)
+        let draws = ChainDraws(arrays, prefix: "")
+        func pass(_ ancestral: NFKMLXLTX2AncestralSampling?) throws -> NFKMLXLTX2DFRResult {
+            try s.pipeline.dfrPass(
+                text: s.text, audioText: s.audioText, frames: 73, latentHeight: 2, latentWidth: 3, frameRate: 24,
+                sigmas: [1.0, 0.909375, 0.421875], schedule: s.schedule, ancestral: ancestral,
+                sequenceNoise: { _ in draws.passes[0] }, audioNoise: { _ in draws.passes[1] })
+        }
+        let euler = try pass(nil)
+        let still = try pass(NFKMLXLTX2AncestralSampling(eta: 0) { shape in
+            XCTFail("eta 0 draws no renoise")
+            return MLXArray.zeros(shape)
+        })
+        XCTAssertEqual(cosine(still.video, euler.video), 1, accuracy: 1e-9)
+        XCTAssertEqual(cosine(still.audio, euler.audio), 1, accuracy: 1e-9)
+
+        var shapes = [[Int]]()
+        let renoised = try pass(NFKMLXLTX2AncestralSampling(eta: 1) { shape in
+            shapes.append(shape)
+            return MLXRandom.normal(shape, key: MLXRandom.key(UInt64(shapes.count)))
+        })
+        XCTAssertEqual(shapes, [[1, 78, 8], [1, 76, 8], [1, 78, 8], [1, 76, 8]],
+                       "the video's 60 grid and 18 slot tokens, then the soundtrack, at the two steps before the last")
+        XCTAssertLessThan(cosine(renoised.video, euler.video), 0.999999)
+        XCTAssertLessThan(cosine(renoised.audio, euler.audio), 0.999999, "the soundtrack steps ancestrally too")
+    }
+
     // The detailing IC-LoRA's every tensor lands on a layer of LTX-2.5's released transformer, its `A`
     // `[rank, inputs]` and `B` `[outputs, rank]` matching that layer, with no tensor left over.
     func testDetailingLoRAMatchesTheReleasedTransformer() throws {

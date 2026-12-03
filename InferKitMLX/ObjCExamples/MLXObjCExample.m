@@ -2192,6 +2192,15 @@
 	XCTAssertEqualObjects(NFKMLXLTX2ParameterKey.promptEnhancement, @"NFKMLXLTX2ParameterPromptEnhancement");
 }
 
+// LTX-2.5's distilled sampler: the generator's switch and the request key that sets it per request.
+- (void)testLTX25AncestralSamplerIsReachable
+{
+	XCTAssertTrue([NFKMLXLTX2Generator instancesRespondToSelector:@selector(setSampler:)]);
+	XCTAssertEqual(NFKMLXLTX2SamplerEuler, 0);
+	XCTAssertEqual(NFKMLXLTX2SamplerEulerAncestral, 1);
+	XCTAssertEqualObjects(NFKMLXLTX2ParameterKey.sampler, @"NFKMLXLTX2ParameterSampler");
+}
+
 // LTX-2.5's DFR recipe: the generator's switches, the detailing IC-LoRA's loaders, and the request keys.
 - (void)testLTX25DFRIsReachable
 {
