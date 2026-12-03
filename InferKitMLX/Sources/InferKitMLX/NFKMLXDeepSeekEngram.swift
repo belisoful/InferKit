@@ -132,7 +132,10 @@ struct NFKDeepSeekNumPyGenerator {
             value = value &* constant
             words.append(value ^ (value >> 16))
         }
-        return (0 ..< 4).map { UInt64(words[2 * $0 + 1]) << 32 | UInt64(words[2 * $0]) }
+        return (0 ..< 4).map { (pair: Int) -> UInt64 in
+            let high = UInt64(words[2 * pair + 1]), low = UInt64(words[2 * pair])
+            return high << 32 | low
+        }
     }
 }
 

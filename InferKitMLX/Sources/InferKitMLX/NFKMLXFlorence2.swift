@@ -353,7 +353,8 @@ public final class NFKMLXFlorence2VisionNet: Module {
 
     public init(_ config: NFKMLXFlorence2VisionConfiguration) {
         self.config = config
-        let last = Float(max(2 * config.depths.reduce(0, +) - 1, 1))
+        let depthCount: Int = config.depths.reduce(0, +)
+        let last = Float(max(2 * depthCount - 1, 1))
         var offset = 0
         var convList: [NFKFlorence2ConvEmbed] = []
         var blockStages: [[NFKFlorence2VisionBlock]] = []

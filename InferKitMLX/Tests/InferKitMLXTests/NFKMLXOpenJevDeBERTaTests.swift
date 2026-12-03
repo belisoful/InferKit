@@ -359,7 +359,7 @@ final class NFKMLXOpenJevDeBERTaTests: XCTestCase {
         let (arrays, _) = try release()
         let reference = ints(arrays["buckets"])                      // offsets -600 ... 600
         let table = NFKMLXDeBERTaV2Configuration.v3Large.relativePositions(length: 601)
-        let mine = (-600 ... 600).map { offset in
+        let mine = (-600 ... 600).map { (offset: Int) -> Int in
             offset >= 0 ? Int(table[offset * 601]) : Int(table[-offset])
         }
         XCTAssertEqual(mine, reference)

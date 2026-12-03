@@ -783,12 +783,15 @@ public final class NFKMLXCosineDPMSolverScheduler {
         let decay = Foundation.exp(-h), decay2 = Foundation.exp(-2 * h)
         let secondOrder: MLXArray
         if configuration.heun {
-            secondOrder = ((1 - decay2) / (-2 * h) + 1) * d1
+            let heunScale: Float = (1 - decay2) / (-2 * h) + 1
+            secondOrder = heunScale * d1
         } else {
-            secondOrder = 0.5 * (1 - decay2) * d1
+            let midpointScale: Float = 0.5 * (1 - decay2)
+            secondOrder = midpointScale * d1
         }
-        return (sigmaT / sigmaS0 * decay) * sample + (1 - decay2) * estimate + secondOrder
-            + sigmaT * Foundation.sqrt(1 - decay2) * noise
+        let sampleScale: Float = sigmaT / sigmaS0 * decay, estimateScale: Float = 1 - decay2
+        let noiseScale: Float = sigmaT * Foundation.sqrt(1 - decay2)
+        return sampleScale * sample + estimateScale * estimate + secondOrder + noiseScale * noise
     }
 }
 

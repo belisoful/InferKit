@@ -711,10 +711,14 @@ final class NFKMLXStableFast3DTests: XCTestCase {
         let framed = NFKMLXStableFast3D.frame(rgba: rgba, width: side, height: side, foregroundRatio: 0.85)
         let framedReference = try floats("framed")
         XCTAssertEqual(framed.pixels.count, framedReference.count)
-        let framedMismatch = zip(framed.pixels, framedReference).filter { Float($0.0) != ($0.1 * 255).rounded() }.count
+        let framedMismatch = zip(framed.pixels, framedReference).filter { (pair: (UInt8, Float)) -> Bool in
+            Float(pair.0) != (pair.1 * 255).rounded()
+        }.count
         let resized = NFKMLXStableFast3D.pilResized(framed.pixels, width: framed.width, height: framed.height, to: 512)
         let resizedReference = try floats("resized")
-        let resizedMismatch = zip(resized, resizedReference).filter { Float($0.0) != ($0.1 * 255).rounded() }.count
+        let resizedMismatch = zip(resized, resizedReference).filter { (pair: (UInt8, Float)) -> Bool in
+            Float(pair.0) != (pair.1 * 255).rounded()
+        }.count
         let (color, mask) = NFKMLXStableFast3D.conditioning(rgba: rgba, width: side, height: side, side: 512, foregroundRatio: 0.85,
                                                              background: 0.5)
         figures["conditioning"] = cosine(color, try array("conditioning"))

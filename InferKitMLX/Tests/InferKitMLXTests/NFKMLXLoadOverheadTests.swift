@@ -138,7 +138,7 @@ private struct NFKMLXOverheadRecord {
         var started = Date()
         let backend = try build(request)
         let object = backend as AnyObject
-        if object.responds(to: #selector(NFKMLXOptionalBackendMethods.prepare)) {
+        if backend.responds(to: #selector(NFKMLXOptionalBackendMethods.prepare)) {
             try unsafeBitCast(object, to: NFKMLXOptionalBackendMethods.self).prepare()
         }
         NFKMLXOverheadMemory.synchronize()
@@ -611,7 +611,7 @@ private struct NFKMLXReferenceRequest {
     // generation (Swift 6.4); a protocol of their own selectors reaches the same methods.
     private static func tokenCount(of request: NFKInferenceRequest, by backend: any NFKInferenceBackend) -> Int? {
         let object = backend as AnyObject
-        guard object.responds(to: #selector(NFKMLXOptionalBackendMethods.tokenCount(for:))) else {
+        guard backend.responds(to: #selector(NFKMLXOptionalBackendMethods.tokenCount(for:))) else {
             return nil
         }
         return (try? unsafeBitCast(object, to: NFKMLXOptionalBackendMethods.self).tokenCount(for: request))?.intValue

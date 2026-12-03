@@ -331,7 +331,7 @@ final class NFKMLXLifecycleTests: XCTestCase {
         XCTAssertTrue(wrapper.wrappedBackend is NFKMLXLifecycleTestBackend, "the model's own class is reachable")
         XCTAssertEqual(backend.backendIdentifier, "lifecycle-test-plain")
         XCTAssertEqual(backend.supportedOutputKeys, [NFKOutputText])
-        XCTAssertFalse((backend as AnyObject).responds(to: NSSelectorFromString("backendStatus")),
+        XCTAssertFalse(backend.responds(to: NSSelectorFromString("backendStatus")),
                        "the wrapper answers for the wrapped class")
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "sum"])
         let first = try backend.runInference(for: request).text

@@ -122,7 +122,7 @@ final class NFKMLXNAFNetTrainingTests: XCTestCase {
 
         // An image smaller than the patch mirrors with its edge repeated: rows 0 1 2 continue 2 1.
         var small = NFKDenoiserReplayedDraws(values: [0, 0], permutationValues: [], offsetValues: [])
-        let tiny = MLXArray((0 ..< 3 * 5 * 3).map { Float($0) }, [1, 3, 5, 3])
+        let tiny = MLXArray((0 ..< 3 * 5 * 3).map { (index: Int) -> Float in Float(index) }, [1, 3, 5, 3])
         let (mirrored, _) = NFKMLXNAFNetAugmentation(patchSize: 5).apply(degraded: tiny, clean: tiny, draws: &small)
         XCTAssertEqual(mirrored[0, 3, 0, 0].item(Float.self), tiny[0, 2, 0, 0].item(Float.self))
         XCTAssertEqual(mirrored[0, 4, 0, 0].item(Float.self), tiny[0, 1, 0, 0].item(Float.self))

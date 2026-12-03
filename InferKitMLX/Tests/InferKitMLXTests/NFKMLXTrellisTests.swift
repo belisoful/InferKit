@@ -371,7 +371,7 @@ final class NFKMLXTrellisTests: XCTestCase {
     func testGaussianScalesKeepFloat32PrecisionWhereTheSoftplusIsSmall() throws {
         let configuration = NFKMLXTrellisConfiguration.released
         let bias = configuration.gaussianScaleBias + log(-expm1(-configuration.gaussianScaleBias))
-        let stored = (0 ..< 4096).map { Float($0) / 4096 * 30 - 25 }
+        let stored = (0 ..< 4096).map { (index: Int) -> Float in Float(index) / 4096 * 30 - 25 }
         let values = MLXArray(stored)
         let gaussians = NFKTrellisGaussians(storedPositions: values, colors: values, storedScales: values, storedRotations: values,
                                             storedOpacities: values, minimumScale: configuration.gaussianMinimumScale,
@@ -751,9 +751,9 @@ final class NFKMLXTrellisTests: XCTestCase {
                                                     latent: MLXRandom.normal([1, 4, 4, 4, 2], key: MLXRandom.key(2)))
         // Each training step draws its own time and noise, so single-step losses swing with the draw. The
         // objective is scored instead on eight fixed draws spanning the times, before and after training.
-        let draws = (0 ..< 8).map { index in
-            (noise: MLXRandom.normal([1, 4, 4, 4, 2], key: MLXRandom.key(UInt64(100 + index))),
-             t: MLXArray([Float(index) / 8 + 1 / 16]))
+        let draws = (0 ..< 8).map { (index: Int) -> (noise: MLXArray, t: MLXArray) in
+            let time: Float = Float(index) / 8 + 1 / 16
+            return (noise: MLXRandom.normal([1, 4, 4, 4, 2], key: MLXRandom.key(UInt64(100 + index))), t: MLXArray([time]))
         }
         func heldOut() -> Float {
             draws.map { draw in

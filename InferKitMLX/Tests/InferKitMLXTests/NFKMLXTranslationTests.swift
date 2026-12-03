@@ -604,7 +604,8 @@ final class NFKMLXTranslationTests: XCTestCase {
         })
         XCTAssertEqual(fed, [[0, 0], [0, 1], [0, 1], [2, 3]])
         XCTAssertEqual(best.tokens, [0, 2, 1], "the limit's best hypothesis outscores the one [0, 4] ended")
-        XCTAssertEqual(best.score, (log(0.6) + log(0.3) + log(0.9)) / 3, accuracy: 1e-4)
+        let expectedScore: Float = (log(Float(0.6)) + log(Float(0.3)) + log(Float(0.9))) / 3
+        XCTAssertEqual(best.score, expectedScore, accuracy: 1e-4)
     }
 
     func testTheKeyValueCacheReorderCarriesEachRowsPositions() throws {

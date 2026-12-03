@@ -3165,7 +3165,7 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
     // MLX operations round each multiply-add Sleef fuses and leave 9 one unit apart; MLX's own `exp` leaves 230.
     func testReferenceArithmeticComputesTorchsExp() throws {
         try requireMLXRuntime()
-        let input = MLXArray((0 ..< 1024).map { -Float($0) * 15 / 512 })
+        let input = MLXArray((0 ..< 1024).map { (index: Int) -> Float in -Float(index) * 15 / 512 })
         let expected = MLXArray(Self.torchExponentialBits).view(dtype: .float32)
         func differing(_ result: MLXArray) -> Int { (result .!= expected).sum().item(Int.self) }
         XCTAssertEqual(differing(NFKReferenceRounding.torchExp(input)), 0, "the kernel")

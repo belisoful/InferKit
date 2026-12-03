@@ -105,8 +105,10 @@ public final class NFKMLXHub: NSObject {
     public static func backend(for model: NFKModelDescriptor, variant variantIdentifier: String?,
                                cacheDirectoryURL: URL?, progressHandler: NFKDownloadProgressHandler?,
                                completionHandler: @escaping @Sendable ((any NFKInferenceBackend)?, Error?) -> Void) -> NFKDownload {
-        let variant = variantIdentifier.map { identifier in model.variants.first { $0.identifier == identifier } }
-            ?? model.variants.first(where: \.isDefault) ?? model.variants.first
+        let named: NFKModelVariant?? = variantIdentifier.map { (identifier: String) -> NFKModelVariant? in
+            model.variants.first { (candidate: NFKModelVariant) -> Bool in candidate.identifier == identifier }
+        }
+        let variant: NFKModelVariant? = named ?? model.variants.first(where: \.isDefault) ?? model.variants.first
         let registryName = variant?.registryName ?? model.registryName
         let refusal: String?
         if variant == nil {

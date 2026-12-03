@@ -774,8 +774,10 @@ enum NFKSF3DUnwrapper {
             let slot = atlas[face]
             let tier = slot / 6
             let column = Double(columnOf[slot % 6]), row = Double(rowOf[slot % 6])
-            let offsetX = Float(tier == 0 ? third * column : sixth * column + Double(min(tier - 1, 1)) * 0.5)
-            let offsetY = Float(tier == 0 ? third * row : sixth * row + third * 2)
+            let tierShift: Double = Double(min(tier - 1, 1)) * 0.5
+            let unitX: Double = tier == 0 ? third * column : sixth * column + tierShift
+            let unitY: Double = tier == 0 ? third * row : sixth * row + third * 2
+            let offsetX = Float(unitX), offsetY = Float(unitY)
             let divideX: Float = slot >= 12 ? 2 : slot >= 6 ? 6 : 3
             let divideY: Float = slot >= 12 ? 3 : slot >= 6 ? 6 : 3
             for corner in 0 ..< 3 {

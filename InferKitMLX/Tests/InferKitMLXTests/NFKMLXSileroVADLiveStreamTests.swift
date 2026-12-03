@@ -102,7 +102,8 @@ final class NFKMLXSileroVADLiveStreamTests: XCTestCase {
         XCTAssertFalse(first.isEmpty)
         XCTAssertEqual(again.map(\.startSeconds), first.map(\.startSeconds), "reset times the next chunk from the stream's start")
         XCTAssertEqual(again.map(\.confidence), first.map(\.confidence), "reset clears the carried state")
-        XCTAssertEqual(first.map(\.startSeconds), segments.filter { $0.startSeconds < 512 * 16 / 16000.0 }.map(\.startSeconds))
+        let firstChunkSeconds: Double = 512 * 16 / 16000.0
+        XCTAssertEqual(first.map(\.startSeconds), segments.filter { $0.startSeconds < firstChunkSeconds }.map(\.startSeconds))
     }
 }
 

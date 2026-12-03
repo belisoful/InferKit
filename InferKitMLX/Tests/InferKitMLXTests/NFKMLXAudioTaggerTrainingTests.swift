@@ -40,8 +40,8 @@ final class NFKMLXAudioTaggerTrainingTests: XCTestCase {
 
     /// Half a second at the tiny configuration's 16 kHz: a tone, then noise.
     private func example(classCount: Int = 3) -> (samples: [Float], sampleRate: Int, targets: [Float]) {
-        let samples = (0 ..< 8000).map { index -> Float in
-            index < 4000 ? 0.3 * sinf(2 * .pi * 440 * Float(index) / 16000) : 0.05 * sinf(Float(index) * 12.9898)
+        let samples = (0 ..< 8000).map { (index: Int) -> Float in
+            index < 4000 ? 0.3 * sinf(2 * Float.pi * 440 * Float(index) / 16000) : 0.05 * sinf(Float(index) * 12.9898)
         }
         return (samples, 16000, (0 ..< classCount).map { $0 == 1 ? 1 : 0 })
     }
