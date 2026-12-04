@@ -35203,6 +35203,238 @@ def run_ltx23_lora_fuse(image, checkpoint):
 CHECKPOINT_MODELS["ltx23_lora_fuse"] = run_ltx23_lora_fuse
 
 
+LTX23_DISTILLED11_FILE = "ltx-2.3-22b-distilled-1.1.safetensors"
+
+
+def _ltx23_layerwise_ltx_core(path, dtype):
+    """Lightricks' ltx-core `LTXModel` for the single-file checkpoint at `path`, built by `LTXModelConfigurator` from
+    the file's own `config` metadata on the meta device at `dtype`. The tensors outside `transformer_blocks` are read
+    once, under the names `LTXV_MODEL_COMFY_RENAMING_MAP` gives them (`model.diffusion_model.` dropped); each block is
+    read as the forward reaches it and returns to the meta device after it. Returns the model and the count of the
+    file's `model.diffusion_model.` tensors the model does not hold."""
+    import json as json_module
+
+    from ltx_core.model.transformer.model_configurator import LTXModelConfigurator
+    from safetensors import safe_open
+
+    handle = safe_open(path, framework="pt")
+    metadata = handle.metadata()
+    with torch.device("meta"):
+        model = LTXModelConfigurator.from_metadata({"config": json_module.loads(metadata["config"])}).to(dtype).eval()
+    prefix = "model.diffusion_model."
+    held = model.state_dict()
+    names = {key[len(prefix):]: key for key in handle.keys() if key.startswith(prefix)}
+    foreign = sorted(name for name in names if name not in held)
+    if any("embeddings_connector" not in name for name in foreign):
+        raise ValueError(f"tensors the model does not hold: {[n for n in foreign if 'embeddings_connector' not in n][:4]}")
+    missing = sorted(name for name in held if name not in names)
+    if missing:
+        raise ValueError(f"the file lacks {missing[:4]}")
+
+    def read(name):
+        return handle.get_tensor(names[name]).to(dtype)
+
+    outside = {name: read(name) for name in held if not name.startswith("transformer_blocks.")}
+    model.load_state_dict(outside, strict=False, assign=True)
+    for index, block in enumerate(model.transformer_blocks):
+        block_names = [name for name in held if name.startswith(f"transformer_blocks.{index}.")]
+        local = {name: name[len(f"transformer_blocks.{index}."):] for name in block_names}
+
+        def install(module, args, kwargs, local=local):
+            module.load_state_dict({inner: read(name) for name, inner in local.items()}, strict=True, assign=True)
+
+        def vacate(module, args, kwargs, output, local=local):
+            emptied = {inner: torch.empty(held[name].shape, device="meta", dtype=dtype) for name, inner in local.items()}
+            module.load_state_dict(emptied, strict=True, assign=True)
+
+        block.register_forward_pre_hook(install, with_kwargs=True)
+        block.register_forward_hook(vacate, with_kwargs=True)
+    return model, len(foreign)
+
+
+def run_ltx23_distilled11_real(image, checkpoint):
+    """LTX-2.3's distilled 1.1 transformer (`Lightricks/LTX-2.3`'s `ltx-2.3-22b-distilled-1.1.safetensors`) at its
+    RELEASED weights, through Lightricks' own ltx-core `LTXModel` built from the file's metadata
+    (`_ltx23_layerwise_ltx_core`), at float32 from the stored bfloat16, at bfloat16, and at float64 (the truth both
+    are measured against), under the `ltxtrain` env.
+
+    `--checkpoint` is `IK_VAL_LTX2_3_1_1_FILES`. One call over a batch of two, as `DistilledPipeline`'s denoising loop
+    makes it (`modality_from_latent_state`): a 49-frame 192x256 clip at 24 fps (latent `[128, 7, 6, 8]`) and its 51
+    audio latents, laid out by ltx-core's `VideoLatentTools` and `AudioLatentTools` (`VideoLatentPatchifier(1)`,
+    `AudioPatchifier(1)`), standard-normal latents, and standard-normal text streams of 256 tokens at the configuration's
+    cross-attention widths (4096 and 2048) with no mask. Row 0 is text-to-video at `DISTILLED_SIGMA_VALUES[5]`; row 1 holds its first latent frame as an
+    image condition (denoise mask 0 there, as `VideoConditionByLatentIndex` sets it) at `DISTILLED_SIGMA_VALUES[6]`.
+
+    Recorded: the call's inputs (`video`, `audio` `[2, tokens, 128]`, `text`, `audio_text`, `sigma` `[2]`,
+    `timestep` `[2, video tokens]` and `audio_timestep` `[2, audio tokens]` in 0...1, `positions` `[2, 3, tokens, 2]`,
+    `audio_positions` `[2, 1, tokens, 2]`, `grid` = latent frames, height, width), the velocities
+    `<f32|bf16|f64>.<video|audio>`, each block's two streams in the float32 call (`block<i>.video`, `block<i>.audio`)
+    and in the float64 call (`f64.block<i>.video`, `f64.block<i>.audio`, stored as float32), and
+    `foreign`, the count of the file's `model.diffusion_model.` tensors the model does not hold (the embeddings
+    connectors). `image` unused.
+    """
+    import importlib.util
+
+    from ltx_core.components.patchifiers import AudioPatchifier, VideoLatentPatchifier
+    from ltx_core.model.transformer.modality import Modality, TokenTimesteps
+    from ltx_core.tools import AudioLatentTools, VideoLatentTools
+    from ltx_core.types import AudioLatentShape, VideoLatentShape
+    from safetensors import safe_open
+
+    merged = dict(os.environ)
+    with open(os.path.expanduser("~/.inferkit-validation.json")) as handle:
+        merged.update(json.load(handle))
+    source = os.path.join(merged.get("IK_LTX2_SRC", os.path.expanduser(
+        "~/.inferkit-validation/sources/refsrc/ltx2-e98f6d9")), "packages", "ltx-pipelines", "src", "ltx_pipelines",
+        "utils", "constants.py")
+    spec = importlib.util.spec_from_file_location("ltx_pipelines_constants", source)
+    constants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(constants)
+    sigmas = constants.DISTILLED_SIGMA_VALUES
+
+    path = os.path.join(checkpoint, LTX23_DISTILLED11_FILE)
+    with safe_open(path, framework="pt") as handle:
+        geometry = json.loads(handle.metadata()["config"])["transformer"]
+    text_width, audio_text_width = geometry.get("cross_attention_dim", 4096), geometry.get("audio_cross_attention_dim", 2048)
+    frames, height, width, fps = 7, 6, 8, 24.0
+    video_tools = VideoLatentTools(VideoLatentPatchifier(patch_size=1),
+                                   VideoLatentShape(batch=2, channels=128, frames=frames, height=height, width=width), fps)
+    audio_frames = round(49 / fps * 16000 / 160 / 4)
+    audio_tools = AudioLatentTools(AudioPatchifier(patch_size=1),
+                                   AudioLatentShape(batch=2, channels=8, frames=audio_frames, mel_bins=16))
+    generator = torch.Generator().manual_seed(1171)
+    video_state = video_tools.create_initial_state(
+        torch.device("cpu"), torch.float32, torch.randn(2, 128, frames, height, width, generator=generator))
+    audio_state = audio_tools.create_initial_state(
+        torch.device("cpu"), torch.float32, torch.randn(2, 8, audio_frames, 16, generator=generator))
+    text = torch.randn(2, 256, text_width, generator=generator)
+    audio_text = torch.randn(2, 256, audio_text_width, generator=generator)
+    sigma = torch.tensor([sigmas[5], sigmas[6]], dtype=torch.float32)
+    tokens = video_state.latent.shape[1]
+    mask = torch.ones(2, tokens)
+    mask[1, : height * width] = 0
+    timestep = mask * sigma[:, None]
+    audio_timestep = torch.ones(2, audio_state.latent.shape[1]) * sigma[:, None]
+
+    extra = {"video": video_state.latent.contiguous(), "audio": audio_state.latent.contiguous(),
+             "text": text.contiguous(), "audio_text": audio_text.contiguous(), "sigma": sigma.clone(),
+             "timestep": timestep.contiguous(), "audio_timestep": audio_timestep.contiguous(),
+             "positions": video_state.positions.float().contiguous(),
+             "audio_positions": audio_state.positions.float().contiguous(),
+             "grid": torch.tensor([frames, height, width], dtype=torch.int32)}
+    for tag, dtype in (("f32", torch.float32), ("bf16", torch.bfloat16), ("f64", torch.float64)):
+        model, foreign = _ltx23_layerwise_ltx_core(path, dtype)
+        extra["foreign"] = torch.tensor([foreign], dtype=torch.int32)
+        hooks = []
+        if tag != "bf16":
+            stem = "" if tag == "f32" else "f64."
+            for index, block in enumerate(model.transformer_blocks):
+                def observe(module, args, kwargs, output, index=index, stem=stem):
+                    extra[f"{stem}block{index}.video"] = output[0].x.float().contiguous().clone()
+                    extra[f"{stem}block{index}.audio"] = output[1].x.float().contiguous().clone()
+                hooks.append(block.register_forward_hook(observe, with_kwargs=True))
+        wide = dtype if tag == "f64" else torch.float32
+        video = Modality(latent=video_state.latent.to(dtype), sigma=sigma.to(wide),
+                         timesteps=TokenTimesteps(timestep.to(wide)), positions=video_state.positions.to(wide),
+                         context=text.to(dtype), context_mask=None, keyframes_mask=video_state.keyframes_mask)
+        audio = Modality(latent=audio_state.latent.to(dtype), sigma=sigma.to(wide),
+                         timesteps=TokenTimesteps(audio_timestep.to(wide)), positions=audio_state.positions.to(wide),
+                         context=audio_text.to(dtype), context_mask=None)
+        with torch.no_grad():
+            vx, ax = model(video, audio, None)
+        extra[f"{tag}.video"] = vx.float().contiguous()
+        extra[f"{tag}.audio"] = ax.float().contiguous()
+        for hook in hooks:
+            hook.remove()
+        del model
+        print(tag, tuple(vx.shape), tuple(ax.shape), "foreign", foreign)
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["f32.video"].clone()
+
+
+CHECKPOINT_MODELS["ltx23_distilled11_real"] = run_ltx23_distilled11_real
+
+
+def run_ltx23_distilled11_diffusers(image, checkpoint):
+    """LTX-2.3's distilled 1.1 transformer at its RELEASED weights through diffusers' `LTX2VideoTransformer3DModel`, the
+    arrangement the port follows, on the text-to-video row of `ltx23_distilled11_real`'s record
+    (`IK_PARITY_LTX23_DISTILLED11_REAL`), at float32 from the stored bfloat16 and at bfloat16, under the `ltxtrain` env.
+    It places diffusers' bfloat16 between ltx-core's and the port's.
+
+    `--checkpoint` is `IK_VAL_LTX2_3_1_1_FILES`. The configuration is `IK_VAL_LTX2_3`'s `transformer/config.json` (the
+    dev release, whose transformer the single file refreshes); the file's tensors take diffusers' names through
+    `convert_ltx2_transformer_to_diffusers`, which drops the embeddings connectors, with LTX-2.3's
+    `prompt_adaln_single` named `prompt_adaln` as the diffusers release names it. The model is built on the meta
+    device and each block read as the forward reaches it. The call takes the record's row 0 as ltx-core took it: its
+    latents, text streams, ltx-core's own coordinates, and its timesteps and sigma scaled by 1000, with no text mask.
+    Recorded: `diffusers.<f32|bf16>.<video|audio>` (`[1, tokens, 128]`). `image` unused.
+    """
+    from diffusers import LTX2VideoTransformer3DModel
+    from diffusers.loaders.single_file_utils import convert_ltx2_transformer_to_diffusers
+    from safetensors import safe_open
+    from safetensors.torch import load_file
+
+    merged = dict(os.environ)
+    with open(os.path.expanduser("~/.inferkit-validation.json")) as handle:
+        merged.update(json.load(handle))
+    record = load_file(merged["IK_PARITY_LTX23_DISTILLED11_REAL"])
+    configuration = os.path.join(merged["IK_VAL_LTX2_3"], "transformer")
+    handle = safe_open(os.path.join(checkpoint, LTX23_DISTILLED11_FILE), framework="pt")
+    stored = [key for key in handle.keys() if key.startswith("model.diffusion_model.")]
+    # The converter predates LTX-2.3's prompt modulation, which the diffusers release names `prompt_adaln`.
+    names = {new.replace("prompt_adaln_single.", "prompt_adaln."): old
+             for new, old in convert_ltx2_transformer_to_diffusers({key: key for key in stored}).items()}
+
+    extra = {}
+    for tag, dtype in (("f32", torch.float32), ("bf16", torch.bfloat16)):
+        with torch.device("meta"):
+            model = LTX2VideoTransformer3DModel.from_config(LTX2VideoTransformer3DModel.load_config(configuration))
+            model = model.to(dtype).eval()
+        held = model.state_dict()
+        missing = sorted(set(held) - set(names))
+        unexpected = sorted(set(names) - set(held))
+        if missing or unexpected:
+            raise ValueError(f"missing {missing[:4]}, unexpected {unexpected[:4]}")
+
+        def read(name, dtype=dtype):
+            return handle.get_tensor(names[name]).to(dtype)
+
+        model.load_state_dict({n: read(n) for n in held if not n.startswith("transformer_blocks.")}, strict=False,
+                              assign=True)
+        for index, block in enumerate(model.transformer_blocks):
+            local = {n: n[len(f"transformer_blocks.{index}."):] for n in held if n.startswith(f"transformer_blocks.{index}.")}
+
+            def install(module, args, kwargs, local=local):
+                module.load_state_dict({inner: read(n) for n, inner in local.items()}, strict=True, assign=True)
+
+            def vacate(module, args, kwargs, output, local=local, dtype=dtype):
+                module.load_state_dict({inner: torch.empty(held[n].shape, device="meta", dtype=dtype)
+                                        for n, inner in local.items()}, strict=True, assign=True)
+
+            block.register_forward_pre_hook(install, with_kwargs=True)
+            block.register_forward_hook(vacate, with_kwargs=True)
+
+        sigma = record["sigma"][0:1] * 1000
+        with torch.no_grad():
+            video, audio = model(
+                hidden_states=record["video"][0:1].to(dtype), audio_hidden_states=record["audio"][0:1].to(dtype),
+                encoder_hidden_states=record["text"][0:1].to(dtype),
+                audio_encoder_hidden_states=record["audio_text"][0:1].to(dtype),
+                timestep=record["timestep"][0:1] * 1000, audio_timestep=record["audio_timestep"][0:1] * 1000,
+                sigma=sigma, audio_sigma=sigma, video_coords=record["positions"][0:1],
+                audio_coords=record["audio_positions"][0:1], audio_num_frames=record["audio"].shape[1],
+                use_cross_timestep=True, return_dict=False)
+        extra[f"diffusers.{tag}.video"] = video.float().contiguous()
+        extra[f"diffusers.{tag}.audio"] = audio.float().contiguous()
+        print(tag, tuple(video.shape), tuple(audio.shape))
+        del model
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["diffusers.f32.video"].clone()
+
+
+CHECKPOINT_MODELS["ltx23_distilled11_diffusers"] = run_ltx23_distilled11_diffusers
+
+
 SKYREELS_V3_R2V_RUNS = [
     # name, prompt, negative prompt, reference sizes (width, height), steps, guidance, reference guidance
     ("plain", "A girl in a red coat walks her dog along a beach", "", [(40, 56), (64, 40)], 4, 1.0, 1.0),

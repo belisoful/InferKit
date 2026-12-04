@@ -8494,6 +8494,18 @@
       "command": "ltx23_lora_fuse --checkpoint $IK_VAL_LTX2_3_1_1_FILES (ltx-core's apply_loras fusing the distilled LoRA 1.1 at strength 0.8 into three layers, a rank-384 attention projection, a rank-32 gate, and a rank-256 timestep embedder, over seeded bfloat16 bases, under the float32-aggregating rule device_fuse_rule picks on Apple's GPU and the bfloat16 CPU rule: each layer's halves, base, and both fused weights)"
     },
     {
+      "key": "IK_PARITY_LTX23_DISTILLED11_REAL",
+      "record": "reference/ltx23-distilled11-real.safetensors",
+      "environment": "ltxtrain",
+      "command": "ltx23_distilled11_real --checkpoint $IK_VAL_LTX2_3_1_1_FILES (Lightricks' ltx-core LTXModel built by LTXModelConfigurator.from_metadata over the released distilled 1.1 single file, layerwise, at float32, bfloat16, and float64: one distilled-sampler call over a batch of two 49-frame 192 x 256 clips at 24 fps with their soundtracks, a text-to-video row at DISTILLED_SIGMA_VALUES[5] and a row whose first latent frame is an image condition at timestep 0 at DISTILLED_SIGMA_VALUES[6]; the latents, positions, prompt features, timesteps, each precision's video and audio, and every block's float32 and float64 outputs)"
+    },
+    {
+      "key": "IK_PARITY_LTX23_DISTILLED11_DIFFUSERS",
+      "record": "reference/ltx23-distilled11-diffusers.safetensors",
+      "environment": "ltxtrain",
+      "command": "ltx23_distilled11_diffusers --checkpoint $IK_VAL_LTX2_3_1_1_FILES (diffusers' LTX2VideoTransformer3DModel over the same file through convert_ltx2_transformer_to_diffusers' renames plus prompt_adaln_single to prompt_adaln, layerwise, at float32 and bfloat16 on the text-to-video row of IK_PARITY_LTX23_DISTILLED11_REAL with its positions and cross-modal timesteps: each precision's video and audio)"
+    },
+    {
       "key": "IK_PARITY_SKYREELS_V3_R2V_PIPELINE",
       "record": "reference/skyreels-v3-r2v-pipeline.safetensors",
       "environment": "videoxfun",

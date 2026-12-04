@@ -478,6 +478,28 @@ arithmetic as before.
     its blocks are read from the release on every pass. The upscalers measured at their released weights against
     ltx-core's `LatentUpsampler` (`run_reference.py ltx23_upscalers`, a seeded latent `[1, 128, 3, 8, 12]`): ×2 1.1
     0.999999999991412, ×1.5 1.0 0.999999999963792, temporal ×2 1.0 0.9999999999915984.
+  - **Released-weight parity** (`testTheDistilled11TransformerMatchesLTXCoreAtItsReleasedWeights`). The transformer is
+    read from the single file with every block streamed and measured against ltx-core's own `LTXModel` over the same
+    file (`run_reference.py ltx23_distilled11_real`, layerwise, at float32, bfloat16, and float64). The run is one
+    distilled-sampler call over two 49-frame 192 × 256 rows with soundtracks: a text-to-video row at
+    `DISTILLED_SIGMA_VALUES[5]`, and a row whose first latent frame is an image condition at timestep 0 at
+    `[6]`. ltx-core's cross-modal arrangement is `gatesReadCrossSigma`. ltx-core's float64 run is the truth.
+    - float32 against ltx-core's float32 (video / audio): text-to-video 0.9999999992 / 0.9999999988,
+      image-conditioned 0.9999999713 / 0.9999999994. Each sits inside ltx-core's own float32-against-float64 gap,
+      the order floor: 0.9999964832 / 0.9999999056 and 0.9999599371 / 0.9999999317. The 48 condition tokens at
+      timestep 0 amplify order noise: the image-conditioned blocks run from 0.9999999999997 at block 0 to
+      0.9999997142 at block 46 in video, and ltx-core's own float32 drifts from its float64 the same way.
+    - bfloat16 against the float64 truth (video / audio): text-to-video 0.9981925885 / 0.9998568173,
+      image-conditioned 0.9886910039 / 0.9999137868. Each is closer than ltx-core's own bfloat16:
+      0.9908099745 / 0.9992058506 and 0.9874548515 / 0.9996192512.
+    - diffusers' `LTX2VideoTransformer3DModel` over the same file (`run_reference.py ltx23_distilled11_diffusers`,
+      the converter's renames plus 2.3's `prompt_adaln_single` → `prompt_adaln`, which the converter lacks) is the
+      second reference. At float32 it equals ltx-core's float32 to 0.99999999994 / 0.999999999997. At bfloat16 it
+      sits 0.9931088302 / 0.9997648089 from ltx-core's bfloat16: the two references round bfloat16 at different
+      places. The port's bfloat16 comes to 0.9982123038 / 0.9998607082 against diffusers' float32, inside
+      diffusers' own bfloat16 at 0.9945653303 / 0.9991155908. Against diffusers' bfloat16 it is
+      0.9934738723 / 0.9991966691. The rounding errors of two bfloat16 runs are independent, so their gaps to
+      each other add, and neither reference's bfloat16 is a target.
   - Customization: Lightricks' trainer fine-tunes any LTX-2 checkpoint it is pointed at, and
     `network(directoryURL:variant:quantizationBits:quantizationGroupSize:)` builds the distilled 1.1 transformer from
     the single file, whole or packed, for the shipped LTX-2 LoRA recipe.

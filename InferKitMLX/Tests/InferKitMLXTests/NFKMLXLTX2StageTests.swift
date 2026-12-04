@@ -1229,4 +1229,107 @@ extension NFKMLXLTX2StageTests {
         XCTAssertNoThrow(try NFKMLXLTX2Generator.network(directoryURL: release, variant: .ltx23Distilled11,
                                                          quantizationBits: 8, quantizationGroupSize: 32))
     }
+
+    // LTX-2.3's distilled 1.1 transformer at its released weights, read from the single file with every block streamed,
+    // against Lightricks' own ltx-core `LTXModel` over the same file (`run_reference.py ltx23_distilled11_real`): one
+    // call of the distilled sampler over a text-to-video row and a row whose first latent frame is an image condition
+    // (its timesteps 0 there). ltx-core's cross-modal arrangement reads each modality's own timesteps for the cross-modal
+    // scale and shift and the other modality's sigma for the gate (`gatesReadCrossSigma`). ltx-core's float64 run is the
+    // truth each precision is measured against:
+    // - float32 is held to ltx-core's float32 inside ltx-core's own float32-against-float64 gap, the order floor: the
+    //   condition tokens amplify a block-0 difference of 1e-9 by five orders over the late blocks in either framework;
+    // - bfloat16 is held to the float64 truth inside ltx-core's own bfloat16 gap to it, and on the text-to-video row to
+    //   diffusers' float32 inside diffusers' own bfloat16 gap to it (`run_reference.py ltx23_distilled11_diffusers`).
+    //   The two references round bfloat16 at different places and sit 0.0069 apart on video, so neither one's
+    //   bfloat16 is a target: each precision's rounding error is independent, and the gaps between two of them add.
+    func testTheDistilled11TransformerMatchesLTXCoreAtItsReleasedWeights() throws {
+        guard let dev = config["IK_VAL_LTX2_3"], let root = config["IK_VAL_LTX2_3_1_1_FILES"] else {
+            throw XCTSkip("set IK_VAL_LTX2_3 and IK_VAL_LTX2_3_1_1_FILES")
+        }
+        let file = URL(fileURLWithPath: root).appendingPathComponent(NFKMLXLTX2Variant.ltx23Distilled11.transformerFile!)
+        guard FileManager.default.fileExists(atPath: file.path) else { throw XCTSkip("\(file.lastPathComponent) is not downloaded") }
+        let r = try record("IK_PARITY_LTX23_DISTILLED11_REAL", oracle: "ltx23_distilled11_real --checkpoint <IK_VAL_LTX2_3_1_1_FILES>")
+        let d = try record("IK_PARITY_LTX23_DISTILLED11_DIFFUSERS",
+                           oracle: "ltx23_distilled11_diffusers --checkpoint <IK_VAL_LTX2_3_1_1_FILES>")
+        let configuration = try NFKMLXLTX2TransformerNet.configuration(
+            fromHuggingFace: URL(fileURLWithPath: dev).appendingPathComponent("transformer/config.json"))
+        XCTAssertEqual(try XCTUnwrap(r["foreign"]).item(Int32.self), 258, "the embeddings connectors, which connectors/ holds")
+        let grid = try XCTUnwrap(r["grid"]).asArray(Int32.self).map(Int.init)
+        let video = try XCTUnwrap(r["video"]), audio = try XCTUnwrap(r["audio"])
+        let timestep = try XCTUnwrap(r["timestep"]) * 1000, audioTimestep = try XCTUnwrap(r["audio_timestep"]) * 1000
+        let sigma = try XCTUnwrap(r["sigma"]) * 1000
+        let text = try XCTUnwrap(r["text"]), audioText = try XCTUnwrap(r["audio_text"])
+        func row(_ key: String, _ row: Int) throws -> MLXArray { try XCTUnwrap(r[key])[row ..< row + 1] }
+        func gap(_ a: MLXArray, _ b: MLXArray) -> Double { 1 - cosine(a, b) }
+        let names = ["text-to-video", "image-conditioned"]
+
+        for (tag, precision) in [("f32", NFKMLXWeightPrecision.float32), ("bf16", .checkpoint)] {
+            let net = NFKMLXLTX2TransformerNet(configuration)
+            try NFKMLXLTX2TransformerNet.loadWeights(into: net, from: file, precision: precision,
+                                                     streamed: Set(0 ..< configuration.numLayers),
+                                                     rename: NFKMLXLTX2TransformerNet.singleFileModuleKey)
+            let dtype = net.computeType
+            XCTAssertEqual(dtype, tag == "f32" ? .float32 : .bfloat16)
+            // The observer sees the first pass, so the image-conditioned row runs first.
+            let order = [1, 0]
+            let passes = order.map { row in
+                NFKMLXLTX2Pass(video: video[row ..< row + 1].asType(dtype), audio: audio[row ..< row + 1].asType(dtype),
+                               text: text[row ..< row + 1].asType(dtype), audioText: audioText[row ..< row + 1].asType(dtype),
+                               timestep: timestep[row ..< row + 1], audioTimestep: audioTimestep[row ..< row + 1],
+                               sigma: sigma[row ..< row + 1])
+            }
+            var blocks = [String]()
+            if tag == "f32" {
+                net.blockObserver = { [self] index, video, audio in
+                    guard let expected = r["block\(index).video"], let expectedAudio = r["block\(index).audio"] else { return }
+                    blocks.append("\(index) \(cosine(video, expected[1 ..< 2])) / \(cosine(audio, expectedAudio[1 ..< 2]))")
+                }
+            }
+            let outputs = net.predictions(passes, frames: grid[0], height: grid[1], width: grid[2],
+                                          audioFrames: audio.dim(1), fps: 24, gatesReadCrossSigma: true)
+            eval(outputs.flatMap { [$0.video, $0.audio] })
+            try net.verifyStream()
+            net.blockObserver = nil
+            if !blocks.isEmpty {
+                print("VALIDATION PARITY ltx2-23-distilled-1.1-real-blocks image-conditioned (video / audio): "
+                      + blocks.joined(separator: "; "))
+            }
+            for (index, name) in names.enumerated() {
+                let output = outputs[order.firstIndex(of: index)!]
+                for (stream, mine) in [("video", output.video), ("audio", output.audio)] {
+                    let reference = try row("\(tag).\(stream)", index), truth = try row("f64.\(stream)", index)
+                    let floor = gap(reference, truth)
+                    let ours = (reference: gap(mine, reference), truth: gap(mine, truth))
+                    print("VALIDATION PARITY ltx2-23-distilled-1.1-real-\(tag) \(name) \(stream): \(1 - ours.reference) "
+                          + "against ltx-core, \(1 - ours.truth) against float64; ltx-core's own \(1 - floor)")
+                    if tag == "f32" {
+                        XCTAssertLessThan(ours.reference, floor, "\(name) \(stream): inside ltx-core's float32 order floor")
+                    } else {
+                        XCTAssertLessThan(ours.truth, floor, "\(name) \(stream): at least as close to float64 as ltx-core's bfloat16")
+                    }
+                }
+            }
+            if tag == "bf16" {
+                for stream in ["video", "audio"] {
+                    let mine = stream == "video" ? outputs[order.firstIndex(of: 0)!].video : outputs[order.firstIndex(of: 0)!].audio
+                    let diffusers = try XCTUnwrap(d["diffusers.bf16.\(stream)"])
+                    let diffusersTruth = try XCTUnwrap(d["diffusers.f32.\(stream)"])
+                    let diffusersFloor = gap(diffusers, diffusersTruth)
+                    let referencesApart = gap(diffusers, try row("bf16.\(stream)", 0))
+                    print("VALIDATION PARITY ltx2-23-distilled-1.1-real-bf16 text-to-video \(stream): \(1 - gap(mine, diffusersTruth)) "
+                          + "against diffusers' float32, diffusers' bfloat16 \(1 - diffusersFloor); \(1 - gap(mine, diffusers)) "
+                          + "against diffusers' bfloat16; diffusers against ltx-core \(1 - referencesApart)")
+                    XCTAssertLessThan(gap(mine, diffusersTruth), diffusersFloor,
+                                      "\(stream): at least as close to diffusers' float32 as diffusers' bfloat16")
+                }
+            } else {
+                for stream in ["video", "audio"] {
+                    let diffusers = try XCTUnwrap(d["diffusers.f32.\(stream)"])
+                    print("VALIDATION PARITY ltx2-23-distilled-1.1-real-f32 diffusers against ltx-core, text-to-video \(stream): "
+                          + "\(cosine(diffusers, try row("f32.\(stream)", 0)))")
+                }
+            }
+            NFKMLXGPU.clearCache()
+        }
+    }
 }
