@@ -28,8 +28,9 @@ final class NFKMLXDownloadPeerTests: XCTestCase {
     /// Saves `module` at the path the hub resolves for (`repo`, revision `main`, `weightsPath`).
     private func place(_ module: Module, in cache: URL, repo: String, weightsPath: String) throws {
         var url = cache
-        let components = repo.split(separator: "/").map(String.init) + ["main"]
-            + weightsPath.split(separator: "/").map(String.init)
+        let repoComponents: [String] = repo.split(separator: "/").map { (part: Substring) -> String in String(part) }
+        let pathComponents: [String] = weightsPath.split(separator: "/").map { (part: Substring) -> String in String(part) }
+        let components: [String] = repoComponents + ["main"] + pathComponents
         for component in components {
             url.appendPathComponent(component)
         }
