@@ -222,6 +222,23 @@ public final class NFKMLXSDUpscaler: NSObject {
 final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
     let noiseLevel: Int
 
+    /// The release's `vae/config.json` `sample_size`, which sizes diffusers' decode tiles.
+    static let decodeTileSize = 256
+
+    /// The latent area past which the decode runs as diffusers' tiled decode: an image past 2048 × 2048,
+    /// whose untiled float32 decode holds single maps of 9 to 17 GB.
+    static let tiledDecodeLatentArea = 512 * 512
+
+    /// The decoded image `[H, W, 3]` in `0...1`, tiled past ``tiledDecodeLatentArea``.
+    func upscaled(_ latent: MLXArray) -> MLXArray {
+        guard latent.dim(0) * latent.dim(1) > Self.tiledDecodeLatentArea else { return decoded(latent) }
+        let batched = latent.reshaped([1, latent.dim(0), latent.dim(1), latent.dim(2)])
+        let typed = batched.asType(NFKReferenceRounding.parameterType(of: pipeline.vae))
+        let image = pipeline.vae.tiledDecode(NFKReferenceRounding.divided(typed, by: scale),
+                                             sampleSize: Self.decodeTileSize)
+        return clip((image[0] + 1) / 2, min: 0, max: 1)
+    }
+
     init(unet: NFKMLXSDUNetConfiguration = .upscaler, vae: NFKMLXSDVAEConfiguration = .upscaler,
          steps: Int, noiseLevel: Int) {
         self.noiseLevel = noiseLevel
@@ -250,12 +267,14 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
                 let batched = latent.reshaped([1, context.height, context.width,
                                                latent.shape[latent.ndim - 1]])
                 let conditioned = low.reshaped([1, context.height, context.width, low.shape[2]])
-                let prediction = model.pipeline.unet(
-                    concatenated([batched, conditioned], axis: 3),
-                    timestep: MLXArray([Int32(timestep.train)]), context: model.context,
-                    classLabel: MLXArray([Int32(model.noiseLevel)]))
+                // The UNet runs at the input image's own size, so its maps reach pixel size.
+                let prediction = NFKMLXOrderedBlocks.$stripsLargeMaps.withValue(true) {
+                    model.pipeline.unet(concatenated([batched, conditioned], axis: 3),
+                                        timestep: MLXArray([Int32(timestep.train)]), context: model.context,
+                                        classLabel: MLXArray([Int32(model.noiseLevel)]))
+                }
                 return prediction.reshaped(latent.shape)
             },
-            decode: { latent in (holder.model as! NFKMLXSDUpscalerModel).decoded(latent) })
+            decode: { latent in (holder.model as! NFKMLXSDUpscalerModel).upscaled(latent) })
     }
 }

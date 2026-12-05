@@ -169,8 +169,16 @@ final class NFKMPSEAttention: Module {
         let q = head(qkv[0..., 0..., 0 ..< c])
         let k = head(qkv[0..., 0..., c ..< 2 * c])
         let v = head(qkv[0..., 0..., 2 * c ..< 3 * c])
-        let scores = matmul(q, k.transposed(0, 1, 3, 2)) / sqrt(Float(dk))
-        let attended = matmul(softmax(scores, axis: -1), v)                      // [B, h, N, dk]
+        // Each sequence attends on its own, so the sequences split into pieces of a few score matrices:
+        // the frequency transformer's 101 sequences each hold a [4, frames, frames] float32 matrix.
+        let pieces = NFKMLXOrderedBlocks.ranges(count: b, bytesPerItem: heads * n * n * MemoryLayout<Float>.size,
+                                                outputsPerItem: heads * n * n, heads * n * dk)
+        let attended = NFKMLXOrderedBlocks.concatenating(pieces, axis: 0) { range, ordered in
+            let whole = pieces.count == 1
+            let scores = matmul(ordered(whole ? q : q[range]), (whole ? k : k[range]).transposed(0, 1, 3, 2))
+                / sqrt(Float(dk))
+            return matmul(softmax(scores, axis: -1), whole ? v : v[range])       // [B, h, N, dk]
+        }
         return outProj(attended.transposed(0, 2, 1, 3).reshaped([b, n, c]))
     }
 }
@@ -417,18 +425,25 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let config = holder.config
-        // PARITY: a clip at another rate must be resampled to the model's rate first (the STFT and the
-        // mask are defined at 16 kHz), via NFKMLXAudioRate.matched, as the VAD/tagger do.
-        let enhanced = Self.enhance(samples, net: holder.net, config: config)
+        let enhanced = Self.enhanceClip(samples, sampleRate: sampleRate, net: holder.net, config: config)
         eval(enhanced)
         let stream = enhanced.reshaped([enhanced.shape.last!]).asArray(Float.self)
-        _ = sampleRate
 
         let url = outputDirectory.appendingPathComponent("mpsenet-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: stream, sampleRate: config.sampleRate, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(stream.count) / Double(config.sampleRate),
                                   sampleRate: Double(config.sampleRate), channelCount: 1)
         return NFKInferenceResult(outputs: [NFKOutputAudio: asset])
+    }
+
+    /// `inference.py`'s path for one clip: resample to the model's rate, scale to unit RMS, ``enhance(_:net:config:)``,
+    /// and undo the scale.
+    static func enhanceClip(_ samples: [Float], sampleRate: Int, net: NFKMLXMPSENet,
+                            config: NFKMLXMPSENetConfiguration) -> MLXArray {
+        let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: config.sampleRate)
+        let energy = matched.reduce(Float(0)) { $0 + $1 * $1 }
+        let scale = (Float(matched.count) / max(energy, .leastNormalMagnitude)).squareRoot()
+        return enhance(matched.map { $0 * scale }, net: net, config: config) / scale
     }
 
     /// The full front-end + net + back-end path: STFT, magnitude compression, the generator, then

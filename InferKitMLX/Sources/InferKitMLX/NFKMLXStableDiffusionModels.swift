@@ -249,21 +249,54 @@ final class NFKSDGroupNorm: Module {
         return normalized(x.asType(.float32)).asType(x.dtype)
     }
 
+    /// Each group's mean and reciprocal standard deviation over the whole of `x`, `[batch, 1, groups, 1]`
+    /// each, in the precision the normalization computes in. They equal the normalization's own bit for bit.
+    ///
+    /// @discussion The mean evaluates before the variance forms, and the variance reads a second grouped
+    /// copy of `x` squared by `square`. Each whole-size temporary then has one use, and the statistics of a
+    /// 768-channel 1024² map hold one temporary of its size instead of two. The evaluation makes this a
+    /// forward no gradient passes through.
+    func statistics(of x: MLXArray) -> (mean: MLXArray, inverseDeviation: MLXArray) {
+        let x = NFKReferenceRounding.isReduced(x) ? x.asType(.float32) : x
+        let mean = grouped(x).mean(axis: 2, keepDims: true)
+        eval(mean)
+        let variance = square(grouped(x) - mean).mean(axis: 2, keepDims: true)
+        return (mean.reshaped([x.dim(0), 1, groups, 1]), rsqrt(variance + eps).reshaped([x.dim(0), 1, groups, 1]))
+    }
+
+    /// `x` normalized by `statistics` from ``statistics(of:)``. Every element depends only on its own value
+    /// and its group's statistics, so rows of a map normalize exactly as the whole map does.
+    func normalized(_ x: MLXArray, statistics: (mean: MLXArray, inverseDeviation: MLXArray)) -> MLXArray {
+        guard NFKReferenceRounding.isReduced(x) else { return affine(x, statistics: statistics) }
+        return affine(x.asType(.float32), statistics: statistics).asType(x.dtype)
+    }
+
+    private func normalized(_ x: MLXArray) -> MLXArray {
+        affine(x, statistics: groupStatistics(x))
+    }
+
     /// The statistics form over each group's values in one contiguous row; the normalization and the affine
     /// apply in `x`'s own layout, so no transposed copy of the whole tensor outlives the statistics.
-    private func normalized(_ x: MLXArray) -> MLXArray {
-        let shape = x.shape                                     // [batch, height, width, channel]
-        let channels = shape[3]
-        let perGroup = channels / groups
-        // The reference groups consecutive channels and normalizes each group over its channels and
-        // the whole spatial extent.
-        let spatial = x.reshaped([shape[0], shape[1] * shape[2], groups, perGroup])
-        let grouped = spatial.transposed(0, 2, 1, 3).reshaped([shape[0], groups, shape[1] * shape[2] * perGroup])
+    private func groupStatistics(_ x: MLXArray) -> (mean: MLXArray, inverseDeviation: MLXArray) {
+        let grouped = grouped(x)
         let mean = grouped.mean(axis: 2, keepDims: true)
         let centered = grouped - mean
         let variance = (centered * centered).mean(axis: 2, keepDims: true)
-        let normalized = (spatial - mean.reshaped([shape[0], 1, groups, 1]))
-            * rsqrt(variance + eps).reshaped([shape[0], 1, groups, 1])
+        return (mean.reshaped([x.dim(0), 1, groups, 1]), rsqrt(variance + eps).reshaped([x.dim(0), 1, groups, 1]))
+    }
+
+    /// `x` (`[batch, height, width, channel]`) as `[batch, groups, values]`. The reference groups consecutive
+    /// channels and normalizes each group over its channels and the whole spatial extent.
+    private func grouped(_ x: MLXArray) -> MLXArray {
+        let shape = x.shape
+        return x.reshaped([shape[0], shape[1] * shape[2], groups, shape[3] / groups])
+            .transposed(0, 2, 1, 3).reshaped([shape[0], groups, -1])
+    }
+
+    private func affine(_ x: MLXArray, statistics: (mean: MLXArray, inverseDeviation: MLXArray)) -> MLXArray {
+        let shape = x.shape
+        let spatial = x.reshaped([shape[0], shape[1] * shape[2], groups, shape[3] / groups])
+        let normalized = (spatial - statistics.mean) * statistics.inverseDeviation
         return normalized.reshaped(shape) * weight.asType(x.dtype) + bias.asType(x.dtype)
     }
 }
@@ -395,12 +428,27 @@ final class NFKSDResnetBlock: Module {
 
     func callAsFunction(_ x: MLXArray, time: MLXArray?) -> MLXArray {
         let staged = NFKSDDecodeStaging.evaluated
-        var h = staged(conv1(staged(NFKReferenceRounding.silu(norm1(x)))))
+        var h = staged(normalizedConvolved(norm1, conv1, x))
         if let timeProjection, let time {
             h = h + timeProjection(NFKReferenceRounding.silu(time)).reshaped([time.shape[0], 1, 1, -1])
         }
-        h = staged(conv2(staged(NFKReferenceRounding.silu(norm2(h)))))
+        h = staged(normalizedConvolved(norm2, conv2, h))
         return (shortcut.map { staged($0(x)) } ?? x) + h
+    }
+
+    /// `convolution(silu(norm(x)))`. With `NFKMLXOrderedBlocks.stripsLargeMaps` set, the group statistics
+    /// evaluate over the whole map first, and the normalization and SiLU run inside each convolution strip,
+    /// so no whole normalized copy of the map is held.
+    private func normalizedConvolved(_ norm: NFKSDGroupNorm, _ convolution: Conv2d, _ x: MLXArray) -> MLXArray {
+        guard NFKMLXOrderedBlocks.stripsLargeMaps else {
+            return NFKMLXOrderedBlocks.convolved(convolution,
+                                                 NFKSDDecodeStaging.evaluated(NFKReferenceRounding.silu(norm(x))))
+        }
+        let statistics = norm.statistics(of: x)
+        eval(statistics.mean, statistics.inverseDeviation)
+        return NFKMLXOrderedBlocks.convolved(convolution, x) {
+            NFKReferenceRounding.silu(norm.normalized($0, statistics: statistics))
+        }
     }
 }
 
@@ -416,7 +464,19 @@ final class NFKSDFeedForward: Module {
         self._out.wrappedValue = Linear(inner, dimensions)
     }
 
+    /// `x`: `[B, T, C]`. With `NFKMLXOrderedBlocks.stripsLargeMaps` set, the tokens run in ordered pieces.
     func callAsFunction(_ x: MLXArray) -> MLXArray {
+        guard NFKMLXOrderedBlocks.stripsLargeMaps, x.ndim == 3 else { return forward(x) }
+        let (batch, tokens, dimensions) = (x.dim(0), x.dim(1), x.dim(2))
+        let inner = out.weight.dim(1)
+        let pieces = NFKMLXOrderedBlocks.ranges(count: tokens, bytesPerItem: batch * 4 * inner * MemoryLayout<Float>.size,
+                                                outputsPerItem: batch * 2 * inner, batch * dimensions)
+        return NFKMLXOrderedBlocks.concatenating(pieces, axis: 1) { range, ordered in
+            forward(ordered(pieces.count == 1 ? x : x[0..., range]))
+        }
+    }
+
+    private func forward(_ x: MLXArray) -> MLXArray {
         let projected = proj(x)
         let inner = projected.shape[projected.ndim - 1] / 2
         let value = projected[.ellipsis, 0 ..< inner]
@@ -621,7 +681,7 @@ final class NFKSDUpsample: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        conv(NFKSDDecodeStaging.evaluated(NFKMLXResample.upsampleNearest(x, scale: 2)))
+        NFKMLXOrderedBlocks.convolved(conv, NFKSDDecodeStaging.evaluated(NFKMLXResample.upsampleNearest(x, scale: 2)))
     }
 }
 
@@ -1038,7 +1098,8 @@ final class NFKSDVAEAttention: Module {
             return matmul(tokens, layer.weight.T) + bias
         }
         // At half precision diffusers' `scaled_dot_product_attention` takes torch's CPU flash kernel,
-        // which `flashAttention` follows; a float32 input takes MLX's fused kernel either way.
+        // which `flashAttention` follows. A float32 input takes MLX's attention, whose unfused fallback (the
+        // one 512-wide head) runs over query blocks past the piece size.
         let out = NFKReferenceRounding.flashAttention(
             queries: projected(toQ).expandedDimensions(axis: 1),
             keys: projected(toK).expandedDimensions(axis: 1),
@@ -1241,6 +1302,62 @@ public final class NFKMLXSDAutoencoder: Module {
 
     public func decode(_ latent: MLXArray) -> MLXArray {
         decoder(postQuantConv?(latent) ?? latent)
+    }
+
+    /// diffusers' `AutoencoderKL.tiled_decode`: `latent` `[1, h, w, c]` decoded in overlapping tiles of
+    /// `sampleSize` pixels, each blended into the tiles above and to its left and cropped.
+    ///
+    /// @discussion `sampleSize` is the release's `vae/config.json` `sample_size`, and a tile is that many
+    /// pixels, `sampleSize / 2^(blocks − 1)` latent positions, started every three quarters of a tile. A tile
+    /// blends linearly over its first quarter of rows into the tile above, then over its first quarter of
+    /// columns into the tile to its left, each neighbor as blended before it, and keeps its first three
+    /// quarters. Each tile decodes on its own, so its normalization and attention see that tile alone: the
+    /// result approximates ``decode(_:)`` and matches diffusers' tiled decode.
+    func tiledDecode(_ latent: MLXArray, sampleSize: Int) -> MLXArray {
+        let tileLatent = sampleSize / (1 << (configuration.blockChannels.count - 1))
+        let stride = Int(Double(tileLatent) * (1 - 0.25))
+        let blendExtent = Int(Double(sampleSize) * 0.25)
+        let rowLimit = sampleSize - blendExtent
+        let (height, width) = (latent.dim(1), latent.dim(2))
+        var rows = [[MLXArray]]()
+        for top in Swift.stride(from: 0, to: height, by: stride) {
+            var row = [MLXArray]()
+            for left in Swift.stride(from: 0, to: width, by: stride) {
+                var tile = decode(latent[0..., top ..< min(top + tileLatent, height), left ..< min(left + tileLatent, width)])
+                if let above = rows.last?[row.count] {
+                    tile = Self.blended(above, into: tile, axis: 1, extent: blendExtent)
+                }
+                if let before = row.last {
+                    tile = Self.blended(before, into: tile, axis: 2, extent: blendExtent)
+                }
+                eval(tile)
+                row.append(tile)
+            }
+            rows.append(row)
+        }
+        let kept = rows.map { row in
+            concatenated(row.map { $0[0..., 0 ..< min(rowLimit, $0.dim(1)), 0 ..< min(rowLimit, $0.dim(2))] }, axis: 2)
+        }
+        return concatenated(kept, axis: 1)
+    }
+
+    /// diffusers' `blend_v` (`axis` 1) and `blend_h` (`axis` 2): `tile`'s first `extent` rows or columns become
+    /// `neighbor`'s last ones weighted `1 − i/extent` plus its own weighted `i/extent`.
+    private static func blended(_ neighbor: MLXArray, into tile: MLXArray, axis: Int, extent: Int) -> MLXArray {
+        let extent = min(neighbor.dim(axis), tile.dim(axis), extent)
+        guard extent > 0 else { return tile }
+        // The reference forms each weight as a Python float and rounds it to float32 when it scales a tensor.
+        let own = (0 ..< extent).map { Float(Double($0) / Double(extent)) }
+        let other = (0 ..< extent).map { Float(1 - Double($0) / Double(extent)) }
+        var shape = [1, 1, 1, 1]
+        shape[axis] = extent
+        let start = neighbor.dim(axis) - extent
+        let previous = axis == 1 ? neighbor[0..., start...] : neighbor[0..., 0..., start...]
+        let head = axis == 1 ? tile[0..., ..<extent] : tile[0..., 0..., ..<extent]
+        let rest = axis == 1 ? tile[0..., extent...] : tile[0..., 0..., extent...]
+        let mixed = previous * MLXArray(other).reshaped(shape).asType(tile.dtype)
+            + head * MLXArray(own).reshaped(shape).asType(tile.dtype)
+        return concatenated([mixed, rest], axis: axis)
     }
 }
 

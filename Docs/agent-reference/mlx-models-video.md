@@ -146,6 +146,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   three-frame translated clip (clip cosine 0.9999999999997946, mean |difference| 1.1e-7).
   Forward, bidirectional propagation, flow-warp identity/shift/padding-mode, remap, sequence, and
   round-trip tested.
+  Default request (2026-12-05): each output frame's fusion and ×4 reconstruction runs over row strips with
+  the tail's halo, one frame after another. The flows evaluate one pair at a time: a 16-frame 1280 × 720
+  clip's 30 flows in one lazy graph end in Metal's "Invalid Resource" under the standing 256 MiB cache cap
+  (`mlx-runtime-gotchas.md`). A 1024² frame peaks 6.43 GB and the 16-frame 720p clip 9.22 GB above the
+  weights.
 - `NFKMLXWanAnimate` — the Wan 2.2 Animate 2 denoising transformer
   (`Wan-AI/Wan2.2-Animate-2-14B`, Apache-2.0), which drives a reference character image with the
   motion of a driving video. The block is the Wan adaLN block this package already ports — a

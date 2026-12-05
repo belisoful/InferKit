@@ -187,17 +187,19 @@ enum NFKSwinOps {
 
     /// Cyclically shifts `[1, H, W, C]` by `shift` along H and W (negative roll, as in the reference).
     static func roll(_ x: MLXArray, shift: Int) -> MLXArray {
-        if shift == 0 {
-            return x
-        }
-        let (h, w) = (x.shape[1], x.shape[2])
-        let rolledH = concatenated([x[0..., shift ..< h], x[0..., 0 ..< shift]], axis: 1)
-        return concatenated([rolledH[0..., 0..., shift ..< w], rolledH[0..., 0..., 0 ..< shift]], axis: 2)
+        shift == 0 ? x : roll(x, rows: shift, columns: shift)
     }
 
-    /// Undoes `roll`.
+    /// Cyclically shifts `[1, H, W, C]` by `rows` along H and `columns` along W (negative roll).
+    static func roll(_ x: MLXArray, rows: Int, columns: Int) -> MLXArray {
+        let (h, w) = (x.shape[1], x.shape[2])
+        let rolledH = concatenated([x[0..., rows ..< h], x[0..., 0 ..< rows]], axis: 1)
+        return concatenated([rolledH[0..., 0..., columns ..< w], rolledH[0..., 0..., 0 ..< columns]], axis: 2)
+    }
+
+    /// Undoes `roll`, rolling each axis the rest of its own length.
     static func unroll(_ x: MLXArray, shift: Int) -> MLXArray {
-        roll(x, shift: shift == 0 ? 0 : (x.shape[1] - shift))
+        shift == 0 ? x : roll(x, rows: x.shape[1] - shift, columns: x.shape[2] - shift)
     }
 
     /// The reference's `3conv` residual connection as a five-slot Sequential: a 3×3 to a quarter of the
@@ -307,20 +309,24 @@ final class NFKSwinWindowAttention: Module {
         let headDim = dimensions / heads
         let scale = 1.0 / sqrtf(Float(headDim))
 
-        let triple = qkv(x).reshaped([windows, n, 3, heads, headDim]).transposed(2, 0, 3, 1, 4)
-        let q = triple[0]                                       // [windows, heads, N, headDim]
-        let k = triple[1]
-        let v = triple[2]
-
-        var attn = q.matmul(k.transposed(0, 1, 3, 2)) * scale   // [windows, heads, N, N]
         let bias = biasTable[index].reshaped([n, n, heads]).transposed(2, 0, 1)   // [heads, N, N]
-        attn = attn + bias
-        if let mask {
-            attn = attn + mask.reshaped([windows, 1, n, n])
+        // Each piece projects its own windows, so neither the whole query-key-value map nor the whole
+        // attention output is held.
+        let pieces = NFKMLXOrderedBlocks.ranges(count: windows,
+                                                bytesPerItem: (heads * n * n + 3 * n * dimensions) * MemoryLayout<Float>.size,
+                                                outputsPerItem: heads * n * n, heads * n * headDim, 3 * n * dimensions, n * dimensions)
+        return NFKMLXOrderedBlocks.concatenating(pieces, axis: 0) { range, ordered in
+            let whole = pieces.count == 1
+            let triple = qkv(ordered(whole ? x : x[range])).reshaped([range.count, n, 3, heads, headDim])
+                .transposed(2, 0, 3, 1, 4)                      // [3, windows, heads, N, headDim]
+            var attn = triple[0].matmul(triple[1].transposed(0, 1, 3, 2)) * scale
+            attn = attn + bias
+            if let mask {
+                attn = attn + (whole ? mask : mask[range]).reshaped([range.count, 1, n, n])
+            }
+            attn = softmax(attn, axis: -1)
+            return proj(attn.matmul(triple[2]).transposed(0, 2, 1, 3).reshaped([range.count, n, dimensions]))
         }
-        attn = softmax(attn, axis: -1)
-        let out = attn.matmul(v).transposed(0, 2, 1, 3).reshaped([windows, n, dimensions])
-        return proj(out)
     }
 }
 
@@ -345,21 +351,27 @@ final class NFKSwinLayer: Module {
         _fc2.wrappedValue = Linear(dimensions * mlpRatio, dimensions)
     }
 
-    /// `x`: `[1, H·W, C]`.
-    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int) -> MLXArray {
+    /// `x`: `[1, H·W, C]`. `mask`: the shifted-window mask for `h` × `w`, which a shifted layer applies.
+    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray?) -> MLXArray {
         let dimensions = x.shape[2]
         let shortcut = x
         var feature = norm1(x).reshaped([1, h, w, dimensions])
         feature = NFKSwinOps.roll(feature, shift: shift)
 
         let windows = NFKSwinOps.partition(feature, windowSize: windowSize)
-        let mask = shift > 0 ? NFKSwinOps.shiftMask(height: h, width: w, windowSize: windowSize, shift: shift) : nil
-        let attended = attn(windows, mask: mask)
+        let attended = attn(windows, mask: shift > 0 ? mask : nil)
 
         var merged = NFKSwinOps.reverse(attended, windowSize: windowSize, height: h, width: w)
         merged = NFKSwinOps.unroll(merged, shift: shift)
         let afterAttention = shortcut + merged.reshaped([1, h * w, dimensions])
-        return afterAttention + fc2(NFKReferenceRounding.gelu(fc1(norm2(afterAttention))))
+        // The MLP reads one token at a time, so it runs over ordered token pieces.
+        let hidden = fc1.weight.dim(0)
+        let pieces = NFKMLXOrderedBlocks.ranges(count: h * w, bytesPerItem: 2 * hidden * MemoryLayout<Float>.size,
+                                                outputsPerItem: hidden, dimensions)
+        return NFKMLXOrderedBlocks.concatenating(pieces, axis: 1) { range, ordered in
+            let tokens = ordered(pieces.count == 1 ? afterAttention : afterAttention[0..., range])
+            return tokens + fc2(NFKReferenceRounding.gelu(fc1(norm2(tokens))))
+        }
     }
 }
 
@@ -387,11 +399,11 @@ final class NFKSwinRSTB: Module {
         }
     }
 
-    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int) -> MLXArray {
+    func callAsFunction(_ x: MLXArray, height h: Int, width w: Int, mask: MLXArray?) -> MLXArray {
         let dimensions = x.shape[2]
         var tokens = x
         for block in blocks {
-            tokens = block(tokens, height: h, width: w)
+            tokens = block(tokens, height: h, width: w, mask: mask)
         }
         let grid = tokens.reshaped([1, h, w, dimensions])
         let spatial = conv.map { $0(grid) } ?? NFKSwinOps.applyThreeConv(conv3 ?? [], grid)
@@ -466,7 +478,11 @@ final class NFKMLXSwinIRNet: Module {
     }
 
     /// Upscales a bridged image `[H, W, 3]` (`0...1`) to `[scale·H, scale·W, 3]`.
-    func upscale(_ image: MLXArray) -> MLXArray {
+    ///
+    /// @discussion With `evaluatingStrips` set, each row strip of the tail evaluates before the next. MLX
+    /// holds a Winograd convolution's transforms until its command buffer completes, and unevaluated strips
+    /// are all encoded before the first completes. A training forward passes `false`.
+    func upscale(_ image: MLXArray, evaluatingStrips: Bool = true) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
         // SwinIR centers the plate on a fixed RGB mean and restores it at the end
         // (`x = (x - self.mean) * self.img_range`, then `x / self.img_range + self.mean`).
@@ -475,14 +491,62 @@ final class NFKMLXSwinIRNet: Module {
 
         let first = convFirst(centered)
         var tokens = patchEmbedNorm(first.reshaped([1, height * width, configuration.embedDimensions]))
+        // One mask serves every shifted layer, so the graph holds a single copy of it.
+        let mask = NFKSwinOps.shiftMask(height: height, width: width, windowSize: configuration.windowSize,
+                                        shift: configuration.windowSize / 2)
         for layer in layers {
-            tokens = layer(tokens, height: height, width: width)
+            tokens = layer(tokens, height: height, width: width, mask: mask)
         }
         tokens = norm(tokens)
         let grid = tokens.reshaped([1, height, width, configuration.embedDimensions])
         let body = (convAfterBody.map { $0(grid) } ?? NFKSwinOps.applyThreeConv(convAfterBody3 ?? [], grid)) + first
 
-        var reconstructed: MLXArray
+        // The tail's largest map is about `scale²` times the reconstruction width per input pixel.
+        let rowBytes = width * configuration.scale * configuration.scale
+            * max(configuration.reconstructionWidth, 3) * MemoryLayout<Float>.size
+        let reconstructed = NFKMLXOrderedBlocks.rowStrips([body], halo: tailHalo, scale: configuration.scale,
+                                                          bytesPerRow: rowBytes,
+                                                          evaluatingEach: evaluatingStrips) { reconstruct($0[0]) }
+        // Restore the centering before clamping, so the result is back in the plate's own range.
+        let output = clip(reconstructed + mean, min: 0, max: 1)
+        return output.reshaped([output.shape[1], output.shape[2], 3])
+    }
+
+    /// The input rows past its own that an output row of ``reconstruct(_:)`` reads: each convolution's
+    /// reach at its own resolution.
+    var tailHalo: Int {
+        var reach = 0.0, scale = 1.0
+        func add(_ convolution: Conv2d?) {
+            convolution.map { reach += Double(NFKMLXOrderedBlocks.rowReach($0)) / scale }
+        }
+        switch configuration.upsampler {
+        case .classical:
+            add(convBeforeUpsample)
+            for stage in upsample {
+                add(stage)
+                scale *= Double(configuration.shuffleFactor)
+            }
+            add(convLast)
+        case .direct:
+            add(upsample.first)
+        case .nearestConv:
+            add(convBeforeUpsample)
+            scale = 2
+            add(convUp1)
+            if convUp2 != nil {
+                scale = 4
+                add(convUp2)
+            }
+            add(convHr)
+            add(convLast)
+        }
+        return Int(reach.rounded(.up))
+    }
+
+    /// The upsampler and final convolution over deep features `[1, H, W, C]`. An output pixel reads the
+    /// features within ``tailHalo`` rows of its own, so it runs over row strips with that halo.
+    private func reconstruct(_ body: MLXArray) -> MLXArray {
+        let reconstructed: MLXArray
         switch configuration.upsampler {
         case .classical:
             // `conv_before_upsample` is followed by the reference's `nn.LeakyReLU()` at its default
@@ -504,9 +568,7 @@ final class NFKMLXSwinIRNet: Module {
             }
             reconstructed = convLast!(leakyRelu(convHr!(feature), negativeSlope: 0.2))
         }
-        // Restore the centering before clamping, so the result is back in the plate's own range.
-        let output = clip(reconstructed + mean, min: 0, max: 1)
-        return output.reshaped([output.shape[1], output.shape[2], 3])
+        return reconstructed
     }
 }
 

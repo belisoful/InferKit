@@ -122,6 +122,9 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   diffusers' `StableDiffusionInpaintPipeline` stand in the way of one: the backend composites the kept
   region back at every step, where the reference's nine-channel path does not, and a source latent starts
   the loop noised to the first step, where the reference at strength 1 starts from pure noise.
+  Default request (2026-12-05): at 1024² the UNet's 16,384-token self-attention has 40-wide heads, which
+  MLX's fused kernel does not take, so the float32 fallback runs over blocks of query rows
+  (`NFKReferenceRounding`). One step at 1024² peaks 11.39 GB above the weights.
 - `NFKMLXTextToImage` (`@objc`) — Stable Diffusion **text-to-image**, on `NFKMLXDiffusionBackend`, and
   what `NFKMLXBackend` is built from. `encode` turns the prompt into a conditioning sequence, `denoise`
   is the UNet with classifier-free guidance, `decode` is the autoencoder; the backend owns the loop.
@@ -352,6 +355,15 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   was read from a mirror whose commit could not be pinned, which makes this the weakest reading behind
   the ruling; its launcher and degradation pipeline are not published, so a recipe supplies the
   degradation.
+  Default request (2026-12-05): the upscaler's UNet runs at the input image's own size, so a 1024² input
+  holds 1024² maps of up to 768 channels. Its forward sets `NFKMLXOrderedBlocks.stripsLargeMaps`:
+  - each Winograd convolution runs over row strips, each evaluated before the next;
+  - a resnet's group statistics evaluate over the whole map, and the normalization and SiLU run inside
+    each strip;
+  - the feed-forward runs over ordered token pieces.
+  Every piece is bit-identical to the whole (`NFKMLXOrderedBlocksTests`). A decode past a 512² latent runs
+  as diffusers' tiled decode with the release's 256-pixel tiles; an untiled float32 decode of a 4096²
+  image holds single maps of 9 to 17 GB. One step at a 1024² input peaks 15.32 GB above the weights.
 - `NFKMLXStableNormal` (`@objc`) — StableNormal-turbo (Stable-X, Apache-2.0), a one-step surface-normal
   estimator: `Stable-X/yoso-normal-v1-8-1` at `4dd7d000`, run as hugoycj/StableNormal at `1b7203c` runs it
   (`hubconf.Predictor` with `data_type="object"` over `YOSONormalsPipeline`, diffusers 0.31.0). Hi3DGen's normal

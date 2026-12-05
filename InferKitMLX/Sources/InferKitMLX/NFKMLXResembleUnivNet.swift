@@ -123,15 +123,32 @@ final class NFKResembleAMPLayer: Module {
     @ModuleInfo(key: "act") var act: NFKResembleUpActDown
     @ModuleInfo(key: "conv2") var conv2: Conv1d
 
+    /// The input samples past its own that an output sample reads: `conv1`'s dilated half width, the
+    /// resampling filters' half width at the input rate, and `conv2`'s half width.
+    let reach: Int
+
     init(channels: Int, kernel: Int, dilation: Int) {
         _conv1.wrappedValue = Conv1d(inputChannels: channels, outputChannels: channels, kernelSize: kernel,
                                      padding: (kernel - 1) * dilation / 2, dilation: dilation)
-        _act.wrappedValue = NFKResembleUpActDown(channels: channels)
+        let act = NFKResembleUpActDown(channels: channels)
+        _act.wrappedValue = act
         _conv2.wrappedValue = Conv1d(inputChannels: channels, outputChannels: channels, kernelSize: kernel,
                                      padding: (kernel - 1) / 2)
+        reach = (kernel - 1) * dilation / 2 + act.kernelSize / act.ratio + (kernel - 1) / 2
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { conv2(act(conv1(x))) }
+    /// `x [1, T, C]`, run over ordered time strips. MLX forms the resampling filters' depthwise convolutions
+    /// from an unfolded copy of their input, 2 · 12 values per sample and channel at twice the rate, which
+    /// over a whole 30 s clip at the last block's rate is 12 GB.
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        let (length, channels) = (x.dim(1), x.dim(2))
+        let bytesPerSample = act.ratio * act.kernelSize * channels * MemoryLayout<Float>.size
+        return NFKMLXOrderedBlocks.rowStrips([x.reshaped([1, length, 1, channels])], halo: reach, scale: 1,
+                                             bytesPerRow: bytesPerSample) { strip in
+            let samples = strip[0].reshaped([1, strip[0].dim(1), channels])
+            return conv2(act(conv1(samples))).expandedDimensions(axis: 2)
+        }.reshaped([1, length, channels])
+    }
 }
 
 // MARK: - Kernel predictor + location-variable convolution
@@ -176,13 +193,27 @@ final class NFKResembleKernelPredictor: Module {
         _biasConv.wrappedValue = Conv1d(inputChannels: hidden, outputChannels: biasChannels, kernelSize: kpKernel, padding: (kpKernel - 1) / 2)
     }
 
-    /// `c [1, L, condChannels]` → kernels `[1, L, convLayers, in, out, ksize]`, bias `[1, L, convLayers, out]`.
-    func callAsFunction(_ c0: MLXArray) -> (MLXArray, MLXArray) {
+    /// The hidden features the kernel and bias convolutions read, `[1, L, hidden]`.
+    func hidden(_ c0: MLXArray) -> MLXArray {
         var c = leakyRelu(inputConv(c0), negativeSlope: 0.2)
         for rc in residualConvs { c = rc(c) }
+        return c
+    }
+
+    /// One layer's kernels `[1, L, in, out, ksize]` and bias `[1, L, out]` from ``hidden(_:)``'s features.
+    /// The reference's convolutions emit every layer's kernels as `[layers, in, out, ksize]` channels, so a
+    /// layer's are one contiguous span of them.
+    func layer(_ index: Int, hidden c: MLXArray) -> (MLXArray, MLXArray) {
         let L = c.dim(1)
-        let k = kernelConv(c).reshaped([1, L, convLayers, convInChannels, convOutChannels, convKernelSize])
-        let b = biasConv(c).reshaped([1, L, convLayers, convOutChannels])
+        func span(_ convolution: Conv1d, width: Int) -> MLXArray {
+            let channels = (index * width) ..< ((index + 1) * width)
+            let padding = (convolution.weight.dim(1) - 1) / 2
+            let output = conv1d(c, convolution.weight[channels], stride: 1, padding: padding)
+            return convolution.bias.map { output + $0[channels] } ?? output
+        }
+        let k = span(kernelConv, width: convInChannels * convOutChannels * convKernelSize)
+            .reshaped([1, L, convInChannels, convOutChannels, convKernelSize])
+        let b = span(biasConv, width: convOutChannels).reshaped([1, L, convOutChannels])
         return (k, b)
     }
 }
@@ -217,22 +248,32 @@ final class NFKResembleLVCBlock: Module {
     }
 
     /// The location-variable convolution (dilation 1): a per-segment im2col matmul. `x [1, T, in]`,
-    /// `kernel [1, L, in, out, ksize]`, `bias [1, L, out]`, `T == L·hop`.
+    /// `kernel [1, L, in, out, ksize]`, `bias [1, L, out]`, `T == L·hop`. Each segment reads its own hop of
+    /// samples and one past each end, so the segments run in ordered pieces.
     private func lvc(_ x: MLXArray, kernel: MLXArray, bias: MLXArray) -> MLXArray {
-        let T = x.dim(1), inC = inChannels, outC = 2 * inChannels, ks = convKernelSize
+        let inC = inChannels, outC = 2 * inChannels, ks = convKernelSize
         let L = kernel.dim(1), hop = condHopLength
         let padded = MLX.padded(x, widths: [IntOrPair((0, 0)), IntOrPair((1, 1)), IntOrPair((0, 0))], mode: .constant)
-        // im2col over time: windows[1, T, ks, in] = padded[1, t + k, in].
-        var gather = [Int32]()
-        for t in 0 ..< T { for k in 0 ..< ks { gather.append(Int32(t + k)) } }
-        let windows = take(padded, MLXArray(gather), axis: 1).reshaped([1, T, ks, inC])
-        // → [1, L, hop, in, ks] → flatten (in, ks).
-        let winFlat = windows.reshaped([1, L, hop, ks, inC]).transposed(0, 1, 2, 4, 3).reshaped([1, L, hop, inC * ks])
-        // kernel [1, L, in, out, ks] → [1, L, in, ks, out] → flatten (in, ks).
-        let kerFlat = kernel.transposed(0, 1, 2, 4, 3).reshaped([1, L, inC * ks, outC])
-        var o = matmul(winFlat, kerFlat)                     // [1, L, hop, out]
-        o = o + bias.reshaped([1, L, 1, outC])
-        return o.reshaped([1, T, outC])
+        let pieces = NFKMLXOrderedBlocks.ranges(
+            count: L, bytesPerItem: hop * (2 * ks * inC + outC) * MemoryLayout<Float>.size,
+            outputsPerItem: hop * outC)
+        return NFKMLXOrderedBlocks.concatenating(pieces, axis: 1) { range, ordered in
+            let segments = range.count, samples = segments * hop
+            let local = ordered(padded[0..., (range.lowerBound * hop) ..< (range.upperBound * hop + 2), 0...])
+            // im2col over time: windows[1, T, ks, in] = padded[1, t + k, in].
+            var gather = [Int32]()
+            gather.reserveCapacity(samples * ks)
+            for t in 0 ..< samples { for k in 0 ..< ks { gather.append(Int32(t + k)) } }
+            let windows = take(local, MLXArray(gather), axis: 1).reshaped([1, samples, ks, inC])
+            // → [1, L, hop, in, ks] → flatten (in, ks).
+            let winFlat = windows.reshaped([1, segments, hop, ks, inC]).transposed(0, 1, 2, 4, 3)
+                .reshaped([1, segments, hop, inC * ks])
+            // kernel [1, L, in, out, ks] → [1, L, in, ks, out] → flatten (in, ks).
+            let kerFlat = kernel[0..., range].transposed(0, 1, 2, 4, 3).reshaped([1, segments, inC * ks, outC])
+            var o = matmul(winFlat, kerFlat)                 // [1, L, hop, out]
+            o = o + bias[0..., range].reshaped([1, segments, 1, outC])
+            return o.reshaped([1, samples, outC])
+        }
     }
 
     func callAsFunction(_ x0: MLXArray, cond: MLXArray) -> MLXArray {
@@ -240,11 +281,12 @@ final class NFKResembleLVCBlock: Module {
         var amp = x                                          // AMPBlock: x + seq(x), residual over all 3 layers
         for layer in ampBlock { amp = layer(amp) }
         x = x + amp
-        let (kernels, biases) = kernelPredictor(cond)
+        // A 30 s clip's kernels are 2.8 GB a block at float32, so each layer predicts its own just before
+        // it runs, after the layer before it.
+        let hidden = kernelPredictor.hidden(cond)
         for i in 0 ..< dilations.count {
             let out = leakyRelu(convBlocks[i](leakyRelu(x, negativeSlope: 0.2)), negativeSlope: 0.2)
-            let kernel = kernels[0..., 0..., i, 0..., 0..., 0...].reshaped([1, kernels.dim(1), inChannels, 2 * inChannels, convKernelSize])
-            let bias = biases[0..., 0..., i, 0...].reshaped([1, biases.dim(1), 2 * inChannels])
+            let (kernel, bias) = kernelPredictor.layer(i, hidden: depends(inputs: [hidden], dependencies: [x])[0])
             let o = lvc(out, kernel: kernel, bias: bias)     // [1, T, 2·in]
             let gated = sigmoid(o[0..., 0..., 0 ..< inChannels]) * tanh(o[0..., 0..., inChannels...])
             x = x + gated

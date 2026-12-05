@@ -114,12 +114,17 @@ states. `NFKMLXLoadOverheadTests` measures one variant per process from MLX's ow
 - A guard thread ends a run when MLX's active memory passes the cap (18 GiB by default), polling every
   20 ms. One allocation can carry a run several GiB past the cap. MLX's memory limit makes the scheduler
   wait and fails no allocation, so it cannot bound the peak.
+- A run caps MLX's buffer cache at `NFKMLXGPU.defaultCacheCap`, the cap `applyStandingLimits()` gives an
+  app. The figures read active memory, which the cap leaves unchanged. Without it, SGMSE+'s 30 s request
+  held 25.16 GB of cache beside a 10.65 GB active peak, and its two reverse steps took 266 s against 14.7 s
+  with the cap. The video super-resolution clip at 1280 × 720 held 17.4 to 20.4 GB of cache beside a
+  7.2 GB active peak (2026-12-04).
 - Records live outside `/private/tmp`, which macOS clears of files untouched for a few days.
 
-Measured 2026-11-11 to 11-28 on an M1 Max with 32 GB: 346 variants measured (155 from stored releases, 191
-on initial values) and 30 that take their family's figure. The median overhead is 1.4 GiB. The largest:
-NU-Wave 2 15.6 GiB (30 s), Real-ESRGAN ×4 14.5 GiB (1024², ×4), MossFormer2 SR 13.3 GiB, Marigold 10.8 GiB,
-SDXL and its LoRAs 10.6 GiB, HT Demucs 6s 9.8 GiB.
+Measured 2026-11-11 to 12-05 on an M1 Max with 32 GB: 366 variants measured (156 from stored releases, 210
+on initial values) and 31 that take their family's figure. The median overhead is 1.6 GiB. The largest:
+NU-Wave 2 15.6 GiB (30 s), Real-ESRGAN ×4 14.5 GiB (1024², ×4), the SD ×4 upscaler 14.2 GiB, MossFormer2 SR
+13.3 GiB, HAT ×4, HAT-L ×4, and Real-HAT-GAN 12.2 GiB, Marigold 10.8 GiB, SDXL and its LoRAs 10.6 GiB.
 
 The decoders measured at a 4096-token prefill take 1.9 to 2.4 GiB once the prefill holds one position's
 logits and one scan window (`mlx-runtime-gotchas.md`):
@@ -178,14 +183,24 @@ DeepSeek counts it before holding its experts stored, and Music 3 takes it at bu
 makes on each run. A load outside the catalog (a factory called directly, `NFKMLXHub`) plans with no
 overhead, as before.
 
-Twenty variants take no figure because their reference request exceeds a Mac. Their defaults need
-tiling or a shorter input:
-- past the cap on initial values: SwinIR (classical ×2/×3/×4/×8, real-world ×4 M/L, ×4), HAT ×4 and HAT-L ×4,
-  Real-HAT-GAN, video super-resolution and its clip backend, SD inpaint, the SD ×4 upscaler, SGMSE,
-  STORM (28.7 GB at 30 s), and Resemble Enhance stage 2
-- past a 26 GiB cap with the weights held, above the 32 GB Mac's 26.8 GB working set: Qwen-Image 2.1
-  (33.6 GB)
-- one Metal buffer past the device's 20.1 GB limit: CMGAN (37 GB) and MP-SENet (283 GB) at 30 s
+Twenty variants took no figure because their reference request exceeded a Mac. Their defaults now run
+in pieces, and each model's entry states how and its figure (2026-12-05):
+- SwinIR (classical ×2/×3/×4/×8, real-world ×4 M/L, ×4), HAT ×4, HAT-L ×4, Real-HAT-GAN, video
+  super-resolution and its clip backend, SD inpaint, and the SD ×4 upscaler split their maps into ordered
+  row strips, window rows, or query blocks, each equal to the unsplit forward bit for bit
+  (`NFKMLXOrderedBlocksTests`).
+- SGMSE+, StoRM, and MP-SENet resample a clip to their 16 kHz, as their reference scripts do. CMGAN cuts a
+  long clip into the reference's segments. MP-SENet's and CMGAN's attention, and Resemble Enhance stage 2's
+  vocoder, run over ordered pieces.
+- Qwen-Image 2.1's image decoder keeps no frame cache and runs its local upper stages over row strips. Its
+  request peaks at 24.94 GB with the weights staged, from 33.6 GB. That figure plus the reserve passes the
+  32 GB Mac's budget, so the catalog refuses it at every size.
+
+With these figures and the planner counting them, the variants refused at their defaults went from
+272 / 146 / 91 / 35 to 288 / 158 / 97 / 37 of 433 at 8 / 16 / 24 / 32 GB. The twenty counted no overhead
+before. Every one with a catalog row fits at 32 GB except Qwen-Image 2.1. The lightweight SwinIR releases'
+figure fell from 9.37 GB to 4.10 GB. SD 2.1 base takes its family's largest figure, now the SD ×4
+upscaler's 14.2 GiB in place of SDXL's 10.6 GiB, so it is refused at 32 GB.
 
 Not measured: the families the store holds only as layer cuts or partial directories (DeepSeek V4, LTX-2,
 Mixtral, Qwen2-MoE, Qwen3-MoE, Qwen4-Exp, Sana, Wan 2.2 Animate), releases refused at 32 GB before any

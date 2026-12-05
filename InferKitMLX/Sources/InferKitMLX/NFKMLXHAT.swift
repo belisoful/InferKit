@@ -229,13 +229,10 @@ final class NFKHATOverlapBlock: Module {
             windowSize: windowSize, overlapWindowSize: overlapWindowSize)))
     }
 
-    /// The reference's `nn.Unfold(kernel_size: wse, stride: ws, padding: (wse − ws) / 2)` over a
-    /// `[1, H, W, C]` map, returning `[numWindows, wse·wse, C]` in the unfold's own window order.
-    private func overlappingWindows(_ x: MLXArray) -> MLXArray {
-        let pad = (overlapWindowSize - windowSize) / 2
-        let padded = MLX.padded(x, widths: [IntOrPair(0), IntOrPair(pad), IntOrPair(pad), IntOrPair(0)],
-                                mode: .constant, value: MLXArray(Float(0)))
-        let (rows, columns) = (x.shape[1] / windowSize, x.shape[2] / windowSize)
+    /// The reference's `nn.Unfold(kernel_size: wse, stride: ws)` over a map `[1, rows·ws + wse − ws,
+    /// columns·ws + wse − ws, C]` already padded, returning `[rows·columns, wse·wse, C]` in the unfold's
+    /// own window order.
+    private func overlappingWindows(_ padded: MLXArray, rows: Int, columns: Int) -> MLXArray {
         func offsets(_ count: Int) -> MLXArray {
             var values = [Int32]()
             for window in 0 ..< count {
@@ -249,39 +246,65 @@ final class NFKHATOverlapBlock: Module {
         let gathered = padded.take(offsets(rows), axis: 1).take(offsets(columns), axis: 3)
         // [1, rows, wse, columns, wse, C] -> [rows·columns, wse·wse, C]
         return gathered.transposed(0, 1, 3, 2, 4, 5)
-            .reshaped([rows * columns, overlapWindowSize * overlapWindowSize, x.shape[3]])
+            .reshaped([rows * columns, overlapWindowSize * overlapWindowSize, padded.shape[3]])
     }
 
     /// `x`: `[1, H·W, C]`.
+    ///
+    /// @discussion The block runs over pieces of window rows, each ordered after the one before it. A piece
+    /// projects its own rows and the `(wse − ws) / 2` rows past each side its keys and values read, pads
+    /// with zeros only at the map's edges as the reference's unfold pads the whole projection, and then
+    /// attends, projects, and runs the MLP for its own tokens. Every step is per token or per window, so the
+    /// result equals the unsplit block. A 1024² map's whole projection, unfolded keys and values, and scores
+    /// otherwise rise 14.9 GB above the block's input.
     func callAsFunction(_ x: MLXArray, height: Int, width: Int) -> MLXArray {
         let dimensions = x.shape[2]
         let headDimensions = dimensions / heads
         let scale = 1.0 / sqrtf(Float(headDimensions))
         let normed = norm1(x).reshaped([1, height, width, dimensions])
-
-        // The reference reads the projection as `(b, h, w, 3, c)`, so the three parts are consecutive
-        // spans of the channel axis.
-        let projected = qkv(normed)
-        let queries = NFKSwinOps.partition(projected[0..., 0..., 0..., 0 ..< dimensions],
-                                           windowSize: windowSize)
-        let keys = overlappingWindows(projected[0..., 0..., 0..., dimensions ..< (2 * dimensions)])
-        let values = overlappingWindows(projected[0..., 0..., 0..., (2 * dimensions) ..< (3 * dimensions)])
-
-        let windows = queries.shape[0]
-        let (queryCount, keyCount) = (queries.shape[1], keys.shape[1])
-        let q = queries.reshaped([windows, queryCount, heads, headDimensions]).transposed(0, 2, 1, 3)
-        let k = keys.reshaped([windows, keyCount, heads, headDimensions]).transposed(0, 2, 1, 3)
-        let v = values.reshaped([windows, keyCount, heads, headDimensions]).transposed(0, 2, 1, 3)
-
-        var attn = q.matmul(k.transposed(0, 1, 3, 2)) * scale
+        let pad = (overlapWindowSize - windowSize) / 2
+        let (rows, columns) = (height / windowSize, width / windowSize)
+        let (queryCount, keyCount) = (windowSize * windowSize, overlapWindowSize * overlapWindowSize)
+        let tokensPerRow = windowSize * width
         let bias = biasTable[index].reshaped([queryCount, keyCount, heads]).transposed(2, 0, 1)
-        attn = softmax(attn + bias, axis: -1)
-        let attended = attn.matmul(v).transposed(0, 2, 1, 3).reshaped([windows, queryCount, dimensions])
 
-        let merged = NFKSwinOps.reverse(attended, windowSize: windowSize, height: height, width: width)
-            .reshaped([1, height * width, dimensions])
-        let residual = proj(merged) + x
-        return residual + mlp(norm2(residual))
+        let pieces = NFKMLXOrderedBlocks.ranges(
+            count: rows,
+            bytesPerItem: columns * (heads * queryCount * keyCount + 2 * keyCount * dimensions)
+                * MemoryLayout<Float>.size,
+            outputsPerItem: tokensPerRow * 3 * dimensions, columns * heads * queryCount * keyCount,
+            columns * heads * queryCount * headDimensions, tokensPerRow * dimensions,
+            tokensPerRow * mlp.fc1.weight.dim(0))
+        return NFKMLXOrderedBlocks.concatenating(pieces, axis: 1) { range, ordered in
+            let (top, bottom) = (range.lowerBound * windowSize - pad, range.upperBound * windowSize + pad)
+            let (first, last) = (max(0, top), min(height, bottom))
+            // The reference reads the projection as `(b, h, w, 3, c)`, so the three parts are consecutive
+            // spans of the channel axis.
+            let projected = qkv(ordered(normed[0..., first ..< last]))
+            let own = (range.lowerBound * windowSize - first) ..< (range.upperBound * windowSize - first)
+            let queries = NFKSwinOps.partition(projected[0..., own, 0..., 0 ..< dimensions], windowSize: windowSize)
+            func windows(_ part: MLXArray) -> MLXArray {
+                let padded = MLX.padded(part, widths: [IntOrPair(0), IntOrPair((first - top, bottom - last)),
+                                                       IntOrPair(pad), IntOrPair(0)],
+                                        mode: .constant, value: MLXArray(Float(0)))
+                return overlappingWindows(padded, rows: range.count, columns: columns)
+            }
+            let keys = windows(projected[0..., 0..., 0..., dimensions ..< (2 * dimensions)])
+            let values = windows(projected[0..., 0..., 0..., (2 * dimensions) ..< (3 * dimensions)])
+
+            let count = queries.shape[0]
+            let q = queries.reshaped([count, queryCount, heads, headDimensions]).transposed(0, 2, 1, 3)
+            let k = keys.reshaped([count, keyCount, heads, headDimensions]).transposed(0, 2, 1, 3)
+            let v = values.reshaped([count, keyCount, heads, headDimensions]).transposed(0, 2, 1, 3)
+            let attn = softmax(q.matmul(k.transposed(0, 1, 3, 2)) * scale + bias, axis: -1)
+            let attended = attn.matmul(v).transposed(0, 2, 1, 3).reshaped([count, queryCount, dimensions])
+            let merged = NFKSwinOps.reverse(attended, windowSize: windowSize, height: range.count * windowSize,
+                                            width: width)
+                .reshaped([1, range.count * tokensPerRow, dimensions])
+            let residual = proj(merged)
+                + x[0..., (range.lowerBound * tokensPerRow) ..< (range.upperBound * tokensPerRow)]
+            return residual + mlp(norm2(residual))
+        }
     }
 }
 
@@ -381,13 +404,44 @@ final class NFKMLXHATNet: Module {
         return norm(tokens).reshaped([1, height, width, dimensions])
     }
 
-    func upscale(_ input: MLXArray) -> MLXArray {
+    /// Upscales `input` `[1, H, W, 3]` by the configuration's factor. With `evaluatingStrips` set, each row
+    /// strip of the tail evaluates before the next, as ``NFKMLXSwinIRNet/upscale(_:evaluatingStrips:)``'s
+    /// does. A training forward passes `false`.
+    func upscale(_ input: MLXArray, evaluatingStrips: Bool = true) -> MLXArray {
         // The per-channel mean the reference subtracts before the network and adds back after. Built
         // per call: an `MLXArray` property would register as a parameter the checkpoint cannot cover.
         let mean = MLXArray([Float(0.4488), 0.4371, 0.4040])
         let normalized = input - mean
         let shallow = convFirst(normalized)
-        var out = convAfterBody(features(shallow)) + shallow
+        let body = convAfterBody(features(shallow)) + shallow
+        // The tail's largest map is about `upscale²` times the feature width per input pixel.
+        let scale = configuration.upscale
+        let rowBytes = body.dim(2) * scale * scale * configuration.features * MemoryLayout<Float>.size
+        return NFKMLXOrderedBlocks.rowStrips([body], halo: tailHalo, scale: scale, bytesPerRow: rowBytes,
+                                             evaluatingEach: evaluatingStrips) {
+            reconstruct($0[0])
+        } + mean
+    }
+
+    /// The input rows past its own that an output row of ``reconstruct(_:)`` reads: each convolution's
+    /// reach at its own resolution.
+    var tailHalo: Int {
+        var reach = 0.0, scale = 1.0
+        if let conv = convBeforeUpsample[0] as? Conv2d {
+            reach += Double(NFKMLXOrderedBlocks.rowReach(conv))
+        }
+        for case let conv as Conv2d in upsample {
+            reach += Double(NFKMLXOrderedBlocks.rowReach(conv)) / scale
+            scale *= (Double(conv.weight.dim(0)) / Double(configuration.features)).squareRoot().rounded()
+        }
+        reach += Double(NFKMLXOrderedBlocks.rowReach(convLast)) / scale
+        return Int(reach.rounded(.up))
+    }
+
+    /// The upsampler and final convolution over deep features `[1, H, W, C]`. An output pixel reads the
+    /// features within ``tailHalo`` rows of its own, so it runs over row strips with that halo.
+    private func reconstruct(_ body: MLXArray) -> MLXArray {
+        var out = body
         if let conv = convBeforeUpsample[0] as? Conv2d {
             out = leakyRelu(conv(out), negativeSlope: 0.01)
         }
@@ -399,7 +453,7 @@ final class NFKMLXHATNet: Module {
             out = NFKMLXPixelShuffle.apply(widened, factor: factor)
             index += 2
         }
-        return convLast(out) + mean
+        return convLast(out)
     }
 }
 

@@ -98,10 +98,10 @@
       "32" : "resident 1662577030 fits"
     },
     "cmgan/best-ckpt" : {
-      "8" : "resident 7488051 fits",
-      "16" : "resident 7488051 fits",
-      "24" : "resident 7488051 fits",
-      "32" : "resident 7488051 fits"
+      "8" : "resident 4546773555 refused",
+      "16" : "resident 4546773555 fits",
+      "24" : "resident 4546773555 fits",
+      "32" : "resident 4546773555 fits"
     },
     "codeformer-photo/default" : {
       "8" : "resident 376637898 fits",
@@ -536,10 +536,10 @@
       "32" : "resident 1663775748 fits"
     },
     "hat-l-x4/default" : {
-      "8" : "resident 165774123 fits",
-      "16" : "resident 165774123 fits",
-      "24" : "resident 165774123 fits",
-      "32" : "resident 165774123 fits"
+      "8" : "resident 13366297387 refused",
+      "16" : "resident 13366297387 refused",
+      "24" : "resident 13366297387 refused",
+      "32" : "resident 13366297387 fits"
     },
     "hft-transformer/maestro-v3" : {
       "8" : "resident 1863936877 fits",
@@ -842,10 +842,10 @@
       "32" : "resident 14537969406 fits"
     },
     "mpsenet/dns" : {
-      "8" : "resident 9138054 fits",
-      "16" : "resident 9138054 fits",
-      "24" : "resident 9138054 fits",
-      "32" : "resident 9138054 fits"
+      "8" : "resident 6907719558 refused",
+      "16" : "resident 6907719558 refused",
+      "24" : "resident 6907719558 fits",
+      "32" : "resident 6907719558 fits"
     },
     "muscriptor-large/large" : {
       "8" : "resident 7384536216 refused",
@@ -1064,10 +1064,10 @@
       "32" : "resident 55671321056 refused"
     },
     "qwen-image-2.1/default" : {
-      "8" : "staged 17534247392 refused",
-      "16" : "staged 17534247392 refused",
-      "24" : "staged 17534247392 refused",
-      "32" : "staged 17534247392 fits"
+      "8" : "staged 24938242528 refused",
+      "16" : "staged 24938242528 refused",
+      "24" : "staged 24938242528 refused",
+      "32" : "staged 24938242528 refused"
     },
     "qwen1.5-moe-a2.7b/qwen1.5-moe-a2.7b" : {
       "8" : "paged 4522708992 refused",
@@ -1220,16 +1220,16 @@
       "32" : "resident 15649928925 fits"
     },
     "real-hat-gan-x4/default" : {
-      "8" : "resident 170277017 fits",
-      "16" : "resident 170277017 fits",
-      "24" : "resident 170277017 fits",
-      "32" : "resident 170277017 fits"
+      "8" : "resident 13365557401 refused",
+      "16" : "resident 13365557401 refused",
+      "24" : "resident 13365557401 refused",
+      "32" : "resident 13365557401 fits"
     },
     "resemble-enhance/enhancer-stage2" : {
-      "8" : "resident 713176232 fits",
-      "16" : "resident 713176232 fits",
-      "24" : "resident 713176232 fits",
-      "32" : "resident 713176232 fits"
+      "8" : "resident 8371975336 refused",
+      "16" : "resident 8371975336 refused",
+      "24" : "resident 8371975336 fits",
+      "32" : "resident 8371975336 fits"
     },
     "retinaface-mobile025/default" : {
       "8" : "resident 180047655 fits",
@@ -1580,16 +1580,16 @@
       "32" : "resident 14073360140 fits"
     },
     "sd-inpaint/default" : {
-      "8" : "resident 2132500030 fits",
-      "16" : "resident 2132500030 fits",
-      "24" : "resident 2132500030 fits",
-      "32" : "resident 2132500030 fits"
+      "8" : "resident 13525278270 refused",
+      "16" : "resident 13525278270 refused",
+      "24" : "resident 13525278270 refused",
+      "32" : "resident 13525278270 fits"
     },
     "sd-x4-upscaler/default" : {
-      "8" : "resident 2114895788 fits",
-      "16" : "resident 2114895788 fits",
-      "24" : "resident 2114895788 fits",
-      "32" : "resident 2114895788 fits"
+      "8" : "resident 17433542572 refused",
+      "16" : "resident 17433542572 refused",
+      "24" : "resident 17433542572 refused",
+      "32" : "resident 17433542572 fits"
     },
     "sd3-controlnet/default" : {
       "8" : "staged 32876598028 refused",
@@ -1658,10 +1658,10 @@
       "32" : "resident 17545782851 fits"
     },
     "sgmse/voicebank" : {
-      "8" : "resident 1312806643 fits",
-      "16" : "resident 1312806643 fits",
-      "24" : "resident 1312806643 fits",
-      "32" : "resident 1312806643 fits"
+      "8" : "resident 11689514739 refused",
+      "16" : "resident 11689514739 refused",
+      "24" : "resident 11689514739 refused",
+      "32" : "resident 11689514739 fits"
     },
     "siglip2-base-patch16-224/default" : {
       "8" : "resident 1744021512 fits",
@@ -1850,10 +1850,10 @@
       "32" : "resident 11736855048 fits"
     },
     "stable-diffusion-2-1-base/default" : {
-      "8" : "resident 16634377492 refused",
-      "16" : "resident 16634377492 refused",
-      "24" : "resident 16634377492 refused",
-      "32" : "resident 16634377492 fits"
+      "8" : "resident 20478457108 refused",
+      "16" : "resident 20478457108 refused",
+      "24" : "resident 20478457108 refused",
+      "32" : "resident 20478457108 refused"
     },
     "stable-diffusion-v1-5/default" : {
       "8" : "resident 8730827028 refused",
@@ -1880,58 +1880,58 @@
       "32" : "resident 5255171308 fits"
     },
     "swinir-classical-x2/default" : {
-      "8" : "resident 59019939 fits",
-      "16" : "resident 59019939 fits",
-      "24" : "resident 59019939 fits",
-      "32" : "resident 59019939 fits"
+      "8" : "resident 8724452003 refused",
+      "16" : "resident 8724452003 refused",
+      "24" : "resident 8724452003 fits",
+      "32" : "resident 8724452003 fits"
     },
     "swinir-classical-x3/default" : {
-      "8" : "resident 59758497 fits",
-      "16" : "resident 59758497 fits",
-      "24" : "resident 59758497 fits",
-      "32" : "resident 59758497 fits"
+      "8" : "resident 8725190561 refused",
+      "16" : "resident 8725190561 refused",
+      "24" : "resident 8725190561 fits",
+      "32" : "resident 8725190561 fits"
     },
     "swinir-classical-x4/default" : {
-      "8" : "resident 59611499 fits",
-      "16" : "resident 59611499 fits",
-      "24" : "resident 59611499 fits",
-      "32" : "resident 59611499 fits"
+      "8" : "resident 8725043563 refused",
+      "16" : "resident 8725043563 refused",
+      "24" : "resident 8725043563 fits",
+      "32" : "resident 8725043563 fits"
     },
     "swinir-classical-x8/default" : {
-      "8" : "resident 60202999 fits",
-      "16" : "resident 60202999 fits",
-      "24" : "resident 60202999 fits",
-      "32" : "resident 60202999 fits"
+      "8" : "resident 9572884471 refused",
+      "16" : "resident 9572884471 refused",
+      "24" : "resident 9572884471 fits",
+      "32" : "resident 9572884471 fits"
     },
     "swinir-lightweight-x2/default" : {
-      "8" : "resident 9392466005 refused",
-      "16" : "resident 9392466005 refused",
-      "24" : "resident 9392466005 fits",
-      "32" : "resident 9392466005 fits"
+      "8" : "resident 4119177301 refused",
+      "16" : "resident 4119177301 fits",
+      "24" : "resident 4119177301 fits",
+      "32" : "resident 4119177301 fits"
     },
     "swinir-lightweight-x3/default" : {
-      "8" : "resident 9392498453 refused",
-      "16" : "resident 9392498453 refused",
-      "24" : "resident 9392498453 fits",
-      "32" : "resident 9392498453 fits"
+      "8" : "resident 4119209749 refused",
+      "16" : "resident 4119209749 fits",
+      "24" : "resident 4119209749 fits",
+      "32" : "resident 4119209749 fits"
     },
     "swinir-lightweight-x4/default" : {
-      "8" : "resident 9392543957 refused",
-      "16" : "resident 9392543957 refused",
-      "24" : "resident 9392543957 fits",
-      "32" : "resident 9392543957 fits"
+      "8" : "resident 4119255253 refused",
+      "16" : "resident 4119255253 fits",
+      "24" : "resident 4119255253 fits",
+      "32" : "resident 4119255253 fits"
     },
     "swinir-real-x4-l/default" : {
-      "8" : "resident 142473939 fits",
-      "16" : "resident 142473939 fits",
-      "24" : "resident 142473939 fits",
-      "32" : "resident 142473939 fits"
+      "8" : "resident 10697439955 refused",
+      "16" : "resident 10697439955 refused",
+      "24" : "resident 10697439955 refused",
+      "32" : "resident 10697439955 fits"
     },
     "swinir-real-x4-m/default" : {
-      "8" : "resident 67129861 fits",
-      "16" : "resident 67129861 fits",
-      "24" : "resident 67129861 fits",
-      "32" : "resident 67129861 fits"
+      "8" : "resident 8732561925 refused",
+      "16" : "resident 8732561925 refused",
+      "24" : "resident 8732561925 fits",
+      "32" : "resident 8732561925 fits"
     },
     "table-transformer-detection/default" : {
       "8" : "resident 658436916 fits",
@@ -2102,16 +2102,16 @@
       "32" : "resident 53979136 fits"
     },
     "video-super-resolution-clip/default" : {
-      "8" : "resident 25229171 fits",
-      "16" : "resident 25229171 fits",
-      "24" : "resident 25229171 fits",
-      "32" : "resident 25229171 fits"
+      "8" : "resident 9248503667 refused",
+      "16" : "resident 9248503667 refused",
+      "24" : "resident 9248503667 fits",
+      "32" : "resident 9248503667 fits"
     },
     "video-super-resolution/default" : {
-      "8" : "resident 25229171 fits",
-      "16" : "resident 25229171 fits",
-      "24" : "resident 25229171 fits",
-      "32" : "resident 25229171 fits"
+      "8" : "resident 6453000051 refused",
+      "16" : "resident 6453000051 refused",
+      "24" : "resident 6453000051 fits",
+      "32" : "resident 6453000051 fits"
     },
     "vitpose-base-simple/default" : {
       "8" : "resident 626764868 fits",

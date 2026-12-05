@@ -158,17 +158,26 @@ final class NFKCMGANAttention: Module {
         let kv = toKV(x).reshaped([b, n, 2, heads, headDimension])
         let k = kv[0..., 0..., 0].transposed(0, 2, 1, 3)
         let v = kv[0..., 0..., 1].transposed(0, 2, 1, 3)
-        var dots = matmul(q, k.transposed(0, 1, 3, 2)) / scale                 // [b, h, n, n]
         // Shaw's relative positions: distance clamped to ±max, offset by max, gathered to [n, n, d].
         let positions = MLXArray(0 ..< Int32(n))
         let distance = clip(positions.reshaped([n, 1]) - positions.reshaped([1, n]),
                             min: Int32(-maximumPosition), max: Int32(maximumPosition)) + Int32(maximumPosition)
-        let relative = relativePosition(distance)                               // [n, n, d]
-        // pos[b, h, i, j] = Σ_d q[b, h, i, d] · relative[i, j, d], as a matmul batched over i.
-        let qByPosition = q.transposed(2, 0, 1, 3).reshaped([n, b * heads, headDimension])
-        let positional = matmul(qByPosition, relative.transposed(0, 2, 1))     // [n, b·h, n]
-        dots = dots + positional.reshaped([n, b, heads, n]).transposed(1, 2, 0, 3) / scale
-        let out = matmul(softmax(dots, axis: -1), v)                            // [b, h, n, d]
+        let relative = relativePosition(distance).transposed(0, 2, 1)           // [n, d, n]
+        // Each sequence attends on its own, so the sequences split into pieces of a few score matrices:
+        // a 30 s clip's 101 frequency bins each hold two [4, 4801, 4801] float32 matrices.
+        let pieces = NFKMLXOrderedBlocks.ranges(count: b, bytesPerItem: 2 * heads * n * n * MemoryLayout<Float>.size,
+                                                outputsPerItem: heads * n * n, heads * n * headDimension)
+        let out = NFKMLXOrderedBlocks.concatenating(pieces, axis: 0) { range, ordered in
+            let whole = pieces.count == 1
+            let q = ordered(whole ? q : q[range])
+            let rows = range.count
+            var dots = matmul(q, (whole ? k : k[range]).transposed(0, 1, 3, 2)) / scale   // [b, h, n, n]
+            // pos[b, h, i, j] = Σ_d q[b, h, i, d] · relative[i, j, d], as a matmul batched over i.
+            let qByPosition = q.transposed(2, 0, 1, 3).reshaped([n, rows * heads, headDimension])
+            let positional = matmul(qByPosition, relative)                      // [n, b·h, n]
+            dots = dots + positional.reshaped([n, rows, heads, n]).transposed(1, 2, 0, 3) / scale
+            return matmul(softmax(dots, axis: -1), whole ? v : v[range])        // [b, h, n, d]
+        }
         return toOut(out.transposed(0, 2, 1, 3).reshaped([b, n, heads * headDimension]))
     }
 }
@@ -457,15 +466,40 @@ public final class NFKMLXCMGANBackend: NSObject, NFKInferenceBackend {
         return stacked([compressed * cos(phase), compressed * sin(phase)], axis: 3).transposed(0, 2, 1, 3)
     }
 
-    /// The reference path: prepare, compress, the generator, decompress, invert, undo the scale, and
-    /// trim to the input length.
-    static func enhance(_ samples: [Float], net: NFKMLXCMGANNet) -> MLXArray {
+    /// The samples `evaluation.enhance_one_track` cuts a long clip at: 16 s at 16 kHz.
+    static let referenceCutLength = 16_000 * 16
+
+    /// The equal segments `enhance_one_track` reshapes a prepared clip of `paddedLength` samples into:
+    /// one up to `cutLength`, else the fewest past it that divide 100.
+    static func segmentCount(paddedLength: Int, cutLength: Int) -> Int {
+        guard paddedLength > cutLength else { return 1 }
+        var count = (paddedLength + cutLength - 1) / cutLength
+        while 100 % count != 0 {
+            count += 1
+        }
+        return count
+    }
+
+    /// The reference path, `evaluation.enhance_one_track`: prepare the whole clip, cut it into
+    /// ``segmentCount(paddedLength:cutLength:)`` equal segments, and for each compress, run the
+    /// generator, decompress, and invert. The segments join end to end with no overlap, the scale is
+    /// undone, and the result is trimmed to the input length.
+    ///
+    /// @discussion The reference runs the segments as one batch. Each runs here after the one before it,
+    /// which computes the same values and holds one segment at a time.
+    static func enhance(_ samples: [Float], net: NFKMLXCMGANNet, cutLength: Int = referenceCutLength) -> MLXArray {
         let configuration = net.configuration
         let (padded, scale) = prepared(samples, configuration: configuration)
-        let enhanced = net(compressed(padded, configuration: configuration)).transposed(0, 2, 1, 3)   // [1, F, T, 2]
-        let real = enhanced[0..., 0..., 0..., 0], imaginary = enhanced[0..., 0..., 0..., 1]
-        let magnitude = pow(sqrt(real.square() + imaginary.square()), Double(1 / configuration.compressFactor))
-        let waveform = stft(configuration).inverse(magnitude: magnitude, phase: atan2(imaginary, real))
+        let count = segmentCount(paddedLength: padded.count, cutLength: cutLength)
+        let length = padded.count / count
+        let segments = (0 ..< count).map { Array(padded[($0 * length) ..< (($0 + 1) * length)]) }
+        let waveform = NFKMLXOrderedBlocks.concatenating((0 ..< count).map { $0 ..< $0 + 1 }, axis: 1) { range, ordered in
+            let spectrum = ordered(compressed(segments[range.lowerBound], configuration: configuration))
+            let enhanced = net(spectrum).transposed(0, 2, 1, 3)                 // [1, F, T, 2]
+            let real = enhanced[0..., 0..., 0..., 0], imaginary = enhanced[0..., 0..., 0..., 1]
+            let magnitude = pow(sqrt(real.square() + imaginary.square()), Double(1 / configuration.compressFactor))
+            return stft(configuration).inverse(magnitude: magnitude, phase: atan2(imaginary, real))
+        }
         return waveform[0..., 0 ..< samples.count] / scale
     }
 

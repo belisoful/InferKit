@@ -46,6 +46,46 @@ final class NFKMLXCMGANTests: XCTestCase {
         XCTAssertNil(NFKMLXCMGAN.remapReferenceKey("TSCB_1.time_conformer.conv.net.5.num_batches_tracked"))
     }
 
+    // `enhance_one_track` keeps a clip within its 16 s cut whole and cuts a longer one into the fewest
+    // equal segments past the cut whose count divides 100.
+    func testALongClipCutsIntoTheReferencesSegmentCount() {
+        let cut = NFKMLXCMGANBackend.referenceCutLength
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: cut, cutLength: cut), 1)
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 30 * 16_000, cutLength: cut), 2)
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 33 * 16_000, cutLength: cut), 4)
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 50 * 16_000, cutLength: cut), 4)
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 70 * 16_000, cutLength: cut), 5)
+    }
+
+    // The evaluation path on a clip past a one-second cut, against the reference's own segmenting of it.
+    // The whole clip in one pass is the control: it differs from the segmented reference at the cuts.
+    func testASegmentedClipMatchesTheReferencesSegmenting() throws {
+        try requireMLXRuntime()
+        let config = NFKMLXValidationConfig.environment
+        guard let recordPath = config["IK_PARITY_CMGAN_SEGMENTS"], let directory = config["IK_VAL_CMGAN"] else {
+            throw XCTSkip("set IK_PARITY_CMGAN_SEGMENTS and IK_VAL_CMGAN (run_reference.py cmgan_segments)")
+        }
+        let record = try loadArrays(url: URL(fileURLWithPath: recordPath))
+        let waveform = try XCTUnwrap(record["waveform"]).asArray(Float.self)
+        let cut = try XCTUnwrap(record["cut_length"]).item(Int.self)
+        let net = NFKMLXCMGAN.makeNet()
+        try NFKMLXCMGAN.loadWeights(into: net, from: URL(fileURLWithPath: directory).appendingPathComponent("ckpt"))
+        let padded = NFKMLXCMGANBackend.prepared(waveform, configuration: net.configuration).padded
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: padded.count, cutLength: cut),
+                       try XCTUnwrap(record["segments"]).item(Int.self))
+        XCTAssertGreaterThan(NFKMLXCMGANBackend.segmentCount(paddedLength: padded.count, cutLength: cut), 1)
+
+        let reference = try XCTUnwrap(record["output"]).reshaped([1, -1])
+        let segmented = NFKMLXCMGANBackend.enhance(waveform, net: net, cutLength: cut)
+        let whole = NFKMLXCMGANBackend.enhance(waveform, net: net, cutLength: Int.max)
+        eval(segmented, whole)
+        XCTAssertEqual(segmented.shape, reference.shape)
+        let matched = cosine(segmented, reference), control = cosine(whole, reference)
+        print("VALIDATION PARITY cmgan segments: enhanced \(matched), one pass \(control)")
+        XCTAssertGreaterThan(matched, 0.999)
+        XCTAssertGreaterThan(matched, control)
+    }
+
     // Seam by seam against the released TSCNet on the repository's own noisy clip: the compressed
     // spectrum, the dense encoder, each TSCB, the mask, the complex residual, the final parts, and the
     // enhanced waveform through the whole evaluation path.

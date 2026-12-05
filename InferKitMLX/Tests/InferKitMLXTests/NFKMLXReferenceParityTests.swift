@@ -6025,6 +6025,32 @@ final class NFKMLXReferenceParityTests: XCTestCase {
                               weights: "IK_VAL_UPSCALERVAE")
     }
 
+    // diffusers' tiled decode of the upscaler's autoencoder on a latent several tiles wide
+    // (`run_reference.py sd_vae_tiled`). The untiled decode is the control: it differs from the tiled
+    // reference at the seams.
+    func testUpscalerTiledDecodeMatchesTheReferenceTiledDecode() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_UPSCALER_VAE_TILED"] else { throw XCTSkip("set IK_PARITY_UPSCALER_VAE_TILED") }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let latent = try XCTUnwrap(arrays["latent"])
+        let reference = try XCTUnwrap(arrays["output"])
+        let net = NFKMLXSDAutoencoder(configuration: .upscaler)
+        try NFKMLXStableDiffusionModels.loadVAEWeights(into: net, from: weights("IK_VAL_UPSCALERVAE"))
+        net.train(false)
+        let batched = latent.reshaped([1] + latent.shape)
+        let tiled = net.tiledDecode(batched, sampleSize: NFKMLXSDUpscalerModel.decodeTileSize)[0]
+        let untiled = net.decode(batched)[0]
+        eval(tiled, untiled)
+        XCTAssertEqual(tiled.shape, reference.shape)
+        let flat = { (array: MLXArray) in array.reshaped([-1]).asArray(Float.self).map(Double.init) }
+        let similarity = cosine(flat(tiled), flat(reference)), control = cosine(flat(untiled), flat(reference))
+        let largest = abs(tiled - reference).max().item(Float.self)
+        print("VALIDATION PARITY upscaler-vae tiled: decoded image cosine \(similarity), max |Δ| \(largest), "
+              + "untiled cosine \(control)")
+        XCTAssertGreaterThan(similarity, 0.99, "the tiled decoder matches the reference's")
+        XCTAssertGreaterThan(similarity, control)
+    }
+
     private func verifyAutoencoder(_ name: String, _ configuration: NFKMLXSDVAEConfiguration,
                                    record: String, weights key: String) throws {
         try requireMLXRuntime()

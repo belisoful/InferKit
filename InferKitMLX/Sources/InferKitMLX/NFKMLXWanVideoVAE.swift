@@ -143,12 +143,15 @@ final class NFKWanCausalConv3d: Module {
 
     let causalPad: Int                                                     // total left time-pad (2·padT)
     let spatialPad: Int
+    /// The reference's image-only convolution, an `nn.Conv2d` that takes no feature cache.
+    let imageOnly: Bool
     let strideT: Int
 
     init(_ inChannels: Int, _ outChannels: Int, kernel: (Int, Int, Int), stride: Int = 1,
          padTime: Int = 0, padSpatial: Int = 0, imageOnly: Bool = false) {
         // A single-frame release collapses every temporal kernel, pad, and stride to one, which is what
         // its 4-D convolution weights describe.
+        self.imageOnly = imageOnly
         let kernelT = imageOnly ? 1 : kernel.0
         _weight.wrappedValue = MLXArray.zeros([outChannels, kernelT, kernel.1, kernel.2, inChannels])
         _bias.wrappedValue = MLXArray.zeros([outChannels])
@@ -233,6 +236,9 @@ final class NFKWanCausalConv3d: Module {
 /// Runs a causal convolution through its cache slot: reads the previous chunk's frames, applies the
 /// convolution, and stores this chunk's trailing frames.
 func wanCausal(_ conv: NFKWanCausalConv3d, _ x: MLXArray, _ cache: NFKWanCache) -> MLXArray {
+    // An image-only convolution keeps no frames: Qwen-Image 2.1's 1024 × 1024 decode would otherwise hold a
+    // copy of every convolution's input until it ends.
+    guard !conv.imageOnly else { return conv(x, cache: .empty) }
     let i = cache.next()
     var cacheX = wanTail(x, wanCacheFrames)
     if cacheX.dim(1) < 2, case .frames(let prev) = cache.slot(i) {
@@ -715,14 +721,92 @@ final class NFKWanDecoder3d: Module {
     }
 
     func callAsFunction(_ x: MLXArray, _ cache: NFKWanCache, firstChunk: Bool) -> MLXArray {
+        // Each stage is evaluated before the next reads it, so a frame holds one stage's maps at a time.
         var h = wanCausal(convIn, x, cache)
         h = midBlock(h, cache)
-        for block in upBlocks {
-            if let b = block as? NFKWanResidualUpBlock { h = b(h, cache, firstChunk: firstChunk) }
-            else if let b = block as? NFKWanUpBlock { h = b(h, cache) }
+        eval([h] + cache.heldFrames)
+        let stripped = stripStart(frames: h.dim(1))
+        for block in upBlocks[..<stripped] {
+            h = Self.upBlock(block, h, cache, firstChunk: firstChunk)
+            eval([h] + cache.heldFrames)
         }
-        h = NFKReferenceRounding.silu(normOut(h))
-        return wanCausal(convOut, h, cache)
+        guard stripped < upBlocks.count else { return head(h, cache) }
+        // Past the middle block an image-only decoder is local: 3×3 convolutions, per-pixel norms, nearest
+        // upsampling, and the channel-to-space shortcut. So its last upsampling block and what follows run
+        // over row strips, which Qwen-Image 2.1's 1024 × 1024 frame otherwise holds as 1.2 GB maps.
+        let (height, width, channels) = (h.dim(2), h.dim(3), h.dim(4))
+        let (scale, halo) = tailGeometry(from: stripped)
+        let widest = upBlocks[stripped...].map(Self.outputChannels).max() ?? channels
+        let rowBytes = scale * scale * width * widest * MemoryLayout<Float>.size
+        let image = NFKMLXOrderedBlocks.rowStrips([h.reshaped([1, height, width, channels])], halo: halo,
+                                                  scale: scale, bytesPerRow: rowBytes, evaluatingEach: true) { rows in
+            var strip = rows[0].expandedDimensions(axis: 1)
+            for block in upBlocks[stripped...] {
+                strip = Self.upBlock(block, strip, cache, firstChunk: firstChunk)
+            }
+            return head(strip, cache)[0..., 0]
+        }
+        return image.expandedDimensions(axis: 1)
+    }
+
+    /// The output stage: the norm, SiLU, and the output convolution.
+    private func head(_ h: MLXArray, _ cache: NFKWanCache) -> MLXArray {
+        wanCausal(convOut, NFKReferenceRounding.silu(normOut(h)), cache)
+    }
+
+    /// The first up block that runs over row strips: the last that upsamples, for one frame of an
+    /// image-only decoder; none otherwise.
+    func stripStart(frames: Int) -> Int {
+        guard frames == 1, convOut.imageOnly else { return upBlocks.count }
+        return upBlocks.lastIndex(where: Self.upsamples) ?? upBlocks.count
+    }
+
+    /// The output rows per input row from up block `start` on, and the input rows an output row reads past
+    /// its own: each convolution's reach (``NFKMLXOrderedBlocks/rowReach(kernel:inputChannels:outputChannels:)``)
+    /// at its own resolution, through the residual blocks, the upsamplers, and the output convolution.
+    func tailGeometry(from start: Int) -> (scale: Int, halo: Int) {
+        var scale = 1
+        var halo = 0.0
+        for block in upBlocks[start...] {
+            for resnet in Self.residualBlocks(block) {
+                halo += Double(Self.reach(resnet.conv1) + Self.reach(resnet.conv2)) / Double(scale)
+            }
+            if let convolution = Self.upsampleConvolution(block) {
+                scale *= 2
+                halo += Double(NFKMLXOrderedBlocks.rowReach(convolution)) / Double(scale)
+            }
+        }
+        halo += Double(Self.reach(convOut)) / Double(scale)
+        return (scale, Int(halo.rounded(.up)))
+    }
+
+    private static func reach(_ convolution: NFKWanCausalConv3d) -> Int {
+        let weight = convolution.weight                                    // [out, kT, kH, kW, in]
+        return NFKMLXOrderedBlocks.rowReach(kernel: weight.dim(2), inputChannels: weight.dim(4),
+                                            outputChannels: weight.dim(0))
+    }
+
+    private static func upsampleConvolution(_ block: Module) -> Conv2d? {
+        let resample = (block as? NFKWanResidualUpBlock)?.upsampler ?? (block as? NFKWanUpBlock)?.upsamplers?.first
+        return resample?.resample.last as? Conv2d
+    }
+
+    private static func upBlock(_ block: Module, _ h: MLXArray, _ cache: NFKWanCache, firstChunk: Bool) -> MLXArray {
+        if let b = block as? NFKWanResidualUpBlock { return b(h, cache, firstChunk: firstChunk) }
+        if let b = block as? NFKWanUpBlock { return b(h, cache) }
+        return h
+    }
+
+    private static func upsamples(_ block: Module) -> Bool {
+        (block as? NFKWanResidualUpBlock)?.upsampler != nil || (block as? NFKWanUpBlock)?.upsamplers != nil
+    }
+
+    private static func residualBlocks(_ block: Module) -> [NFKWanResidualBlock] {
+        (block as? NFKWanResidualUpBlock)?.resnets ?? (block as? NFKWanUpBlock)?.resnets ?? []
+    }
+
+    private static func outputChannels(_ block: Module) -> Int {
+        (block as? NFKWanResidualUpBlock)?.outDim ?? (block as? NFKWanUpBlock)?.resnets.last?.conv2.weight.dim(0) ?? 0
     }
 }
 

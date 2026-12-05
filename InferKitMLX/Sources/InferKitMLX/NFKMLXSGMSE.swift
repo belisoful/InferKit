@@ -747,8 +747,11 @@ public final class NFKMLXSGMSEBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-        let input = samples.withUnsafeBufferPointer { MLXArray($0, [1, samples.count]) }
+        guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        // `enhancement.py` resamples a clip at another rate to the model's before the transform.
+        let sampleRate = holder.config.sampleRate
+        let matched = NFKMLXAudioRate.matched(samples, from: rate, to: sampleRate)
+        let input = matched.withUnsafeBufferPointer { MLXArray($0, [1, matched.count]) }
         let enhanced = NFKMLXSGMSE.enhance(input, net: holder.net, config: holder.config, seed: seed)
         eval(enhanced)
         let stream = enhanced.reshaped([enhanced.shape[enhanced.ndim - 1]]).asArray(Float.self)

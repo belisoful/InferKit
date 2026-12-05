@@ -283,7 +283,13 @@ final class NFKMLXVideoSRNet: Module {
 
     /// Upscales a clip ×4, `[H, W, 3]` (`0...1`) per frame. The backward branch runs the whole clip
     /// first, so each output frame draws on the frames after it as well as before it.
-    func upscaleSequence(_ frames: [MLXArray]) -> [MLXArray] {
+    ///
+    /// @discussion With `evaluatingFlows` set, each flow evaluates as it forms. A 16-frame 1280 × 720 clip's
+    /// 30 flows in one lazy graph end in Metal's "Invalid Resource" under a 256 MiB buffer-cache cap, the cap
+    /// `NFKMLXGPU.applyStandingLimits()` sets; evaluated one at a time they peak at 1.5 GB. A training
+    /// forward passes `false` so the gradient reaches SPyNet, and each flow then waits on the one before it
+    /// through `depends`, so MLX holds one flow's pyramid at a time.
+    func upscaleSequence(_ frames: [MLXArray], evaluatingFlows: Bool = true) -> [MLXArray] {
         let batched = frames.map { $0.reshaped([1, $0.shape[0], $0.shape[1], 3]) }
         let count = batched.count
         let (h, w) = (batched[0].shape[1], batched[0].shape[2])
@@ -291,9 +297,18 @@ final class NFKMLXVideoSRNet: Module {
         // flowsBackward[i]: frame i → i+1, used pulling features backward; flowsForward[i]: i+1 → i.
         var flowsBackward = [MLXArray]()
         var flowsForward = [MLXArray]()
+        func ordered(_ frames: [MLXArray], after previous: MLXArray?) -> [MLXArray] {
+            guard !evaluatingFlows, let previous else { return frames }
+            return depends(inputs: frames, dependencies: [previous])
+        }
         for i in 0 ..< count - 1 {
-            flowsBackward.append(spynet.flow(batched[i], batched[i + 1]))
-            flowsForward.append(spynet.flow(batched[i + 1], batched[i]))
+            let pair = ordered([batched[i], batched[i + 1]], after: flowsForward.last)
+            flowsBackward.append(spynet.flow(pair[0], pair[1]))
+            let reversed = ordered([pair[1], pair[0]], after: flowsBackward[i])
+            flowsForward.append(spynet.flow(reversed[0], reversed[1]))
+            if evaluatingFlows {
+                eval(flowsBackward[i], flowsForward[i])
+            }
         }
 
         var backwardFeatures = [MLXArray?](repeating: nil, count: count)
@@ -314,15 +329,41 @@ final class NFKMLXVideoSRNet: Module {
             }
             feature = forwardBranch(concatenated([batched[i], feature], axis: 3))
 
-            var out = leakyRelu(fusion(concatenated([backwardFeatures[i]!, feature], axis: 3)), negativeSlope: 0.1)
-            out = leakyRelu(upsample1(out), negativeSlope: 0.1)
-            out = leakyRelu(upsample2(out), negativeSlope: 0.1)
-            out = leakyRelu(convHr(out), negativeSlope: 0.1)
-            out = convLast(out)
-            out = out + NFKMLXResample.resizeBilinear(batched[i], height: h * 4, width: w * 4)
+            // Each frame's reconstruction waits on the frame before it, so MLX holds one at a time.
+            var inputs = [backwardFeatures[i]!, feature, batched[i]]
+            if let previous = outputs.last {
+                inputs = depends(inputs: inputs, dependencies: [previous])
+            }
+            let rowBytes = w * 16 * configuration.hrChannels * MemoryLayout<Float>.size
+            let out = NFKMLXOrderedBlocks.rowStrips(inputs, halo: tailHalo, scale: 4, bytesPerRow: rowBytes) {
+                reconstruct(backward: $0[0], forward: $0[1], frame: $0[2])
+            }
             outputs.append(out.reshaped([h * 4, w * 4, 3]))
         }
         return outputs
+    }
+
+    /// The input rows past its own that an output row of the reconstruction reads: each convolution's reach
+    /// at its own resolution, and the bilinear skip's one row.
+    var tailHalo: Int {
+        let reach = Double(NFKMLXOrderedBlocks.rowReach(fusion))
+            + Double(NFKMLXOrderedBlocks.rowReach(upsample1.conv))
+            + Double(NFKMLXOrderedBlocks.rowReach(upsample2.conv)) / 2
+            + Double(NFKMLXOrderedBlocks.rowReach(convHr) + NFKMLXOrderedBlocks.rowReach(convLast)) / 4
+        return Int(max(reach, 1).rounded(.up))
+    }
+
+    /// The fusion, the ×4 upsampler, and the bilinear skip for one frame's features `[1, H, W, C]`. An
+    /// output pixel reads the features within ``tailHalo`` rows of its own, so it runs over row strips with
+    /// that halo.
+    private func reconstruct(backward: MLXArray, forward: MLXArray, frame: MLXArray) -> MLXArray {
+        let (h, w) = (frame.dim(1), frame.dim(2))
+        var out = leakyRelu(fusion(concatenated([backward, forward], axis: 3)), negativeSlope: 0.1)
+        out = leakyRelu(upsample1(out), negativeSlope: 0.1)
+        out = leakyRelu(upsample2(out), negativeSlope: 0.1)
+        out = leakyRelu(convHr(out), negativeSlope: 0.1)
+        out = convLast(out)
+        return out + NFKMLXResample.resizeBilinear(frame, height: h * 4, width: w * 4)
     }
 
     /// Upscales a single bridged image `[H, W, 3]` with no temporal context.

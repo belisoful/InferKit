@@ -129,8 +129,11 @@ public final class NFKMLXStoRMBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-        let input = samples.withUnsafeBufferPointer { MLXArray($0, [1, samples.count]) }
+        guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        // `enhancement.py` reads only clips at the model's 16 kHz; a clip at another rate is resampled to it.
+        let sampleRate = holder.config.base.sampleRate
+        let matched = NFKMLXAudioRate.matched(samples, from: rate, to: sampleRate)
+        let input = matched.withUnsafeBufferPointer { MLXArray($0, [1, matched.count]) }
         let enhanced = NFKMLXStoRM.enhance(input, net: holder.net, config: holder.config, seed: seed)
         eval(enhanced)
         let stream = enhanced.reshaped([enhanced.shape[enhanced.ndim - 1]]).asArray(Float.self)

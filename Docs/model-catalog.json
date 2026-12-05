@@ -2550,7 +2550,7 @@
       ],
       "registryName" : "cmgan",
       "requirements" : {
-        "minimumMemoryBytes" : 17618944,
+        "minimumMemoryBytes" : 10402048060,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -2573,7 +2573,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 4539285504,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -2584,8 +2584,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 17618944,
-          "peakBytes" : 7488051,
+          "minimumMemoryBytes" : 10402048060,
+          "peakBytes" : 4546773555,
           "registryName" : "cmgan",
           "residentBytes" : 7488051,
           "source" : {
@@ -18854,7 +18854,7 @@
       ],
       "registryName" : "hat-l-x4",
       "requirements" : {
-        "minimumMemoryBytes" : 390056760,
+        "minimumMemoryBytes" : 20777958451,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -18877,7 +18877,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 13200523264,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -18888,8 +18888,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 390056760,
-          "peakBytes" : 165774123,
+          "minimumMemoryBytes" : 20777958451,
+          "peakBytes" : 13366297387,
           "registryName" : "hat-l-x4",
           "residentBytes" : 165774123,
           "source" : {
@@ -34567,7 +34567,7 @@
       ],
       "registryName" : "mpsenet",
       "requirements" : {
-        "minimumMemoryBytes" : 21501304,
+        "minimumMemoryBytes" : 13179631593,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -34590,7 +34590,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 6898581504,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -34601,8 +34601,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 21501304,
-          "peakBytes" : 9138054,
+          "minimumMemoryBytes" : 13179631593,
+          "peakBytes" : 6907719558,
           "registryName" : "mpsenet",
           "residentBytes" : 9138054,
           "source" : {
@@ -41232,7 +41232,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 33115458480,
+                "peakBytes" : 40519453616,
                 "residentBytes" : 33115458480
               },
               "title" : "Resident",
@@ -41240,7 +41240,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 17534247392,
+                "peakBytes" : 24938242528,
                 "residentBytes" : 17534247392
               },
               "title" : "Staged",
@@ -41281,7 +41281,7 @@
       ],
       "registryName" : "qwen-image-2.1",
       "requirements" : {
-        "minimumMemoryBytes" : 25681429045,
+        "minimumMemoryBytes" : 34392011558,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -41305,7 +41305,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 7403995136,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -41328,9 +41328,9 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 25681429045,
+          "minimumMemoryBytes" : 34392011558,
           "parameterCount" : 16219988836,
-          "peakBytes" : 17534247392,
+          "peakBytes" : 24938242528,
           "precision" : "bfloat16",
           "registryName" : "qwen-image-2.1",
           "residentBytes" : 17534247392,
@@ -53485,7 +53485,7 @@
       ],
       "registryName" : "real-hat-gan-x4",
       "requirements" : {
-        "minimumMemoryBytes" : 400651805,
+        "minimumMemoryBytes" : 20777087879,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -53508,7 +53508,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 13195280384,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -53519,8 +53519,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 400651805,
-          "peakBytes" : 170277017,
+          "minimumMemoryBytes" : 20777087879,
+          "peakBytes" : 13365557401,
           "registryName" : "real-hat-gan-x4",
           "residentBytes" : 170277017,
           "source" : {
@@ -53584,7 +53584,7 @@
       ],
       "registryName" : "resemble-enhance",
       "requirements" : {
-        "minimumMemoryBytes" : 1678061723,
+        "minimumMemoryBytes" : 14902285450,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -53607,7 +53607,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 7658799104,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -53618,8 +53618,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 1678061723,
-          "peakBytes" : 713176232,
+          "minimumMemoryBytes" : 14902285450,
+          "peakBytes" : 8371975336,
           "registryName" : "resemble-enhance",
           "residentBytes" : 713176232,
           "source" : {
@@ -62063,7 +62063,7 @@
       ],
       "registryName" : "sd-inpaint",
       "requirements" : {
-        "minimumMemoryBytes" : 5017647130,
+        "minimumMemoryBytes" : 20964994784,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -62086,7 +62086,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 11392778240,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -62099,9 +62099,9 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 5017647130,
+          "minimumMemoryBytes" : 20964994784,
           "parameterCount" : 1066249784,
-          "peakBytes" : 2132500030,
+          "peakBytes" : 13525278270,
           "precision" : "float16",
           "registryName" : "sd-inpaint",
           "residentBytes" : 2132500030,
@@ -62265,7 +62265,7 @@
       ],
       "registryName" : "sd-x4-upscaler",
       "requirements" : {
-        "minimumMemoryBytes" : 4976225384,
+        "minimumMemoryBytes" : 25562952786,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -62288,7 +62288,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 15318646784,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -62301,9 +62301,9 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 4976225384,
+          "minimumMemoryBytes" : 25562952786,
           "parameterCount" : 528723947,
-          "peakBytes" : 2114895788,
+          "peakBytes" : 17433542572,
           "precision" : "float32",
           "registryName" : "sd-x4-upscaler",
           "residentBytes" : 2114895788,
@@ -66096,7 +66096,7 @@
       ],
       "registryName" : "sgmse",
       "requirements" : {
-        "minimumMemoryBytes" : 3088956808,
+        "minimumMemoryBytes" : 18805272983,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -66119,7 +66119,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 10376708096,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -66130,8 +66130,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 3088956808,
-          "peakBytes" : 1312806643,
+          "minimumMemoryBytes" : 18805272983,
+          "peakBytes" : 11689514739,
           "registryName" : "sgmse",
           "residentBytes" : 1312806643,
           "residentEstimate" : "stored-dtype",
@@ -73355,7 +73355,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 16634377492,
+                "peakBytes" : 20478457108,
                 "residentBytes" : 5159810324
               },
               "title" : "As published",
@@ -73363,7 +73363,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 16634377492,
+                "peakBytes" : 20478457108,
                 "residentBytes" : 5159810324
               },
               "title" : "Float32",
@@ -73422,7 +73422,7 @@
       ],
       "registryName" : "stable-diffusion-2-1-base",
       "requirements" : {
-        "minimumMemoryBytes" : 24622758575,
+        "minimumMemoryBytes" : 29145205182,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -73446,7 +73446,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 11474567168,
+            "loadOverheadBytes" : 15318646784,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -73459,9 +73459,9 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 24622758575,
+          "minimumMemoryBytes" : 29145205182,
           "parameterCount" : 1289952504,
-          "peakBytes" : 16634377492,
+          "peakBytes" : 20478457108,
           "precision" : "float32",
           "registryName" : "stable-diffusion-2-1-base",
           "residentBytes" : 5159810324,
@@ -74813,7 +74813,7 @@
       ],
       "registryName" : "swinir-classical-x2",
       "requirements" : {
-        "minimumMemoryBytes" : 138870445,
+        "minimumMemoryBytes" : 15316963882,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -74836,7 +74836,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -74847,8 +74847,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 138870445,
-          "peakBytes" : 59019939,
+          "minimumMemoryBytes" : 15316963882,
+          "peakBytes" : 8724452003,
           "registryName" : "swinir-classical-x2",
           "residentBytes" : 59019939,
           "residentEstimate" : "stored-dtype",
@@ -74911,7 +74911,7 @@
       ],
       "registryName" : "swinir-classical-x3",
       "requirements" : {
-        "minimumMemoryBytes" : 140608229,
+        "minimumMemoryBytes" : 15317832773,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -74934,7 +74934,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -74945,8 +74945,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 140608229,
-          "peakBytes" : 59758497,
+          "minimumMemoryBytes" : 15317832773,
+          "peakBytes" : 8725190561,
           "registryName" : "swinir-classical-x3",
           "residentBytes" : 59758497,
           "residentEstimate" : "stored-dtype",
@@ -75009,7 +75009,7 @@
       ],
       "registryName" : "swinir-classical-x4",
       "requirements" : {
-        "minimumMemoryBytes" : 140262351,
+        "minimumMemoryBytes" : 15317659835,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75032,7 +75032,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75043,8 +75043,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 140262351,
-          "peakBytes" : 59611499,
+          "minimumMemoryBytes" : 15317659835,
+          "peakBytes" : 8725043563,
           "registryName" : "swinir-classical-x4",
           "residentBytes" : 59611499,
           "residentEstimate" : "stored-dtype",
@@ -75107,7 +75107,7 @@
       ],
       "registryName" : "swinir-classical-x8",
       "requirements" : {
-        "minimumMemoryBytes" : 141654116,
+        "minimumMemoryBytes" : 16315119726,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75130,7 +75130,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 9512681472,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75141,8 +75141,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 141654116,
-          "peakBytes" : 60202999,
+          "minimumMemoryBytes" : 16315119726,
+          "peakBytes" : 9572884471,
           "registryName" : "swinir-classical-x8",
           "residentBytes" : 60202999,
           "residentEstimate" : "stored-dtype",
@@ -75233,7 +75233,7 @@
       ],
       "registryName" : "swinir-lightweight-x2",
       "requirements" : {
-        "minimumMemoryBytes" : 16102862708,
+        "minimumMemoryBytes" : 9692181885,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75256,7 +75256,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 9375318016,
+            "loadOverheadBytes" : 4102029312,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75267,8 +75267,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 16102862708,
-          "peakBytes" : 9392466005,
+          "minimumMemoryBytes" : 9692181885,
+          "peakBytes" : 4119177301,
           "registryName" : "swinir-lightweight-x2",
           "residentBytes" : 17147989,
           "residentEstimate" : "stored-dtype",
@@ -75359,7 +75359,7 @@
       ],
       "registryName" : "swinir-lightweight-x3",
       "requirements" : {
-        "minimumMemoryBytes" : 16102900882,
+        "minimumMemoryBytes" : 9692258233,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75382,7 +75382,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 9375318016,
+            "loadOverheadBytes" : 4102029312,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75393,8 +75393,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 16102900882,
-          "peakBytes" : 9392498453,
+          "minimumMemoryBytes" : 9692258233,
+          "peakBytes" : 4119209749,
           "registryName" : "swinir-lightweight-x3",
           "residentBytes" : 17180437,
           "residentEstimate" : "stored-dtype",
@@ -75485,7 +75485,7 @@
       ],
       "registryName" : "swinir-lightweight-x4",
       "requirements" : {
-        "minimumMemoryBytes" : 16102954416,
+        "minimumMemoryBytes" : 9692365302,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75508,7 +75508,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 9375318016,
+            "loadOverheadBytes" : 4102029312,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75519,8 +75519,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 16102954416,
-          "peakBytes" : 9392543957,
+          "minimumMemoryBytes" : 9692365302,
+          "peakBytes" : 4119255253,
           "registryName" : "swinir-lightweight-x4",
           "residentBytes" : 17225941,
           "residentEstimate" : "stored-dtype",
@@ -75583,7 +75583,7 @@
       ],
       "registryName" : "swinir-real-x4-l",
       "requirements" : {
-        "minimumMemoryBytes" : 335232798,
+        "minimumMemoryBytes" : 17638126178,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75606,7 +75606,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 10554966016,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75617,8 +75617,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 335232798,
-          "peakBytes" : 142473939,
+          "minimumMemoryBytes" : 17638126178,
+          "peakBytes" : 10697439955,
           "registryName" : "swinir-real-x4-l",
           "residentBytes" : 142473939,
           "residentEstimate" : "stored-dtype",
@@ -75681,7 +75681,7 @@
       ],
       "registryName" : "swinir-real-x4-m",
       "requirements" : {
-        "minimumMemoryBytes" : 157952615,
+        "minimumMemoryBytes" : 15326504966,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -75704,7 +75704,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -75715,8 +75715,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 157952615,
-          "peakBytes" : 67129861,
+          "minimumMemoryBytes" : 15326504966,
+          "peakBytes" : 8732561925,
           "registryName" : "swinir-real-x4-m",
           "residentBytes" : 67129861,
           "residentEstimate" : "stored-dtype",
@@ -81147,7 +81147,7 @@
       ],
       "registryName" : "video-super-resolution",
       "requirements" : {
-        "minimumMemoryBytes" : 59362756,
+        "minimumMemoryBytes" : 12644667468,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -81170,7 +81170,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 6427770880,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -81181,8 +81181,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 59362756,
-          "peakBytes" : 25229171,
+          "minimumMemoryBytes" : 12644667468,
+          "peakBytes" : 6453000051,
           "registryName" : "video-super-resolution",
           "residentBytes" : 25229171,
           "residentEstimate" : "stored-dtype",
@@ -81252,7 +81252,7 @@
       ],
       "registryName" : "video-super-resolution-clip",
       "requirements" : {
-        "minimumMemoryBytes" : 59362756,
+        "minimumMemoryBytes" : 15933495251,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -81275,7 +81275,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "stored-dtype",
-            "loadOverheadBytes" : 0,
+            "loadOverheadBytes" : 9223274496,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -81286,8 +81286,8 @@
               }
             ]
           },
-          "minimumMemoryBytes" : 59362756,
-          "peakBytes" : 25229171,
+          "minimumMemoryBytes" : 15933495251,
+          "peakBytes" : 9248503667,
           "registryName" : "video-super-resolution-clip",
           "residentBytes" : 25229171,
           "residentEstimate" : "stored-dtype",

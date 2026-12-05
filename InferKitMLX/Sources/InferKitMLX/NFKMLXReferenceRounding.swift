@@ -217,8 +217,7 @@ enum NFKReferenceRounding {
                 return NFKMLXBlockedAttention.attention(queries: queries, keys: keys, values: values, scale: scale,
                                                         mask: mask)
             }
-            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values,
-                                                     scale: scale, mask: mask)
+            return unfusedBlockedAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
         }
         let rows = queries.dim(-2)
         let queryBlock = queryBlock ?? automaticQueryBlock(queryShape: queries.shape, keyLength: keys.dim(-2))
@@ -262,6 +261,33 @@ enum NFKReferenceRounding {
             maximum = updated
         }
         return (accumulated! / total!).asType(queries.dtype)
+    }
+
+    /// The head widths MLX's fused attention kernel runs over a query longer than 8 rows. MLX attends
+    /// every other width, and 192 and 256 by choice, with its unfused fallback, which holds the whole
+    /// float32 score matrix.
+    static let fusedAttentionHeadWidths: Set<Int> = [64, 72, 80, 96, 128]
+
+    /// MLX's `scaledDotProductAttention` over float32 operands. Where MLX takes its unfused fallback and the
+    /// scores pass ``NFKMLXOrderedBlocks/pieceBytes``, the fallback runs over blocks of query rows, each
+    /// ordered after the one before it. Each row's scores, softmax, and product are the fallback's own.
+    static func unfusedBlockedAttention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
+                                        mask: MLXArray?) -> MLXArray {
+        let rows = queries.dim(-2), width = queries.dim(-1)
+        let fused = rows <= 8 || (width == values.dim(-1) && fusedAttentionHeadWidths.contains(width))
+        let rowBytes = queries.shape.dropLast(2).reduce(1, *) * keys.dim(-2) * MemoryLayout<Float>.size
+        guard !fused, rows * rowBytes > NFKMLXOrderedBlocks.pieceBytes else {
+            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values,
+                                                     scale: scale, mask: mask)
+        }
+        let batch = queries.shape.dropLast(2).reduce(1, *)
+        let pieces = NFKMLXOrderedBlocks.ranges(count: rows, bytesPerItem: rowBytes,
+                                                outputsPerItem: batch * keys.dim(-2), batch * values.dim(-1))
+        return NFKMLXOrderedBlocks.concatenating(pieces, axis: queries.ndim - 2) { block, ordered in
+            let blockMask = mask.map { $0.ndim >= 2 && $0.dim(-2) == rows ? $0[.ellipsis, block, 0...] : $0 }
+            return MLXFast.scaledDotProductAttention(queries: ordered(queries[.ellipsis, block, 0...]), keys: keys,
+                                                     values: values, scale: scale, mask: blockMask)
+        }
     }
 
     /// The query rows a half-precision flash attention over `queryShape` (`[..., rows, width]`) and

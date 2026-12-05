@@ -1100,6 +1100,13 @@ arithmetic as before.
   Customization: untrainable here. Neither QwenLM/Qwen-Image at 6b5e1f5 nor the Qwen-Image and
   Qwen-Image 2.1 releases carry autoencoder training code, and diffusers' generic autoencoder trainer
   loads plain `AutoencoderKL` only.
+  Default request (2026-12-05): the image-only decoder keeps no frame cache, since the reference's
+  convolution takes none, and each stage evaluates before the next reads it. From its last upsampling
+  block on the decoder is local (3×3 convolutions, per-pixel norms, nearest upsampling, and the
+  channel-to-space shortcut), so that part runs over row strips; a 1024² frame otherwise holds 1.2 GB maps
+  there. One step of the whole pipeline at 1024² peaks at 24.94 GB active with the weights staged, from
+  33.6 GB. Less the staged weights the request brings in, the overhead is 7.40 GB. The catalog estimate,
+  24.9 GB plus the 4 GiB reserve against the 32 GB Mac's 22.8 GB budget, refuses it at every size.
 - `NFKMLXQwenImagePipeline` — the Qwen-Image 2.1 text-to-image glue, chaining the vision-language text
   encoder, the block-causal DiT over the flow schedule, and the single-frame VAE. Two details of the
   glue belong to the model rather than to the sampler. The prompt is a RAW template string handed

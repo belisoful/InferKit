@@ -43,6 +43,7 @@ extension NFKMLXCatalogMeasurements {
         "clip-vit-b-32/default": NFKMLXLoadOverhead(bytes: 68157440, basis: .measured, loadBytes: 0, requestBytes: 68157440, weights: .initial),
         "clip-vit-l-14-336/default": NFKMLXLoadOverhead(bytes: 1343225856, basis: .measured, loadBytes: 0, requestBytes: 1343225856, weights: .initial),
         "clip-vit-l-14/default": NFKMLXLoadOverhead(bytes: 729808896, basis: .measured, loadBytes: 0, requestBytes: 729808896, weights: .initial),
+        "cmgan/best-ckpt": NFKMLXLoadOverhead(bytes: 4539285504, basis: .measured, loadBytes: 0, requestBytes: 4539285504, weights: .initial),
         "codeformer-photo/default": NFKMLXLoadOverhead(bytes: 0, basis: .measured, loadBytes: 0, requestBytes: 0, weights: .initial),
         "codeformer/default": NFKMLXLoadOverhead(bytes: 3554672640, basis: .measured, loadBytes: 0, requestBytes: 3554672640, weights: .initial),
         "codestral-mamba/mamba-codestral-7b-v0.1": NFKMLXLoadOverhead(bytes: 2053111808, basis: .measured, loadBytes: 1048576, requestBytes: 2053111808, weights: .stored),
@@ -51,10 +52,10 @@ extension NFKMLXCatalogMeasurements {
         "conv-tasnet/libri2mix-sepclean-16k": NFKMLXLoadOverhead(bytes: 9997123584, basis: .measured, loadBytes: 0, requestBytes: 9997123584, weights: .initial),
         "cosmos-tokenizer-ci16x16/default": NFKMLXLoadOverhead(bytes: 3985637376, basis: .measured, loadBytes: 0, requestBytes: 3985637376, weights: .initial),
         "cosmos-tokenizer-ci8x8/default": NFKMLXLoadOverhead(bytes: 5166333952, basis: .measured, loadBytes: 0, requestBytes: 5166333952, weights: .initial),
-        "cosmos-tokenizer-cv4x8x8/default": NFKMLXLoadOverhead(bytes: 4504682496, basis: .measured, loadBytes: 0, requestBytes: 4504682496, weights: .initial),
     ]
 
     private static let loadOverheads1: [String: NFKMLXLoadOverhead] = [
+        "cosmos-tokenizer-cv4x8x8/default": NFKMLXLoadOverhead(bytes: 4504682496, basis: .measured, loadBytes: 0, requestBytes: 4504682496, weights: .initial),
         "cosmos-tokenizer-cv8x16x16/default": NFKMLXLoadOverhead(bytes: 4504682496, basis: .measured, loadBytes: 0, requestBytes: 4504682496, weights: .initial),
         "cosmos-tokenizer-cv8x8x8/default": NFKMLXLoadOverhead(bytes: 4504682496, basis: .measured, loadBytes: 0, requestBytes: 4504682496, weights: .initial),
         "cosmos-tokenizer-di16x16/default": NFKMLXLoadOverhead(bytes: 3985637376, basis: .measured, loadBytes: 0, requestBytes: 3985637376, weights: .initial),
@@ -79,10 +80,10 @@ extension NFKMLXCatalogMeasurements {
         "depth-anything-v2-base/default": NFKMLXLoadOverhead(bytes: 1945108480, basis: .measured, loadBytes: 0, requestBytes: 1945108480, weights: .initial),
         "depth-anything-v2-large/default": NFKMLXLoadOverhead(bytes: 1980760064, basis: .measured, loadBytes: 0, requestBytes: 1980760064, weights: .initial),
         "depth-anything-v2-small/default": NFKMLXLoadOverhead(bytes: 1475346432, basis: .measured, loadBytes: 0, requestBytes: 1475346432, weights: .initial),
-        "diffusion-controlnet/default": NFKMLXLoadOverhead(bytes: 63963136, basis: .measured, loadBytes: 0, requestBytes: 63963136, weights: .initial),
     ]
 
     private static let loadOverheads2: [String: NFKMLXLoadOverhead] = [
+        "diffusion-controlnet/default": NFKMLXLoadOverhead(bytes: 63963136, basis: .measured, loadBytes: 0, requestBytes: 63963136, weights: .initial),
         "diffusion-depth/default": NFKMLXLoadOverhead(bytes: 89128960, basis: .measured, loadBytes: 0, requestBytes: 89128960, weights: .initial),
         "diffusion-inpaint/default": NFKMLXLoadOverhead(bytes: 139460608, basis: .measured, loadBytes: 0, requestBytes: 139460608, weights: .initial),
         "diffusion-upscaler/default": NFKMLXLoadOverhead(bytes: 265289728, basis: .measured, loadBytes: 0, requestBytes: 265289728, weights: .initial),
@@ -107,10 +108,10 @@ extension NFKMLXCatalogMeasurements {
         "gemma-3n-e4b-it/gemma-3n-e4b-it": NFKMLXLoadOverhead(bytes: 2423259136, basis: .measured, loadBytes: 1048576, requestBytes: 2423259136, weights: .stored),
         "gemma-4-12b-it/gemma-4-12b-it": NFKMLXLoadOverhead(bytes: 3988783104, basis: .measured, loadBytes: 189792256, requestBytes: 3988783104, weights: .stored),
         "gemma-4-26b-a4b-it/gemma-4-26b-a4b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
-        "gemma-4-31b-it/gemma-4-31b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .measured, loadBytes: 265289728, requestBytes: 7823425536, weights: .stored),
     ]
 
     private static let loadOverheads3: [String: NFKMLXLoadOverhead] = [
+        "gemma-4-31b-it/gemma-4-31b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .measured, loadBytes: 265289728, requestBytes: 7823425536, weights: .stored),
         "gemma-4-e2b-it/gemma-4-e2b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
         "gemma-4-e4b-it/gemma-4-e4b-it": NFKMLXLoadOverhead(bytes: 2124414976, basis: .measured, loadBytes: 2124414976, requestBytes: 1879048192, weights: .stored),
         "gemma4-multimodal/gemma-4-e2b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
@@ -123,6 +124,8 @@ extension NFKMLXCatalogMeasurements {
         "green-screen-keyer/default": NFKMLXLoadOverhead(bytes: 34603008, basis: .measured, loadBytes: 0, requestBytes: 34603008, weights: .initial),
         "gtcrn/dns3": NFKMLXLoadOverhead(bytes: 333447168, basis: .measured, loadBytes: 0, requestBytes: 333447168, weights: .initial),
         "gte-reranker-modernbert-base/gte-reranker-modernbert-base": NFKMLXLoadOverhead(bytes: 1065353216, basis: .measured, loadBytes: 1048576, requestBytes: 1065353216, weights: .stored),
+        "hat-l-x4/default": NFKMLXLoadOverhead(bytes: 13200523264, basis: .measured, loadBytes: 0, requestBytes: 13200523264, weights: .initial),
+        "hat-x4/default": NFKMLXLoadOverhead(bytes: 13195280384, basis: .measured, loadBytes: 0, requestBytes: 13195280384, weights: .initial),
         "hft-transformer/maestro-v3": NFKMLXLoadOverhead(bytes: 1843396608, basis: .measured, loadBytes: 0, requestBytes: 1843396608, weights: .initial),
         "htdemucs-6s/htdemucs_6s": NFKMLXLoadOverhead(bytes: 10592714752, basis: .measured, loadBytes: 0, requestBytes: 10592714752, weights: .initial),
         "htdemucs/htdemucs": NFKMLXLoadOverhead(bytes: 4671406080, basis: .measured, loadBytes: 0, requestBytes: 4671406080, weights: .initial),
@@ -133,12 +136,12 @@ extension NFKMLXCatalogMeasurements {
         "hubert-xlarge-ls960-ft/hubert-xlarge-ls960-ft": NFKMLXLoadOverhead(bytes: 1795162112, basis: .measured, loadBytes: 1048576, requestBytes: 1795162112, weights: .stored),
         "hunyuan-mt-chimera/hunyuan-mt-chimera-7b": NFKMLXLoadOverhead(bytes: 603979776, basis: .family, source: "hy-mt2/hy-mt2-1.8b"),
         "hunyuan-mt/hunyuan-mt-7b": NFKMLXLoadOverhead(bytes: 590348288, basis: .measured, loadBytes: 1048576, requestBytes: 590348288, weights: .stored),
-        "hy-mt1.5/hy-mt1.5-1.8b": NFKMLXLoadOverhead(bytes: 589299712, basis: .measured, loadBytes: 1048576, requestBytes: 589299712, weights: .stored),
-        "hy-mt1.5/hy-mt1.5-7b": NFKMLXLoadOverhead(bytes: 590348288, basis: .measured, loadBytes: 1048576, requestBytes: 590348288, weights: .stored),
-        "hy-mt2-30b-a3b/hy-mt2-30b-a3b": NFKMLXLoadOverhead(bytes: 370147328, basis: .measured, loadBytes: 1048576, requestBytes: 370147328, weights: .stored),
     ]
 
     private static let loadOverheads4: [String: NFKMLXLoadOverhead] = [
+        "hy-mt1.5/hy-mt1.5-1.8b": NFKMLXLoadOverhead(bytes: 589299712, basis: .measured, loadBytes: 1048576, requestBytes: 589299712, weights: .stored),
+        "hy-mt1.5/hy-mt1.5-7b": NFKMLXLoadOverhead(bytes: 590348288, basis: .measured, loadBytes: 1048576, requestBytes: 590348288, weights: .stored),
+        "hy-mt2-30b-a3b/hy-mt2-30b-a3b": NFKMLXLoadOverhead(bytes: 370147328, basis: .measured, loadBytes: 1048576, requestBytes: 370147328, weights: .stored),
         "hy-mt2/hy-mt2-1.8b": NFKMLXLoadOverhead(bytes: 603979776, basis: .measured, loadBytes: 1048576, requestBytes: 603979776, weights: .stored),
         "hy-mt2/hy-mt2-7b": NFKMLXLoadOverhead(bytes: 550502400, basis: .measured, loadBytes: 1048576, requestBytes: 550502400, weights: .stored),
         "hyper-sd15-1step-lora/default": NFKMLXLoadOverhead(bytes: 4379901952, basis: .measured, loadBytes: 85983232, requestBytes: 4379901952, weights: .stored),
@@ -161,17 +164,18 @@ extension NFKMLXCatalogMeasurements {
         "madlad400-7b-mt/madlad400-7b-mt": NFKMLXLoadOverhead(bytes: 2232418304, basis: .measured, loadBytes: 2232418304, requestBytes: 1160773632, weights: .stored),
         "marigold-depth/default": NFKMLXLoadOverhead(bytes: 11655970816, basis: .measured, loadBytes: 0, requestBytes: 11655970816, weights: .initial),
         "medgemma-2-26b-a4b-it/medgemma-2-26b-a4b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
-        "medgemma-2-e4b-it/medgemma-2-e4b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
-        "metricgan-plus/voicebank": NFKMLXLoadOverhead(bytes: 52428800, basis: .measured, loadBytes: 0, requestBytes: 52428800, weights: .initial),
-        "mimi/mimi": NFKMLXLoadOverhead(bytes: 2491416576, basis: .measured, loadBytes: 0, requestBytes: 2491416576, weights: .initial),
     ]
 
     private static let loadOverheads5: [String: NFKMLXLoadOverhead] = [
+        "medgemma-2-e4b-it/medgemma-2-e4b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
+        "metricgan-plus/voicebank": NFKMLXLoadOverhead(bytes: 52428800, basis: .measured, loadBytes: 0, requestBytes: 52428800, weights: .initial),
+        "mimi/mimi": NFKMLXLoadOverhead(bytes: 2491416576, basis: .measured, loadBytes: 0, requestBytes: 2491416576, weights: .initial),
         "minimax-music3/music3": NFKMLXLoadOverhead(bytes: 349175808, basis: .measured, loadBytes: 0, requestBytes: 349175808, weights: .stored),
         "mistral-small-24b-instruct-2501/mistral-small-24b-instruct-2501": NFKMLXLoadOverhead(bytes: 2759852032, basis: .measured, loadBytes: 1048576, requestBytes: 2759852032, weights: .stored),
         "modnet/default": NFKMLXLoadOverhead(bytes: 1752170496, basis: .measured, loadBytes: 0, requestBytes: 1752170496, weights: .initial),
         "mossformer2-se/se-48k": NFKMLXLoadOverhead(bytes: 232783872, basis: .measured, loadBytes: 0, requestBytes: 232783872, weights: .initial),
         "mossformer2-sr/sr-48k": NFKMLXLoadOverhead(bytes: 14317256704, basis: .measured, loadBytes: 441450496, requestBytes: 14317256704, weights: .stored),
+        "mpsenet/dns": NFKMLXLoadOverhead(bytes: 6898581504, basis: .measured, loadBytes: 0, requestBytes: 6898581504, weights: .initial),
         "muscriptor-large/large": NFKMLXLoadOverhead(bytes: 1918894080, basis: .measured, loadBytes: 0, requestBytes: 1918894080, weights: .initial),
         "muscriptor-small/small": NFKMLXLoadOverhead(bytes: 473956352, basis: .measured, loadBytes: 0, requestBytes: 473956352, weights: .initial),
         "muscriptor/medium": NFKMLXLoadOverhead(bytes: 1024458752, basis: .measured, loadBytes: 0, requestBytes: 1024458752, weights: .initial),
@@ -188,13 +192,13 @@ extension NFKMLXCatalogMeasurements {
         "nllb-200-distilled-1.3b/nllb-200-distilled-1.3b": NFKMLXLoadOverhead(bytes: 3148873728, basis: .measured, loadBytes: 3148873728, requestBytes: 1048576, weights: .stored),
         "nllb-200/nllb-200-distilled-600m": NFKMLXLoadOverhead(bytes: 3148873728, basis: .measured, loadBytes: 3148873728, requestBytes: 1048576, weights: .stored),
         "nuwave2/official": NFKMLXLoadOverhead(bytes: 16839081984, basis: .measured, loadBytes: 0, requestBytes: 16839081984, weights: .initial),
+    ]
+
+    private static let loadOverheads6: [String: NFKMLXLoadOverhead] = [
         "open-jev-27b-v1.1/open-jev-27b-v1.1": NFKMLXLoadOverhead(bytes: 2845835264, basis: .measured, loadBytes: 61865984, requestBytes: 2845835264, weights: .stored),
         "open-jev-2b/open-jev-2b": NFKMLXLoadOverhead(bytes: 2032140288, basis: .measured, loadBytes: 10485760, requestBytes: 2032140288, weights: .stored),
         "open-jev-9b/open-jev-9b": NFKMLXLoadOverhead(bytes: 426770432, basis: .measured, loadBytes: 24117248, requestBytes: 426770432, weights: .stored),
         "open-jev-deberta-v3-large/open-jev-deberta-v3-large": NFKMLXLoadOverhead(bytes: 1261436928, basis: .measured, loadBytes: 1048576, requestBytes: 1261436928, weights: .stored),
-    ]
-
-    private static let loadOverheads6: [String: NFKMLXLoadOverhead] = [
         "opus-mt/opus-mt-ar-en": NFKMLXLoadOverhead(bytes: 286261248, basis: .measured, loadBytes: 260046848, requestBytes: 286261248, weights: .stored),
         "opus-mt/opus-mt-en-de": NFKMLXLoadOverhead(bytes: 274726912, basis: .measured, loadBytes: 240123904, requestBytes: 274726912, weights: .stored),
         "opus-mt/opus-mt-en-zh": NFKMLXLoadOverhead(bytes: 268435456, basis: .measured, loadBytes: 268435456, requestBytes: 123731968, weights: .stored),
@@ -209,20 +213,21 @@ extension NFKMLXCatalogMeasurements {
         "pose-simplebaseline/default": NFKMLXLoadOverhead(bytes: 85983232, basis: .measured, loadBytes: 0, requestBytes: 85983232, weights: .initial),
         "pplx-decider-flash-v1.2/pplx-decider-flash-v1.2": NFKMLXLoadOverhead(bytes: 2264924160, basis: .measured, loadBytes: 1048576, requestBytes: 2264924160, weights: .stored),
         "pplx-decider-v1.2/pplx-decider-v1.2": NFKMLXLoadOverhead(bytes: 3498049536, basis: .measured, loadBytes: 3498049536, requestBytes: 3148873728, weights: .stored),
+        "qwen-image-2.1/default": NFKMLXLoadOverhead(bytes: 7403995136, basis: .measured, loadBytes: 0, requestBytes: 7403995136, weights: .stored),
         "qwen3-0.6b/qwen3-0.6b": NFKMLXLoadOverhead(bytes: 2298478592, basis: .measured, loadBytes: 1048576, requestBytes: 2298478592, weights: .stored),
         "qwen3-1.7b/qwen3-1.7b": NFKMLXLoadOverhead(bytes: 2793406464, basis: .family, source: "qwen3-4b/qwen3-4b"),
         "qwen3-14b/qwen3-14b": NFKMLXLoadOverhead(bytes: 1652555776, basis: .measured, loadBytes: 1433403392, requestBytes: 1652555776, weights: .stored),
         "qwen3-32b/qwen3-32b": NFKMLXLoadOverhead(bytes: 2864709632, basis: .measured, loadBytes: 1048576, requestBytes: 2864709632, weights: .stored),
         "qwen3-4b/qwen3-4b": NFKMLXLoadOverhead(bytes: 3491758080, basis: .measured, loadBytes: 1048576, requestBytes: 3491758080, weights: .stored),
         "qwen3-embedding-0.6b/qwen3-embedding-0.6b": NFKMLXLoadOverhead(bytes: 1092616192, basis: .measured, loadBytes: 133169152, requestBytes: 1092616192, weights: .stored),
+    ]
+
+    private static let loadOverheads7: [String: NFKMLXLoadOverhead] = [
         "qwen3-vl-2b/qwen3-vl-2b-instruct": NFKMLXLoadOverhead(bytes: 2815426560, basis: .measured, loadBytes: 177209344, requestBytes: 2815426560, weights: .stored),
         "qwen3-vl-30b-a3b/qwen3-vl-30b-a3b-instruct": NFKMLXLoadOverhead(bytes: 2815426560, basis: .family, source: "qwen3-vl-2b/qwen3-vl-2b-instruct"),
         "qwen3-vl-32b/qwen3-vl-32b-instruct": NFKMLXLoadOverhead(bytes: 1556086784, basis: .measured, loadBytes: 1556086784, requestBytes: 1309671424, weights: .stored),
         "qwen3-vl-8b/qwen3-vl-8b-instruct": NFKMLXLoadOverhead(bytes: 1388314624, basis: .measured, loadBytes: 1244659712, requestBytes: 1388314624, weights: .stored),
         "qwen3-vl-embedding-2b/qwen3-vl-embedding-2b": NFKMLXLoadOverhead(bytes: 709885952, basis: .measured, loadBytes: 177209344, requestBytes: 709885952, weights: .stored),
-    ]
-
-    private static let loadOverheads7: [String: NFKMLXLoadOverhead] = [
         "qwen3-vl-reranker-2b/qwen3-vl-reranker-2b": NFKMLXLoadOverhead(bytes: 715128832, basis: .measured, loadBytes: 177209344, requestBytes: 715128832, weights: .stored),
         "qwen3.5-2b/qwen3.5-2b": NFKMLXLoadOverhead(bytes: 1275068416, basis: .measured, loadBytes: 1048576, requestBytes: 1275068416, weights: .stored),
         "qwen3.5-9b/qwen3.5-9b": NFKMLXLoadOverhead(bytes: 1312817152, basis: .measured, loadBytes: 1048576, requestBytes: 1312817152, weights: .stored),
@@ -234,6 +239,8 @@ extension NFKMLXCatalogMeasurements {
         "real-esrgan-x2/default": NFKMLXLoadOverhead(bytes: 5001707520, basis: .measured, loadBytes: 0, requestBytes: 5001707520, weights: .initial),
         "real-esrgan-x4-anime/default": NFKMLXLoadOverhead(bytes: 15582887936, basis: .measured, loadBytes: 0, requestBytes: 15582887936, weights: .initial),
         "real-esrgan-x4/default": NFKMLXLoadOverhead(bytes: 15582887936, basis: .measured, loadBytes: 0, requestBytes: 15582887936, weights: .initial),
+        "real-hat-gan-x4/default": NFKMLXLoadOverhead(bytes: 13195280384, basis: .measured, loadBytes: 0, requestBytes: 13195280384, weights: .initial),
+        "resemble-enhance/enhancer-stage2": NFKMLXLoadOverhead(bytes: 7658799104, basis: .measured, loadBytes: 0, requestBytes: 7658799104, weights: .initial),
         "retinaface-mobile025/default": NFKMLXLoadOverhead(bytes: 178257920, basis: .measured, loadBytes: 0, requestBytes: 178257920, weights: .initial),
         "rf-detr-large/default": NFKMLXLoadOverhead(bytes: 747634688, basis: .measured, loadBytes: 0, requestBytes: 747634688, weights: .initial),
         "rf-detr-medium/default": NFKMLXLoadOverhead(bytes: 562036736, basis: .measured, loadBytes: 0, requestBytes: 562036736, weights: .initial),
@@ -241,6 +248,9 @@ extension NFKMLXCatalogMeasurements {
         "rf-detr-seg-large/default": NFKMLXLoadOverhead(bytes: 668991488, basis: .measured, loadBytes: 0, requestBytes: 668991488, weights: .initial),
         "rf-detr-seg-medium/default": NFKMLXLoadOverhead(bytes: 544210944, basis: .measured, loadBytes: 0, requestBytes: 544210944, weights: .initial),
         "rf-detr-seg-preview/default": NFKMLXLoadOverhead(bytes: 544210944, basis: .measured, loadBytes: 0, requestBytes: 544210944, weights: .initial),
+    ]
+
+    private static let loadOverheads8: [String: NFKMLXLoadOverhead] = [
         "rf-detr-seg-small/default": NFKMLXLoadOverhead(bytes: 428867584, basis: .measured, loadBytes: 0, requestBytes: 428867584, weights: .initial),
         "rf-detr-seg-xlarge/default": NFKMLXLoadOverhead(bytes: 995098624, basis: .measured, loadBytes: 0, requestBytes: 995098624, weights: .initial),
         "rf-detr-seg-xxlarge/default": NFKMLXLoadOverhead(bytes: 1550843904, basis: .measured, loadBytes: 0, requestBytes: 1550843904, weights: .initial),
@@ -248,9 +258,6 @@ extension NFKMLXCatalogMeasurements {
         "rf-detr-small/default": NFKMLXLoadOverhead(bytes: 454033408, basis: .measured, loadBytes: 0, requestBytes: 454033408, weights: .initial),
         "rf-detr/default": NFKMLXLoadOverhead(bytes: 595591168, basis: .measured, loadBytes: 0, requestBytes: 595591168, weights: .initial),
         "rife-clip/default": NFKMLXLoadOverhead(bytes: 2776629248, basis: .measured, loadBytes: 0, requestBytes: 2776629248, weights: .initial),
-    ]
-
-    private static let loadOverheads8: [String: NFKMLXLoadOverhead] = [
         "rife-v4-clip/default": NFKMLXLoadOverhead(bytes: 2776629248, basis: .family, source: "rife-clip/default"),
         "rife-v4/default": NFKMLXLoadOverhead(bytes: 1542455296, basis: .measured, loadBytes: 0, requestBytes: 1542455296, weights: .initial),
         "rife/default": NFKMLXLoadOverhead(bytes: 1455423488, basis: .measured, loadBytes: 0, requestBytes: 1455423488, weights: .initial),
@@ -269,6 +276,9 @@ extension NFKMLXCatalogMeasurements {
         "sa2va-1b/default": NFKMLXLoadOverhead(bytes: 8184135680, basis: .measured, loadBytes: 1048576, requestBytes: 8184135680, weights: .stored),
         "sa2va-4b/default": NFKMLXLoadOverhead(bytes: 6921650176, basis: .measured, loadBytes: 260046848, requestBytes: 6921650176, weights: .stored),
         "sa2va-internvl3-2b/default": NFKMLXLoadOverhead(bytes: 5370806272, basis: .measured, loadBytes: 279969792, requestBytes: 5370806272, weights: .stored),
+    ]
+
+    private static let loadOverheads9: [String: NFKMLXLoadOverhead] = [
         "sa2va-llava-1.5-7b/default": NFKMLXLoadOverhead(bytes: 8184135680, basis: .family, source: "sa2va-1b/default"),
         "sa2va-qwen2.5-vl-3b/default": NFKMLXLoadOverhead(bytes: 4824498176, basis: .measured, loadBytes: 693108736, requestBytes: 4824498176, weights: .stored),
         "sa2va-qwen3-vl-2b/default": NFKMLXLoadOverhead(bytes: 4538236928, basis: .measured, loadBytes: 217055232, requestBytes: 4538236928, weights: .stored),
@@ -276,9 +286,6 @@ extension NFKMLXCatalogMeasurements {
         "sa2va-qwen3-vl-4b/default": NFKMLXLoadOverhead(bytes: 8174698496, basis: .measured, loadBytes: 206569472, requestBytes: 8174698496, weights: .stored),
         "sam-vit-b/default": NFKMLXLoadOverhead(bytes: 2905604096, basis: .measured, loadBytes: 0, requestBytes: 2905604096, weights: .initial),
         "sam-vit-h/default": NFKMLXLoadOverhead(bytes: 2617245696, basis: .measured, loadBytes: 0, requestBytes: 2617245696, weights: .initial),
-    ]
-
-    private static let loadOverheads9: [String: NFKMLXLoadOverhead] = [
         "sam-vit-l/default": NFKMLXLoadOverhead(bytes: 2732589056, basis: .measured, loadBytes: 0, requestBytes: 2732589056, weights: .initial),
         "sam/default": NFKMLXLoadOverhead(bytes: 97517568, basis: .measured, loadBytes: 0, requestBytes: 97517568, weights: .initial),
         "sam2-hiera-base-plus-video/default": NFKMLXLoadOverhead(bytes: 2735734784, basis: .measured, loadBytes: 0, requestBytes: 2735734784, weights: .initial),
@@ -297,6 +304,11 @@ extension NFKMLXCatalogMeasurements {
         "sam2.1-hiera-small-video/default": NFKMLXLoadOverhead(bytes: 2403336192, basis: .measured, loadBytes: 0, requestBytes: 2403336192, weights: .initial),
         "sam2.1-hiera-small/default": NFKMLXLoadOverhead(bytes: 2095054848, basis: .measured, loadBytes: 0, requestBytes: 2095054848, weights: .initial),
         "sam2/default": NFKMLXLoadOverhead(bytes: 1945108480, basis: .measured, loadBytes: 0, requestBytes: 1945108480, weights: .initial),
+    ]
+
+    private static let loadOverheads10: [String: NFKMLXLoadOverhead] = [
+        "sd-inpaint/default": NFKMLXLoadOverhead(bytes: 11392778240, basis: .measured, loadBytes: 0, requestBytes: 11392778240, weights: .initial),
+        "sd-x4-upscaler/default": NFKMLXLoadOverhead(bytes: 15318646784, basis: .measured, loadBytes: 0, requestBytes: 15318646784, weights: .initial),
         "sd3-controlnet/default": NFKMLXLoadOverhead(bytes: 7634681856, basis: .family, source: "sd3.5-large/default"),
         "sd3-medium/default": NFKMLXLoadOverhead(bytes: 7632584704, basis: .measured, loadBytes: 167772160, requestBytes: 7632584704, weights: .stored),
         "sd3.5-large-turbo/default": NFKMLXLoadOverhead(bytes: 7634681856, basis: .family, source: "sd3.5-large/default"),
@@ -304,12 +316,10 @@ extension NFKMLXCatalogMeasurements {
         "sd3/default": NFKMLXLoadOverhead(bytes: 7632584704, basis: .measured, loadBytes: 167772160, requestBytes: 7632584704, weights: .stored),
         "sdxl-lightning-4step-lora/default": NFKMLXLoadOverhead(bytes: 11474567168, basis: .measured, loadBytes: 315621376, requestBytes: 11474567168, weights: .stored),
         "sdxl-turbo/default": NFKMLXLoadOverhead(bytes: 4434427904, basis: .measured, loadBytes: 315621376, requestBytes: 4434427904, weights: .stored),
-    ]
-
-    private static let loadOverheads10: [String: NFKMLXLoadOverhead] = [
         "seed-x/seed-x-instruct-7b": NFKMLXLoadOverhead(bytes: 590348288, basis: .measured, loadBytes: 1048576, requestBytes: 590348288, weights: .stored),
         "seed-x/seed-x-ppo-7b": NFKMLXLoadOverhead(bytes: 590348288, basis: .measured, loadBytes: 1048576, requestBytes: 590348288, weights: .stored),
         "segformer-b0/default": NFKMLXLoadOverhead(bytes: 2261778432, basis: .measured, loadBytes: 0, requestBytes: 2261778432, weights: .initial),
+        "sgmse/voicebank": NFKMLXLoadOverhead(bytes: 10376708096, basis: .measured, loadBytes: 0, requestBytes: 10376708096, weights: .initial),
         "siglip2-base-patch16-224/default": NFKMLXLoadOverhead(bytes: 243269632, basis: .measured, loadBytes: 0, requestBytes: 243269632, weights: .initial),
         "siglip2-base-patch16-256/default": NFKMLXLoadOverhead(bytes: 311427072, basis: .measured, loadBytes: 0, requestBytes: 311427072, weights: .initial),
         "siglip2-base-patch16-384/default": NFKMLXLoadOverhead(bytes: 679477248, basis: .measured, loadBytes: 0, requestBytes: 679477248, weights: .initial),
@@ -322,6 +332,9 @@ extension NFKMLXCatalogMeasurements {
         "siglip2-large-patch16-512/default": NFKMLXLoadOverhead(bytes: 1409286144, basis: .measured, loadBytes: 0, requestBytes: 1409286144, weights: .initial),
         "siglip2-probe/default": NFKMLXLoadOverhead(bytes: 1409286144, basis: .family, source: "siglip2-large-patch16-512/default"),
         "siglip2-so400m-patch14-224/default": NFKMLXLoadOverhead(bytes: 784334848, basis: .measured, loadBytes: 0, requestBytes: 784334848, weights: .initial),
+    ]
+
+    private static let loadOverheads11: [String: NFKMLXLoadOverhead] = [
         "siglip2-so400m-patch14-384/default": NFKMLXLoadOverhead(bytes: 1211105280, basis: .measured, loadBytes: 0, requestBytes: 1211105280, weights: .initial),
         "siglip2-so400m-patch16-256/default": NFKMLXLoadOverhead(bytes: 784334848, basis: .measured, loadBytes: 0, requestBytes: 784334848, weights: .initial),
         "siglip2-so400m-patch16-384/default": NFKMLXLoadOverhead(bytes: 1130364928, basis: .measured, loadBytes: 0, requestBytes: 1130364928, weights: .initial),
@@ -332,20 +345,28 @@ extension NFKMLXCatalogMeasurements {
         "smolvlm2-2.2b/smolvlm2-2.2b-instruct": NFKMLXLoadOverhead(bytes: 3838836736, basis: .measured, loadBytes: 1048576, requestBytes: 3838836736, weights: .stored),
         "smolvlm2-256m/smolvlm2-256m-video-instruct": NFKMLXLoadOverhead(bytes: 2235564032, basis: .measured, loadBytes: 1048576, requestBytes: 2235564032, weights: .stored),
         "smolvlm2-500m/smolvlm2-500m-video-instruct": NFKMLXLoadOverhead(bytes: 2182086656, basis: .measured, loadBytes: 1048576, requestBytes: 2182086656, weights: .stored),
-    ]
-
-    private static let loadOverheads11: [String: NFKMLXLoadOverhead] = [
         "snac-32khz/snac_32khz": NFKMLXLoadOverhead(bytes: 2240806912, basis: .measured, loadBytes: 0, requestBytes: 2240806912, weights: .initial),
         "snac-44khz/snac_44khz": NFKMLXLoadOverhead(bytes: 3063939072, basis: .measured, loadBytes: 0, requestBytes: 3063939072, weights: .initial),
         "snac/snac_24khz": NFKMLXLoadOverhead(bytes: 1678770176, basis: .measured, loadBytes: 0, requestBytes: 1678770176, weights: .initial),
         "stable-audio-open-1.0/1.0": NFKMLXLoadOverhead(bytes: 6444548096, basis: .measured, loadBytes: 1001390080, requestBytes: 6444548096, weights: .stored),
-        "stable-diffusion-2-1-base/default": NFKMLXLoadOverhead(bytes: 11474567168, basis: .family, source: "hyper-sdxl-1step-lora/default"),
+        "stable-diffusion-2-1-base/default": NFKMLXLoadOverhead(bytes: 15318646784, basis: .family, source: "sd-x4-upscaler/default"),
         "stable-diffusion-v1-5/default": NFKMLXLoadOverhead(bytes: 4465885184, basis: .measured, loadBytes: 85983232, requestBytes: 4465885184, weights: .stored),
         "stable-diffusion-xl-base-1.0/default": NFKMLXLoadOverhead(bytes: 11474567168, basis: .measured, loadBytes: 315621376, requestBytes: 11474567168, weights: .stored),
         "stable-fast-3d/default": NFKMLXLoadOverhead(bytes: 5912920064, basis: .measured, loadBytes: 87031808, requestBytes: 5912920064, weights: .stored),
-        "swinir-lightweight-x2/default": NFKMLXLoadOverhead(bytes: 9375318016, basis: .measured, loadBytes: 0, requestBytes: 9375318016, weights: .initial),
-        "swinir-lightweight-x3/default": NFKMLXLoadOverhead(bytes: 9375318016, basis: .measured, loadBytes: 0, requestBytes: 9375318016, weights: .initial),
-        "swinir-lightweight-x4/default": NFKMLXLoadOverhead(bytes: 9375318016, basis: .measured, loadBytes: 0, requestBytes: 9375318016, weights: .initial),
+        "storm/storm": NFKMLXLoadOverhead(bytes: 10376708096, basis: .measured, loadBytes: 0, requestBytes: 10376708096, weights: .initial),
+        "swinir-classical-x2/default": NFKMLXLoadOverhead(bytes: 8665432064, basis: .measured, loadBytes: 0, requestBytes: 8665432064, weights: .initial),
+        "swinir-classical-x3/default": NFKMLXLoadOverhead(bytes: 8665432064, basis: .measured, loadBytes: 0, requestBytes: 8665432064, weights: .initial),
+        "swinir-classical-x4/default": NFKMLXLoadOverhead(bytes: 8665432064, basis: .measured, loadBytes: 0, requestBytes: 8665432064, weights: .initial),
+        "swinir-classical-x8/default": NFKMLXLoadOverhead(bytes: 9512681472, basis: .measured, loadBytes: 0, requestBytes: 9512681472, weights: .initial),
+        "swinir-lightweight-x2/default": NFKMLXLoadOverhead(bytes: 4102029312, basis: .measured, loadBytes: 0, requestBytes: 4102029312, weights: .initial),
+        "swinir-lightweight-x3/default": NFKMLXLoadOverhead(bytes: 4102029312, basis: .measured, loadBytes: 0, requestBytes: 4102029312, weights: .initial),
+    ]
+
+    private static let loadOverheads12: [String: NFKMLXLoadOverhead] = [
+        "swinir-lightweight-x4/default": NFKMLXLoadOverhead(bytes: 4102029312, basis: .measured, loadBytes: 0, requestBytes: 4102029312, weights: .initial),
+        "swinir-real-x4-l/default": NFKMLXLoadOverhead(bytes: 10554966016, basis: .measured, loadBytes: 0, requestBytes: 10554966016, weights: .initial),
+        "swinir-real-x4-m/default": NFKMLXLoadOverhead(bytes: 8665432064, basis: .measured, loadBytes: 0, requestBytes: 8665432064, weights: .initial),
+        "swinir-x4/default": NFKMLXLoadOverhead(bytes: 4303355904, basis: .measured, loadBytes: 0, requestBytes: 4303355904, weights: .initial),
         "table-transformer-detection/default": NFKMLXLoadOverhead(bytes: 543162368, basis: .measured, loadBytes: 1048576, requestBytes: 543162368, weights: .stored),
         "table-transformer-structure-recognition-v1.1-all/default": NFKMLXLoadOverhead(bytes: 572522496, basis: .measured, loadBytes: 1048576, requestBytes: 572522496, weights: .stored),
         "table-transformer-structure-recognition-v1.1-fin/default": NFKMLXLoadOverhead(bytes: 572522496, basis: .measured, loadBytes: 1048576, requestBytes: 572522496, weights: .stored),
@@ -360,9 +381,6 @@ extension NFKMLXCatalogMeasurements {
         "triposr/default": NFKMLXLoadOverhead(bytes: 2472542208, basis: .measured, loadBytes: 0, requestBytes: 2472542208, weights: .initial),
         "trocr-base-handwritten/default": NFKMLXLoadOverhead(bytes: 621805568, basis: .measured, loadBytes: 1048576, requestBytes: 621805568, weights: .stored),
         "trocr-base-printed/default": NFKMLXLoadOverhead(bytes: 621805568, basis: .measured, loadBytes: 1048576, requestBytes: 621805568, weights: .stored),
-    ]
-
-    private static let loadOverheads12: [String: NFKMLXLoadOverhead] = [
         "trocr-base-stage1/default": NFKMLXLoadOverhead(bytes: 621805568, basis: .measured, loadBytes: 1048576, requestBytes: 621805568, weights: .stored),
         "trocr-base-str/default": NFKMLXLoadOverhead(bytes: 621805568, basis: .measured, loadBytes: 208666624, requestBytes: 621805568, weights: .stored),
         "trocr-large-handwritten/default": NFKMLXLoadOverhead(bytes: 930086912, basis: .measured, loadBytes: 206569472, requestBytes: 930086912, weights: .stored),
@@ -370,11 +388,16 @@ extension NFKMLXCatalogMeasurements {
         "trocr-large-stage1/default": NFKMLXLoadOverhead(bytes: 930086912, basis: .measured, loadBytes: 1048576, requestBytes: 930086912, weights: .stored),
         "trocr-large-str/default": NFKMLXLoadOverhead(bytes: 930086912, basis: .measured, loadBytes: 210763776, requestBytes: 930086912, weights: .stored),
         "trocr-small-handwritten/default": NFKMLXLoadOverhead(bytes: 206569472, basis: .measured, loadBytes: 1048576, requestBytes: 206569472, weights: .stored),
+    ]
+
+    private static let loadOverheads13: [String: NFKMLXLoadOverhead] = [
         "trocr-small-printed/default": NFKMLXLoadOverhead(bytes: 206569472, basis: .measured, loadBytes: 1048576, requestBytes: 206569472, weights: .stored),
         "trocr-small-stage1/default": NFKMLXLoadOverhead(bytes: 206569472, basis: .measured, loadBytes: 1048576, requestBytes: 206569472, weights: .stored),
         "u2net/default": NFKMLXLoadOverhead(bytes: 2815426560, basis: .measured, loadBytes: 0, requestBytes: 2815426560, weights: .initial),
         "u2netp/default": NFKMLXLoadOverhead(bytes: 2250244096, basis: .measured, loadBytes: 0, requestBytes: 2250244096, weights: .initial),
         "vad-marblenet/v2.0": NFKMLXLoadOverhead(bytes: 53477376, basis: .measured, loadBytes: 0, requestBytes: 53477376, weights: .initial),
+        "video-super-resolution-clip/default": NFKMLXLoadOverhead(bytes: 9223274496, basis: .measured, loadBytes: 0, requestBytes: 9223274496, weights: .initial),
+        "video-super-resolution/default": NFKMLXLoadOverhead(bytes: 6427770880, basis: .measured, loadBytes: 0, requestBytes: 6427770880, weights: .initial),
         "vitpose-base-simple/default": NFKMLXLoadOverhead(bytes: 283115520, basis: .measured, loadBytes: 0, requestBytes: 283115520, weights: .initial),
         "vitpose-base/default": NFKMLXLoadOverhead(bytes: 244318208, basis: .measured, loadBytes: 0, requestBytes: 244318208, weights: .initial),
         "vjepa2-vitg-fpc32-384-diving48/default": NFKMLXLoadOverhead(bytes: 817889280, basis: .measured, loadBytes: 1048576, requestBytes: 817889280, weights: .stored),
@@ -388,14 +411,14 @@ extension NFKMLXCatalogMeasurements {
         "voicerestore/voicerestore": NFKMLXLoadOverhead(bytes: 9194962944, basis: .measured, loadBytes: 0, requestBytes: 9194962944, weights: .initial),
         "voxtral-mini-3b/2507": NFKMLXLoadOverhead(bytes: 2850029568, basis: .measured, loadBytes: 1048576, requestBytes: 2850029568, weights: .stored),
         "w2v-bert-2.0/2.0": NFKMLXLoadOverhead(bytes: 1315962880, basis: .measured, loadBytes: 1048576, requestBytes: 1315962880, weights: .stored),
-    ]
-
-    private static let loadOverheads13: [String: NFKMLXLoadOverhead] = [
         "wan/default": NFKMLXLoadOverhead(bytes: 8108638208, basis: .measured, loadBytes: 1048576, requestBytes: 8108638208, weights: .stored),
         "wan2.1-t2v-14b/default": NFKMLXLoadOverhead(bytes: 8108638208, basis: .family, source: "wan/default"),
         "wan2.2-ti2v-5b/default": NFKMLXLoadOverhead(bytes: 8108638208, basis: .family, source: "wan/default"),
         "wav2vec2-base-960h/wav2vec2-base-960h": NFKMLXLoadOverhead(bytes: 1941962752, basis: .measured, loadBytes: 1048576, requestBytes: 1941962752, weights: .stored),
         "wav2vec2-base/wav2vec2-base": NFKMLXLoadOverhead(bytes: 1941962752, basis: .measured, loadBytes: 3145728, requestBytes: 1941962752, weights: .stored),
+    ]
+
+    private static let loadOverheads14: [String: NFKMLXLoadOverhead] = [
         "wav2vec2-large-960h-lv60-self/wav2vec2-large-960h-lv60-self": NFKMLXLoadOverhead(bytes: 1951399936, basis: .measured, loadBytes: 1048576, requestBytes: 1951399936, weights: .stored),
         "wav2vec2-large-960h/wav2vec2-large-960h": NFKMLXLoadOverhead(bytes: 1883242496, basis: .measured, loadBytes: 1048576, requestBytes: 1883242496, weights: .stored),
         "wav2vec2-large-lv60/wav2vec2-large-lv60": NFKMLXLoadOverhead(bytes: 1951399936, basis: .measured, loadBytes: 8388608, requestBytes: 1951399936, weights: .stored),
@@ -416,14 +439,14 @@ extension NFKMLXCatalogMeasurements {
         "yolo11m/default": NFKMLXLoadOverhead(bytes: 337641472, basis: .measured, loadBytes: 0, requestBytes: 337641472, weights: .initial),
         "yolo11n/default": NFKMLXLoadOverhead(bytes: 145752064, basis: .measured, loadBytes: 0, requestBytes: 145752064, weights: .initial),
         "yolo11s/default": NFKMLXLoadOverhead(bytes: 233832448, basis: .measured, loadBytes: 0, requestBytes: 233832448, weights: .initial),
-    ]
-
-    private static let loadOverheads14: [String: NFKMLXLoadOverhead] = [
         "yolo11x/default": NFKMLXLoadOverhead(bytes: 508559360, basis: .measured, loadBytes: 0, requestBytes: 508559360, weights: .initial),
         "yolo12l/default": NFKMLXLoadOverhead(bytes: 515899392, basis: .measured, loadBytes: 0, requestBytes: 515899392, weights: .initial),
         "yolo12m/default": NFKMLXLoadOverhead(bytes: 460324864, basis: .measured, loadBytes: 0, requestBytes: 460324864, weights: .initial),
         "yolo12n/default": NFKMLXLoadOverhead(bytes: 164626432, basis: .measured, loadBytes: 0, requestBytes: 164626432, weights: .initial),
         "yolo12s/default": NFKMLXLoadOverhead(bytes: 271581184, basis: .measured, loadBytes: 0, requestBytes: 271581184, weights: .initial),
+    ]
+
+    private static let loadOverheads15: [String: NFKMLXLoadOverhead] = [
         "yolo12x/default": NFKMLXLoadOverhead(bytes: 764411904, basis: .measured, loadBytes: 0, requestBytes: 764411904, weights: .initial),
         "yolo26l/default": NFKMLXLoadOverhead(bytes: 356515840, basis: .measured, loadBytes: 0, requestBytes: 356515840, weights: .initial),
         "yolo26m/default": NFKMLXLoadOverhead(bytes: 337641472, basis: .measured, loadBytes: 0, requestBytes: 337641472, weights: .initial),
@@ -444,9 +467,6 @@ extension NFKMLXCatalogMeasurements {
         "yolov9e/default": NFKMLXLoadOverhead(bytes: 759169024, basis: .measured, loadBytes: 0, requestBytes: 759169024, weights: .initial),
         "yolov9m/default": NFKMLXLoadOverhead(bytes: 334495744, basis: .measured, loadBytes: 0, requestBytes: 334495744, weights: .initial),
         "yolov9s/default": NFKMLXLoadOverhead(bytes: 180355072, basis: .measured, loadBytes: 0, requestBytes: 180355072, weights: .initial),
-    ]
-
-    private static let loadOverheads15: [String: NFKMLXLoadOverhead] = [
         "yolov9t/default": NFKMLXLoadOverhead(bytes: 117440512, basis: .measured, loadBytes: 0, requestBytes: 117440512, weights: .initial),
         "z-image-base/default": NFKMLXLoadOverhead(bytes: 7893680128, basis: .family, source: "z-image/default"),
         "z-image/default": NFKMLXLoadOverhead(bytes: 7893680128, basis: .measured, loadBytes: 0, requestBytes: 7893680128, weights: .stored),

@@ -27,6 +27,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Sequential-index remap. Config: fftSize 400, hop 100, denseChannel 64, 4 blocks, 4 heads, compress
   0.3. The oracle (`run_reference.py mpsenet`) runs from the cloned source on `/usr/bin/python3` (3.9)
   via `IK_MPSENET_SRC`.
+  Default request (2026-12-05): the backend resamples a clip at another rate to the model's 16 kHz, as
+  `inference.py` does. Each transformer's attention runs over pieces of a few sequences, since every
+  sequence attends on its own. The frequency transformer's 101 sequences of a 30 s clip asked Metal for one
+  283 GB buffer; the 30 s request at 44.1 kHz now peaks 6.90 GB above the weights.
 - `NFKMLXGTCRN` / `NFKMLXGTCRNFactory` — GTCRN (`Xiaobin-Rong/gtcrn`, MIT), a **~48.2K-parameter**
   real-time speech enhancer, the second restoration port. An ERB band merge/split (bias-free `Linear`s
   over the shared `NFKMLXComplexSTFT`), an SFE unfold, a grouped-convolution encoder/decoder, a **dual-path
@@ -84,6 +88,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   oracle patch `torch.load`; and the net geometry must match the front-end freq bins or the flat
   `all_modules` walk desyncs (the config carries both). A sampled clip is not bitwise-comparable (random
   stream), so the deterministic net seam is the numeric ground and the e2e asserts signal.
+  Default request (2026-12-05): the backend resamples a clip at another rate to the model's 16 kHz before
+  the transform, as `enhancement.py` does. The 30 s request at 44.1 kHz peaks 10.38 GB above the weights
+  under the standing 256 MiB cache cap. Without the cap MLX's cache grew to 25.16 GB beside 10.65 GB active
+  and two reverse steps took 266 s against 14.7 s.
 - `NFKMLXStoRM` (`@objc`) / `NFKMLXStoRMNet` — StoRM (`sp-uhh/storm`, MIT), a few-STEP stochastic-
   regeneration follow-on on SGMSE+. A discriminative predictor produces an initial denoised estimate,
   then the score network regenerates from it: the reverse SDE is re-centered on the denoised estimate and
@@ -102,6 +110,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   weights into the record under `w::…`) validates the new two-net architecture exactly. The StoRM clone
   omits `upfirdn2d_native.py` and its op imports the fused CUDA extension, so the oracle injects an inline
   native `upfirdn2d` + a leaky-ReLU shim into `sys.modules`. Registered under `storm`.
+  Default request (2026-12-05): the backend resamples a clip at another rate to the model's 16 kHz, the
+  only rate `enhancement.py` reads. The 30 s request at 44.1 kHz peaks 10.38 GB above the weights, from
+  28.7 GB before.
 - `NFKMLXMossFormer2SENet` / `NFKMLXMossFormer2Factory` (`@objc(NFKMLXMossFormer2_Factory)`) — MossFormer2
   SE 48K (modelscope/ClearerVoice-Studio, Apache-2.0), full-band speech enhancement, at reference
   parity on the released `last_best_checkpoint.pt`, measured on the M1 at float32: the Kaldi fbank+Δ
@@ -341,6 +352,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `ds/G/default/mp_rank_00_model_states.pt`). Weights: `ResembleAI/resemble-enhance` (MIT). No offline
   converter (the native torch reader loads the shard). The oracle imports the released `resemble_enhance`
   leaf modules directly to avoid deepspeed (which the top-level `enhancer.py` pulls in).
+  Default request (2026-12-05): each layer of the vocoder's location-variable convolutions predicts its
+  own kernels just before it runs, and its segments run as ordered pieces; a 30 s clip's kernels are
+  2.8 GB a block at float32. The anti-aliased activations run over time strips, since MLX forms their
+  12-tap depthwise resampling filters from an unfolded copy of the input. The 30 s request peaks 7.66 GB
+  above the weights, from past the 18 GiB cap.
 - `NFKMLXMetricGANPlus` / `NFKMLXMetricGANPlusBackend` (`@objc`) — **MetricGAN+**
   (`speechbrain/metricgan-plus-voicebank`, Apache-2.0), the smallest member of the restoration family
   and the roadmap's "plumbing smoke test" for it: a magnitude-mask enhancer whose generator is a
@@ -387,6 +403,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   0.9999998 / 1.0, mask 1.0, complex residual 1.0, final real / imaginary 0.99999994 / 1.0, enhanced
   waveform 0.99999994. The released `ckpt` is a plain state dict the native torch reader opens.
   `+register` under `cmgan`.
+  Default request (2026-12-05): a long clip follows the reference's `evaluation.enhance_one_track`. The
+  prepared clip is cut into equal segments of at most 16 s at 16 kHz (else the fewest past that which
+  divide 100), and the segments join end to end. The reference runs the segments as one batch; here each
+  runs after the one before it, which computes the same values. The attention runs over pieces of a few
+  sequences. The 30 s request peaks 4.54 GB above the weights; it asked Metal for one 37 GB buffer before.
 - `NFKMLXFRCRN` / `NFKMLXFRCRNNet` / `NFKMLXFRCRNBackend` (`@objc`) — **FRCRN SE 16K**
   (modelscope/ClearerVoice-Studio, `alibabasglab/FRCRN_SE_16K`, Apache-2.0), a frequency-recurrent
   complex CRN: two complex UNets (`unet`, then `unet2` reading the first's raw output) over a

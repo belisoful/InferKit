@@ -280,6 +280,11 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   plain ReLU this port had shipped with — on the released classical ×4 through the backend's 8-bit
   bridge the mean pixel difference fell from 0.0037 to 0.00136 (×3 0.0036 → 0.00119, ×8 0.0035 →
   0.00095); the lightweight release has no such tail and is unchanged.
+  Default request (2026-12-05): the tail runs over row strips with its halo, and each strip evaluates
+  before the next (`upscale(_:evaluatingStrips:)`; a training forward passes `false`). Unevaluated strips
+  hold every strip's Winograd transforms until the command buffer completes. A 1024² input peaks above
+  the weights at 8.66 GB for classical ×2, ×3, ×4 and real-world M, 9.51 GB for classical ×8, 10.55 GB
+  for real-world L, 4.10 GB for the lightweight releases, and 4.30 GB for `swinir-x4`.
 - `NFKMLXHAT` (`@objc`) — HAT, the Hybrid Attention Transformer (XPixelGroup), SwinIR's successor for
   super-resolution. The window self-attention, the window partitioning and the shifted-window mask are
   SwinIR's, so `NFKSwinOps` and `NFKSwinWindowAttention` carry over unchanged. HAT adds two things. Every
@@ -299,6 +304,14 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   deep features 0.9999999999993273, upscaled image 0.9999999999997842; Real-HAT-GAN: 0.999999999999886,
   0.9999999999998452, 0.9999999999988557, 0.9999999999995886, 0.9999999967383821, 0.9999999999978274).
   HAT-S has no released checkpoint outside Google Drive, so it ships no preset.
+  Default request (2026-12-05): the overlapping cross-attention block runs over pieces of window rows. A
+  piece projects its own rows and the four rows past each side its keys and values read, pads with zeros
+  only at the map's edges, and attends, projects, and runs the MLP for its own tokens. Every step is per
+  token or per window, so the pieces equal the whole block bit for bit
+  (`testHATsOverlapBlockSplitIntoWindowRowPiecesEqualsTheWholeBlock`). Over a whole 1024² map the block's
+  projection, unfolded keys and values, and scores rose 14.9 GB above its input. The tail runs over row
+  strips evaluated one by one, as SwinIR's does. A 1024² input peaks 13.20 GB above the weights for
+  HAT ×4, HAT-L ×4, and Real-HAT-GAN ×4, from 19.07 GB.
 - `NFKMLXColorizer` (`@objc`) — real colorization (Zhang et al. ECCV-16): eight VGG-style conv blocks
   (BatchNorm block ends; blocks 5–6 dilation 2) over the L channel predict a distribution over 313
   quantized ab bins; the annealed mean is the checkpoint's own `model_out` 1×1 conv (renamed

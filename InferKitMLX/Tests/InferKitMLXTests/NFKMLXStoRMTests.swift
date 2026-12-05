@@ -78,6 +78,21 @@ final class NFKMLXStoRMTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    func testA44kHzClipIsResampledAndComesBackAt16kHz() throws {
+        try requireMLXRuntime()
+        let base = NFKMLXSGMSEConfiguration(reverseSteps: 2, baseChannels: 8)
+        let backend = try NFKMLXStoRM.backend(weightsURL: nil, seed: 0,
+                                              config: NFKMLXStoRMConfiguration(base: base, condition: .both))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("storm-in-\(UUID()).wav")
+        let tone = (0 ..< 11025).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 44100) }
+        try NFKMLXWaveFile.write(samples: tone, sampleRate: 44100, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 0.25, sampleRate: 44100, channelCount: 1)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
+        let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        XCTAssertEqual(output.sampleRate, 16000)
+        XCTAssertEqual(output.durationSeconds, 0.25, accuracy: 0.01)
+    }
+
     /// PARITY (gated): the two StoRM networks against the recorded denoiser and score seams at a tiny
     /// random configuration (`run_reference.py storm`). The oracle saves both networks' weights into the
     /// record under `w::denoiser_net.*` / `w::score_net.*`, so no separate weights file is needed — this

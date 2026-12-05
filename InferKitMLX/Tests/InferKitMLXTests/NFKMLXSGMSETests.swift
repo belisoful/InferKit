@@ -106,6 +106,20 @@ final class NFKMLXSGMSETests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    func testA44kHzClipIsResampledAndComesBackAt16kHz() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXSGMSE.backend(weightsURL: nil, seed: 0,
+                                              config: NFKMLXSGMSEConfiguration(reverseSteps: 2, baseChannels: 8))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("sgmse-in-\(UUID()).wav")
+        let tone = (0 ..< 11025).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 44100) }
+        try NFKMLXWaveFile.write(samples: tone, sampleRate: 44100, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 0.25, sampleRate: 44100, channelCount: 1)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
+        let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        XCTAssertEqual(output.sampleRate, 16000)
+        XCTAssertEqual(output.durationSeconds, 0.25, accuracy: 0.01)
+    }
+
     // MARK: Reference parity (gated)
 
     /// PARITY (gated): the released NCSN++ against the recorded net seam. Feeds the RECORDED `x_t` and `y`

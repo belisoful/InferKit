@@ -133,6 +133,42 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   Qwen3.5 on its state as well. The values are unchanged. The six decoders' request peaks fell to 1.9 to
   2.4 GiB above their weights, and Qwen3.5 2B's and 9B's to 1.2 GiB (`hardware-and-model-sizing.md`,
   "Load overhead").
+- **A computation split into pieces equals the whole only on the whole's kernels (2026-11-30).**
+  `NFKMLXOrderedBlocks` runs a large computation as pieces ordered by `depends` (`ranges`, `concatenating`) or as
+  overlapping row strips that keep their own rows (`rowStrips`). A piece rounds as the whole does only when MLX
+  picks the same kernel for it:
+  - MLX's GEMM changes tile shape at `batch · M · N ≥ 2^20` outputs (`GEMM_TPARAM_MACRO`, `matmul.cpp`), and the
+    two shapes reduce K in different orders. `ranges(outputsPerItem:)` keeps a piece on the whole's side.
+  - The Winograd 3×3 convolution (both channel counts multiples of 32, summing to at least 256, input of at
+    least 4096 pixels) forms each 6×6 output tile from an 8×8 input tile from the padded origin. Its rounding
+    carries every interior row of a tile into every output of that tile, so an output row reads up to 5 rows
+    past its own in floating point, not 1. A strip's halo sums each convolution's `rowReach` at its own
+    resolution, its start and halo are multiples of 6, and it holds at least 4096 pixels. The SwinIR and HAT
+    tails missed by 1.6e-6 until the halo counted that reach.
+  - MLX's fused attention takes head widths 64, 72, 80, 96, and 128; any other width runs unfused and holds the
+    whole score matrix. `NFKReferenceRounding`'s float32 path splits such an attention into query-row pieces
+    past `pieceBytes`.
+  - A grouped 1-D convolution runs as an explicit GEMM over an unfolded copy of its input, kernel × channels
+    values per output sample. Resemble Enhance's 12-tap depthwise resampling filters at twice the last block's
+    rate took one anti-aliased activation of a 30 s clip 17.3 GB past its input, so its AMP layers run over
+    time strips and the whole vocoder peaks at 9.08 GB.
+  - A constant built on the CPU while the graph is built is held from then until its consumer runs. SwinIR built
+    one 268 MB shift mask per shifted layer; at 1024² the L model held 27 of them. One mask now serves every layer.
+  - Strips of one lazy graph are all encoded before the first command buffer completes, and MLX holds each
+    Winograd convolution's transforms until then. Unevaluated strips held the whole map's transforms at once:
+    the SD ×4 upscaler's 1024² upsampler convolution rose 14.4 GB above its input. `convolved` evaluates each
+    strip, and the upscaler's largest UNet stage fell from 22.24 to 17.27 GB.
+  - A group normalization's statistics over a 768-channel 1024² map held a transposed copy, the centered copy,
+    and its square at once. Evaluating the mean first and reading a second transposed copy through `square`
+    leaves one whole-size temporary (+3.22 GB against +6.44 GB), bit-identical. Splitting the statistics by
+    group is not exact: under 32 rows MLX's row reduction moves from `row_reduce_simple` to
+    `row_reduce_looped`.
+- **A long lazy graph under a small buffer-cache cap can end in Metal's "Invalid Resource" (2026-12-05).**
+  The video super-resolution clip's 30 SPyNet flows for 16 frames at 1280 × 720, built as one graph and
+  evaluated once under a 256 MiB cache cap (`NFKMLXGPU.applyStandingLimits()`), failed within 7 s at 0.4 to
+  0.6 GB active with `kIOGPUCommandBufferCallbackErrorInvalidResource`, with or without `depends` ordering.
+  The same graph passed with the cache uncapped, and 4 frames passed capped. Evaluating each flow pair
+  passed capped at a 1.5 GB peak, so `upscaleSequence` evaluates its flows for inference.
 - Never pass `padding:` to an mlx-swift pooling layer. `Pool.callAsFunction` (mlx-swift 0.31.6)
   builds its pad widths as `[0, 0] + padding + [0, 0]`, two entries too many: a four-axis input gets the
   first four, so a 2-D pool pads width and channels instead of height and width. It raises nothing —

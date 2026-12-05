@@ -51,6 +51,9 @@ final class NFKMLXLoadOverheadTests: XCTestCase {
         if let input = environment["IK_LOAD_OVERHEAD_INPUT"], !input.isEmpty {
             record.input = input
         }
+        // The cache cap an app takes from `applyStandingLimits()`. The figures read active memory, which the
+        // cap leaves unchanged; an uncapped cache grew to 25 GB beside SGMSE+'s 10.7 GB request and swapped.
+        NFKMLXGPU.setCacheLimit(NFKMLXGPU.defaultCacheCap)
         let cap = environment["IK_LOAD_OVERHEAD_CAP"].flatMap(Int.init) ?? 18 << 30
         NFKMLXOverheadWatchdog.start(name: name, weights: location == nil ? "initial" : "stored", cap: cap,
                                      output: URL(fileURLWithPath: output))

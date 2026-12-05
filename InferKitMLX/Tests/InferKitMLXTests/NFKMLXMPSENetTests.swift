@@ -94,6 +94,46 @@ final class NFKMLXMPSENetTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    func testA44kHzClipIsResampledAndComesBackAt16kHz() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXMPSENetFactory.backend(weightsURL: nil)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mpsenet-in-\(UUID()).wav")
+        let tone = (0 ..< 11025).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 44100) }
+        try NFKMLXWaveFile.write(samples: tone, sampleRate: 44100, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 0.25, sampleRate: 44100, channelCount: 1)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
+        let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        XCTAssertEqual(output.sampleRate, 16000)
+        XCTAssertEqual(output.durationSeconds, 0.25, accuracy: 0.01)
+    }
+
+    /// `inference.py`'s path on the `mpsenet` record's clip: the unit-RMS scale, the generator, and the scale
+    /// undone (`run_reference.py mpsenet_inference`).
+    func testTheClipPathMatchesTheReferenceInferenceScript() throws {
+        try requireMLXRuntime()
+        let environment = NFKMLXValidationConfig.environment
+        guard let weightsPath = environment["IK_VAL_MPSENET"],
+              let recordPath = environment["IK_PARITY_MPSENET_INFERENCE"] else {
+            throw XCTSkip("set IK_VAL_MPSENET and IK_PARITY_MPSENET_INFERENCE (run_reference.py mpsenet_inference)")
+        }
+        let config = NFKMLXMPSENetConfiguration()
+        let net = NFKMLXMPSENetFactory.makeNet(config)
+        try NFKMLXMPSENetFactory.loadWeights(into: net, from: URL(fileURLWithPath: weightsPath))
+        let record = try NFKMLXWeights.loadCheckpoint(url: URL(fileURLWithPath: recordPath)).arrays
+        let waveform = try XCTUnwrap(record["waveform"]).asArray(Float.self)
+        let enhanced = NFKMLXMPSENetBackend.enhanceClip(waveform, sampleRate: 16000, net: net, config: config)
+        eval(enhanced)
+        let ours = enhanced[0].asArray(Float.self)
+        let reference = try XCTUnwrap(record["output"]).asArray(Float.self)
+        XCTAssertEqual(ours.count, reference.count)
+        let count = min(ours.count, reference.count)
+        let a = Array(ours[0 ..< count]), b = Array(reference[0 ..< count])
+        let dot = zip(a, b).reduce(Float(0)) { $0 + $1.0 * $1.1 }
+        let similarity = dot / (sqrtf(a.reduce(0) { $0 + $1 * $1 }) * sqrtf(b.reduce(0) { $0 + $1 * $1 }))
+        print("VALIDATION PARITY mpsenet inference: enhanced waveform cosine \(similarity)")
+        XCTAssertGreaterThan(similarity, 0.999)
+    }
+
     // MARK: - Reference parity (SCAFFOLD, gated)
 
     /// PARITY: the released MP-SENet generator against the recorded oracle, seam by seam. Finalize on the
