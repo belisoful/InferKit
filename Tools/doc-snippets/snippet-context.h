@@ -20,7 +20,7 @@ NSURL *weightsURL = nil, *weights = nil, *localURL = nil, *tunedURL = nil, *chec
 NSURL *convertedURL = nil, *ggufURL = nil, *modelURL = nil, *compiledURL = nil, *unetURL = nil, *vaeURL = nil;
 NSURL *detectorWeights = nil, *promptURL = nil;
 NSURL *pdfURL = nil, *briefPDFURL = nil, *clipURL = nil, *recording = nil, *recordingURL = nil;
-NSData *wavData = nil, *pdfData = nil, *appendixPDFData = nil, *microphonePCM = nil;
+NSData *wavData = nil, *pdfData = nil, *appendixPDFData = nil, *microphonePCM = nil, *cameraJPEG = nil;
 NSDate *monthStart = nil;
 
 CGImageRef cgImage = NULL, image = NULL, mask = NULL, photo = NULL, photograph = NULL;

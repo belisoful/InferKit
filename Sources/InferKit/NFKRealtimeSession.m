@@ -461,7 +461,7 @@
 }
 
 // A transcription model (gemini-3.5-transcribe-live) answers in text with the input transcript alone; a
-// translation model (gemini-3.5-live-translate-preview) speaks the language translationConfig names and
+// translation model (gemini-4-live-translate) speaks the language translationConfig names and
 // takes neither instructions nor tools. An extra generationConfig merges into the session's own.
 - (NSDictionary *)geminiLiveSetup
 {
@@ -471,7 +471,7 @@
 	NSMutableDictionary *setup = [NSMutableDictionary dictionaryWithObject:[@"models/" stringByAppendingString:model] forKey:@"model"];
 	NSMutableDictionary *generation = [NSMutableDictionary dictionaryWithObject:@[ transcribes ? @"TEXT" : @"AUDIO" ] forKey:@"responseModalities"];
 	if (self.voice.length > 0 && !transcribes) {
-		generation[@"speechConfig"] = @{ @"voiceConfig": @{ @"prebuiltVoiceConfig": @{ @"voiceName": self.voice } } };
+		generation[@"speechConfig"] = @{ @"voiceConfig": [self geminiVoiceConfiguration] };
 	}
 	if (translates && self.language.length > 0) {
 		generation[@"translationConfig"] = @{ @"targetLanguageCode": self.language };
@@ -487,7 +487,7 @@
 		setup[@"outputAudioTranscription"] = @{};
 	}
 	if (self.tools.count > 0 && !translates) {
-		setup[@"tools"] = @[ @{ @"functionDeclarations": [self functionToolsNamedInline:NO] } ];
+		setup[@"tools"] = [self geminiTools];
 	}
 	for (NSString *key in self.extraConfiguration) {
 		if (![key isEqualToString:@"generationConfig"]) {
@@ -497,7 +497,24 @@
 	return setup;
 }
 
-// OpenAI's realtime tools are {type: function, name, …}; Gemini's are bare declarations.
+// A preset voice goes by name. A replicated voice's identifier (voice_…) and a stateless voice key
+// (voicekey_…) go in voiceConfig.voice.
+- (NSDictionary *)geminiVoiceConfiguration
+{
+	NSString *voice = self.voice;
+	if ([voice hasPrefix:@"voice_"] || [voice hasPrefix:@"voicekey_"]) {
+		return @{ @"voice": voice };
+	}
+	return @{ @"prebuiltVoiceConfig": @{ @"voiceName": voice } };
+}
+
+- (NSArray<NSDictionary *> *)geminiTools
+{
+	return self.tools.count > 0 ? @[ @{ @"functionDeclarations": [self functionToolsNamedInline:NO] } ] : @[];
+}
+
+// OpenAI's realtime tools are {type: function, name, …}; Gemini's are bare declarations, which may
+// state a behavior (NON_BLOCKING, BLOCKING).
 - (NSArray<NSDictionary *> *)functionToolsNamedInline:(BOOL)inlineType
 {
 	NSMutableArray<NSDictionary *> *tools = [NSMutableArray array];
@@ -505,6 +522,8 @@
 		NSMutableDictionary *function = [NSMutableDictionary dictionary];
 		if (inlineType) {
 			function[@"type"] = @"function";
+		} else {
+			function[@"behavior"] = tool[@"behavior"];
 		}
 		function[@"name"] = tool[@"name"];
 		function[@"description"] = tool[@"description"];
@@ -554,6 +573,15 @@
 			[self sendEvent:@{ @"type": @"input_audio_buffer.append", @"audio": encoded }];
 			break;
 	}
+}
+
+- (void)appendVideoFrame:(NSData *)image mimeType:(NSString *)mimeType
+{
+	if (self.apiStyle != NFKRealtimeAPIStyleGeminiLive) {
+		return;
+	}
+	NSString *encoded = [image base64EncodedStringWithOptions:0];
+	[self sendEvent:@{ @"realtimeInput": @{ @"video": @{ @"data": encoded, @"mimeType": mimeType } } }];
 }
 
 - (void)commitAudio
@@ -641,6 +669,57 @@
 	if (self.apiStyle == NFKRealtimeAPIStyleOpenAIConversation || self.apiStyle == NFKRealtimeAPIStyleXAIConversation) {
 		[self sendEvent:@{ @"type": @"response.create" }];
 	}
+}
+
+- (void)updateInstructions:(nullable NSString *)instructions tools:(nullable NSArray<NSDictionary *> *)tools
+{
+	if (instructions == nil && tools == nil) {
+		return;
+	}
+	if (instructions != nil) {
+		self.instructions = instructions;
+	}
+	if (tools != nil) {
+		self.tools = tools;
+	}
+	switch (self.apiStyle) {
+		case NFKRealtimeAPIStyleGeminiLive:
+			[self sendEvent:@{ @"contextUpdate": [self geminiContextUpdateWithInstructions:instructions tools:tools] }];
+			break;
+		case NFKRealtimeAPIStyleOpenAIConversation:
+		case NFKRealtimeAPIStyleXAIConversation:
+			[self sendEvent:@{ @"type": @"session.update", @"session": [self sessionUpdateWithInstructions:instructions tools:tools] }];
+			break;
+		default:
+			break;
+	}
+}
+
+// Gemini updates the fields the message carries; an empty tool list clears the tools.
+- (NSDictionary *)geminiContextUpdateWithInstructions:(nullable NSString *)instructions tools:(nullable NSArray<NSDictionary *> *)tools
+{
+	NSMutableDictionary *update = [NSMutableDictionary dictionary];
+	if (instructions != nil) {
+		update[@"systemInstruction"] = @{ @"parts": @[ @{ @"text": instructions } ] };
+	}
+	if (tools != nil) {
+		update[@"tools"] = @{ @"tools": [self geminiTools] };
+	}
+	return update;
+}
+
+// A session.update changes the fields it carries and leaves the rest of the session as it is.
+- (NSDictionary *)sessionUpdateWithInstructions:(nullable NSString *)instructions tools:(nullable NSArray<NSDictionary *> *)tools
+{
+	NSMutableDictionary *session = [NSMutableDictionary dictionary];
+	if (self.apiStyle == NFKRealtimeAPIStyleOpenAIConversation) {
+		session[@"type"] = @"realtime";
+	}
+	session[@"instructions"] = instructions;
+	if (tools != nil) {
+		session[@"tools"] = [self functionToolsNamedInline:YES];
+	}
+	return session;
 }
 
 - (void)sendToolResult:(NSString *)output forCallIdentifier:(NSString *)callIdentifier name:(nullable NSString *)name

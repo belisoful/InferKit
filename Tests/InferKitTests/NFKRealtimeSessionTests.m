@@ -262,19 +262,155 @@
 									 @[ @"hello there", @(NFKRealtimeTextKindInputTranscriptFinal) ] ]));
 }
 
-// gemini-3.5-live-translate-preview speaks the target language and takes no instructions or tools.
+// A live-translate model speaks the target language and takes no instructions or tools.
 - (void)testGeminiLiveTranslationNamesItsTargetLanguage
 {
-	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-3.5-live-translate-preview"];
-	session.language = @"pl";
-	session.instructions = @"ignored";
-	session.tools = @[ @{ @"name": @"lookup", @"parameters": @{ @"type": @"object" } } ];
+	for (NSString *model in @[ @"gemini-4-live-translate", @"gemini-3.5-live-translate-preview" ]) {
+		NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:model];
+		session.language = @"pl";
+		session.instructions = @"ignored";
+		session.tools = @[ @{ @"name": @"lookup", @"parameters": @{ @"type": @"object" } } ];
+		[session connect];
+		NSDictionary *setup = session.scripted.sentEvents.firstObject[@"setup"];
+		XCTAssertEqualObjects(setup[@"generationConfig"][@"translationConfig"], (@{ @"targetLanguageCode": @"pl" }), @"%@", model);
+		XCTAssertEqualObjects(setup[@"generationConfig"][@"responseModalities"], @[ @"AUDIO" ], @"%@", model);
+		XCTAssertNil(setup[@"systemInstruction"], @"%@", model);
+		XCTAssertNil(setup[@"tools"], @"%@", model);
+	}
+}
+
+// gemini-4-live at a thinking level: the setup carries the level, and the turn ends at IDLE.
+- (void)testGemini4LiveReasonsAtAThinkingLevelAndEndsItsTurnAtIdle
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
+	session.extraConfiguration = @{ @"generationConfig": @{ @"thinkingConfig": @{ @"thinkingLevel": @"LOW" } } };
+	__block NSUInteger turns = 0;
+	session.turnHandler = ^{ turns += 1; };
 	[session connect];
 	NSDictionary *setup = session.scripted.sentEvents.firstObject[@"setup"];
-	XCTAssertEqualObjects(setup[@"generationConfig"][@"translationConfig"], (@{ @"targetLanguageCode": @"pl" }));
+	XCTAssertEqualObjects(setup[@"model"], @"models/gemini-4-live");
+	XCTAssertEqualObjects(setup[@"generationConfig"][@"thinkingConfig"][@"thinkingLevel"], @"LOW");
 	XCTAssertEqualObjects(setup[@"generationConfig"][@"responseModalities"], @[ @"AUDIO" ]);
-	XCTAssertNil(setup[@"systemInstruction"]);
+
+	[session.scripted push:@"{\"serverContent\":{\"turnComplete\":true,\"interactionStatus\":\"IN_PROGRESS\"}}"];
+	XCTAssertEqual(turns, 0u);
+	[session.scripted push:@"{\"serverContent\":{\"turnComplete\":true,\"interactionStatus\":\"IDLE\"}}"];
+	XCTAssertEqual(turns, 1u);
+}
+
+- (void)testGeminiLiveSendsAPresetVoiceByNameAndACustomVoiceByIdentifier
+{
+	NSDictionary<NSString *, NSDictionary *> *expected = @{
+		@"Kore": @{ @"prebuiltVoiceConfig": @{ @"voiceName": @"Kore" } },
+		@"voice_abc123": @{ @"voice": @"voice_abc123" },
+		@"voicekey_xyz789": @{ @"voice": @"voicekey_xyz789" },
+	};
+	for (NSString *voice in expected) {
+		NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
+		session.voice = voice;
+		[session connect];
+		NSDictionary *generation = session.scripted.sentEvents.firstObject[@"setup"][@"generationConfig"];
+		XCTAssertEqualObjects(generation[@"speechConfig"][@"voiceConfig"], expected[voice], @"%@", voice);
+	}
+}
+
+// A Gemini declaration carries the behavior its tool states; an OpenAI tool has no such field.
+- (void)testAGeminiLiveToolCarriesItsBehaviorAndAnOpenAIToolDoesNot
+{
+	NSArray<NSDictionary *> *tools = @[ @{ @"name": @"searchFlights", @"description": @"Finds flights.", @"behavior": @"NON_BLOCKING",
+										   @"parameters": @{ @"type": @"object" } },
+										@{ @"name": @"lights" } ];
+	NFKScriptedSession *gemini = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
+	gemini.tools = tools;
+	[gemini connect];
+	NSArray<NSDictionary *> *declarations = gemini.scripted.sentEvents.firstObject[@"setup"][@"tools"][0][@"functionDeclarations"];
+	XCTAssertEqualObjects(declarations[0], (@{ @"name": @"searchFlights", @"description": @"Finds flights.", @"behavior": @"NON_BLOCKING",
+											   @"parameters": @{ @"type": @"object" } }));
+	XCTAssertNil(declarations[1][@"behavior"]);
+
+	NFKScriptedSession *openAI = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAIConversation model:@"gpt-realtime-2.1"];
+	openAI.tools = tools;
+	[openAI connect];
+	NSDictionary *tool = openAI.scripted.sentEvents.firstObject[@"session"][@"tools"][0];
+	XCTAssertEqualObjects(tool[@"type"], @"function");
+	XCTAssertNil(tool[@"behavior"]);
+}
+
+// Proactive video is a setup field; the frames it watches go out as realtimeInput video.
+- (void)testGeminiLiveSendsVideoFramesAndEveryOtherStyleSendsNone
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
+	session.extraConfiguration = @{ @"proactivity": @{ @"proactiveVideo": @YES } };
+	[session connect];
+	XCTAssertEqualObjects(session.scripted.sentEvents.firstObject[@"setup"][@"proactivity"], (@{ @"proactiveVideo": @YES }));
+	[session appendVideoFrame:[@"jpeg" dataUsingEncoding:NSUTF8StringEncoding] mimeType:@"image/jpeg"];
+	XCTAssertEqualObjects(session.scripted.sentEvents.lastObject,
+						  (@{ @"realtimeInput": @{ @"video": @{ @"data": [self base64:@"jpeg"], @"mimeType": @"image/jpeg" } } }));
+
+	NFKScriptedSession *openAI = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAIConversation model:@"gpt-realtime-2.1"];
+	[openAI connect];
+	NSUInteger sent = openAI.scripted.sentEvents.count;
+	[openAI appendVideoFrame:[@"jpeg" dataUsingEncoding:NSUTF8StringEncoding] mimeType:@"image/jpeg"];
+	XCTAssertEqual(openAI.scripted.sentEvents.count, sent);
+}
+
+// A context update carries the fields given, an empty tool list clears the tools, and a later connect
+// sets up with the new values.
+- (void)testUpdatingAGeminiLiveSessionSendsAContextUpdateWithTheFieldsGiven
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
+	session.instructions = @"Be brief.";
+	[session connect];
+
+	[session updateInstructions:@"You are a concise concierge." tools:nil];
+	XCTAssertEqualObjects(session.scripted.sentEvents.lastObject,
+						  (@{ @"contextUpdate": @{ @"systemInstruction": @{ @"parts": @[ @{ @"text": @"You are a concise concierge." } ] } } }));
+
+	[session updateInstructions:nil tools:@[ @{ @"name": @"confirm_booking", @"description": @"Confirms a reservation." } ]];
+	NSDictionary *update = session.scripted.sentEvents.lastObject[@"contextUpdate"];
+	XCTAssertNil(update[@"systemInstruction"]);
+	XCTAssertEqualObjects(update[@"tools"][@"tools"][0][@"functionDeclarations"][0][@"name"], @"confirm_booking");
+
+	[session updateInstructions:nil tools:@[]];
+	XCTAssertEqualObjects(session.scripted.sentEvents.lastObject, (@{ @"contextUpdate": @{ @"tools": @{ @"tools": @[] } } }));
+
+	NSUInteger sent = session.scripted.sentEvents.count;
+	[session updateInstructions:nil tools:nil];
+	XCTAssertEqual(session.scripted.sentEvents.count, sent);
+
+	[session close];
+	[session connect];
+	NSDictionary *setup = session.scripted.sentEvents.firstObject[@"setup"];
+	XCTAssertEqualObjects(setup[@"systemInstruction"][@"parts"][0][@"text"], @"You are a concise concierge.");
 	XCTAssertNil(setup[@"tools"]);
+}
+
+// OpenAI and xAI change the fields a session.update carries; a style with no instructions sends nothing.
+- (void)testUpdatingAnOpenAIOrXAIConversationSendsASessionUpdateWithTheFieldsGiven
+{
+	NFKScriptedSession *openAI = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAIConversation model:@"gpt-realtime-2.1"];
+	[openAI connect];
+	[openAI updateInstructions:@"Speak slowly." tools:nil];
+	XCTAssertEqualObjects(openAI.scripted.sentEvents.lastObject,
+						  (@{ @"type": @"session.update", @"session": @{ @"type": @"realtime", @"instructions": @"Speak slowly." } }));
+	[openAI updateInstructions:nil tools:@[]];
+	XCTAssertEqualObjects(openAI.scripted.sentEvents.lastObject,
+						  (@{ @"type": @"session.update", @"session": @{ @"type": @"realtime", @"tools": @[] } }));
+
+	NFKScriptedSession *xAI = [self sessionFor:NFKRemoteProvider.xAI style:NFKRealtimeAPIStyleXAIConversation model:@"grok-voice-latest"];
+	[xAI connect];
+	[xAI updateInstructions:nil tools:@[ @{ @"name": @"get_time", @"parameters": @{ @"type": @"object" } } ]];
+	NSDictionary *update = xAI.scripted.sentEvents.lastObject;
+	XCTAssertEqualObjects(update[@"type"], @"session.update");
+	XCTAssertNil(update[@"session"][@"type"]);
+	XCTAssertNil(update[@"session"][@"instructions"]);
+	XCTAssertEqualObjects(update[@"session"][@"tools"][0][@"name"], @"get_time");
+
+	NFKScriptedSession *transcription = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAITranscription model:@"gpt-live-transcribe"];
+	[transcription connect];
+	NSUInteger sent = transcription.scripted.sentEvents.count;
+	[transcription updateInstructions:@"ignored" tools:nil];
+	XCTAssertEqual(transcription.scripted.sentEvents.count, sent);
 }
 
 // An ephemeral token connects to the constrained method as access_token; media other than audio goes to

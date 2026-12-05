@@ -129,11 +129,15 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 				apiStyle, behind the same calls and handlers:
 
 				- appendAudio: sends 16-bit little-endian mono PCM at inputSampleRate
+				- appendVideoFrame:mimeType: sends a camera or screen frame to a Gemini Live
+				  conversation
 				- commitAudio ends an utterance where the service waits for one; finishInput ends the
 				  stream of audio or text
 				- sendText: sends a user turn in a conversation, or text to speak in a speech session
 				- requestResponse asks a conversation for a reply now
 				- sendToolResult:forCallIdentifier: answers a function call
+				- updateInstructions:tools: changes a conversation's instructions or tools while it
+				  is open
 				- setMusicPrompts:, setMusicConfiguration:, and playMusic / pauseMusic / stopMusic /
 				  resetMusicContext steer a live-music session
 
@@ -145,17 +149,24 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 				socket's queue; hop to the main queue before touching UI.
 
 				Gemini Live reads the model from modelName:
-				- gemini-3.8-live, gemini-3.8-live-extended-thinking → a spoken conversation; the
-				  extended-thinking model keeps reasoning after a spoken filler, and turnHandler waits
-				  for its interactionStatus to return to IDLE. A thinking level and the model's
-				  thoughts are asked for in extraConfiguration as generationConfig {thinkingConfig:
+				- gemini-4-live → a spoken conversation. A thinking level and the model's thoughts
+				  are asked for in extraConfiguration as generationConfig {thinkingConfig:
 				  {thinkingLevel, includeThoughts: true}}, which merges into the session's own
-				  generationConfig; the thoughts arrive as NFKRealtimeTextKindReasoning.
+				  generationConfig; the thoughts arrive as NFKRealtimeTextKindReasoning. At a
+				  thinkingLevel of LOW, MEDIUM, or HIGH the model keeps reasoning after a spoken
+				  filler, turnHandler waits for its interactionStatus to return to IDLE, and each
+				  tool states behavior NON_BLOCKING. gemini-3.8-live answers without that
+				  reasoning, and gemini-3.8-live-extended-thinking always reasons that way.
 				- a …transcribe-live model → text only: the input transcript, interim pieces as
 				  NFKRealtimeTextKindInputTranscript and finished ones as
 				  NFKRealtimeTextKindInputTranscriptFinal; language becomes its languageCodes.
-				- a …live-translate model → speech in the language language names
-				  (translationConfig.targetLanguageCode); the source language is detected.
+				- a …live-translate model (gemini-4-live-translate) → speech in the language
+				  language names (translationConfig.targetLanguageCode); the source language is
+				  detected.
+				voice names a preset voice, a replicated voice by its voice_… identifier, or a
+				stateless voice key (voicekey_…); NFKGeminiVoiceLibrary lists and makes them.
+				gemini-4-live speaks unprompted about what the frames from appendVideoFrame:mimeType:
+				show when extraConfiguration carries proactivity {proactiveVideo: true}.
 				An apiKey of the form auth_tokens/… is an ephemeral token from Google's
 				POST /v1beta/auth_tokens; the session then connects to BidiGenerateContentConstrained
 				with the token as access_token, which keeps the long-lived key off the device.
@@ -203,7 +214,7 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 /*! The key, sent the way the service reads it. */
 @property (nonatomic, copy, nullable) NSString *apiKey;
 
-/*! The model, for example gpt-realtime-2.1, grok-voice-latest, gemini-3.8-live, lyria-realtime-exp. */
+/*! The model, for example gpt-realtime-2.1, grok-voice-latest, gemini-4-live, lyria-realtime-exp. */
 @property (nonatomic, copy, nullable) NSString *modelName;
 
 /*! The system instructions of a conversation. */
@@ -215,7 +226,8 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 /*! The language: the spoken language a transcription expects, or the language a translation speaks. */
 @property (nonatomic, copy, nullable) NSString *language;
 
-/*! Function tools a conversation may call, in the contract's {name, description, parameters} shape. */
+/*! Function tools a conversation may call, in the contract's {name, description, parameters} shape.
+	A Gemini Live tool may add behavior, NON_BLOCKING or BLOCKING. */
 @property (nonatomic, copy, nullable) NSArray<NSDictionary *> *tools;
 
 /*! The sample rate of the audio appendAudio: sends. Each style's default is the rate its service
@@ -263,6 +275,15 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 /*! Sends a chunk of 16-bit little-endian mono PCM at inputSampleRate. */
 - (void)appendAudio:(NSData *)pcm;
 
+/*!
+	@abstract   Sends one frame of a camera or screen feed to a Gemini Live conversation.
+	@param      image The frame, encoded as a JPEG or PNG image.
+	@param      mimeType The image's MIME type, for example image/jpeg.
+	@discussion The service reads at most one frame per second. Every other style sends nothing.
+				Introduced in InferKit 0.4.0.
+*/
+- (void)appendVideoFrame:(NSData *)image mimeType:(NSString *)mimeType;
+
 /*! Ends an utterance: commits the buffered audio where the service waits for a commit. */
 - (void)commitAudio;
 
@@ -274,6 +295,20 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 
 /*! Asks a conversation for a reply now. */
 - (void)requestResponse;
+
+/*!
+	@abstract   Changes a conversation's instructions, its tools, or both while the session is open.
+	@param      instructions The new system instructions, or nil to keep the current ones.
+	@param      tools The new function tools, which replace the current ones; an empty array clears
+				them, and nil keeps them.
+	@discussion - Gemini Live (gemini-4-live) → a contextUpdate message.
+				- OpenAI and xAI conversations → a session.update that carries the given fields.
+				- Every other style sends nothing.
+
+				The instructions and tools properties take the new values, so a later connect
+				configures the session with them. Introduced in InferKit 0.4.0.
+*/
+- (void)updateInstructions:(nullable NSString *)instructions tools:(nullable NSArray<NSDictionary *> *)tools;
 
 /*! Answers the function call the service named by its identifier. */
 - (void)sendToolResult:(NSString *)output forCallIdentifier:(NSString *)callIdentifier name:(nullable NSString *)name;

@@ -4670,6 +4670,17 @@ live.textHandler = ^(NSString *text, NFKRealtimeTextKind kind) { NSLog(@"%@", te
 [live commitAudio];
 [live requestResponse];
 
+// Gemini 4 Live watches a camera or screen feed and speaks when the scene changes. Its instructions
+// and tools change while the session stays open.
+NFKRealtimeSession *watcher = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini
+                                                            apiStyle:NFKRealtimeAPIStyleGeminiLive
+                                                              apiKey:key modelName:@"gemini-4-live"];
+watcher.extraConfiguration = @{ @"proactivity": @{ @"proactiveVideo": @YES } };
+watcher.audioHandler = ^(NSData *pcm) { /* 24 kHz 16-bit PCM to play */ };
+[watcher connect];
+[watcher appendVideoFrame:cameraJPEG mimeType:@"image/jpeg"];   // at most one frame per second
+[watcher updateInstructions:@"Describe only what changed." tools:nil];
+
 // Live dictation on Meta's speech-to-text socket. The key rides in the first frame, and audio
 // appended before the service acknowledges is held and sent in order.
 NFKRealtimeSession *dictation = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.meta

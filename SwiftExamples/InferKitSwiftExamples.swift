@@ -1097,7 +1097,7 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertNotNil(NFKRemoteOCRBackend(for: .mistral, apiKey: "k", modelName: "mistral-ocr-latest"))
         XCTAssertNotNil(NFKRemoteClassifierBackend(for: .vLLM, apiKey: nil, modelName: "m"))
 
-        let live = NFKRealtimeSession(for: .googleGemini, apiStyle: .geminiLive, apiKey: "AIza…", modelName: "gemini-3.8-live")
+        let live = NFKRealtimeSession(for: .googleGemini, apiStyle: .geminiLive, apiKey: "AIza…", modelName: "gemini-4-live")
         live?.textHandler = { text, kind in _ = (text, kind) }
         XCTAssertEqual(live?.inputSampleRate, 16000)
 

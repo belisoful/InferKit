@@ -80,9 +80,11 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 | text + images → video | Veo `predictLongRunning` / OpenAI-layer `videos` | covered (`NFKRemoteVideoBackend`) |
 | text + image + audio + video + PDF → embedding | `:embedContent` (`gemini-embedding-2`) | covered (native `embedContent`, the preset's default) |
 | token count | `:countTokens` | covered |
-| live speech ↔ speech, live music | Live `BidiGenerateContent`, `BidiGenerateMusic` WebSockets | covered (`NFKRealtimeSession`; live video input by `sendEvent:`) |
-| live speech → speech with background reasoning (`gemini-3.8-live-extended-thinking`) | Live, `interactionStatus` | covered (2026-10-13) |
-| live speech → translated speech, live speech → text | Live (`gemini-3.5-live-translate-preview`, `gemini-3.5-transcribe-live`) | covered (2026-10-13) |
+| live speech ↔ speech, live music | Live `BidiGenerateContent`, `BidiGenerateMusic` WebSockets | covered (`NFKRealtimeSession`; live video input by `appendVideoFrame:mimeType:`) |
+| live speech → speech with background reasoning (`gemini-4-live` at a `thinkingLevel`, `gemini-3.8-live-extended-thinking`) | Live, `interactionStatus` | covered (2026-10-13; `gemini-4-live` 2026-12-04) |
+| live speech → translated speech, live speech → text | Live (`gemini-4-live-translate`, `gemini-3.5-live-translate-preview`, `gemini-3.5-transcribe-live`) | covered (2026-10-13) |
+| live camera or screen frames → unprompted speech (`gemini-4-live` proactive video) | Live `proactivity {proactiveVideo}`, `realtimeInput.video` | covered (2026-12-04): `extraConfiguration` and `appendVideoFrame:mimeType:`; unverified live |
+| instructions and tools changed in an open session (`gemini-4-live`) | Live `contextUpdate` | covered (2026-12-04): `updateInstructions:tools:`; unverified live |
 | ephemeral tokens | `BidiGenerateContentConstrained?access_token` | covered for connecting; minting (`POST /auth_tokens`) stays with the app's server |
 | live avatar video | Live `avatarConfig` | Vertex AI only; frames reach `mediaHandler` |
 | 3D or document output | — | not offered (2026-10-13: no model; `document` is a usage-breakdown modality) |
@@ -317,6 +319,8 @@ registered, so what a mode does depends on that backend.
 - **OpenAI GPT-Live over WebRTC (`/v1/live/sessions`): not implemented (decided 2026-09-22).** WebRTC
   needs a media stack the core does not take as a dependency. Revisit if a repository issue asks for
   it; until then the WebSocket realtime styles in `NFKRealtimeSession` are the live-voice path.
+  `gpt-live-1.1` (read 2026-12-04) is served on the same route alone, and its standby rate applies to
+  WebRTC sessions.
 
 - **Together's code interpreter (`/tci/execute`): not implemented (decided 2026-09-22).** It runs code
   in a hosted sandbox rather than a model; the code execution that matters rides the service-run tools,

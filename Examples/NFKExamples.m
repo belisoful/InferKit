@@ -1178,6 +1178,18 @@
 	XCTAssertEqualObjects(live.endpointURL.absoluteString, @"wss://api.openai.com/v1/realtime");
 	XCTAssertEqual(live.inputSampleRate, 24000);
 
+	// Gemini 4 Live watches a camera or screen feed and speaks when the scene changes. Its instructions
+	// and tools change while the session stays open.
+	NFKRealtimeSession *watcher = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini
+																apiStyle:NFKRealtimeAPIStyleGeminiLive
+																  apiKey:@"AIza…" modelName:@"gemini-4-live"];
+	watcher.extraConfiguration = @{ @"proactivity": @{ @"proactiveVideo": @YES } };
+	watcher.audioHandler = ^(NSData *pcm) { /* 24 kHz 16-bit PCM to play */ };
+	[watcher appendVideoFrame:[NSData data] mimeType:@"image/jpeg"];
+	[watcher updateInstructions:@"Describe only what changed." tools:nil];
+	XCTAssertEqualObjects(watcher.instructions, @"Describe only what changed.");
+	XCTAssertEqual(watcher.inputSampleRate, 16000);
+
 	// A file uploaded once and named by reference in later requests, on every service with a Files API.
 	NFKRemoteFileStore *files = [NFKRemoteFileStore fileStoreForProvider:NFKRemoteProvider.anthropic apiKey:@"sk-ant-…"];
 	XCTAssertEqual(files.apiStyle, NFKRemoteFileStoreAPIStyleAnthropic);

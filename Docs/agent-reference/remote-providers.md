@@ -868,6 +868,36 @@ live-translate, live-transcribe, and ephemeral-token guides, google-genai v2.30.
   `toolCallCancellation`.
 - Lyria RealTime: still `lyria-realtime-exp` only; `RESET_CONTEXT` applies a bpm or scale change.
 
+Gemini 4 Live, 2026-12-04 (the `gemini-4-live` and `gemini-4-live-translate` model pages and the Live
+capabilities, thinking, tools, and session-management guides, read as their `.md` twins):
+- `gemini-4-live` is one model for both 3.8 modes. With `thinkingLevel` unset or `MINIMAL` it keeps the
+  `turnComplete` lifecycle and takes `NON_BLOCKING` (the default) and `BLOCKING` functions and response
+  scheduling. At `LOW | MEDIUM | HIGH` it reasons in the background with `interactionStatus`, takes
+  `NON_BLOCKING` functions only, and takes no scheduling. `thinkingBudget` and `XHIGH` are rejected.
+  The session follows `interactionStatus` on every model name, so a caller changes the model string
+  and nothing else.
+- A function declaration states `behavior`. The session copies a tool's `behavior` into its Gemini
+  declaration and leaves it out of an OpenAI or xAI tool.
+- Voices: over 2,000 preset voices (`GET /v1beta/voices?type=prebuilt`) and, for Tier 3 projects,
+  replicated voices. A preset goes in `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`; a
+  `voice_…` id or a `voicekey_…` key goes in `speechConfig.voiceConfig.voice`, which the session
+  chooses by the prefix. The guide states that field path and shows no WebSocket sample of it. Designed
+  voices are refused. `speechConfig.languageCode` (a BCP-47 locale) conditions the voice's accent; the
+  session does not set it, and an extra `generationConfig.speechConfig` replaces the session's own.
+- Proactive video: `setup.proactivity {proactiveVideo: true}`, reached through `extraConfiguration`.
+  It is off by default and needs the default `turnCoverage`. Frames go out as
+  `realtimeInput.video {data, mimeType}` (JPEG or PNG, at most one per second) through
+  `appendVideoFrame:mimeType:`.
+- Mid-session updates: `contextUpdate {systemInstruction, tools {tools: […]}}` changes the fields it
+  carries, and an empty tool list clears the tools. `updateInstructions:tools:` sends it. The same
+  call sends an OpenAI or xAI conversation a `session.update` with the given fields; OpenAI's
+  reference says only the fields present change and an empty array clears the tools.
+- `gemini-4-live-translate`: over 70 languages, the speaker's own voice replicated by default or a
+  preset voice, no Voices-API voices. The session reads it as a translation model by the `translate`
+  in its name.
+- No live call has been made for the voice field, proactive video, or the context update.
+- `gemini-4-argon` routes to `gemini-4-carbon` from 2026-12-15.
+
 **Files, retrieval stores, and usage reports (2026-09-22).** Three storage and reporting objects, none
 of them a backend. Each has a `sendRequest:response:error:` seam and a `…ForProvider:apiKey:` factory
 that returns nil for a preset without the API.
