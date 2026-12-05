@@ -593,6 +593,20 @@ least budget that holds a byte count beside its own reserve. Its dictionary hold
   has experts, streamed where a stage with layers does not fit whole, else staged. With no budget,
   staged.
 
+`planForStages:residency:budget:overhead:error:` holds an overhead beside what the plan holds. An
+estimate passes its variant's `loadOverheadBytes`, and an MLX load built through the catalog plans with
+the same figure, so the load takes the placement its estimate states:
+
+- `automatic` → the resident total, the largest stage for paging, and each stage for streaming are
+  each counted with the overhead. A variant whose weights fit resident only without the overhead pages,
+  streams, or stages.
+- `streamed` → a stage streams where it and the overhead do not fit, and its held layers fit what the
+  budget leaves once the overhead is counted.
+- `paged` → the cache takes half of what the largest stage leaves once the overhead is counted.
+- a wider precision → taken where it fits beside the overhead.
+
+A refusal checks the stages alone. A load outside the catalog plans with no overhead.
+
 A stage with a wider precision takes it where that fits: in order while the total still fits when
 resident, alone when staged or paged, never without a budget. A refusal is
 `NFKModelCatalogErrorDoesNotFit`, and its description is the planner's sentence:

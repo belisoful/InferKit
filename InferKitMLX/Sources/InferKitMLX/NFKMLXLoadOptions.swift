@@ -51,6 +51,10 @@ public struct NFKMLXLoadOptions: @unchecked Sendable {
     /// InferKit 0.4.0.
     public let draftURL: URL?
 
+    /// The bytes the catalog's estimate holds beside the weights, which the factory's plans hold too:
+    /// ``NFKMLXResidencyBudget/loadOverhead`` while the factory builds. 0 outside a catalog build.
+    var loadOverheadBytes = 0
+
     private let report = NFKMLXLoadReport()
 
     /// Options over resolved values, with the draft model's files at `draftURL`. Introduced in

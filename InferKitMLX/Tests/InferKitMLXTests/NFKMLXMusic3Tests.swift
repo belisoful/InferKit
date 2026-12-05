@@ -569,15 +569,25 @@ final class NFKMLXMusic3Tests: XCTestCase {
             throw XCTSkip("set IK_VAL_MUSIC3_DIR to the full release (fetch.py --only MUSIC3)")
         }
 
-        let backend = try NFKMLXMusic3.backend(directoryURL: URL(fileURLWithPath: directory))
+        let directoryURL = URL(fileURLWithPath: directory)
+        let backend = try NFKMLXMusic3.backend(directoryURL: directoryURL)
         XCTAssertTrue(backend.isReady)
+        let weightBytes = NFKMLXMusicBackend.stackWeightBytes(in: directoryURL)
+        let budget = NFKMLXResidencyBudget.current()
+        let resident = try NFKMLXResidencyBudget.holdsResident(weightBytes, residency: .automatic, budget: budget)
+        let overhead = NFKMLXResidencyBudget.loadOverhead
+        print("MUSIC3 END TO END plan: stack \(weightBytes) B, budget \(budget) B, overhead \(overhead) B, resident \(resident)")
         let request = NFKInferenceRequest(
             inputs: [NFKInputPrompt: "Gentle ambient pad, warm and slow",
                      NFKInputLyrics: "[verse]\nHello world"],
             parameters: [NFKParameterDurationSeconds: 2.0,
                          NFKParameterSteps: 8,
                          NFKParameterSeed: 7])
+        let start = Date()
         let result = try backend.runInference(for: request)
+        let seconds: TimeInterval = Date().timeIntervalSince(start)
+        let holding: Bool = (backend as? NFKMLXMusicBackend)?.isHoldingStagesResident ?? false
+        print("MUSIC3 END TO END run: \(seconds) s, resident after \(holding)")
 
         let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
         XCTAssertEqual(asset.channelCount, 2)

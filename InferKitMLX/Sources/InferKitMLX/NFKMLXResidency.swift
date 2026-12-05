@@ -205,6 +205,19 @@ enum NFKMLXResidencyBudget {
         NFKModelMemoryBudget.current().byteCount
     }
 
+    /// The bytes a load or a request holds beyond the weights, which every ``plan(_:residency:budget:)``
+    /// in the current task holds beside the plan's stages: the variant's `loadOverheadByteCount` inside a
+    /// catalog build (``holdingLoadOverhead(_:_:)``), 0 elsewhere. The catalog's estimate plans with the
+    /// same figure, so a catalog load takes the placement its estimate states.
+    @TaskLocal static var loadOverhead = 0
+
+    /// Runs `body` with ``loadOverhead`` at `bytes`. A task-local value does not reach a detached task,
+    /// so a planner that runs after the build, such as a backend that plans on its first request, takes
+    /// ``loadOverhead`` when it is built and runs its plan inside this call again.
+    static func holdingLoadOverhead<Value>(_ bytes: Int, _ body: () throws -> Value) rethrows -> Value {
+        try $loadOverhead.withValue(max(0, bytes), operation: body)
+    }
+
     /// The least budget that holds `bytes` of weights beside its own reserve: the core's
     /// `leastBudgetByteCountHoldingByteCount:`.
     static func leastBudget(holding bytes: Int) -> Int {
@@ -240,9 +253,9 @@ enum NFKMLXResidencyBudget {
     /// What a paged load's expert cache holds where the machine reports no budget.
     static let defaultExpertCacheBytes = 4 << 30
 
-    /// How a model of `stages` is held under `residency`: `NFKModelResidencyPlan`'s
-    /// `planForStages:residency:budget:error:`, whose discussion states each residency's rule, the paged
-    /// cache's share, the streamed layers, and which stages widen.
+    /// How a model of `stages` is held under `residency`, with ``loadOverhead`` beside it:
+    /// `NFKModelResidencyPlan`'s `planForStages:residency:budget:overhead:error:`, whose discussion states
+    /// each residency's rule, the paged cache's share, the streamed layers, and which stages widen.
     ///
     /// - Throws: `NFKMLXError.unsupportedConfiguration` with the planner's sentence where the residency is
     ///   known not to fit.
@@ -250,7 +263,8 @@ enum NFKMLXResidencyBudget {
                      budget: Int) throws -> NFKMLXResidencyPlan {
         do {
             return NFKMLXResidencyPlan(core: try NFKModelResidencyPlan(
-                forStages: stages.map(\.core), residency: residency.optionValue, budget: budget))
+                forStages: stages.map(\.core), residency: residency.optionValue, budget: budget,
+                overhead: loadOverhead))
         } catch {
             throw refusal(error)
         }

@@ -599,14 +599,16 @@ public final class NFKMLXMADLAD: NSObject {
 
     /// The blocks of each stack a load leaves in the release under `residency`; both empty where it
     /// holds every block. `.automatic` holds the network whole where it fits the machine's working set,
-    /// and plans a stream only where it does not; `.streamed` always plans; every other residency holds
+    /// and plans a stream only where it does not, or first where a ``NFKMLXResidencyBudget/loadOverhead``
+    /// is held beside it; `.streamed` always plans; every other residency holds
     /// the network whole and refuses a release known not to fit.
     static func streamedBlocks(directory: URL, half: Bool, residency: NFKMLXResidency,
                                budget: Int) throws -> (encoder: Set<Int>, decoder: Set<Int>) {
         let footprint = try footprint(directory: directory, half: half)
         let fitsWhole = { try verifyFits(footprint.whole, directory: directory, half: half) }
         switch residency {
-        case .automatic where (try? fitsWhole()) != nil, .resident, .staged, .paged:
+        case .automatic where NFKMLXResidencyBudget.loadOverhead == 0 && (try? fitsWhole()) != nil,
+             .resident, .staged, .paged:
             try fitsWhole()
             return ([], [])
         case .automatic, .streamed:

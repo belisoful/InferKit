@@ -121,7 +121,8 @@ public final class NFKMLXModelRegistry: NSObject {
     }
 
     /// Builds the backend registered under `name` with `loadOptions`, running `configure` on each backend
-    /// the factory builds, the first and every one after an unload. A build without load options passes
+    /// the factory builds, the first and every one after an unload. Each build plans with the options'
+    /// `loadOverheadBytes` as ``NFKMLXResidencyBudget/loadOverhead``. A build without load options passes
     /// the factory empty ones, and its backend reports none. `listed` names the model's files under a
     /// folder `weightsURL`, which a load after an unload requires (`NFKMLXReload.reloadable`).
     static func backend(named name: String, weightsURL: URL?, loadOptions: NFKMLXLoadOptions?,
@@ -134,7 +135,9 @@ public final class NFKMLXModelRegistry: NSObject {
                           userInfo: [NSLocalizedDescriptionKey: "no MLX model is registered under '\(name)'"])
         }
         let build: () throws -> any NFKInferenceBackend = {
-            let backend = try factory(weightsURL, loadOptions ?? NFKMLXLoadOptions())
+            let backend = try NFKMLXResidencyBudget.holdingLoadOverhead(loadOptions?.loadOverheadBytes ?? 0) {
+                try factory(weightsURL, loadOptions ?? NFKMLXLoadOptions())
+            }
             try configure(backend)
             loadOptions?.noteResidency(of: backend)
             return backend

@@ -116,9 +116,9 @@
       "32" : "resident 3931310538 fits"
     },
     "codestral-mamba/mamba-codestral-7b-v0.1" : {
-      "8" : "streamed 4344231936 refused",
-      "16" : "streamed 7414153728 refused",
-      "24" : "streamed 12238316544 refused",
+      "8" : "streamed 3028551168 refused",
+      "16" : "streamed 5221352448 fits",
+      "24" : "streamed 10264795392 fits",
       "32" : "resident 16623919104 fits"
     },
     "colorizer-eccv16/default" : {
@@ -377,7 +377,7 @@
       "8" : "staged 16482827264 refused",
       "16" : "staged 16482827264 refused",
       "24" : "staged 16482827264 refused",
-      "32" : "resident 24402009166 refused"
+      "32" : "staged 16482827264 fits"
     },
     "flux.2-klein-9b-kv/default" : {
       "8" : "staged 26763146318 refused",
@@ -395,7 +395,7 @@
       "8" : "staged 16482827264 refused",
       "16" : "staged 16482827264 refused",
       "24" : "staged 16482827264 refused",
-      "32" : "resident 24402009166 refused"
+      "32" : "staged 16482827264 fits"
     },
     "flux.2-klein-base-9b/default" : {
       "8" : "staged 26763146318 refused",
@@ -410,31 +410,31 @@
       "32" : "resident 2795076663 fits"
     },
     "gemma-3-1b-it/gemma-3-1b-it" : {
-      "8" : "resident 4574025984 refused",
+      "8" : "streamed 3285604608 refused",
       "16" : "resident 4574025984 fits",
       "24" : "resident 4574025984 fits",
       "32" : "resident 4574025984 fits"
     },
     "gemma-3-4b-it/gemma-3-4b-it" : {
       "8" : "streamed 5133927136 refused",
-      "16" : "streamed 7965404896 refused",
-      "24" : "resident 11174413024 refused",
+      "16" : "streamed 5322692320 fits",
+      "24" : "streamed 10230587104 fits",
       "32" : "resident 11174413024 fits"
     },
     "gemma-3-12b-it/gemma-3-12b-it" : {
       "8" : "streamed 6327196896 refused",
-      "16" : "streamed 7672090848 refused",
-      "24" : "streamed 12603368672 refused",
-      "32" : "streamed 20672732384 refused"
+      "16" : "streamed 6327196896 refused",
+      "24" : "streamed 9913580768 fits",
+      "32" : "streamed 18431242464 fits"
     },
     "gemma-3-27b-it/gemma-3-27b-it" : {
       "8" : "streamed 7891240160 refused",
       "16" : "streamed 7891240160 refused",
-      "24" : "streamed 12846022880 refused",
-      "32" : "streamed 20278196960 refused"
+      "24" : "streamed 9542834400 fits",
+      "32" : "streamed 17800805600 fits"
     },
     "gemma-3-270m-it/gemma-3-270m-it" : {
-      "8" : "resident 3110450432 refused",
+      "8" : "streamed 2932094208 refused",
       "16" : "resident 3110450432 fits",
       "24" : "resident 3110450432 fits",
       "32" : "resident 3110450432 fits"
@@ -454,20 +454,20 @@
     "gemma-4-12b-it/gemma-4-12b-it" : {
       "8" : "streamed 10159603720 refused",
       "16" : "streamed 10159603720 refused",
-      "24" : "streamed 13906014052 refused",
-      "32" : "streamed 22058468455 refused"
+      "24" : "streamed 10159603720 fits",
+      "32" : "streamed 18435155387 fits"
     },
     "gemma-4-26b-a4b-it/gemma-4-26b-a4b-it" : {
       "8" : "paged 19695229240 refused",
       "16" : "paged 19695229240 refused",
       "24" : "paged 19695229240 refused",
-      "32" : "paged 23001843740 refused"
+      "32" : "paged 19695229240 refused"
     },
     "gemma-4-31b-it/gemma-4-31b-it" : {
       "8" : "streamed 20035644616 refused",
       "16" : "streamed 20035644616 refused",
       "24" : "streamed 20035644616 refused",
-      "32" : "streamed 26253932720 refused"
+      "32" : "streamed 18011783752 fits"
     },
     "gemma-4-e2b-it/gemma-4-e2b-it" : {
       "8" : "streamed 21359845128 refused",
@@ -495,14 +495,14 @@
     },
     "gpt-oss-20b/gpt-oss-20b" : {
       "8" : "paged 8681241728 refused",
-      "16" : "paged 9502900321 refused",
-      "24" : "paged 11936715123 refused",
-      "32" : "resident 18846858368 refused"
+      "16" : "paged 8681241728 refused",
+      "24" : "paged 9494581619 fits",
+      "32" : "paged 13583137216 fits"
     },
     "granite-4.0-h-tiny/granite-4.0-h-tiny" : {
-      "8" : "paged 4711372488 refused",
-      "16" : "paged 6214611041 refused",
-      "24" : "paged 8648425843 fits",
+      "8" : "paged 4393704576 refused",
+      "16" : "paged 4916998241 fits",
+      "24" : "paged 7350813043 fits",
       "32" : "resident 16473300096 fits"
     },
     "granite-4.0-h/granite-4.0-h-1b" : {
@@ -591,44 +591,44 @@
     },
     "hunyuan-mt-chimera/hunyuan-mt-chimera-7b" : {
       "8" : "streamed 3577783296 refused",
-      "16" : "streamed 5758905856 refused",
-      "24" : "streamed 10557375488 refused",
+      "16" : "streamed 5322681344 fits",
+      "24" : "streamed 10121150976 fits",
       "32" : "resident 16664518656 fits"
     },
     "hunyuan-mt/hunyuan-mt-7b" : {
       "8" : "streamed 3564151808 refused",
-      "16" : "streamed 5745274368 refused",
-      "24" : "streamed 10543744000 refused",
+      "16" : "streamed 5309049856 fits",
+      "24" : "streamed 10107519488 fits",
       "32" : "resident 16650887168 fits"
     },
     "hy-mt1.5/hy-mt1.5-1.8b" : {
-      "8" : "streamed 2929732608 refused",
+      "8" : "streamed 2350866432 fits",
       "16" : "resident 4666331136 fits",
       "24" : "resident 4666331136 fits",
       "32" : "resident 4666331136 fits"
     },
     "hy-mt1.5/hy-mt1.5-7b" : {
       "8" : "streamed 3562693632 refused",
-      "16" : "streamed 5743816192 refused",
-      "24" : "streamed 10542285824 refused",
+      "16" : "streamed 5307591680 fits",
+      "24" : "streamed 10106061312 fits",
       "32" : "resident 16649428992 fits"
     },
     "hy-mt2-30b-a3b/hy-mt2-30b-a3b" : {
       "8" : "paged 3725512192 refused",
-      "16" : "paged 4767975713 fits",
-      "24" : "paged 7201790515 fits",
-      "32" : "paged 11290346112 fits"
+      "16" : "paged 4582902049 fits",
+      "24" : "paged 7016716851 fits",
+      "32" : "paged 11105272448 fits"
     },
     "hy-mt2/hy-mt2-1.8b" : {
-      "8" : "streamed 2944412672 refused",
+      "8" : "streamed 2365546496 fits",
       "16" : "resident 4681011200 fits",
       "24" : "resident 4681011200 fits",
       "32" : "resident 4681011200 fits"
     },
     "hy-mt2/hy-mt2-7b" : {
       "8" : "streamed 3522847744 refused",
-      "16" : "streamed 5703970304 refused",
-      "24" : "streamed 10502439936 refused",
+      "16" : "streamed 5267745792 fits",
+      "24" : "streamed 10066215424 fits",
       "32" : "resident 16609583104 fits"
     },
     "hyper-sd15-1step-lora/default" : {
@@ -764,16 +764,16 @@
       "32" : "resident 3510758100 fits"
     },
     "madlad400-3b-mt/madlad400-3b-mt" : {
-      "8" : "streamed 3712294164 refused",
-      "16" : "streamed 6703956325 refused",
+      "8" : "streamed 2796592128 refused",
+      "16" : "streamed 5432499906 fits",
       "24" : "resident 7209293824 fits",
       "32" : "resident 7209293824 fits"
     },
     "madlad400-7b-mt/madlad400-7b-mt" : {
       "8" : "streamed 5168505856 refused",
-      "16" : "streamed 7605241768 refused",
-      "24" : "streamed 12407904567 refused",
-      "32" : "resident 18826078208 refused"
+      "16" : "streamed 5336291328 fits",
+      "24" : "streamed 10306739585 fits",
+      "32" : "streamed 18411233087 fits"
     },
     "marigold-depth/default" : {
       "8" : "resident 16815827220 refused",
@@ -802,8 +802,8 @@
     "mistral-small-24b-instruct-2501/mistral-small-24b-instruct-2501" : {
       "8" : "streamed 8338327552 refused",
       "16" : "streamed 8338327552 refused",
-      "24" : "streamed 12784371712 refused",
-      "32" : "streamed 20564948992 refused"
+      "24" : "streamed 9449838592 fits",
+      "32" : "streamed 18341926912 fits"
     },
     "mixtral-8x7b-instruct/mixtral-8x7b-instruct-v0.1" : {
       "8" : "paged 3748143104 refused",
@@ -878,8 +878,8 @@
       "32" : "resident 2437360529 fits"
     },
     "nemotron-3-nano-4b/nvidia-nemotron-3-nano-4b-bf16" : {
-      "8" : "streamed 4579912516 refused",
-      "16" : "streamed 7573309089 refused",
+      "8" : "streamed 4114095616 refused",
+      "16" : "streamed 5328261656 fits",
       "24" : "resident 10100888768 fits",
       "32" : "resident 10100888768 fits"
     },
@@ -891,9 +891,9 @@
     },
     "nemotron-nano-2/nvidia-nemotron-nano-9b-v2" : {
       "8" : "streamed 5370269440 refused",
-      "16" : "streamed 7608720040 refused",
-      "24" : "streamed 12554664352 refused",
-      "32" : "resident 20208102400 refused"
+      "16" : "streamed 5370269440 fits",
+      "24" : "streamed 10081692196 fits",
+      "32" : "streamed 18324932731 fits"
     },
     "nllb-200-1.3b/nllb-200-1.3b" : {
       "8" : "resident 8631755964 refused",
@@ -926,22 +926,22 @@
       "32" : "resident 16859969949 fits"
     },
     "open-jev-2b/open-jev-2b" : {
-      "8" : "streamed 4428456519 refused",
-      "16" : "resident 6590322125 refused",
+      "8" : "streamed 4079048653 refused",
+      "16" : "streamed 5341646871 fits",
       "24" : "resident 6590322125 fits",
       "32" : "resident 6590322125 fits"
     },
     "open-jev-9b/open-jev-9b" : {
       "8" : "streamed 6791095917 refused",
       "16" : "streamed 6791095917 refused",
-      "24" : "streamed 10690008787 refused",
-      "32" : "streamed 18901493441 refused"
+      "24" : "streamed 10257825385 fits",
+      "32" : "streamed 18469310038 fits"
     },
     "open-jev-27b-v1.1/open-jev-27b-v1.1" : {
       "8" : "streamed 11297279021 refused",
       "16" : "streamed 11297279021 refused",
-      "24" : "streamed 12830371757 refused",
-      "32" : "streamed 21199828270 refused"
+      "24" : "streamed 11297279021 refused",
+      "32" : "streamed 18156389538 fits"
     },
     "open-jev-deberta-v3-large/open-jev-deberta-v3-large" : {
       "8" : "resident 3010076676 refused",
@@ -1024,8 +1024,8 @@
     "pixtral-12b/pixtral-12b" : {
       "8" : "streamed 10632904704 refused",
       "16" : "streamed 10632904704 refused",
-      "24" : "streamed 10632904704 refused",
-      "32" : "streamed 19357384704 refused"
+      "24" : "streamed 9805025280 fits",
+      "32" : "streamed 18266824704 fits"
     },
     "pose-simplebaseline/default" : {
       "8" : "resident 229426521 fits",
@@ -1058,28 +1058,28 @@
       "32" : "paged 11503870848 fits"
     },
     "qwen3-0.6b/qwen3-0.6b" : {
-      "8" : "resident 4271505408 refused",
+      "8" : "streamed 3453496320 refused",
       "16" : "resident 4271505408 fits",
       "24" : "resident 4271505408 fits",
       "32" : "resident 4271505408 fits"
     },
     "qwen3-1.7b/qwen3-1.7b" : {
-      "8" : "streamed 5212536320 refused",
-      "16" : "resident 7326648320 refused",
+      "8" : "streamed 4709176320 refused",
+      "16" : "streamed 5413880320 fits",
       "24" : "resident 7326648320 fits",
       "32" : "resident 7326648320 fits"
     },
     "qwen3-4b/qwen3-4b" : {
-      "8" : "streamed 5882963456 refused",
-      "16" : "streamed 8910887936 refused",
-      "24" : "resident 12140674048 refused",
+      "8" : "streamed 5277378560 refused",
+      "16" : "streamed 5277378560 fits",
+      "24" : "streamed 10122057728 fits",
       "32" : "resident 12140674048 fits"
     },
     "qwen3-14b/qwen3-14b" : {
       "8" : "streamed 6756551680 refused",
       "16" : "streamed 6756551680 refused",
-      "24" : "streamed 11380918784 refused",
-      "32" : "streamed 19969029120 refused"
+      "24" : "streamed 10059671040 fits",
+      "32" : "streamed 17987157504 fits"
     },
     "qwen3-30b-a3b/qwen3-30b-a3b" : {
       "8" : "paged 3484839936 refused",
@@ -1090,8 +1090,8 @@
     "qwen3-32b/qwen3-32b" : {
       "8" : "streamed 9000504320 refused",
       "16" : "streamed 9000504320 refused",
-      "24" : "streamed 12901291008 refused",
-      "32" : "streamed 20702864384 refused"
+      "24" : "streamed 9975700992 fits",
+      "32" : "streamed 17777274368 fits"
     },
     "qwen3-embedding-0.6b/qwen3-embedding-0.6b" : {
       "8" : "resident 3475722240 refused",
@@ -1101,27 +1101,27 @@
     },
     "qwen3-vl-2b/qwen3-vl-2b-instruct" : {
       "8" : "streamed 6090610688 refused",
-      "16" : "streamed 8104050688 refused",
-      "24" : "resident 7070490624 fits",
+      "16" : "streamed 5359066624 fits",
+      "24" : "streamed 10117490688 fits",
       "32" : "resident 11325554688 fits"
     },
     "qwen3-vl-8b/qwen3-vl-8b-instruct" : {
       "8" : "streamed 10216094656 refused",
       "16" : "streamed 10216094656 refused",
-      "24" : "streamed 10987880384 refused",
-      "32" : "streamed 19477523392 refused"
+      "24" : "streamed 10216094656 fits",
+      "32" : "streamed 17933951936 fits"
     },
     "qwen3-vl-30b-a3b/qwen3-vl-30b-a3b-instruct" : {
       "8" : "paged 11134325696 refused",
       "16" : "paged 11134325696 refused",
-      "24" : "paged 12128836883 refused",
-      "32" : "paged 16217392480 fits"
+      "24" : "paged 11134325696 refused",
+      "32" : "paged 14809679200 fits"
     },
     "qwen3-vl-32b/qwen3-vl-32b-instruct" : {
       "8" : "streamed 14061259712 refused",
       "16" : "streamed 14061259712 refused",
-      "24" : "streamed 14061259712 refused",
-      "32" : "streamed 19912439744 refused"
+      "24" : "streamed 9759066592 fits",
+      "32" : "streamed 17962046400 fits"
     },
     "qwen3-vl-embedding-2b/qwen3-vl-embedding-2b" : {
       "8" : "resident 9220014080 refused",
@@ -1136,28 +1136,28 @@
       "32" : "resident 9225256960 fits"
     },
     "qwen3.5-2b/qwen3.5-2b" : {
-      "8" : "streamed 3597530496 refused",
-      "16" : "resident 5873544896 refused",
+      "8" : "streamed 3362271424 refused",
+      "16" : "streamed 5423911200 fits",
       "24" : "resident 5873544896 fits",
       "32" : "resident 5873544896 fits"
     },
     "qwen3.5-9b/qwen3.5-9b" : {
       "8" : "streamed 7787749216 refused",
       "16" : "streamed 7787749216 refused",
-      "24" : "streamed 11254478684 refused",
-      "32" : "streamed 19465963337 refused"
+      "24" : "streamed 9957928478 fits",
+      "32" : "streamed 18169413128 fits"
     },
     "qwen3.5/qwen3.5-4b" : {
       "8" : "streamed 3586579840 refused",
-      "16" : "streamed 6044799065 refused",
+      "16" : "streamed 5375957990 fits",
       "24" : "resident 10274990592 fits",
       "32" : "resident 10274990592 fits"
     },
     "qwen3.8-27b/qwen3.8-27b" : {
       "8" : "streamed 10299012448 refused",
       "16" : "streamed 10299012448 refused",
-      "24" : "streamed 11832105184 refused",
-      "32" : "streamed 19440702014 refused"
+      "24" : "streamed 10299012448 fits",
+      "32" : "streamed 17918982648 fits"
     },
     "qwen4-exp/qwen3.8-flash-next" : {
       "8" : "paged 113374887928 refused",
@@ -1581,27 +1581,27 @@
     },
     "sd3-medium/default" : {
       "8" : "streamed 20430446592 refused",
-      "16" : "staged 20430446592 refused",
-      "24" : "staged 20430446592 refused",
-      "32" : "resident 24935627532 refused"
+      "16" : "streamed 20430446592 refused",
+      "24" : "streamed 20430446592 refused",
+      "32" : "staged 20430446592 refused"
     },
     "sd3.5-large-turbo/default" : {
       "8" : "streamed 20432543744 refused",
       "16" : "streamed 20432543744 refused",
       "24" : "streamed 20432543744 refused",
-      "32" : "staged 24262522124 refused"
+      "32" : "streamed 20432543744 refused"
     },
     "sd3.5-large/default" : {
       "8" : "streamed 20432543744 refused",
       "16" : "streamed 20432543744 refused",
       "24" : "streamed 20432543744 refused",
-      "32" : "staged 24262522124 refused"
+      "32" : "streamed 20432543744 refused"
     },
     "sd3/default" : {
       "8" : "streamed 20430446592 refused",
-      "16" : "staged 20430446592 refused",
-      "24" : "staged 20430446592 refused",
-      "32" : "resident 25705053196 refused"
+      "16" : "streamed 20430446592 refused",
+      "24" : "streamed 20430446592 refused",
+      "32" : "staged 20430446592 refused"
     },
     "sdxl-lightning-4step-lora/default" : {
       "8" : "resident 18973054924 refused",
@@ -1616,15 +1616,15 @@
       "32" : "resident 18309779372 fits"
     },
     "seed-x/seed-x-instruct-7b" : {
-      "8" : "streamed 2968395776 refused",
-      "16" : "streamed 6021963776 refused",
-      "24" : "streamed 10820427776 refused",
+      "8" : "streamed 2532171776 refused",
+      "16" : "streamed 5149515776 fits",
+      "24" : "streamed 9947979776 fits",
       "32" : "resident 15618891776 fits"
     },
     "seed-x/seed-x-ppo-7b" : {
-      "8" : "streamed 2968395776 refused",
-      "16" : "streamed 6021963776 refused",
-      "24" : "streamed 10820427776 refused",
+      "8" : "streamed 2532171776 refused",
+      "16" : "streamed 5149515776 fits",
+      "24" : "streamed 9947979776 fits",
       "32" : "resident 15618891776 fits"
     },
     "segformer-b0/default" : {
@@ -1827,8 +1827,8 @@
     },
     "stable-audio-open-1.0/1.0" : {
       "8" : "staged 11296754696 refused",
-      "16" : "resident 11736855048 refused",
-      "24" : "resident 11736855048 refused",
+      "16" : "staged 11296754696 refused",
+      "24" : "staged 11296754696 refused",
       "32" : "resident 11736855048 fits"
     },
     "stable-diffusion-2-1-base/default" : {
@@ -1959,21 +1959,21 @@
     },
     "translategemma/translategemma-4b-it" : {
       "8" : "streamed 3384902368 refused",
-      "16" : "streamed 6216380128 refused",
+      "16" : "streamed 5272554208 fits",
       "24" : "resident 9425388256 fits",
       "32" : "resident 9425388256 fits"
     },
     "translategemma/translategemma-12b-it" : {
       "8" : "streamed 4427177184 refused",
-      "16" : "streamed 5772071136 refused",
-      "24" : "streamed 10703348960 refused",
-      "32" : "streamed 18772712672 refused"
+      "16" : "streamed 5323773152 fits",
+      "24" : "streamed 10255050976 fits",
+      "32" : "streamed 18324414688 fits"
     },
     "translategemma/translategemma-27b-it" : {
       "8" : "streamed 6879364320 refused",
       "16" : "streamed 6879364320 refused",
-      "24" : "streamed 11834147040 refused",
-      "32" : "streamed 19266321120 refused"
+      "24" : "streamed 10182552800 fits",
+      "32" : "streamed 18440524000 fits"
     },
     "trellis-image-large/default" : {
       "8" : "staged 6858156913 refused",
@@ -2183,7 +2183,7 @@
       "8" : "staged 19470458880 refused",
       "16" : "staged 19470458880 refused",
       "24" : "staged 19470458880 refused",
-      "32" : "resident 25654016204 refused"
+      "32" : "staged 19470458880 refused"
     },
     "wan2.1-t2v-14b/default" : {
       "8" : "staged 65770174668 refused",

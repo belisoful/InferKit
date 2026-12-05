@@ -374,6 +374,10 @@ public final class NFKMLXMusicBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public let residency: NFKMLXResidency
 
+    /// The ``NFKMLXResidencyBudget/loadOverhead`` of the build, which each run's plan holds beside the
+    /// stages.
+    private let loadOverhead = NFKMLXResidencyBudget.loadOverhead
+
     /// - Parameters:
     ///   - directoryURL: the release tree (`language_model/`, `rvq_depth_decoder/`,
     ///     `condition_encoder/`, `transformer/`, `vocoder/`, and the byte-level tokenizer files
@@ -430,11 +434,13 @@ public final class NFKMLXMusicBackend: NSObject, NFKInferenceBackend {
         let outputDirectory = self.outputDirectory
         let stages = self.stages
         let residency = self.residency
+        let loadOverhead = self.loadOverhead
         Task.detached(priority: .userInitiated) {
             do {
-                if let result = try NFKMLXMusicBackend.run(request, directoryURL: directoryURL,
-                                                           outputDirectory: outputDirectory,
-                                                           stages: stages, residency: residency, job: job) {
+                if let result = try NFKMLXResidencyBudget.holdingLoadOverhead(loadOverhead, {
+                    try NFKMLXMusicBackend.run(request, directoryURL: directoryURL, outputDirectory: outputDirectory,
+                                               stages: stages, residency: residency, job: job)
+                }) {
                     job.finish(with: result)
                 }
             } catch {

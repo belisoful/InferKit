@@ -98,6 +98,11 @@ static const NSInteger NFKTestGiB = (NSInteger)1 << 30;
 // One stage of 41 GiB whose routed experts are 32 GiB, with a residency option.
 - (NFKModelDescriptor *)mixtureOfExperts
 {
+	return [self mixtureOfExpertsWithOverhead:0];
+}
+
+- (NFKModelDescriptor *)mixtureOfExpertsWithOverhead:(NSInteger)overhead
+{
 	NSInteger stored = 41 * NFKTestGiB;
 	NFKModelStageFacts *stage = [[NFKModelStageFacts alloc] initWithIdentifier:@"decoder" title:nil
 														  byteCountByPrecision:@{ NFKModelPrecisionCheckpoint: @(stored) }
@@ -107,7 +112,7 @@ static const NSInteger NFKTestGiB = (NSInteger)1 << 30;
 															  widenedPrecision:nil extensions:nil];
 	NFKModelMemoryFacts *facts = [[NFKModelMemoryFacts alloc] initWithStages:@[ stage ] keyValueByteCountPerToken:nil
 													boundedKeyValueByteCount:nil maximumContextLength:nil vocabularySize:nil
-													   loadOverheadByteCount:0 basis:nil extensions:nil];
+													   loadOverheadByteCount:overhead basis:nil extensions:nil];
 	NFKModelVariant *variant = [[NFKModelVariant alloc] initWithIdentifier:@"base" displayName:nil isDefault:YES
 															  registryName:nil source:nil downloadByteCount:nil
 														 residentByteCount:nil peakByteCount:nil parameterCount:nil
@@ -139,6 +144,11 @@ static const NSInteger NFKTestGiB = (NSInteger)1 << 30;
 // Where the stage states its layers' total, 16 GiB, the other 4 GiB lie outside the layers.
 - (NFKModelDescriptor *)layeredStackStatingItsLayerTotal:(BOOL)statesTotal
 {
+	return [self layeredStackStatingItsLayerTotal:statesTotal overhead:0];
+}
+
+- (NFKModelDescriptor *)layeredStackStatingItsLayerTotal:(BOOL)statesTotal overhead:(NSInteger)overhead
+{
 	NFKModelStageFacts *stage = [[NFKModelStageFacts alloc]
 			initWithIdentifier:@"decoder" title:nil
 		  byteCountByPrecision:@{ NFKModelPrecisionCheckpoint: @(20 * NFKTestGiB) }
@@ -148,7 +158,7 @@ static const NSInteger NFKTestGiB = (NSInteger)1 << 30;
 			  widenedPrecision:nil extensions:nil];
 	NFKModelMemoryFacts *facts = [[NFKModelMemoryFacts alloc] initWithStages:@[ stage ] keyValueByteCountPerToken:nil
 													boundedKeyValueByteCount:nil maximumContextLength:nil vocabularySize:nil
-													   loadOverheadByteCount:0 basis:nil extensions:nil];
+													   loadOverheadByteCount:overhead basis:nil extensions:nil];
 	NFKModelVariant *variant = [[NFKModelVariant alloc] initWithIdentifier:@"base" displayName:nil isDefault:YES
 															  registryName:nil source:nil downloadByteCount:nil
 														 residentByteCount:nil peakByteCount:nil parameterCount:nil
@@ -1373,6 +1383,89 @@ static const NSInteger NFKTestGiB = (NSInteger)1 << 30;
 	XCTAssertEqual(stated.residentByteCount, 8 * NFKTestGiB, @"4 GiB outside the layers and the two in flight");
 	NFKModelMemoryEstimate *unstated = [self estimateOf:[self layeredStackStatingItsLayerTotal:NO] options:streamed];
 	XCTAssertEqual(unstated.residentByteCount, 4 * NFKTestGiB, @"every layer sized as the largest");
+}
+
+// 20 GiB of weights hold resident in a 27.2 GiB budget beside its 4 GiB reserve; a 4 GiB overhead does not.
+// Streamed, the layers leave room for the overhead: 8 GiB outside and in flight plus the first six layers,
+// 10 GiB, under the 11.2 GiB the budget leaves.
+- (void)testAnAutomaticPlacementStreamsWhereTheOverheadDoesNotFitResident
+{
+	NFKModelMemoryBudget *budget = [NFKModelMemoryBudget budgetWithWorkingSetByteCount:32 * NFKTestGiB];
+	NFKModelMemoryEstimate *light = [[self layeredStackStatingItsLayerTotal:YES overhead:0]
+									 estimatedMemoryForOptions:@{} memoryBudget:budget error:NULL];
+	XCTAssertEqualObjects(light.residency, NFKModelResidencyResident);
+	XCTAssertTrue(light.fits);
+
+	NFKModelMemoryEstimate *heavy = [[self layeredStackStatingItsLayerTotal:YES overhead:4 * NFKTestGiB]
+									 estimatedMemoryForOptions:@{} memoryBudget:budget error:NULL];
+	XCTAssertEqualObjects(heavy.requestedResidency, NFKModelResidencyAutomatic);
+	XCTAssertEqualObjects(heavy.residency, NFKModelResidencyStreamed);
+	XCTAssertEqual(heavy.residentByteCount, 18 * NFKTestGiB);
+	XCTAssertEqual(heavy.peakByteCount, 22 * NFKTestGiB);
+	XCTAssertTrue(heavy.fits, @"%@", heavy.reason);
+}
+
+// An explicit residency is not exchanged for another, and its plan holds the overhead too: resident is
+// refused with its overhead, and streamed holds what automatic holds, the room a load built from the
+// automatic estimate's residency plans.
+- (void)testAnExplicitResidencyKeepsItsPlacementAndHoldsTheOverheadBesideIt
+{
+	NFKModelMemoryBudget *budget = [NFKModelMemoryBudget budgetWithWorkingSetByteCount:32 * NFKTestGiB];
+	NFKModelDescriptor *heavy = [self layeredStackStatingItsLayerTotal:YES overhead:4 * NFKTestGiB];
+	NFKModelMemoryEstimate *resident = [heavy estimatedMemoryForOptions:@{ NFKModelLoadOptionResidency: NFKModelResidencyResident }
+														   memoryBudget:budget error:NULL];
+	XCTAssertEqualObjects(resident.residency, NFKModelResidencyResident);
+	XCTAssertEqual(resident.peakByteCount, 24 * NFKTestGiB);
+	XCTAssertFalse(resident.fits);
+	NFKModelMemoryEstimate *streamed = [heavy estimatedMemoryForOptions:@{ NFKModelLoadOptionResidency: NFKModelResidencyStreamed }
+														   memoryBudget:budget error:NULL];
+	XCTAssertEqualObjects(streamed.residency, NFKModelResidencyStreamed);
+	XCTAssertEqual(streamed.residentByteCount, 18 * NFKTestGiB);
+	XCTAssertTrue(streamed.fits, @"%@", streamed.reason);
+}
+
+// The plan a loader makes from the same stages, budget, and overhead is the plan the estimate states.
+- (void)testAnEstimateStatesThePlanOfItsStagesWithItsOverhead
+{
+	NSMutableArray<NSNumber *> *layers = [NSMutableArray arrayWithArray:@[ @(2 * NFKTestGiB), @(2 * NFKTestGiB) ]];
+	for (NSInteger index = 2; index < 10; index += 1) {
+		[layers addObject:@(3 * NFKTestGiB / 2)];
+	}
+	NFKModelStageFootprint *stage = [[NFKModelStageFootprint alloc] initWithByteCount:20 * NFKTestGiB pageableByteCount:0
+																	 widenedByteCount:nil layerByteCounts:layers];
+	NFKModelMemoryBudget *budget = [NFKModelMemoryBudget budgetWithWorkingSetByteCount:32 * NFKTestGiB];
+	NFKModelDescriptor *heavy = [self layeredStackStatingItsLayerTotal:YES overhead:4 * NFKTestGiB];
+	for (NSString *residency in @[ NFKModelResidencyAutomatic, NFKModelResidencyStreamed ]) {
+		NFKModelMemoryEstimate *estimate = [heavy estimatedMemoryForOptions:@{ NFKModelLoadOptionResidency: residency }
+															   memoryBudget:budget error:NULL];
+		NFKModelResidencyPlan *plan = [NFKModelResidencyPlan planForStages:@[ stage ] residency:residency
+																	budget:budget.byteCount overhead:4 * NFKTestGiB
+																	 error:NULL];
+		XCTAssertEqualObjects(plan.residency, estimate.residency, @"%@", residency);
+		NSRange held = [plan heldLayerRangeOfStageAtIndex:0 footprint:stage];
+		NSInteger bytes = stage.streamedMinimumByteCount;
+		for (NSUInteger layer = held.location; layer < NSMaxRange(held); layer += 1) {
+			bytes += layers[layer].integerValue;
+		}
+		XCTAssertEqual(MIN(bytes, stage.byteCount), estimate.residentByteCount, @"%@", residency);
+	}
+	XCTAssertEqualObjects([NFKModelResidencyPlan planForStages:@[ stage ] residency:NFKModelResidencyAutomatic
+														budget:budget.byteCount error:NULL].residency,
+						  NFKModelResidencyResident, @"without the overhead the stage holds resident");
+}
+
+// 41 GiB hold resident in a 54.4 GiB budget beside its 4 GiB reserve; a 10 GiB overhead does not, so the
+// experts page, and the cache takes half of what the 9 GiB unpaged, the reserve, and the overhead leave.
+- (void)testAnAutomaticPlacementPagesWhereTheOverheadDoesNotFitResident
+{
+	NFKModelMemoryBudget *budget = [NFKModelMemoryBudget budgetWithWorkingSetByteCount:64 * NFKTestGiB];
+	NFKModelMemoryEstimate *estimate = [[self mixtureOfExpertsWithOverhead:10 * NFKTestGiB]
+										estimatedMemoryForOptions:@{} memoryBudget:budget error:NULL];
+	XCTAssertEqualObjects(estimate.residency, NFKModelResidencyPaged);
+	NSInteger cache = (budget.byteCount - budget.reserveByteCount - 9 * NFKTestGiB - 10 * NFKTestGiB) / 2;
+	XCTAssertEqualObjects(estimate.components[NFKModelMemoryComponentExpertCache], @(cache));
+	XCTAssertEqual(estimate.peakByteCount, 9 * NFKTestGiB + cache + 10 * NFKTestGiB);
+	XCTAssertTrue(estimate.fits, @"%@", estimate.reason);
 }
 
 - (void)testAStageWidensWhereTheWiderPrecisionFits

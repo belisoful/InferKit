@@ -160,9 +160,23 @@ With the figures, the variants refused at their defaults went from 145 / 80 / 41
 251 / 143 / 98 / 58 of 411 at 8 / 16 / 24 / 32 GB, and with the prefill figures from 252 / 144 / 99 / 58 to
 253 / 146 / 98 / 54 of 412, and with the Qwen3.5 figures to 253 / 146 / 97 / 54: Qwen3.5 4B fits resident at
 24 GB. Codestral Mamba and Nemotron Nano 2 counted no overhead before theirs was
-measured, so each is now refused at more sizes: Codestral at 8, 16, and 24 GB, and Nemotron Nano 2 at 16,
-24, and 32 GB. At 32 GB the estimate places Nemotron Nano 2 resident by its weights alone (17.8 GB) and
-then refuses the placement with its overhead, where a streamed placement fits.
+measured, so each was then refused at more sizes: Codestral at 8, 16, and 24 GB, and Nemotron Nano 2 at
+16, 24, and 32 GB.
+
+The planner counts the overhead (`Docs/model-catalog.md`, "The residency planner"). Before, the estimate
+placed by the weights alone and added the overhead after: Nemotron Nano 2 9B at 32 GB was placed resident
+(17.8 GB) and refused, and a streamed stage filled the budget with layers and left no room for the
+overhead. With the overhead counted, the refused variants went from 271 / 164 / 114 / 54 to
+269 / 143 / 88 / 33 of 430. Seventy tier cells turn from refused to fitting; 65 of them stream, among
+them Nemotron Nano 2 at 16, 24, and 32 GB and Codestral Mamba at 16 and 24 GB.
+
+A catalog build sets the variant's overhead as `NFKMLXResidencyBudget.loadOverhead`, a task-local value
+that every `NFKMLXResidencyBudget.plan` in the factory reads, the build after an unload included. A load
+therefore takes the placement its estimate states (`NFKMLXModelBuilderTests`). Under `.automatic`,
+`NFKMLXLayerStream.plannedLayers` and MADLAD plan before their resident check when an overhead is set,
+DeepSeek counts it before holding its experts stored, and Music 3 takes it at build for the plan it
+makes on each run. A load outside the catalog (a factory called directly, `NFKMLXHub`) plans with no
+overhead, as before.
 
 Twenty variants take no figure because their reference request exceeds a Mac. Their defaults need
 tiling or a shorter input:

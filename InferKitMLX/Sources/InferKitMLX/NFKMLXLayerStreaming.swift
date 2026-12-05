@@ -434,13 +434,15 @@ extension NFKMLXLayerStream {
     ///
     /// @discussion `.automatic` holds the stage whole where `fitsWhole`, the check every resident load
     /// makes, passes, so a release that loaded before loads the same way, and plans a stream only where
-    /// that check fails. `.streamed` always plans. Every other residency holds the stage whole, and the
+    /// that check fails. With a ``NFKMLXResidencyBudget/loadOverhead`` it plans first, and streams where
+    /// the stage and the overhead do not fit whole. `.streamed` always plans. Every other residency holds the stage whole, and the
     /// check refuses a release that does not fit. The plan holds the first layers that fit `budget`
     /// beside everything else and streams the rest.
     static func plannedLayers(residency: NFKMLXResidency, budget: Int, footprint: () throws -> NFKMLXStageFootprint,
                               fitsWhole: () throws -> Void) throws -> Set<Int> {
         switch residency {
-        case .automatic where (try? fitsWhole()) != nil, .resident, .staged, .paged:
+        case .automatic where NFKMLXResidencyBudget.loadOverhead == 0 && (try? fitsWhole()) != nil,
+             .resident, .staged, .paged:
             try fitsWhole()
             return []
         case .automatic, .streamed:

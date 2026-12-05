@@ -286,6 +286,128 @@ final class NFKMLXModelBuilderTests: XCTestCase {
         XCTAssertEqual(log.all.first?.precision, .float32)
     }
 
+    // MARK: The load overhead
+
+    private static let overheadBytes = 4 << 30
+
+    /// A 20 GiB stage of ten layers, 16 GiB of them in layers led by two of 2 GiB: the footprint a loader
+    /// reads and the catalog's memory facts for the same release, with a 4 GiB load overhead.
+    private static var layeredFootprint: NFKMLXStageFootprint {
+        let gib = 1 << 30
+        return NFKMLXStageFootprint(bytes: 20 * gib, layerBytes: [2 * gib, 2 * gib] + Array(repeating: 3 * gib / 2, count: 8))
+    }
+
+    /// A catalog holding one MLX descriptor named `registryName` over the layered release, with a residency
+    /// choice its memory model reads.
+    private func layeredCatalog(registryName: String) -> NFKModelCatalog {
+        let gib = 1 << 30
+        let stage = NFKModelStageFacts(identifier: "decoder", title: nil,
+                                       byteCountByPrecision: [NFKModelPrecisionCheckpoint: NSNumber(value: 20 * gib)],
+                                       quantizableElementCount: 0, pageableByteCountByPrecision: nil, layerCount: 10,
+                                       largestLayerByteCountByPrecision: [NFKModelPrecisionCheckpoint: NSNumber(value: 2 * gib)],
+                                       layerByteCountByPrecision: [NFKModelPrecisionCheckpoint: NSNumber(value: 16 * gib)],
+                                       widenedPrecision: nil, extensions: nil)
+        let facts = NFKModelMemoryFacts(stages: [stage], keyValueByteCountPerToken: nil, boundedKeyValueByteCount: nil,
+                                        maximumContextLength: nil, vocabularySize: nil,
+                                        loadOverheadByteCount: Self.overheadBytes, basis: nil, extensions: nil)
+        let variant = NFKModelVariant(identifier: "default", displayName: nil, isDefault: true, registryName: nil,
+                                      source: nil, downloadByteCount: nil, residentByteCount: nil, peakByteCount: nil,
+                                      parameterCount: nil, precision: NFKModelPrecisionBFloat16, minimumMemoryByteCount: nil,
+                                      license: nil, memoryFacts: facts, extensions: nil)
+        let residency = NFKModelOption(key: NFKModelLoadOptionResidency, kind: NFKModelOptionKindChoice, title: "Residency",
+                                       help: nil, defaultValue: NFKModelResidencyAutomatic, minimum: nil, maximum: nil,
+                                       step: nil,
+                                       choices: [NFKModelResidencyAutomatic, NFKModelResidencyResident,
+                                                 NFKModelResidencyStreamed].map {
+                                           NFKModelOptionChoice(value: $0, title: nil, extensions: nil)
+                                       },
+                                       stage: NFKModelOptionStageLoad, group: nil, extensions: nil)
+        let model = NFKModelMemoryModel(precisionOptionKey: nil, quantizationBitsOptionKey: nil,
+                                        quantizationGroupSizeOptionKey: nil, contextLengthOptionKey: nil,
+                                        cacheBitsOptionKey: nil, cacheGroupSizeOptionKey: nil, draftOptionKey: nil,
+                                        draftBitsOptionKey: nil, residencyOptionKey: NFKModelLoadOptionResidency,
+                                        adaptersOptionKey: nil, cacheStage: nil, draftStage: nil, adapterStage: nil,
+                                        stagePrecisions: nil, extensions: nil)
+        let descriptor = NFKModelDescriptor(identifier: "builder-test-layered", displayName: "Builder test", family: "test",
+                                            summary: nil, engine: NFKModelEngineMLX, registryName: registryName,
+                                            providerClassName: nil, tasks: [NFKModelTaskTextGeneration],
+                                            inputModalities: nil, outputModalities: nil, inputs: nil, outputs: nil,
+                                            options: [residency], variants: [variant], license: nil, requirements: nil,
+                                            residencies: nil, memoryModel: model, presets: nil, standIn: false,
+                                            introducedVersion: nil, extensions: nil)
+        let catalog = NFKModelCatalog()
+        catalog.addDescriptor(descriptor)
+        return catalog
+    }
+
+    /// What each build's plan held, from any thread: the residency, the bytes of the layered stage, and the
+    /// overhead the factory planned beside it.
+    private final class NFKMLXPlanLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var plans = [(residency: String, bytes: Int, overhead: Int)]()
+
+        func record(_ plan: NFKMLXResidencyPlan, of stage: NFKMLXStageFootprint) {
+            let held = plan.streams(0)
+                ? min(stage.bytes, stage.streamedMinimumBytes + stage.layerBytes[plan.heldLayers(0, of: stage)].reduce(0, +))
+                : stage.bytes
+            let entry = (plan.core.residency, held, NFKMLXResidencyBudget.loadOverhead)
+            lock.withLock { plans.append(entry) }
+        }
+
+        var all: [(residency: String, bytes: Int, overhead: Int)] { lock.withLock { plans } }
+    }
+
+    /// Registers a factory that plans the layered release against `budget` as its options' residency says.
+    private func registerLayered(budget: Int, log: NFKMLXPlanLog) {
+        NFKMLXModelRegistry.register(name: Self.plainName, consumes: [NFKModelLoadOptionResidency]) { _, options in
+            let stage = Self.layeredFootprint
+            log.record(try NFKMLXResidencyBudget.plan([stage], residency: options.residency, budget: budget), of: stage)
+            return NFKMLXBuilderTestBackend(options: options)
+        }
+    }
+
+    // The layered release's weights hold resident in a 32 GiB working set's budget, and with the overhead
+    // they do not. A catalog build plans what the catalog's estimate states, under automatic and under the
+    // explicit streamed residency a server passes on from that estimate.
+    func testACatalogLoadPlansThePlacementItsEstimateStates() throws {
+        NFKMLXModelDescriptors.registerBackendBuilder()
+        let budget = NFKModelMemoryBudget(workingSetByteCount: 32 << 30)
+        let log = NFKMLXPlanLog()
+        registerLayered(budget: budget.byteCount, log: log)
+        let catalog = layeredCatalog(registryName: Self.plainName)
+        let descriptor = try XCTUnwrap(catalog.descriptor(withIdentifier: "builder-test-layered"))
+        for residency in [NFKModelResidencyAutomatic, NFKModelResidencyStreamed] {
+            let options: [String: Any] = [NFKModelLoadOptionResidency: residency]
+            let estimate = try descriptor.estimatedMemory(forOptions: options, memoryBudget: budget)
+            XCTAssertEqual(estimate.residency, NFKModelResidencyStreamed, residency)
+            XCTAssertTrue(estimate.fits, "\(residency): \(estimate.reason ?? "")")
+            _ = try catalog.backend(forModelIdentifier: "builder-test-layered",
+                                    options: options.merging([NFKModelLoadOptionIgnoreMemoryBudget: true] as [String: Any]) { $1 },
+                                    location: nil)
+            let planned = try XCTUnwrap(log.all.last)
+            XCTAssertEqual(planned.overhead, Self.overheadBytes, residency)
+            XCTAssertEqual(planned.residency, estimate.residency, residency)
+            XCTAssertEqual(planned.bytes, estimate.residentByteCount, residency)
+        }
+        XCTAssertEqual(try NFKMLXResidencyBudget.plan([Self.layeredFootprint], residency: .automatic,
+                                                      budget: budget.byteCount).core.residency,
+                       NFKModelResidencyResident, "a plan outside a catalog build holds no overhead")
+    }
+
+    func testAReloadPlansWithTheOverheadOfTheFirstBuild() throws {
+        try requireMLXRuntime()
+        let log = NFKMLXPlanLog()
+        registerLayered(budget: NFKModelMemoryBudget(workingSetByteCount: 32 << 30).byteCount, log: log)
+        var options = NFKMLXLoadOptions()
+        options.loadOverheadBytes = Self.overheadBytes
+        let backend = try NFKMLXModelRegistry.backend(named: Self.plainName, weightsURL: placeholderURL, loadOptions: options)
+        backend.unload?()
+        var error: NSError?
+        XCTAssertTrue(NFKInferencePrepare(backend, &error), "\(String(describing: error))")
+        XCTAssertEqual(log.all.map(\.overhead), [Self.overheadBytes, Self.overheadBytes])
+        XCTAssertEqual(log.all.map(\.residency), [NFKModelResidencyStreamed, NFKModelResidencyStreamed])
+    }
+
     func testAnUnregisteredNameIsRefusedWithNoBuilder() throws {
         NFKMLXModelDescriptors.registerBackendBuilder()
         let catalog = catalog(registryName: "builder-test-unregistered")

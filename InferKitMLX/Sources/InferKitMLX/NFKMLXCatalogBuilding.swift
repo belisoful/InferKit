@@ -23,7 +23,9 @@ extension NFKMLXModelDescriptors {
     /// 2. locates a draft model under `NFKModelLoadOptionDraftModel` through the request's catalog;
     /// 3. builds through the registry with the request's load options as ``NFKMLXLoadOptions``, from the
     ///    request's location, and sets the property options on the backend the factory returns, except
-    ///    those the factory consumes, which it read as arguments.
+    ///    those the factory consumes, which it read as arguments. The factory's residency plans hold the
+    ///    load overhead the estimate counts (``NFKMLXResidencyBudget/loadOverhead``), so the load takes
+    ///    the placement the estimate states.
     ///
     /// A backend built from a location unloads and builds again with the same options, setting the
     /// property options again. Its `loadOptionValues` reports the load options as requested, and its
@@ -49,12 +51,32 @@ extension NFKMLXModelDescriptors {
         }
         let draftURL = try NFKMLXLoadOptions.draftLocation(request.loadOptions[NFKModelLoadOptionDraftModel],
                                                             in: request.catalog)
-        let options = NFKMLXLoadOptions(request.loadOptions, draftURL: draftURL)
+        var options = NFKMLXLoadOptions(request.loadOptions, draftURL: draftURL)
+        options.loadOverheadBytes = loadOverheadBytes(of: request)
         let consumed = NFKMLXModelRegistry.consumedOptionKeys(forModelNamed: name)
         return try NFKMLXModelRegistry.backend(named: name, weightsURL: request.location, loadOptions: options,
                                                listing: request.variant?.source?.localFilePaths ?? []) {
             try applyPropertyOptions(of: request, to: $0, skipping: consumed)
         }
+    }
+
+    /// The load overhead the request's estimate counts: its `NFKModelMemoryComponentLoadOverhead`, else the
+    /// variant's measured `loadOverheadByteCount`, else what its declared peak holds beyond its resident
+    /// bytes.
+    static func loadOverheadBytes(of request: NFKModelBuildRequest) -> Int {
+        if let counted = request.memoryEstimate?.components[NFKModelMemoryComponentLoadOverhead] {
+            return counted.intValue
+        }
+        guard let variant = request.variant else {
+            return 0
+        }
+        if let facts = variant.memoryFacts {
+            return facts.loadOverheadByteCount
+        }
+        guard let resident = variant.residentByteCount?.intValue else {
+            return 0
+        }
+        return max(0, (variant.peakByteCount?.intValue ?? resident) - resident)
     }
 
     /// Registers the builder of the MLX engine's descriptors with the model catalog, so a descriptor of the

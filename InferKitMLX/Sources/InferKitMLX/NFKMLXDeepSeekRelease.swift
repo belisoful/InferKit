@@ -640,8 +640,9 @@ public extension NFKMLXDeepSeek {
     ///   to fit.
     /// - `.paged` → ``NFKMLXDeepSeekPaging/fullyMapped``, every paged group left in the release.
     /// - `.automatic` → `none` where the decoded weights fit; otherwise ``NFKMLXDeepSeekPaging/mapped``
-    ///   where the experts held stored in memory fit beside the cache, which decodes without reading
-    ///   the release; otherwise `fullyMapped`.
+    ///   where the experts held stored in memory fit beside the cache and the
+    ///   ``NFKMLXResidencyBudget/loadOverhead``, which decodes without reading the release; otherwise
+    ///   `fullyMapped`.
     ///
     /// A paged policy's `expertCacheBytes` is the plan's cache.
     static func paging(for configuration: NFKMLXDeepSeekConfiguration, residency: NFKMLXResidency, budget: Int,
@@ -656,7 +657,8 @@ public extension NFKMLXDeepSeek {
             residency: residency, budget: budget)
         guard plan.pagesExperts else { return .none }
         let holdsStored = residency == .automatic
-            && NFKMLXResidencyBudget.holds(bytes(.mapped) + plan.expertCacheBytes, budget: budget)
+            && NFKMLXResidencyBudget.holds(bytes(.mapped) + plan.expertCacheBytes + NFKMLXResidencyBudget.loadOverhead,
+                                           budget: budget)
         var paging: NFKMLXDeepSeekPaging = holdsStored ? .mapped : .fullyMapped
         paging.expertCacheBytes = plan.expertCacheBytes
         return paging

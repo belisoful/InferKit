@@ -983,8 +983,18 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 								budget:(NSInteger)budget
 								 error:(NSError **)error
 {
+	return [self planForStages:stages residency:residency budget:budget overhead:0 error:error];
+}
+
++ (nullable instancetype)planForStages:(NSArray<NFKModelStageFootprint *> *)stages
+							 residency:(NSString *)residency
+								budget:(NSInteger)budget
+							  overhead:(NSInteger)overhead
+								 error:(NSError **)error
+{
 	NSString *refusal = nil;
-	NFKModelResidencyPlan *plan = [self placementForStages:stages residency:residency budget:budget refusal:&refusal];
+	NFKModelResidencyPlan *plan = [self placementForStages:stages residency:residency budget:budget overhead:overhead
+												  refusal:&refusal];
 	if (refusal != nil) {
 		if (error != NULL) {
 			*error = NFKModelDoesNotFitError(refusal, nil);
@@ -995,10 +1005,12 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 }
 
 // The plan the residency asks for, and the planner's refusal when it is known not to fit. The plan is
-// what the residency would hold even when refused, so an estimate can state its figure.
+// what the residency would hold even when refused, so an estimate can state its figure. The overhead is
+// held beside whatever the plan holds; a refusal's check and sentence count the stages alone.
 + (NFKModelResidencyPlan *)placementForStages:(NSArray<NFKModelStageFootprint *> *)stages
 									residency:(NSString *)residency
 									   budget:(NSInteger)budget
+									 overhead:(NSInteger)overhead
 									  refusal:(NSString * _Nullable * _Nonnull)refusal
 {
 	__block NSString *found = nil;
@@ -1015,7 +1027,7 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 		pageable = pageable || stage.pageableByteCount > 0;
 		if (stage.layerByteCounts.count > 0) {
 			[streamable addObject:@(index)];
-			if (budget <= 0 || !NFKModelBudgetAdmits(stage.byteCount, budget)) {
+			if (budget <= 0 || !NFKModelBudgetAdmits(stage.byteCount + overhead, budget)) {
 				[oversized addObject:@(index)];
 			}
 		}
@@ -1026,7 +1038,7 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 			found = [NSString stringWithFormat:@"the largest stage needs %@ with its routed experts paged, plus a %@ reserve, against a %@ budget",
 						NFKModelGiB(largestUnpaged), reserve, NFKModelGiB(budget)];
 		}
-		NSInteger headroom = budget > 0 ? (budget - NFKModelReserveByteCount(budget) - largestUnpaged) / 2
+		NSInteger headroom = budget > 0 ? (budget - NFKModelReserveByteCount(budget) - largestUnpaged - overhead) / 2
 			: NFKModelDefaultExpertCacheByteCount;
 		return [[NFKModelResidencyPlan alloc] initHoldingResident:NO pagesExperts:YES
 											 expertCacheByteCount:MAX(0, MIN(largestPageable, headroom))];
@@ -1040,7 +1052,7 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 				found = [NSString stringWithFormat:@"stage %ld needs %@ streamed, two layers in flight, plus a %@ reserve, against a %@ budget",
 							(long)index.integerValue, NFKModelGiB(minimum), reserve, NFKModelGiB(budget)];
 			}
-			rooms[index] = @(budget > 0 ? MAX(0, budget - NFKModelReserveByteCount(budget) - minimum) : 0);
+			rooms[index] = @(budget > 0 ? MAX(0, budget - NFKModelReserveByteCount(budget) - minimum - overhead) : 0);
 		}
 		plan.streamedStageByteCounts = rooms;
 		return plan;
@@ -1059,23 +1071,27 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 		placement = pageable ? paged() : [NFKModelResidencyPlan stagedPlan];
 	} else if ([residency isEqualToString:NFKModelResidencyStreamed]) {
 		placement = streamed();
-	} else if (NFKModelBudgetHolds(total, budget)) {
+	} else if (NFKModelBudgetHolds(total + overhead, budget)) {
 		placement = [NFKModelResidencyPlan residentPlan];
-	} else if (pageable && budget > 0 && !NFKModelBudgetHolds(largestBytes, budget)) {
+	} else if (pageable && budget > 0 && !NFKModelBudgetHolds(largestBytes + overhead, budget)) {
 		placement = paged();
 	} else if (budget > 0 && oversized.count > 0) {
 		placement = streamed();
 	} else {
 		placement = [NFKModelResidencyPlan stagedPlan];
 	}
-	placement.widenedStageIndexes = [self widenedStagesOf:stages resident:placement.holdsStagesResident budget:budget];
+	placement.widenedStageIndexes = [self widenedStagesOf:stages resident:placement.holdsStagesResident budget:budget
+												 overhead:overhead];
 	*refusal = found;
 	return placement;
 }
 
-+ (NSIndexSet *)widenedStagesOf:(NSArray<NFKModelStageFootprint *> *)stages resident:(BOOL)resident budget:(NSInteger)budget
++ (NSIndexSet *)widenedStagesOf:(NSArray<NFKModelStageFootprint *> *)stages
+					   resident:(BOOL)resident
+						 budget:(NSInteger)budget
+					   overhead:(NSInteger)overhead
 {
-	NSInteger total = 0;
+	NSInteger total = overhead;
 	for (NFKModelStageFootprint *stage in stages) {
 		total += stage.byteCount;
 	}
@@ -1086,7 +1102,8 @@ static NSArray<NSString *> *NFKModelMemoryModelFields(void)
 			continue;
 		}
 		NSInteger wide = stage.widenedByteCount.integerValue;
-		BOOL fits = resident ? NFKModelBudgetHolds(total - stage.byteCount + wide, budget) : NFKModelBudgetHolds(wide, budget);
+		BOOL fits = resident ? NFKModelBudgetHolds(total - stage.byteCount + wide, budget)
+			: NFKModelBudgetHolds(wide + overhead, budget);
 		if (fits) {
 			[widened addIndex:index];
 			total += wide - stage.byteCount;
@@ -1777,7 +1794,7 @@ static NSString *NFKModelChoiceStatusName(NFKModelChoiceStatus status)
 	}
 	NSString *refusal = nil;
 	NFKModelResidencyPlan *plan = [NFKModelResidencyPlan placementForStages:footprints residency:requested
-																	 budget:budgetBytes refusal:&refusal];
+																	 budget:budgetBytes overhead:overhead refusal:&refusal];
 	NSMutableDictionary<NSString *, NSNumber *> *stageBytes = [NSMutableDictionary dictionary];
 	NSInteger resident = 0, heldWeights = 0;
 	NSInteger largestIndex = -1, largestHeld = -1;

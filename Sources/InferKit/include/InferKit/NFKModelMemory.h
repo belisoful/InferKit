@@ -553,10 +553,35 @@ extern NSString * const NFKModelMemoryFittingEstimateKey;
 	otherwise the first ones, in order, while their bytes fit what the plan gave the stage. */
 - (NSRange)heldLayerRangeOfStageAtIndex:(NSUInteger)index footprint:(NFKModelStageFootprint *)footprint;
 
-/*! How a model of stages is held under residency against budget bytes, or nil with a refusal. */
+/*! How a model of stages is held under residency against budget bytes, or nil with a refusal: the plan
+	of planForStages:residency:budget:overhead:error: with no overhead. */
 + (nullable instancetype)planForStages:(NSArray<NFKModelStageFootprint *> *)stages
 							 residency:(NSString *)residency
 								budget:(NSInteger)budget
+								 error:(NSError **)error;
+
+/*!
+	@abstract   How a model of stages is held under residency against budget bytes with overhead bytes held
+				beside whatever the plan holds, or nil with a refusal.
+	@discussion The overhead is what a load or a request holds beyond the weights, a variant's
+				NFKModelMemoryFacts loadOverheadByteCount. It counts in each rule the class discussion
+				states:
+				- automatic → every stage held where the total and the overhead fit; paged where the largest
+				  stage and the overhead do not fit; streamed where a stage with layers and the overhead do
+				  not fit.
+				- streamed → a stage streams where it and the overhead do not fit, and its held layers fit
+				  what the budget leaves once the overhead is counted too.
+				- paged → the cache takes half of what the largest stage leaves once the overhead is counted
+				  too.
+				- a wider precision → taken where it fits beside the overhead.
+				A refusal checks the stages alone and names their bytes, as planForStages:residency:budget:error:
+				does. An estimate passes its variant's overhead, and so does an MLX load built through the
+				catalog, so both choose the same plan. Introduced in InferKit 0.4.0.
+*/
++ (nullable instancetype)planForStages:(NSArray<NFKModelStageFootprint *> *)stages
+							 residency:(NSString *)residency
+								budget:(NSInteger)budget
+							  overhead:(NSInteger)overhead
 								 error:(NSError **)error;
 
 /*! YES where every stage of a staged plan loads alone at the precision the plan chose for it; NO with
@@ -803,8 +828,10 @@ typedef NS_ENUM(NSInteger, NFKModelChoiceStatus) {
 				The residency then decides the resident figure: the sum when resident, the largest stage
 				when staged, the largest unpaged stage plus the expert cache when paged, and a streamed
 				stage's minimum plus the layers that fit when streamed. Automatic asks
-				NFKModelResidencyPlan. The peak adds the facts' load overhead, and the estimate fits when
-				the budget admits the peak.
+				NFKModelResidencyPlan. Every residency plans with the load overhead held beside what the
+				placement holds (planForStages:residency:budget:overhead:error:), so a model whose weights
+				fit resident only without the overhead pages, streams, or stages under automatic. The peak
+				adds the facts' load overhead, and the estimate fits when the budget admits the peak.
 
 				A variant without memoryFacts estimates its residentBytes and peakBytes as one stage, and a
 				variant with neither estimates 0 bytes with basis NFKModelMemoryBasisUnknown. A draft
