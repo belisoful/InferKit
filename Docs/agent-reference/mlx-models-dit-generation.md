@@ -387,13 +387,23 @@ arithmetic as before.
     planes, and the port follows diffusers. Planes keep their order: the tie-break is the plane index.
     Measured at the tiny configuration with the tag (`run_reference.py ltx2_keyframe_decode`,
     `IK_PARITY_LTX2_KEYFRAME_DECODE`; the `qwenimage` env loads diffusers 16eb5cc4's decoder file over its
-    installed diffusers): FIG_TINY. On the released weights at float32 over the stored bfloat16
+    installed diffusers): decoded video 0.9999999999975943 (planes at pixel frames 12, 8, 20, one x0 step),
+    0.9999999999988681 (three x0 steps), 0.9999999999997927 (two velocity steps), 0.9999999999975532 (batch
+    2, plane 0); tiled 0.999999999997646 (one step) and 0.9999999999989178 (three steps); the worst seam is
+    the stage-5 block output on the batch-2 decode at 0.9999999999975177, every plane seam ≥
+    0.999999999998089; the joint attention alone ≥ 0.999999999999975. Controls: the decode without planes
+    separates to 0.9631167387629082, the planes without the tag (`type_emb` zeroed) to 0.9748158504149104,
+    and ltx-core's slot rule on the joint attention, on the frames before the first plane, to
+    0.8422841935043375. On the released weights at float32 over the stored bfloat16
     (`ltx2_real_keyframe_decode`, `IK_PARITY_LTX2_REAL_KEYFRAME_DECODE`, `IK_VAL_LTX2_5_DECODE`; a 3 × 7 × 7
     latent and planes at pixel frames 12 and 4, all in the decoder's own statistics, the reference's own CPU
-    joint attention): FIG_REAL. Under DFR with `decodesWithDiffusionDecoder`, the generator decodes on the
-    last pass's keyframes (the epilogue's are its rebuilt guidance planes) whose positions lie inside the
-    trimmed clip, dropping the rest as ltx-pipelines' `decode_keyframes_from_slots` does; diffusers' DFR
-    recipe hands `out3.keyframes` and `out3.keyframe_positions` to the decode.
+    joint attention): features 0.9999999999991404, plane features 0.9999999999991934, context
+    0.9999999999989096, plane context 0.9999999999992414, one-step decode 0.9999999999994885 (17 frames at
+    224 × 224); the decode without planes separates to 0.9807950190050947. Under DFR with
+    `decodesWithDiffusionDecoder`, the generator decodes on the last pass's keyframes (the epilogue's are
+    its rebuilt guidance planes) whose positions lie inside the trimmed clip, dropping the rest as
+    ltx-pipelines' `decode_keyframes_from_slots` does; diffusers' DFR recipe hands `out3.keyframes` and
+    `out3.keyframe_positions` to the decode.
   - `NFKMLXLTX2LatentUpsamplerNet` (`LTX2LatentUpsamplerModel`): `latent_upsampler/` (spatial ×2, 1024
     wide, 72 tensors, `.ltx25Spatial`) and `temporal_latent_upsampler/` (temporal ×2, 512 wide, 72 tensors,
     `.ltx25Temporal`). An input convolution, group norm and SiLU, four residual blocks, the upsampler, four
