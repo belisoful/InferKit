@@ -11,6 +11,24 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### The server's HTTPS listener requires TLS 1.3
+
+- `NFKInferenceServer.minimumTLSVersion` is the lowest TLS version the HTTPS listener accepts. It
+  defaults to TLS 1.3, where the listener accepted TLS 1.2 before. Set `tls_protocol_version_TLSv12`
+  to serve a client that cannot speak TLS 1.3.
+- On macOS 26 the listener negotiates the hybrid post-quantum `X25519MLKEM768` key exchange with a
+  client that offers it first, which URLSession clients do from macOS 26, iOS 26, and tvOS 26. A
+  TLS 1.3 client that offers only classical groups is served with one.
+
+#### Gemini 4 Live in the realtime session
+
+- `NFKRealtimeSession` sends a Gemini Live voice identifier (`voice_…`, `voicekey_…`) in
+  `voiceConfig.voice` and a preset voice by name, and passes a tool's `behavior`
+  (`NON_BLOCKING`, `BLOCKING`) through.
+- `appendVideoFrame:mimeType:` sends a camera or screen frame to a Gemini Live session.
+- `updateInstructions:tools:` changes the instructions, the tools, or both in an open session: a
+  `contextUpdate` on Gemini Live and a `session.update` on the OpenAI and xAI conversation styles.
+
 #### OpenCode's routes for GPT-6.2, Claude Fable 5.2, Gemini 4, and the decision models
 
 - `NFKRemoteProvider.openCodeZen` routes `gpt-6.2-astra`, `gpt-6.2-sol`, `muse-ember-1.0`, and

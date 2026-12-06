@@ -858,6 +858,43 @@ remote classes trust it by pinning its certificate's SHA-256 fingerprint. The se
 - A realtime socket on a pinned session opens only a `wss://` URL: the trust delegate checks the
   certificate, and `NFKRealtimeWebSocket` closes a `ws://` socket unopened with
   `kNFKError_InferenceBackendFailure`, since the transport's https preflight does not see socket tasks.
+- TLS version floor and key exchange (2026-12-05, macOS 26.6.2, Xcode 27 SDK). `NFKHTTPListener`
+  passes `NFKInferenceServer.minimumTLSVersion` to `sec_protocol_options_set_min_tls_protocol_version`.
+  The property defaults to TLS 1.3 and takes TLS 1.2. Any other value serves TLS 1.3: the value is
+  compared for equality, because the DTLS constants are numerically greater than the TLS ones.
+  Measured on a listener that builds its parameters as `NFKHTTPListener` does, with OpenSSL 4.1.0
+  `s_client` and `s_server -trace` as the other end:
+  - System defaults: `sec_protocol_options_get_default_min_tls_protocol_version` is TLS 1.2 and the
+    default maximum is TLS 1.3. Without a floor the listener serves TLS 1.2
+    (ECDHE-ECDSA-AES256-GCM-SHA384 over X25519) and refuses TLS 1.1 and TLS 1.0 with a
+    `protocol_version` alert. With the TLS 1.3 floor a TLS 1.2 client gets the same alert, and the
+    listener's connection fails with `errSSLPeerProtocolVersion` (-9836).
+  - Key exchange at TLS 1.3: a client that offers `X25519MLKEM768` first negotiates it, under
+    TLS_AES_256_GCM_SHA384. The listener follows the client's key share, so a client that lists
+    `X25519:X25519MLKEM768` gets X25519. A client that offers only X25519, P-256, or P-384 is served
+    with that group. `MLKEM768` alone, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, and `ffdhe2048`
+    end in a handshake failure (alert 40).
+  - The client: a default-configuration `NSURLSession` reports a TLS 1.2 minimum. Its ClientHello
+    lists `X25519MLKEM768`, x25519, secp256r1, secp384r1, and secp521r1 and carries key shares for
+    `X25519MLKEM768` (1216 bytes) and x25519. It connects to a server restricted to X25519 and to a
+    server restricted to TLS 1.2. An InferKit client and an InferKit server on macOS 26 therefore
+    negotiate the hybrid group.
+  - No public API names the groups a listener or a session offers, and none reads the negotiated
+    group. `sec_protocol_metadata` exposes the version and the cipher suite; the group calls in
+    Security's export list are private. The check is external:
+    `openssl s_client -connect host:port -brief -groups X25519MLKEM768:X25519` prints
+    `Negotiated TLS1.3 group`. `testAHybridCapableClientNegotiatesThePostQuantumKeyExchange` asserts
+    that line with a Homebrew OpenSSL and skips below macOS 26 or without an OpenSSL that has the
+    group (the system's LibreSSL 3.3.6 has no ML-KEM group). `nscurl --tls-diagnostics` reports the
+    group for a publicly trusted server and fails a self-signed one with -9808, with or without `-k`.
+  - What stays classical: the certificate and the handshake signature are ECDSA P-256. A recording
+    of today's traffic does not help forge a signature later, so the signature is outside the
+    record-now, decrypt-later threat the key exchange answers. A client that offers no hybrid group
+    is served a classical exchange at TLS 1.3. The pinned clients keep the system's TLS 1.2
+    minimum, because a pin can name a server that is not an InferKit server.
+  - Apple documents the hybrid group as the client default for URLSession and Network.framework from
+    iOS 26, iPadOS 26, macOS 26, tvOS 26, and watchOS 26 (support.apple.com/122756). The listener
+    side is measured on macOS 26.6.2 only.
 - The pinned-session cache is unbounded by design. Clients keep the shared session they were given,
   and a session cannot be reused once invalidated, so evicting one would break live clients, while
   dropping it uninvalidated leaks it anyway (a session holds its delegate until invalidated). It

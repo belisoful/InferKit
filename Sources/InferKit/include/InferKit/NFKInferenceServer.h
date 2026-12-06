@@ -552,6 +552,19 @@ NS_SWIFT_SENDABLE
 @property (nonatomic, assign, nullable) SecIdentityRef TLSIdentity;
 
 /*!
+	@property   minimumTLSVersion
+	@abstract   The lowest TLS version the HTTPS listener accepts. Defaults to tls_protocol_version_TLSv13.
+	@discussion TLS 1.3 is the only version with a post-quantum key exchange. On macOS 26 the listener
+				negotiates the hybrid X25519MLKEM768 group with a client that offers it first, which
+				URLSession and Network.framework clients do from macOS 26, iOS 26, and tvOS 26. A
+				TLS 1.3 client that offers only classical groups is served with one of them, because
+				no public API restricts the groups. Set tls_protocol_version_TLSv12 to serve a client
+				that cannot speak TLS 1.3. Any other value serves TLS 1.3. The property applies while
+				TLSIdentity is set and is read by startWithError:. Introduced in InferKit 0.4.0.
+*/
+@property (nonatomic, assign) tls_protocol_version_t minimumTLSVersion;
+
+/*!
 	@property   servesPlainHTTPOnLoopback
 	@abstract   Whether the server also listens for plain HTTP on the loopback interface. Defaults to NO.
 	@discussion The second listener binds plainLoopbackPort on loopback only and never uses TLS, so a
@@ -1030,7 +1043,7 @@ NS_SWIFT_SENDABLE
 	session. It returns once the ports are free, so a start on the same port can follow at once. The
 	hosted models, their residency and counts, the tools, and every setting stay, so startWithError: on
 	the same object listens again with the settings as they are then: a port, loopbackOnly,
-	advertisesService, TLSIdentity, or plain loopback change is stop, change, start. */
+	advertisesService, TLSIdentity, minimumTLSVersion, or plain loopback change is stop, change, start. */
 - (void)stop;
 
 @end

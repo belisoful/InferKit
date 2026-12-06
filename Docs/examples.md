@@ -4980,7 +4980,7 @@ results as they arrive, and cancelling it cancels the run on the server. Each ho
 request at a time by default (`maximumConcurrentRunsPerModel`) and later ones queue. A failure keeps
 its code: the native client receives the hosted backend's `NSError` with its domain and code, and the
 OpenAI-compatible clients receive the core code through `NFKRemoteTransport`. Setting `TLSIdentity`
-serves HTTPS. On iOS, an app that serves or browses lists `_inferkit._tcp` under `NSBonjourServices`
+serves HTTPS, at TLS 1.3 unless `minimumTLSVersion` lowers the floor to TLS 1.2. On iOS, an app that serves or browses lists `_inferkit._tcp` under `NSBonjourServices`
 and carries `NSLocalNetworkUsageDescription`.
 
 ### Load and model status

@@ -94,10 +94,16 @@
 
 - (NFKInferenceServer *)startedServerWithIdentity:(NFKServerIdentity *)identity
 {
+	return [self startedServerWithIdentity:identity minimumTLSVersion:tls_protocol_version_TLSv13];
+}
+
+- (NFKInferenceServer *)startedServerWithIdentity:(NFKServerIdentity *)identity minimumTLSVersion:(tls_protocol_version_t)minimumTLSVersion
+{
 	NFKInferenceServer *server = [[NFKInferenceServer alloc] init];
 	server.port = 0;
 	server.loopbackOnly = YES;
 	server.TLSIdentity = identity.identity;
+	server.minimumTLSVersion = minimumTLSVersion;
 	[server addBackend:[[NFKIdentityTestBackend alloc] init] forModelName:@"echo"];
 	NSError *error = nil;
 	XCTAssertTrue([server startWithError:&error], @"%@", error);
@@ -114,6 +120,80 @@
 	client.pinnedCertificateSHA256 = fingerprint;
 	return client;
 }
+
+/*! A pinned client whose URL session offers version and no other. */
+- (NFKRemoteInferKitBackend *)clientFor:(NFKInferenceServer *)server
+							   pinnedTo:(NSString *)fingerprint
+						   speakingOnly:(tls_protocol_version_t)version
+{
+	NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+	configuration.TLSMinimumSupportedProtocolVersion = version;
+	configuration.TLSMaximumSupportedProtocolVersion = version;
+	NSURLSession *session = [NFKRemoteTransport sessionWithPinnedCertificateSHA256:fingerprint configuration:configuration];
+	[self addTeardownBlock:^{
+		[session invalidateAndCancel];
+	}];
+	NFKRemoteInferKitBackend *client = [self clientFor:server pinnedTo:nil];
+	client.session = session;
+	return client;
+}
+
+- (void)assertRefusedHandshake:(nullable NSError *)error
+{
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, kNFKError_RemoteUnreachable);
+	NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
+	XCTAssertEqualObjects(underlying.domain, NSURLErrorDomain);
+	XCTAssertEqual(underlying.code, NSURLErrorSecureConnectionFailed);
+}
+
+#if TARGET_OS_OSX
+/*! An openssl whose TLS groups include X25519MLKEM768, or nil. The system's LibreSSL has none. */
+- (nullable NSString *)hybridCapableOpenSSL
+{
+	for (NSString *candidate in @[ @"/opt/homebrew/bin/openssl", @"/usr/local/bin/openssl", @"/usr/bin/openssl" ]) {
+		if (![NSFileManager.defaultManager isExecutableFileAtPath:candidate]) {
+			continue;
+		}
+		NSArray<NSString *> *listGroups = @[ @"list", @"-tls-groups" ];
+		if ([[self outputOfOpenSSL:candidate arguments:listGroups] containsString:@"X25519MLKEM768"]) {
+			return candidate;
+		}
+	}
+	return nil;
+}
+
+/*! What openssl prints for arguments, with standard input closed; terminated after 15 seconds. */
+- (NSString *)outputOfOpenSSL:(NSString *)openssl arguments:(NSArray<NSString *> *)arguments
+{
+	NSTask *task = [[NSTask alloc] init];
+	task.executableURL = [NSURL fileURLWithPath:openssl];
+	task.arguments = arguments;
+	NSPipe *output = [NSPipe pipe];
+	task.standardInput = NSFileHandle.fileHandleWithNullDevice;
+	task.standardOutput = output;
+	task.standardError = output;
+	NSError *error = nil;
+	if (![task launchAndReturnError:&error]) {
+		return @"";
+	}
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		if (task.running) {
+			[task terminate];
+		}
+	});
+	NSData *printed = [output.fileHandleForReading readDataToEndOfFile];
+	[task waitUntilExit];
+	return [[NSString alloc] initWithData:printed encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+- (NSString *)handshakeOfOpenSSL:(NSString *)openssl withServer:(NFKInferenceServer *)server options:(NSArray<NSString *> *)options
+{
+	NSString *address = [NSString stringWithFormat:@"127.0.0.1:%u", (unsigned)server.listeningPort];
+	NSArray<NSString *> *arguments = [@[ @"s_client", @"-connect", address, @"-servername", @"localhost", @"-brief" ] arrayByAddingObjectsFromArray:options];
+	return [self outputOfOpenSSL:openssl arguments:arguments];
+}
+#endif
 
 - (NFKInferenceRequest *)request
 {
@@ -481,5 +561,73 @@
 	[mismatched addServerWithBaseURL:server.localBaseURL apiKey:nil pinnedCertificateSHA256:other.SHA256Fingerprint];
 	XCTAssertNil([mismatched runInferenceForRequest:self.request error:NULL]);
 }
+
+#pragma mark The TLS version floor
+
+- (void)testTheServerServesTLS13AndRefusesTLS12ByDefault
+{
+	NFKServerIdentity *identity = [self createdIdentity];
+	XCTAssertEqual([[NFKInferenceServer alloc] init].minimumTLSVersion, tls_protocol_version_TLSv13);
+	NFKInferenceServer *server = [self startedServerWithIdentity:identity];
+	NSError *error = nil;
+	NFKRemoteInferKitBackend *current = [self clientFor:server pinnedTo:identity.SHA256Fingerprint speakingOnly:tls_protocol_version_TLSv13];
+	XCTAssertEqualObjects([current runInferenceForRequest:self.request error:&error].outputs[NFKOutputText], @"ok", @"%@", error);
+	error = nil;
+	NFKRemoteInferKitBackend *older = [self clientFor:server pinnedTo:identity.SHA256Fingerprint speakingOnly:tls_protocol_version_TLSv12];
+	XCTAssertNil([older runInferenceForRequest:self.request error:&error]);
+	[self assertRefusedHandshake:error];
+}
+
+- (void)testAServerWithATLS12FloorServesBothVersions
+{
+	NFKServerIdentity *identity = [self createdIdentity];
+	NFKInferenceServer *server = [self startedServerWithIdentity:identity minimumTLSVersion:tls_protocol_version_TLSv12];
+	for (NSNumber *version in @[ @(tls_protocol_version_TLSv12), @(tls_protocol_version_TLSv13) ]) {
+		NSError *error = nil;
+		NFKRemoteInferKitBackend *client = [self clientFor:server pinnedTo:identity.SHA256Fingerprint
+											  speakingOnly:(tls_protocol_version_t)version.unsignedShortValue];
+		XCTAssertEqualObjects([client runInferenceForRequest:self.request error:&error].outputs[NFKOutputText], @"ok", @"%@ %@", version, error);
+	}
+}
+
+- (void)testAFloorThatIsNeitherTLS12NorTLS13ServesTLS13
+{
+	NFKServerIdentity *identity = [self createdIdentity];
+	NFKInferenceServer *server = [self startedServerWithIdentity:identity minimumTLSVersion:tls_protocol_version_DTLSv12];
+	NSError *error = nil;
+	NFKRemoteInferKitBackend *current = [self clientFor:server pinnedTo:identity.SHA256Fingerprint speakingOnly:tls_protocol_version_TLSv13];
+	XCTAssertNotNil([current runInferenceForRequest:self.request error:&error], @"%@", error);
+	error = nil;
+	NFKRemoteInferKitBackend *older = [self clientFor:server pinnedTo:identity.SHA256Fingerprint speakingOnly:tls_protocol_version_TLSv12];
+	XCTAssertNil([older runInferenceForRequest:self.request error:&error]);
+	[self assertRefusedHandshake:error];
+}
+
+#if TARGET_OS_OSX
+- (void)testAHybridCapableClientNegotiatesThePostQuantumKeyExchange
+{
+	if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) {
+		XCTSkip(@"the listener offers X25519MLKEM768 from macOS 26");
+	}
+	NSString *openssl = [self hybridCapableOpenSSL];
+	if (openssl == nil) {
+		XCTSkip(@"no openssl with the X25519MLKEM768 group");
+	}
+	NFKServerIdentity *identity = [self createdIdentity];
+	NFKInferenceServer *server = [self startedServerWithIdentity:identity];
+
+	NSString *hybrid = [self handshakeOfOpenSSL:openssl withServer:server options:@[ @"-groups", @"X25519MLKEM768:X25519" ]];
+	XCTAssertTrue([hybrid containsString:@"Protocol version: TLSv1.3"], @"%@", hybrid);
+	XCTAssertTrue([hybrid containsString:@"Negotiated TLS1.3 group: X25519MLKEM768"], @"%@", hybrid);
+
+	NSString *classical = [self handshakeOfOpenSSL:openssl withServer:server options:@[ @"-groups", @"X25519" ]];
+	XCTAssertTrue([classical containsString:@"Protocol version: TLSv1.3"], @"a classical TLS 1.3 client is still served: %@", classical);
+	XCTAssertFalse([classical containsString:@"MLKEM"], @"%@", classical);
+
+	NSString *older = [self handshakeOfOpenSSL:openssl withServer:server options:@[ @"-tls1_2" ]];
+	XCTAssertFalse([older containsString:@"Protocol version"], @"%@", older);
+	XCTAssertTrue([older containsString:@"alert protocol version"], @"%@", older);
+}
+#endif
 
 @end

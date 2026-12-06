@@ -1029,6 +1029,7 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 		_connections = [NSMutableSet set];
 		_maximumBodyBytes = 256 * 1024 * 1024;
 		_idleTimeout = 120.0;
+		_minimumTLSVersion = tls_protocol_version_TLSv13;
 		dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
 		_listenerQueue = dispatch_queue_create("com.inferkit.http.listener", attributes);
 		dispatch_queue_set_specific(_listenerQueue, &NFKHTTPListenerQueueKey, &NFKHTTPListenerQueueKey, NULL);
@@ -1036,13 +1037,20 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 	return self;
 }
 
+- (tls_protocol_version_t)servedMinimumTLSVersion
+{
+	return self.minimumTLSVersion == tls_protocol_version_TLSv12 ? tls_protocol_version_TLSv12 : tls_protocol_version_TLSv13;
+}
+
 - (nw_parameters_t)parameters
 {
 	id identity = self.TLSIdentity;
+	tls_protocol_version_t minimumVersion = [self servedMinimumTLSVersion];
 	nw_parameters_configure_protocol_block_t configureTLS = NW_PARAMETERS_DISABLE_PROTOCOL;
 	if (identity != nil) {
 		configureTLS = ^(nw_protocol_options_t options) {
 			sec_protocol_options_t security = nw_tls_copy_sec_protocol_options(options);
+			sec_protocol_options_set_min_tls_protocol_version(security, minimumVersion);
 			sec_identity_t secIdentity = sec_identity_create((__bridge SecIdentityRef)identity);
 			if (secIdentity != nil) {
 				sec_protocol_options_set_local_identity(security, secIdentity);

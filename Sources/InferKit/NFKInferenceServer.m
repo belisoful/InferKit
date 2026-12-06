@@ -1559,6 +1559,7 @@ static NSString *NFKServedResidencyName(NFKServerModelResidency residency)
 		_allowedOrigins = [NSSet set];
 		_port = NFKInferenceServerDefaultPort;
 		_requiresAPIKey = YES;
+		_minimumTLSVersion = tls_protocol_version_TLSv13;
 		_advertisesService = YES;
 		_maximumRequestBodyBytes = 256 * 1024 * 1024;
 		_maximumConcurrentRunsPerModel = 1;
@@ -3468,6 +3469,7 @@ static NSDictionary<NSString *, id> *NFKServedOptionsAtStage(NFKModelDescriptor 
 	listener.port = self.port;
 	listener.loopbackOnly = self.loopbackOnly;
 	listener.TLSIdentity = self.identity;
+	listener.minimumTLSVersion = self.minimumTLSVersion;
 	if (self.advertisesService && !self.loopbackOnly) {
 		listener.serviceType = NFKInferenceServerServiceType;
 		listener.serviceName = self.serviceName;

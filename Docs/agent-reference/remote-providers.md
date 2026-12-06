@@ -2424,6 +2424,13 @@ discovery and `NFKBalancedBackend` pin it on trust-on-first-use terms. The persi
 trust model, and the automatic-pinning decisions are in `core-runtime-notes.md` ("Serving identity and
 certificate pinning").
 
+**TLS 1.3 floor (2026-12-05).** The HTTPS listener refuses a version below `minimumTLSVersion`, which
+defaults to TLS 1.3 and takes TLS 1.2 for a client that cannot speak 1.3. On macOS 26 a client that
+offers the hybrid `X25519MLKEM768` group first negotiates it, and the core's URL-session clients offer
+it first. A TLS 1.3 client that offers only classical groups is served with one, because no public API
+restricts the groups. The plain loopback listener is unchanged. The measurements are in
+`core-runtime-notes.md` ("Serving identity and certificate pinning").
+
 **Plain loopback listener (2026-10-14).** Asked for by an app's service: the agent CLIs it registers
 `/mcp` with (Claude Code, OpenCode, Gemini CLI) trust no self-signed certificate, so HTTPS for other
 Macs broke every local agent link, and a second `NFKInferenceServer` would build every model twice.

@@ -115,6 +115,9 @@ typedef void (^NFKHTTPRequestHandler)(NFKHTTPRequest *request, NFKHTTPResponse *
 @property (nonatomic, assign) BOOL loopbackOnly;
 /*! A SecIdentityRef; when set, the listener speaks TLS with it. */
 @property (nonatomic, strong, nullable) id TLSIdentity;
+/*! The lowest TLS version served with TLSIdentity set: tls_protocol_version_TLSv13, the default, or
+	tls_protocol_version_TLSv12. Any other value serves TLS 1.3. */
+@property (nonatomic, assign) tls_protocol_version_t minimumTLSVersion;
 /*! The Bonjour service type to advertise under, or nil for none. */
 @property (nonatomic, copy, nullable) NSString *serviceType;
 /*! The advertised name; nil lets the system use the computer's name. */
