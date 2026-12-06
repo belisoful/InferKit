@@ -641,7 +641,7 @@ public extension NFKMLXDeepSeek {
     /// - `.paged` → ``NFKMLXDeepSeekPaging/fullyMapped``, every paged group left in the release.
     /// - `.automatic` → `none` where the decoded weights fit; otherwise ``NFKMLXDeepSeekPaging/mapped``
     ///   where the experts held stored in memory fit beside the cache and the
-    ///   ``NFKMLXResidencyBudget/loadOverhead``, which decodes without reading the release; otherwise
+    ///   `loadOverhead`, which decodes without reading the release; otherwise
     ///   `fullyMapped`.
     ///
     /// A paged policy's `expertCacheBytes` is the plan's cache.

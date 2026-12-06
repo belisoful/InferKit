@@ -24,7 +24,7 @@ extension NFKMLXModelDescriptors {
     /// 3. builds through the registry with the request's load options as ``NFKMLXLoadOptions``, from the
     ///    request's location, and sets the property options on the backend the factory returns, except
     ///    those the factory consumes, which it read as arguments. The factory's residency plans hold the
-    ///    load overhead the estimate counts (``NFKMLXResidencyBudget/loadOverhead``), so the load takes
+    ///    load overhead the estimate counts (`loadOverhead`), so the load takes
     ///    the placement the estimate states.
     ///
     /// A backend built from a location unloads and builds again with the same options, setting the
