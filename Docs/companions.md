@@ -146,7 +146,10 @@ weights:
   E-series, the 26B-A4B mixture, and the 12B unified decoder. Generation runs through a key-value cache,
   which a request continues from the conversation its key names or its prompt extends; the tokenizer is
   Gemma's byte-fallback BPE, and a message list is rendered into Gemma's turn format. Measured end to end on the released E2B. A Gemma 3
-  release handed to the same factory is routed to `NFKMLXGemma3`.
+  release handed to the same factory is routed to `NFKMLXGemma3`. MedGemma 2 (E4B and 26B-A4B), Gemma 4
+  post-trained on medical text, images, and audio, runs through the same backends; the E4B answers a
+  picture, a question, and a clip at reference parity against the release's own processor and
+  `Gemma4ForConditionalGeneration`.
 - **`NFKMLXGemma3`** — the Gemma 3 line, end to end: the text decoder (`NFKMLXGemma3Net`: `(1 + w)`
   RMS norms, sandwich blocks, five sliding-window layers to one full layer at a local and a global
   rotary base, the larger sizes' 8× linear rotary scaling on the full layers, per-head QK norm, GeGLU,

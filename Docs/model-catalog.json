@@ -14283,6 +14283,14 @@
               },
               "title" : "Gemma 4 E4B IT",
               "value" : "gemma-4-e4b-it"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 83812333672,
+                "residentBytes" : 79823550568
+              },
+              "title" : "MedGemma 2 E4B IT",
+              "value" : "medgemma-2-e4b-it"
             }
           ],
           "group" : "Loading",
@@ -15155,6 +15163,14 @@
               },
               "title" : "Gemma 4 E4B IT",
               "value" : "gemma-4-e4b-it"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 164900410712,
+                "residentBytes" : 157076985176
+              },
+              "title" : "MedGemma 2 E4B IT",
+              "value" : "medgemma-2-e4b-it"
             },
             {
               "memory" : {
@@ -16656,6 +16672,87 @@
             "repository" : "google/gemma-4-E4B-it",
             "requiresConversion" : false,
             "revision" : "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c"
+          }
+        },
+        {
+          "displayName" : "MedGemma 2 E4B IT",
+          "downloadBytes" : 16024793247,
+          "id" : "medgemma-2-e4b-it",
+          "isDefault" : false,
+          "license" : {
+            "gated" : true,
+            "name" : "Health AI Developer Foundations Terms of Use",
+            "note" : "Gated: accept the HAI-DEF terms on Hugging Face before the download. The model card states that the outputs do not directly inform clinical diagnosis, patient management, or treatment without the developer's validation and adaptation.",
+            "restrictsCommercialUse" : false,
+            "url" : "https://developers.google.com/health-ai-developer-foundations/terms"
+          },
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 7823425536,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 15992314836,
+                  "checkpoint" : 15992314836,
+                  "float32" : 31984629672
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ],
+            "vocabularySize" : 262144
+          },
+          "minimumMemoryBytes" : 51885908829,
+          "parameterCount" : 7996157418,
+          "peakBytes" : 39808055208,
+          "precision" : "bfloat16",
+          "registryName" : "gemma4-multimodal",
+          "residentBytes" : 31984629672,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 6086,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 32169626,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+              },
+              {
+                "bytes" : 18569,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 3082,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 15992595884,
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "f6e91c28d320047ccdb62d5a066671ef66bf7674736671aa61d80899a900d291"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "google/medgemma-2-E4B-it",
+            "requiresConversion" : false,
+            "revision" : "394ee9f08c07a240872abc64a7b63e0bb8cbc13b"
           }
         }
       ]
@@ -31100,6 +31197,820 @@
             "measuredRevision" : "f4fc453d7d217cbe30ddcad3eb311d1ad9a11c4c",
             "repository" : "prs-eth/marigold-depth-v1-0",
             "requiresConversion" : true
+          }
+        }
+      ]
+    },
+    {
+      "adapterBases" : [
+        "google/medgemma-2-26B-A4B-it"
+      ],
+      "displayName" : "MedGemma 2 26B-A4B IT",
+      "engine" : "mlx",
+      "family" : "gemma4",
+      "id" : "medgemma-2-26b-a4b-it",
+      "inputModalities" : [
+        "text",
+        "messages"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text the model answers. A request carries it or a conversation.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation in the OpenAI message shape, rendered through the release's chat template.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : true,
+        "name" : "Health AI Developer Foundations Terms of Use",
+        "note" : "Gated: accept the HAI-DEF terms on Hugging Face before the download. The model card states that the outputs do not directly inform clinical diagnosis, patient management, or treatment without the developer's validation and adaptation.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://developers.google.com/health-ai-developer-foundations/terms"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "decoder" : "float32"
+        }
+      },
+      "modelTypes" : [
+        "gemma4"
+      ],
+      "options" : [
+        {
+          "default" : 1,
+          "help" : "0 decodes greedily. A higher value divides the logits before sampling.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Temperature"
+        },
+        {
+          "default" : 0.94999998807907104,
+          "help" : "Samples from the smallest set of tokens whose probability passes this. Ignored at temperature 0.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Top P"
+        },
+        {
+          "default" : 64,
+          "help" : "Samples from this many of the most probable tokens. 0 keeps every token. Ignored at temperature 0.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top K"
+        },
+        {
+          "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 262144,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum tokens"
+        },
+        {
+          "help" : "The seed of a sampled run. The same seed repeats the run.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
+          "help" : "A name for the conversation, whose prompt cache a later request of the same name continues from.",
+          "key" : "conversationKey",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Conversation key"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 111047170360,
+                "residentBytes" : 103223744824
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 23990196536,
+                "residentBytes" : 16166771000
+              },
+              "title" : "Paged",
+              "value" : "paged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "text",
+        "tool-calls",
+        "json"
+      ],
+      "outputs" : [
+        {
+          "help" : "The model's reply.",
+          "key" : "text",
+          "required" : true,
+          "title" : "Reply",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
+        },
+        {
+          "help" : "The prompt and reply token counts.",
+          "key" : "usage",
+          "required" : true,
+          "title" : "Usage",
+          "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
+        }
+      ],
+      "registryName" : "medgemma-2-26b-a4b-it",
+      "requirements" : {
+        "minimumMemoryBytes" : 33276663332,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "paged"
+      ],
+      "standIn" : false,
+      "summary" : "MedGemma 2 26B-A4B IT, a mixture-of-experts Gemma 4 decoder that writes text and calls tools.",
+      "tasks" : [
+        "text-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "MedGemma 2 26B-A4B IT",
+          "downloadBytes" : 51644308675,
+          "id" : "medgemma-2-26b-a4b-it",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 7823425536,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 51611872412,
+                  "checkpoint" : 51611872412,
+                  "float32" : 103223744824
+                },
+                "id" : "decoder",
+                "pageableBytesByPrecision" : {
+                  "bfloat16" : 45675970560,
+                  "checkpoint" : 45675970560,
+                  "float32" : 91351941120
+                },
+                "title" : "decoder"
+              }
+            ],
+            "vocabularySize" : 262144
+          },
+          "minimumMemoryBytes" : 33276663332,
+          "parameterCount" : 25805936206,
+          "peakBytes" : 111047170360,
+          "precision" : "bfloat16",
+          "registryName" : "medgemma-2-26b-a4b-it",
+          "residentBytes" : 103223744824,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4740,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 32169626,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+              },
+              {
+                "bytes" : 18683,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 3082,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 103196,
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "google/medgemma-2-26B-A4B-it",
+            "requiresConversion" : false,
+            "revision" : "7b3cfd24a9016d61812993108993b225c840f38e"
+          }
+        }
+      ]
+    },
+    {
+      "adapterBases" : [
+        "google/medgemma-2-E4B-it"
+      ],
+      "displayName" : "MedGemma 2 E4B IT",
+      "engine" : "mlx",
+      "family" : "gemma4",
+      "id" : "medgemma-2-e4b-it",
+      "inputModalities" : [
+        "text",
+        "messages"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text the model answers. A request carries it or a conversation.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation in the OpenAI message shape, rendered through the release's chat template.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : true,
+        "name" : "Health AI Developer Foundations Terms of Use",
+        "note" : "Gated: accept the HAI-DEF terms on Hugging Face before the download. The model card states that the outputs do not directly inform clinical diagnosis, patient management, or treatment without the developer's validation and adaptation.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://developers.google.com/health-ai-developer-foundations/terms"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "draft" : "draftModel",
+        "draftBits" : "draftBits",
+        "fallbackPrecision" : "checkpoint",
+        "precision" : "precision",
+        "residency" : "residency"
+      },
+      "modelTypes" : [
+        "gemma4"
+      ],
+      "options" : [
+        {
+          "default" : 1,
+          "help" : "0 decodes greedily. A higher value divides the logits before sampling.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Temperature"
+        },
+        {
+          "default" : 0.94999998807907104,
+          "help" : "Samples from the smallest set of tokens whose probability passes this. Ignored at temperature 0.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Top P"
+        },
+        {
+          "default" : 64,
+          "help" : "Samples from this many of the most probable tokens. 0 keeps every token. Ignored at temperature 0.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top K"
+        },
+        {
+          "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 131072,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum tokens"
+        },
+        {
+          "help" : "The seed of a sampled run. The same seed repeats the run.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
+          "help" : "A name for the conversation, whose prompt cache a later request of the same name continues from.",
+          "key" : "conversationKey",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Conversation key"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 24653991688,
+                "residentBytes" : 16830566152
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 23815740372,
+                "residentBytes" : 15992314836
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "float32",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 60300771124,
+                "residentBytes" : 52477345588
+              },
+              "title" : "Gemma 4 E2B IT",
+              "value" : "gemma-4-e2b-it"
+            }
+          ],
+          "group" : "Loading",
+          "help" : "A smaller model of the same family and vocabulary that proposes tokens for speculative decoding. None decodes without one.",
+          "key" : "draftModel",
+          "kind" : "model-reference",
+          "stage" : "load",
+          "title" : "Draft model"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 39808055208,
+                "residentBytes" : 31984629672
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the draft model's weights to 2 to 8 bits as it loads. Every width approximates the published weights.",
+          "key" : "draftBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Draft quantization"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "text",
+        "tool-calls",
+        "json"
+      ],
+      "outputs" : [
+        {
+          "help" : "The model's reply.",
+          "key" : "text",
+          "required" : true,
+          "title" : "Reply",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
+        },
+        {
+          "help" : "The prompt and reply token counts.",
+          "key" : "usage",
+          "required" : true,
+          "title" : "Usage",
+          "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
+        }
+      ],
+      "registryName" : "medgemma-2-e4b-it",
+      "requirements" : {
+        "minimumMemoryBytes" : 51885908829,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "MedGemma 2 E4B IT, a dense Gemma 4 decoder that writes text and calls tools.",
+      "tasks" : [
+        "text-generation"
+      ],
+      "variants" : [
+        {
+          "displayName" : "MedGemma 2 E4B IT",
+          "downloadBytes" : 16024793247,
+          "id" : "medgemma-2-e4b-it",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 7823425536,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 15992314836,
+                  "checkpoint" : 15992314836,
+                  "float32" : 31984629672
+                },
+                "id" : "decoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 212364290,
+                  "checkpoint" : 212364290,
+                  "float32" : 424728580
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 8001760340,
+                  "checkpoint" : 8001760340,
+                  "float32" : 16003520680
+                },
+                "layerCount" : 42,
+                "title" : "decoder"
+              }
+            ],
+            "vocabularySize" : 262144
+          },
+          "minimumMemoryBytes" : 51885908829,
+          "parameterCount" : 7996157418,
+          "peakBytes" : 39808055208,
+          "precision" : "bfloat16",
+          "registryName" : "medgemma-2-e4b-it",
+          "residentBytes" : 31984629672,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 6086,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 32169626,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+              },
+              {
+                "bytes" : 18569,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 3082,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 15992595884,
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "f6e91c28d320047ccdb62d5a066671ef66bf7674736671aa61d80899a900d291"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "google/medgemma-2-E4B-it",
+            "requiresConversion" : false,
+            "revision" : "394ee9f08c07a240872abc64a7b63e0bb8cbc13b"
           }
         }
       ]

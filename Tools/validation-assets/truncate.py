@@ -108,6 +108,10 @@ def cut_config(config, layers):
             config[key] = value[:layers]
         elif isinstance(value, str) and key == "hybrid_override_pattern":
             config[key] = value[:layers]
+    # transformers 5.16 refuses a `per_layer_config` that names a layer past the stack.
+    if isinstance(config.get("per_layer_config"), dict):
+        config["per_layer_config"] = {key: value for key, value in config["per_layer_config"].items()
+                                      if int(key) < layers}
     if isinstance(config.get("num_kv_shared_layers"), int):
         config["num_kv_shared_layers"] = 0
     for nested in ("text_config", "language_config", "llm_config"):

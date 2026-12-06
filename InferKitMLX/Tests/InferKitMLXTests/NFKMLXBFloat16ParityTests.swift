@@ -5519,13 +5519,24 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
     // and 67 tie and it keeps 67). The routing weights stay this port's, computed for those experts.
     func testGemma4MixturePrefixMatchesTheReferenceAtBothPrecisionsRoutedAsTheReference() throws {
         try requireMLXRuntime()
-        let directory = URL(fileURLWithPath: try existing(config["IK_VAL_GEMMA4_26B_CUT6"], "IK_VAL_GEMMA4_26B_CUT6"))
-        let routes = try record("gemma4_26b_cut6_bf16_routes.safetensors")
+        try gemma4MixturePrefix("gemma4_26b_cut6", key: "IK_VAL_GEMMA4_26B_CUT6")
+    }
+
+    // MedGemma 2 26B-A4B, the same mixture post-trained on medical data, cut and checked the same way
+    // (`IK_VAL_MEDGEMMA2_26B_CUT6`).
+    func testMedGemma2MixturePrefixMatchesTheReferenceAtBothPrecisionsRoutedAsTheReference() throws {
+        try requireMLXRuntime()
+        try gemma4MixturePrefix("medgemma2_26b_cut6", key: "IK_VAL_MEDGEMMA2_26B_CUT6")
+    }
+
+    private func gemma4MixturePrefix(_ name: String, key: String) throws {
+        let directory = URL(fileURLWithPath: try existing(config[key], key))
+        let routes = try record("\(name)_bf16_routes.safetensors")
         // The block floors come from the routed run, whose float32 copies route as its bf16 layers did.
         let floors = routes.filter { $0.key.hasSuffix(".floor") }
-        try gemma4Prefix("gemma4_26b_cut6", directory: directory, unified: false,
-                         bf16: record("gemma4_26b_cut6_bf16.safetensors").merging(floors) { $1 },
-                         f32: record("gemma4_26b_cut6_f32.safetensors"), routes: routes)
+        try gemma4Prefix(name, directory: directory, unified: false,
+                         bf16: record("\(name)_bf16.safetensors").merging(floors) { $1 },
+                         f32: record("\(name)_f32.safetensors"), routes: routes)
     }
 
     /// A Gemma 4 cut at float32 against the float32 record, then at bf16 end to end and layer by layer

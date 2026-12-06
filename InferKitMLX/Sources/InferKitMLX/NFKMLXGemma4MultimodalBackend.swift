@@ -62,9 +62,6 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         return soft
     }
 
-    /// The prompt as Gemma 4's chat template renders it, with the media placed at the start of the
-    /// first user turn the way the release's processor expands it: `<|image>`, one `<|image|>` per soft
-    /// token, `<image|>`, and the same for audio. A raw prompt is the one user turn.
     /// The modules whose weights the model holds.
     var modules: [Module] { [decoder] + chain.towerModules }
 
@@ -103,7 +100,8 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     }
 
     /// The prompt with each image's expansion, `<|image>`, one `<|image|>` per soft token, and `<image|>`, at
-    /// the start of the user turn it belongs to, and the clip's after the images of the first user turn.
+    /// the start of the user turn it belongs to, and the clip's, `<|audio>`, one `<|audio|>` per soft token, and
+    /// `<audio|>`, after the text of the first user turn, where the model cards place audio.
     ///
     /// @discussion `imageTokens` holds each image's soft-token count in request order. A message states how many
     /// of the images it carries under its `NFKMessageMetadataKey` `imageCount`; where no message does, they all
@@ -126,13 +124,15 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
             }.joined()
             next += count
         }
+        var suffixes = [Int: String]()
         if let audioTokens {
             guard let first = messages.firstIndex(where: { $0["role"] as? String == "user" }) else {
                 throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
             }
-            prefixes[first, default: ""] += "<|audio>" + String(repeating: "<|audio|>", count: audioTokens) + "<audio|>"
+            suffixes[first] = "<|audio>" + String(repeating: "<|audio|>", count: audioTokens) + "<audio|>"
         }
-        return try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate, mediaPrefixes: prefixes)
+        return try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate, mediaPrefixes: prefixes,
+                                                        mediaSuffixes: suffixes)
     }
 }
 
@@ -350,7 +350,7 @@ extension NFKMLXGemmaLanguage {
 /// `NFKInputImage`, more
 /// under `NFKInputImages`, and a recording under `NFKInputAudio`. The images open the user turns that carry them,
 /// as each message's `NFKMessageMetadataKey` `imageCount` states, or the first user turn where none states one;
-/// the clip follows the first user turn's images. Each image takes up to the soft tokens
+/// the clip follows the first user turn's text, where the model cards place audio. Each image takes up to the soft tokens
 /// `NFKMLXGenerationParameterKey.imageTokenBudget` sets, or the release's budget without it.
 /// The prompt, its soft tokens spliced in, prefills the decoder's cache, and each new token runs alone. A request
 /// continues the conversation its `NFKParameterConversationKey` names, or, naming none, the kept conversation its

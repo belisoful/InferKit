@@ -493,6 +493,12 @@
       "24" : "resident 39808055208 refused",
       "32" : "resident 39808055208 refused"
     },
+    "gemma4-multimodal/medgemma-2-e4b-it" : {
+      "8" : "resident 39808055208 refused",
+      "16" : "resident 39808055208 refused",
+      "24" : "resident 39808055208 refused",
+      "32" : "resident 39808055208 refused"
+    },
     "gpt-oss-20b/gpt-oss-20b" : {
       "8" : "paged 8681241728 refused",
       "16" : "paged 8681241728 refused",
@@ -780,6 +786,18 @@
       "16" : "resident 16815827220 refused",
       "24" : "resident 16815827220 refused",
       "32" : "resident 16815827220 fits"
+    },
+    "medgemma-2-26b-a4b-it/medgemma-2-26b-a4b-it" : {
+      "8" : "paged 19695229240 refused",
+      "16" : "paged 19695229240 refused",
+      "24" : "paged 19695229240 refused",
+      "32" : "paged 19695229240 refused"
+    },
+    "medgemma-2-e4b-it/medgemma-2-e4b-it" : {
+      "8" : "streamed 24653991688 refused",
+      "16" : "streamed 24653991688 refused",
+      "24" : "streamed 24653991688 refused",
+      "32" : "streamed 18368269338 fits"
     },
     "metricgan-plus/voicebank" : {
       "8" : "resident 60014821 fits",

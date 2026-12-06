@@ -726,15 +726,18 @@ public extension NFKMLXGemmaLanguage {
     internal static let optionalFiles = ["chat_template.jinja", "tokenizer_config.json"]
     internal static let weightFiles = ["model.safetensors.index.json", "model.safetensors"]
 
-    /// The commits the Gemma 4 releases were measured at, by repository: the E2B, the E4B, and the 12B.
+    /// The commits the Gemma 4 and MedGemma 2 releases were measured at, by repository: the Gemma 4 E2B,
+    /// E4B, and 12B, and the MedGemma 2 E4B and 26B-A4B.
     ///
     /// @discussion A download that names no revision of one of these repositories reads the commit
-    /// listed here. Each is the commit whose `tokenizer.json` drops the merges that built Google's glitch
-    /// tokens. Introduced in InferKit 0.4.0.
+    /// listed here. Each Gemma 4 commit is the one whose `tokenizer.json` drops the merges that built
+    /// Google's glitch tokens. Introduced in InferKit 0.4.0.
     @objc static let measuredRevisions: [String: String] = [
         "google/gemma-4-E2B-it": "4adf15748de9e1a0097b6274cee9c15836c41c37",
         "google/gemma-4-E4B-it": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
         "google/gemma-4-12B-it": "43c9d014b231474fa7212dbb48a762566c2b255d",
+        "google/medgemma-2-E4B-it": "394ee9f08c07a240872abc64a7b63e0bb8cbc13b",
+        "google/medgemma-2-26B-A4B-it": "7b3cfd24a9016d61812993108993b225c840f38e",
     ]
 
     /// The revision a download of `repo` reads: `revision`, else the commit ``measuredRevisions`` lists,
@@ -817,17 +820,23 @@ public extension NFKMLXGemmaLanguage {
         return try conversationText(messages, template: template, mediaPrefixes: [index: mediaPrefix])
     }
 
-    /// ``conversationText(_:template:mediaPrefix:)`` with a prefix per message: `mediaPrefixes[index]` opens
-    /// the user turn at `index`; a prefix for a message of another role throws.
+    /// ``conversationText(_:template:mediaPrefix:)`` with media per message: `mediaPrefixes[index]` opens the
+    /// user turn at `index` and `mediaSuffixes[index]` closes it, as the release's template writes a content
+    /// part before or after the text; media for a message of another role throw.
     internal static func conversationText(_ messages: [[String: Any]], template: String?,
-                                          mediaPrefixes: [Int: String]) throws -> String {
+                                          mediaPrefixes: [Int: String],
+                                          mediaSuffixes: [Int: String] = [:]) throws -> String {
         var messages = messages
-        for (index, prefix) in mediaPrefixes where !prefix.isEmpty {
+        for index in Set(mediaPrefixes.keys).union(mediaSuffixes.keys) {
+            let prefix = mediaPrefixes[index] ?? "", suffix = mediaSuffixes[index] ?? ""
+            if prefix.isEmpty && suffix.isEmpty {
+                continue
+            }
             guard messages.indices.contains(index), messages[index]["role"] as? String == "user" else {
                 throw NFKMLXError.unsupportedConfiguration("media belong to a user turn")
             }
             let content = ((messages[index]["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            messages[index]["content"] = prefix + content
+            messages[index]["content"] = prefix + content + suffix
         }
         if let template {
             return try NFKMLXChatTemplateRenderer.render(template, messages: messages, bosToken: "<bos>", eosToken: "<eos>")

@@ -860,24 +860,33 @@ public final class NFKMLXGemmaLanguage: NSObject {
             }
         }
 
-        // Newer releases state the full-attention layers' head width per layer (`per_layer_config`) rather
-        // than as `global_head_dim`. This decoder builds one width for every full-attention layer, so the
-        // overrides must name exactly those layers, all at one width, and nothing but the head width.
+        // Newer releases state the full-attention layers' head width, and in the larger sizes their key-value
+        // head count, per layer (`per_layer_config`) rather than as `global_head_dim` and
+        // `num_global_key_value_heads`. This decoder builds one geometry for every full-attention layer, so
+        // the overrides must name exactly those layers, each with one head width and, where any states it,
+        // one key-value head count.
         var globalHeadDimensions = integer("global_head_dim", 512)
+        var globalKeyValueHeadCount = (text["num_global_key_value_heads"] as? NSNumber)?.intValue
         if let perLayer = text["per_layer_config"] as? [String: Any], !perLayer.isEmpty {
             let overrides = perLayer.compactMapValues { $0 as? [String: Any] }
             let widths = Set(overrides.values.compactMap { ($0["head_dim"] as? NSNumber)?.intValue })
+            let keyValueHeads = overrides.values.map { ($0["num_key_value_heads"] as? NSNumber)?.intValue }
             let fullLayers = (text["layer_types"] as? [String]).map { types in
                 Set(types.indices.filter { types[$0] == NFKMLXGemmaAttentionKind.full.rawValue })
             }
             guard overrides.count == perLayer.count, widths.count == 1,
-                  overrides.values.allSatisfy({ Set($0.keys) == ["head_dim"] }),
+                  overrides.values.allSatisfy({ $0["head_dim"] != nil
+                      && Set($0.keys).isSubset(of: ["head_dim", "num_key_value_heads"]) }),
+                  Set(keyValueHeads).count == 1,
                   fullLayers.map({ Set(perLayer.keys.compactMap { Int($0) }) == $0 }) ?? true,
                   let width = widths.first else {
                 throw NFKMLXError.unsupportedConfiguration(
-                    "this decoder reads per-layer overrides of the full-attention head width only, not \(perLayer)")
+                    "this decoder reads per-layer overrides of the full-attention head width and key-value head count only, not \(perLayer)")
             }
             globalHeadDimensions = width
+            if let heads = keyValueHeads.first ?? nil {
+                globalKeyValueHeadCount = heads
+            }
         }
 
         return NFKMLXGemmaConfiguration(
@@ -888,7 +897,7 @@ public final class NFKMLXGemmaLanguage: NSObject {
             rmsEpsilon: real("rms_norm_eps", 1e-6),
             headCount: integer("num_attention_heads", 8),
             keyValueHeadCount: integer("num_key_value_heads", 1),
-            globalKeyValueHeadCount: (text["num_global_key_value_heads"] as? NSNumber)?.intValue,
+            globalKeyValueHeadCount: globalKeyValueHeadCount,
             attentionKeyEqualsValue: (text["attention_k_eq_v"] as? NSNumber)?.boolValue ?? false,
             headDimensions: integer("head_dim", 256),
             globalHeadDimensions: globalHeadDimensions,

@@ -121,6 +121,33 @@ final class NFKMLXGemmaTests: XCTestCase {
         XCTAssertFalse(plain.isMixtureOfExperts, "without `enable_moe_block` the expert fields are inert")
     }
 
+    /// `per_layer_config` sets the full-attention layers' head width and, in MedGemma 2 26B-A4B, their
+    /// key-value head count, which transformers 5.16 reads in place of `num_global_key_value_heads`.
+    func testThePerLayerOverridesSetTheFullAttentionGeometry() throws {
+        func read(_ perLayer: [String: Any]) throws -> NFKMLXGemmaConfiguration {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("gemma-per-layer-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let text: [String: Any] = ["model_type": "gemma4_text", "num_hidden_layers": 6,
+                                       "layer_types": ["sliding_attention", "sliding_attention", "sliding_attention",
+                                                       "sliding_attention", "sliding_attention", "full_attention"],
+                                       "num_key_value_heads": 8, "num_global_key_value_heads": 4,
+                                       "per_layer_config": perLayer]
+            try JSONSerialization.data(withJSONObject: ["model_type": "gemma4", "text_config": text]).write(to: url)
+            return try NFKMLXGemmaLanguage.configuration(fromHuggingFace: url)
+        }
+        let mixture = try read(["05": ["head_dim": 384, "num_key_value_heads": 2]])
+        XCTAssertEqual(mixture.globalHeadDimensions, 384)
+        XCTAssertEqual(mixture.globalKeyValueHeadCount, 2)
+
+        let widthOnly = try read(["05": ["head_dim": 384]])
+        XCTAssertEqual(widthOnly.globalHeadDimensions, 384)
+        XCTAssertEqual(widthOnly.globalKeyValueHeadCount, 4)
+
+        XCTAssertThrowsError(try read(["05": ["head_dim": 384, "sliding_window": 128]]))
+        XCTAssertThrowsError(try read(["04": ["head_dim": 384], "05": ["head_dim": 384]]))
+    }
+
     func testThePerLayerEmbeddingIsOneSlicePerLayer() throws {
         let (geometry, shapes) = try released()
         XCTAssertEqual(geometry.perLayerEmbeddingWidth, 35 * 256)

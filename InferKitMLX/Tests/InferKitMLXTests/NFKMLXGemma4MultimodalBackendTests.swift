@@ -80,6 +80,19 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertEqual(model.tokenizer.encode(text).filter { $0 == Self.imageToken }.count, 4)
     }
 
+    func testTheClipFollowsTheFirstUserTurnsTextAndTheImagesOpenIt() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let request = NFKInferenceRequest(inputs: [NFKInputMessages: [["role": "user", "content": " what is it "],
+                                                                      ["role": "assistant", "content": "a"],
+                                                                      ["role": "user", "content": "and"]]],
+                                          parameters: [:])
+        let text = try model.promptText(request, imageTokens: [2], audioTokens: 3)
+        XCTAssertTrue(text.hasPrefix("<bos><|turn>user\n<|image><|image|><|image|><image|>what is it"
+                                     + "<|audio><|audio|><|audio|><|audio|><audio|><turn|>\n"), text)
+        XCTAssertTrue(text.contains("<|turn>user\nand<turn|>"), "the later turn carries no media")
+    }
+
     func testAPromptAndAnImageBecomeAReply() throws {
         try requireMLXRuntime()
         let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())

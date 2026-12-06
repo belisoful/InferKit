@@ -301,7 +301,7 @@ largest size this machine holds at float32.
 | `NFKMLXGemma4VisionNet` | trainable | probe | internal | Its projections are `NFKGemmaClippableLinear`, which LoRA cannot adapt, so a head over the pooled soft tokens is the level. |
 | `NFKMLXGemma4AudioNet` | trainable | probe | internal | The same limit. Google publishes no training code, so the objective would be this package's, on the CLIP-probe precedent. |
 | `NFKMLXGemma3n` | offline | — | internal | E2B is 10 GB and E4B is 16 GB, and the per-layer embedding table dominates the working set. |
-| `NFKMLXGemmaLanguage` (Gemma 4) | offline | — | internal | The per-layer input embedding alone is 262144 by 8960 on the E-series. |
+| `NFKMLXGemmaLanguage` (Gemma 4) | offline | — | internal | The per-layer input embedding alone is 262144 by 8960 on the E-series. MedGemma 2 shares the decoder and the limit. |
 | `NFKMLXGemma4UnifiedNet` | offline | — | internal | One released size, the 12B decoder. |
 | `NFKMLXGemma4Fusion`, `NFKMLXGemma4ConditionalGeneration` | offline | — | partial | Their only objective runs through the E-series decoder, which is offline at every released size. |
 | `NFKMLXGemmaBackend`, `NFKMLXGemma4ImageProcessor`, `NFKMLXGemma4AudioFeatureExtractor` | untrainable | — | n/a | No parameters. |

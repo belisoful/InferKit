@@ -603,7 +603,9 @@ id<NFKInferenceBackend> drafted = [NFKMLXGemma3 backendWithDirectoryURL:releaseD
 `NFKInputAudio` beside a prompt or a conversation. Each picture opens the user turn whose
 `NFKMessageMetadataKey` `imageCount` names it, or the first user turn. `NFKMLXGenerationParameterKey.imageTokenBudget`
 sets the most soft tokens each picture takes (70, 140, 280, 560, or 1120); a larger budget reads finer
-detail and fills more of the context. Without it the budget is the release's own.
+detail and fills more of the context. Without it the budget is the release's own. MedGemma 2
+(`google/medgemma-2-E4B-it`, `google/medgemma-2-26B-A4B-it`) loads through the same factory; its release
+takes 1120 tokens per picture, and its card sends a CT or MRI volume as its slices at 70 or 140 each.
 
 ```swift
 let gemma = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL: releaseDirectory)

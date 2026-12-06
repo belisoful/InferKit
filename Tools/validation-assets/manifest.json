@@ -4107,6 +4107,47 @@
       "note": "The next dense Gemma 4 size: 42 layers, hidden 2560, 2 KV heads, kv-shared 18. 16 GB of bf16, which doubles to 32 GB at float32. Record (gemma env): the float32 reference, `run_reference.py gemma4 <validation root>/reference/gemma4-e4b-reference.safetensors --checkpoint <this directory>`, which holds the whole model at float32 and pages on a 32 GB machine -> IK_PARITY_GEMMA4_E4B. Its `hidden.0` equals the release's embedding rows times √2560 at float32 bit for bit (2026-10-27). The Swift side loads at .checkpoint precision and holds half-precision thresholds."
     },
     {
+      "key": "MEDGEMMA2_E4B",
+      "repo": "google/medgemma-2-E4B-it",
+      "revision": "394ee9f08c07a240872abc64a7b63e0bb8cbc13b",
+      "directory": "medgemma-2-e4b-it",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "processor_config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_MEDGEMMA2_E4B": "",
+        "IK_PARITY_MEDGEMMA2_E4B_CHAT": "records/medgemma2_e4b_chat.safetensors"
+      },
+      "note": "MedGemma 2 E4B, Gemma 4 E4B post-trained on medical text, images, and audio, its tensors named and shaped as Gemma 4 E4B's. 16 GB of bf16. GATED under the Health AI Developer Foundations terms: the account behind HF_TOKEN must have accepted them on the model page. Its processor takes 1120 soft tokens per picture. Record (gemma env): `run_reference.py gemma4_release_chat_real <validation root>/records/medgemma2_e4b_chat.safetensors --checkpoint <this directory>`, the release's own processor and chat template over a picture, a question, and a clip, at float32 (32 GB, which pages on a 32 GB machine) -> IK_PARITY_MEDGEMMA2_E4B_CHAT."
+    },
+    {
+      "key": "MEDGEMMA2_26B_A4B",
+      "repo": "google/medgemma-2-26B-A4B-it",
+      "revision": "7b3cfd24a9016d61812993108993b225c840f38e",
+      "directory": "medgemma-2-26b-a4b-it",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "processor_config.json",
+        "chat_template.jinja",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "model.safetensors.index.json",
+        "model-00001-of-00002.safetensors",
+        "model-00002-of-00002.safetensors"
+      ],
+      "config": {
+        "IK_VAL_MEDGEMMA2_26B_A4B": ""
+      },
+      "note": "MedGemma 2 26B-A4B, the Gemma 4 26B-A4B mixture post-trained on medical text and images, its tensors named and shaped as Gemma 4 26B-A4B's. 51.6 GB of bf16 in two shards. GATED under the Health AI Developer Foundations terms, as MEDGEMMA2_E4B. It carries no audio tower."
+    },
+    {
       "key": "DEEPSEEK_V4_PRO",
       "repo": "deepseek-ai/DeepSeek-V4-Pro-0813",
       "directory": "deepseek-v4-pro",
@@ -6759,6 +6800,7 @@
         "gemma4_conditional_real",
         "gemma4_vision_padded_real",
         "gemma4_conditional_budget_real",
+        "gemma4_release_chat_real",
         "gemma3",
         "gemma3_tiny",
         "gemma3_bidirectional_tiny",
@@ -7645,6 +7687,14 @@
       "config": "IK_VAL_GEMMA4_26B_CUT6",
       "record": "gemma4_26b_cut6",
       "note": "Six layers reach the first full-attention layer (index 5), where the large Gemma 4 releases set attention_k_eq_v. Kept under <validation root>/cuts/<directory>. Records: hf_layer_probe in the gemma oracle environment. gemma4_26b_cut6_bf16_routes is the same bf16 run with IK_PROBE_DTYPE=bfloat16 IK_PROBE_ROUTES=1, which adds each mixture layer's kept experts (route.L.index) and weights (route.L.weights); its hidden states equal gemma4_26b_cut6_bf16's."
+    },
+    {
+      "repo": "google/medgemma-2-26B-A4B-it",
+      "layers": 6,
+      "directory": "medgemma-2-26b-a4b-cut6",
+      "config": "IK_VAL_MEDGEMMA2_26B_CUT6",
+      "record": "medgemma2_26b_cut6",
+      "note": "MedGemma 2 26B-A4B (revision 7b3cfd24) cut as gemma-4-26b-a4b-cut6 is, from the IK_VAL_MEDGEMMA2_26B_A4B release on disk. Kept under <validation root>/cuts/<directory>. Records: hf_layer_probe in the gemma oracle environment at float32 (medgemma2_26b_cut6_f32), at IK_PROBE_DTYPE=bfloat16 (medgemma2_26b_cut6_bf16), and at IK_PROBE_DTYPE=bfloat16 IK_PROBE_ROUTES=1 IK_PROBE_BLOCK_FLOOR=1 (medgemma2_26b_cut6_bf16_routes, which adds the block floors), each with IK_PROBE_FLOOR_BLOCKS=0 except the last."
     },
     {
       "repo": "unsloth/gemma-2-9b-it",

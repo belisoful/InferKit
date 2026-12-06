@@ -517,12 +517,13 @@ quarter of the floor.
   **Several images and the token budget (2026-12-05).** The backend reads `NFKInputImage` then
   `NFKInputImages`; each image opens the user turn its message's `NFKMessageMetadataKey` `imageCount` names
   (`NFKMLXVisionPrompt.imageCounts`, the rule the other vision chats keep), or the first user turn where no
-  message names one, and the clip follows the first user turn's images. The release's chat template writes
+  message names one, and the clip follows the first user turn's text, where the Gemma 4 and MedGemma 2 cards
+  place audio (until 2026-12-05 it followed the images). The release's chat template writes
   one `<|image|>` per image part with nothing between, and the processor replaces each with
   `<|image>`, its soft tokens, and `<image|>`, so consecutive images abut. `NFKMLXGenerationParameterKey.imageTokenBudget`
   sets each image's `max_soft_tokens` (70, 140, 280, 560, or 1120; another value throws, as the processor
   refuses it); without it the budget is the release's `vision_soft_tokens_per_image` (280 for Gemma 4, 1120
-  for MedGemma 2's mirrors). Measured on the released E2B weights against transformers' own
+  for MedGemma 2's releases). Measured on the released E2B weights against transformers' own
   `Gemma4Processor` and `Gemma4ForConditionalGeneration` (`gemma4_conditional_budget_real`,
   `IK_PARITY_GEMMA4_CONDITIONAL_BUDGET_REAL`,
   `testTwoGemma4ImagesAtABudgetMatchTheReferenceOnTheReleasedWeights`): two seeded pictures at sizes the
@@ -645,6 +646,35 @@ quarter of the floor.
   mask now takes the queries' dtype — invisible at float32, which is why no float32 run ever raised
   it. The dense and hybrid decoders had the identical latent crash on any `.checkpoint` load and are
   fixed the same way, each pinned by a bf16-forward test.
+- `NFKMLXGemmaLanguage` (MedGemma 2) — Google's Gemma 4 E4B and 26B-A4B post-trained on medical text,
+  images, and (the E4B) audio (`google/medgemma-2-E4B-it`, `google/medgemma-2-26B-A4B-it`, Health AI
+  Developer Foundations terms, gated). The architecture is Gemma 4's unchanged: the remote safetensors
+  headers name and shape all 2130 and 1013 tensors as Gemma 4 E4B's and 26B-A4B's, and the chat templates
+  equal Gemma 4's. The configurations differ in fields transformers 5.16 writes out and reads at their
+  Gemma 4 values (`per_layer_config`, `attention_invalid_logits_value`) or not at all
+  (`audio_chunk_size_tokens`), and in `vision_soft_tokens_per_image`, 1120, which sets the backend's
+  default picture budget. The card trains single pictures at 1120 and slices of a CT or MRI volume at 70,
+  so a volume goes as several pictures under `NFKInputImages` with
+  `NFKMLXGenerationParameterKey.imageTokenBudget` at 70 or 140. The catalog lists `medgemma-2-e4b-it`,
+  `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of `gemma4-multimodal`, at the measured
+  commits (394ee9f0, 7b3cfd24); their load overheads are the `gemma4` family's until one is measured.
+  The E4B is at reference parity on its released weights at float32 against the release's own processor,
+  chat template, and `Gemma4ForConditionalGeneration` (`gemma4_release_chat_real`,
+  `IK_PARITY_MEDGEMMA2_E4B_CHAT`, `testMedGemma2E4BAnswersAPictureAndAClipAsTheReleaseDoes`): a 1536 × 1632
+  picture at 1120 tokens (1088 soft tokens, padded), a question, and three seconds of audio after it, 1183
+  tokens. The patches and the prompt tokens are exact, the mel features read 0.99999999999, the logits at
+  the last 16 positions 0.999999996 with argmax 16/16, and the backend's 8-token greedy reply equals the
+  reference's. It is the first measurement of a clip through the backend's prompt, and it placed the clip
+  after the turn's text, where the cards put it. The 26B-A4B's `per_layer_config` states the full-attention
+  layers' key-value head count (2) beside their head width, and transformers 5.16 reads it there in place of
+  `num_global_key_value_heads`. The decoder's reader took only the head width and refused the release, so it
+  now reads one uniform count as `globalKeyValueHeadCount`. The 26B-A4B is cut to its first six layers as
+  the Gemma 4 26B-A4B is (`IK_VAL_MEDGEMMA2_26B_CUT6`,
+  `testMedGemma2MixturePrefixMatchesTheReferenceAtBothPrecisionsRoutedAsTheReference`). It matches at float32
+  to 0.9999999999973 in every state, its experts paged. At bf16, routed as the reference routed, its worst
+  isolated layer reads 0.074 of the floor (layer 0) and its block floors read median 0.0091, worst 0.077. The
+  router's own choice differs on 2 of 5 tokens at layer 3. The end-to-end logits read 4.733e-04 from float32
+  against the reference's 4.600e-04.
 - `NFKMLXGemma2Net` — the Gemma-2 text decoder (`Gemma2Model`), SANA's text encoder (its DiT
   cross-attends to Gemma-2's last hidden state). Gemma 2 is a distinct architecture from the Gemma 3 /
   Gemma 4 text models here: it keeps the `(1 + w)` RMS normalization and the sandwich block (a norm

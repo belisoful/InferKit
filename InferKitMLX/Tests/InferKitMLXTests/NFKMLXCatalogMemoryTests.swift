@@ -88,8 +88,8 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
     func testOnlyTheFamiliesHeldToTheirBFloat16ReferencesFallBack() throws {
         let falling = NFKMLXModelDescriptors.modelDescriptors()
             .filter { $0.memoryModel?.fallbackPrecision != nil }.map(\.identifier).sorted()
-        XCTAssertEqual(falling, ["gemma-4-12b-it", "gemma-4-31b-it", "gemma-4-e2b-it", "gemma-4-e4b-it", "pixtral-12b",
-                                 "qwen3-vl-2b", "qwen3-vl-32b", "qwen3-vl-8b"])
+        XCTAssertEqual(falling, ["gemma-4-12b-it", "gemma-4-31b-it", "gemma-4-e2b-it", "gemma-4-e4b-it", "medgemma-2-e4b-it",
+                                 "pixtral-12b", "qwen3-vl-2b", "qwen3-vl-32b", "qwen3-vl-8b"])
     }
 
     func testEveryEntryThatPagesStatesItsExperts() throws {

@@ -10810,20 +10810,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let referencePositions = try XCTUnwrap(arrays["position_ids"]).asType(.int32)
         let referenceCounts = try XCTUnwrap(arrays["soft_token_counts"]).asArray(Int32.self).map(Int.init)
         let referenceLogits = try XCTUnwrap(arrays["output"])
-        let pictures = try (0 ..< 2).map { index -> CGImage in
-            let picture = try XCTUnwrap(arrays["picture.\(index)"])
-            let (height, width) = (picture.dim(0), picture.dim(1))
-            let rgb = picture.asType(.uint8).asArray(UInt8.self)
-            var rgba = [UInt8](repeating: 255, count: width * height * 4)
-            for pixel in 0 ..< width * height {
-                for channel in 0 ..< 3 { rgba[pixel * 4 + channel] = rgb[pixel * 3 + channel] }
-            }
-            return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                                         bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                         provider: CGDataProvider(data: Data(rgba) as CFData)!, decode: nil,
-                                         shouldInterpolate: false, intent: .defaultIntent))
-        }
+        let pictures = try (0 ..< 2).map { try picture(fromRGB: try XCTUnwrap(arrays["picture.\($0)"])) }
 
         let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
             directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .automatic)
@@ -10864,6 +10851,105 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         XCTAssertEqual(result.output(forKey: NFKOutputText) as? String,
                        model.tokenizer.decode([Int(theirs[theirs.count - 1])], skipSpecial: true),
                        "the backend's cached prefill answers the reference's greedy token")
+    }
+
+    /// An opaque picture from `[height, width, 3]` bytes.
+    private func picture(fromRGB array: MLXArray) throws -> CGImage {
+        let (height, width) = (array.dim(0), array.dim(1))
+        let rgb = array.asType(.uint8).asArray(UInt8.self)
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        for pixel in 0 ..< width * height {
+            for channel in 0 ..< 3 { rgba[pixel * 4 + channel] = rgb[pixel * 3 + channel] }
+        }
+        return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                     bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                     provider: CGDataProvider(data: Data(rgba) as CFData)!, decode: nil,
+                                     shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    /// A mono 16 kHz 16-bit PCM WAV file holding `samples` as they stand.
+    private func waveFile(pcm samples: [Int32]) -> Data {
+        var data = Data()
+        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + samples.count * 2))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(16_000)); append(UInt32(32_000)); append(UInt16(2)); append(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); append(UInt32(samples.count * 2))
+        for sample in samples { append(Int16(sample)) }
+        return data
+    }
+
+    // MedGemma 2 E4B on its RELEASED weights at float32, against the release's own Gemma4Processor, chat template,
+    // and Gemma4ForConditionalGeneration: a picture at the release's 1120-token budget before the question and a
+    // clip after it. Compares the picture's patches and positions, the clip's mel features, the rendered and
+    // expanded prompt, the logits at the last 16 positions, and the backend's greedy reply.
+    func testMedGemma2E4BAnswersAPictureAndAClipAsTheReleaseDoes() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_MEDGEMMA2_E4B_CHAT"], let directory = config["IK_VAL_MEDGEMMA2_E4B"] else {
+            throw XCTSkip("set IK_PARITY_MEDGEMMA2_E4B_CHAT and IK_VAL_MEDGEMMA2_E4B")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let referenceTokens = try XCTUnwrap(arrays["tokens"]).asArray(Int32.self).map(Int.init)
+        let referencePixels = try XCTUnwrap(arrays["pixel_values"])
+        let referencePositions = try XCTUnwrap(arrays["position_ids"]).asType(.int32)
+        let referenceCount = try XCTUnwrap(arrays["soft_token_counts"]).asArray(Int32.self).map(Int.init)
+        let referenceFeatures = try XCTUnwrap(arrays["input_features"])
+        let featureMask = try XCTUnwrap(arrays["input_features_mask"]).asArray(Int32.self)
+        let referenceLogits = try XCTUnwrap(arrays["output"])
+        let continuation = try XCTUnwrap(arrays["continuation"]).asArray(Int32.self).map(Int.init)
+        let image = try picture(fromRGB: try XCTUnwrap(arrays["picture"]))
+        let waveform = try XCTUnwrap(arrays["waveform"]).asArray(Float.self)
+        let clip = waveFile(pcm: try XCTUnwrap(arrays["pcm"]).asArray(Int32.self))
+
+        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+            directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .automatic)
+            as? NFKMLXGemma4MultimodalBackend)
+        let model = backend.model
+        let prepared = try XCTUnwrap(try model.preparedImage(image))
+        XCTAssertEqual([prepared.count], referenceCount, "the release's budget sets the picture's soft tokens")
+        XCTAssertEqual(abs(prepared.pixels - referencePixels).max().item(Float.self), 0, "the picture's patches")
+        XCTAssertEqual(prepared.positions.asType(.int32).asArray(Int32.self), referencePositions.asArray(Int32.self))
+
+        let request = NFKInferenceRequest(
+            inputs: [NFKInputMessages: [["role": "user", "content": "Describe this image and the recording."]],
+                     NFKInputImage: image, NFKInputAudio: clip],
+            parameters: [NFKParameterMaxTokens: continuation.count, NFKParameterTemperature: 0,
+                         NFKMLXGenerationParameterKey.reusesPromptCache: false])
+        XCTAssertEqual(try XCTUnwrap(NFKMLXGemmaLanguage.waveform(request)), waveform, "the WAV carries the clip exactly")
+        let features = NFKMLXGemma4AudioFeatureExtractor().features(waveform)
+        let frames = featureMask.filter { $0 != 0 }.count
+        XCTAssertEqual(features.dim(0), frames)
+        let featureSimilarity = cosine(features.reshaped([-1]).asArray(Float.self).map(Double.init),
+                                       referenceFeatures[..<frames].reshaped([-1]).asArray(Float.self).map(Double.init))
+        let audioSoft = try XCTUnwrap(model.chain.audioSoftTokens(for: waveform))
+        let tokens = model.tokenizer.encode(try model.promptText(request, imageTokens: [prepared.count],
+                                                                 audioTokens: audioSoft.dim(0)))
+        XCTAssertEqual(tokens, referenceTokens, "the template renders and the processor expands the prompt as ours does")
+
+        let visionSoft = try XCTUnwrap(model.chain.visionSoftTokens(prepared: prepared))
+        let (embeddings, ids) = model.chain.fusedEmbeddings(tokens: tokens, visionSoftTokens: visionSoft,
+                                                            audioSoftTokens: audioSoft)
+        let logits = model.decoder.logits(fromEmbeddings: embeddings, tokens: ids).reshaped([tokens.count, -1])
+        let last = logits[(tokens.count - referenceLogits.dim(0))...]
+        eval(last)
+        let similarity = cosine(last.reshaped([-1]).asArray(Float.self).map(Double.init),
+                                referenceLogits.reshaped([-1]).asArray(Float.self).map(Double.init))
+        let ours = last.argMax(axis: -1).asArray(Int32.self), theirs = referenceLogits.argMax(axis: -1).asArray(Int32.self)
+        let agreeing = zip(ours, theirs).filter { $0 == $1 }.count
+        print("VALIDATION PARITY medgemma2-e4b-chat: mel \(featureSimilarity), logit cosine \(similarity), "
+              + "argmax \(agreeing)/\(ours.count), \(tokens.count) tokens")
+        XCTAssertGreaterThan(featureSimilarity, 0.9999)
+        XCTAssertGreaterThan(similarity, 0.9999, "the fused sequence's logits match the reference")
+        XCTAssertEqual(agreeing, ours.count)
+
+        let result = try backend.runInference(for: request)
+        let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+        XCTAssertEqual(usage[NFKUsageInputTokens], referenceTokens.count)
+        let stops: Set<Int> = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>")].compactMap { $0 })
+        let expected = Array(continuation.prefix { !stops.contains($0) })
+        XCTAssertEqual(result.output(forKey: NFKOutputText) as? String, model.tokenizer.decode(expected, skipSpecial: true),
+                       "the backend's greedy reply is the reference's")
     }
 
     // The audio Conformer and its multimodal embedder on the RELEASED E2B weights, fed random mel

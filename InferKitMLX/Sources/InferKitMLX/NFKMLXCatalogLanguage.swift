@@ -30,7 +30,7 @@ enum NFKMLXCatalogLanguage {
     static var entries: [NFKMLXCatalogEntry] {
         languageReleases.map(languageEntry) + [ggufEntry]
             + hybridSizes.map(hybridEntry) + [qwen4ExpEntry] + graniteEntries + [nemotronEntry, nemotron3NanoEntry, mambaEntry]
-            + gemma3Releases.map(gemma3Entry) + gemma3nReleases.map(gemma3nEntry) + gemma4Releases.map(gemma4Entry)
+            + gemma3Releases.map(gemma3Entry) + gemma3nReleases.map(gemma3nEntry) + (gemma4Releases + medGemma2Releases).map(gemma4Entry)
             + [gemma4MultimodalEntry]
             + deepSeekReleases.map(deepSeekEntry)
             + ([.medium] + SmolVLMSize.added).map(smolVLMEntry) + qwen3VLReleases.map(qwen3VLEntry)
@@ -79,7 +79,7 @@ enum NFKMLXCatalogLanguage {
                 try NFKMLXGemma3n.backend(directoryURL: $0, precision: .float32)
             }
         }
-        for release in gemma4Releases {
+        for release in gemma4Releases + medGemma2Releases {
             NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
                 try NFKMLXGemmaLanguage.gemmaBackend(directoryURL: $0)
             }
@@ -238,6 +238,17 @@ extension NFKMLXCatalogLanguage {
                                   repository: "google/gemma-4-\(size)-it",
                                   revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-\(size)-it"],
                                   family: "gemma4", routesExperts: mixture, modelTypes: size == "12B" ? [] : ["gemma4"])
+        }
+    }
+
+    /// The MedGemma 2 releases, Gemma 4 E4B and 26B-A4B post-trained on medical text, images, and (the E4B)
+    /// audio, with the Gemma 4 architecture unchanged.
+    fileprivate static var medGemma2Releases: [NFKMLXLanguageRelease] {
+        [("E4B", false), ("26B-A4B", true)].map { size, mixture in
+            NFKMLXLanguageRelease(name: "medgemma-2-\(size.lowercased())-it", displayName: "MedGemma 2 \(size) IT",
+                                  repository: "google/medgemma-2-\(size)-it",
+                                  revision: NFKMLXGemmaLanguage.measuredRevisions["google/medgemma-2-\(size)-it"],
+                                  family: "gemma4", routesExperts: mixture, modelTypes: ["gemma4"])
         }
     }
 
@@ -417,6 +428,13 @@ extension NFKMLXCatalogLanguage {
         .license("Apache-2.0", name: "Apache License 2.0", url: "https://ai.google.dev/gemma/docs/gemma_4_license")
     }
 
+    /// The Health AI Developer Foundations terms the MedGemma releases state.
+    fileprivate static var healthAIDeveloperFoundationsTerms: NFKModelLicense {
+        .license(nil, name: "Health AI Developer Foundations Terms of Use",
+                 url: "https://developers.google.com/health-ai-developer-foundations/terms", gated: true,
+                 note: "Gated: accept the HAI-DEF terms on Hugging Face before the download. The model card states that the outputs do not directly inform clinical diagnosis, patient management, or treatment without the developer's validation and adaptation.")
+    }
+
     /// Creative Commons Attribution-NonCommercial 4.0, the NLLB-200 license.
     fileprivate static var creativeCommonsNonCommercial: NFKModelLicense {
         .license("CC-BY-NC-4.0", name: "Creative Commons Attribution-NonCommercial 4.0",
@@ -462,6 +480,9 @@ extension NFKMLXCatalogLanguage {
         }
         if repository.hasPrefix("google/gemma-4-") {
             return gemma4License
+        }
+        if repository.hasPrefix("google/medgemma-") {
+            return healthAIDeveloperFoundationsTerms
         }
         if repository.hasPrefix("google/gemma-3") || repository.hasPrefix("google/translategemma")
             || repository == "google/embeddinggemma-300m" {
@@ -800,9 +821,10 @@ extension NFKMLXCatalogLanguage {
 
     /// A variant of a family registry name, read from `repository`.
     private static func familyVariant(_ name: String, _ repository: String, displayName: String, isDefault: Bool = false,
-                                      revision: String? = nil, files: [NFKModelFile]) -> NFKModelVariant {
+                                      revision: String? = nil, files: [NFKModelFile],
+                                      license: NFKModelLicense? = nil) -> NFKModelVariant {
         .variant(variantIdentifier(repository), displayName: displayName, isDefault: isDefault, registryName: name,
-                 source: .hub(repository, revision: revision, files: files))
+                 source: .hub(repository, revision: revision, files: files), license: license)
     }
 
     /// The Qwen3.5 hybrid releases, one entry each so a smaller one drafts for a larger one: the registry
@@ -1014,7 +1036,10 @@ extension NFKMLXCatalogLanguage {
             variants: [familyVariant(name, "google/gemma-4-E2B-it", displayName: "Gemma 4 E2B IT", isDefault: true,
                                      revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E2B-it"], files: files),
                        familyVariant(name, "google/gemma-4-E4B-it", displayName: "Gemma 4 E4B IT",
-                                     revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E4B-it"], files: files)],
+                                     revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E4B-it"], files: files),
+                       familyVariant(name, "google/medgemma-2-E4B-it", displayName: "MedGemma 2 E4B IT",
+                                     revision: NFKMLXGemmaLanguage.measuredRevisions["google/medgemma-2-E4B-it"], files: files,
+                                     license: healthAIDeveloperFoundationsTerms)],
             license: gemma4License, load: .plain)
     }
 

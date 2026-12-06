@@ -143,6 +143,21 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
+
+- MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of
+  `gemma4-multimodal`) are Gemma 4 post-trained on medical data, under the Health AI Developer Foundations terms.
+  Their releases load through `NFKMLXGemmaLanguage`, and a download reads the measured commits.
+- The E4B answers a picture at its release's 1120-token budget, a question, and a clip at reference parity
+  against the release's own processor and `Gemma4ForConditionalGeneration`: logits 0.999999996, argmax 16/16,
+  and the greedy reply token for token.
+- The 26B-A4B, cut to its first six layers, matches the reference at float32 to 0.9999999999973 and reads
+  0.074 of the bf16 floor at worst, routed as the reference routed.
+- `NFKMLXGemmaLanguage` reads a full-attention key-value head count from `per_layer_config`, where the
+  MedGemma 2 26B-A4B release states it. It read only the head width there and refused that release.
+- `NFKMLXGemma4MultimodalBackend` places a clip after the text of the first user turn, where the Gemma 4 and
+  MedGemma 2 cards place audio. It placed the clip before the text.
+
 #### Gemma 4 reads several pictures at a chosen token budget, and its vision tower masks padding
 
 - `NFKMLXGemma4MultimodalBackend` takes further pictures under `NFKInputImages`. Each opens the user turn whose
