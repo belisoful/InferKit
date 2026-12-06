@@ -786,6 +786,16 @@
 	XCTAssertTrue([NFKMLXGemmaLanguage respondsToSelector:@selector(gemmaBackendWithDirectoryURL:residency:error:)]);
 	XCTAssertTrue([NFKMLXGemmaBackend instancesRespondToSelector:@selector(pagesExperts)]);
 
+	// Gemma 4's picture and clip backend takes pictures under NFKInputImage and NFKInputImages, and the most
+	// soft tokens each takes under NFKMLXGenerationParameterKey.imageTokenBudget (70, 140, 280, 560, or 1120):
+	//   id<NFKInferenceBackend> gemma4 = [NFKMLXGemmaLanguage gemmaMultimodalBackendWithDirectoryURL:dir
+	//                                                                                     residency:NFKMLXResidencyAutomatic
+	//                                                                                         error:&error];
+	NFKInferenceRequest *budgeted = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Compare them." }
+		parameters:@{ NFKMLXGenerationParameterKey.imageTokenBudget: @560 }];
+	XCTAssertEqualObjects(budgeted.parameters[NFKMLXGenerationParameterKey.imageTokenBudget], @560);
+	XCTAssertTrue([NFKMLXGemmaLanguage respondsToSelector:@selector(gemmaMultimodalBackendWithDirectoryURL:residency:error:)]);
+
 	// Gemma 3n is tri-modal and a separate architecture, so it has its own factory. The object form
 	// answers about a picture; the backend takes NFKInputImage or NFKInputAudio beside the text:
 	//   NFKMLXGemma3n *gemma = [NFKMLXGemma3n gemma3nWithDirectoryURL:dir error:&error];

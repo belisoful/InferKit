@@ -63,6 +63,10 @@ public enum NFKMLXGemma4Fusion {
     }
 }
 
+/// An image as the Gemma 4 vision tower reads it: its patches, their positions, the soft tokens it yields, and
+/// a digest of its pixels.
+typealias NFKGemma4PreparedImage = (pixels: MLXArray, positions: MLXArray, count: Int, digest: UInt64)
+
 /// The full `Gemma4ForConditionalGeneration` chain: an image and/or audio and a token sequence with
 /// placeholder tokens in, a generated continuation out. It processes the image and audio into the
 /// towers, projects their soft tokens into the decoder's space, splices them at the placeholder
@@ -133,15 +137,20 @@ public final class NFKMLXGemma4ConditionalGeneration {
     /// placeholders for. The pooled cells only the processor's padding reaches are dropped, as the
     /// reference's `Gemma4VisionModel` strips them after its pooler.
     public func visionSoftTokens(for image: CGImage) -> MLXArray? {
-        preparedImage(image).flatMap(visionSoftTokens(prepared:))
+        prepared(image, by: imageProcessor).flatMap(visionSoftTokens(prepared:))
     }
 
     /// An image as the vision tower reads it: its patches and their positions, how many soft tokens it yields
     /// (the pooled cells a patch reaches, known before the tower runs), and a digest of its pixels; nil when no
-    /// vision tower is configured.
-    func preparedImage(_ image: CGImage) -> (pixels: MLXArray, positions: MLXArray, count: Int, digest: UInt64)? {
+    /// vision tower is configured. `softTokenBudget` replaces the processor's budget for this image; one
+    /// outside ``NFKMLXGemma4ImageProcessor/supportedSoftTokenBudgets`` throws.
+    func preparedImage(_ image: CGImage, softTokenBudget: Int? = nil) throws -> NFKGemma4PreparedImage? {
+        prepared(image, by: try imageProcessor.budgeted(softTokenBudget))
+    }
+
+    private func prepared(_ image: CGImage, by processor: NFKMLXGemma4ImageProcessor) -> NFKGemma4PreparedImage? {
         guard let visionTower else { return nil }
-        let (pixels, positions) = imageProcessor.process(image)
+        let (pixels, positions) = processor.process(image)
         let kernel = visionTower.configuration.poolingKernelSize
         let count = Self.pooledCells(positionIds: positions, kernel: kernel,
                                      cellCount: pixels.shape[0] / (kernel * kernel)).count
@@ -149,7 +158,7 @@ public final class NFKMLXGemma4ConditionalGeneration {
     }
 
     /// The projected vision soft tokens of a prepared image, `[count, hidden]`.
-    func visionSoftTokens(prepared: (pixels: MLXArray, positions: MLXArray, count: Int, digest: UInt64)) -> MLXArray? {
+    func visionSoftTokens(prepared: NFKGemma4PreparedImage) -> MLXArray? {
         guard let visionTower, let visionEmbedder else { return nil }
         let (pixels, positions) = (prepared.pixels, prepared.positions)
         let soft = visionTower.softTokens(pixels.reshaped([1, pixels.shape[0], pixels.shape[1]]),

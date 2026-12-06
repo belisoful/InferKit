@@ -10741,6 +10741,131 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         XCTAssertGreaterThan(projectedSimilarity, 0.9999, "the released vision embedder matches the reference")
     }
 
+    // The vision tower and embedder on the RELEASED E2B weights over an input padded to its budget, as the
+    // processor pads every image that does not fill it: the padding takes no part in the encoder's attention
+    // and adds nothing to the pooled cell it is clamped into, as in the reference.
+    func testGemma4VisionPathOverAPaddedInputOnTheReleasedWeights() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_GEMMA4_VISION_PADDED_REAL"], let directory = config["IK_VAL_GEMMA4"] else {
+            throw XCTSkip("set IK_PARITY_GEMMA4_VISION_PADDED_REAL and IK_VAL_GEMMA4")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let pixelValues = try XCTUnwrap(arrays["pixel_values"])
+        let positionIds = try XCTUnwrap(arrays["position_ids"]).asType(.int32)
+        let encodedReference = try XCTUnwrap(arrays["encoded_real"])
+        let pooledReference = try XCTUnwrap(arrays["pooled"])
+        let projectedReference = try XCTUnwrap(arrays["output"])
+        let release = URL(fileURLWithPath: directory)
+
+        let vision = NFKMLXGemmaLanguage.makeVisionNet(
+            NFKMLXGemmaLanguage.visionConfiguration(try XCTUnwrap(
+                (try JSONSerialization.jsonObject(with: Data(contentsOf: release.appendingPathComponent("config.json")))
+                    as? [String: Any])?["vision_config"] as? [String: Any])))
+        let embedder = NFKMLXGemma4MultimodalEmbedder(multimodalHidden: 768, textHidden: 1536)
+        try NFKMLXWeights.apply(NFKMLXReleaseWeights.materializedArrays(inDirectory: release, remap: { key in
+            guard key.hasPrefix("model.vision_tower.") else { return nil }
+            return String(key.dropFirst("model.vision_tower.".count))
+                .replacingOccurrences(of: "encoder.layers.", with: "encoder_layers.")
+        }), to: vision)
+        try NFKMLXWeights.apply(NFKMLXReleaseWeights.materializedArrays(inDirectory: release, remap: { key in
+            key.hasPrefix("model.embed_vision.") ? String(key.dropFirst("model.embed_vision.".count)) : nil
+        }), to: embedder)
+
+        let patches = pixelValues.shape[0]
+        let real = encodedReference.dim(0)
+        let pixelInput = pixelValues.reshaped([1, patches, pixelValues.shape[1]])
+        let positionInput = positionIds.reshaped([1, patches, 2])
+        let encoded = vision(pixelInput, positionIds: positionInput)[0, ..<real]
+        let pooled = vision.softTokens(pixelInput, positionIds: positionInput).reshaped([-1, 768])
+        let kept = NFKMLXGemma4ConditionalGeneration.pooledCells(positionIds: positionIds, kernel: 3, cellCount: pooled.dim(0))
+        let soft = pooled.take(MLXArray(kept), axis: 0)
+        let projected = embedder(soft)
+        eval(encoded, soft, projected)
+        func similarity(_ a: MLXArray, _ b: MLXArray) -> Double {
+            cosine(a.reshaped([-1]).asArray(Float.self).map(Double.init), b.reshaped([-1]).asArray(Float.self).map(Double.init))
+        }
+        let encoderSimilarity = similarity(encoded, encodedReference)
+        let pooledSimilarity = similarity(soft, pooledReference)
+        let projectedSimilarity = similarity(projected, projectedReference)
+        print("VALIDATION PARITY gemma4-vision-padded-real: encoder \(encoderSimilarity), pooled \(pooledSimilarity), "
+              + "projected \(projectedSimilarity)")
+        XCTAssertEqual(soft.dim(0), 4, "the padding's cell is stripped")
+        XCTAssertGreaterThan(encoderSimilarity, 0.9999, "the padding takes no part in the encoder's attention")
+        XCTAssertGreaterThan(pooledSimilarity, 0.9999, "the padding adds nothing to the cell it is clamped into")
+        XCTAssertGreaterThan(projectedSimilarity, 0.9999)
+    }
+
+    // Two images at a 560-token budget on the RELEASED E2B weights, against transformers' own Gemma4Processor
+    // and Gemma4ForConditionalGeneration: the patches and positions the processor writes, the prompt's
+    // placeholder expansion, each image's soft-token count, the logits over the fused sequence, and the backend's
+    // greedy token through its cached prefill.
+    func testTwoGemma4ImagesAtABudgetMatchTheReferenceOnTheReleasedWeights() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_GEMMA4_CONDITIONAL_BUDGET_REAL"], let directory = config["IK_VAL_GEMMA4"] else {
+            throw XCTSkip("set IK_PARITY_GEMMA4_CONDITIONAL_BUDGET_REAL and IK_VAL_GEMMA4")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let referenceTokens = try XCTUnwrap(arrays["tokens"]).asArray(Int32.self).map(Int.init)
+        let referencePixels = try XCTUnwrap(arrays["pixel_values"])
+        let referencePositions = try XCTUnwrap(arrays["position_ids"]).asType(.int32)
+        let referenceCounts = try XCTUnwrap(arrays["soft_token_counts"]).asArray(Int32.self).map(Int.init)
+        let referenceLogits = try XCTUnwrap(arrays["output"])
+        let pictures = try (0 ..< 2).map { index -> CGImage in
+            let picture = try XCTUnwrap(arrays["picture.\(index)"])
+            let (height, width) = (picture.dim(0), picture.dim(1))
+            let rgb = picture.asType(.uint8).asArray(UInt8.self)
+            var rgba = [UInt8](repeating: 255, count: width * height * 4)
+            for pixel in 0 ..< width * height {
+                for channel in 0 ..< 3 { rgba[pixel * 4 + channel] = rgb[pixel * 3 + channel] }
+            }
+            return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                         bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                         provider: CGDataProvider(data: Data(rgba) as CFData)!, decode: nil,
+                                         shouldInterpolate: false, intent: .defaultIntent))
+        }
+
+        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+            directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .automatic)
+            as? NFKMLXGemma4MultimodalBackend)
+        let model = backend.model
+        let prepared = try pictures.map { try model.preparedImage($0, softTokenBudget: 560) }
+        XCTAssertEqual(prepared.map(\.count), referenceCounts)
+        for (index, image) in prepared.enumerated() {
+            XCTAssertEqual(abs(image.pixels - referencePixels[index]).max().item(Float.self), 0, "image \(index)'s patches")
+            XCTAssertEqual(image.positions.asType(.int32).asArray(Int32.self), referencePositions[index].asArray(Int32.self),
+                           "image \(index)'s positions")
+        }
+        let request = NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "Describe both pictures.", NFKInputImage: pictures[0], NFKInputImages: [pictures[1]]],
+            parameters: [NFKMLXGenerationParameterKey.imageTokenBudget: 560, NFKParameterMaxTokens: 1,
+                         NFKParameterTemperature: 0, NFKMLXGenerationParameterKey.reusesPromptCache: false])
+        let tokens = model.tokenizer.encode(try model.promptText(request, imageTokens: prepared.map(\.count), audioTokens: nil))
+        XCTAssertEqual(tokens, referenceTokens, "the prompt expands both images as the processor does")
+
+        let soft = try XCTUnwrap(NFKMLXGemma4MultimodalBackend.softTokens(of: prepared, after: 0) {
+            model.chain.visionSoftTokens(prepared: $0)
+        })
+        let (embeddings, ids) = model.chain.fusedEmbeddings(tokens: tokens, visionSoftTokens: soft, audioSoftTokens: nil)
+        let logits = model.decoder.logits(fromEmbeddings: embeddings, tokens: ids).reshaped([tokens.count, -1])
+        let last = logits[(tokens.count - referenceLogits.dim(0))...]
+        eval(last)
+        let similarity = cosine(last.reshaped([-1]).asArray(Float.self).map(Double.init),
+                                referenceLogits.reshaped([-1]).asArray(Float.self).map(Double.init))
+        let ours = last.argMax(axis: -1).asArray(Int32.self), theirs = referenceLogits.argMax(axis: -1).asArray(Int32.self)
+        let agreeing = zip(ours, theirs).filter { $0 == $1 }.count
+        print("VALIDATION PARITY gemma4-conditional-budget-real: logit cosine \(similarity), argmax \(agreeing)/\(ours.count)")
+        XCTAssertGreaterThan(similarity, 0.9999, "the fused sequence's logits match the reference")
+        XCTAssertEqual(agreeing, ours.count)
+
+        let result = try backend.runInference(for: request)
+        let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+        XCTAssertEqual(usage[NFKUsageInputTokens], referenceTokens.count)
+        XCTAssertEqual(result.output(forKey: NFKOutputText) as? String,
+                       model.tokenizer.decode([Int(theirs[theirs.count - 1])], skipSpecial: true),
+                       "the backend's cached prefill answers the reference's greedy token")
+    }
+
     // The audio Conformer and its multimodal embedder on the RELEASED E2B weights, fed random mel
     // features. Validates the audio tower and its projection into the decoder's space on real weights.
     func testGemma4AudioPathOnTheReleasedWeights() throws {

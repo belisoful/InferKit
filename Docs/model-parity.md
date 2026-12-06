@@ -292,6 +292,8 @@ landmarks by up to 5.7 px; that is measured so the order stays pinned.
 | Gemma 4 mel front end | `NFKMLXGemma4AudioFeatureExtractor` | transformers `Gemma4AudioFeatureExtractor` | — | cosine 0.99999999999279 |
 | Gemma 4 multimodal embedder | `NFKMLXGemma4MultimodalEmbedder` | transformers `Gemma4MultimodalEmbedder` | tiny | cosine 0.9999999999999927 |
 | Gemma 4 conditional generation (image + text) | `NFKMLXGemma4ConditionalGeneration` | transformers `Gemma4ForConditionalGeneration` | E2B | logit cosine 0.99999999995857, argmax 8/8 |
+| Gemma 4 vision tower over padding (released) | `NFKMLXGemma4VisionNet` | transformers `Gemma4VisionModel`, the padding masked from attention and zeroed before the pooler | E2B checkpoint, 36 patches and 9 padding patches | encoder 0.99999999996, pooled 0.99999999999, projected 0.99999999997 (0.714, 0.794, and 0.746 without the mask and the zeroing) |
+| Gemma 4 two pictures at a 560-token budget | `NFKMLXGemma4MultimodalBackend` at float32 | transformers `Gemma4Processor` + `Gemma4ForConditionalGeneration` | E2B | patches, positions, and token ids exact; logits at the last 16 positions 0.9999999997, argmax 16/16; the backend's greedy token equal |
 
 ## Language models
 

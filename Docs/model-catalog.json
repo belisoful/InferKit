@@ -16326,6 +16326,7 @@
         "text",
         "messages",
         "image",
+        "images",
         "audio"
       ],
       "inputs" : [
@@ -16349,6 +16350,13 @@
           "required" : false,
           "title" : "Image",
           "valueType" : "image"
+        },
+        {
+          "help" : "Further images, after the first, in the order the turns show them.",
+          "key" : "images",
+          "required" : false,
+          "title" : "Images",
+          "valueType" : "images"
         },
         {
           "help" : "A recording the reply is about, for a release with an audio tower.",
@@ -16424,6 +16432,35 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "70",
+              "value" : 70
+            },
+            {
+              "title" : "140",
+              "value" : 140
+            },
+            {
+              "title" : "280",
+              "value" : 280
+            },
+            {
+              "title" : "560",
+              "value" : 560
+            },
+            {
+              "title" : "1120",
+              "value" : 1120
+            }
+          ],
+          "help" : "The most soft tokens each image takes. A larger budget reads finer detail and fills more of the context.",
+          "key" : "NFKMLXParameterImageTokenBudget",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Image tokens"
         }
       ],
       "outputModalities" : [

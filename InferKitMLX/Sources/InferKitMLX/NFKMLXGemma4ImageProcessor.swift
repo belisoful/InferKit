@@ -25,10 +25,32 @@ public struct NFKMLXGemma4ImageProcessor {
     public var poolingKernelSize: Int
     public var maxSoftTokens: Int
 
+    /// The float32 reciprocal of 255 a byte is multiplied by, as the released processor's `rescale_factor`
+    /// rescales it; a division rounds 126 of the 256 values one step apart.
+    static let rescale: Float = 1 / 255
+
+    /// The soft-token budgets the released processor accepts per image. Introduced in InferKit 0.4.0.
+    public static let supportedSoftTokenBudgets = [70, 140, 280, 560, 1120]
+
     public init(patchSize: Int = 16, poolingKernelSize: Int = 3, maxSoftTokens: Int = 280) {
         self.patchSize = patchSize
         self.poolingKernelSize = poolingKernelSize
         self.maxSoftTokens = maxSoftTokens
+    }
+
+    /// The processor with `budget` soft tokens per image, or itself where `budget` is nil.
+    ///
+    /// @discussion Throws for a budget outside ``supportedSoftTokenBudgets``, as the released processor
+    /// does. Introduced in InferKit 0.4.0.
+    public func budgeted(_ budget: Int?) throws -> NFKMLXGemma4ImageProcessor {
+        guard let budget else { return self }
+        guard Self.supportedSoftTokenBudgets.contains(budget) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "an image takes 70, 140, 280, 560, or 1120 soft tokens; the request asks for \(budget)")
+        }
+        var processor = self
+        processor.maxSoftTokens = budget
+        return processor
     }
 
     /// The most patches an image is split into: the soft-token budget times the pooling area.
@@ -81,7 +103,7 @@ public struct NFKMLXGemma4ImageProcessor {
                     for column in 0 ..< patchSize {
                         let y = patchRow * patchSize + row, x = patchColumn * patchSize + column
                         let base = (y * width + x) * 4
-                        for channel in 0 ..< 3 { pixels.append(Float(bytes[base + channel]) / 255) }
+                        for channel in 0 ..< 3 { pixels.append(Float(bytes[base + channel]) * Self.rescale) }
                     }
                 }
                 positions.append(Int32(patchColumn))   // x

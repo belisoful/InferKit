@@ -6757,6 +6757,8 @@
         "gemma4_vision_real",
         "gemma4_audio_real",
         "gemma4_conditional_real",
+        "gemma4_vision_padded_real",
+        "gemma4_conditional_budget_real",
         "gemma3",
         "gemma3_tiny",
         "gemma3_bidirectional_tiny",

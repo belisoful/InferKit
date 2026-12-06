@@ -10102,6 +10102,109 @@ def run_gemma4_vision_real(image, checkpoint):
     return projected.float().contiguous()
 
 
+def run_gemma4_vision_padded_real(image, checkpoint):
+    """The Gemma 4 vision tower and embedder on the RELEASED weights over an input padded to its budget, as
+    the processor pads every image that does not fill it: a 6x6 grid of random patches followed by nine
+    zero patches at position (-1, -1), 45 patches pooled 3x3 into five cells of which four are real.
+
+    `--checkpoint` is the release directory. The reference masks the padding out of the encoder's attention
+    and zeroes it before the pooler. Records the pixel values, the position grid, the encoder's output, the
+    pooled soft tokens with the padding cell stripped, and the embedder's projection.
+    """
+    import json
+    import os
+    import torch
+    from safetensors import safe_open
+    from transformers.models.gemma4.modeling_gemma4 import Gemma4VisionModel, Gemma4MultimodalEmbedder
+    from transformers.models.gemma4.configuration_gemma4 import Gemma4VisionConfig, Gemma4TextConfig
+
+    config = json.load(open(os.path.join(checkpoint, "config.json")))
+    vision_config = Gemma4VisionConfig(**config["vision_config"])
+    text_config = Gemma4TextConfig(**config["text_config"])
+    vision = Gemma4VisionModel(vision_config).eval()
+    embedder = Gemma4MultimodalEmbedder(vision_config, text_config).eval()
+    vision_state, embed_state = {}, {}
+    with safe_open(os.path.join(checkpoint, "model.safetensors"), framework="pt") as handle:
+        for key in handle.keys():
+            if key.startswith("model.vision_tower."):
+                vision_state[key[len("model.vision_tower."):]] = handle.get_tensor(key).float()
+            elif key.startswith("model.embed_vision."):
+                embed_state[key[len("model.embed_vision."):]] = handle.get_tensor(key).float()
+    vision.load_state_dict(vision_state, strict=True)
+    embedder.load_state_dict(embed_state, strict=True)
+
+    side, padded = 6, 9
+    torch.manual_seed(5)
+    real = torch.rand(1, side * side, 3 * vision_config.patch_size ** 2)
+    pixel_values = torch.cat([real, torch.zeros(1, padded, real.shape[-1])], dim=1)
+    grid = [[x, y] for y in range(side) for x in range(side)] + [[-1, -1]] * padded
+    position_ids = torch.tensor(grid, dtype=torch.long).unsqueeze(0)
+    padding = (position_ids == -1).all(dim=-1)
+    with torch.no_grad():
+        embeds = vision.patch_embedder(pixel_values, position_ids, padding)
+        encoded = vision.encoder(inputs_embeds=embeds, attention_mask=~padding,
+                                 pixel_position_ids=position_ids).last_hidden_state
+        pooled = vision(pixel_values, pixel_position_ids=position_ids).last_hidden_state
+        projected = embedder(pooled)
+
+    globals()["_extra"] = {
+        "pixel_values": pixel_values[0].float().contiguous(),
+        "position_ids": position_ids[0].to(torch.int32).contiguous(),
+        "encoded_real": encoded[0, : side * side].float().contiguous(),
+        "pooled": pooled.float().contiguous(),
+    }
+    return projected.float().contiguous()
+
+
+def run_gemma4_conditional_budget_real(image, checkpoint):
+    """Two images at a 560-token budget through transformers' own Gemma4Processor and the FULL
+    Gemma4ForConditionalGeneration on the released weights: the processor's patches and placeholder expansion,
+    the vision tower over inputs padded to the budget, and the decoder over the fused sequence.
+
+    `--checkpoint` is the release directory. Each image is a seeded uint8 picture at a size the 560 budget leaves
+    unresized (1104 x 1104 and 1296 x 960), so the patches compare without a resampler entering. The prompt is
+    the release's turn format with both images opening the user turn. Records the pictures, the token ids, the
+    patches, the position grid, each image's soft-token count, and the logits at the last 16 positions.
+    """
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoTokenizer
+    from transformers.models.gemma4.feature_extraction_gemma4 import Gemma4AudioFeatureExtractor
+    from transformers.models.gemma4.image_processing_gemma4 import Gemma4ImageProcessor
+    from transformers.models.gemma4.processing_gemma4 import Gemma4Processor
+    from transformers.models.gemma4.video_processing_gemma4 import Gemma4VideoProcessor
+
+    budget = 560
+    processor = Gemma4Processor(feature_extractor=Gemma4AudioFeatureExtractor(),
+                                image_processor=Gemma4ImageProcessor(max_soft_tokens=budget),
+                                tokenizer=AutoTokenizer.from_pretrained(checkpoint),
+                                video_processor=Gemma4VideoProcessor(), image_seq_length=budget)
+    generator = np.random.default_rng(11)
+    pictures = [generator.integers(0, 256, size=(height, width, 3), dtype=np.uint8)
+                for width, height in [(1104, 1104), (1296, 960)]]
+    text = ("<bos><|turn>user\n<|image|><|image|>Describe both pictures.<turn|>\n"
+            "<|turn>model\n<|channel>thought\n<channel|>")
+    inputs = processor(text=[text], images=[[torch.from_numpy(p).permute(2, 0, 1) for p in pictures]],
+                       return_tensors="pt")
+    model = AutoModelForImageTextToText.from_pretrained(checkpoint, dtype=torch.float32).eval()
+    with torch.no_grad():
+        logits = model(input_ids=inputs["input_ids"], attention_mask=inputs["attention_mask"],
+                       pixel_values=inputs["pixel_values"], image_position_ids=inputs["image_position_ids"],
+                       mm_token_type_ids=inputs.get("mm_token_type_ids")).logits[0]
+    counts = processor.image_processor(images=[torch.from_numpy(p).permute(2, 0, 1) for p in pictures],
+                                       return_tensors="pt")["num_soft_tokens_per_image"]
+    print(f"  {inputs['input_ids'].shape[1]} tokens, soft tokens per image {list(counts)}, "
+          f"patches {tuple(inputs['pixel_values'].shape)}")
+    globals()["_extra"] = {
+        "picture.0": torch.from_numpy(pictures[0]).contiguous(),
+        "picture.1": torch.from_numpy(pictures[1]).contiguous(),
+        "tokens": inputs["input_ids"][0].to(torch.int32).contiguous(),
+        "pixel_values": inputs["pixel_values"].float().contiguous(),
+        "position_ids": inputs["image_position_ids"].to(torch.int32).contiguous(),
+        "soft_token_counts": torch.tensor([int(c) for c in counts], dtype=torch.int32),
+    }
+    return logits[-16:].float().contiguous()
+
+
 def run_gemma4_audio_real(image, checkpoint):
     """The Gemma 4 audio path on the RELEASED weights: the audio Conformer and its multimodal embedder,
     loaded selectively from the tri-modal checkpoint. Random mel features are fed to both sides, so the
@@ -26959,7 +27062,7 @@ CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run
                      "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
                      "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm,
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
-                     "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
+                     "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,
                      "zero_dce": run_zero_dce, "style_transfer": run_style_transfer,
                      "realesrgan": run_realesrgan, "colorizer": run_colorizer, "rtdetr_real": run_rtdetr_real, "rtdetr_v2_real": run_rtdetr_v2_real, "vitpose": run_vitpose, "ddcolor": run_ddcolor, "realesrgan_compact": run_realesrgan_compact, "zero_dce_plus": run_zero_dce_plus, "rf_detr_real": run_rf_detr_real, "ip_adapter_unet": run_ip_adapter_unet, "kokoro": run_kokoro, "parakeet": run_parakeet, "nemotron_asr_streaming": run_nemotron_asr_streaming, "nemotron_asr_tokenizer": run_nemotron_asr_tokenizer, "nemotron_asr_streaming_precision": run_nemotron_asr_streaming_precision, "canary": run_canary, "phi4mm": run_phi4mm, "phi4mm_bf16": run_phi4mm_bf16, "phi4mm_conversation": run_phi4mm_conversation,"table_transformer": run_table_transformer, "table_transformer_loss": run_table_transformer_loss, "vjepa2": run_vjepa2, "sa2va": run_sa2va, "cosmos_tokenizer": run_cosmos_tokenizer, "cosmos_tokenizer_loss": run_cosmos_tokenizer_loss,
                      "chatterbox_voice": run_chatterbox_voice,

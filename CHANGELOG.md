@@ -143,6 +143,21 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### Gemma 4 reads several pictures at a chosen token budget, and its vision tower masks padding
+
+- `NFKMLXGemma4MultimodalBackend` takes further pictures under `NFKInputImages`. Each opens the user turn whose
+  `NFKMessageMetadataKey` `imageCount` names it, or the first user turn, and a kept conversation resumes inside
+  the picture that holds its first new position.
+- `NFKMLXGenerationParameterKey.imageTokenBudget` sets the most soft tokens each picture takes: 70, 140, 280,
+  560, or 1120, as the released processor accepts. `NFKMLXGemma4ImageProcessor.budgeted(_:)` and
+  `supportedSoftTokenBudgets` are the processor's side. The catalog entry gains the option and the input.
+- The Gemma 4 vision tower masks padding patches from attention and zeroes them before pooling, as the
+  reference does. Every picture short of its budget is padded, and the tower read those at encoder cosine
+  0.714 before; it now reads 0.99999999996 on the released E2B weights. Two pictures at a 560 budget match
+  transformers end to end: logits 0.9999999997, argmax 16/16.
+- The image processor rescales by multiplying by the float32 reciprocal of 255, as the released processor does,
+  so an unresized picture's patches equal the reference's exactly.
+
 #### RT-DETR v1, U²-Net, RIFE HDv3, and Table Transformer structure v1 move to support level 3
 
 - `NFKMLXRIFEv4.clipBackend(weightsURL:)` and its download peers (`rife-v4-clip`, `+registerClip`) double a

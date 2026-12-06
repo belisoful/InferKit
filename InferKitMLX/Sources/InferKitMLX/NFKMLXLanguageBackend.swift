@@ -76,6 +76,11 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     /// `"llama"`) or `"none"`. Without the key the format comes from the release's own chat template.
     /// Introduced in InferKit 0.4.0.
     @objc public static let toolCallFormat = "NFKMLXParameterToolCallFormat"
+    /// The most soft tokens each of the request's images takes in the prompt, as an `NSNumber` integer.
+    /// Gemma 4 reads it and takes 70, 140, 280, 560, or 1120
+    /// (``NFKMLXGemma4ImageProcessor/supportedSoftTokenBudgets``); another value is refused. Absent, the
+    /// budget the release's configuration states. Introduced in InferKit 0.4.0.
+    @objc public static let imageTokenBudget = "NFKMLXParameterImageTokenBudget"
 }
 
 /// The template that turns a message list into prompt text.

@@ -441,6 +441,17 @@ quarter of the floor.
   released Gemma 4 enables it (E2B and E4B both `standardize: false`), so the `.tiny` configuration and
   the `gemma4_vision` oracle set it on to exercise the path (pooled cosine 0.99999999999999). The image
   processor is `NFKMLXGemma4ImageProcessor` below.
+  **Padding (2026-12-05).** The processor pads every image that does not fill its budget with zero patches
+  at `(-1, -1)`, and the reference treats them twice: `Gemma4VisionEncoder` masks them out of every patch's
+  attention (`attention_mask=~padding_positions`), and `Gemma4VisionPooler` zeroes them before the pooler
+  clamps them into cell 0. The tower did neither until 2026-12-05, and no measurement saw it: both
+  real-weight oracles feed an exact 6×6 grid. Measured on the released E2B weights over 36 real patches and
+  9 padding ones (`gemma4_vision_padded_real`, `IK_PARITY_GEMMA4_VISION_PADDED_REAL`,
+  `testGemma4VisionPathOverAPaddedInputOnTheReleasedWeights`): without the mask and the zeroing the encoder
+  read 0.714, the pooled soft tokens 0.794, and the projection 0.746; with them 0.99999999996,
+  0.99999999999, and 0.99999999997. Every real image short of its budget took the wrong path, which is
+  nearly every image (a 1024 × 768 picture at 280 tokens fills 2394 of 2520 patches). `paddingMask`
+  returns nil for an unpadded input, so the unpadded figures above are unchanged to the last digit.
 - `NFKMLXGemma4AudioNet` (`NFKMLXGemma4Audio.swift`) — the Gemma 4 audio Conformer, the most complex
   tower. A **2-D convolutional subsampler** (two stride-2 3×3 convolutions, a channel LayerNorm with no
   bias, a ReLU, then a linear projection of the flattened frequency-and-channel features — the frequency
@@ -496,11 +507,31 @@ quarter of the floor.
   restores the sliding rows from it. Gemma 4's template drops an earlier turn's thinking, so a follow-up
   parts at the last generation prompt: a reply shorter than the window rolls back, a longer one resumes
   from that snapshot. The multimodal backend (`NFKMLXGemma4MultimodalBackend`, 2026-11-17) keeps
-  `NFKMLXGemma4Conversation`s too, the image's and the clip's placeholder positions keyed by digests. A prepared
+  `NFKMLXGemma4Conversation`s too, each image's and the clip's placeholder positions keyed by digests. A prepared
   image (`NFKMLXGemma4ConditionalGeneration.preparedImage`) states its soft-token count before the tower runs
   (the pooled cells a patch reaches, over patches / kernel²), so a kept image is not encoded again; a clip's
   count comes from its tower, which runs. The fused prefill is causal, so a resume inside a span takes that
-  medium's soft tokens from the first position it holds.
+  medium's soft tokens from the first position it holds; for several images
+  (`NFKMLXGemma4MultimodalBackend.softTokens(of:after:tower:)`) the tower runs from the image holding the
+  first position not held.
+  **Several images and the token budget (2026-12-05).** The backend reads `NFKInputImage` then
+  `NFKInputImages`; each image opens the user turn its message's `NFKMessageMetadataKey` `imageCount` names
+  (`NFKMLXVisionPrompt.imageCounts`, the rule the other vision chats keep), or the first user turn where no
+  message names one, and the clip follows the first user turn's images. The release's chat template writes
+  one `<|image|>` per image part with nothing between, and the processor replaces each with
+  `<|image>`, its soft tokens, and `<image|>`, so consecutive images abut. `NFKMLXGenerationParameterKey.imageTokenBudget`
+  sets each image's `max_soft_tokens` (70, 140, 280, 560, or 1120; another value throws, as the processor
+  refuses it); without it the budget is the release's `vision_soft_tokens_per_image` (280 for Gemma 4, 1120
+  for MedGemma 2's mirrors). Measured on the released E2B weights against transformers' own
+  `Gemma4Processor` and `Gemma4ForConditionalGeneration` (`gemma4_conditional_budget_real`,
+  `IK_PARITY_GEMMA4_CONDITIONAL_BUDGET_REAL`,
+  `testTwoGemma4ImagesAtABudgetMatchTheReferenceOnTheReleasedWeights`): two seeded pictures at sizes the
+  560 budget leaves unresized (1104 × 1104 and 1296 × 960, 529 and 540 soft tokens, both padded), a
+  1090-token prompt; the patches and positions equal the processor's exactly, the token ids equal, the
+  logits at the last 16 positions read 0.9999999997 with argmax 16/16, and the backend's cached prefill
+  answers the reference's greedy token. The E2B at float32 beside its towers does not fit resident on a
+  32 GB machine (19.1 GiB plus the reserve against a 21.2 GiB budget), so the test loads it under
+  `.automatic`.
   Parity: `NFKMLXGemma4CacheTests/testTheReleasedDecoderContinuesATurnAsAFullRerunDoes`
   (`IK_PARITY_GEMMA4_CONVERSATION`, oracle mode `gemma4_conversation`, gemma env; the E2B validation release
   carries no chat template, so the oracle renders the turn format the port does): float32 E2B, turn 2 (151
@@ -538,8 +569,11 @@ quarter of the floor.
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),
-  rescales to `0 … 1`, splits into patches flattened `(row, column, channel)`, and pads to the budget
-  with `(-1, -1)` positions. The resize is CoreGraphics, not the reference's torchvision bicubic, so the
+  rescales to `0 … 1` by multiplying by the float32 reciprocal of 255 (the processor's `rescale_factor`;
+  dividing by 255 rounds 126 of the 256 byte values one step apart), splits into patches flattened
+  `(row, column, channel)`, and pads to the budget with `(-1, -1)` positions. `budgeted(_:)` sets the
+  budget per request from `supportedSoftTokenBudgets`; the resized sizes at all five budgets equal
+  `get_aspect_ratio_preserving_size`'s (`testEveryBudgetResizesAsTheReleasedProcessorDoes`). The resize is CoreGraphics, not the reference's torchvision bicubic, so the
   patch pixels are a documented approximation (as SmolVLM's are); the resized dimensions, the patch
   layout, and the position ids are the reference's exactly, checked by `testGemma4ImageProcessorLayout`.
   An image with alpha has it dropped and its stored color kept (`NFKMLXImageBridge.droppingAlpha`), as

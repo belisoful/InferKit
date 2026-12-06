@@ -513,6 +513,12 @@ final class MLXExamples: XCTestCase {
         XCTAssertEqual(pixels.shape, [9, 768])
         XCTAssertEqual(positions.shape, [9, 2])
 
+        // A request's budget sets each picture's soft tokens; the backend reads it under
+        // NFKMLXGenerationParameterKey.imageTokenBudget.
+        let budgeted = try NFKMLXGemma4ImageProcessor().budgeted(560)
+        XCTAssertEqual(budgeted.maxPatches, 560 * 9)
+        XCTAssertThrowsError(try NFKMLXGemma4ImageProcessor().budgeted(300))
+
         // Raw audio → log-mel features [frames, 128].
         let audio = (0 ..< 4000).map { sinf(Float($0) * 0.05) }
         let features = NFKMLXGemma4AudioFeatureExtractor().features(audio)

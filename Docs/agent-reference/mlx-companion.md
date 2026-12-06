@@ -505,13 +505,6 @@ New request and result keys from the closure:
 - Five download peers are covered by no test (they need a full-size checkpoint or the network): Cosmos,
   SigLIP 2, Depth Anything 3, CodeFormer photo, SD and IP-Adapter.
 
-**Defect found while bridging (not fixed).**
-
-- `NFKMLXGemma4Vision` runs the encoder's attention without a padding mask and pools padding hidden states
-  without zeroing them; the reference does both. Padding falls in cell 0, so a padded grid (most real images)
-  changes the first real soft token. The parity records use full grids only, so a fix needs a padded-grid
-  record.
-
 ## Residency: staging, paging, and streaming
 
 `NFKMLXResidency` (`NFKMLXResidency.swift`) is how a model holds its weights against the working set,

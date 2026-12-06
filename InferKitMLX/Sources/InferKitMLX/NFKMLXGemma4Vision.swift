@@ -128,7 +128,8 @@ final class NFKGemma4VisionAttention: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray, cosine: MLXArray, sine: MLXArray) -> MLXArray {
+    /// `mask` is additive over the keys, `[batch, 1, 1, length]`, or nil where every patch is real.
+    func callAsFunction(_ x: MLXArray, cosine: MLXArray, sine: MLXArray, mask: MLXArray? = nil) -> MLXArray {
         let (batch, length) = (x.shape[0], x.shape[1])
         // The queries and keys carry a 2-D rope (one head half per spatial axis); the values do not.
         var queries = queryNorm(queryProjection(x).reshaped([batch, length, headCount, width]))
@@ -137,8 +138,8 @@ final class NFKGemma4VisionAttention: Module {
         keys = NFKGemma4VisionAttention.applyRope(keys, cosine: cosine, sine: sine).transposed(0, 2, 1, 3)
         let v = valueProjection(x).reshaped([batch, length, keyValueHeadCount, width])
         let values = NFKReferenceRounding.scaledNorm(v, weight: nil, eps: valueEpsilon).transposed(0, 2, 1, 3)
-        // Bidirectional (no mask), and the queries are already per-head normalized, so scale is 1.
-        let attended = NFKReferenceRounding.attention(queries: queries, keys: keys, values: values, scale: 1, mask: nil)
+        // Bidirectional, and the queries are already per-head normalized, so scale is 1.
+        let attended = NFKReferenceRounding.attention(queries: queries, keys: keys, values: values, scale: 1, mask: mask)
         return outputProjection(attended.transposed(0, 2, 1, 3).reshaped([batch, length, headCount * width]))
     }
 
@@ -204,8 +205,8 @@ final class NFKGemma4VisionBlock: Module {
         super.init()
     }
 
-    func callAsFunction(_ x: MLXArray, cosine: MLXArray, sine: MLXArray) -> MLXArray {
-        let attended = x + postAttentionNorm(attention(inputNorm(x), cosine: cosine, sine: sine))
+    func callAsFunction(_ x: MLXArray, cosine: MLXArray, sine: MLXArray, mask: MLXArray? = nil) -> MLXArray {
+        let attended = x + postAttentionNorm(attention(inputNorm(x), cosine: cosine, sine: sine, mask: mask))
         return attended + postFeedForwardNorm(feedForward(preFeedForwardNorm(attended)))
     }
 }
@@ -262,11 +263,28 @@ public final class NFKMLXGemma4VisionNet: Module {
         super.init()
     }
 
+    /// The encoder's last hidden state, one vector per patch. A padding patch, at position `(-1, -1)`, is
+    /// masked out of every patch's attention, as the reference's `Gemma4VisionEncoder` masks it.
     public func callAsFunction(_ pixelValues: MLXArray, positionIds: MLXArray) -> MLXArray {
         var hidden = patchEmbedder(pixelValues, positionIds: positionIds)
         let (cosine, sine) = rope(positionIds: positionIds)
-        for layer in layers { hidden = layer(hidden, cosine: cosine, sine: sine) }
+        let mask = Self.paddingMask(positionIds: positionIds)
+        for layer in layers { hidden = layer(hidden, cosine: cosine, sine: sine, mask: mask) }
         return hidden
+    }
+
+    /// Whether each patch of `positionIds` `[batch, patches, 2]` is padding, `[batch, patches]`.
+    static func padding(positionIds: MLXArray) -> MLXArray {
+        positionIds[.ellipsis, 0] .< 0
+    }
+
+    /// The additive key mask `[batch, 1, 1, patches]` that keeps attention off the padding patches, or nil
+    /// where there are none, which leaves an unpadded input on the unmasked attention.
+    static func paddingMask(positionIds: MLXArray) -> MLXArray? {
+        let padding = padding(positionIds: positionIds)
+        guard padding.any().item(Bool.self) else { return nil }
+        let (batch, patches) = (padding.dim(0), padding.dim(1))
+        return MLX.where(padding, MLXArray(-Float.infinity), MLXArray(Float(0))).reshaped([batch, 1, 1, patches])
     }
 
     /// The 2-D rope tables `[batch, patches, headDim]`: the head is split per spatial axis, and each
@@ -289,12 +307,15 @@ public final class NFKMLXGemma4VisionNet: Module {
         return (concatenated(cosines, axis: -1), concatenated(sines, axis: -1))
     }
 
-    /// The full tower: the encoder, then the position-based average pooler and the `√hidden` scaling,
+    /// The full tower: the encoder, then the position-based average pooler over the real patches and the `√hidden` scaling,
     /// producing the soft tokens a language model reads. When the release enables `standardize`, a
     /// learned per-channel affine `(pooled - std_bias) · std_scale` follows the pooler, matching the
     /// reference's `Gemma4VisionModel`; every released weight leaves it off.
     public func softTokens(_ pixelValues: MLXArray, positionIds: MLXArray) -> MLXArray {
-        let encoded = self(pixelValues, positionIds: positionIds)
+        // A padding patch is zeroed before the pooler, which clamps it into cell 0, as the reference zeroes it.
+        let hidden = self(pixelValues, positionIds: positionIds)
+        let encoded = MLX.where(Self.padding(positionIds: positionIds).expandedDimensions(axis: -1),
+                                MLXArray(Float(0)).asType(hidden.dtype), hidden)
         let outputLength = pixelValues.shape[1] / (configuration.poolingKernelSize * configuration.poolingKernelSize)
         let pooled = pool(encoded, positionIds: positionIds, outputLength: outputLength)
         guard let standardizeBias, let standardizeScale else { return pooled.asType(encoded.dtype) }

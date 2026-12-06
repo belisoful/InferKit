@@ -2,9 +2,9 @@
 //  NFKMLXGemma4MultimodalBackendTests.swift
 //  InferKitMLXTests
 //
-//  Gemma 4 with a picture in the prompt behind the InferKit contract, at a tiny random geometry: the
-//  image becomes one placeholder per real soft token inside Gemma 4's turn format, the reply comes back
-//  as text, and a clip for a release without an audio tower is refused.
+//  Gemma 4 with pictures in the prompt behind the InferKit contract, at a tiny random geometry: each
+//  image becomes one placeholder per real soft token inside Gemma 4's turn format at the budget the
+//  request sets, the reply comes back as text, and a clip for a release without an audio tower is refused.
 //
 
 import XCTest
@@ -73,7 +73,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         let soft = try model.visionSoftTokens(image)
         XCTAssertEqual(soft.shape, [4, 16], "the budget's padding cells are dropped")
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "what is it"], parameters: [:])
-        let text = try model.promptText(request, imageTokens: soft.dim(0), audioTokens: nil)
+        let text = try model.promptText(request, imageTokens: [soft.dim(0)], audioTokens: nil)
         XCTAssertTrue(text.hasPrefix("<bos><|turn>user\n<|image>"))
         XCTAssertTrue(text.hasSuffix("<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"),
                       "the release's generation prompt opens an empty thinking channel")
@@ -84,7 +84,8 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         try requireMLXRuntime()
         let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
         XCTAssertEqual(backend.backendIdentifier, NFKMLXGemmaLanguage.gemmaMultimodalModelName)
-        XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputAudio])
+        XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio])
+        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.imageTokenBudget) == true)
         let request = NFKInferenceRequest(
             inputs: [NFKInputPrompt: "what is it", NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)],
             parameters: [NFKParameterMaxTokens: 3])
@@ -131,6 +132,143 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         let other = try run(opening + [["role": "assistant", "content": "x"], ["role": "user", "content": "and the colour"]],
                             image: NFKMLXFluxControlNetBackendTests.plate(width: 12, height: 8), [NFKParameterConversationKey: "a"])
         XCTAssertLessThan(other.cached, 8, "another image parts at its first position")
+    }
+
+    // The budget sets each image's soft tokens the way the released processor's `max_soft_tokens` does, and a
+    // budget it does not accept is refused.
+    func testTheImageTokenBudgetSetsEachImagesSoftTokens() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let image = NFKMLXFluxControlNetBackendTests.plate(width: 64, height: 64)
+        XCTAssertEqual(try model.preparedImage(image).count, 4, "the release's budget of 8 holds a 2 × 2 grid")
+        XCTAssertEqual(try model.preparedImage(image, softTokenBudget: 70).count, 64)
+        XCTAssertEqual(try model.preparedImage(image, softTokenBudget: 140).count, 121)
+        XCTAssertEqual(try model.preparedImage(image, softTokenBudget: 70).pixels.dim(0), 70, "padded to the budget")
+        XCTAssertThrowsError(try model.preparedImage(image, softTokenBudget: 100))
+
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(model)
+        func promptTokens(_ parameters: [String: Any]) throws -> Int {
+            var all: [String: Any] = [NFKParameterMaxTokens: 1, NFKParameterTemperature: 0,
+                                      NFKMLXGenerationParameterKey.reusesPromptCache: false]
+            all.merge(parameters) { $1 }
+            let result = try backend.runInference(for: NFKInferenceRequest(
+                inputs: [NFKInputPrompt: "what is it", NFKInputImage: image], parameters: all))
+            return try XCTUnwrap((result.output(forKey: NFKOutputUsage) as? [String: Int])?[NFKUsageInputTokens])
+        }
+        XCTAssertEqual(try promptTokens([NFKMLXGenerationParameterKey.imageTokenBudget: 70]) - promptTokens([:]), 60)
+        XCTAssertThrowsError(try promptTokens([NFKMLXGenerationParameterKey.imageTokenBudget: 64]))
+    }
+
+    // The released processor's resized sizes at every budget it accepts, from transformers 5.16's
+    // `get_aspect_ratio_preserving_size` (16-pixel patches, 3 × 3 pooling): `(width, height) → (height, width)`.
+    func testEveryBudgetResizesAsTheReleasedProcessorDoes() throws {
+        let reference: [Int: [(Int, Int, Int, Int)]] = [
+            70: [(200, 100, 240, 528), (512, 512, 384, 384), (1024, 768, 336, 432), (100, 3000, 2160, 48)],
+            140: [(200, 100, 384, 768), (512, 512, 528, 528), (1024, 768, 480, 624), (100, 3000, 3072, 96)],
+            280: [(200, 100, 528, 1104), (512, 512, 768, 768), (1024, 768, 672, 912), (100, 3000, 4368, 144)],
+            560: [(200, 100, 768, 1584), (512, 512, 1104, 1104), (1024, 768, 960, 1296), (100, 3000, 6192, 192)],
+            1120: [(200, 100, 1104, 2256), (512, 512, 1584, 1584), (1024, 768, 1344, 1824), (100, 3000, 8784, 288)],
+        ]
+        XCTAssertEqual(NFKMLXGemma4ImageProcessor.supportedSoftTokenBudgets, reference.keys.sorted())
+        for (budget, cases) in reference {
+            let processor = try NFKMLXGemma4ImageProcessor().budgeted(budget)
+            for (width, height, resizedHeight, resizedWidth) in cases {
+                let size = processor.resizedSize(width: width, height: height)
+                XCTAssertEqual(size.height, resizedHeight, "\(budget): \(width) × \(height)")
+                XCTAssertEqual(size.width, resizedWidth, "\(budget): \(width) × \(height)")
+            }
+        }
+    }
+
+    // Each image opens the user turn its message's `imageCount` names, in request order, and without a count
+    // they all open the first user turn.
+    func testSeveralImagesOpenTheTurnsThatCarryThem() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let open = "<|image>" + String(repeating: "<|image|>", count: 4) + "<image|>"
+        let wide = "<|image>" + String(repeating: "<|image|>", count: 6) + "<image|>"
+        let messages: [[String: Any]] = [
+            ["role": "user", "content": "this one", NFKMessageMetadataKey: ["imageCount": 1]],
+            ["role": "assistant", "content": "ok"],
+            ["role": "user", "content": "and these", NFKMessageMetadataKey: ["imageCount": 2]],
+        ]
+        let text = try model.promptText(NFKInferenceRequest(inputs: [NFKInputMessages: messages], parameters: [:]),
+                                        imageTokens: [4, 6, 4], audioTokens: nil)
+        XCTAssertTrue(text.contains("<|turn>user\n" + open + "this one<turn|>"))
+        XCTAssertTrue(text.contains("<|turn>user\n" + wide + open + "and these<turn|>"))
+
+        let unstated = try model.promptText(NFKInferenceRequest(inputs: [NFKInputPrompt: "both"], parameters: [:]),
+                                            imageTokens: [4, 6], audioTokens: nil)
+        XCTAssertTrue(unstated.contains("<|turn>user\n" + open + wide + "both<turn|>"))
+        XCTAssertThrowsError(try model.promptText(NFKInferenceRequest(inputs: [NFKInputMessages: messages], parameters: [:]),
+                                                  imageTokens: [4, 6], audioTokens: nil), "the counts state three images")
+    }
+
+    // Two images in one request answer as the chain fed both images' soft tokens in order, and a follow-up about
+    // the same two images continues the conversation past both.
+    func testTwoImagesAnswerAsTheirSoftTokensInOrder() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(model)
+        let first = NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)
+        let second = NFKMLXFluxControlNetBackendTests.plate(width: 12, height: 8)
+        func run(_ messages: [[String: Any]], reuse: Bool = true) throws -> (text: String, cached: Int, input: Int) {
+            let result = try backend.runInference(for: NFKInferenceRequest(
+                inputs: [NFKInputMessages: messages, NFKInputImage: first, NFKInputImages: [second]],
+                parameters: [NFKParameterMaxTokens: 3, NFKParameterTemperature: 0, NFKParameterConversationKey: "two",
+                             NFKMLXGenerationParameterKey.reusesPromptCache: reuse]))
+            let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+            return (result.output(forKey: NFKOutputText) as? String ?? "", usage[NFKUsageCachedTokens] ?? -1,
+                    usage[NFKUsageInputTokens] ?? -1)
+        }
+        let opening: [[String: Any]] = [["role": "user", "content": "what are they"]]
+        let answered = try run(opening, reuse: false)
+
+        let soft = concatenated([try model.visionSoftTokens(first), try model.visionSoftTokens(second)], axis: 0)
+        let text = try model.promptText(NFKInferenceRequest(inputs: [NFKInputMessages: opening], parameters: [:]),
+                                        imageTokens: [4, 6], audioTokens: nil)
+        let tokens = model.tokenizer.encode(text)
+        XCTAssertEqual(tokens.count, answered.input)
+        var sequence = tokens
+        for _ in 0 ..< 3 {
+            let (embeddings, ids) = model.chain.fusedEmbeddings(tokens: sequence, visionSoftTokens: soft, audioSoftTokens: nil)
+            let logits = model.decoder.logits(fromEmbeddings: embeddings, tokens: ids)
+            let next = logits[0, -1].argMax().item(Int.self)
+            if next == model.tokenizer.id(forToken: "<turn|>") || next == model.tokenizer.id(forToken: "<eos>") {
+                break
+            }
+            sequence.append(next)
+        }
+        XCTAssertEqual(answered.text, model.tokenizer.decode(Array(sequence[tokens.count...]), skipSpecial: true))
+
+        _ = try run(opening)
+        let followUp = opening + [["role": "assistant", "content": answered.text], ["role": "user", "content": "and now"]]
+        let continued = try run(followUp)
+        XCTAssertGreaterThan(continued.cached, 10, "the follow-up keeps both images' positions")
+        XCTAssertEqual(continued.text, try run(followUp, reuse: false).text)
+    }
+
+    // The soft tokens past a held prefix run the tower only from the image the prefix ends in.
+    func testTheSoftTokensPastAHeldPrefixStartInTheImageItEndsIn() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let images = try [(8, 8), (12, 8), (8, 16)].map {
+            try model.preparedImage(NFKMLXFluxControlNetBackendTests.plate(width: $0.0, height: $0.1))
+        }
+        XCTAssertEqual(images.map(\.count), [4, 6, 8])
+        var towered = [Int]()
+        let whole = try XCTUnwrap(NFKMLXGemma4MultimodalBackend.softTokens(of: images, after: 0) {
+            towered.append($0.count); return model.chain.visionSoftTokens(prepared: $0)
+        })
+        XCTAssertEqual(whole.dim(0), 18)
+        towered = []
+        let tail = try XCTUnwrap(NFKMLXGemma4MultimodalBackend.softTokens(of: images, after: 7) {
+            towered.append($0.count); return model.chain.visionSoftTokens(prepared: $0)
+        })
+        XCTAssertEqual(towered, [6, 8], "the first image is held whole")
+        XCTAssertEqual(tail.dim(0), 11)
+        XCTAssertEqual(abs(tail - whole[7...]).max().item(Float.self), 0)
+        XCTAssertNil(NFKMLXGemma4MultimodalBackend.softTokens(of: images, after: 18) { _ in XCTFail(); return nil })
     }
 
     func testAClipForAReleaseWithoutAnAudioTowerIsRefused() throws {

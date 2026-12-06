@@ -598,6 +598,35 @@ id<NFKInferenceBackend> drafted = [NFKMLXGemma3 backendWithDirectoryURL:releaseD
                                                               residency:NFKMLXResidencyStreamed error:&error];
 ```
 
+**Gemma 4 pictures and clips.** `NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL:)`
+(`gemma4-multimodal`) reads pictures under `NFKInputImage` and `NFKInputImages` and a clip under
+`NFKInputAudio` beside a prompt or a conversation. Each picture opens the user turn whose
+`NFKMessageMetadataKey` `imageCount` names it, or the first user turn. `NFKMLXGenerationParameterKey.imageTokenBudget`
+sets the most soft tokens each picture takes (70, 140, 280, 560, or 1120); a larger budget reads finer
+detail and fills more of the context. Without it the budget is the release's own.
+
+```swift
+let gemma = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL: releaseDirectory)
+let request = NFKInferenceRequest(inputs: [NFKInputImage: cgImage,
+                                           NFKInputImages: [secondImage],
+                                           NFKInputPrompt: "What differs between these pictures?"],
+                                  parameters: [NFKMLXGenerationParameterKey.imageTokenBudget: 560,
+                                               NFKParameterMaxTokens: 64])
+let answer = try gemma.runInference(for: request).text
+```
+
+```objc
+id<NFKInferenceBackend> gemma = [NFKMLXGemmaLanguage gemmaMultimodalBackendWithDirectoryURL:releaseDirectory
+                                                                                  residency:NFKMLXResidencyAutomatic
+                                                                                      error:&error];
+NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{
+    NFKInputImage: (__bridge id)cgImage,
+    NFKInputImages: @[ (__bridge id)secondImage ],
+    NFKInputPrompt: @"What differs between these pictures?"
+} parameters:@{ NFKMLXGenerationParameterKey.imageTokenBudget: @560, NFKParameterMaxTokens: @64 }];
+NSString *answer = [[gemma runInferenceForRequest:request error:&error] outputForKey:NFKOutputText];
+```
+
 **Gemma 3n.** `NFKMLXGemma3n` runs the tri-modal E2B and E4B releases: a picture through
 MobileNetV5-300M, a clip through the Universal Speech Model Conformer, and the decoder over the fused
 prompt. It is a separate architecture from Gemma 3 — AltUp's four parallel residual copies, the LAuReL

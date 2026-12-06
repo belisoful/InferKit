@@ -68,9 +68,10 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// The modules whose weights the model holds.
     var modules: [Module] { [decoder] + chain.towerModules }
 
-    /// An image prepared for the tower, with its soft-token count and pixel digest.
-    func preparedImage(_ image: CGImage) throws -> (pixels: MLXArray, positions: MLXArray, count: Int, digest: UInt64) {
-        guard let prepared = chain.preparedImage(image) else {
+    /// An image prepared for the tower at `softTokenBudget` soft tokens (the release's budget where nil), with
+    /// its soft-token count and pixel digest.
+    func preparedImage(_ image: CGImage, softTokenBudget: Int? = nil) throws -> NFKGemma4PreparedImage {
+        guard let prepared = try chain.preparedImage(image, softTokenBudget: softTokenBudget) else {
             throw NFKMLXError.unsupportedConfiguration("the release carries no vision tower")
         }
         return prepared
@@ -84,26 +85,30 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         return prepared
     }
 
-    /// The key a conversation keeps `tokens` under: the ids, with the image's and the clip's placeholder
-    /// positions keyed by their digests.
-    func conversationKey(_ tokens: [Int], image: UInt64?, audio: UInt64?) throws -> [Int] {
+    /// The key a conversation keeps `tokens` under: the ids, with each image's and the clip's placeholder
+    /// positions keyed by their digests, in prompt order.
+    func conversationKey(_ tokens: [Int], images: [NFKGemma4PreparedImage], audio: UInt64?) throws -> [Int] {
         var key = tokens
-        for (digest, token) in [(image, chain.placeholderIds.image), (audio, chain.placeholderIds.audio)] {
-            guard let digest else { continue }
+        if !images.isEmpty {
+            let token = chain.placeholderIds.image
             key = try NFKMLXVisionChat.mediaKey(inputIds: key, isMedia: { $0 == token },
-                                                media: [(digest, key.filter { $0 == token }.count)])
+                                                media: images.map { ($0.digest, $0.count) })
+        }
+        if let audio {
+            let token = chain.placeholderIds.audio
+            key = try NFKMLXVisionChat.mediaKey(inputIds: key, isMedia: { $0 == token },
+                                                media: [(audio, key.filter { $0 == token }.count)])
         }
         return key
     }
 
-    func promptText(_ request: NFKInferenceRequest, imageTokens: Int?, audioTokens: Int?) throws -> String {
-        var media = ""
-        if let imageTokens {
-            media += "<|image>" + String(repeating: "<|image|>", count: imageTokens) + "<image|>"
-        }
-        if let audioTokens {
-            media += "<|audio>" + String(repeating: "<|audio|>", count: audioTokens) + "<audio|>"
-        }
+    /// The prompt with each image's expansion, `<|image>`, one `<|image|>` per soft token, and `<image|>`, at
+    /// the start of the user turn it belongs to, and the clip's after the images of the first user turn.
+    ///
+    /// @discussion `imageTokens` holds each image's soft-token count in request order. A message states how many
+    /// of the images it carries under its `NFKMessageMetadataKey` `imageCount`; where no message does, they all
+    /// open the first user turn. A raw prompt is the one user turn.
+    func promptText(_ request: NFKInferenceRequest, imageTokens: [Int], audioTokens: Int?) throws -> String {
         let messages: [[String: Any]]
         if let conversation = request.messages {
             messages = conversation
@@ -112,7 +117,22 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         } else {
             throw NFKMLXError.unsupportedInput
         }
-        return try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate, mediaPrefix: media)
+        let counts = try NFKMLXVisionPrompt.imageCounts(of: messages, total: imageTokens.count)
+        var prefixes = [Int: String]()
+        var next = 0
+        for (index, count) in counts.enumerated() where count > 0 {
+            prefixes[index] = imageTokens[next ..< next + count].map {
+                "<|image>" + String(repeating: "<|image|>", count: $0) + "<image|>"
+            }.joined()
+            next += count
+        }
+        if let audioTokens {
+            guard let first = messages.firstIndex(where: { $0["role"] as? String == "user" }) else {
+                throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
+            }
+            prefixes[first, default: ""] += "<|audio>" + String(repeating: "<|audio|>", count: audioTokens) + "<audio|>"
+        }
+        return try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate, mediaPrefixes: prefixes)
     }
 }
 
@@ -122,11 +142,13 @@ extension NFKMLXGemmaLanguage {
     @objc public static let gemmaMultimodalModelName = "gemma4-multimodal"
 
     /// The request inputs the multimodal backend reads.
-    static let multimodalInputKeys: Set<String> = [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputAudio]
+    static let multimodalInputKeys: Set<String> = [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
+                                                    NFKInputAudio]
 
     /// The request parameters the multimodal backend reads.
     static let multimodalParameterKeys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                                        NFKParameterSeed, NFKParameterConversationKey]
+                                                        NFKParameterSeed, NFKParameterConversationKey,
+                                                        NFKMLXGenerationParameterKey.imageTokenBudget]
 
     /// The samples an `NFKAudioAsset` or raw WAV bytes carry, resampled to 16 kHz, the rate the audio
     /// tower is trained at.
@@ -144,11 +166,12 @@ extension NFKMLXGemmaLanguage {
     /// The multimodal model behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` or `NFKInputMessages`, a `CGImage` or texture under
-    /// `NFKInputImage`, and an `NFKAudioAsset` or WAV bytes under `NFKInputAudio`; an image or a clip
-    /// needs a release that carries the matching tower. It returns the reply under `NFKOutputText` and
-    /// the token counts under `NFKOutputUsage`. Parameters: `NFKParameterTemperature` (0, greedy),
-    /// `NFKParameterMaxTokens` (unset, the room the context leaves), and `NFKParameterSeed`. The prompt, its
-    /// soft tokens spliced in, prefills the decoder's key-value cache, and each new token runs alone.
+    /// `NFKInputImage` and more under `NFKInputImages`, and an `NFKAudioAsset` or WAV bytes under
+    /// `NFKInputAudio`; an image or a clip needs a release that carries the matching tower. It returns the
+    /// reply under `NFKOutputText` and the token counts under `NFKOutputUsage`. Parameters:
+    /// `NFKParameterTemperature` (0, greedy), `NFKParameterMaxTokens` (unset, the room the context leaves),
+    /// `NFKParameterSeed`, and `NFKMLXGenerationParameterKey.imageTokenBudget`. The prompt, its soft tokens
+    /// spliced in, prefills the decoder's key-value cache, and each new token runs alone.
     static func multimodalBackend(_ model: NFKGemma4MultimodalModel, releaseDirectoryURL: URL? = nil) -> any NFKInferenceBackend {
         NFKMLXGemma4MultimodalBackend(model: model, releaseDirectoryURL: releaseDirectoryURL)
     }
@@ -324,11 +347,15 @@ extension NFKMLXGemmaLanguage {
 /// Text generation from a Gemma 4 release with a picture or a clip in the prompt.
 ///
 /// @discussion The backend reads `NFKInputPrompt` or `NFKInputMessages`, a `CGImage` or texture under
-/// `NFKInputImage`, and a recording under `NFKInputAudio`; the media sit at the start of the first user turn.
+/// `NFKInputImage`, more
+/// under `NFKInputImages`, and a recording under `NFKInputAudio`. The images open the user turns that carry them,
+/// as each message's `NFKMessageMetadataKey` `imageCount` states, or the first user turn where none states one;
+/// the clip follows the first user turn's images. Each image takes up to the soft tokens
+/// `NFKMLXGenerationParameterKey.imageTokenBudget` sets, or the release's budget without it.
 /// The prompt, its soft tokens spliced in, prefills the decoder's cache, and each new token runs alone. A request
 /// continues the conversation its `NFKParameterConversationKey` names, or, naming none, the kept conversation its
-/// prompt continues furthest, and prefills only what it adds. The image's and the clip's positions are kept under
-/// digests of their pixels and features, so a follow-up about the same picture does not run the vision tower
+/// prompt continues furthest, and prefills only what it adds. The images' and the clip's positions are kept under
+/// digests of their pixels and features, so a follow-up about the same pictures does not run the vision tower
 /// again (a clip's tower runs, since its soft-token count comes from it), and one with other media continues
 /// nothing past the first position where they differ. Introduced in InferKit 0.4.0.
 public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend {
@@ -380,15 +407,16 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         let maximumTokens = NFKMLXGenerationBackend.number(request, NFKParameterMaxTokens)?.intValue
         let seed = NFKMLXGenerationBackend.number(request, NFKParameterSeed)?.uint64Value
 
-        let image = try NFKMLXGenerationBackend.image(request, NFKInputImage).map { try model.preparedImage($0) }
+        let budget = NFKMLXGenerationBackend.number(request, NFKMLXGenerationParameterKey.imageTokenBudget)?.intValue
+        let images = try NFKMLXVisionPrompt.images(of: request).map { try model.preparedImage($0, softTokenBudget: budget) }
         let waveform = NFKMLXGemmaLanguage.waveform(request)
         if request.input(forKey: NFKInputAudio) != nil, waveform == nil {
             throw NFKMLXError.unsupportedInput
         }
         let audio = try waveform.map { try model.preparedAudio($0) }
-        let text = try model.promptText(request, imageTokens: image?.count, audioTokens: audio?.soft.dim(0))
+        let text = try model.promptText(request, imageTokens: images.map(\.count), audioTokens: audio?.soft.dim(0))
         let promptTokens = model.tokenizer.encode(text)
-        let key = try model.conversationKey(promptTokens, image: image?.digest, audio: audio?.digest)
+        let key = try model.conversationKey(promptTokens, images: images, audio: audio?.digest)
         let stops = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>")].compactMap { $0 })
         let limit = try NFKMLXContextRoom.bounded(maximumTokens, promptTokens: promptTokens.count,
                                                   contextLength: model.contextLength, source: identifier)
@@ -396,7 +424,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         var cached = 0
         if limit > 0 {
             generationLock.lock(); defer { generationLock.unlock() }
-            (produced, cached) = try generate(promptTokens, key: key, image: image, audio: audio?.soft, request: request,
+            (produced, cached) = try generate(promptTokens, key: key, images: images, audio: audio?.soft, request: request,
                                               sampling: sampling, limit: limit, seed: seed, stops: stops)
         }
         return NFKInferenceResult(outputs: [
@@ -410,10 +438,10 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     /// Generation through the conversation `request` names or `key` continues: the cache resumes as far as the
     /// conversation reaches, the rest of the prompt prefills with the soft tokens of the media whose positions it
     /// holds, from the first of them it holds, pausing to snapshot the sliding rows at the last turn's start and
-    /// the prompt's end, and each new token runs alone. Runs under `generationLock`. Answers the tokens produced
-    /// and how many prompt positions the cache already held.
-    private func generate(_ promptTokens: [Int], key: [Int],
-                          image: (pixels: MLXArray, positions: MLXArray, count: Int, digest: UInt64)?, audio: MLXArray?,
+    /// the prompt's end, and each new token runs alone. The vision tower runs only for the images whose positions
+    /// the rest holds. Runs under `generationLock`. Answers the tokens produced and how many prompt positions the
+    /// cache already held.
+    private func generate(_ promptTokens: [Int], key: [Int], images: [NFKGemma4PreparedImage], audio: MLXArray?,
                           request: NFKInferenceRequest, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
                           stops: Set<Int>) throws -> (produced: [Int], cached: Int) {
         let cached = NFKMLXGemmaLanguage.cachedGeneration(model.decoder)
@@ -435,15 +463,16 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         }
         let start = state.resume(for: key)
         let fresh = Array(promptTokens[start...])
-        // A medium's soft tokens from the first of its positions the fresh part holds; nil where it holds none.
-        func soft(_ token: Int, _ all: () -> MLXArray?) -> MLXArray? {
-            guard fresh.contains(token), let whole = all() else { return nil }
-            let before = promptTokens[..<start].filter { $0 == token }.count
-            return before > 0 ? whole[before...] : whole
-        }
         let ids = model.chain.placeholderIds
-        let visionSoft = soft(ids.image) { image.flatMap { model.chain.visionSoftTokens(prepared: $0) } }
-        let audioSoft = soft(ids.audio) { audio }
+        // A medium's positions the cache already holds.
+        func held(_ token: Int) -> Int { promptTokens[..<start].filter { $0 == token }.count }
+        let visionSoft = fresh.contains(ids.image) ? Self.softTokens(of: images, after: held(ids.image)) {
+            model.chain.visionSoftTokens(prepared: $0)
+        } : nil
+        let audioSoft: MLXArray? = fresh.contains(ids.audio) ? audio.map { whole in
+            let before = held(ids.audio)
+            return before > 0 ? whole[before...] : whole
+        } : nil
         let (embeddings, padded) = model.chain.fusedEmbeddings(tokens: fresh, visionSoftTokens: visionSoft,
                                                                audioSoftTokens: audioSoft)
         let turnStart = model.tokenizer.id(forToken: "<|turn>").flatMap { promptTokens.lastIndex(of: $0) }
@@ -467,6 +496,27 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         state.record(Array(key[start...]) + fed)
         failed = false
         return (produced, start)
+    }
+
+    /// The soft tokens of `images` past the first `held` of their positions, in prompt order: the tower runs for
+    /// the image holding the first position not held and every image after it, and that first image's soft
+    /// tokens start where the held ones end. Nil where the images hold no positions past `held`.
+    static func softTokens(of images: [NFKGemma4PreparedImage], after held: Int,
+                           tower: (NFKGemma4PreparedImage) -> MLXArray?) -> MLXArray? {
+        var skipped = 0
+        var pieces = [MLXArray]()
+        for image in images {
+            if skipped + image.count <= held {
+                skipped += image.count
+                continue
+            }
+            guard let soft = tower(image) else { return nil }
+            let within = held - skipped
+            pieces.append(within > 0 && pieces.isEmpty ? soft[within...] : soft)
+            skipped = held
+        }
+        guard !pieces.isEmpty else { return nil }
+        return pieces.count == 1 ? pieces[0] : concatenated(pieces, axis: 0)
     }
 
     /// Throws a failed read of a streamed layer.

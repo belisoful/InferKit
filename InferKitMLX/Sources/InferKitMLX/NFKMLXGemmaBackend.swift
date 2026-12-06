@@ -810,13 +810,24 @@ public extension NFKMLXGemmaLanguage {
     /// an image or a clip; messages with no user turn then throw.
     internal static func conversationText(_ messages: [[String: Any]], template: String?,
                                  mediaPrefix: String = "") throws -> String {
+        guard !mediaPrefix.isEmpty else { return try conversationText(messages, template: template, mediaPrefixes: [:]) }
+        guard let index = messages.firstIndex(where: { $0["role"] as? String == "user" }) else {
+            throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
+        }
+        return try conversationText(messages, template: template, mediaPrefixes: [index: mediaPrefix])
+    }
+
+    /// ``conversationText(_:template:mediaPrefix:)`` with a prefix per message: `mediaPrefixes[index]` opens
+    /// the user turn at `index`; a prefix for a message of another role throws.
+    internal static func conversationText(_ messages: [[String: Any]], template: String?,
+                                          mediaPrefixes: [Int: String]) throws -> String {
         var messages = messages
-        if !mediaPrefix.isEmpty {
-            guard let index = messages.firstIndex(where: { $0["role"] as? String == "user" }) else {
-                throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
+        for (index, prefix) in mediaPrefixes where !prefix.isEmpty {
+            guard messages.indices.contains(index), messages[index]["role"] as? String == "user" else {
+                throw NFKMLXError.unsupportedConfiguration("media belong to a user turn")
             }
             let content = ((messages[index]["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            messages[index]["content"] = mediaPrefix + content
+            messages[index]["content"] = prefix + content
         }
         if let template {
             return try NFKMLXChatTemplateRenderer.render(template, messages: messages, bosToken: "<bos>", eosToken: "<eos>")

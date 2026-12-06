@@ -584,6 +584,12 @@ extension NFKMLXCatalogLanguage {
                 minimum: 1, step: 1)
     }
 
+    fileprivate static func imageTokenBudgetOption() -> NFKModelOption {
+        .option(NFKMLXGenerationParameterKey.imageTokenBudget, kind: NFKModelOptionKindChoice, title: "Image tokens",
+                help: "The most soft tokens each image takes. A larger budget reads finer detail and fills more of the context.",
+                choices: NFKMLXGemma4ImageProcessor.supportedSoftTokenBudgets.map { (value: $0 as Any, title: "\($0)") })
+    }
+
     fileprivate static func conversationKeyOption() -> NFKModelOption {
         .option(NFKParameterConversationKey, kind: NFKModelOptionKindText, title: "Conversation key",
                 help: "A name for the conversation, whose prompt cache a later request of the same name continues from.")
@@ -1000,9 +1006,11 @@ extension NFKMLXCatalogLanguage {
             tasks: [NFKModelTaskTextGeneration, NFKModelTaskVisionQuestionAnswering, NFKModelTaskTranscription],
             inputs: [promptInput, messagesInput,
                      imageInput(help: "An image the reply is about, for a release with a vision tower."),
+                     .input(NFKInputImages, title: "Images", help: "Further images, after the first, in the order the turns show them."),
                      .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about, for a release with an audio tower.")],
             outputs: [textOutput, usageOutput, finishReasonOutput],
-            parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(), conversationKeyOption()],
+            parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(), conversationKeyOption(),
+                                                          imageTokenBudgetOption()],
             variants: [familyVariant(name, "google/gemma-4-E2B-it", displayName: "Gemma 4 E2B IT", isDefault: true,
                                      revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E2B-it"], files: files),
                        familyVariant(name, "google/gemma-4-E4B-it", displayName: "Gemma 4 E4B IT",
