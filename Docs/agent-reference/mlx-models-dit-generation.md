@@ -362,10 +362,38 @@ arithmetic as before.
     decode 0.9999999999995941. The reference's FlexAttention path is uncompiled on the CPU and materializes
     the full score matrix, so that oracle runs the reference's projections through a row-blocked dense-mask
     processor, whose agreement with the reference's own processor the tiny record holds (cosine 1.0). The
-    release's `decoder.type_emb` is the one unread tensor: Lightricks' `ltx-core` adds it to KEYFRAME
-    latents before `conv_in` in its keyframe-aware decode (the IC-LoRA path), which text-to-video never
-    runs, and diffusers' module does not declare it. The latent statistics it carries equal the
-    autoencoder's.
+    latent statistics it carries equal the autoencoder's.
+  - The keyframe-aware decode (diffusers 16eb5cc4, PR #15244; `decode(_:keyframes:steps:tiling:noise:)` with
+    `NFKMLXLTX2DecodeKeyframes`, `decodeLatent(_:keyframes:tiling:noise:)`) anchors the decode on
+    single-frame latent planes at known pixel frames, each the latent of a one-frame clip on the decoded
+    latent's grid. `decoder.type_emb`, the keyframe tag, is added to the planes before the shared `conv_in`;
+    the release's config gained `decoder_keyframe_type_embedding` at 6c8059af and the pinned 4791a11 lacks
+    it, so the loader turns the tag on from the tensor, as ltx-core reads it, and all 408 tensors are read.
+    The planes share every weight with the video and meet it only in a joint neighborhood attention, one
+    softmax per query, whose windows are centered and CLAMPED (keys past the volume masked, never shifted
+    inward, so no axis needs its kernel's length). A video query reads its window plus the same height ×
+    width window on its two nearest planes, ranked by `(|Δt|, plane index)`; a frame before every plane
+    reads the first-ranked plane alone. A plane query reads its own plane's window plus the same window on
+    its two nearest video frames (ghost frames included) and no other plane. A plane's rotary time is the
+    center `(f + (r − 1) / 2) / r` of the stage cell holding pixel frame `f`, frame 0 alone in cell 0, with
+    `r` the temporal upsampling still to come (8, 8, 4, 2, 1); its height and width positions are the
+    grid's. Planes upsample as one-frame clips with the leading frame dropped, so their count holds. Stage 5
+    denoises one pixel frame per plane against the planes' own context under the same modulation, its noise
+    drawn after the video's, and discards it. A tiled decode carries the planes inside a temporal tile's
+    pixel span plus the nearest one on each side, rebases their times on the tile's first cell and first
+    pixel frame (two origins, never one scaled), crops them as the video is cropped, and draws their noise
+    after each tile's video noise. Traps: the first-plane rule is diffusers' ("matching Lightricks' current
+    reference decoder"); published ltx-core (e98f6d9, main c3a7efb1) gives those frames their two nearest
+    planes, and the port follows diffusers. Planes keep their order: the tie-break is the plane index.
+    Measured at the tiny configuration with the tag (`run_reference.py ltx2_keyframe_decode`,
+    `IK_PARITY_LTX2_KEYFRAME_DECODE`; the `qwenimage` env loads diffusers 16eb5cc4's decoder file over its
+    installed diffusers): FIG_TINY. On the released weights at float32 over the stored bfloat16
+    (`ltx2_real_keyframe_decode`, `IK_PARITY_LTX2_REAL_KEYFRAME_DECODE`, `IK_VAL_LTX2_5_DECODE`; a 3 × 7 × 7
+    latent and planes at pixel frames 12 and 4, all in the decoder's own statistics, the reference's own CPU
+    joint attention): FIG_REAL. Under DFR with `decodesWithDiffusionDecoder`, the generator decodes on the
+    last pass's keyframes (the epilogue's are its rebuilt guidance planes) whose positions lie inside the
+    trimmed clip, dropping the rest as ltx-pipelines' `decode_keyframes_from_slots` does; diffusers' DFR
+    recipe hands `out3.keyframes` and `out3.keyframe_positions` to the decode.
   - `NFKMLXLTX2LatentUpsamplerNet` (`LTX2LatentUpsamplerModel`): `latent_upsampler/` (spatial ×2, 1024
     wide, 72 tensors, `.ltx25Spatial`) and `temporal_latent_upsampler/` (temporal ×2, 512 wide, 72 tensors,
     `.ltx25Temporal`). An input convolution, group norm and SiLU, four residual blocks, the upsampler, four

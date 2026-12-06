@@ -2,11 +2,12 @@
 //  NFKMLXLTX2DecodeTests.swift
 //  InferKitMLXTests
 //
-//  LTX-2.5's decode-side components against diffusers: the diffusion video decoder, the spatial and
-//  temporal latent upsamplers, and the two-stage distilled recipe with both decodes, at tiny random
-//  configurations (`Tools/reference-parity/run_reference.py ltx2_diffusion_decoder`, `ltx2_latent_upsampler`,
-//  `ltx2_two_stage`), on the released weights (`ltx2_real_diffusion_decoder`), and against the released
-//  headers. Each test skips without its key.
+//  LTX-2.5's decode-side components against diffusers: the diffusion video decoder with and without
+//  keyframes, the spatial and temporal latent upsamplers, and the two-stage distilled recipe with both
+//  decodes, at tiny random configurations (`Tools/reference-parity/run_reference.py ltx2_diffusion_decoder`,
+//  `ltx2_keyframe_decode`, `ltx2_latent_upsampler`, `ltx2_two_stage`), on the released weights
+//  (`ltx2_real_diffusion_decoder`, `ltx2_real_keyframe_decode`), and against the released headers. Each test
+//  skips without its key.
 //
 
 import XCTest
@@ -201,6 +202,209 @@ final class NFKMLXLTX2DecodeTests: XCTestCase {
         XCTAssertEqual([short.kernel, short.block, short.box], [3, 3, 3], "a window wider than the grid reads all of it")
     }
 
+    // MARK: - The keyframe decode
+
+    /// The cosine of `a` and `b` over their leading `frames` on axis 1, where given.
+    private func separation(_ a: MLXArray, _ b: MLXArray, frames: Int? = nil) -> Double {
+        guard let frames else { return cosine(a, b) }
+        return cosine(a[0..., 0 ..< frames], b[0..., 0 ..< frames])
+    }
+
+    /// The keyframe arrangement `prefix` of the keyframe record: its decoder and its inputs, channels-last.
+    private func keyframeArrangement(_ arrays: [String: MLXArray], prefix: String, weightsPrefix: String? = nil,
+                                     predictsSample: Bool = true) throws
+        -> (model: NFKMLXLTX2DiffusionDecoder, latent: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes) {
+        var configuration = NFKMLXLTX2DiffusionDecoderConfiguration.tiny
+        configuration.predictsSample = predictsSample
+        let model = try NFKMLXLTX2DiffusionDecoders.decoder(weights(arrays, prefix: weightsPrefix ?? prefix),
+                                                            configuration: configuration)
+        let indices = try XCTUnwrap(arrays["\(prefix).indices"]).asArray(Int32.self).map(Int.init)
+        return (model, channelsLast(try XCTUnwrap(arrays["\(prefix).latent"])),
+                NFKMLXLTX2DecodeKeyframes(latents: channelsLast(try XCTUnwrap(arrays["\(prefix).keyframes"])),
+                                          frameIndices: indices))
+    }
+
+    // The keyframe decode in the release's one-step arrangement, at three x0 steps, at two velocity steps,
+    // and for a batch of two on one plane at frame 0, every seam of both streams against the reference's own
+    // pieces with the reference's starting noise: planes at pixel frames 12, 8, and 20 (one past the clip),
+    // frames before the first plane reading it alone, and a tie between planes 8 and 20 broken by their
+    // order. The record discriminates: the decode without planes, the planes without the tag, and the
+    // published ltx-core slot rule each fall below 0.99 against it.
+    func testLTX25KeyframeDecodeMatchesTheReference() throws {
+        let arrays = try record("IK_PARITY_LTX2_KEYFRAME_DECODE", oracle: "ltx2_keyframe_decode")
+        for (prefix, steps) in [("kf", 1), ("kfs3", 3), ("kfv2", 2), ("kf0", 1)] {
+            let (model, latent, keyframes) = try keyframeArrangement(arrays, prefix: prefix,
+                                                                     predictsSample: prefix != "kfv2")
+            let net = model.decoder
+            XCTAssertNotNil(net.typeEmbedding, "\(prefix): the record's tag turns the keyframe decode on")
+            let label = "ltx2.5-keyframe-decode \(prefix)"
+            func seam(_ name: String) -> MLXArray? { arrays["\(prefix).seam.\(name)"] }
+            let indices = keyframes.frameIndices
+            var h = net.convIn(net.trailingPadded(latent))
+            var planes = net.convIn(keyframes.latents + net.typeEmbedding!)
+            compare("\(label) conv_in", h, seam("conv_in"))
+            compare("\(label) kconv_in", planes, seam("kconv_in"))
+            for stage in 0 ..< net.stages.count - 1 {
+                let times = NFKMLXLTX2DiffusionDecoderNet.keyframeTimes(
+                    indices, stride: net.configuration.keyframeTimeStrides[stage])
+                XCTAssertEqual(times, try XCTUnwrap(seam("times\(stage)")).asArray(Float.self), "\(label) times\(stage)")
+                for block in net.stages[stage] {
+                    (h, planes) = block(h, planes: planes, times: times)
+                }
+                compare("\(label) stage\(stage)", h, seam("stage\(stage)"))
+                compare("\(label) kstage\(stage)", planes, seam("kstage\(stage)"))
+                h = net.upsamples[stage](h)
+                planes = net.upsamples[stage].planes(planes)
+                compare("\(label) up\(stage)", h, seam("up\(stage)"))
+                compare("\(label) kup\(stage)", planes, seam("kup\(stage)"))
+            }
+            let early = net.earlyStages(latent, keyframes: keyframes.latents, frameIndices: indices)
+            compare("\(label) features", early.features, seam("features"))
+            compare("\(label) kfeatures", early.keyframes, seam("kfeatures"))
+            let last = net.lastStage(early.features, keyframes: early.keyframes, frameIndices: indices)
+            compare("\(label) context", last.context, seam("context"))
+            compare("\(label) kcontext", last.keyframeContext, seam("kcontext"))
+            XCTAssertEqual(last.times, try XCTUnwrap(seam("times")).asArray(Float.self), "\(label) times")
+
+            let noise = channelsLast(try XCTUnwrap(seam("noise")))
+            let keyframeNoise = channelsLast(try XCTUnwrap(seam("knoise")))
+            let batch = latent.dim(0)
+            let modulation = net.sharedAdaptiveNorm(
+                net.timeEmbedder(MLXArray([Float](repeating: 1, count: batch)) * net.configuration.timestepScale))
+            var sample = net.convInSample(ltx2Patchify(noise, patch: net.configuration.patchSize))
+            var planeSample = net.convInSample(ltx2Patchify(keyframeNoise, patch: net.configuration.patchSize))
+            for (index, block) in net.diffusionBlocks.enumerated() {
+                (sample, planeSample) = block(sample, context: last.context, planes: planeSample,
+                                              planeContext: last.keyframeContext, modulation: modulation,
+                                              times: last.times)
+                compare("\(label) diff\(index)", sample, seam("diff\(index)"))
+                compare("\(label) kdiff\(index)", planeSample, seam("kdiff\(index)"))
+            }
+            var drawn = 0
+            let decoded = try model.decode(latent, keyframes: keyframes, steps: steps) { shape in
+                defer { drawn += 1 }
+                let draw = drawn == 0 ? noise : keyframeNoise
+                XCTAssertEqual(shape, draw.shape, "\(label) draw \(drawn)")
+                return draw
+            }
+            XCTAssertEqual(drawn, 2, "\(label): the video's draw, then the planes'")
+            let similarity = compare("\(label) decoded", channelsFirst(decoded), seam("decoded"))
+            print("VALIDATION PARITY ltx2.5-keyframe-decode-\(prefix): decoded video cosine \(similarity)")
+            if prefix == "kf" {
+                let reference = try XCTUnwrap(seam("decoded"))
+                for control in ["plain", "untagged", "core"] {
+                    let figure = separation(reference, try XCTUnwrap(arrays["control.\(control)"]))
+                    print("SEPARATION ltx2.5-keyframe-decode control.\(control): cosine \(figure)")
+                    if control != "core" {
+                        XCTAssertLessThan(figure, 0.99, "the record separates the \(control) control")
+                    }
+                }
+            }
+        }
+    }
+
+    // The joint attention alone on random streams: a batch of two at kernel (3, 5, 5) with planes at times
+    // 3.5, 0, and 9 on five frames; one plane at kernel (5, 7, 7) on a grid smaller than the window; and
+    // planes at 4 and 5.5 on six frames, whose first four read the first plane alone. Against the published
+    // ltx-core rule, where those four read both planes, they separate below 0.99.
+    func testJointNeighborhoodAttentionMatchesTheReference() throws {
+        let arrays = try record("IK_PARITY_LTX2_KEYFRAME_DECODE", oracle: "ltx2_keyframe_decode")
+        for prefix in ["joint.a", "joint.b", "joint.c"] {
+            func input(_ name: String) throws -> MLXArray { try XCTUnwrap(arrays["\(prefix).\(name)"]) }
+            let times = try input("times").asArray(Float.self)
+            let kernel = try input("kernel").asArray(Int32.self).map(Int.init)
+            let out = ltx2JointNeighborhoodAttention(
+                try input("q"), try input("k"), try input("v"), planes: try input("pq"), try input("pk"),
+                try input("pv"), planeTimes: times, kernel: kernel)
+            let video = try input("video"), planes = try input("planes")
+            compare("ltx2.5-joint-attention \(prefix) video", out.video.reshaped(video.shape), video)
+            compare("ltx2.5-joint-attention \(prefix) planes", out.planes.reshaped(planes.shape), planes)
+        }
+        let figure = separation(try XCTUnwrap(arrays["joint.c.video"]), try XCTUnwrap(arrays["joint.c.control_core"]),
+                                frames: 4)
+        print("SEPARATION ltx2.5-joint-attention joint.c control_core (frames before the first plane): cosine \(figure)")
+        XCTAssertLessThan(figure, 0.99, "the record separates the published ltx-core slot rule")
+    }
+
+    // The tiled keyframe decode at one step, where each tile draws its own noise, and at three, where the
+    // tiles slice one canvas: each temporal tile carries the planes in its pixel span and the nearest one on
+    // each side (frame 30 drops from the first), their times rebased on the tile, and draws their noise after
+    // the video's.
+    func testLTX25KeyframeDecodeTilesAsTheReferenceDoes() throws {
+        let arrays = try record("IK_PARITY_LTX2_KEYFRAME_DECODE", oracle: "ltx2_keyframe_decode")
+        let tiling = NFKMLXLTX2DecodeTiling(height: 64, width: 64, frames: 16, heightStride: 48, widthStride: 48,
+                                            frameStride: 8)
+        for (prefix, steps) in [("kftiled", 1), ("kftiled3", 3)] {
+            let (model, latent, keyframes) = try keyframeArrangement(arrays, prefix: "kftiled", weightsPrefix: prefix)
+            let draws = Int(try XCTUnwrap(arrays["\(prefix).draws"]).item(Int32.self))
+            var drawn = 0
+            let decoded = try model.decode(latent, keyframes: keyframes, steps: steps, tiling: tiling) { shape in
+                defer { drawn += 1 }
+                let noise = channelsLast(arrays["\(prefix).noise\(drawn)"] ?? MLXArray.zeros([1, 1, 1, 1, 1]))
+                XCTAssertEqual(shape, noise.shape, "\(prefix) draw \(drawn)")
+                return noise
+            }
+            XCTAssertEqual(drawn, draws, "\(prefix): the reference's draw count")
+            let similarity = compare("ltx2.5-keyframe-decode \(prefix) decoded", channelsFirst(decoded),
+                                     arrays["\(prefix).decoded"])
+            print("VALIDATION PARITY ltx2.5-keyframe-decode-\(prefix): decoded video cosine \(similarity)")
+        }
+    }
+
+    // The keyframe bookkeeping on its own: clamped windows, the planes' stage times, the slot ranking with
+    // its tie-break and the first-plane rule, a tile's planes, the planes DFR hands the decode, and the
+    // inputs a keyframe decode refuses.
+    func testKeyframeDecodeBookkeepingFollowsTheReference() throws {
+        let clamped = NFKLTX2NeighborhoodAxis(length: 6, kernel: 5, clamped: true)
+        XCTAssertEqual([clamped.kernel, clamped.block, clamped.box], [5, 6, 6])
+        XCTAssertEqual(clamped.mask(0).asType(.int32).sum(axis: 1).asArray(Int32.self), [3, 4, 5, 5, 4, 3],
+                       "a clamped window drops the positions past the grid")
+        let wide = NFKLTX2NeighborhoodAxis(length: 3, kernel: 7, clamped: true)
+        XCTAssertEqual(wide.mask(0).asType(.int32).sum(axis: 1).asArray(Int32.self), [3, 3, 3])
+
+        XCTAssertEqual(NFKMLXLTX2DiffusionDecoderConfiguration.ltx25.keyframeTimeStrides, [8, 8, 4, 2, 1])
+        XCTAssertEqual(NFKMLXLTX2DiffusionDecoderNet.keyframeTimes([0, 4, 9], stride: 8), [0, 0.9375, 1.5625])
+        XCTAssertEqual(NFKMLXLTX2DiffusionDecoderNet.keyframeTimes([12, 8], stride: 2, origin: 3), [3.25, 1.25])
+
+        let slots = NFKLTX2KeyframeSlots(frameCount: 17, planeTimes: [12, 8, 20])
+        XCTAssertEqual(slots.frames[3], [1, -1], "a frame before every plane reads the first-ranked plane alone")
+        XCTAssertEqual(slots.frames[14], [0, 1], "a tie at distance 6 goes to the earlier plane")
+        XCTAssertEqual(slots.frames[16], [0, 2])
+        XCTAssertEqual(slots.planes, [[12, 11], [8, 7], [16, 15]])
+        XCTAssertEqual(NFKLTX2KeyframeSlots(frameCount: 2, planeTimes: [0]).planes, [[0, 1]])
+        XCTAssertEqual(NFKLTX2KeyframeSlots(frameCount: 1, planeTimes: [3, 0]).planes, [[0, -1], [0, -1]])
+
+        XCTAssertEqual(NFKMLXLTX2DiffusionDecoder.planesForTile([12, 8, 20, 2, 30], low: 0, high: 15), [0, 1, 2, 3])
+        XCTAssertEqual(NFKMLXLTX2DiffusionDecoder.planesForTile([12, 8, 20, 2, 30], low: 15, high: 18), [0, 2])
+        XCTAssertEqual(NFKMLXLTX2DiffusionDecoder.planesForTile([5, 5, 9], low: 7, high: 8), [0, 2],
+                       "the first of two equally near planes")
+
+        let planes = MLXArray((0 ..< 3).map(Float.init)).reshaped([1, 3, 1, 1, 1])
+        let handed = try XCTUnwrap(NFKMLXLTX2Generator.decodeKeyframes(planes, positions: [72, 0, 80], frames: 73))
+        XCTAssertEqual(handed.frameIndices, [72, 0], "a plane past the trimmed clip drops")
+        XCTAssertEqual(handed.latents.reshaped([-1]).asArray(Float.self), [0, 1])
+        XCTAssertNil(NFKMLXLTX2Generator.decodeKeyframes(planes, positions: [73, 80, 96], frames: 73))
+
+        var configuration = NFKMLXLTX2DiffusionDecoderConfiguration.tiny
+        let untagged = NFKMLXLTX2DiffusionDecoder(decoder: NFKMLXLTX2DiffusionDecoderNet(configuration),
+                                                  statistics: (MLXArray.zeros([8]), MLXArray.ones([8])))
+        configuration.keyframeTypeEmbedding = true
+        let tagged = NFKMLXLTX2DiffusionDecoder(decoder: NFKMLXLTX2DiffusionDecoderNet(configuration),
+                                                statistics: (MLXArray.zeros([8]), MLXArray.ones([8])))
+        let latent = MLXArray.zeros([1, 2, 2, 3, 8])
+        func refuses(_ decoder: NFKMLXLTX2DiffusionDecoder, _ keyframes: NFKMLXLTX2DecodeKeyframes, _ reason: String) {
+            XCTAssertThrowsError(try decoder.decode(latent, keyframes: keyframes) { MLXArray.zeros($0) }, reason)
+        }
+        let plane = MLXArray.zeros([1, 1, 2, 3, 8])
+        refuses(untagged, NFKMLXLTX2DecodeKeyframes(latents: plane, frameIndices: [4]), "a decoder without the tag")
+        refuses(tagged, NFKMLXLTX2DecodeKeyframes(latents: plane, frameIndices: [4, 6]), "an index per plane")
+        refuses(tagged, NFKMLXLTX2DecodeKeyframes(latents: plane, frameIndices: [-1]), "a negative frame")
+        refuses(tagged, NFKMLXLTX2DecodeKeyframes(latents: MLXArray.zeros([1, 1, 2, 4, 8]), frameIndices: [4]),
+                "a plane off the latent's grid")
+        refuses(tagged, NFKMLXLTX2DecodeKeyframes(latents: MLXArray.zeros([1, 0, 2, 3, 8]), frameIndices: []),
+                "no plane")
+    }
+
     // MARK: - The latent upsamplers
 
     // LTX-2.5's spatial ×2 (a per-frame convolution and a 2×2 shuffle) and temporal ×2 (the first frame
@@ -372,14 +576,17 @@ final class NFKMLXLTX2DecodeTests: XCTestCase {
     }
 
     // The diffusion decoder and both upsamplers built from the released configurations and held to the
-    // released headers. The decoder's `type_emb`, which the reference never reads, is the one unread tensor.
+    // released headers. The pinned configuration predates `decoder_keyframe_type_embedding`, so the keyframe
+    // tag turns on from the released `decoder.type_emb`, as the loader does, and every tensor is read.
     func testLTX25DecodeComponentsMatchTheReleasedShapes() throws {
         let decoder = try releasedShapes("ltx2-25-diffusion_decoder")
-        let configuration = try NFKMLXLTX2DiffusionDecoders.configuration(fromHuggingFace: decoder.config)
+        var configuration = try NFKMLXLTX2DiffusionDecoders.configuration(fromHuggingFace: decoder.config)
+        XCTAssertNotNil(decoder.shapes[NFKMLXLTX2DiffusionDecoders.typeEmbeddingKey])
+        configuration.keyframeTypeEmbedding = configuration.keyframeTypeEmbedding
+            || decoder.shapes[NFKMLXLTX2DiffusionDecoders.typeEmbeddingKey] != nil
         XCTAssertEqual(configuration, .ltx25)
         assertMatches("ltx2-25-diffusion_decoder", NFKMLXLTX2DiffusionDecoderNet(configuration),
-                      released: decoder.shapes.filter { !$0.key.hasPrefix("latents_") }, prefix: "decoder.",
-                      unread: NFKMLXLTX2DiffusionDecoders.isUnread)
+                      released: decoder.shapes.filter { !$0.key.hasPrefix("latents_") }, prefix: "decoder.")
         XCTAssertEqual(decoder.shapes["latents_mean"], [128])
         XCTAssertEqual(decoder.shapes.count, 408)
 
@@ -426,6 +633,37 @@ final class NFKMLXLTX2DecodeTests: XCTestCase {
         }
         print("VALIDATION PARITY ltx2.5-real-decode: context cosine \(contextSimilarity), diffusion decode \(video), "
               + figures.joined(separator: ", "))
+    }
+
+    // The released decoder through its public loader at float32, which reads `decoder.type_emb`, decoding a
+    // latent of 17 frames at 224×224 anchored on two planes at pixel frames 12 and 4, against diffusers
+    // 16eb5cc4 at float32 over the same stored bfloat16. The decode without the planes separates.
+    func testLTX25KeyframeDecodeMatchesTheReferenceOnReleasedWeights() throws {
+        let arrays = try record("IK_PARITY_LTX2_REAL_KEYFRAME_DECODE",
+                                oracle: "ltx2_real_keyframe_decode --checkpoint <release>")
+        let directory = try decodeRelease()
+        let model = try NFKMLXLTX2DiffusionDecoders.load(from: directory.appendingPathComponent("diffusion_decoder"))
+        XCTAssertNotNil(model.decoder.typeEmbedding, "the released decoder carries the keyframe tag")
+        let latent = channelsLast(try XCTUnwrap(arrays["latent"]))
+        let planes = channelsLast(try XCTUnwrap(arrays["keyframes"]))
+        let indices = try XCTUnwrap(arrays["indices"]).asArray(Int32.self).map(Int.init)
+        let early = model.decoder.earlyStages(latent, keyframes: planes, frameIndices: indices)
+        let features = compare("ltx2.5-real-keyframe features", early.features, arrays["features"])
+        compare("ltx2.5-real-keyframe kfeatures", early.keyframes, arrays["kfeatures"])
+        let last = model.decoder.lastStage(early.features, keyframes: early.keyframes, frameIndices: indices)
+        let context = compare("ltx2.5-real-keyframe context", last.context, arrays["context"])
+        compare("ltx2.5-real-keyframe kcontext", last.keyframeContext, arrays["kcontext"])
+        XCTAssertEqual(last.times, try XCTUnwrap(arrays["times"]).asArray(Float.self))
+        let noise = channelsLast(try XCTUnwrap(arrays["noise"]))
+        let keyframeNoise = channelsLast(try XCTUnwrap(arrays["knoise"]))
+        let decoded = model.decoder.denoise(context: last.context, sample: noise, keyframeContext: last.keyframeContext,
+                                            keyframeSample: keyframeNoise, times: last.times, steps: 1)
+        let video = compare("ltx2.5-real-keyframe decode", channelsFirst(decoded), arrays["video"])
+        let figure = separation(try XCTUnwrap(arrays["video"]), try XCTUnwrap(arrays["control_plain"]))
+        print("SEPARATION ltx2.5-real-keyframe-decode control_plain: cosine \(figure)")
+        XCTAssertLessThan(figure, 0.99, "the record separates the decode without planes")
+        print("VALIDATION PARITY ltx2.5-real-keyframe-decode: features cosine \(features), context \(context), "
+              + "diffusion decode \(video)")
     }
 }
 

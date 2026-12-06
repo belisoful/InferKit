@@ -581,6 +581,7 @@ The figures have three limits:
 - ``NFKMLXLTX2DiffusionDecoderConfiguration``
 - ``NFKMLXLTX2DiffusionDecoders``
 - ``NFKMLXLTX2DecodeTiling``
+- ``NFKMLXLTX2DecodeKeyframes``
 - ``NFKMLXLTX2LatentUpsamplerNet``
 - ``NFKMLXLTX2LatentUpsamplerConfiguration``
 - ``NFKMLXLTX2LatentUpsamplers``

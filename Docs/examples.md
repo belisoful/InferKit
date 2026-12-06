@@ -3686,12 +3686,22 @@ let doubled = NFKMLXLTX2Pipeline.upsampled(latent, by: upsampler)           // [
 let decoded = decoder.decodeLatent(doubled) { shape in MLXRandom.normal(shape) }  // [1, 8 (F − 1) + 1, …, 3]
 ```
 
+A keyframe decode anchors the diffusion decode on single-frame latents at known pixel frames, each the
+latent of a one-frame clip on the decoded latent's grid. It needs the keyframe tag `decoder.type_emb`, which
+the release's decoder carries.
+
+```swift
+let anchors = NFKMLXLTX2DecodeKeyframes(latents: planes, frameIndices: [0, 48])  // planes [1, 2, 2 H, 2 W, 128]
+let anchored = try decoder.decodeLatent(doubled, keyframes: anchors) { shape in MLXRandom.normal(shape) }
+```
+
 LTX-2.5's Diffusion Fidelity Rendering (DFR) recipe trades time for detail. Stage 1 samples at half the
 width and height and generates a keyframe slot at the end of every 24- or 32-frame segment; stage 2 refines
 the upsampled video and slots at the full size, attending to stage 1 through the spatial detailing IC-LoRA
 (`Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler`, gated) at weight 0.5; each temporal round doubles
 the frame count and the frame rate; the epilogue refines again at twice the size in tiles. Each side is a
-multiple of 64. A still conditions the clip without the reference's optional H.264 re-compression.
+multiple of 64. With `decodesWithDiffusionDecoder`, the diffusion decoder attends to the last pass's
+keyframes that lie inside the clip. A still conditions the clip without the reference's optional H.264 re-compression.
 
 ```swift
 try ltx25.loadDetailingLoRA(repo: nil, revision: nil, cacheDirectoryURL: nil)

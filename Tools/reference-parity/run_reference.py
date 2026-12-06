@@ -32608,6 +32608,288 @@ def run_ltx2_real_diffusion_decoder(image, checkpoint):
 CHECKPOINT_MODELS["ltx2_real_diffusion_decoder"] = run_ltx2_real_diffusion_decoder
 
 
+# diffusers 16eb5cc4 (PR #15244, 2025-11-25): the keyframe-aware diffusion decode. The `qwenimage` env's
+# diffusers predates it, and the pinned file's imports resolve against that install, so the oracle loads the
+# file as a module of the installed package.
+_LTX2_KEYFRAME_DECODER_SHA256 = "6e25f292017f5f3091048d5c0a83f7744665e409a00494c19ae03f5fba1a50a3"
+
+
+def _ltx2_keyframe_decoder_module():
+    import hashlib
+    import importlib.util
+
+    path = os.environ.get("IK_DIFFUSERS_LTX2_DECODER_SRC") or os.path.join(
+        VALIDATION_ROOT, "sources", "refsrc", "diffusers-16eb5cc4", "ltx2_diffusion_decoder.py")
+    with open(path, "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
+    if digest != _LTX2_KEYFRAME_DECODER_SHA256:
+        raise SystemExit(f"{path} is not diffusers 16eb5cc4's ltx2_diffusion_decoder.py (sha256 {digest})")
+    name = "diffusers.models.autoencoders.ltx2_diffusion_decoder_16eb5cc4"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def _ltx2_keyframe_decoder_tiny(module, **over):
+    settings = dict(
+        out_channels=3, latent_channels=8, patch_size=4, scaling_factor=1.0, decoder_head_dim=16,
+        decoder_stage_channels=(128, 64, 32, 32, 32), decoder_stage_depths=(1, 2, 1, 1, 2),
+        decoder_stage_kernels=((3, 3, 3), (3, 5, 5), (3, 3, 3), (3, 5, 5)),
+        decoder_upsample_strides=((1, 2, 2), (2, 1, 1), (2, 2, 2), (2, 2, 2)),
+        decoder_upsample_channel_reductions=(2, 2, 1, 1), decoder_stage5_kernel=(5, 7, 7),
+        decoder_t_emb_dim=16, decoder_timestep_scale_multiplier=1000.0, decoder_model_output_type="x0",
+        decoder_num_inference_steps=1, spatial_compression_ratio=32, temporal_compression_ratio=8,
+        decoder_keyframe_type_embedding=True)
+    settings.update(over)
+    model = _randomized(module.LTX2VideoDiffusionDecoderModel(**settings), seed=73, scale=0.2)
+    generator = torch.Generator().manual_seed(74)
+    with torch.no_grad():
+        model.latents_mean.copy_(torch.randn(8, generator=generator) * 0.1)
+        model.latents_std.copy_(torch.rand(8, generator=generator) * 0.5 + 0.75)
+        if model.decoder.type_emb is not None:
+            # At the randomizer's 0.2 the tag would barely move a unit-scale plane.
+            model.decoder.type_emb.copy_(torch.randn(8, generator=generator))
+    return model
+
+
+def _keyframe_decoder_seams(module, model, latent, planes, indices, steps, generator):
+    """The keyframe decode of `latent` by the decoder's own pieces with every seam of both streams, the
+    starting noise drawn from `generator` (the video's, then the planes'); the caller checks it against
+    `model.decode` from the same seed."""
+    from diffusers.utils.torch_utils import randn_tensor
+
+    decoder = model.decoder
+    seams = {}
+    indices = torch.as_tensor(indices, dtype=torch.int64)
+    with torch.no_grad():
+        num_pad = decoder.trailing_pad_latent_frames
+        hidden = torch.cat([latent, latent[:, :, -1:].expand(-1, -1, num_pad, -1, -1)], dim=2)
+        hidden = decoder.conv_in(hidden.permute(0, 2, 3, 4, 1))
+        keyframes = decoder.conv_in(planes.permute(0, 2, 3, 4, 1) + decoder.type_emb.view(1, 1, 1, 1, -1))
+        seams["conv_in"], seams["kconv_in"] = hidden.clone(), keyframes.clone()
+        for stage, (blocks, upsample) in enumerate(zip(decoder.det_stages[:-1], decoder.upsamples[:-1])):
+            times = module._keyframe_stage_times(indices, decoder.keyframe_time_strides[stage])
+            seams[f"times{stage}"] = times.clone()
+            for block in blocks:
+                hidden, keyframes = block(hidden, keyframe_hidden_states=keyframes, keyframe_times=times)
+            seams[f"stage{stage}"], seams[f"kstage{stage}"] = hidden.clone(), keyframes.clone()
+            hidden = upsample(hidden)
+            keyframes = module._upsample_keyframe_planes(upsample, keyframes)
+            seams[f"up{stage}"], seams[f"kup{stage}"] = hidden.clone(), keyframes.clone()
+        seams["features"], seams["kfeatures"] = hidden.clone(), keyframes.clone()
+        context, keyframe_context, times = decoder.forward_stage_4_with_keyframes(hidden, keyframes, indices)
+        seams["context"], seams["kcontext"], seams["times"] = context.clone(), keyframe_context.clone(), times.clone()
+        shape = (latent.shape[0], decoder.out_channels, context.shape[1],
+                 context.shape[2] * decoder.patch_size, context.shape[3] * decoder.patch_size)
+        noise = randn_tensor(shape, generator=generator, dtype=latent.dtype)
+        keyframe_noise = randn_tensor((*shape[:2], keyframe_context.shape[1], *shape[3:]), generator=generator,
+                                      dtype=latent.dtype)
+        seams["noise"], seams["knoise"] = noise.clone(), keyframe_noise.clone()
+        timestep = torch.ones(latent.shape[0])
+        t_emb = decoder.t_embedder(decoder.timestep_scale_multiplier * timestep, resolution=None,
+                                   aspect_ratio=None, batch_size=latent.shape[0], hidden_dtype=context.dtype)
+        modulation = decoder.shared_adaln(t_emb)
+        h = decoder.conv_in_x_t(module._patchify(noise, decoder.patch_size).permute(0, 2, 3, 4, 1))
+        hk = decoder.conv_in_x_t(module._patchify(keyframe_noise, decoder.patch_size).permute(0, 2, 3, 4, 1))
+        for index, block in enumerate(decoder.diff_blocks):
+            h, hk = block(h, context, modulation, keyframe_hidden_states=hk, keyframe_latent_context=keyframe_context,
+                          keyframe_times=times)
+            seams[f"diff{index}"], seams[f"kdiff{index}"] = h.clone(), hk.clone()
+        seams["decoded"] = decoder.denoise_with_keyframes(context, noise, keyframe_context, keyframe_noise, times,
+                                                          steps).clone()
+    return seams
+
+
+def _without_first_plane_rule(module):
+    """`_joint_neighborhood_attention` as published ltx-core (e98f6d9, c3a7efb1) writes it: frames before the
+    first plane read their two nearest planes like every other frame."""
+    import inspect
+
+    source = inspect.getsource(module._joint_neighborhood_attention)
+    rule = "    video_slots[frame_times < keyframe_times.min(), 1:] = -1\n"
+    assert source.count(rule) == 1
+    namespace = {}
+    exec(compile(source.replace(rule, ""), "ltx-core-rule", "exec"), module.__dict__, namespace)
+    return namespace["_joint_neighborhood_attention"]
+
+
+def run_ltx2_keyframe_decode(image):
+    """LTX-2.5's keyframe-aware diffusion decode (diffusers 16eb5cc4, `LTX2VideoDiffusionDecoderModel.decode`
+    with `keyframe_latents` and `keyframe_frame_indices`) at the tiny configuration of `ltx2_diffusion_decoder`
+    with the keyframe tag `type_emb`.
+
+    Arrangements, by prefix, each with every seam of both streams checked against `model.decode` from the
+    same seed: `kf` the one-step x0 decode of 17 frames anchored on planes at pixel frames 12, 8, and 20 (one
+    past the clip; frames before the first plane read it alone; frame 14 ties planes 8 and 20, which the
+    plane order breaks); `kfs3` three x0 steps; `kfv2` two velocity steps; `kf0` a batch of two anchored on one
+    plane at frame 0, every second slot empty. `kftiled` and `kftiled3` decode a latent of 17 frames at
+    128x160 in overlapping tiles anchored on planes at 12, 8, 20, 2, and 30, each draw recorded in order.
+    `joint.a` and `joint.b` are lone joint attentions on random streams: a batch of two at kernel (3, 5, 5)
+    with plane times 3.5, 0, and 9 on five frames; `joint.b` one plane at kernel (5, 7, 7) on a grid smaller
+    than the window; `joint.c` planes at times 4 and 5.5 on six frames, four of them before the first plane,
+    with `joint.c.control_core` its video under the published ltx-core slot rule (e98f6d9, c3a7efb1), where
+    those frames read both planes. Controls against `kf.decoded`: `control.plain` the decode without planes,
+    `control.untagged` the planes without the tag, `control.core` the ltx-core slot rule; the plain decode attends through
+    `_NeighborhoodByRows`. Runs under the `qwenimage` oracle env with diffusers 16eb5cc4's decoder file (`IK_DIFFUSERS_LTX2_DECODER_SRC`). `image` unused.
+    """
+    module = _ltx2_keyframe_decoder_module()
+    generator = torch.Generator().manual_seed(171)
+    extra = {}
+    output = None
+
+    def decode(model, latent, planes, indices, steps, seed):
+        with torch.no_grad():
+            return model.decode(latent, generator=torch.Generator().manual_seed(seed), num_inference_steps=steps,
+                                keyframe_latents=planes, keyframe_frame_indices=torch.tensor(indices),
+                                return_dict=False)[0]
+
+    latent = torch.randn(1, 8, 3, 3, 4, generator=generator)
+    planes = torch.randn(1, 8, 3, 3, 4, generator=generator)
+    small = torch.randn(2, 8, 2, 3, 4, generator=generator)
+    small_planes = torch.randn(2, 8, 1, 3, 4, generator=generator)
+    arrangements = (("kf", {}, 1, latent, planes, [12, 8, 20]),
+                    ("kfs3", {}, 3, latent, planes, [12, 8, 20]),
+                    ("kfv2", dict(decoder_model_output_type="v"), 2, latent, planes, [12, 8, 20]),
+                    ("kf0", {}, 1, small, small_planes, [0]))
+    for prefix, settings, steps, z, keyframes, indices in arrangements:
+        model = _ltx2_keyframe_decoder_tiny(module, **settings)
+        seams = _keyframe_decoder_seams(module, model, z, keyframes, indices, steps, torch.Generator().manual_seed(175))
+        decoded = decode(model, z, keyframes, indices, steps, 175)
+        assert torch.equal(decoded, seams["decoded"]), prefix
+        extra[f"{prefix}.latent"] = z.clone()
+        extra[f"{prefix}.keyframes"] = keyframes.clone()
+        extra[f"{prefix}.indices"] = torch.tensor(indices, dtype=torch.int32)
+        for key, value in seams.items():
+            extra[f"{prefix}.seam.{key}"] = value.contiguous()
+        for key, value in model.state_dict().items():
+            extra[f"w::{prefix}.{key}"] = value.float().contiguous()
+        if prefix == "kf":
+            output = decoded
+            with torch.no_grad():
+                # The plain decode's uncompiled FlexAttention holds every score of 17 frames at once.
+                model.set_attn_processor(_NeighborhoodByRows(rows=512))
+                extra["control.plain"] = model.decode(z, generator=torch.Generator().manual_seed(175),
+                                                      return_dict=False)[0].contiguous()
+                tag = model.decoder.type_emb.clone()
+                model.decoder.type_emb.zero_()
+                extra["control.untagged"] = decode(model, z, keyframes, indices, 1, 175).contiguous()
+                model.decoder.type_emb.copy_(tag)
+            original = module._joint_neighborhood_attention
+            module._joint_neighborhood_attention = _without_first_plane_rule(module)
+            try:
+                extra["control.core"] = decode(model, z, keyframes, indices, 1, 175).contiguous()
+            finally:
+                module._joint_neighborhood_attention = original
+            assert torch.equal(decode(model, z, keyframes, indices, 1, 175), decoded)
+
+    core_rule = _without_first_plane_rule(module)
+    for prefix, batch, frames, height, width, kernel, times in (
+            ("joint.a", 2, 5, 6, 7, (3, 5, 5), [3.5, 0.0, 9.0]), ("joint.b", 1, 3, 4, 4, (5, 7, 7), [1.0]),
+            ("joint.c", 1, 6, 5, 5, (3, 3, 3), [4.0, 5.5])):
+        def stream(count):
+            return torch.randn(batch, count, height, width, 2, 16, generator=generator)
+        tensors = [stream(frames), stream(frames), stream(frames)] + [stream(len(times)) for _ in range(3)]
+        with torch.no_grad():
+            video, keyframes = module._joint_neighborhood_attention(*tensors, torch.tensor(times), kernel)
+        for name, value in zip(("q", "k", "v", "pq", "pk", "pv"), tensors):
+            extra[f"{prefix}.{name}"] = value.contiguous()
+        extra[f"{prefix}.times"] = torch.tensor(times)
+        extra[f"{prefix}.kernel"] = torch.tensor(kernel, dtype=torch.int32)
+        extra[f"{prefix}.video"] = video.contiguous()
+        extra[f"{prefix}.planes"] = keyframes.contiguous()
+        if prefix == "joint.c":
+            with torch.no_grad():
+                extra[f"{prefix}.control_core"] = core_rule(*tensors, torch.tensor(times), kernel)[0].contiguous()
+
+    draws = []
+    original = module.randn_tensor
+
+    def recording(shape, generator=None, device=None, dtype=None):
+        sample = original(shape, generator=generator, device=device, dtype=dtype)
+        draws.append(sample.clone())
+        return sample
+
+    module.randn_tensor = recording
+    try:
+        big = torch.randn(1, 8, 3, 4, 5, generator=generator)
+        big_planes = torch.randn(1, 8, 5, 4, 5, generator=generator)
+        indices = [12, 8, 20, 2, 30]
+        extra["kftiled.latent"] = big.contiguous()
+        extra["kftiled.keyframes"] = big_planes.contiguous()
+        extra["kftiled.indices"] = torch.tensor(indices, dtype=torch.int32)
+        for prefix, steps in (("kftiled", 1), ("kftiled3", 3)):
+            model = _ltx2_keyframe_decoder_tiny(module)
+            model.enable_tiling(tile_sample_min_height=64, tile_sample_min_width=64, tile_sample_min_num_frames=16,
+                                tile_sample_stride_height=48, tile_sample_stride_width=48,
+                                tile_sample_stride_num_frames=8)
+            draws.clear()
+            decoded = decode(model, big, big_planes, indices, steps, 177)
+            extra[f"{prefix}.decoded"] = decoded.contiguous()
+            extra[f"{prefix}.draws"] = torch.tensor([len(draws)], dtype=torch.int32)
+            for index, draw in enumerate(draws):
+                extra[f"{prefix}.noise{index}"] = draw.contiguous()
+            for key, value in model.state_dict().items():
+                extra[f"w::{prefix}.{key}"] = value.float().contiguous()
+    finally:
+        module.randn_tensor = original
+    globals()["_extra"] = extra
+    return output.clone().contiguous()
+
+
+MODELS["ltx2_keyframe_decode"] = run_ltx2_keyframe_decode
+
+
+def run_ltx2_real_keyframe_decode(image, checkpoint):
+    """LTX-2.5's keyframe-aware diffusion decode on the RELEASED weights (diffusers 16eb5cc4 with
+    `decoder_keyframe_type_embedding=True`, which reads `decoder.type_emb`), at float32 from the stored
+    bfloat16.
+
+    `--checkpoint` is a directory holding the release's `diffusion_decoder/`. The latent of 3 frames at 7x7
+    (17 frames at 224x224) and two planes at pixel frames 12 and 4 are standard normals scaled by the
+    decoder's statistics and shifted by its mean. The joint attention is the reference's own CPU path.
+    `control_plain` decodes the latent without the planes from the same noise. Runs under the `qwenimage`
+    oracle env with diffusers 16eb5cc4's decoder file (`IK_DIFFUSERS_LTX2_DECODER_SRC`). `image` unused.
+    """
+    from diffusers.utils.torch_utils import randn_tensor
+
+    module = _ltx2_keyframe_decoder_module()
+    generator = torch.Generator().manual_seed(195)
+    indices = torch.tensor([12, 4])
+    extra = {"indices": indices.to(torch.int32)}
+    with torch.no_grad():
+        model = module.LTX2VideoDiffusionDecoderModel.from_pretrained(
+            os.path.join(checkpoint, "diffusion_decoder"), torch_dtype=torch.float32,
+            decoder_keyframe_type_embedding=True).eval()
+        decoder = model.decoder
+        mean = model.latents_mean.view(1, -1, 1, 1, 1)
+        std = model.latents_std.view(1, -1, 1, 1, 1)
+        latent = torch.randn(1, 128, 3, 7, 7, generator=generator) * std + mean
+        planes = torch.randn(1, 128, 2, 7, 7, generator=generator) * std + mean
+        extra["latent"], extra["keyframes"] = latent.contiguous(), planes.contiguous()
+        features, keyframe_features = decoder.forward_stages_1_to_3_with_keyframes(latent, planes, indices)
+        extra["features"], extra["kfeatures"] = features.contiguous(), keyframe_features.contiguous()
+        context, keyframe_context, times = decoder.forward_stage_4_with_keyframes(features, keyframe_features, indices)
+        extra["context"], extra["kcontext"], extra["times"] = (
+            context.contiguous(), keyframe_context.contiguous(), times.contiguous())
+        shape = (1, 3, context.shape[1], context.shape[2] * 4, context.shape[3] * 4)
+        noise = randn_tensor(shape, generator=generator)
+        keyframe_noise = randn_tensor((1, 3, keyframe_context.shape[1], *shape[3:]), generator=generator)
+        extra["noise"], extra["knoise"] = noise.contiguous(), keyframe_noise.contiguous()
+        extra["video"] = decoder.denoise_with_keyframes(context, noise, keyframe_context, keyframe_noise, times,
+                                                        1).contiguous()
+        model.set_attn_processor(_NeighborhoodByRows(rows=56))
+        plain = decoder.forward_stage_4(decoder.forward_stages_1_to_3(latent))
+        extra["control_plain"] = decoder.denoise(plain, noise, 1).contiguous()
+    globals()["_extra"] = extra
+    return extra["video"].clone()
+
+
+CHECKPOINT_MODELS["ltx2_real_keyframe_decode"] = run_ltx2_real_keyframe_decode
+
+
 def _ltx2_layerwise_transformer(directory, dtype, lora):
     """LTX-2's released transformer in `directory` built on the meta device at `dtype`, every tensor outside
     `transformer_blocks` read once and each block read as the forward reaches it, with `lora` (a Lightricks-format

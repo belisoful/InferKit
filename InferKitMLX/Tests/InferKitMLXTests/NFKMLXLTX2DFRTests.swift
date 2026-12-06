@@ -728,14 +728,29 @@ extension NFKMLXLTX2DFRTests {
                    "num_blocks_per_stage": 2, "dims": 3, "spatial_upsample": false, "temporal_upsample": true,
                    "use_rational_resampler": true], "temporal_latent_upsampler/config.json")
         try weights("temporal", "temporal_latent_upsampler/diffusion_pytorch_model.safetensors")
+        // A tiny diffusion decoder whose configuration omits the keyframe flag and whose tensors carry the tag.
+        try write(["_class_name": "LTX2VideoDiffusionDecoderModel", "latent_channels": 8, "decoder_head_dim": 16,
+                   "decoder_stage_channels": [128, 64, 32, 32, 32], "decoder_stage_depths": [1, 2, 1, 1, 2],
+                   "decoder_stage_kernels": [[3, 3, 3], [3, 5, 5], [3, 3, 3], [3, 5, 5]],
+                   "decoder_upsample_channel_reductions": [2, 2, 1, 1], "decoder_stage5_kernel": [5, 7, 7],
+                   "decoder_t_emb_dim": 16], "diffusion_decoder/config.json")
+        var decoder = [String: MLXArray]()
+        for (key, value) in NFKMLXLTX2DiffusionDecoderNet(.tiny).parameters().flattened() {
+            decoder["decoder.\(key)"] = value
+        }
+        decoder[NFKMLXLTX2DiffusionDecoders.typeEmbeddingKey] = MLXRandom.normal([8], key: MLXRandom.key(9))
+        decoder["latents_mean"] = MLXArray.zeros([8])
+        decoder["latents_std"] = MLXArray.ones([8])
+        try MLX.save(arrays: decoder, url: root.appendingPathComponent("diffusion_decoder/diffusion_pytorch_model.safetensors"))
         let lora = root.appendingPathComponent("detailing.safetensors")
         try MLX.save(arrays: loraArrays(arrays), url: lora)
         return (root, lora)
     }
 
     // The public factory on a tiny LTX-2.5 release: DFR with one temporal round, the epilogue, the IC-LoRA, and an
-    // image condition through the generator's switches, then through the backend's request keys and its
-    // NFKInputImage; DFR refuses the other decode-side paths and an image without DFR.
+    // image condition through the generator's switches, decoded by the diffusion decoder anchored on the
+    // epilogue's keyframes in temporal tiles, then through the backend's request keys and its NFKInputImage; DFR
+    // refuses the other decode-side paths and an image without DFR.
     func testATinyLTX25ReleaseRendersWithDFR() throws {
         let arrays = try record()
         let (release, lora) = try tinyRelease(arrays)
@@ -761,6 +776,8 @@ extension NFKMLXLTX2DFRTests {
         generator.refinesUpsampled = false
         XCTAssertThrowsError(try generator.clip(forPrompt: "a red fox", frames: 73, width: 160, height: 128),
                              "DFR halves the clip, so its sides are multiples of 64")
+        XCTAssertTrue(generator.hasDiffusionDecoder)
+        generator.decodesWithDiffusionDecoder = true
         var reported = 0
         let clip = try generator.clip(forPrompt: "a red fox", frames: 73, width: 192, height: 128, seed: 5) { _ in
             reported += 1
@@ -780,6 +797,7 @@ extension NFKMLXLTX2DFRTests {
         generator.imageConditions = []
         generator.rendersWithDFR = false
         generator.dfrEpilogue = false
+        generator.decodesWithDiffusionDecoder = false
         let picture = try NFKMLXImageBridge.cgImage(from: MLXRandom.uniform(0 ..< 1, [40, 60, 3]), options: NFKMLXImageOptions())
         let backend = generator.inferenceBackend()
         XCTAssertTrue(backend.supportedInputKeys?.contains(NFKInputImage) == true)

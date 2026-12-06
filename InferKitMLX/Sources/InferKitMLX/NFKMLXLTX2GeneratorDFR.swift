@@ -142,10 +142,13 @@ extension NFKMLXLTX2Generator {
         return waveform[0 ..< min(samples, waveform.dim(0))]
     }
 
-    /// The DFR recipe inside the pipeline stage: the raw video latent trimmed to the requested frames and stage
-    /// 1's packed normalized audio.
+    /// The DFR recipe inside the pipeline stage: the raw video latent trimmed to the requested frames, stage 1's
+    /// packed normalized audio, and the last pass's keyframes inside the trimmed clip (the epilogue's are its
+    /// rebuilt guidance planes), which the diffusion decode attends to as ltx-pipelines'
+    /// `decode_keyframes_from_slots` hands them on.
     func dfrLatents(_ pipeline: NFKMLXLTX2Pipeline, streams: [MLXArray], frames: Int, width: Int, height: Int,
-                    seed: UInt64, onStep: ((Int) -> Void)?) throws -> (video: MLXArray, audio: MLXArray) {
+                    seed: UInt64, onStep: ((Int) -> Void)?) throws
+        -> (video: MLXArray, audio: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes?) {
         guard variant == .ltx25 else {
             throw NFKMLXError.unsupportedConfiguration("DFR generates keyframe slots, which LTX-2.5's transformer marks")
         }
@@ -270,6 +273,16 @@ extension NFKMLXLTX2Generator {
         let latent = result.video[0..., 0 ..< kept]
         let audio = pipeline.normalizedAudio(first.audio)
         eval(latent, audio)
-        return (latent, audio)
+        let keyframes = result.keyframes.flatMap { Self.decodeKeyframes($0, positions: result.positions, frames: outputFrames) }
+        return (latent, audio, keyframes)
+    }
+
+    /// The keyframe planes at `positions` inside a clip of `frames` pixel frames, nil where none is: a carried
+    /// keyframe past the trimmed canvas would anchor the decode off the clip.
+    static func decodeKeyframes(_ keyframes: MLXArray, positions: [Int], frames: Int) -> NFKMLXLTX2DecodeKeyframes? {
+        let kept = positions.indices.filter { (0 ..< frames).contains(positions[$0]) }
+        guard !kept.isEmpty else { return nil }
+        return NFKMLXLTX2DecodeKeyframes(latents: keyframes.take(MLXArray(kept.map(Int32.init)), axis: 1),
+                                         frameIndices: kept.map { positions[$0] })
     }
 }

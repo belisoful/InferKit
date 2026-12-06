@@ -88,4 +88,11 @@ extension NFKMLXLTX2DiffusionDecoder {
                              noise: ([Int]) -> MLXArray) -> MLXArray {
         decode(latent, tiling: tiling, noise: noise).asType(.float32)
     }
+
+    /// ``decodeLatent(_:tiling:noise:)`` anchored on `keyframes`, nil decoding without them. Introduced in
+    /// InferKit 0.4.0.
+    public func decodeLatent(_ latent: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes?,
+                             tiling: NFKMLXLTX2DecodeTiling? = .init(), noise: ([Int]) -> MLXArray) throws -> MLXArray {
+        try decode(latent, keyframes: keyframes, tiling: tiling, noise: noise).asType(.float32)
+    }
 }

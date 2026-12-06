@@ -243,11 +243,12 @@ extension NFKMLXLTX2Generator {
     }
 
     /// The joint denoising of one clip inside the pipeline stage: stage 1, the two-stage refinement and the
-    /// temporal upsampling where they are on. Returns the denormalized video latent `[1, F, H, W, C]` and
-    /// the packed audio latents.
+    /// temporal upsampling where they are on. Returns the denormalized video latent `[1, F, H, W, C]`, the
+    /// packed audio latents, and, under DFR, the keyframes the diffusion decode attends to.
     func sampleLatents(_ pipeline: NFKMLXLTX2Pipeline, streams: [MLXArray], frames: Int, width: Int, height: Int,
                        seed: UInt64, videoGuidance: NFKMLXLTX2Guidance, audioGuidance: NFKMLXLTX2Guidance,
-                       onStep: ((Int) -> Void)?) throws -> (video: MLXArray, audio: MLXArray) {
+                       onStep: ((Int) -> Void)?) throws
+        -> (video: MLXArray, audio: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes?) {
         try decodePaths.verifyAvailable()
         if decodePaths.rendersWithDFR {
             return try dfrLatents(pipeline, streams: streams, frames: frames, width: width, height: height, seed: seed,
@@ -304,7 +305,7 @@ extension NFKMLXLTX2Generator {
             }
         }
         eval(latent, audioLatents)
-        return (latent, audioLatents)
+        return (latent, audioLatents, nil)
     }
 
     /// The denoising steps a clip reports progress over: stage 1's and, where the two-stage recipe runs,
@@ -319,13 +320,13 @@ extension NFKMLXLTX2Generator {
     }
 
     /// The denormalized latent decoded by the diffusion decoder to the clip `[frames, height, width, 3]` in
-    /// `[0, 1]`, its pixel noise drawn from `seed`.
-    func diffusionDecodedClip(_ latent: MLXArray, seed: UInt64) throws -> MLXArray {
+    /// `[0, 1]`, anchored on `keyframes` where DFR gives them, its pixel noise drawn from `seed`.
+    func diffusionDecodedClip(_ latent: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes?, seed: UInt64) throws -> MLXArray {
         guard let stage = decodePaths.diffusionDecoder else { try decodePaths.verifyAvailable(); return latent }
         var key = MLXRandom.key(seed &+ 2)
         let tiling = decodePaths.tiling
         return try staging.with(stage) { decoder in
-            let decoded = decoder.decodeLatent(latent, tiling: tiling) { shape in
+            let decoded = try decoder.decodeLatent(latent, keyframes: keyframes, tiling: tiling) { shape in
                 let (next, draw) = MLXRandom.split(key: key)
                 key = next
                 return MLXRandom.normal(shape, key: draw)

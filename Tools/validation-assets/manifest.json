@@ -6945,7 +6945,7 @@
     },
     "qwenimage": {
       "interpreter": "~/.inferkit-validation/qwenimagevenv/bin/python3.12",
-      "why": "Qwen-Image 2.1's classes (QwenImage21Transformer2DModel, AutoencoderKLQwenImage21, QwenImage21Pipeline) exist only in diffusers from git main; the released 0.31 in sdvenv carries none of them, and the newer diffusers needs a newer transformers than the other environments are measured against. The same interpreter carries transformers 5.17, which is the first release whose `qwen4_exp` package exists, so the Qwen4-Exp oracle runs here too. The same interpreter carries the diffusers revision whose `Flux2Transformer2DModel` is the FLUX.2 reference, so the `flux2` oracle runs here rather than in the older `ltx`/`diffusers` environments.",
+      "why": "Qwen-Image 2.1's classes (QwenImage21Transformer2DModel, AutoencoderKLQwenImage21, QwenImage21Pipeline) exist only in diffusers from git main; the released 0.31 in sdvenv carries none of them, and the newer diffusers needs a newer transformers than the other environments are measured against. The same interpreter carries transformers 5.17, which is the first release whose `qwen4_exp` package exists, so the Qwen4-Exp oracle runs here too. The same interpreter carries the diffusers revision whose `Flux2Transformer2DModel` is the FLUX.2 reference, so the `flux2` oracle runs here rather than in the older `ltx`/`diffusers` environments. The installed diffusers predates the keyframe-aware diffusion decode (diffusers 16eb5cc4), so `ltx2_keyframe_decode` and `ltx2_real_keyframe_decode` load that revision's ltx2_diffusion_decoder.py (IK_DIFFUSERS_LTX2_DECODER_SRC, default <validation root>/sources/refsrc/diffusers-16eb5cc4/ltx2_diffusion_decoder.py, sha256 checked) as a module of the installed package, whose imports it resolves against.",
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/qwenimagevenv && ~/.inferkit-validation/qwenimagevenv/bin/pip install 'torch==2.8.0' 'transformers>=4.57' safetensors accelerate Pillow torchvision && ~/.inferkit-validation/qwenimagevenv/bin/pip install 'git+https://github.com/huggingface/diffusers.git'",
       "note": "Create it with python3.12 explicitly: the default python3 here is 3.14, which has no torch 2.8 wheel, and re-running venv over an existing directory updates pyvenv.cfg and lib/ but NOT the bin/python symlink.",
       "modes": [
@@ -6971,6 +6971,8 @@
         "ltx2_latent_upsampler",
         "ltx2_two_stage",
         "ltx2_real_diffusion_decoder",
+        "ltx2_keyframe_decode",
+        "ltx2_real_keyframe_decode",
         "flux2_vae",
         "flux2_text",
         "flux2_scheduler",
@@ -7459,7 +7461,7 @@
       "repo": "Lightricks/LTX-2.5-Diffusers",
       "subfolder": "diffusion_decoder",
       "directory": "ltx2-25-diffusion_decoder",
-      "note": "LTX-2.5's diffusion video decoder (`LTX2VideoDiffusionDecoderModel`, 408 tensors, 0.83 GB bf16). NFKMLXLTX2DecodeTests.testLTX25DecodeComponentsMatchTheReleasedShapes holds `NFKMLXLTX2DiffusionDecoderConfiguration.ltx25` to it; `decoder.type_emb`, read only by Lightricks' keyframe-aware decode, is the one unread tensor. The weights, with both upsamplers, are IK_VAL_LTX2_5_DECODE (rev 4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3), which `run_reference.py ltx2_real_diffusion_decoder --checkpoint` reads."
+      "note": "LTX-2.5's diffusion video decoder (`LTX2VideoDiffusionDecoderModel`, 408 tensors, 0.83 GB bf16). NFKMLXLTX2DecodeTests.testLTX25DecodeComponentsMatchTheReleasedShapes holds `NFKMLXLTX2DiffusionDecoderConfiguration.ltx25` to it, every tensor read; this revision's config predates `decoder_keyframe_type_embedding`, so the keyframe tag `decoder.type_emb` turns on from the tensor. The weights, with both upsamplers, are IK_VAL_LTX2_5_DECODE (rev 4791a1100e0cf97f7ed5c55c12dd71dce13f9dd3), which `run_reference.py ltx2_real_diffusion_decoder --checkpoint` and `ltx2_real_keyframe_decode --checkpoint` read."
     },
     {
       "repo": "Lightricks/LTX-2.5-Diffusers",

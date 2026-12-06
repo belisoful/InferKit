@@ -853,18 +853,21 @@ public final class NFKMLXLTX2Generator: NSObject {
             }
             // The prompt's own streams are the last row; a guided batch puts the negative prompt first.
             let frames = try requestedFrames ?? predictedFrames(video: streams[0][(-1)...], audio: streams[1][(-1)...])
+            var keyframes: NFKMLXLTX2DecodeKeyframes?
             let result = try staging.with(pipelineStage) { stage -> [MLXArray] in
                 let pipeline = stage.pipeline
-                let (latent, audioLatents) = try sampleLatents(
+                let (latent, audioLatents, sampledKeyframes) = try sampleLatents(
                     pipeline, streams: streams, frames: frames, width: width, height: height, seed: seed,
                     videoGuidance: videoGuidance, audioGuidance: audioGuidanceScales, onStep: onStep)
                 let waveform = trimmedSoundtrack(pipeline.decodeAudio(audioLatents)[0], frames: frames)
+                keyframes = sampledKeyframes
                 if decodesWithDiffusionDecoder { return [latent, waveform] }
                 let clip = MLX.clip(pipeline.decodeLatent(latent)[0] / 2 + 0.5, min: 0, max: 1)
                 eval(clip)
                 return [clip, waveform]
             }
-            let clip = decodesWithDiffusionDecoder ? try diffusionDecodedClip(result[0], seed: seed) : result[0]
+            let clip = decodesWithDiffusionDecoder
+                ? try diffusionDecodedClip(result[0], keyframes: keyframes, seed: seed) : result[0]
             return (clip, result[1])
         }
     }

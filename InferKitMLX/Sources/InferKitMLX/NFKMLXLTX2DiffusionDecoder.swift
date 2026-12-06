@@ -25,6 +25,14 @@ import MLXNN
 // Tensors flow channels-last, `[batch, frames, height, width, channels]`. The latent's last frame is
 // replicated `2 ⌊kT / 2⌋` times before stage 1 so that the inward-shifted window at the trailing border
 // sees replicated frames, and the frames those produce are cropped before stage 5.
+//
+// A keyframe decode (diffusers' `keyframe_latents`) carries a second stream of single-frame latent planes,
+// each tagged with `type_emb` before the shared `conv_in`, through every stage on the same weights. The two
+// streams meet only in a joint neighborhood attention whose windows are centered and clamped: a video query
+// reads its own window plus the same spatial window on its two nearest planes (only the first plane for
+// frames before it), and a plane query reads its own plane's spatial window plus the same window on its two
+// nearest video frames. A plane's rotary time is the center of the stage cell holding its pixel frame.
+// Stage 5 denoises a pixel stream per plane beside the video and discards it.
 
 /// The geometry of an LTX-2 diffusion decoder, read from a release's `diffusion_decoder/config.json`.
 public struct NFKMLXLTX2DiffusionDecoderConfiguration: Sendable, Equatable {
@@ -53,6 +61,9 @@ public struct NFKMLXLTX2DiffusionDecoderConfiguration: Sendable, Equatable {
     public var defaultSteps: Int
     public var spatialCompression: Int
     public var temporalCompression: Int
+    /// Whether the decoder carries the keyframe tag `decoder.type_emb`, which a keyframe decode requires
+    /// (`decoder_keyframe_type_embedding`). Introduced in InferKit 0.4.0.
+    public var keyframeTypeEmbedding: Bool
 
     public init(outChannels: Int = 3, latentChannels: Int = 128, patchSize: Int = 4, headDim: Int = 64,
                 stageChannels: [Int] = [2048, 1024, 512, 512, 256], stageDepths: [Int] = [4, 6, 4, 2, 8],
@@ -60,7 +71,8 @@ public struct NFKMLXLTX2DiffusionDecoderConfiguration: Sendable, Equatable {
                 upsampleStrides: [[Int]] = [[1, 2, 2], [2, 1, 1], [2, 2, 2], [2, 2, 2]],
                 upsampleReductions: [Int] = [2, 2, 1, 2], diffusionKernel: [Int] = [11, 11, 11],
                 timeEmbeddingDim: Int = 384, timestepScale: Float = 1000, predictsSample: Bool = true,
-                defaultSteps: Int = 1, spatialCompression: Int = 32, temporalCompression: Int = 8) {
+                defaultSteps: Int = 1, spatialCompression: Int = 32, temporalCompression: Int = 8,
+                keyframeTypeEmbedding: Bool = false) {
         self.outChannels = outChannels
         self.latentChannels = latentChannels
         self.patchSize = patchSize
@@ -77,10 +89,11 @@ public struct NFKMLXLTX2DiffusionDecoderConfiguration: Sendable, Equatable {
         self.defaultSteps = defaultSteps
         self.spatialCompression = spatialCompression
         self.temporalCompression = temporalCompression
+        self.keyframeTypeEmbedding = keyframeTypeEmbedding
     }
 
     /// The LTX-2.5 release's decoder (`Lightricks/LTX-2.5-Diffusers`, `diffusion_decoder/config.json`).
-    public static let ltx25 = NFKMLXLTX2DiffusionDecoderConfiguration()
+    public static let ltx25 = NFKMLXLTX2DiffusionDecoderConfiguration(keyframeTypeEmbedding: true)
 
     /// The release's stage arrangement at a sixteenth of its width, with windows small enough for tiny
     /// grids and unequal per axis, for weight-free tests. Its 16-wide heads split the rotary 4 / 6 / 6.
@@ -91,30 +104,41 @@ public struct NFKMLXLTX2DiffusionDecoderConfiguration: Sendable, Equatable {
 
     /// The trailing latent frames replicated before stage 1, `2 ⌊kT / 2⌋` of the first stage's window.
     var trailingPadFrames: Int { (stageKernels[0][0] / 2) * 2 }
+
+    /// The temporal upsampling still to come at each stage's input, then 1 for stage 5: (8, 8, 4, 2, 1)
+    /// for the release.
+    var keyframeTimeStrides: [Int] {
+        (0 ... upsampleStrides.count).map { stage in upsampleStrides[stage...].reduce(1) { $0 * $1[0] } }
+    }
 }
 
 /// One axis of a neighborhood window over a grid of `length` positions.
 ///
 /// @discussion Queries go in blocks of `block` consecutive positions; a block's keys are the `box`
 /// positions from ``boxStart(_:)``, which hold every key any of its queries reads. The last block starts
-/// at `length − block`, so it may repeat positions of the one before; ``skip(_:)`` counts them.
+/// at `length − block`, so it may repeat positions of the one before; ``skip(_:)`` counts them. A
+/// `clamped` axis centers every window and drops the positions outside the grid, so a window at the
+/// border holds fewer than `kernel` positions and `kernel` may exceed `length`.
 struct NFKLTX2NeighborhoodAxis {
     let length: Int
     let kernel: Int
     let block: Int
     let box: Int
     let starts: [Int]
+    let clamped: Bool
 
-    init(length: Int, kernel: Int, block: Int = 8) {
+    init(length: Int, kernel: Int, block: Int = 8, clamped: Bool = false) {
         self.length = length
-        self.kernel = min(kernel, length)
+        self.clamped = clamped
+        self.kernel = clamped ? kernel : min(kernel, length)
         self.block = min(block, length)
         box = min(length, self.block + self.kernel - 1)
         starts = Array(stride(from: 0, to: length - self.block, by: self.block)) + [length - self.block]
     }
 
-    /// The first position of the window query `q` reads: centered, shifted inward at the borders.
-    func windowStart(_ q: Int) -> Int { min(max(q - kernel / 2, 0), length - kernel) }
+    /// The first position of the window query `q` reads: centered, and shifted inward at the borders
+    /// unless the axis is clamped.
+    func windowStart(_ q: Int) -> Int { clamped ? q - kernel / 2 : min(max(q - kernel / 2, 0), length - kernel) }
 
     /// The first key of the box the block at `start` reads.
     func boxStart(_ start: Int) -> Int { min(max(start - kernel / 2, 0), length - box) }
@@ -137,15 +161,39 @@ private let ltx2NeighborhoodScoreBytes = 256 << 20
 /// 3-D neighborhood attention over `[B, T, H, W, heads, D]` queries, keys, and values (the query already
 /// scaled) → `[B, T, H, W, heads · D]`.
 ///
-/// @discussion Time and height blocks run in turn and the width blocks of one row together: each width
-/// block gathers its key box, and one masked attention covers them all.
+/// @discussion Time blocks run in turn, each through ``ltx2WindowedAttention(_:_:_:timeMask:rows:cols:)``
+/// over its key box.
 func ltx2NeighborhoodAttention(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray, kernel: [Int]) -> MLXArray {
-    let (batch, heads, depth) = (q.dim(0), q.dim(4), q.dim(5))
     let time = NFKLTX2NeighborhoodAxis(length: q.dim(1), kernel: kernel[0])
     let rows = NFKLTX2NeighborhoodAxis(length: q.dim(2), kernel: kernel[1])
     let cols = NFKLTX2NeighborhoodAxis(length: q.dim(3), kernel: kernel[2])
-    let queries = time.block * rows.block * cols.block
-    let keys = time.box * rows.box * cols.box
+    let evaluatesRows = q.dim(1) * q.dim(2) * q.dim(3) > 1 << 16
+    var frames = [MLXArray]()
+    for (timeIndex, timeStart) in time.starts.enumerated() {
+        let timeLow = time.boxStart(timeStart)
+        let frame = ltx2WindowedAttention(
+            q[0..., timeStart ..< timeStart + time.block], k[0..., timeLow ..< timeLow + time.box],
+            v[0..., timeLow ..< timeLow + time.box],
+            timeMask: time.mask(timeStart).reshaped([1, time.block, time.box]), rows: rows, cols: cols
+        )[0..., time.skip(timeIndex)...]
+        if evaluatesRows { eval(frame) }
+        frames.append(frame)
+    }
+    return concatenated(frames, axis: 1)
+}
+
+/// Windowed attention of `[B, Tq, H, W, heads, D]` queries over `[B, Tk, H, W, heads, D]` keys and values
+/// → `[B, Tq, H, W, heads · D]`: query frame `i` reads key frame `j` where `timeMask` `[1 or B, Tq, Tk]`
+/// holds, within the `rows` and `cols` windows.
+///
+/// @discussion Height blocks run in turn and the width blocks of one row together: each width block gathers
+/// its key box, and one masked attention covers them all, as many at once as the score budget allows.
+func ltx2WindowedAttention(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray, timeMask: MLXArray,
+                           rows: NFKLTX2NeighborhoodAxis, cols: NFKLTX2NeighborhoodAxis) -> MLXArray {
+    let (batch, frames, keyFrames, heads, depth) = (q.dim(0), q.dim(1), k.dim(1), q.dim(4), q.dim(5))
+    let maskBatch = timeMask.dim(0)
+    let queries = frames * rows.block * cols.block
+    let keys = keyFrames * rows.box * cols.box
     let perBlock = batch * heads * queries * keys * 4
     let groupSize = max(1, ltx2NeighborhoodScoreBytes / max(perBlock, 1))
     let groups = stride(from: 0, to: cols.starts.count, by: groupSize).map {
@@ -155,54 +203,133 @@ func ltx2NeighborhoodAttention(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray, kern
     let kept = MLXArray(cols.starts.indices.flatMap { index in
         (cols.skip(index) ..< cols.block).map { Int32(index * cols.block + $0) }
     })
-    let evaluatesRows = q.dim(1) * q.dim(2) * q.dim(3) > 1 << 16
+
+    var bands = [MLXArray]()
+    for (rowIndex, rowStart) in rows.starts.enumerated() {
+        let rowLow = rows.boxStart(rowStart)
+        let rowMask = rows.mask(rowStart)
+        let qBand = q[0..., 0..., rowStart ..< rowStart + rows.block]
+        let kBand = k[0..., 0..., rowLow ..< rowLow + rows.box]
+        let vBand = v[0..., 0..., rowLow ..< rowLow + rows.box]
+        var pieces = [MLXArray]()
+        for group in groups {
+            let count = group.count
+            let queryColumns = MLXArray(group.flatMap { index in
+                (0 ..< cols.block).map { Int32(cols.starts[index] + $0) }
+            })
+            let keyColumns = MLXArray(group.flatMap { index in
+                (0 ..< cols.box).map { Int32(cols.boxStart(cols.starts[index]) + $0) }
+            })
+            func gathered(_ x: MLXArray, _ columns: MLXArray, _ t: Int, _ h: Int, _ w: Int) -> MLXArray {
+                x.take(columns, axis: 3).reshaped([batch, t, h, count, w, heads, depth])
+                    .transposed(0, 3, 5, 1, 2, 4, 6).reshaped([batch * count, heads, t * h * w, depth])
+            }
+            let qg = gathered(qBand, queryColumns, frames, rows.block, cols.block)
+            let kg = gathered(kBand, keyColumns, keyFrames, rows.box, cols.box)
+            let vg = gathered(vBand, keyColumns, keyFrames, rows.box, cols.box)
+            let colMask = stacked(group.map { colMasks[$0] })
+            let mask = timeMask.reshaped([maskBatch, 1, frames, 1, 1, keyFrames, 1, 1])
+                .&& rowMask.reshaped([1, 1, 1, rows.block, 1, 1, rows.box, 1])
+                .&& colMask.reshaped([1, count, 1, 1, cols.block, 1, 1, cols.box])
+            let laid = broadcast(mask.reshaped([maskBatch, count, 1, queries, keys]),
+                                 to: [batch, count, 1, queries, keys]).reshaped([batch * count, 1, queries, keys])
+            let out = MLXFast.scaledDotProductAttention(queries: qg, keys: kg, values: vg, scale: 1, mask: laid)
+            pieces.append(out.reshaped([batch, count, heads, frames, rows.block, cols.block, depth])
+                .transposed(0, 3, 4, 1, 5, 2, 6)
+                .reshaped([batch, frames, rows.block, count * cols.block, heads * depth]))
+        }
+        let band = concatenated(pieces, axis: 3).take(kept, axis: 3)
+        bands.append(band[0..., 0..., rows.skip(rowIndex)...])
+    }
+    return concatenated(bands, axis: 2)
+}
+
+/// The planes or frames each query of a keyframe decode reads beside its own window.
+struct NFKLTX2KeyframeSlots {
+    /// The slots each stream reads: two planes per video frame, two video frames per plane.
+    static let count = 2
+
+    /// Per video frame, the planes it reads, `−1` for an empty slot.
+    let frames: [[Int]]
+    /// Per plane, the video frames it reads, `−1` for an empty slot.
+    let planes: [[Int]]
+
+    /// The slots of `frameCount` video frames at times `0 ..< frameCount` and planes at `planeTimes`. A
+    /// frame before every plane reads the first-ranked plane alone, as diffusers' decoder does after
+    /// Lightricks' current reference.
+    init(frameCount: Int, planeTimes: [Float]) {
+        let frameTimes = (0 ..< frameCount).map(Float.init)
+        let first = planeTimes.min() ?? 0
+        frames = zip(frameTimes, Self.nearest(frameTimes, among: planeTimes)).map { time, slots in
+            time < first ? [slots[0]] + [Int](repeating: -1, count: Self.count - 1) : slots
+        }
+        planes = Self.nearest(planeTimes, among: frameTimes)
+    }
+
+    /// For each query time, the `count` candidates ranked by `(|Δt|, index)`, padded with `−1`.
+    static func nearest(_ queries: [Float], among candidates: [Float]) -> [[Int]] {
+        queries.map { time in
+            let ranked = candidates.indices.sorted { a, b in
+                let (da, db) = (abs(time - candidates[a]), abs(time - candidates[b]))
+                return da != db ? da < db : a < b
+            }
+            return Array(ranked.prefix(count)) + [Int](repeating: -1, count: max(0, count - candidates.count))
+        }
+    }
+}
+
+/// Joint neighborhood attention over a video volume `[B, T, H, W, heads, D]` and keyframe planes
+/// `[B, P, H, W, heads, D]` at rotary times `planeTimes`, one softmax per query (diffusers'
+/// `_joint_neighborhood_attention`) → the video `[B, T, H, W, heads · D]` and the planes
+/// `[B, P, H, W, heads · D]`.
+///
+/// @discussion Every window is centered and clamped. A video query reads its `kernel` window and the same
+/// height and width window on the planes of its ``NFKLTX2KeyframeSlots``; a time block reads the planes any
+/// of its frames reads, masked per frame. A plane query reads its own plane's height and width window and
+/// the same window on its slot frames; the planes fold into the batch.
+func ltx2JointNeighborhoodAttention(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray, planes pq: MLXArray,
+                                    _ pk: MLXArray, _ pv: MLXArray, planeTimes: [Float],
+                                    kernel: [Int]) -> (video: MLXArray, planes: MLXArray) {
+    let (batch, frameCount, height, width) = (q.dim(0), q.dim(1), q.dim(2), q.dim(3))
+    let (heads, depth, planeCount) = (q.dim(4), q.dim(5), pq.dim(1))
+    let slots = NFKLTX2KeyframeSlots(frameCount: frameCount, planeTimes: planeTimes)
+    let time = NFKLTX2NeighborhoodAxis(length: frameCount, kernel: kernel[0], clamped: true)
+    let rows = NFKLTX2NeighborhoodAxis(length: height, kernel: kernel[1], clamped: true)
+    let cols = NFKLTX2NeighborhoodAxis(length: width, kernel: kernel[2], clamped: true)
+    let evaluates = frameCount * height * width > 1 << 16
 
     var frames = [MLXArray]()
     for (timeIndex, timeStart) in time.starts.enumerated() {
         let timeLow = time.boxStart(timeStart)
-        let timeMask = time.mask(timeStart)
-        var bands = [MLXArray]()
-        for (rowIndex, rowStart) in rows.starts.enumerated() {
-            let rowLow = rows.boxStart(rowStart)
-            let rowMask = rows.mask(rowStart)
-            let qBand = q[0..., timeStart ..< timeStart + time.block, rowStart ..< rowStart + rows.block]
-            let kBand = k[0..., timeLow ..< timeLow + time.box, rowLow ..< rowLow + rows.box]
-            let vBand = v[0..., timeLow ..< timeLow + time.box, rowLow ..< rowLow + rows.box]
-            var pieces = [MLXArray]()
-            for group in groups {
-                let count = group.count
-                let queryColumns = MLXArray(group.flatMap { index in
-                    (0 ..< cols.block).map { Int32(cols.starts[index] + $0) }
-                })
-                let keyColumns = MLXArray(group.flatMap { index in
-                    (0 ..< cols.box).map { Int32(cols.boxStart(cols.starts[index]) + $0) }
-                })
-                func gathered(_ x: MLXArray, _ columns: MLXArray, _ t: Int, _ h: Int, _ w: Int) -> MLXArray {
-                    x.take(columns, axis: 3).reshaped([batch, t, h, count, w, heads, depth])
-                        .transposed(0, 3, 5, 1, 2, 4, 6).reshaped([batch * count, heads, t * h * w, depth])
-                }
-                let qg = gathered(qBand, queryColumns, time.block, rows.block, cols.block)
-                let kg = gathered(kBand, keyColumns, time.box, rows.box, cols.box)
-                let vg = gathered(vBand, keyColumns, time.box, rows.box, cols.box)
-                let colMask = stacked(group.map { colMasks[$0] })
-                let mask = timeMask.reshaped([1, time.block, 1, 1, time.box, 1, 1])
-                    .&& rowMask.reshaped([1, 1, rows.block, 1, 1, rows.box, 1])
-                    .&& colMask.reshaped([count, 1, 1, cols.block, 1, 1, cols.box])
-                let laid = broadcast(mask.reshaped([1, count, 1, queries, keys]),
-                                     to: [batch, count, 1, queries, keys]).reshaped([batch * count, 1, queries, keys])
-                let out = MLXFast.scaledDotProductAttention(queries: qg, keys: kg, values: vg, scale: 1, mask: laid)
-                pieces.append(out.reshaped([batch, count, heads, time.block, rows.block, cols.block, depth])
-                    .transposed(0, 3, 4, 1, 5, 2, 6)
-                    .reshaped([batch, time.block, rows.block, count * cols.block, heads * depth]))
-            }
-            let band = concatenated(pieces, axis: 3).take(kept, axis: 3)
-            bands.append(band[0..., 0..., rows.skip(rowIndex)...])
-        }
-        let frame = concatenated(bands, axis: 2)[0..., time.skip(timeIndex)...]
-        if evaluatesRows { eval(frame) }
+        let block = timeStart ..< timeStart + time.block
+        let read = Array(Set(block.flatMap { slots.frames[$0] }.filter { $0 >= 0 })).sorted()
+        let picked = MLXArray(read.map(Int32.init))
+        let keys = concatenated([k[0..., timeLow ..< timeLow + time.box], pk.take(picked, axis: 1)], axis: 1)
+        let values = concatenated([v[0..., timeLow ..< timeLow + time.box], pv.take(picked, axis: 1)], axis: 1)
+        let planeMask = MLXArray(block.flatMap { frame in read.map { slots.frames[frame].contains($0) } })
+            .reshaped([time.block, read.count])
+        let timeMask = concatenated([time.mask(timeStart), planeMask], axis: 1)
+            .reshaped([1, time.block, time.box + read.count])
+        let attended = ltx2WindowedAttention(q[0..., block], keys, values, timeMask: timeMask, rows: rows, cols: cols)
+        let frame = attended[0..., time.skip(timeIndex)...]
+        if evaluates { eval(frame) }
         frames.append(frame)
     }
-    return concatenated(frames, axis: 1)
+
+    let slotFrames = MLXArray(slots.planes.flatMap { $0.map { Int32(max($0, 0)) } })
+    func planeStream(_ own: MLXArray, _ video: MLXArray) -> MLXArray {
+        let read = video.take(slotFrames, axis: 1)
+            .reshaped([batch, planeCount, NFKLTX2KeyframeSlots.count, height, width, heads, depth])
+        return concatenated([own.reshaped([batch, planeCount, 1, height, width, heads, depth]), read], axis: 2)
+            .reshaped([batch * planeCount, 1 + NFKLTX2KeyframeSlots.count, height, width, heads, depth])
+    }
+    let planeMask = MLXArray((0 ..< batch).flatMap { _ in slots.planes.flatMap { [true] + $0.map { $0 >= 0 } } })
+        .reshaped([batch * planeCount, 1, 1 + NFKLTX2KeyframeSlots.count])
+    let planesOut = ltx2WindowedAttention(
+        pq.reshaped([batch * planeCount, 1, height, width, heads, depth]), planeStream(pk, k), planeStream(pv, v),
+        timeMask: planeMask, rows: rows, cols: cols
+    ).reshaped([batch, planeCount, height, width, heads * depth])
+    return (concatenated(frames, axis: 1), planesOut)
 }
 
 /// The decoder's absolute 3-D rotary: the head splits into (time, height, width) chunks, a quarter to
@@ -223,12 +350,13 @@ struct NFKLTX2DecoderRotary {
         self.base = base
     }
 
-    /// `[length, dim / 2]` angles, the frequencies formed in double precision as the reference does.
-    func angles(length: Int, dim: Int) -> MLXArray {
+    /// `[positions, dim / 2]` angles, the frequencies formed in double precision as the reference does.
+    func angles(positions: [Float], dim: Int) -> MLXArray {
         let frequencies = stride(from: 0, to: dim, by: 2).map { Float(1 / pow(base, Double($0) / Double(dim))) }
-        let positions = MLXArray((0 ..< length).map(Float.init)).reshaped([length, 1])
-        return positions * MLXArray(frequencies).reshaped([1, -1])
+        return MLXArray(positions).reshaped([positions.count, 1]) * MLXArray(frequencies).reshaped([1, -1])
     }
+
+    func angles(length: Int, dim: Int) -> MLXArray { angles(positions: (0 ..< length).map(Float.init), dim: dim) }
 
     func rotate(_ x: MLXArray, angles: MLXArray, axis: Int) -> MLXArray {
         var shape = [1, 1, 1, 1, 1, angles.dim(1)]
@@ -239,10 +367,11 @@ struct NFKLTX2DecoderRotary {
         return stacked([even * c - odd * s, even * s + odd * c], axis: -1).reshaped(x.shape).asType(x.dtype)
     }
 
-    /// `[B, T, H, W, heads, headDim]`, rotated.
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    /// `[B, T, H, W, heads, headDim]`, rotated; `times`, where given, replaces the time indices, as a
+    /// keyframe plane's fractional time does.
+    func callAsFunction(_ x: MLXArray, times: [Float]? = nil) -> MLXArray {
         let (t, h, _) = split
-        let timeAngles = angles(length: x.dim(1), dim: split.0)
+        let timeAngles = angles(positions: times ?? (0 ..< x.dim(1)).map(Float.init), dim: split.0)
         let rowAngles = angles(length: x.dim(2), dim: split.1)
         let colAngles = angles(length: x.dim(3), dim: split.2)
         return concatenated([
@@ -280,13 +409,28 @@ final class NFKLTX2NeighborhoodAttention: Module {
         _normK.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
     }
 
-    /// `[B, T, H, W, C]` → `[B, T, H, W, C]`.
-    func callAsFunction(_ x: MLXArray) -> MLXArray {
+    /// The rotated query and key and the value, `[B, T, H, W, heads, headDim]`, the rotary over `times`
+    /// where given.
+    func projected(_ x: MLXArray, times: [Float]? = nil) -> (MLXArray, MLXArray, MLXArray) {
         let shape = Array(x.shape.dropLast()) + [heads, headDim]
         let q = normQ(toQ(x).reshaped(shape)) * Float(pow(Double(headDim), -0.5))
         let k = normK(toK(x).reshaped(shape))
-        let v = toV(x).reshaped(shape)
-        return toOut[0](ltx2NeighborhoodAttention(rotary(q), rotary(k), v, kernel: kernel))
+        return (rotary(q, times: times), rotary(k, times: times), toV(x).reshaped(shape))
+    }
+
+    /// `[B, T, H, W, C]` → `[B, T, H, W, C]`.
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        let (q, k, v) = projected(x)
+        return toOut[0](ltx2NeighborhoodAttention(q, k, v, kernel: kernel))
+    }
+
+    /// The joint attention of the video `[B, T, H, W, C]` and keyframe planes `[B, P, H, W, C]` at rotary
+    /// times `times`, both streams returned.
+    func callAsFunction(_ x: MLXArray, planes: MLXArray, times: [Float]) -> (MLXArray, MLXArray) {
+        let (q, k, v) = projected(x)
+        let (pq, pk, pv) = projected(planes, times: times)
+        let out = ltx2JointNeighborhoodAttention(q, k, v, planes: pq, pk, pv, planeTimes: times, kernel: kernel)
+        return (toOut[0](out.video), toOut[0](out.planes))
     }
 }
 
@@ -338,6 +482,13 @@ final class NFKLTX2DecoderBlock: Module {
         let h = x + attn(norm1(x))
         return h + mlp(norm2(h))
     }
+
+    /// The block over the video and keyframe planes, which meet only in the attention.
+    func callAsFunction(_ x: MLXArray, planes: MLXArray, times: [Float]) -> (MLXArray, MLXArray) {
+        let (attended, planesAttended) = attn(norm1(x), planes: norm1(planes), times: times)
+        let h = x + attended, hp = planes + planesAttended
+        return (h + mlp(norm2(h)), hp + mlp(norm2(hp)))
+    }
 }
 
 /// A stage-5 block: the latent context projected in, then the deterministic block's two halves with each
@@ -369,6 +520,20 @@ final class NFKLTX2DecoderDiffusionBlock: Module {
         h = h + attn(norm1(h) * (1 + chunk(0)) + chunk(1))
         return h + mlp(norm2(h) * (1 + chunk(3)) + chunk(4))
     }
+
+    /// The block over the video and the keyframe planes, each with its own context and the same modulation.
+    func callAsFunction(_ x: MLXArray, context: MLXArray, planes: MLXArray, planeContext: MLXArray,
+                        modulation: MLXArray, times: [Float]) -> (MLXArray, MLXArray) {
+        let table = modulation + scaleShiftTable
+        func chunk(_ index: Int) -> MLXArray { table[0..., index].reshaped([table.dim(0), 1, 1, 1, -1]) }
+        var h = x + contextProj(context)
+        var hp = planes + contextProj(planeContext)
+        let (attended, planesAttended) = attn(norm1(h) * (1 + chunk(0)) + chunk(1),
+                                              planes: norm1(hp) * (1 + chunk(0)) + chunk(1), times: times)
+        h = h + attended
+        hp = hp + planesAttended
+        return (h + mlp(norm2(h) * (1 + chunk(3)) + chunk(4)), hp + mlp(norm2(hp) * (1 + chunk(3)) + chunk(4)))
+    }
 }
 
 /// A linear channel expansion and a channels-last depth-to-space shuffle by `stride`. A temporal stride of
@@ -393,6 +558,14 @@ final class NFKLTX2DecoderUpsampler: Module {
             .reshaped([b, t * stride[0], h * stride[1], w * stride[2], outChannels])
         return stride[0] == 2 && dropsLeadingFrame ? shuffled[0..., 1...] : shuffled
     }
+
+    /// Keyframe planes `[B, P, H, W, C]` upsampled each as a one-frame clip with the leading frame dropped,
+    /// so the plane count holds and only the height and width grow.
+    func planes(_ x: MLXArray) -> MLXArray {
+        let (b, p) = (x.dim(0), x.dim(1))
+        let up = self(x.reshaped([b * p, 1] + Array(x.shape.dropFirst(2))), dropsLeadingFrame: true)
+        return up.reshaped([b, p] + Array(up.shape.dropFirst(2)))
+    }
 }
 
 /// The shared adaptive-norm head: SiLU and one linear from the embedded timestep to seven modulation
@@ -415,6 +588,8 @@ final class NFKLTX2DecoderAdaptiveNorm: Module {
 /// The inner decoder, at the release's `decoder.` prefix.
 public final class NFKMLXLTX2DiffusionDecoderNet: Module {
     @ModuleInfo(key: "conv_in") var convIn: Linear
+    /// The tag added to keyframe latents before `conv_in`, where the configuration carries it.
+    @ParameterInfo(key: "type_emb") var typeEmbedding: MLXArray?
     @ModuleInfo(key: "det_stages") var stages: [[NFKLTX2DecoderBlock]]
     @ModuleInfo(key: "upsamples") var upsamples: [NFKLTX2DecoderUpsampler]
     @ModuleInfo(key: "t_embedder") var timeEmbedder: NFKLTX2TimestepEmbedder
@@ -429,6 +604,7 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
     public init(_ c: NFKMLXLTX2DiffusionDecoderConfiguration) {
         configuration = c
         _convIn.wrappedValue = Linear(c.latentChannels, c.stageChannels[0])
+        _typeEmbedding.wrappedValue = c.keyframeTypeEmbedding ? MLXArray.zeros([c.latentChannels]) : nil
         _stages.wrappedValue = c.upsampleStrides.indices.map { stage in
             (0 ..< c.stageDepths[stage]).map { _ in
                 NFKLTX2DecoderBlock(dim: c.stageChannels[stage], kernel: c.stageKernels[stage], headDim: c.headDim)
@@ -454,19 +630,48 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
     /// Every deterministic stage but the last: a latent `[B, F, H, W, latentChannels]` → features, the
     /// replicated trailing frames still in them.
     public func earlyStages(_ latent: MLXArray) -> MLXArray {
-        let pad = configuration.trailingPadFrames
-        var h = latent
-        if pad > 0 {
-            let last = latent[0..., (latent.dim(1) - 1)...]
-            h = concatenated([latent, broadcast(last, to: [last.dim(0), pad] + Array(last.shape.dropFirst(2)))],
-                             axis: 1)
-        }
-        h = convIn(h)
+        var h = convIn(trailingPadded(latent))
         for stage in 0 ..< stages.count - 1 {
             h = stages[stage].reduce(h) { $1($0) }
             h = upsamples[stage](h)
         }
         return h
+    }
+
+    /// The latent with its last frame replicated ``NFKMLXLTX2DiffusionDecoderConfiguration/trailingPadFrames``
+    /// times.
+    func trailingPadded(_ latent: MLXArray) -> MLXArray {
+        let pad = configuration.trailingPadFrames
+        guard pad > 0 else { return latent }
+        let last = latent[0..., (latent.dim(1) - 1)...]
+        return concatenated([latent, broadcast(last, to: [last.dim(0), pad] + Array(last.shape.dropFirst(2)))], axis: 1)
+    }
+
+    /// The rotary times of keyframes at pixel frames `indices` in a stage whose remaining temporal stride is
+    /// `stride`, less `origin`: the center `(f + (stride − 1) / 2) / stride` of the cell holding frame `f`,
+    /// frame 0 alone in cell 0.
+    static func keyframeTimes(_ indices: [Int], stride: Int, origin: Float = 0) -> [Float] {
+        indices.map { frame in
+            (frame == 0 ? 0 : (Float(frame) + Float(stride - 1) / 2) / Float(stride)) - origin
+        }
+    }
+
+    /// ``earlyStages(_:)`` with keyframes: the latent and the keyframe latents `[B, P, H, W, latentChannels]`
+    /// at pixel frames `frameIndices`, the keyframes tagged and both carried through the stages → the
+    /// features and the keyframe features `[B, P, h, w, C]`.
+    public func earlyStages(_ latent: MLXArray, keyframes: MLXArray,
+                            frameIndices: [Int]) -> (features: MLXArray, keyframes: MLXArray) {
+        var h = convIn(trailingPadded(latent))
+        var planes = convIn(typeEmbedding.map { keyframes + $0 } ?? keyframes)
+        for stage in 0 ..< stages.count - 1 {
+            let times = Self.keyframeTimes(frameIndices, stride: configuration.keyframeTimeStrides[stage])
+            for block in stages[stage] {
+                (h, planes) = block(h, planes: planes, times: times)
+            }
+            h = upsamples[stage](h)
+            planes = upsamples[stage].planes(planes)
+        }
+        return (h, planes)
     }
 
     /// The last deterministic stage: ``earlyStages(_:)`` features → the stage-5 context. A temporal tile
@@ -481,6 +686,29 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
             h = h[0..., 0 ..< (h.dim(1) - crop)]
         }
         return h
+    }
+
+    /// ``lastStage(_:dropsLeadingFrame:cropsTrailingFrames:)`` with keyframes → the context, the keyframe
+    /// context, and the keyframes' stage-5 rotary times. A tile's video positions start at 0, so the keyframe
+    /// times rebase on `stageOrigin`, the tile's first cell entering this stage, and `pixelOrigin`, its first
+    /// pixel frame; `frameIndices` stay the clip's pixel frames.
+    public func lastStage(_ features: MLXArray, keyframes: MLXArray, frameIndices: [Int],
+                          dropsLeadingFrame: Bool = true, cropsTrailingFrames: Bool = true, stageOrigin: Float = 0,
+                          pixelOrigin: Float = 0) -> (context: MLXArray, keyframeContext: MLXArray, times: [Float]) {
+        let strides = configuration.keyframeTimeStrides
+        let times = Self.keyframeTimes(frameIndices, stride: strides[strides.count - 2], origin: stageOrigin)
+        var h = features, planes = keyframes
+        for block in stages[stages.count - 1] {
+            (h, planes) = block(h, planes: planes, times: times)
+        }
+        let upsample = upsamples[upsamples.count - 1]
+        h = upsample(h, dropsLeadingFrame: dropsLeadingFrame)
+        planes = upsample.planes(planes)
+        let crop = configuration.trailingPadFrames * configuration.temporalCompression
+        if cropsTrailingFrames, crop > 0 {
+            h = h[0..., 0 ..< (h.dim(1) - crop)]
+        }
+        return (h, planes, Self.keyframeTimes(frameIndices, stride: strides[strides.count - 1], origin: pixelOrigin))
     }
 
     /// The decode's context for a latent, the seam the reference's `forward_stage_4` returns.
@@ -502,7 +730,7 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
     /// prediction; otherwise each step is a reverse Euler update in float32.
     public func denoise(context: MLXArray, sample initial: MLXArray, steps: Int) -> MLXArray {
         let batch = context.dim(0)
-        let times = (0 ..< steps).map { steps == 1 ? Float(1) : 1 - Float($0) * (1 - 1 / Float(steps)) / Float(steps - 1) }
+        let times = Self.stepTimes(steps)
         if steps == 1, configuration.predictsSample {
             return prediction(context: context, sample: initial, timestep: MLXArray([Float](repeating: 1, count: batch)))
         }
@@ -517,6 +745,57 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
                 output = (wide - output) / now
             }
             sample = (wide - (now - next) * output).asType(sample.dtype)
+        }
+        return sample
+    }
+
+    /// The stage-5 times of `steps` steps, `1` down to `1 / steps`.
+    static func stepTimes(_ steps: Int) -> [Float] {
+        (0 ..< steps).map { steps == 1 ? Float(1) : 1 - Float($0) * (1 - 1 / Float(steps)) / Float(steps - 1) }
+    }
+
+    /// ``prediction(context:sample:timestep:)`` with keyframes: the keyframe pixels `keyframeSample`
+    /// `[B, P, 4 h, 4 w, 3]` denoise beside the video against `keyframeContext` at rotary `times` → both
+    /// predictions.
+    public func prediction(context: MLXArray, sample: MLXArray, keyframeContext: MLXArray, keyframeSample: MLXArray,
+                           timestep: MLXArray, times: [Float]) -> (video: MLXArray, keyframes: MLXArray) {
+        let p = configuration.patchSize
+        let modulation = sharedAdaptiveNorm(timeEmbedder(timestep * configuration.timestepScale))
+        var h = convInSample(ltx2Patchify(sample, patch: p))
+        var planes = convInSample(ltx2Patchify(keyframeSample, patch: p))
+        for block in diffusionBlocks {
+            (h, planes) = block(h, context: context, planes: planes, planeContext: keyframeContext,
+                                modulation: modulation, times: times)
+        }
+        return (ltx2Unpatchify(convOut(normOut(h)), patch: p), ltx2Unpatchify(convOut(normOut(planes)), patch: p))
+    }
+
+    /// ``denoise(context:sample:steps:)`` with keyframes: both streams step together and the video returns.
+    public func denoise(context: MLXArray, sample initial: MLXArray, keyframeContext: MLXArray,
+                        keyframeSample: MLXArray, times: [Float], steps: Int) -> MLXArray {
+        let batch = context.dim(0)
+        let stepTimes = Self.stepTimes(steps)
+        func predicted(_ sample: MLXArray, _ planes: MLXArray, at time: Float) -> (video: MLXArray, keyframes: MLXArray) {
+            prediction(context: context, sample: sample, keyframeContext: keyframeContext, keyframeSample: planes,
+                       timestep: MLXArray([Float](repeating: time, count: batch)), times: times)
+        }
+        if steps == 1, configuration.predictsSample {
+            return predicted(initial, keyframeSample, at: 1).video
+        }
+        var (sample, planes) = (initial, keyframeSample)
+        for index in 0 ..< steps {
+            let now = stepTimes[index]
+            let next = index + 1 < steps ? stepTimes[index + 1] : 0
+            let output = predicted(sample, planes, at: now)
+            func stepped(_ x: MLXArray, _ prediction: MLXArray) -> MLXArray {
+                let wide = x.asType(.float32)
+                var velocity = prediction.asType(.float32)
+                if configuration.predictsSample {
+                    velocity = (wide - velocity) / now
+                }
+                return (wide - (now - next) * velocity).asType(x.dtype)
+            }
+            (sample, planes) = (stepped(sample, output.video), stepped(planes, output.keyframes))
         }
         return sample
     }
@@ -558,6 +837,22 @@ public struct NFKMLXLTX2DecodeTiling: Sendable, Equatable {
     }
 }
 
+/// Keyframe planes a diffusion decode attends to (diffusers' `keyframe_latents` and
+/// `keyframe_frame_indices`). Introduced in InferKit 0.4.0.
+public struct NFKMLXLTX2DecodeKeyframes {
+    /// Denormalized single-frame latents `[B, P, H, W, C]` on the decoded latent's grid, each the latent of a
+    /// one-frame clip.
+    public var latents: MLXArray
+    /// The pixel frame of the decoded clip each plane sits at. A plane outside the clip still ranks by its
+    /// distance in time.
+    public var frameIndices: [Int]
+
+    public init(latents: MLXArray, frameIndices: [Int]) {
+        self.latents = latents
+        self.frameIndices = frameIndices
+    }
+}
+
 /// The LTX-2.5 diffusion decoder with its latent statistics.
 public final class NFKMLXLTX2DiffusionDecoder {
     public let decoder: NFKMLXLTX2DiffusionDecoderNet
@@ -582,13 +877,84 @@ public final class NFKMLXLTX2DiffusionDecoder {
         if let tiling, latent.dim(1) > tiling.frames / c.temporalCompression
             || latent.dim(2) > tiling.height / c.spatialCompression
             || latent.dim(3) > tiling.width / c.spatialCompression {
-            return tiledDecode(latent, steps: steps, tiling: tiling, noise: noise)
+            return tiledDecode(latent, keyframes: nil, steps: steps, tiling: tiling, noise: noise)
         }
         let context = decoder.context(latent)
         eval(context)
         let shape = [latent.dim(0), context.dim(1), context.dim(2) * c.patchSize, context.dim(3) * c.patchSize,
                      c.outChannels]
         return decoder.denoise(context: context, sample: noise(shape).asType(context.dtype), steps: steps)
+    }
+
+    /// ``decode(_:steps:tiling:noise:)`` anchored on `keyframes`, as diffusers' `decode(z, keyframe_latents=,
+    /// keyframe_frame_indices=)` does; nil decodes without them. The keyframes' pixel noise is drawn after the
+    /// video's, per tile where the decode tiles. Throws where the planes disagree with the latent or the
+    /// decoder lacks the keyframe tag. Introduced in InferKit 0.4.0.
+    public func decode(_ latent: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes?, steps: Int? = nil,
+                       tiling: NFKMLXLTX2DecodeTiling? = nil, noise: ([Int]) -> MLXArray) throws -> MLXArray {
+        guard let keyframes else { return decode(latent, steps: steps, tiling: tiling, noise: noise) }
+        try verify(keyframes, against: latent)
+        let c = configuration
+        let steps = steps ?? c.defaultSteps
+        let latent = latent.asType(decoder.convIn.weight.dtype)
+        let planes = NFKMLXLTX2DecodeKeyframes(latents: keyframes.latents.asType(latent.dtype),
+                                               frameIndices: keyframes.frameIndices)
+        if let tiling, latent.dim(1) > tiling.frames / c.temporalCompression
+            || latent.dim(2) > tiling.height / c.spatialCompression
+            || latent.dim(3) > tiling.width / c.spatialCompression {
+            return tiledDecode(latent, keyframes: planes, steps: steps, tiling: tiling, noise: noise)
+        }
+        let features = decoder.earlyStages(latent, keyframes: planes.latents, frameIndices: planes.frameIndices)
+        let last = decoder.lastStage(features.features, keyframes: features.keyframes, frameIndices: planes.frameIndices)
+        eval(last.context, last.keyframeContext)
+        let shape = [latent.dim(0), last.context.dim(1), last.context.dim(2) * c.patchSize,
+                     last.context.dim(3) * c.patchSize, c.outChannels]
+        let sample = noise(shape).asType(last.context.dtype)
+        let keyframeSample = noise([shape[0], last.keyframeContext.dim(1)] + shape[2...]).asType(last.context.dtype)
+        return decoder.denoise(context: last.context, sample: sample, keyframeContext: last.keyframeContext,
+                               keyframeSample: keyframeSample, times: last.times, steps: steps)
+    }
+
+    /// Throws where `keyframes` cannot anchor a decode of `latent`, the checks of diffusers' `_check_keyframes`.
+    func verify(_ keyframes: NFKMLXLTX2DecodeKeyframes, against latent: MLXArray) throws {
+        let planes = keyframes.latents
+        guard planes.ndim == 5 else {
+            throw NFKMLXError.unsupportedConfiguration("keyframe latents are [B, P, H, W, C], not \(planes.shape)")
+        }
+        guard planes.dim(1) > 0 else {
+            throw NFKMLXError.unsupportedConfiguration("a keyframe decode needs at least one plane")
+        }
+        guard keyframes.frameIndices.count == planes.dim(1) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(planes.dim(1)) keyframe planes need as many frame indices, not \(keyframes.frameIndices.count)")
+        }
+        guard planes.dim(0) == latent.dim(0), planes.dim(2) == latent.dim(2), planes.dim(3) == latent.dim(3),
+              planes.dim(4) == latent.dim(4) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "keyframe latents \(planes.shape) differ from the latent \(latent.shape) in batch, height, width, or channels")
+        }
+        guard keyframes.frameIndices.allSatisfy({ $0 >= 0 }) else {
+            throw NFKMLXError.unsupportedConfiguration("keyframe frame indices are non-negative pixel frames")
+        }
+        guard decoder.typeEmbedding != nil else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a keyframe decode needs the decoder's keyframe tag decoder.type_emb, which this decoder lacks")
+        }
+    }
+
+    /// The planes a temporal tile spanning pixel frames `low ... high` carries, in their order: those inside
+    /// the span and the nearest one on each side of it, which a frame near the tile's edge ranks first.
+    static func planesForTile(_ indices: [Int], low: Int, high: Int) -> [Int] {
+        var keep = indices.map { $0 >= low && $0 <= high }
+        var before: Int?, after: Int?
+        for (plane, frame) in indices.enumerated() {
+            if frame < low, before.map({ frame > indices[$0] }) ?? true { before = plane }
+            if frame > high, after.map({ frame < indices[$0] }) ?? true { after = plane }
+        }
+        for plane in [before, after].compactMap({ $0 }) {
+            keep[plane] = true
+        }
+        return indices.indices.filter { keep[$0] }
     }
 
     /// The reference's tile intervals: overlapping `[start, end)` spans spaced `stride` apart, a trailing
@@ -619,8 +985,11 @@ public final class NFKMLXLTX2DiffusionDecoder {
     /// The reference's tiled decode: the early stages over the whole latent, the last deterministic stage
     /// and stage 5 per tile on the grid entering the last stage, the tiles blended over their overlaps. A
     /// one-step x0 decode draws each tile's noise; a multi-step one slices one canvas.
-    func tiledDecode(_ latent: MLXArray, steps: Int, tiling: NFKMLXLTX2DecodeTiling,
-                     noise: ([Int]) -> MLXArray) -> MLXArray {
+    ///
+    /// With keyframes, each temporal tile carries ``planesForTile(_:low:high:)`` of its pixel span, cropped
+    /// in height and width as the video is, and draws their noise after the video's.
+    func tiledDecode(_ latent: MLXArray, keyframes: NFKMLXLTX2DecodeKeyframes?, steps: Int,
+                     tiling: NFKMLXLTX2DecodeTiling, noise: ([Int]) -> MLXArray) -> MLXArray {
         let c = configuration
         let p = c.patchSize
         let stride = c.upsampleStrides[c.upsampleStrides.count - 1]
@@ -630,8 +999,16 @@ public final class NFKMLXLTX2DiffusionDecoder {
         let lastKernel = c.stageKernels[c.stageKernels.count - 1]
         let minimum = (0 ..< 3).map { max(lastKernel[$0], (c.diffusionKernel[$0] + stride[$0] - 1) / stride[$0]) }
 
-        let features = decoder.earlyStages(latent)
-        eval(features)
+        let features: MLXArray
+        var keyframeFeatures: MLXArray?
+        if let keyframes {
+            let carried = decoder.earlyStages(latent, keyframes: keyframes.latents, frameIndices: keyframes.frameIndices)
+            (features, keyframeFeatures) = (carried.features, carried.keyframes)
+            eval(carried.features, carried.keyframes)
+        } else {
+            features = decoder.earlyStages(latent)
+            eval(features)
+        }
         let ghost = c.trailingPadFrames * c.upsampleStrides.dropLast().reduce(1) { $0 * $1[0] }
         let frames = features.dim(1) - ghost
         let (height, width) = (features.dim(2), features.dim(3))
@@ -651,24 +1028,50 @@ public final class NFKMLXLTX2DiffusionDecoder {
         for (t0, t1) in timeTiles {
             let origin = t0 == 0, trailing = t1 == frames
             let featureEnd = trailing ? features.dim(1) : t1
+            let pixelStart = t0 * scale.0 - (origin ? 0 : duplicates)
+            var tilePlanes: (features: MLXArray, frameIndices: [Int])?
+            if let keyframes, let keyframeFeatures {
+                let span = (t1 - t0) * scale.0 - (origin ? duplicates : 0)
+                let kept = Self.planesForTile(keyframes.frameIndices, low: pixelStart, high: pixelStart + span - 1)
+                tilePlanes = (keyframeFeatures.take(MLXArray(kept.map(Int32.init)), axis: 1),
+                              kept.map { keyframes.frameIndices[$0] })
+            }
             var rows = [[MLXArray]]()
             for (h0, h1) in rowTiles {
                 var row = [MLXArray]()
                 for (w0, w1) in colTiles {
-                    let context = decoder.lastStage(features[0..., t0 ..< featureEnd, h0 ..< h1, w0 ..< w1],
-                                                    dropsLeadingFrame: origin, cropsTrailingFrames: trailing)
-                    eval(context)
+                    let tileFeatures = features[0..., t0 ..< featureEnd, h0 ..< h1, w0 ..< w1]
+                    let context: MLXArray
+                    var planes: (context: MLXArray, times: [Float])?
+                    if let tilePlanes {
+                        let last = decoder.lastStage(
+                            tileFeatures, keyframes: tilePlanes.features[0..., 0..., h0 ..< h1, w0 ..< w1],
+                            frameIndices: tilePlanes.frameIndices, dropsLeadingFrame: origin,
+                            cropsTrailingFrames: trailing, stageOrigin: Float(t0), pixelOrigin: Float(pixelStart))
+                        context = last.context
+                        planes = (last.keyframeContext, last.times)
+                        eval(last.context, last.keyframeContext)
+                    } else {
+                        context = decoder.lastStage(tileFeatures, dropsLeadingFrame: origin, cropsTrailingFrames: trailing)
+                        eval(context)
+                    }
                     let shape = [latent.dim(0), context.dim(1), context.dim(2) * p, context.dim(3) * p, c.outChannels]
                     let sample: MLXArray
                     if let canvas {
-                        let pixelStart = t0 * scale.0 - (origin ? 0 : duplicates)
                         sample = canvas[0..., pixelStart ..< pixelStart + shape[1],
                                         h0 * scale.1 ..< h0 * scale.1 + shape[2],
                                         w0 * scale.2 ..< w0 * scale.2 + shape[3]]
                     } else {
                         sample = noise(shape).asType(context.dtype)
                     }
-                    let decoded = decoder.denoise(context: context, sample: sample, steps: steps)
+                    let decoded: MLXArray
+                    if let planes {
+                        let planeSample = noise([shape[0], planes.context.dim(1)] + shape[2...]).asType(context.dtype)
+                        decoded = decoder.denoise(context: context, sample: sample, keyframeContext: planes.context,
+                                                  keyframeSample: planeSample, times: planes.times, steps: steps)
+                    } else {
+                        decoded = decoder.denoise(context: context, sample: sample, steps: steps)
+                    }
                     eval(decoded)
                     row.append(decoded)
                 }
@@ -744,7 +1147,8 @@ public enum NFKMLXLTX2DiffusionDecoders {
             predictsSample: output == "x0",
             defaultSteps: integer("decoder_num_inference_steps", base.defaultSteps),
             spatialCompression: integer("spatial_compression_ratio", base.spatialCompression),
-            temporalCompression: integer("temporal_compression_ratio", base.temporalCompression))
+            temporalCompression: integer("temporal_compression_ratio", base.temporalCompression),
+            keyframeTypeEmbedding: json["decoder_keyframe_type_embedding"] as? Bool ?? false)
         if (json["scaling_factor"] as? NSNumber).map({ $0.doubleValue != 1 }) == true {
             throw NFKMLXError.unsupportedConfiguration("this decoder reads latents at a scaling factor of 1")
         }
@@ -762,24 +1166,34 @@ public enum NFKMLXLTX2DiffusionDecoders {
         return configuration
     }
 
-    /// The release tensors a text-to-video decode never reads: `decoder.type_emb`, the tag Lightricks'
-    /// keyframe-aware decode adds to keyframe latents before `conv_in`, which diffusers' module does not
-    /// declare.
-    static func isUnread(_ key: String) -> Bool { key == "decoder.type_emb" }
-
     /// Loads a release's `diffusion_decoder/` directory at `precision` and returns the decoder with the
-    /// latents' statistics.
+    /// latents' statistics. A checkpoint that carries `decoder.type_emb` loads it whatever its configuration
+    /// states, as ltx-core reads it: LTX-2.5's first Diffusers release ships the tensor without the flag.
     public static func load(from directory: URL, precision: NFKMLXWeightPrecision = .float32) throws
         -> NFKMLXLTX2DiffusionDecoder {
-        let net = NFKMLXLTX2DiffusionDecoderNet(
-            try configuration(fromHuggingFace: directory.appendingPathComponent("config.json")))
+        let configuration = try configuration(fromHuggingFace: directory.appendingPathComponent("config.json"))
         let arrays = try NFKMLXReleaseWeights.materializedArrays(
             inDirectory: directory, precision: precision,
-            remap: { ($0.hasPrefix("decoder.") && !isUnread($0)) || $0.hasPrefix("latents_") ? $0 : nil })
-        return try apply(arrays, to: net)
+            remap: { $0.hasPrefix("decoder.") || $0.hasPrefix("latents_") ? $0 : nil })
+        return try decoder(arrays, configuration: configuration)
     }
 
-    /// Applies `decoder.`-prefixed tensors and the latent statistics.
+    /// The decoder `configuration` describes, built from `decoder.`-prefixed tensors and the latent statistics;
+    /// tensors that carry `decoder.type_emb` turn ``NFKMLXLTX2DiffusionDecoderConfiguration/keyframeTypeEmbedding``
+    /// on.
+    static func decoder(_ arrays: [(String, MLXArray)], configuration: NFKMLXLTX2DiffusionDecoderConfiguration) throws
+        -> NFKMLXLTX2DiffusionDecoder {
+        var configuration = configuration
+        configuration.keyframeTypeEmbedding = configuration.keyframeTypeEmbedding
+            || arrays.contains { $0.0 == typeEmbeddingKey }
+        return try apply(arrays, to: NFKMLXLTX2DiffusionDecoderNet(configuration))
+    }
+
+    /// The release's keyframe tag.
+    static let typeEmbeddingKey = "decoder.type_emb"
+
+    /// Applies `decoder.`-prefixed tensors and the latent statistics. A net built without the keyframe tag
+    /// leaves the tag unread, as diffusers does without `decoder_keyframe_type_embedding`.
     static func apply(_ arrays: [(String, MLXArray)], to net: NFKMLXLTX2DiffusionDecoderNet) throws
         -> NFKMLXLTX2DiffusionDecoder {
         var statistics = [String: MLXArray]()
@@ -787,7 +1201,7 @@ public enum NFKMLXLTX2DiffusionDecoders {
         for (key, value) in arrays {
             if key == "latents_mean" || key == "latents_std" {
                 statistics[key] = value.asType(.float32)
-            } else if key.hasPrefix("decoder."), !isUnread(key) {
+            } else if key.hasPrefix("decoder."), key != typeEmbeddingKey || net.typeEmbedding != nil {
                 mapped.append((String(key.dropFirst("decoder.".count)), value))
             }
         }

@@ -189,8 +189,9 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(stepped.shape, [1, 4, 8])
     }
 
-    // Docs/examples.md: LTX-2.5's decode-side paths. The switches are the generator's; tiny random pieces
-    // stand in for the release's diffusion_decoder/ and latent_upsampler/, which the loaders read.
+    // Docs/examples.md: LTX-2.5's decode-side paths and the keyframe decode. The switches are the generator's;
+    // tiny random pieces stand in for the release's diffusion_decoder/ and latent_upsampler/, which the loaders
+    // read.
     func testExampleLTX25DecodePaths() throws {
         try requireMLXRuntime()
         XCTAssertTrue(NFKMLXLTX2Generator.instancesRespond(to: NSSelectorFromString("setRefinesUpsampled:")))
@@ -209,6 +210,15 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(doubled.shape, [1, 2, 4, 6, 8])
         let decoded = decoder.decodeLatent(doubled) { shape in MLXRandom.normal(shape) }
         XCTAssertEqual(decoded.shape, [1, 9, 128, 192, 3])
+
+        var tagged = NFKMLXLTX2DiffusionDecoderConfiguration.tiny
+        tagged.keyframeTypeEmbedding = true
+        let keyframeDecoder = NFKMLXLTX2DiffusionDecoder(
+            decoder: NFKMLXLTX2DiffusionDecoderNet(tagged), statistics: (MLXArray.zeros([8]), MLXArray.ones([8])))
+        let planes = MLXRandom.normal([1, 2, 4, 6, 8])
+        let anchors = NFKMLXLTX2DecodeKeyframes(latents: planes, frameIndices: [0, 8])
+        let anchored = try keyframeDecoder.decodeLatent(doubled, keyframes: anchors) { shape in MLXRandom.normal(shape) }
+        XCTAssertEqual(anchored.shape, [1, 9, 128, 192, 3])
     }
 
     // Docs/examples.md: Wan 2.2 T2V-A14B and I2V-A14B. The generator needs a release directory; the
