@@ -304,14 +304,17 @@ public final class NFKMLXApolloBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-        let configuration = holder.net.configuration
-        let matched = rate == configuration.sampleRate ? samples : NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
-        let restored = Self.restore(matched, net: holder.net)
+        guard let file = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let rate = holder.net.configuration.sampleRate
+        // The network restores each channel on its own, as the reference's forward folds channels into the batch.
+        let restored = NFKMLXWaveFile.planar(file.samples, channels: file.channels).map { channel in
+            Self.restore(NFKMLXAudioRate.matched(channel, from: file.sampleRate, to: rate), net: holder.net)
+        }
+        let samples = NFKMLXWaveFile.interleaved(restored)
         let url = outputDirectory.appendingPathComponent("apollo-\(UUID().uuidString).wav")
-        try NFKMLXWaveFile.write(samples: restored, sampleRate: configuration.sampleRate, to: url)
-        let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(restored.count) / Double(configuration.sampleRate),
-                                  sampleRate: Double(configuration.sampleRate), channelCount: 1)
+        try NFKMLXWaveFile.write(samples: samples, sampleRate: rate, channels: restored.count, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(samples.count / restored.count) / Double(rate),
+                                  sampleRate: Double(rate), channelCount: restored.count)
         return NFKInferenceResult(outputs: [NFKOutputAudio: asset])
     }
 
@@ -332,12 +335,12 @@ public final class NFKMLXApolloBackend: NSObject, NFKInferenceBackend {
         return job
     }
 
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
+    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
         guard let value = request.input(forKey: NFKInputAudio) else { return nil }
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
+            return NFKMLXWaveFile.readChannels(data)
         }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
+        if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
         return nil
     }
 }

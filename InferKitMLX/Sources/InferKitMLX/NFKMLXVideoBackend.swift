@@ -33,7 +33,7 @@ public struct NFKMLXVideoConfiguration: Sendable {
     /// `NFKParameterFramesPerSecond` is set.
     public var frameRateMultiplier: Double = 1
 
-    /// The most frames decoded from a source clip.
+    /// The most frames decoded from a source clip. A longer clip is refused.
     public var frameLimit: Int = 900
 
     /// Where the result is written. A nil directory writes to the system temporary directory.

@@ -17,7 +17,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `NFKDemucsResample`. `validLength` follows the reference exactly (ceiling division, plus `context - 1`
   per encoder stage), skips are added with `center_trim`, and `centersOutput` selects the music model's
   centered result trim over the denoiser's head crop. `NFKMLXDemucs.loadWeights` is the shared reference
-  loader for both. Parity, round-trip, and per-stem stereo WAV tested.
+  loader for both. Parity, round-trip, and per-stem stereo WAV tested. The music backend reads the
+  file's channels through `NFKMLXWaveFile.converted(_:to:)` (a mono file drives both channels, a stereo
+  file its own two) and resamples each to `NFKMLXDemucsConfiguration.sampleRate` (44.1 kHz; the speech
+  denoiser sets 16 kHz, the reference's `sample_rate`), writing the stems at that rate. It does not
+  standardize the mix or split a long file, which the reference's `separate` does.
   Demucs v4 (htdemucs) is `NFKMLXHTDemucs`, a separate architecture — `NFKMLXDemucsNet` is the v2
   time-domain U-Net and no v4 checkpoint fits it.
   **Customization ships** at `full` (`NFKMLXDemucsTraining.swift`), measured against the facebookresearch/demucs
@@ -121,6 +125,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `NFKMLXConvTasNetBackend` reads `NFKInputAudio` → one `NFKAudioAsset` per speaker ("speaker-1",
   "speaker-2", …). `+register` under `conv-tasnet`. Reference parity against `asteroid`'s own
   ConvTasNet on `JorisCos/ConvTasNet_Libri2Mix_sepclean_16k` (per-speaker cosine 0.9999999995).
+  The backend resamples a clip to `NFKMLXConvTasNetConfiguration.sampleRate` (16 kHz, the shipped
+  release's) and writes each speaker at that rate. asteroid refuses a clip at another rate unless asked
+  to resample it. A checkpoint trained at another rate sets the field; its tensors do not state it.
   `remapReferenceKey` unwraps asteroid's `filterbank` (`_filters`, no bias) and its positional
   `shared_block` Sequential. Every PReLU carries one slope by default, which is the reference's own
   shape — asteroid builds them as `nn.PReLU()`, whose `num_parameters` defaults to 1, and all 49

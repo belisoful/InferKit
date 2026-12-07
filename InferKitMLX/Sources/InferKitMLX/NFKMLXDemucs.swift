@@ -33,6 +33,9 @@ public enum NFKMLXDemucsResampler: Sendable {
 /// Demucs sizing. The defaults are the released music model (Défossez et al., "Music Source Separation
 /// in the Waveform Domain"); `NFKMLXDenoiser` overrides them for the speech models.
 public struct NFKMLXDemucsConfiguration: Sendable {
+    /// The sample rate the model is trained at, the reference's `samplerate`: 44.1 kHz for the music model,
+    /// 16 kHz for the speech models. A backend resamples a clip to it. Introduced in InferKit 0.4.0.
+    public var sampleRate: Int = 44_100
     public var audioChannels: Int = 2
     public var baseChannels: Int = 64
     public var depth: Int = 6
@@ -490,17 +493,22 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
+        let channels = net.configuration.audioChannels
+        guard let file = Self.audio(from: request),
+              let mix = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(file.samples, channels: file.channels),
+                                                 to: channels) else {
             throw NFKMLXError.unsupportedInput
         }
-        let input = samples.withUnsafeBufferPointer { MLXArray($0, [samples.count]) }
+        // The network is trained at one rate; a clip at another puts every partial at the wrong frequency.
+        let sampleRate = net.configuration.sampleRate
+        let matched = mix.map { NFKMLXAudioRate.matched($0, from: file.sampleRate, to: sampleRate) }
+        let input = MLXArray(NFKMLXWaveFile.interleaved(matched), [matched[0].count, channels])
         let stems = net.separate(input)
         eval(stems)
         let stemValues = stems[0].asType(Float.self)                // [L, stems]
 
         var outputs: [String: Any] = [:]
         let length = stemValues.shape[0]
-        let channels = net.configuration.audioChannels
         for (index, name) in net.configuration.stemNames.enumerated() where index < net.configuration.stems {
             // Each stem owns `channels` consecutive output channels, already interleaved for the file.
             let stem = stemValues[0..., (index * channels) ..< ((index + 1) * channels)].asArray(Float.self)
@@ -512,12 +520,12 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
         return NFKInferenceResult(outputs: outputs)
     }
 
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
+    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
         guard let value = request.input(forKey: NFKInputAudio) else { return nil }
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
+            return NFKMLXWaveFile.readChannels(data)
         }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
+        if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
         return nil
     }
 }

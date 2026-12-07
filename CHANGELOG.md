@@ -487,6 +487,34 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `NFKMLXReasoningFormat.detected(inChatTemplate:)` reads it from a Gemma 4 template.
 - The catalog's Gemma 4 and MedGemma 2 entries list the reasoning effort and the reasoning output.
 
+#### The shared audio and video reads take what a consumer hands them
+
+- Every audio backend reads any file Core Audio decodes: WAV at 24 or 32 bits and in floating point, RF64,
+  AIFF, CAF, FLAC, MP3, and AAC in an MPEG-4 container. The read took 16-bit PCM WAV alone and refused every
+  other file as an unsupported input. A 16-bit PCM WAV reads sample for sample as before.
+- A file that holds no samples is refused as an unsupported input.
+- `NFKMLXVideoFile.read` returns each frame as a player shows it. A clip recorded in portrait is stored
+  sideways with a display transform, and the read returned the stored orientation, so every clip backend
+  ran on a sideways picture and wrote one back.
+- `NFKMLXVideoFile.read` throws for a clip that holds more than `frameLimit` frames (900 by default, and
+  `NFKMLXVideoConfiguration.frameLimit` for a clip backend). It returned the first `frameLimit` frames with
+  no sign that the clip went on. `truncating: true` reads the prefix, which is what the V-JEPA 2 backend does.
+- A clip whose track states no nominal frame rate reads at the mean rate of its frames' presentation times.
+  It read as 30 frames per second.
+- Demucs, HT Demucs (`htdemucs`, `htdemucs_6s`, `htdemucs_ft`), and All-In-One's mixture path separate a
+  stereo file from its own two channels. They read the file's mono mix into both channels, so every stem
+  came back with identical left and right. A mono file still drives both channels, and a file with more
+  than two channels is read by its first two, as Demucs's `convert_audio_channels` converts.
+- Apollo and DAC return as many channels as the file holds, each restored or coded on its own, as their
+  references fold channels into the batch. They returned the mono mix of a stereo file.
+- GTCRN, the speech denoiser, Demucs, and Conv-TasNet resample a clip to the rate the model is trained at
+  (16 kHz, 16 kHz, 44.1 kHz, and 16 kHz) and return the result at that rate. They ran a clip at any other
+  rate as if it were at the model's: GTCRN labeled the result 16 kHz, so a 48 kHz clip came back three
+  times as long. `NFKMLXDemucsConfiguration.sampleRate` and `NFKMLXConvTasNetConfiguration.sampleRate`
+  state the rate.
+- A Whisper backend built through a weights or download factory resamples a clip to 16 kHz. It computed
+  the log-mel at the file's own rate. The catalog and registry builds already resampled.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of

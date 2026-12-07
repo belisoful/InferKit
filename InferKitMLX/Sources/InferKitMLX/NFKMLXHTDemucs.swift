@@ -1021,18 +1021,17 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
+        let channels = configuration.audioChannels
+        guard let file = Self.audio(from: request),
+              let source = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(file.samples, channels: file.channels),
+                                                    to: channels) else {
             throw NFKMLXError.unsupportedInput
         }
         // The release is trained at 44.1 kHz; a clip at another rate puts every partial in the wrong
         // frequency bin, which separates cleanly into the wrong stems.
         let modelRate = configuration.sampleRate
-        let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: modelRate)
-        let channels = configuration.audioChannels
-        // `NFKMLXWaveFile` downmixes on read, so a mono clip drives both channels of a stereo model.
-        let mix = (matched + matched).withUnsafeBufferPointer {
-            MLXArray($0, [channels, matched.count])
-        }
+        let matched = source.map { NFKMLXAudioRate.matched($0, from: file.sampleRate, to: modelRate) }
+        let mix = MLXArray(matched.flatMap { $0 }, [channels, matched[0].count])
         let stems = separate(mix)
         eval(stems)
 
@@ -1048,12 +1047,12 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
         return NFKInferenceResult(outputs: outputs)
     }
 
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
+    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
         guard let value = request.input(forKey: NFKInputAudio) else { return nil }
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
+            return NFKMLXWaveFile.readChannels(data)
         }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
+        if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
         return nil
     }
 }

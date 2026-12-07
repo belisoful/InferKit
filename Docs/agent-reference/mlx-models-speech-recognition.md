@@ -6,7 +6,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
 
 - `NFKMLXWhisper` / `NFKMLXWhisperBackend` (`@objc`) — real on-device speech-to-text: the Whisper
   encoder-decoder transformer in `MLXNN` (log-mel via MLXFFT `rfft` → audio encoder → greedy text
-  decoder). Audio → text backend: reads `NFKInputAudio` (an `NFKAudioAsset` WAV via `NFKMLXWaveFile.read`,
+  decoder). Audio → text backend: reads `NFKInputAudio` (an `NFKAudioAsset` file via `NFKMLXWaveFile.read`,
   or NSData), returns `NFKOutputText`. `+register` under `whisper-tiny`. Module names follow OpenAI
   Whisper (`encoder`/`decoder`, `blocks.N`, `attn`/`cross_attn`, `mlp.0`/`mlp.2`), so a converted
   checkpoint loads with the conv transpose (`loadWeights` handles 4-D and 3-D Conv1d). `NFKTokenizer`

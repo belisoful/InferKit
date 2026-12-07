@@ -123,6 +123,19 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `load(.nominalFrameRate)`; the contract is synchronous and the caller is already off the render
   thread. H.264 needs even dimensions and one frame size per clip, and both are rejected explicitly
   rather than cropped or scaled where the change would be invisible in the result.
+  What `NFKMLXVideoFile.read` returns (2026-12-06):
+  - Orientation. `AVAssetReaderTrackOutput` hands back frames as stored, and a portrait recording is
+    stored sideways with a `preferredTransform`. The read draws each frame through the transform
+    (`upright`), so frames arrive as a player shows them and a written clip needs no transform. An
+    axis-aligned transform copies pixels without interpolation. `NFKMLXVideoFileTests` compares the result
+    with `AVAssetImageGenerator` at `appliesPreferredTrackTransform` for both quarter turns, the half turn,
+    and a mirror.
+  - Length. A clip past `frameLimit` (900) throws. `truncating: true` returns the first `frameLimit`
+    frames, for a caller that consumes a prefix; the V-JEPA 2 backend is the one caller that passes it.
+    Frames are decoded eagerly, about 8 MB each at 1080p, so the limit stays.
+  - Rate. `framesPerSecond` is the track's nominal rate, and the mean rate over the decoded frames'
+    presentation times where the track states none. Per-frame presentation times are not carried, so a
+    variable-rate clip is rewritten at a uniform rate.
   Trained models are carried through the whole path in tests, not only the shape: a clip is built
   by translating a real photograph (a synthetic gradient measures nothing — the models are trained on
   photographs), and the assertions are about the result. RIFE's synthesized frame must correlate

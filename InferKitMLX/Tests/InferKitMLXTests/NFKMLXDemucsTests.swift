@@ -75,6 +75,69 @@ final class NFKMLXDemucsTests: XCTestCase {
         }
     }
 
+    // A stereo file reaches the network as its own two channels. Each stem file holds the network's
+    // separation of those channels, which the file's mono mix does not give.
+    func testAStereoFileIsSeparatedFromItsOwnChannels() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try Self.stereoWave(frames: 1024, sampleRate: 44100)
+        let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
+        let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let stereo = net.separate(MLXArray(NFKMLXWaveFile.interleaved(channels), [1024, 2]))[0]
+        let mono = net.separate(MLXArray(try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples))[0]
+        eval(stereo, mono)
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url)))
+            XCTAssertEqual(written.channels, 2)
+            let expected = stereo[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
+            let fromMono = mono[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
+            XCTAssertLessThan(Self.worstDifference(written.samples, expected), 2.0 / 32767, "\(name) from the file's channels")
+            XCTAssertGreaterThan(Self.worstDifference(written.samples, fromMono), 16.0 / 32767, "\(name) is not the mono mix's")
+        }
+    }
+
+    // A file at another rate is resampled to the 44.1 kHz the music model is trained at, channel by channel.
+    // Each stem file holds the network's separation of the resampled channels, at 44.1 kHz.
+    func testAFileAtAnotherRateIsResampledToTheModelsRate() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try Self.stereoWave(frames: 1024, sampleRate: 22050)
+        let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
+        XCTAssertEqual(net.configuration.sampleRate, 44100)
+        let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let matched = channels.map { NFKMLXAudioRate.matched($0, from: 22050, to: 44100) }
+        let stems = net.separate(MLXArray(NFKMLXWaveFile.interleaved(matched), [matched[0].count, 2]))[0]
+        eval(stems)
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(stem.sampleRate, 44100)
+            XCTAssertEqual(stem.durationSeconds, 1024.0 / 22050, accuracy: 0.001)
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
+            let expected = stems[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
+            XCTAssertLessThan(Self.worstDifference(written, expected), 2.0 / 32767, name)
+        }
+    }
+
+    /// A stereo WAV whose channels differ, and the 16-bit samples a backend reads from it, per channel.
+    static func stereoWave(frames: Int, sampleRate: Int) throws -> (data: Data, channels: [[Float]]) {
+        let left = (0 ..< frames).map { 0.4 * sinf(Float($0) * 0.1) }
+        let right = (0 ..< frames).map { 0.3 * sinf(Float($0) * 0.37) }
+        let data = NFKMLXWaveFile.data(samples: NFKMLXWaveFile.interleaved([left, right]), sampleRate: sampleRate, channels: 2)
+        let file = try XCTUnwrap(NFKMLXWaveFile.readChannels(data))
+        return (data, NFKMLXWaveFile.planar(file.samples, channels: 2))
+    }
+
+    /// The largest difference between a written file's samples and `expected`, which the writer clamps.
+    static func worstDifference(_ written: [Float], _ expected: [Float]) -> Float {
+        guard written.count == expected.count else { return .infinity }
+        return zip(written, expected).map { abs($0 - max(-1, min(1, $1))) }.max() ?? 0
+    }
+
     /// The released geometry at a size a test can run: same stereo, context, bottleneck, and resampler,
     /// two shallow blocks instead of six wide ones.
     static func tinyConfiguration() -> NFKMLXDemucsConfiguration {

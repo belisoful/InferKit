@@ -32,6 +32,10 @@ public struct NFKMLXConvTasNetConfiguration: Sendable {
     public var repeats: Int          // R
     public var speakers: Int         // C
 
+    /// The sample rate the release is trained at. The shipped release is asteroid's 16 kHz one; a checkpoint
+    /// trained at another rate sets its own. A backend resamples a clip to it. Introduced in InferKit 0.4.0.
+    public var sampleRate: Int
+
     /// Whether each PReLU learns one slope per channel instead of a single shared slope.
     ///
     /// The released checkpoint carries one slope per PReLU, because asteroid builds them as
@@ -45,8 +49,9 @@ public struct NFKMLXConvTasNetConfiguration: Sendable {
 
     public init(filters: Int = 512, kernel: Int = 16, bottleneck: Int = 128, hidden: Int = 512,
                 convKernel: Int = 3, blocksPerRepeat: Int = 8, repeats: Int = 3, speakers: Int = 2,
-                perChannelPReLU: Bool = false) {
+                perChannelPReLU: Bool = false, sampleRate: Int = 16_000) {
         self.perChannelPReLU = perChannelPReLU
+        self.sampleRate = sampleRate
         self.filters = filters
         self.kernel = kernel
         self.bottleneck = bottleneck
@@ -238,10 +243,13 @@ public final class NFKMLXConvTasNetBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
+        guard let (samples, fileRate) = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
-        let input = samples.withUnsafeBufferPointer { MLXArray($0, [samples.count]) }
+        // The reference refuses a clip at another rate unless asked to resample it.
+        let sampleRate = holder.net.configuration.sampleRate
+        let matched = NFKMLXAudioRate.matched(samples, from: fileRate, to: sampleRate)
+        let input = matched.withUnsafeBufferPointer { MLXArray($0, [matched.count]) }
         let separated = holder.net.separate(input)
         eval(separated)
         let values = separated.asArray(Float.self)                       // [C, samples] row-major

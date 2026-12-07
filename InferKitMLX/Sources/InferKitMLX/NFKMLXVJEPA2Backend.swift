@@ -221,7 +221,8 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
         init(_ net: NFKMLXVJEPA2Net) { self.net = net }
     }
 
-    /// The number of frames sampled from a video clip. Defaults to the model's trained clip length.
+    /// The most frames decoded from a video clip. The model's frames are sampled across the frames decoded,
+    /// so a longer clip is read by its first `frameLimit` frames.
     @objc public var frameLimit: Int = 900
 
     init(net: NFKMLXVJEPA2Net, configuration: NFKMLXVJEPA2Configuration) {
@@ -285,7 +286,7 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
     private static func frames(from request: NFKInferenceRequest, frameLimit: Int) throws -> [MLXArray] {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         if let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset, let url = asset.fileURL {
-            let clip = try NFKMLXVideoFile.read(url, frameLimit: frameLimit)
+            let clip = try NFKMLXVideoFile.read(url, frameLimit: frameLimit, truncating: true)
             return clip.frames.map { frame in
                 let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: frame, colorSpace: colorSpace)
                 return NFKMLXImageBridge.tensor(rgba: bytes, width: width, height: height, channels: 3)

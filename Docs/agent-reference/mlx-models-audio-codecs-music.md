@@ -145,7 +145,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   are the shared Music 3 vocoder blocks (`NFKMusic3Snake`/`NFKMusic3ResidualUnit`/`NFKMusic3VocoderBlock`);
   the strided encoder and the RVQ are what the codec adds. `NFKMLXDAC.encode(_:)` returns the codebook
   tokens `[[Int]]` (codebook × frame) — the codec's product — and `decode(_:)` reconstructs; the
-  `NFKMLXDACBackend` runs the round trip (audio → codes → audio under `NFKOutputAudio`). `+register`
+  `NFKMLXDACBackend` runs the round trip (audio → codes → audio under `NFKOutputAudio`), each channel
+  of the file on its own, as the reference's `compress` folds channels into the batch. `+register`
   under `dac`. The released convolutions are weight-normalized, so the loader **fuses `g·v/‖v‖`** (reusing
   `NFKMLXMusic3.fusedWeightNorm`) and transposes; `remapReferenceKey` translates the reference's nested
   `nn.Sequential` names (`encoder.block.N.block.M.block.K`, `decoder.model.N.block.M`,

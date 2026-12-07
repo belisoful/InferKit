@@ -74,6 +74,30 @@ final class NFKMLXDACTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio), "the reconstructed clip is returned")
     }
 
+    // A stereo file comes back stereo, each channel coded and decoded on its own, as the reference's
+    // `compress` folds channels into the batch.
+    func testTheBackendCodesEachChannelOfAStereoFile() throws {
+        try requireMLXRuntime()
+        let rate = NFKMLXDACConfiguration.tiny.sampleRate
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 4096, sampleRate: rate)
+        let net = net()
+        let result = try NFKMLXDACBackend(net: net, identifier: "dac-test")
+            .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(asset.channelCount, 2)
+
+        let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url)))
+        XCTAssertEqual(written.channels, 2)
+        let decoded = NFKMLXWaveFile.planar(written.samples, channels: 2)
+        for (index, channel) in channels.enumerated() {
+            let expected = net.decode(net.encode(channel)).asArray(Float.self)
+            XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(decoded[index], expected), 2.0 / 32767, "channel \(index)")
+        }
+        XCTAssertEqual(asset.durationSeconds, Double(decoded[0].count) / Double(rate), accuracy: 1e-9)
+    }
+
     static func floats(samples: Int) -> [Float] {
         (0 ..< samples).map { sinf(Float($0) * 0.05) * 0.4 }
     }

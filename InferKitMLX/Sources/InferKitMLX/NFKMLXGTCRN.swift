@@ -490,9 +490,11 @@ public final class NFKMLXGTCRNBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, _) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        guard let (samples, fileRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let config = holder.config
-        let enhanced = Self.enhance(samples, net: holder.net, config: config)
+        // The reference refuses a clip that is not at 16 kHz; the backend resamples to it.
+        let matched = NFKMLXAudioRate.matched(samples, from: fileRate, to: config.sampleRate)
+        let enhanced = Self.enhance(matched, net: holder.net, config: config)
         eval(enhanced)
         let stream = enhanced.reshaped([enhanced.shape.last!]).asArray(Float.self)
 

@@ -81,6 +81,30 @@ final class NFKMLXConvTasNetTests: XCTestCase {
         }
     }
 
+    // A clip at another rate is resampled to the rate the release is trained at. Each speaker's file is
+    // the network's separation of the resampled clip, at that rate and the clip's own duration.
+    func testAClipAtAnotherRateIsResampledToTheModelsRate() throws {
+        try requireMLXRuntime()
+        let net = tinyNet()
+        XCTAssertEqual(net.configuration.sampleRate, 16000)
+        let wave = NFKMLXWaveFile.data(samples: Self.floats(samples: 4096), sampleRate: 8000)
+        let result = try NFKMLXConvTasNetBackend(net: net, identifier: "tasnet-test")
+            .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let matched = NFKMLXAudioRate.matched(try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples, from: 8000, to: 16000)
+        let separated = net.separate(MLXArray(matched))                     // [speakers, samples]
+        eval(separated)
+        for (index, name) in net.configuration.speakerNames.enumerated() {
+            let asset = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) present")
+            let url = try XCTUnwrap(asset.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(asset.sampleRate, 16000)
+            XCTAssertEqual(asset.durationSeconds, 0.512, accuracy: 0.001)
+            let written = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples
+            XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written, separated[index].asArray(Float.self)), 2.0 / 32767, name)
+        }
+    }
+
     // MARK: Helpers
 
     static func tone(samples: Int) -> MLXArray {

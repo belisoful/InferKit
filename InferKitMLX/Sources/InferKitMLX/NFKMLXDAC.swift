@@ -289,16 +289,21 @@ public final class NFKMLXDACBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
+        guard let file = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
         let rate = holder.net.configuration.sampleRate
-        let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: rate)
-        let waveform = holder.net.decode(holder.net.encode(matched)).asArray(Float.self)
+        // The codec is mono. Each channel is coded on its own, as the reference's `compress` folds channels
+        // into the batch.
+        let decoded = NFKMLXWaveFile.planar(file.samples, channels: file.channels).map { channel in
+            let matched = NFKMLXAudioRate.matched(channel, from: file.sampleRate, to: rate)
+            return holder.net.decode(holder.net.encode(matched)).asArray(Float.self)
+        }
+        let waveform = NFKMLXWaveFile.interleaved(decoded)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("dac-\(UUID().uuidString).wav")
-        try NFKMLXWaveFile.write(samples: waveform, sampleRate: rate, to: url)
-        let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(waveform.count) / Double(rate),
-                                  sampleRate: Double(rate), channelCount: 1)
+        try NFKMLXWaveFile.write(samples: waveform, sampleRate: rate, channels: decoded.count, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(waveform.count / decoded.count) / Double(rate),
+                                  sampleRate: Double(rate), channelCount: decoded.count)
         return NFKInferenceResult(outputs: [NFKOutputAudio: asset])
     }
 
@@ -315,12 +320,12 @@ public final class NFKMLXDACBackend: NSObject, NFKInferenceBackend {
         return job
     }
 
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
+    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
         guard let value = request.input(forKey: NFKInputAudio) else { return nil }
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
+            return NFKMLXWaveFile.readChannels(data)
         }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
+        if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
         return nil
     }
 }

@@ -30,15 +30,28 @@ public enum NFKMLXVideoFile {
         public var size: CGSize { frames.first.map { CGSize(width: $0.width, height: $0.height) } ?? .zero }
     }
 
-    /// Decodes every frame of the clip at `url`.
+    /// Decodes the clip at `url` into upright frames.
     ///
     /// @discussion Frames are decoded eagerly into memory, which suits the clip lengths on-device
     /// inference is run over and keeps the backend contract synchronous. `frameLimit` bounds the read
     /// so a caller cannot exhaust memory on a long source by accident.
-    public static func read(_ url: URL, frameLimit: Int = 900) throws -> Clip {
+    ///
+    /// - A clip that holds more than `frameLimit` frames → the read throws. With `truncating`, the
+    ///   read returns the first `frameLimit` frames, for a caller that consumes a prefix.
+    /// - A track that carries a display transform (a phone's portrait recording is stored sideways with
+    ///   a rotation) → each frame is returned as a player shows it. `AVAssetReaderTrackOutput` hands
+    ///   back the stored orientation.
+    /// - A track that states no nominal frame rate → the rate is the mean over the decoded frames'
+    ///   presentation times.
+    ///
+    /// `truncating` was introduced in InferKit 0.4.0.
+    public static func read(_ url: URL, frameLimit: Int = 900, truncating: Bool = false) throws -> Clip {
         let asset = AVURLAsset(url: url)
         guard let track = try blocking({ try await asset.loadTracks(withMediaType: .video).first }) else {
             throw NFKMLXError.unsupportedInput
+        }
+        let (nominalRate, naturalSize, transform) = try blocking {
+            try await track.load(.nominalFrameRate, .naturalSize, .preferredTransform)
         }
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(
@@ -49,21 +62,68 @@ public enum NFKMLXVideoFile {
         guard reader.startReading() else {
             throw NFKMLXError.unsupportedConfiguration("the clip at \(url.lastPathComponent) could not be read")
         }
+        defer { reader.cancelReading() }
 
         var frames = [CGImage]()
-        while frames.count < frameLimit, let sample = output.copyNextSampleBuffer() {
+        var times = [Double]()
+        while let sample = output.copyNextSampleBuffer() {
             guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            guard frames.count < frameLimit else {
+                if truncating { break }
+                throw NFKMLXError.unsupportedConfiguration(
+                    "the clip at \(url.lastPathComponent) holds more than \(frameLimit) frames; trim it or raise the frame limit")
+            }
             if let image = self.image(from: buffer) {
-                frames.append(image)
+                frames.append(try upright(image, naturalSize: naturalSize, transform: transform))
+                times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
             }
         }
-        reader.cancelReading()
 
         guard !frames.isEmpty else {
             throw NFKMLXError.unsupportedConfiguration("the clip at \(url.lastPathComponent) decoded no frames")
         }
-        let rate = Double(try blocking { try await track.load(.nominalFrameRate) })
-        return Clip(frames: frames, framesPerSecond: rate > 0 ? rate : 30)
+        let rate = nominalRate > 0 ? Double(nominalRate) : meanRate(times) ?? 30
+        return Clip(frames: frames, framesPerSecond: rate)
+    }
+
+    /// The mean frame rate over presentation times, or nil where they span no time.
+    static func meanRate(_ times: [Double]) -> Double? {
+        guard let first = times.min(), let last = times.max(), last > first, (last - first).isFinite else { return nil }
+        return Double(times.count - 1) / (last - first)
+    }
+
+    /// `image` as a player shows it: drawn through the track's display transform.
+    ///
+    /// @discussion The transform maps the track's natural-size rectangle, in coordinates whose y axis
+    /// points down, onto the displayed one. An axis-aligned transform (a quarter turn, a half turn, a
+    /// mirror) copies pixels without interpolation.
+    static func upright(_ image: CGImage, naturalSize: CGSize, transform: CGAffineTransform) throws -> CGImage {
+        guard !transform.isIdentity, naturalSize.width > 0, naturalSize.height > 0 else { return image }
+        let natural = CGRect(origin: .zero, size: naturalSize)
+        let shown = natural.applying(transform)
+        let (width, height) = (Int(shown.width.rounded()), Int(shown.height.rounded()))
+        guard width > 0, height > 0,
+              let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else {
+            throw NFKMLXError.unsupportedConfiguration("the clip's display transform could not be applied")
+        }
+        let axisAligned = [transform.a, transform.b, transform.c, transform.d].allSatisfy { abs($0) == 0 || abs($0) == 1 }
+        context.interpolationQuality = axisAligned ? .none : .high
+        // Core Graphics draws with y up; the two flips put the transform in the y-down space it is stated in.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: -shown.minX, y: -shown.minY)
+        context.concatenate(transform)
+        context.translateBy(x: 0, y: naturalSize.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: natural)
+        guard let result = context.makeImage() else {
+            throw NFKMLXError.unsupportedConfiguration("the clip's display transform could not be applied")
+        }
+        return result
     }
 
     /// A soundtrack a clip carries: interleaved samples in `−1…1`.

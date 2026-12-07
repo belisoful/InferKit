@@ -888,9 +888,15 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
 
         var stems: [[Float]]
         if clips.count == holder.net.configuration.instruments {
-            stems = clips.map { NFKMLXAudioRate.matched($0.samples, from: $0.sampleRate, to: rate) }
+            stems = try clips.map { clip in
+                guard let mono = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(clip.samples, channels: clip.channels),
+                                                         to: 1) else {
+                    throw NFKMLXError.unsupportedInput
+                }
+                return NFKMLXAudioRate.matched(mono[0], from: clip.sampleRate, to: rate)
+            }
         } else if clips.count == 1, let separator = holder.separator {
-            stems = Self.separate(clips[0], with: separator, to: rate)
+            stems = try Self.separate(clips[0], with: separator, to: rate)
         } else {
             throw NFKMLXError.unsupportedInput
         }
@@ -921,12 +927,18 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
     /// HT Demucs emits drums, bass, other, vocals; All-In-One was trained on the stems in the order
     /// the reference reads its files, which is alphabetical: bass, drums, other, vocals. Swapping the
     /// first two is silent — the model still runs — so the order is fixed here rather than assumed.
-    static func separate(_ clip: (samples: [Float], sampleRate: Int), with separator: NFKMLXHTDemucsNet,
-                         to rate: Int) -> [[Float]] {
-        let matched = NFKMLXAudioRate.matched(clip.samples, from: clip.sampleRate, to: rate)
-        let mono = MLXArray(matched).reshaped([1, matched.count])
-        let stereo = concatenated([mono, mono], axis: 0)
-        let separated = separator.separate(stereo)                      // [sources, channels, length]
+    /// The separator reads the mixture's own channels, and each stem is the mean of its channels, as the
+    /// reference separates a stereo file and reads each stem mono.
+    static func separate(_ clip: (samples: [Float], sampleRate: Int, channels: Int), with separator: NFKMLXHTDemucsNet,
+                         to rate: Int) throws -> [[Float]] {
+        let channels = separator.configuration.audioChannels
+        guard let source = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(clip.samples, channels: clip.channels),
+                                                    to: channels) else {
+            throw NFKMLXError.unsupportedInput
+        }
+        let matched = source.map { NFKMLXAudioRate.matched($0, from: clip.sampleRate, to: rate) }
+        let mix = MLXArray(matched.flatMap { $0 }, [channels, matched[0].count])
+        let separated = separator.separate(mix)                         // [sources, channels, length]
         eval(separated)
 
         let order = [1, 0, 2, 3]                                        // bass, drums, other, vocals
@@ -935,13 +947,13 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
         }
     }
 
-    private static func audio(from request: NFKInferenceRequest) -> [(samples: [Float], sampleRate: Int)]? {
+    private static func audio(from request: NFKInferenceRequest) -> [(samples: [Float], sampleRate: Int, channels: Int)]? {
         guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        func read(_ item: Any) -> (samples: [Float], sampleRate: Int)? {
+        func read(_ item: Any) -> (samples: [Float], sampleRate: Int, channels: Int)? {
             if let asset = item as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-                return NFKMLXWaveFile.read(data)
+                return NFKMLXWaveFile.readChannels(data)
             }
-            if let data = item as? Data { return NFKMLXWaveFile.read(data) }
+            if let data = item as? Data { return NFKMLXWaveFile.readChannels(data) }
             return nil
         }
         if let list = value as? [Any] { return list.compactMap(read) }

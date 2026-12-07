@@ -265,6 +265,30 @@ final class NFKMLXAllInOneTests: XCTestCase {
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset])))
     }
 
+    // The separator reads a stereo mixture's own channels, and each stem is the mean of its channels in the
+    // order the model reads them: bass, drums, other, vocals.
+    func testAMixtureIsSeparatedFromItsOwnChannels() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 8192, sampleRate: 44100)
+        var configuration = NFKMLXHTDemucsTests.tinyConfiguration()
+        configuration.trainingSamples = 8192
+        let separator = NFKMLXHTDemucs.makeNet(configuration)
+        let clip = try XCTUnwrap(NFKMLXWaveFile.readChannels(wave))
+        let stems = try NFKMLXAllInOneBackend.separate(clip, with: separator, to: 44100)
+
+        let stereo = separator.separate(MLXArray(channels[0] + channels[1], [2, 8192]))
+        let mix = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
+        let mono = separator.separate(MLXArray(mix + mix, [2, 8192]))
+        eval(stereo, mono)
+        XCTAssertEqual(stems.count, 4)
+        for (stem, source) in zip(stems, [1, 0, 2, 3]) {
+            let expected = stereo[source].mean(axis: 0).asArray(Float.self)
+            let fromMono = mono[source].mean(axis: 0).asArray(Float.self)
+            XCTAssertEqual(stem, expected, "source \(source)")
+            XCTAssertNotEqual(stem, fromMono, "source \(source) is not the mono mix's")
+        }
+    }
+
     // MARK: Reference parity
 
     private func cosine(_ mine: [Float], _ reference: [Float]) -> Float {

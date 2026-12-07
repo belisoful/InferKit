@@ -109,6 +109,32 @@ final class NFKMLXWhisperTests: XCTestCase {
         XCTAssertNotNil(result.text, "returns token ids as text when no tokenizer is supplied")
     }
 
+    // The single-window path reads every clip at 16 kHz and 30 seconds, whatever rate the file is at.
+    func testAClipAtAnotherRateIsReadAtSixteenKilohertz() {
+        let tone = (0 ..< 48000).map { 0.4 * sinf(Float($0) * 0.05) }          // one second at 48 kHz
+        let prepared = NFKMLXWhisperBackend.thirtySeconds(tone, sampleRate: 48000)
+        XCTAssertEqual(prepared.count, 30 * 16000)
+        let matched = NFKMLXAudioRate.matched(tone, from: 48000, to: 16000)
+        XCTAssertEqual(Double(matched.count), 16000, accuracy: 2)
+        XCTAssertEqual(Array(prepared.prefix(matched.count)), matched)
+        XCTAssertTrue(prepared.dropFirst(matched.count).allSatisfy { $0 == 0 }, "silence after the clip")
+        XCTAssertEqual(NFKMLXWhisperBackend.thirtySeconds([Float](repeating: 0.1, count: 40 * 16000), sampleRate: 16000).count,
+                       30 * 16000, "a longer clip is cut")
+    }
+
+    func testTheBackendTranscribesAClipAtAnotherRateAsItsResampling() throws {
+        try requireMLXRuntime()
+        let wave = NFKMLXWaveFile.data(samples: (0 ..< 4800).map { 0.4 * sinf(Float($0) * 0.05) }, sampleRate: 48000)
+        let net = NFKMLXWhisper.makeNet(tinyConfiguration())
+        let result = try NFKMLXWhisperBackend(net: net, tokenizer: nil)
+            .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
+        let mel = NFKMLXMel.logMel(NFKMLXWhisperBackend.thirtySeconds(clip.samples, sampleRate: clip.sampleRate),
+                                   sampleRate: 16000, nMels: net.configuration.nMels)
+        XCTAssertEqual(result.text, net.transcribe(mel).map(String.init).joined(separator: " "))
+    }
+
     // MARK: The Hugging Face layout
 
     /// A transformers export is the same model under different keys, so renaming a checkpoint into

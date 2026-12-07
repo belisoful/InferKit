@@ -3325,7 +3325,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of two people speaking at once.",
+          "help" : "A WAV recording of two people speaking at once. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -6224,7 +6224,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music.",
+          "help" : "A WAV recording of music. The backend resamples it to 44.1 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -6342,7 +6342,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech.",
+          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -19965,7 +19965,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech.",
+          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",

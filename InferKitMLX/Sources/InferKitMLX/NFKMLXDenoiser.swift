@@ -22,6 +22,7 @@ import MLX
 /// rate with the half-sample-shift resampler.
 private func denoiserConfiguration(baseChannels: Int, depth: Int) -> NFKMLXDemucsConfiguration {
     var configuration = NFKMLXDemucsConfiguration()
+    configuration.sampleRate = 16_000
     configuration.audioChannels = 1
     configuration.stems = 1
     configuration.baseChannels = baseChannels
@@ -72,10 +73,13 @@ public final class NFKMLXDenoiserBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
+        guard let (samples, fileRate) = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
-        let input = samples.withUnsafeBufferPointer { MLXArray($0, [samples.count]) }
+        // The released models are trained at 16 kHz, and the reference converts a clip to the model's rate.
+        let sampleRate = holder.net.configuration.sampleRate
+        let matched = NFKMLXAudioRate.matched(samples, from: fileRate, to: sampleRate)
+        let input = matched.withUnsafeBufferPointer { MLXArray($0, [matched.count]) }
         let cleaned = holder.net.separate(input)                         // [1, L, 1]
         eval(cleaned)
         let length = cleaned.shape[1]

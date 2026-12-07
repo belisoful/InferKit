@@ -1080,16 +1080,8 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
             return transcribeRecording(NFKMLXAudioRate.matched(samples, from: sampleRate, to: 16_000), timestamps: timestamps,
                                        language: language, translates: task == NFKMLXWhisper.translateTask, observer: observer)
         }
-        // Whisper is trained only on 30-second inputs; pad with silence (or trim) to that length so a
-        // short clip is not out of the model's distribution — the dominant cause of word errors.
-        let targetSamples = 30 * sampleRate
-        var prepared = samples
-        if prepared.count < targetSamples {
-            prepared += [Float](repeating: 0, count: targetSamples - prepared.count)
-        } else if prepared.count > targetSamples {
-            prepared = Array(prepared.prefix(targetSamples))
-        }
-        let mel = NFKMLXMel.logMel(prepared, sampleRate: sampleRate, nMels: net.configuration.nMels)
+        let prepared = Self.thirtySeconds(samples, sampleRate: sampleRate)
+        let mel = NFKMLXMel.logMel(prepared, sampleRate: Self.modelRate, nMels: net.configuration.nMels)
         guard timestamps else {
             return NFKInferenceResult(outputs: [NFKOutputText: transcript(net.transcribe(mel))])
         }
@@ -1133,6 +1125,18 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
             }
         }
         return NFKInferenceResult(outputs: outputs)
+    }
+
+    /// The sample rate Whisper's log-mel front end is built for.
+    static let modelRate = 16_000
+
+    /// A clip as the single-window path reads it: at 16 kHz, padded with silence or cut to the 30 seconds
+    /// Whisper is trained on, so a short clip is not out of the model's distribution.
+    static func thirtySeconds(_ samples: [Float], sampleRate: Int) -> [Float] {
+        let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: modelRate)
+        let target = 30 * modelRate
+        return matched.count < target ? matched + [Float](repeating: 0, count: target - matched.count)
+                                      : Array(matched.prefix(target))
     }
 
     private func transcript(_ tokens: [Int]) -> String {

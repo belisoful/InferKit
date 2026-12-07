@@ -3936,7 +3936,8 @@ let custom = NFKMLXVideoBackend(identifier: "my-video-model", configuration: con
 ```
 
 Run a clip off the render thread: it is one forward pass per frame. `NFKMLXVideoFile` is the
-decode/encode layer underneath, and is usable on its own.
+decode/encode layer underneath, and is usable on its own. It returns frames upright, as a player shows
+them, and refuses a clip longer than `NFKMLXVideoConfiguration.frameLimit` (900 frames by default).
 
 ### Wan 2.2 Fun (`NFKMLXWanFunGenerator`)
 
@@ -7655,7 +7656,7 @@ let text = try whisper.runInference(for: NFKInferenceRequest(inputs: [NFKInputAu
 ```
 
 `Tools/whisper-to-safetensors/convert.py` converts an OpenAI Whisper `.pt` (names already match the
-module). The backend reads 16-bit PCM WAV; without a supplied `NFKTokenizer` it returns token ids, and
+module). The backend reads any audio file Core Audio decodes; without a supplied `NFKTokenizer` it returns token ids, and
 the mel filterbank / 16 kHz assumption are sweep items for exact parity.
 
 ### Segment times

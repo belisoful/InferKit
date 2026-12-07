@@ -44,6 +44,44 @@ final class NFKMLXApolloTests: XCTestCase {
         XCTAssertTrue(output.asArray(Float.self).allSatisfy(\.isFinite))
     }
 
+    // A stereo file comes back stereo, each channel restored on its own, as the reference's forward folds
+    // channels into the batch.
+    func testTheBackendRestoresEachChannelOfAStereoFile() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 8820, sampleRate: 44100)
+        let net = NFKMLXApollo.makeNet()
+        let result = try NFKMLXApolloBackend(net: net, identifier: "apollo-test")
+            .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(asset.channelCount, 2)
+        XCTAssertEqual(asset.durationSeconds, 0.2, accuracy: 1e-9)
+
+        let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url)))
+        XCTAssertEqual(written.channels, 2)
+        let restored = NFKMLXWaveFile.planar(written.samples, channels: 2)
+        for (index, channel) in channels.enumerated() {
+            let expected = NFKMLXApolloBackend.restore(channel, net: net)
+            XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(restored[index], expected), 2.0 / 32767, "channel \(index)")
+        }
+        XCTAssertGreaterThan(NFKMLXDemucsTests.worstDifference(restored[0], restored[1]), 16.0 / 32767,
+                             "the channels stay distinct")
+    }
+
+    // A mono file comes back mono.
+    func testTheBackendKeepsAMonoFileMono() throws {
+        try requireMLXRuntime()
+        let wave = NFKMLXWaveFile.data(samples: (0 ..< 4410).map { 0.4 * sinf(Float($0) * 0.1) }, sampleRate: 44100)
+        let result = try NFKMLXApolloBackend(net: NFKMLXApollo.makeNet(), identifier: "apollo-test")
+            .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(asset.channelCount, 1)
+        XCTAssertEqual(try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples.count, 4410)
+    }
+
     // Seam by seam against the released Apollo on the repository's own clip: the band features, band
     // 0's bottleneck, the first and last band-sequence layers, band 0's head, and the restored waveform.
     func testApolloMatchesTheReference() throws {

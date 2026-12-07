@@ -147,6 +147,35 @@ final class NFKMLXHTDemucsTests: XCTestCase {
         }
     }
 
+    // A stereo file reaches the network as its own two channels. Each stem file holds the network's
+    // separation of those channels, which the file's mono mix does not give.
+    func testAStereoFileIsSeparatedFromItsOwnChannels() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 8192, sampleRate: 44100)
+        var configuration = Self.tinyConfiguration()
+        configuration.trainingSamples = 8192
+        let net = NFKMLXHTDemucs.makeNet(configuration)
+        let result = try NFKMLXHTDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let stereo = net.separate(MLXArray(channels[0] + channels[1], [2, 8192]))
+        let mix = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
+        let mono = net.separate(MLXArray(mix + mix, [2, 8192]))
+        eval(stereo, mono)
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url)))
+            XCTAssertEqual(written.channels, 2)
+            let expected = stereo[index].transposed(1, 0).reshaped([-1]).asArray(Float.self)
+            let fromMono = mono[index].transposed(1, 0).reshaped([-1]).asArray(Float.self)
+            XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written.samples, expected), 2.0 / 32767,
+                              "\(name) from the file's channels")
+            XCTAssertGreaterThan(NFKMLXDemucsTests.worstDifference(written.samples, fromMono), 16.0 / 32767,
+                                 "\(name) is not the mono mix's")
+        }
+    }
+
     /// The released geometry at a size a test can run: the same two branches, cross-transformer, and
     /// four depths, over a short transform and narrow channels.
     static func tinyConfiguration() -> NFKMLXHTDemucsConfiguration {

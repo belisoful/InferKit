@@ -46,6 +46,25 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   (Foundation-only, unit-tested), and returns an `NFKAudioAsset` under `NFKOutputAudio`.
   `NFKMLXReferenceModels.registerToneSpeech` is the shipped reference (`tone-speech`), so ObjC builds
   the text→audio path by name. This is the first backend for the audio modality.
+- **The shared audio read (2026-12-06).** Every audio backend decodes its input through
+  `NFKMLXWaveFile.read` (mono mix) or `readChannels` (channels kept), from an `NFKAudioAsset`'s file or
+  from `NSData` holding a file.
+  - A 16-bit PCM WAV, plain or `WAVE_FORMAT_EXTENSIBLE` → parsed directly, each sample divided by 32767,
+    the inverse of the writer. Parity records that read a WAV depend on this path staying exact.
+  - Any other data → decoded by Core Audio (`AudioFileOpenWithCallbacks` over the bytes, then
+    `ExtAudioFile` with a float32 client format at the file's own rate and channel count). That covers
+    WAV at other widths and in floating point, RF64, AIFF, CAF, FLAC, MP3, and AAC. Core Audio scales an
+    integer sample by 2^(bits − 1).
+  - Data Core Audio does not read, and a file with no samples → nil, which a backend reports as
+    `unsupportedInput`.
+  - The read never resamples. A backend whose model has a native rate calls `NFKMLXAudioRate.matched`
+    on what it reads and writes its result at the model's rate, which the asset states.
+  - `read` averages the channels, which is what a mono model takes. A model that reads channels calls
+    `readChannels` and `NFKMLXWaveFile.planar`. A model with a fixed channel count converts with
+    `NFKMLXWaveFile.converted(_:to:)`, the rule of Demucs's `convert_audio_channels`: a mono clip
+    repeats, a wider clip keeps its first channels, and fewer channels that are not mono are refused.
+    Demucs, HT Demucs, and All-In-One's mixture path convert to the separator's two channels. Apollo and
+    DAC run each channel on its own and write the file's channel count back.
 - **Declared keys (2026-09-18).** Every backend class here implements the core protocol's optional
   `supportedParameterKeys` / `supportedInputKeys`, so a caller reads what an engine acts on: the
   Foundation Models provider bridge derives Apple's capabilities from them, and a router picks the

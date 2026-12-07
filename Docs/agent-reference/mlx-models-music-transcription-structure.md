@@ -182,7 +182,10 @@ already carries under `NFKOutputSegments`.
   - **The stem order is not HT Demucs's.** The separator emits drums, bass, other, vocals; the model
     was trained on the stems in the order the reference reads its files, which is alphabetical: bass,
     drums, other, vocals. Swapping the first two is silent: the model still runs and still produces a
-    plausible structure. `NFKMLXAllInOneBackend.separate` fixes the order explicitly.
+    plausible structure. `NFKMLXAllInOneBackend.separate` fixes the order explicitly. It hands the
+    separator the mixture's own channels (`NFKMLXWaveFile.converted(_:to:)`) and takes each stem as the
+    mean of its channels, as the reference runs `demucs.separate` on the file and reads each stem with
+    madmom's `Signal(num_channels=1)`.
   - **The front end is madmom's filtered logarithmic spectrogram**, not a mel: frames of 2048 at 100
     per second (hop 441), `np.hanning` (the symmetric window), the bins below Nyquist only (madmom
     drops the Nyquist bin), a logarithmic filterbank of 81 bands at 12 per octave from 30 Hz to

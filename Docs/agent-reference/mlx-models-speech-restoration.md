@@ -628,6 +628,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   repository's own `asserts/input_wav.wav` for two seconds): band features 0.9999988, band 0's
   bottleneck 0.9999999, the first band-sequence layer 1.0, the last 1.0, band 0's head 1.0, and the
   restored waveform 0.9999973. The batched STFT pair (`NFKNUWaveSpectrum`) gained `normalized: false`
-  and `torch.istft`'s `length` for it. The network runs each channel on its own; the backend runs the
-  mono clip the WAV reader yields, at 44.1 kHz. The `inference.py` chunked overlap-add for long files
+  and `torch.istft`'s `length` for it. The network runs each channel on its own; the backend
+  restores each channel of the file at 44.1 kHz and writes the file's channel count back, as the
+  reference's forward folds `[batch, channels, samples]` into the batch. The `inference.py` chunked overlap-add for long files
   is not reproduced; a clip runs whole. `+register` under `apollo`.

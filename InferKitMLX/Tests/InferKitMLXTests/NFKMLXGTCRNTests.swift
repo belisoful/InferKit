@@ -68,6 +68,29 @@ final class NFKMLXGTCRNTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    // A clip at another rate is resampled to the model's 16 kHz. The result is the network's on the
+    // resampled clip, at 16 kHz and the clip's own duration.
+    func testAClipAtAnotherRateIsResampledToTheModelsRate() throws {
+        try requireMLXRuntime()
+        let config = NFKMLXGTCRNConfiguration()
+        let net = NFKMLXGTCRNFactory.makeNet(config)
+        let wave = NFKMLXWaveFile.data(samples: Self.tone(samples: 24000, sampleRate: 48000), sampleRate: 48000)
+        let result = try NFKMLXGTCRNBackend(net: net, config: config, identifier: "gtcrn-test")
+            .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(asset.sampleRate, 16000)
+        XCTAssertEqual(asset.durationSeconds, 0.5, accuracy: Double(config.hopSize) / 16000)
+
+        let matched = NFKMLXAudioRate.matched(try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples, from: 48000, to: 16000)
+        let enhanced = NFKMLXGTCRNBackend.enhance(matched, net: net, config: config)
+        eval(enhanced)
+        let expected = enhanced.reshaped([enhanced.shape.last!]).asArray(Float.self)
+        let written = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples
+        XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written, expected), 2.0 / 32767)
+    }
+
     /// PARITY (SCAFFOLD, gated): the released GTCRN against the recorded oracle. Finalize on the M1 Max —
     /// set `IK_VAL_GTCRN` (converted weights) and `IK_PARITY_GTCRN` (record from `run_reference.py
     /// gtcrn`), then compare the encoder/dpgrnn/decoder seams and the waveform. Skips until both are set.
