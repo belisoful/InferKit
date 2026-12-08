@@ -421,9 +421,10 @@ extension NFKReferenceRounding {
             return total;
         }
 
+        template <typename A, typename B>
         struct nfk_product {
-            const device float* a;
-            const device float* b;
+            A a;
+            B b;
             int stride_a;
             int stride_b;
             float operator()(const int r) const {
@@ -432,10 +433,21 @@ extension NFKReferenceRounding {
             }
         };
 
+        // MLX binds an input of fewer than eight values in the constant address space, so a term takes its
+        // pointers' address spaces from its arguments.
+        template <typename A, typename B>
+        inline nfk_product<A, B> nfk_make_product(A a, B b, const int stride_a, const int stride_b) {
+            return {a, b, stride_a, stride_b};
+        }
+
+        template <typename A>
         struct nfk_value {
-            const device float* a;
+            A a;
             float operator()(const int r) const { return a[r]; }
         };
+
+        template <typename A>
+        inline nfk_value<A> nfk_make_value(A a) { return {a}; }
         """
 
     private static let torchLastAxisSumKernel = MLXFast.metalKernel(
@@ -446,7 +458,7 @@ extension NFKReferenceRounding {
             const uint index = thread_position_in_grid.x;
             const int rows = dims[0], n = dims[1];
             if (int(index) >= rows) { return; }
-            nfk_value term = {x + index * n};
+            auto term = nfk_make_value(x + index * n);
             y[index] = nfk_inner_cascade(n, term);
         """,
         header: torchSumHeader)
@@ -465,7 +477,7 @@ extension NFKReferenceRounding {
             const int j = r % l; r /= l;
             const int i = r % l; r /= l;
             const int bc = r;
-            nfk_product term = {cm + ((bc * l + i) * h + head) * n, bm + ((bc * l + j) * h + head) * n, 1, 1};
+            auto term = nfk_make_product(cm + ((bc * l + i) * h + head) * n, bm + ((bc * l + j) * h + head) * n, 1, 1);
             g[index] = nfk_inner_cascade(n, term);
         """,
         header: torchSumHeader)
@@ -484,7 +496,7 @@ extension NFKReferenceRounding {
             const int head = r % h; r /= h;
             const int i = r % l; r /= l;
             const int bc = r;
-            nfk_product term = {m + ((bc * l + i) * l) * h + head, x + (bc * l * h + head) * p + d, h, h * p};
+            auto term = nfk_make_product(m + ((bc * l + i) * l) * h + head, x + (bc * l * h + head) * p + d, h, h * p);
             y[index] = nfk_outer_sum(l, head * p + d, h * p, term);
         """,
         header: torchSumHeader)
@@ -503,7 +515,7 @@ extension NFKReferenceRounding {
             const int d = r % p; r /= p;
             const int head = r % h; r /= h;
             const int bc = r;
-            nfk_product term = {bd + (bc * l * h + head) * n + e, x + (bc * l * h + head) * p + d, h * n, h * p};
+            auto term = nfk_make_product(bd + (bc * l * h + head) * n + e, x + (bc * l * h + head) * p + d, h * n, h * p);
             s[index] = nfk_outer_sum(l, (head * p + d) * n + e, h * p * n, term);
         """,
         header: torchSumHeader)
@@ -523,8 +535,8 @@ extension NFKReferenceRounding {
             const int head = r % h; r /= h;
             const int i = r % k; r /= k;
             const int b = r;
-            nfk_product term = {dc + ((b * k) * k + i) * h + head, st + ((b * k * h + head) * p + d) * n + e,
-                                k * h, h * p * n};
+            auto term = nfk_make_product(dc + ((b * k) * k + i) * h + head, st + ((b * k * h + head) * p + d) * n + e,
+                                k * h, h * p * n);
             o[index] = nfk_outer_sum(k, ((i * h + head) * p + d) * n + e, k * h * p * n, term);
         """,
         header: torchSumHeader)
@@ -543,7 +555,7 @@ extension NFKReferenceRounding {
             const int head = r % h; r /= h;
             const int i = r % l; r /= l;
             const int bc = r;
-            nfk_product term = {cm + ((bc * l + i) * h + head) * n, st + ((bc * h + head) * p + d) * n, 1, 1};
+            auto term = nfk_make_product(cm + ((bc * l + i) * h + head) * n, st + ((bc * h + head) * p + d) * n, 1, 1);
             o[index] = nfk_inner_cascade(n, term);
         """,
         header: torchSumHeader)

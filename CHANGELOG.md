@@ -143,6 +143,14 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### The reference arithmetic's kernels take an input of fewer than eight values
+
+- MLX binds a custom-kernel input of fewer than eight values in the constant address space. The reference
+  arithmetic's GELU, softmax, half-precision softmax, window pooling, layer norm, last-axis sum, Mamba-2 chunk
+  scan, and gated-delta kernels bound their inputs as device memory and failed to compile on such an input. A
+  mixture router's 4-wide softmax during a single-token decode was one. Each kernel now takes the address space
+  of its input.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of

@@ -3445,6 +3445,62 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         }
     }
 
+    // MLX binds a kernel input of fewer than eight values in the constant address space. Each reference kernel
+    // computes a row of 4 values, alone, bit for bit as it computes the same row within a batch of 8 or more.
+    func testReferenceKernelsComputeAnInputOfFewerThanEightValues() throws {
+        try requireMLXRuntime()
+        func words(_ y: MLXArray) -> [UInt32] { y.asType(.float32).view(dtype: .uint32).asArray(UInt32.self) }
+        func assertRowMatches(_ name: String, _ batch: MLXArray, _ row: MLXArray, rowSize: Int) {
+            XCTAssertEqual(words(row), Array(words(batch).prefix(rowSize)), name)
+        }
+        func rows(_ multiplier: Int) -> MLXArray {
+            MLXArray((0 ..< 32).map { Float(($0 * multiplier) % 23 - 11) / 4 }, [8, 4])
+        }
+        let (values, scores) = (rows(37), rows(29))
+        let half = values.asType(.bfloat16)
+
+        assertRowMatches("gelu", NFKReferenceRounding.torchGELU(half), NFKReferenceRounding.torchGELU(half[0 ..< 1]),
+                         rowSize: 4)
+        let geluGradient = grad({ NFKReferenceRounding.torchTrainableGELU($0).sum() })
+        assertRowMatches("gelu backward", geluGradient(values), geluGradient(values[0 ..< 1]), rowSize: 4)
+        assertRowMatches("softmax", NFKReferenceRounding.torchSoftmax(values),
+                         NFKReferenceRounding.torchSoftmax(values[0 ..< 1]), rowSize: 4)
+        assertRowMatches("half softmax", NFKReferenceRounding.torchHalfSoftmax(half),
+                         NFKReferenceRounding.torchHalfSoftmax(half[0 ..< 1]), rowSize: 4)
+        assertRowMatches("window pool",
+                         NFKReferenceRounding.torchWindowPool(values: values.reshaped([8, 1, 4]),
+                                                              scores: scores.reshaped([8, 1, 4])),
+                         NFKReferenceRounding.torchWindowPool(values: values[0 ..< 1].reshaped([1, 1, 4]),
+                                                              scores: scores[0 ..< 1].reshaped([1, 1, 4])),
+                         rowSize: 4)
+        assertRowMatches("layer norm", NFKReferenceRounding.torchLayerNorm(half, weight: nil, bias: nil, eps: 1e-5),
+                         NFKReferenceRounding.torchLayerNorm(half[0 ..< 1], weight: nil, bias: nil, eps: 1e-5),
+                         rowSize: 4)
+        assertRowMatches("last-axis sum", NFKReferenceRounding.torchLastAxisSum(values),
+                         NFKReferenceRounding.torchLastAxisSum(values[0 ..< 1]), rowSize: 1)
+
+        let (gates, keys) = (values.reshaped([8, 1, 1, 4]), scores.reshaped([8, 1, 1, 4]))
+        let (decay, write) = (MLXArray([Float](repeating: 0.75, count: 8), [8, 1, 1]),
+                              MLXArray([Float](repeating: 0.5, count: 8), [8, 1, 1]))
+        let scanned = NFKMLXGatedDeltaKernel.scan(queries: gates, keys: keys, values: gates,
+                                                  decay: decay, write: write, initialState: nil)
+        let scannedRow = NFKMLXGatedDeltaKernel.scan(queries: gates[0 ..< 1], keys: keys[0 ..< 1],
+                                                     values: gates[0 ..< 1], decay: decay[0 ..< 1],
+                                                     write: write[0 ..< 1], initialState: nil)
+        assertRowMatches("gated delta read", scanned.read, scannedRow.read, rowSize: 4)
+        assertRowMatches("gated delta state", scanned.state, scannedRow.state, rowSize: 16)
+
+        let step = MLXArray([Float](repeating: 0.5, count: 8), [8, 1, 1])
+        let (a, d) = (MLXArray([Float(-1)]), MLXArray([Float(0.25)]))
+        let x = values[0..., 0 ..< 1].reshaped([8, 1, 1, 1])
+        let (b, c) = (values[0..., 1 ..< 2].reshaped([8, 1, 1, 1]), values[0..., 2 ..< 3].reshaped([8, 1, 1, 1]))
+        assertRowMatches("Mamba-2 chunk scan",
+                         NFKReferenceRounding.torchMamba2ChunkScan(x: x, dt: step, a: a, b: b, c: c, d: d, chunkSize: 1),
+                         NFKReferenceRounding.torchMamba2ChunkScan(x: x[0 ..< 1], dt: step[0 ..< 1], a: a, b: b[0 ..< 1],
+                                                                   c: c[0 ..< 1], d: d, chunkSize: 1),
+                         rowSize: 1)
+    }
+
     // DeepSeek V4's compressor pooling, `(values · softmax(scores, dim)).sum(dim)` along a window of 8 and of 128
     // (each an exact formula, the first window's leading scores masked), against the SHA-256 of torch's float32
     // output. MLX's softmax and sum along the window round apart from torch's.

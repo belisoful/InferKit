@@ -447,8 +447,10 @@ extension NFKReferenceRounding {
             const float poly = fma(q, r2, p);
             return fma(poly, scale, scale);
         }
-        template <typename X>
-        inline bool nfk_torch_erf_group_special(const device X* x, const uint index, const uint count) {
+        // MLX binds an input of fewer than eight values in the constant address space, so a pointer into an input
+        // takes its address space from the input.
+        template <typename P>
+        inline bool nfk_torch_erf_group_special(P x, const uint index, const uint count) {
             const uint first = index & ~3u;
             const uint last = metal::min(first + 4u, count);
             bool special = false;
@@ -657,7 +659,7 @@ extension NFKReferenceRounding {
             const int rows = shape[0];
             const int size = shape[1];
             if (int(row) >= rows) { return; }
-            device const float* X = x + ulong(row) * ulong(size);
+            auto X = x + ulong(row) * ulong(size);
             device float* Y = y + ulong(row) * ulong(size);
             threadgroup float lanes[4];
             threadgroup float shared[2];
@@ -716,7 +718,7 @@ extension NFKReferenceRounding {
             const int rows = shape[0];
             const int size = shape[1];
             if (int(row) >= rows) { return; }
-            device const T* X = x + ulong(row) * ulong(size);
+            auto X = x + ulong(row) * ulong(size);
             device T* Y = y + ulong(row) * ulong(size);
             threadgroup float lanes[4];
             threadgroup float shared[1];
@@ -754,8 +756,8 @@ extension NFKReferenceRounding {
             if (ulong(index) >= ulong(outer) * ulong(width)) { return; }
             const int o = int(index / uint(width));
             const int c = int(index % uint(width));
-            device const float* S = s + ulong(o) * ulong(window) * ulong(width) + ulong(c);
-            device const float* V = v + ulong(o) * ulong(window) * ulong(width) + ulong(c);
+            auto S = s + ulong(o) * ulong(window) * ulong(width) + ulong(c);
+            auto V = v + ulong(o) * ulong(window) * ulong(width) + ulong(c);
             float peak = S[0];
             for (int k = 1; k < window; ++k) { peak = max(peak, S[k * width]); }
             float total = nfk_torch_expf(S[0] - peak);
@@ -863,7 +865,7 @@ extension NFKReferenceRounding {
             const int rows = shape[0];
             const int N = shape[1];
             if (int(row) >= rows) { return; }
-            device const T* X = x + ulong(row) * ulong(N);
+            auto X = x + ulong(row) * ulong(N);
             const int n = N / (4 * H);
             const int m = (n + 15) / 16;
             const bool stored = m <= 32;

@@ -96,8 +96,8 @@ enum NFKMLXGatedDeltaKernel {
             const float scale = rsqrt(float(kw));
             for (int t = 0; t < length; ++t) {
                 const int position = (row * length + t) * heads + head;
-                const device float* kt = k + position * kw;
-                const device float* qt = q + position * kw;
+                auto kt = k + position * kw;
+                auto qt = q + position * kw;
                 const float decay = g[position];
                 float held = 0.0f;
                 for (int i = 0; i < kw; ++i) {
