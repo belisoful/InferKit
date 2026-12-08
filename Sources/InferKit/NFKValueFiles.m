@@ -5,6 +5,7 @@
 
 #import "NFKValueFiles.h"
 #import <InferKit/NFKErrors.h>
+#import <InferKit/NFKImageCoding.h>
 #import <ImageIO/ImageIO.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <copyfile.h>
@@ -543,16 +544,42 @@ NSData *NFKValueFilePNGData(CVPixelBufferRef buffer)
 	return written ? png : nil;
 }
 
+/*! Whether samples stored in an RGB space equal their sRGB values, so reading them as stored agrees with
+	drawing the image. The space is probed by drawing, because a profile that describes sRGB carries no
+	name to compare. */
+static BOOL NFKValueFileColorSpaceReadsAsSRGB(CGColorSpaceRef space)
+{
+	static const uint8_t probes[] = { 255, 0, 0, 255,   0, 255, 0, 255,   0, 0, 255, 255,
+									  128, 128, 128, 255,   64, 128, 192, 255,   200, 100, 50, 255 };
+	size_t count = sizeof(probes) / 4;
+	CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, probes, sizeof(probes), NULL);
+	CGImageRef stored = CGImageCreate(count, 1, 8, 32, sizeof(probes), space, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaNoneSkipLast,
+									  provider, NULL, false, kCGRenderingIntentDefault);
+	CGDataProviderRelease(provider);
+	uint8_t drawn[sizeof(probes)] = { 0 };
+	CGColorSpaceRef standard = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGContextRef context = CGBitmapContextCreate(drawn, count, 1, 8, sizeof(probes), standard,
+												 kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+	CGColorSpaceRelease(standard);
+	BOOL equal = stored != NULL && context != NULL;
+	if (equal) {
+		CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+		CGContextDrawImage(context, CGRectMake(0, 0, count, 1), stored);
+		for (size_t index = 0; index < sizeof(probes); index++) {
+			equal = equal && (index % 4 == 3 || abs((int)drawn[index] - (int)probes[index]) <= 1);
+		}
+	}
+	CGContextRelease(context);
+	CGImageRelease(stored);
+	return equal;
+}
+
 CVPixelBufferRef NFKValueFilePixelBufferFromPNG(NSData *data, OSType format, NSError **error)
 {
 	if (!NFKValueFileImageFitsLimit(data, error)) {
 		return NULL;
 	}
-	CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-	CGImageRef image = source != NULL ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
-	if (source != NULL) {
-		CFRelease(source);
-	}
+	CGImageRef image = [NFKImageCoding CGImageWithImageData:data];
 	if (image == NULL) {
 		NFKValueFileFail(error, @"the PNG could not be decoded");
 		return NULL;
@@ -568,7 +595,8 @@ CVPixelBufferRef NFKValueFilePixelBufferFromPNG(NSData *data, OSType format, NSE
 	BOOL straight = alpha == kCGImageAlphaNone || alpha == kCGImageAlphaLast || alpha == kCGImageAlphaNoneSkipLast;
 	BOOL laidOut = colorModel && CGImageGetBitsPerComponent(image) == 8 && straight
 		&& (byteOrder == kCGBitmapByteOrderDefault || byteOrder == kCGBitmapByteOrder32Big)
-		&& (components == 1 || components == 3 || components == 4);
+		&& (components == 1 || components == 3 || components == 4)
+		&& (model != kCGColorSpaceModelRGB || NFKValueFileColorSpaceReadsAsSRGB(CGImageGetColorSpace(image)));
 	CFDataRef decoded = laidOut ? CGDataProviderCopyData(CGImageGetDataProvider(image)) : NULL;
 	size_t sourceBytesPerRow = CGImageGetBytesPerRow(image);
 	CGImageRelease(image);

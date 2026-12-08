@@ -38,6 +38,7 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 {
 	self = [super init];
 	if (self != nil) {
+		_rate = AVSpeechUtteranceDefaultSpeechRate;
 		_pitch = 1.0;
 		_volume = 1.0;
 	}
@@ -104,18 +105,14 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 
 	AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:text];
 	utterance.voice = voice;
-	if (settings.rate > 0.0) {
-		utterance.rate = (float)settings.rate;
-	}
+	utterance.rate = (float)settings.rate;
 	utterance.pitchMultiplier = (float)settings.pitch;
 	utterance.volume = (float)settings.volume;
 
-	NSURL *url = [self temporaryFileURL];
-	if (![self writeUtterance:utterance toURL:url error:outError]) {
+	NFKAudioAsset *asset = [self assetWritingUtterance:utterance toURL:[self temporaryFileURL] error:outError];
+	if (asset == nil) {
 		return nil;
 	}
-
-	NFKAudioAsset *asset = [NFKAudioAsset audioAssetWithFileURL:url];
 	return [NFKInferenceResult resultWithOutputs:@{ NFKOutputAudio: asset }];
 }
 
@@ -182,11 +179,12 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 // running its own run loop receives nothing, with or without a port attached to it (measured: 83
 // callbacks on the main run loop, 0 on a secondary one). So the utterance starts on the main thread
 // either way, and how this call waits depends on where the caller is.
-- (BOOL)writeUtterance:(AVSpeechUtterance *)utterance toURL:(NSURL *)url error:(NSError **)outError
+- (nullable NFKAudioAsset *)assetWritingUtterance:(AVSpeechUtterance *)utterance toURL:(NSURL *)url error:(NSError **)outError
 {
 	__block AVAudioFile *file = nil;
 	__block NSError *writeError = nil;
 	__block BOOL spoken = NO;
+	__block AVAudioFramePosition writtenFrames = 0;
 	dispatch_semaphore_t finished = dispatch_semaphore_create(0);
 
 	// The synthesizer has to outlive the call that issues the write: released, it stops delivering
@@ -211,8 +209,8 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 											   interleaved:pcm.format.isInterleaved
 													 error:&writeError];
 			}
-			if (file != nil && writeError == nil) {
-				[file writeFromBuffer:pcm error:&writeError];
+			if (file != nil && writeError == nil && [file writeFromBuffer:pcm error:&writeError]) {
+				writtenFrames += pcm.frameLength;
 			}
 		}];
 	};
@@ -238,15 +236,19 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 		[self failWithError:outError
 					   code:kNFKError_InferenceBackendFailure
 					 reason:writeError.localizedDescription ?: @"the spoken audio could not be written"];
-		return NO;
+		return nil;
 	}
 	if (file == nil) {
 		[self failWithError:outError
 					   code:kNFKError_InferenceBackendFailure
 					 reason:@"the synthesizer produced no audio"];
-		return NO;
+		return nil;
 	}
-	return YES;
+	AVAudioFormat *format = file.processingFormat;
+	return [NFKAudioAsset audioAssetWithFileURL:url
+								durationSeconds:format.sampleRate > 0.0 ? (double)writtenFrames / format.sampleRate : 0.0
+									 sampleRate:format.sampleRate
+								   channelCount:(NSInteger)format.channelCount];
 }
 
 - (NSURL *)temporaryFileURL

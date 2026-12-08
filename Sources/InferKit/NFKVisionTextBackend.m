@@ -84,7 +84,7 @@
 		}
 		[lines addObject:best.string];
 		[detections addObject:[NFKDetection detectionWithLabel:best.string
-													classIndex:detections.count
+													classIndex:0
 													confidence:best.confidence
 												   boundingBox:[NFKVisionSupport contractRect:observation.boundingBox]]];
 	}

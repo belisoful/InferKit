@@ -159,4 +159,86 @@
 	return NO;
 }
 
+#pragma mark Decoded bytes
+
+/*! The length of the UTF-8 sequence a lead byte opens and the range its second byte must fall in, or
+	0 for a byte that opens none. The ranges exclude overlong forms, surrogates, and code points past
+	U+10FFFF. */
+static NSUInteger NFKUTF8SequenceLength(uint8_t lead, uint8_t *secondLow, uint8_t *secondHigh)
+{
+	*secondLow = 0x80;
+	*secondHigh = 0xBF;
+	if (lead < 0x80) {
+		return 1;
+	}
+	if (lead >= 0xC2 && lead <= 0xDF) {
+		return 2;
+	}
+	if (lead >= 0xE0 && lead <= 0xEF) {
+		if (lead == 0xE0) {
+			*secondLow = 0xA0;
+		} else if (lead == 0xED) {
+			*secondHigh = 0x9F;
+		}
+		return 3;
+	}
+	if (lead >= 0xF0 && lead <= 0xF4) {
+		if (lead == 0xF0) {
+			*secondLow = 0x90;
+		} else if (lead == 0xF4) {
+			*secondHigh = 0x8F;
+		}
+		return 4;
+	}
+	return 0;
+}
+
++ (NSString *)textFromUTF8Bytes:(NSData *)bytes holdingIncompleteTail:(BOOL)holdsIncompleteTail
+{
+	NSString *whole = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+	if (whole != nil) {
+		return whole;
+	}
+
+	const uint8_t *values = bytes.bytes;
+	NSUInteger length = bytes.length;
+	NSMutableString *text = [NSMutableString string];
+	NSUInteger runStart = 0;
+	NSUInteger index = 0;
+	while (index < length) {
+		uint8_t secondLow = 0;
+		uint8_t secondHigh = 0;
+		NSUInteger expected = NFKUTF8SequenceLength(values[index], &secondLow, &secondHigh);
+		NSUInteger taken = expected > 0 ? 1 : 0;
+		while (taken > 0 && taken < expected && index + taken < length) {
+			uint8_t next = values[index + taken];
+			BOOL continues = taken == 1 ? (next >= secondLow && next <= secondHigh) : (next >= 0x80 && next <= 0xBF);
+			if (!continues) {
+				break;
+			}
+			taken += 1;
+		}
+		if (expected > 0 && taken == expected) {
+			index += taken;
+			continue;
+		}
+		[self appendUTF8Bytes:values + runStart length:index - runStart to:text];
+		BOOL incompleteTail = expected > 0 && index + taken == length;
+		if (!(incompleteTail && holdsIncompleteTail)) {
+			[text appendString:@"\uFFFD"];
+		}
+		index += MAX(taken, (NSUInteger)1);
+		runStart = index;
+	}
+	[self appendUTF8Bytes:values + runStart length:length - runStart to:text];
+	return text;
+}
+
++ (void)appendUTF8Bytes:(const uint8_t *)bytes length:(NSUInteger)length to:(NSMutableString *)text
+{
+	if (length > 0) {
+		[text appendString:[[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding] ?: @""];
+	}
+}
+
 @end

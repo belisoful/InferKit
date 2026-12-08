@@ -527,4 +527,121 @@
 	CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
 }
 
+#pragma mark Orientation and color space
+
+/*! A 16 × 8 picture, its left half one color and its right half another, encoded with a color space and
+	an orientation tag. Each pixel is red, green, blue as given. */
+- (NSData *)pictureOfType:(CFStringRef)type colorSpace:(CFStringRef)spaceName orientation:(NSInteger)orientation
+					 left:(const uint8_t *)left right:(const uint8_t *)right
+{
+	size_t width = 16, height = 8;
+	NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+	uint8_t *bytes = pixels.mutableBytes;
+	for (size_t index = 0; index < width * height; index++) {
+		const uint8_t *color = index % width < width / 2 ? left : right;
+		memcpy(bytes + index * 4, color, 3);
+		bytes[index * 4 + 3] = 255;
+	}
+	CGColorSpaceRef space = CGColorSpaceCreateWithName(spaceName);
+	CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+	CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, space, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaNoneSkipLast,
+									 provider, NULL, false, kCGRenderingIntentDefault);
+	CGDataProviderRelease(provider);
+	CGColorSpaceRelease(space);
+	NSMutableData *encoded = [NSMutableData data];
+	CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)encoded, type, 1, NULL);
+	NSMutableDictionary *properties = [@{ (__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @1.0 } mutableCopy];
+	if (orientation > 0) {
+		properties[(__bridge NSString *)kCGImagePropertyOrientation] = @(orientation);
+	}
+	CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
+	XCTAssertTrue(CGImageDestinationFinalize(destination));
+	CFRelease(destination);
+	CGImageRelease(image);
+	return encoded;
+}
+
+/*! The red, green, and blue of a 32BGRA buffer's pixel. */
+- (NSArray<NSNumber *> *)colorAtColumn:(size_t)column row:(size_t)row ofBuffer:(CVPixelBufferRef)buffer
+{
+	CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+	const uint8_t *pixel = (const uint8_t *)CVPixelBufferGetBaseAddress(buffer) + row * CVPixelBufferGetBytesPerRow(buffer) + column * 4;
+	NSArray<NSNumber *> *color = @[ @(pixel[2]), @(pixel[1]), @(pixel[0]) ];
+	CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+	return color;
+}
+
+- (void)assertColor:(NSArray<NSNumber *> *)color isNear:(const uint8_t *)expected within:(int)tolerance
+{
+	for (NSUInteger channel = 0; channel < 3; channel++) {
+		XCTAssertEqualWithAccuracy(color[channel].intValue, expected[channel], tolerance, @"channel %lu of %@", (unsigned long)channel, color);
+	}
+}
+
+- (void)testAPhotographStoredOnItsSideReadsUprightFromAFile
+{
+	const uint8_t warm[3] = { 220, 60, 40 };
+	const uint8_t cool[3] = { 40, 60, 220 };
+	NFKValueCoding *coding = [[NFKValueCoding alloc] init];
+	for (NSString *type in @[ @"public.jpeg", @"public.png" ]) {
+		// Orientation 6: the stored left column is the picture's top, so the warm half is the top half.
+		NSData *encoded = [self pictureOfType:(__bridge CFStringRef)type colorSpace:kCGColorSpaceSRGB orientation:6 left:warm right:cool];
+		NSError *error = nil;
+		CVPixelBufferRef image = (__bridge CVPixelBufferRef)[coding valueOfType:NFKModelValueTypeImage
+																	fromFileURL:[self write:encoded named:@"portrait"] error:&error];
+		XCTAssertNotEqual(image, NULL, @"%@: %@", type, error);
+		XCTAssertEqual(CVPixelBufferGetWidth(image), 8u, @"%@", type);
+		XCTAssertEqual(CVPixelBufferGetHeight(image), 16u, @"%@", type);
+		[self assertColor:[self colorAtColumn:6 row:2 ofBuffer:image] isNear:warm within:12];
+		[self assertColor:[self colorAtColumn:1 row:13 ofBuffer:image] isNear:cool within:12];
+	}
+}
+
+- (void)testAFileFormImageReadsUprightAsEitherRepresentation
+{
+	const uint8_t warm[3] = { 220, 60, 40 };
+	const uint8_t cool[3] = { 40, 60, 220 };
+	NSData *encoded = [self pictureOfType:CFSTR("public.jpeg") colorSpace:kCGColorSpaceSRGB orientation:8 left:warm right:cool];
+	XCTAssertTrue([encoded writeToURL:[self.directory URLByAppendingPathComponent:@"portrait.jpg"] atomically:YES]);
+	NFKValueCoding *coding = [[NFKValueCoding alloc] initWithDirectoryURL:self.directory];
+	NSError *error = nil;
+
+	id decoded = [coding valueFromJSONValue:@{ @"$nfk": @"cgImage", @"path": @"portrait.jpg" } key:NFKInputImage error:&error];
+	XCTAssertTrue(decoded != nil && CFGetTypeID((__bridge CFTypeRef)decoded) == CGImageGetTypeID(), @"%@", error);
+	XCTAssertEqual(CGImageGetWidth((__bridge CGImageRef)decoded), 8u);
+	XCTAssertEqual(CGImageGetHeight((__bridge CGImageRef)decoded), 16u);
+
+	// Orientation 8: the stored left column is the picture's bottom, so the warm half is the bottom half.
+	CVPixelBufferRef image = (__bridge CVPixelBufferRef)[coding valueFromJSONValue:@{ @"$nfk": @"image", @"path": @"portrait.jpg" }
+																			   key:NFKInputImage error:&error];
+	XCTAssertNotEqual(image, NULL, @"%@", error);
+	XCTAssertEqual(CVPixelBufferGetWidth(image), 8u);
+	XCTAssertEqual(CVPixelBufferGetHeight(image), 16u);
+	[self assertColor:[self colorAtColumn:3 row:13 ofBuffer:image] isNear:warm within:12];
+	[self assertColor:[self colorAtColumn:3 row:2 ofBuffer:image] isNear:cool within:12];
+}
+
+- (void)testAWideGamutFileReadsAsTheColorsEveryOtherRouteReads
+{
+	const uint8_t stored[3] = { 255, 64, 32 };
+	NFKValueCoding *coding = [[NFKValueCoding alloc] init];
+	NSError *error = nil;
+
+	NSData *wide = [self pictureOfType:CFSTR("public.png") colorSpace:kCGColorSpaceDisplayP3 orientation:0 left:stored right:stored];
+	CVPixelBufferRef fromFile = (__bridge CVPixelBufferRef)[coding valueOfType:NFKModelValueTypeImage
+																   fromFileURL:[self write:wide named:@"wide.png"] error:&error];
+	XCTAssertNotEqual(fromFile, NULL, @"%@", error);
+	CVPixelBufferRef fromBytes = [NFKImageCoding pixelBufferWithImageData:wide];
+	NSArray<NSNumber *> *matched = [self colorAtColumn:4 row:4 ofBuffer:fromBytes];
+	XCTAssertEqualObjects([self colorAtColumn:4 row:4 ofBuffer:fromFile], matched, @"a file and the same bytes sent to a server read alike");
+	XCTAssertLessThan(matched[1].intValue, 45, @"Display P3's 64 green lies outside sRGB's 64: %@", matched);
+	CVPixelBufferRelease(fromBytes);
+
+	NSData *standard = [self pictureOfType:CFSTR("public.png") colorSpace:kCGColorSpaceSRGB orientation:0 left:stored right:stored];
+	CVPixelBufferRef asStored = (__bridge CVPixelBufferRef)[coding valueOfType:NFKModelValueTypeImage
+																   fromFileURL:[self write:standard named:@"standard.png"] error:&error];
+	XCTAssertNotEqual(asStored, NULL, @"%@", error);
+	XCTAssertEqualObjects([self colorAtColumn:4 row:4 ofBuffer:asStored], (@[ @255, @64, @32 ]), @"an sRGB file keeps its samples");
+}
+
 @end

@@ -366,4 +366,56 @@
 	XCTAssertEqualObjects([merging encode:@"34"], expectedMerged);
 }
 
+
+#pragma mark Bytes that are not whole characters
+
+// A vocabulary of single bytes. A byte above 0x7F is written as the character the byte-level scheme
+// maps it to: é is C3 A9 ("Ã", "©"), and the grinning face is F0 9F 98 80 ("ð", "Ł", "ĺ", "Ģ").
+- (NFKTokenizer *)byteTokenizer
+{
+	NSDictionary<NSString *, NSNumber *> *vocab = @{ @"h": @0, @"i": @1, @"Ã": @2, @"©": @3,
+													 @"ð": @4, @"Ł": @5, @"ĺ": @6, @"Ģ": @7,
+													 @"À": @8 };
+	NSData *vocabData = [NSJSONSerialization dataWithJSONObject:vocab options:0 error:NULL];
+	[vocabData writeToURL:[_directory URLByAppendingPathComponent:@"bytes.json"] atomically:YES];
+	[@"#version: 0.2\n" writeToURL:[_directory URLByAppendingPathComponent:@"none.txt"] atomically:YES
+						  encoding:NSUTF8StringEncoding error:NULL];
+	NSDictionary *manifest = @{ @"tokenizer": @{ @"type": @"bpe-bytelevel", @"vocab": @"bytes.json", @"merges": @"none.txt" } };
+	NSError *error = nil;
+	NFKTokenizer *tokenizer = [NFKTokenizer tokenizerForManifest:manifest directory:_directory error:&error];
+	XCTAssertNotNil(tokenizer, @"%@", error);
+	return tokenizer;
+}
+
+- (void)testAReplyCutInsideACharacterKeepsTheTextBeforeIt
+{
+	NFKTokenizer *tokenizer = [self byteTokenizer];
+	XCTAssertEqualObjects([tokenizer decode:(@[ @0, @1, @2 ])], @"hi", @"the first byte of é is held, and the text stands");
+	XCTAssertEqualObjects([tokenizer decode:(@[ @0, @1, @2, @3 ])], @"hié");
+	XCTAssertEqualObjects([tokenizer decode:(@[ @2 ])], @"", @"a lone lead byte is a character still arriving");
+}
+
+- (void)testStreamedPartialsOnlyGrow
+{
+	NFKTokenizer *tokenizer = [self byteTokenizer];
+	NSArray<NSNumber *> *ids = @[ @0, @4, @5, @6, @7, @1, @2, @3 ];
+	NSArray<NSString *> *expected = @[ @"h", @"h", @"h", @"h", @"h\U0001F600", @"h\U0001F600i", @"h\U0001F600i", @"h\U0001F600ié" ];
+	NSString *previous = @"";
+	for (NSUInteger count = 1; count <= ids.count; count++) {
+		NSString *partial = [tokenizer decode:[ids subarrayWithRange:NSMakeRange(0, count)]];
+		XCTAssertEqualObjects(partial, expected[count - 1], @"after %lu tokens", (unsigned long)count);
+		XCTAssertTrue(previous.length == 0 || [partial hasPrefix:previous], @"\"%@\" follows \"%@\"", partial, previous);
+		previous = partial;
+	}
+}
+
+- (void)testIllFormedBytesInsideTheTextDecodeToReplacementCharacters
+{
+	NFKTokenizer *tokenizer = [self byteTokenizer];
+	XCTAssertEqualObjects([tokenizer decode:(@[ @0, @3, @1 ])], @"h�i", @"a continuation byte with no lead");
+	XCTAssertEqualObjects([tokenizer decode:(@[ @0, @2, @1 ])], @"h�i", @"a lead byte the next byte does not continue");
+	XCTAssertEqualObjects([tokenizer decode:(@[ @0, @4, @5, @1 ])], @"h�i", @"a cut sequence is one replacement, as Python's decode gives");
+	XCTAssertEqualObjects([tokenizer decode:(@[ @0, @8, @7, @1 ])], @"h��i", @"C0 opens no sequence, and 80 continues none");
+}
+
 @end

@@ -361,6 +361,19 @@ enum {
 								black.classifications.lastObject.confidence, @"best first");
 }
 
+- (void)testAClassificationCarriesItsIndexInTheModelsClassLabels
+{
+	// The model lists "dark" then "light". A white plate ranks "light" first, and its class index stays 1.
+	NFKVisionCoreMLBackend *backend = [self classifier];
+	NSError *error = nil;
+	NFKInferenceResult *white = [self runBackend:backend onPlate:[self plateOfWidth:8 height:8 whiteFromColumn:0] error:&error];
+	XCTAssertEqual(white.classifications.count, (NSUInteger)2, @"%@", error);
+	XCTAssertEqualObjects(white.classifications.firstObject.label, @"light");
+	XCTAssertEqual(white.classifications.firstObject.classIndex, 1);
+	XCTAssertEqualObjects(white.classifications.lastObject.label, @"dark");
+	XCTAssertEqual(white.classifications.lastObject.classIndex, 0);
+}
+
 - (void)testTheConfidenceFloorDropsTheTail
 {
 	NFKVisionCoreMLBackend *backend = [self classifier];

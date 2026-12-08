@@ -11,6 +11,11 @@
 #import <CoreVideo/CoreVideo.h>
 #import <InferKit/InferKit.h>
 
+@interface NFKVideoToolboxBackend (NFKVideoToolboxBackendTests)
+- (nullable CVPixelBufferRef)buffer:(CVPixelBufferRef)source
+			 transferredToAttributes:(NSDictionary<NSString *, id> *)attributes CF_RETURNS_RETAINED;
+@end
+
 @interface NFKVideoToolboxBackendTests : XCTestCase
 @end
 
@@ -401,6 +406,33 @@
 	XCTAssertEqualWithAccuracy((double)pixel[1], 128.0, 2.0);
 	XCTAssertEqualWithAccuracy((double)pixel[2], 128.0, 2.0);
 	CVPixelBufferUnlockBaseAddress(packed, kCVPixelBufferLock_ReadOnly);
+}
+
+
+#pragma mark Buffer transfer
+
+- (void)testABufferOfAnotherHeightIsTransferredAndNotReused
+{
+	NFKVideoToolboxBackend *backend = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskSuperResolution];
+	CVPixelBufferRef source = [self frameOfWidth:160 height:160 shiftedBy:0];
+	NSDictionary<NSString *, id> *sameShape = @{ (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+												 (__bridge NSString *)kCVPixelBufferWidthKey: @160,
+												 (__bridge NSString *)kCVPixelBufferHeightKey: @160 };
+	CVPixelBufferRef reused = [backend buffer:source transferredToAttributes:sameShape];
+	XCTAssertEqual(reused, source, @"a buffer already in the shape asked for is the buffer returned");
+	CVPixelBufferRelease(reused);
+
+	NSMutableDictionary<NSString *, id> *shorter = [sameShape mutableCopy];
+	shorter[(__bridge NSString *)kCVPixelBufferHeightKey] = @80;
+	CVPixelBufferRef transferred = [backend buffer:source transferredToAttributes:shorter];
+	XCTAssertTrue(transferred != NULL);
+	XCTAssertNotEqual(transferred, source, @"the same width at another height is another shape");
+	if (transferred != NULL) {
+		XCTAssertEqual(CVPixelBufferGetWidth(transferred), 160u);
+		XCTAssertEqual(CVPixelBufferGetHeight(transferred), 80u);
+	}
+	CVPixelBufferRelease(transferred);
+	CVPixelBufferRelease(source);
 }
 
 @end

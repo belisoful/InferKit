@@ -712,8 +712,10 @@
 {
 	OSType sourceFormat = CVPixelBufferGetPixelFormatType(source);
 	NSNumber *width = attributes[(__bridge NSString *)kCVPixelBufferWidthKey];
+	NSNumber *height = attributes[(__bridge NSString *)kCVPixelBufferHeightKey];
 	BOOL sameFormat = [self formatInAttributes:attributes fallback:sourceFormat] == sourceFormat;
-	BOOL sameSize = width == nil || width.unsignedLongValue == CVPixelBufferGetWidth(source);
+	BOOL sameSize = (width == nil || width.unsignedLongValue == CVPixelBufferGetWidth(source))
+		&& (height == nil || height.unsignedLongValue == CVPixelBufferGetHeight(source));
 	if (sameFormat && sameSize) {
 		return CVPixelBufferRetain(source);
 	}

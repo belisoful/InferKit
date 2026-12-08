@@ -70,7 +70,7 @@
 	NSMutableArray<NFKKeypoint *> *landmarks = [NSMutableArray array];
 	for (VNFaceObservation *observation in faceRequest.results) {
 		[faces addObject:[NFKDetection detectionWithLabel:@"face"
-											   classIndex:faces.count
+											   classIndex:0
 											   confidence:observation.confidence
 											  boundingBox:[NFKVisionSupport contractRect:observation.boundingBox]]];
 		[landmarks addObjectsFromArray:[self landmarksInObservation:observation]];

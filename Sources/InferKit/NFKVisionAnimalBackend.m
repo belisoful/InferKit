@@ -67,7 +67,7 @@
 		// An observation carries its labels ordered by confidence; the first is the animal.
 		VNClassificationObservation *best = observation.labels.firstObject;
 		[detections addObject:[NFKDetection detectionWithLabel:best.identifier
-													classIndex:detections.count
+													classIndex:-1
 													confidence:best != nil ? best.confidence : observation.confidence
 												   boundingBox:[NFKVisionSupport contractRect:observation.boundingBox]]];
 	}

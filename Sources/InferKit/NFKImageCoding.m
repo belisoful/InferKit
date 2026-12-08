@@ -6,9 +6,14 @@
 #import <InferKit/NFKImageCoding.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 @interface NFKImageCoding ()
 + (nullable CGImageRef)CGImageFromPixelBuffer:(CVPixelBufferRef)pixelBuffer CF_RETURNS_RETAINED;
++ (nullable CGImageRef)CGImageFromConvertedPixelBuffer:(CVPixelBufferRef)pixelBuffer CF_RETURNS_RETAINED;
++ (nullable CGImageRef)packedCopyOfImage:(CGImageRef)image CF_RETURNS_RETAINED;
++ (nullable CGImageRef)uprightCopyOfImage:(CGImageRef)image
+							  orientation:(CGImagePropertyOrientation)orientation CF_RETURNS_RETAINED;
 + (nullable CGImageRef)CGImageFromTexture:(id<MTLTexture>)texture CF_RETURNS_RETAINED;
 + (nullable CGImageRef)CGImageWithBytes:(NSData *)bytes
 								  width:(size_t)width
@@ -77,6 +82,8 @@
 		bitmapInfo = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
 	} else if (format == kCVPixelFormatType_32RGBA) {
 		bitmapInfo = kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast;
+	} else if ([self convertsPixelFormat:format]) {
+		return [self CGImageFromConvertedPixelBuffer:pixelBuffer];
 	} else {
 		return NULL;
 	}
@@ -89,6 +96,41 @@
 	NSData *bytes = [NSData dataWithBytes:CVPixelBufferGetBaseAddress(pixelBuffer) length:bytesPerRow * height];
 	CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
 	return [self CGImageWithBytes:bytes width:width height:height bytesPerRow:bytesPerRow bitmapInfo:bitmapInfo];
+}
+
++ (BOOL)convertsPixelFormat:(OSType)format
+{
+	return format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+		|| format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+}
+
+// VideoToolbox's image may keep reading the buffer, so its pixels are drawn into a bitmap of their own.
++ (nullable CGImageRef)CGImageFromConvertedPixelBuffer:(CVPixelBufferRef)pixelBuffer
+{
+	CGImageRef converted = NULL;
+	if (VTCreateCGImageFromCVPixelBuffer(pixelBuffer, NULL, &converted) != noErr || converted == NULL) {
+		return NULL;
+	}
+	CGImageRef copy = [self packedCopyOfImage:converted];
+	CGImageRelease(converted);
+	return copy;
+}
+
++ (nullable CGImageRef)packedCopyOfImage:(CGImageRef)image
+{
+	size_t width = CGImageGetWidth(image);
+	size_t height = CGImageGetHeight(image);
+	CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+	CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 0, colorSpace,
+												 kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+	CGColorSpaceRelease(colorSpace);
+	if (context == NULL) {
+		return NULL;
+	}
+	CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+	CGImageRef copy = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	return copy;
 }
 
 // A texture carries no alpha mode of its own; its color reads as straight.
@@ -133,14 +175,90 @@
 
 #pragma mark Decoding
 
-+ (nullable CVPixelBufferRef)pixelBufferWithImageData:(NSData *)data
++ (nullable CGImageRef)CGImageWithImageData:(NSData *)data
 {
 	CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
 	if (source == NULL) {
 		return NULL;
 	}
-	CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+	CGImageRef stored = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+	NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
 	CFRelease(source);
+	if (stored == NULL) {
+		return NULL;
+	}
+	NSNumber *orientation = properties[(__bridge NSString *)kCGImagePropertyOrientation];
+	BOOL turned = [orientation isKindOfClass:NSNumber.class]
+		&& orientation.integerValue > kCGImagePropertyOrientationUp
+		&& orientation.integerValue <= kCGImagePropertyOrientationLeft;
+	if (!turned) {
+		return stored;
+	}
+	CGImageRef upright = [self uprightCopyOfImage:stored orientation:(CGImagePropertyOrientation)orientation.integerValue];
+	CGImageRelease(stored);
+	return upright;
+}
+
+// The pixels are moved whole, so an upright copy holds the stored samples exactly: no resampling, no
+// color matching, and straight alpha stays straight. A layout whose pixels are not whole bytes is
+// drawn into packed BGRA first.
++ (nullable CGImageRef)uprightCopyOfImage:(CGImageRef)image orientation:(CGImagePropertyOrientation)orientation
+{
+	size_t bitsPerPixel = CGImageGetBitsPerPixel(image);
+	size_t width = CGImageGetWidth(image);
+	size_t height = CGImageGetHeight(image);
+	size_t bytesPerRow = CGImageGetBytesPerRow(image);
+	size_t bytesPerPixel = bitsPerPixel / 8;
+	NSData *stored = bitsPerPixel > 0 && bitsPerPixel % 8 == 0
+		? CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image))) : nil;
+	BOOL whole = stored != nil && width > 0 && height > 0 && bytesPerRow >= width * bytesPerPixel
+		&& stored.length >= bytesPerRow * (height - 1) + width * bytesPerPixel;
+	if (!whole) {
+		CGImageRef packed = [self packedCopyOfImage:image];
+		BOOL packedIsWhole = packed != NULL && CGImageGetBitsPerPixel(packed) == 32;
+		CGImageRef upright = packedIsWhole ? [self uprightCopyOfImage:packed orientation:orientation] : NULL;
+		CGImageRelease(packed);
+		return upright;
+	}
+
+	BOOL transposed = orientation >= kCGImagePropertyOrientationLeftMirrored;
+	size_t uprightWidth = transposed ? height : width;
+	size_t uprightHeight = transposed ? width : height;
+	size_t uprightBytesPerRow = uprightWidth * bytesPerPixel;
+	NSMutableData *upright = [NSMutableData dataWithLength:uprightBytesPerRow * uprightHeight];
+	const uint8_t *source = stored.bytes;
+	uint8_t *destination = upright.mutableBytes;
+	for (size_t row = 0; row < uprightHeight; row++) {
+		for (size_t column = 0; column < uprightWidth; column++) {
+			size_t storedColumn = column;
+			size_t storedRow = row;
+			switch (orientation) {
+				case kCGImagePropertyOrientationUpMirrored:		storedColumn = width - 1 - column; break;
+				case kCGImagePropertyOrientationDown:			storedColumn = width - 1 - column; storedRow = height - 1 - row; break;
+				case kCGImagePropertyOrientationDownMirrored:	storedRow = height - 1 - row; break;
+				case kCGImagePropertyOrientationLeftMirrored:	storedColumn = row; storedRow = column; break;
+				case kCGImagePropertyOrientationRight:			storedColumn = row; storedRow = height - 1 - column; break;
+				case kCGImagePropertyOrientationRightMirrored:	storedColumn = width - 1 - row; storedRow = height - 1 - column; break;
+				case kCGImagePropertyOrientationLeft:			storedColumn = width - 1 - row; storedRow = column; break;
+				default:										break;
+			}
+			memcpy(destination + row * uprightBytesPerRow + column * bytesPerPixel,
+				   source + storedRow * bytesPerRow + storedColumn * bytesPerPixel, bytesPerPixel);
+		}
+	}
+
+	CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)upright);
+	CGImageRef turned = CGImageCreate(uprightWidth, uprightHeight, CGImageGetBitsPerComponent(image), bitsPerPixel,
+									  uprightBytesPerRow, CGImageGetColorSpace(image), CGImageGetBitmapInfo(image),
+									  provider, CGImageGetDecode(image), CGImageGetShouldInterpolate(image),
+									  CGImageGetRenderingIntent(image));
+	CGDataProviderRelease(provider);
+	return turned;
+}
+
++ (nullable CVPixelBufferRef)pixelBufferWithImageData:(NSData *)data
+{
+	CGImageRef image = [self CGImageWithImageData:data];
 	if (image == NULL) {
 		return NULL;
 	}

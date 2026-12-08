@@ -74,9 +74,67 @@ multi-byte character comes back as that fragment, a word-piece word start carrie
 special token its literal — which is what a byte-level grammar reasons over; `NFKMLXVocabulary`
 reads the whole table once per tokenizer.
 
+`decode:` reads bytes that need not be whole characters (2026-12-07). A byte-level vocabulary ends a
+sequence inside a multi-byte character whenever the token limit cuts a reply there, and on most steps of a
+stream decoded token by token.
+
+- `+[NFKTokenizer textFromUTF8Bytes:holdingIncompleteTail:]` (private) is the one decoder. An ill-formed
+  sequence becomes one U+FFFD per maximal subpart, which is Python's `decode("utf-8", "replace")` and Rust's
+  `from_utf8_lossy`, the decoding transformers' and tokenizers' byte-level decoders use. A fuzz of 60,000
+  byte strings over the boundary bytes of every UTF-8 range matched Python on all of them.
+- A sequence that is well formed as far as it goes and stops at the end of the bytes is held back: it
+  yields nothing, so the text before it stands and a streamed partial only grows. mlx-lm's streaming
+  detokenizers hold a trailing U+FFFD for the same reason. A two-byte tail that is already ill formed
+  (`ED BF`) is replaced at once, where CPython's incremental decoder waits for a third byte.
+- The byte-level BPE decoder holds its tail. The unigram decoder holds only the byte-fallback run that
+  ends the sequence; a run a whole piece follows can gain no more bytes and is decoded with replacement.
+- Until then both decoders passed the bytes to `NSString`, which answers nil for any ill-formed input:
+  the byte-level decoder returned an empty string for the whole reply, and the unigram decoder dropped
+  the whole byte run.
+
 `encode:` returns the ids for the text alone. A model input's start and end markers and its padding
 are the model's geometry, not the tokenizer's, so they are added where the context length is known —
 `NFKMLXSDPromptTokenizer` for the diffusion path.
+
+## Image decoding and the tensor bridge
+
+`NFKImageCoding` is the one decode of encoded image bytes (2026-12-07). `+CGImageWithImageData:` is its
+entry, and `+pixelBufferWithImageData:`, `NFKValueFilePixelBufferFromPNG`, and the wire coder's `cgImage`
+form all read through it, so a file input, a server `image_url` part, and a wire attachment decode alike.
+
+- **Orientation.** ImageIO reports a file's orientation tag (`kCGImagePropertyOrientation`; measured for
+  JPEG and PNG) and does not apply it. The decode applies it by moving pixels: the decoded image's bytes
+  are permuted for the eight orientations and a new `CGImage` is made over them with the same bits per
+  component, bitmap info, and color space. Nothing is resampled, color-matched, or premultiplied, so the
+  exact PNG reader still sees stored samples. A layout whose pixels are not whole bytes is drawn into
+  packed BGRA first. transformers' `load_image` and diffusers' `load_image` both call
+  `PIL.ImageOps.exif_transpose`, which is the same step. `testEveryOrientationDecodesAsImageIOsOwnTransformDoes`
+  compares all eight against ImageIO's own transformed thumbnail.
+- A `CGImage`, `CVPixelBuffer`, or `MTLTexture` handed in carries no orientation and is read as it is.
+  `VNImageRequestHandler` is built without an orientation for that reason: the pixels are upright before
+  Vision sees them.
+- **Color space.** Drawing a `CGImage` into the DeviceRGB bitmap `pixelBufferWithCGImage:` uses matches
+  its colors into sRGB (measured: Display P3 255, 64, 32 draws as 255, 27, 0; an sRGB or untagged image
+  draws unchanged). The MLX image bridge reads a `CGImage` the same way, so a pixel buffer's color is sRGB
+  throughout. The exact reader in `NFKValueFiles.m` copies stored samples, so it now takes an RGB image
+  only when its color space reads as sRGB, probed by drawing six colors, since a profile that describes
+  sRGB has no name to compare. A Display P3 file falls to the drawn decode and matches the server route.
+  PIL ignores an embedded profile and reads stored samples, so on a wide-gamut file the references see
+  different numbers than every route here; that difference is deliberate and recorded here.
+- A gray file reads the same on both routes: gray gamma 2.2 samples of 64, 128, 192, and 250 draw as the
+  same four values, so the exact reader keeps taking gray images as stored.
+- **Video pixel formats.** `CGImageForImage:` converts the 8-bit biplanar 4:2:0 formats (`420v`, `420f`)
+  through `VTCreateCGImageFromCVPixelBuffer`, which reads the buffer's color attachments, and draws the
+  result into a bitmap of its own because VideoToolbox's image may keep reading the buffer. Until then a
+  camera frame was refused with a message saying it was not a pixel buffer. Other formats still answer
+  nil: `OneComponent8` is refused on purpose (`testAnUnsupportedRepresentationAnswersNilRatherThanAWrongPicture`),
+  and the float formats are not ranged 0 to 1.
+- **`NFKInterleavedFromMultiArray`** checks the array against the spec and reads by stride. The shape is
+  the spec's channels, height, and width in its layout's order under any number of leading ones, and a
+  mismatch returns NO with nothing written. A packed array goes straight to `NFKTensorToInterleaved`; a
+  padded or stepped view is gathered by its strides first. Until then only the data type was checked, so a
+  smaller array was read out of bounds and a view was read sheared. The function is in the public
+  interface table and reaches plugins.
 
 ## Grammar-constrained sampling in the core
 

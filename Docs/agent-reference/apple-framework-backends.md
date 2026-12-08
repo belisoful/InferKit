@@ -141,6 +141,35 @@ flip and a doubled flip each fail.
 A face landmark is normalized inside the face's own box, not the image, so `NFKVisionFaceBackend`
 maps each point through the box before flipping it.
 
+Three more values cross the same boundary and are restated by `NFKVisionSupport` (2026-12-07):
+
+- **A trajectory's equation.** `VNTrajectoryObservation.equationCoefficients` are a, b, c of
+  y = a*x^2 + b*x + c through Vision's own points. The points are flipped, so `contractParabola:` reports
+  -a, -b, 1 - c. `testATrajectorysEquationDescribesItsPoints` throws a drawn ball and checks every
+  projected point against the reported equation. Vision finds a white disc on a dark 640 × 640 frame from
+  the seventh frame on, with a confidence of 1.
+- **A registration transform.** Vision solves in pixels with the origin at the lower left: a frame whose
+  content moved 30 pixels up the picture reports a `ty` of -30 (measured, translational and homographic
+  alike). `contractTransform:sourceHeight:destinationHeight:` and `contractWarp:…` restate it for rows
+  counted from the top, F(destination height) · T · F(source height) with F the flip y → h - y, so the
+  same move reports +30 and a move down the picture reports -30.
+- The homographic request is a weak estimator on drawn textures and on photographs alike: a 30 pixel
+  shift read as about 12. Only its sign and its geometry are tested, the second with fixed matrices.
+
+## Class indexes
+
+`NFKDetection.classIndex` and `NFKClassification.classIndex` hold the model's class id (2026-12-07). Until
+then every core engine wrote the result's position in its array.
+
+- `NFKVisionCoreMLBackend` → the index of the label in `MLModelDescription.classLabels`, which Core ML
+  documents as the map from class index to label, read once at construction. A model that publishes no
+  labels reports -1.
+- `NFKVisionClassificationBackend`, `NFKVisionAnimalBackend`, `NFKSoundClassificationBackend` → -1. Their
+  frameworks name a class by identifier and list the identifiers as a collection, with no index.
+- `NFKVisionTextBackend`, `NFKVisionFaceBackend`, `NFKVisionRectangleBackend`, `NFKVisionTrackingBackend`
+  → 0, the one class each detects. The MLX face detector and the companion's smudge verdict report 0 the
+  same way.
+
 ## Vision
 
 - One class per capability, which is the core's convention and keeps `supportedInputKeys` meaningful:
@@ -238,6 +267,8 @@ headers:
   with `flowScale` 32 by default, blue is zero. A consumer decodes with
   `(value - 0.5) * 2 * flowScale` and reads either engine the same way. Changing the default is a
   silent numeric change for every consumer, not a compile error.
+- A buffer is reused across the boundary only when its format, width, and height all match the
+  configuration's. Any other buffer is transferred into a new one of the stated shape.
 - `isSupported` is not a promise the session keeps. In a virtual machine (the hosted CI runner)
   interpolation and optical flow both report support and then fail, with -19740 and -19736. The
   backend reports the framework's error as `kNFKError_InferenceBackendFailure`, and a test keys its
@@ -289,6 +320,12 @@ the documentation, and each one alone is enough to yield silence.
   `voiceWithLanguage:AVSpeechSynthesisVoice.currentLanguageCode`, then the first of `speechVoices`.
   A named voice or language that does not resolve fails with `kNFKError_InferenceUnsupported`
   instead of writing an empty file.
+- **The asset states the file.** The result's `NFKAudioAsset` carries the written file's sample rate,
+  channel count, and duration (frames written over the rate). The file is Core Audio Format, linear PCM,
+  at the voice's own rate.
+- **The rate is AVFoundation's scale as it is.** 0 is `AVSpeechUtteranceMinimumSpeechRate`, the slowest
+  rate, and the property defaults to `AVSpeechUtteranceDefaultSpeechRate` (2026-12-07). Until then a rate
+  of 0 left the default in place, so the option's declared minimum could not be requested.
 - **A request overrides the properties.** `NFKParameterVoice`, `NFKParameterSourceLanguage`, and the
   `NFKSpeechSynthesisParameter*` keys apply to one request, so a catalog-built backend hosted by
   `NFKInferenceServer` is configurable at all. The descriptor's voice choices are read from

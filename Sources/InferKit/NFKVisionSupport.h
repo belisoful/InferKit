@@ -12,6 +12,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Vision/Vision.h>
+#import <simd/simd.h>
 
 @class NFKInferenceRequest;
 
@@ -38,6 +39,22 @@ NS_ASSUME_NONNULL_BEGIN
 
 /*! The point counterpart of contractRect:. */
 + (CGPoint)contractPoint:(CGPoint)point;
+
+/*! The parabola y = a*x^2 + b*x + c through Vision's normalized points, as the parabola through the
+	same points after contractPoint:. Flipping y to 1 - y gives -a, -b, and 1 - c. */
++ (simd_float3)contractParabola:(simd_float3)coefficients;
+
+/*! A transform between two images in Vision's pixel space, origin at the lower left, as the same
+	transform in the contract's pixel space, origin at the top left. The transform maps a point of an
+	image sourceHeight pixels tall to a point of an image destinationHeight pixels tall. */
++ (CGAffineTransform)contractTransform:(CGAffineTransform)transform
+						  sourceHeight:(CGFloat)sourceHeight
+					 destinationHeight:(CGFloat)destinationHeight;
+
+/*! The homography counterpart of contractTransform:sourceHeight:destinationHeight:. */
++ (matrix_float3x3)contractWarp:(matrix_float3x3)warp
+				   sourceHeight:(CGFloat)sourceHeight
+			  destinationHeight:(CGFloat)destinationHeight;
 
 /*! Fails with a code from NFKErrors.h and a reason, and returns NO so a caller can `return` it. */
 + (BOOL)failWithError:(NSError **)error code:(NSInteger)code reason:(NSString *)reason;

@@ -142,7 +142,7 @@
 		NSString *dataURL = [NFKImageCoding dataURLForImage:image];
 		if (dataURL == nil) {
 			[self failWithCode:kNFKError_InferenceMissingInput
-						reason:@"the image under NFKInputImage is not a CGImage, CVPixelBuffer, or BGRA/RGBA texture" error:outError];
+						reason:@"the image under NFKInputImage is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 CVPixelBuffer, or a BGRA/RGBA texture" error:outError];
 			return nil;
 		}
 		NSMutableArray *parts = [NSMutableArray array];

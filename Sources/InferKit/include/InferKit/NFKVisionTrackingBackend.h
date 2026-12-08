@@ -67,7 +67,9 @@ extern NSString * const NFKVisionTrackingParameterRestart;
 				Trajectory detection: submit frames under NFKInputImage and read NFKOutputStructured,
 				which carries `trajectories`, each with `detectedPoints` and `projectedPoints` as
 				flat x, y arrays in the contract's geometry and `equationCoefficients`, the three
-				numbers of the parabola. Nothing is reported until `trajectoryLength` frames have
+				numbers a, b, c of the parabola y = a*x^2 + b*x + c. The equation is in the same
+				geometry as the points, normalized with the origin at the top left, so the projected
+				points satisfy it. Nothing is reported until `trajectoryLength` frames have
 				been seen, so early frames return an empty reading rather than an error.
 
 				`reset`, or NFKVisionTrackingParameterRestart on a request, ends the sequence and forgets

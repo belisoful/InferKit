@@ -22,7 +22,7 @@
 	}
 	CGImageRef image = [NFKImageCoding CGImageForImage:value];
 	if (image == NULL) {
-		NSString *reason = [NSString stringWithFormat:@"the image under %@ is not a CGImage, CVPixelBuffer, or BGRA/RGBA texture", key];
+		NSString *reason = [NSString stringWithFormat:@"the image under %@ is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 CVPixelBuffer, or a BGRA/RGBA texture", key];
 		[self failWithError:error code:kNFKError_InferenceMissingInput reason:reason];
 		return NULL;
 	}
@@ -54,6 +54,32 @@
 + (CGPoint)contractPoint:(CGPoint)point
 {
 	return CGPointMake(point.x, 1.0 - point.y);
+}
+
++ (simd_float3)contractParabola:(simd_float3)coefficients
+{
+	return simd_make_float3(-coefficients[0], -coefficients[1], 1.0f - coefficients[2]);
+}
+
+// With F(h) the flip y -> h - y, the contract's transform is F(destinationHeight) * T * F(sourceHeight).
++ (CGAffineTransform)contractTransform:(CGAffineTransform)transform
+						  sourceHeight:(CGFloat)sourceHeight
+					 destinationHeight:(CGFloat)destinationHeight
+{
+	return CGAffineTransformMake(transform.a, -transform.b, -transform.c, transform.d,
+								 transform.tx + transform.c * sourceHeight,
+								 destinationHeight - transform.d * sourceHeight - transform.ty);
+}
+
++ (matrix_float3x3)contractWarp:(matrix_float3x3)warp
+				   sourceHeight:(CGFloat)sourceHeight
+			  destinationHeight:(CGFloat)destinationHeight
+{
+	matrix_float3x3 sourceFlip = simd_matrix(simd_make_float3(1, 0, 0), simd_make_float3(0, -1, 0),
+											 simd_make_float3(0, (float)sourceHeight, 1));
+	matrix_float3x3 destinationFlip = simd_matrix(simd_make_float3(1, 0, 0), simd_make_float3(0, -1, 0),
+												  simd_make_float3(0, (float)destinationHeight, 1));
+	return simd_mul(destinationFlip, simd_mul(warp, sourceFlip));
 }
 
 + (BOOL)failWithError:(NSError **)error code:(NSInteger)code reason:(NSString *)reason

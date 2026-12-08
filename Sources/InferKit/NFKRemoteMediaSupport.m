@@ -51,7 +51,7 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 	for (id image in sources) {
 		NSData *png = [NFKImageCoding PNGDataForImage:image];
 		if (png == nil) {
-			return [self fail:outError reason:@"an image under NFKInputImage or NFKInputImages is not a CGImage, CVPixelBuffer, or BGRA/RGBA texture"];
+			return [self fail:outError reason:@"an image under NFKInputImage or NFKInputImages is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 CVPixelBuffer, or a BGRA/RGBA texture"];
 		}
 		[images addObject:png];
 	}

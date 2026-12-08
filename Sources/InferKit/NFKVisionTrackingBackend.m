@@ -268,7 +268,7 @@ NSString * const NFKVisionTrackingParameterRestart	= @"restartTracking";
 
 	NSMutableArray<NSDictionary<NSString *, id> *> *found = [NSMutableArray array];
 	for (VNTrajectoryObservation *observation in self.trajectories.results) {
-		simd_float3 coefficients = observation.equationCoefficients;
+		simd_float3 coefficients = [NFKVisionSupport contractParabola:observation.equationCoefficients];
 		[found addObject:@{ @"detectedPoints": [self flattenedPoints:observation.detectedPoints],
 							@"projectedPoints": [self flattenedPoints:observation.projectedPoints],
 							@"equationCoefficients": @[ @(coefficients[0]), @(coefficients[1]), @(coefficients[2]) ],

@@ -69,9 +69,11 @@ extern const unsigned long long NFKValueFileImagePixelLimit;
 	it declares more or names none. */
 BOOL NFKValueFileImageFitsLimit(NSData *data, NSError * _Nullable * _Nullable error);
 
-/*! A pixel buffer of format holding a PNG's pixels. A PNG this form wrote comes back byte for byte; any
-	other RGB or gray image of 8-bit samples is read as stored. Returns NULL with an error for an image of
-	another layout or color model, or one larger than NFKValueFileImagePixelLimit. */
+/*! A pixel buffer of format holding a PNG's pixels, upright. A PNG this form wrote comes back byte for byte;
+	any other gray or sRGB image of 8-bit samples is read as stored, moved where the file's orientation tag
+	names a turn. Returns NULL with an error for an image of another layout or color model, an RGB image
+	whose color space is not sRGB (a wide-gamut photograph, which the drawn decode matches into sRGB), or
+	one larger than NFKValueFileImagePixelLimit. */
 CVPixelBufferRef _Nullable NFKValueFilePixelBufferFromPNG(NSData *data, OSType format, NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED;
 
 NS_ASSUME_NONNULL_END

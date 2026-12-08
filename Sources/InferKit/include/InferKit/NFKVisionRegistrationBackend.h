@@ -31,8 +31,10 @@ typedef NS_ENUM(NSInteger, NFKVisionRegistrationKind) {
 				homographic kind reports `warpTransform` as nine numbers in row-major order.
 
 				The transform maps the second frame onto the first, so applying it to the moving
-				frame lines it up with the reference. Vision reports translation in pixels rather
-				than normalized units, which is what a caller applies to the pixels.
+				frame lines it up with the reference. It is in pixels, with the origin at the top
+				left and y increasing downward, which is the contract's geometry and the row order of
+				a pixel buffer: a frame whose content moved 30 pixels down the image reports a ty of
+				-30. Vision solves with the origin at the lower left, and the backend converts.
 
 				Stabilization, burst alignment, and panorama stitching are what this is for. Motion
 				per pixel rather than per frame is `NFKVideoToolboxBackend`'s optical flow.

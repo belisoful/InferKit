@@ -15,6 +15,7 @@
 
 @interface NFKVisionCoreMLBackend ()
 @property (nonatomic, strong) VNCoreMLModel *visionModel;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSNumber *> *classIndexes;
 @property (nonatomic, copy, readwrite) NSDictionary<NSString *, id> *modelInfo;
 @end
 
@@ -31,6 +32,7 @@
 	}
 	NFKVisionCoreMLBackend *backend = [[self alloc] init];
 	backend.visionModel = visionModel;
+	backend.classIndexes = [self classIndexesForLabels:model.modelDescription.classLabels];
 	backend.modelInfo = NFKModelInfoForCoreMLModel(model, nil);
 	return backend;
 }
@@ -49,6 +51,29 @@
 	info[NFKModelInfoStorageBytes] = NFKModelInfoStorageBytesAtURL(url);
 	backend.modelInfo = info;
 	return backend;
+}
+
+// Core ML publishes the list that maps a class index to its label, and Vision reports the label
+// alone, so the index is read back from the list. A label is a string or a number.
++ (nullable NSDictionary<NSString *, NSNumber *> *)classIndexesForLabels:(nullable NSArray *)labels
+{
+	if (labels.count == 0) {
+		return nil;
+	}
+	NSMutableDictionary<NSString *, NSNumber *> *indexes = [NSMutableDictionary dictionaryWithCapacity:labels.count];
+	[labels enumerateObjectsUsingBlock:^(id label, NSUInteger index, BOOL *stop) {
+		NSString *identifier = [label isKindOfClass:NSString.class] ? label : [label description];
+		if (indexes[identifier] == nil) {
+			indexes[identifier] = @(index);
+		}
+	}];
+	return indexes;
+}
+
+- (NSInteger)classIndexForIdentifier:(nullable NSString *)identifier
+{
+	NSNumber *index = identifier != nil ? self.classIndexes[identifier] : nil;
+	return index != nil ? index.integerValue : -1;
 }
 
 - (NSDictionary<NSString *, id> *)modelInfo
@@ -112,7 +137,7 @@
 			VNRecognizedObjectObservation *object = (VNRecognizedObjectObservation *)observation;
 			VNClassificationObservation *best = object.labels.firstObject;
 			[detections addObject:[NFKDetection detectionWithLabel:best.identifier
-														classIndex:detections.count
+														classIndex:[self classIndexForIdentifier:best.identifier]
 														confidence:best != nil ? best.confidence : object.confidence
 													   boundingBox:[NFKVisionSupport contractRect:object.boundingBox]]];
 			continue;
@@ -123,7 +148,7 @@
 				continue;
 			}
 			[classifications addObject:[NFKClassification classificationWithLabel:classification.identifier
-																	   classIndex:classifications.count
+																	   classIndex:[self classIndexForIdentifier:classification.identifier]
 																	   confidence:classification.confidence]];
 			continue;
 		}

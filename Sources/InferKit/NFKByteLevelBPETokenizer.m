@@ -472,9 +472,9 @@ static NSString * const kNFKHunyuanBPEPattern =
 			bytes[count++] = (unsigned char)byte.integerValue;
 		}
 	}
-	NSString *text = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
-	free(bytes);
-	return text != nil ? [self finalizedText:text] : @"";
+	NSString *text = [NFKTokenizer textFromUTF8Bytes:[NSData dataWithBytesNoCopy:bytes length:count freeWhenDone:YES]
+							   holdingIncompleteTail:YES];
+	return [self finalizedText:text];
 }
 
 - (nullable NSData *)bytesForTokenId:(NSInteger)tokenId

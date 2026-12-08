@@ -42,7 +42,15 @@ NS_ASSUME_NONNULL_BEGIN
 /*! The token ids for text. */
 - (NSArray<NSNumber *> *)encode:(NSString *)text;
 
-/*! The text for a sequence of token ids. */
+/*!
+	@method     decode:
+	@abstract   The text for a sequence of token ids.
+	@discussion A byte-level vocabulary can end a sequence inside a multi-byte character: a reply cut by
+				the token limit, or a stream decoded one token at a time. The text before that character
+				is returned and the unfinished character is left out, so a streamed partial never shrinks
+				and the character appears with the token that completes it. Bytes that are ill formed
+				anywhere else decode to U+FFFD, as the reference tokenizers' "replace" decoding does.
+*/
 - (NSString *)decode:(NSArray<NSNumber *> *)tokenIds;
 
 /*!

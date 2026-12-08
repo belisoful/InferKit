@@ -83,4 +83,19 @@
 	XCTAssertEqual(_tokenizer.eosTokenId, 2);
 }
 
+
+- (void)testAByteRunCutInsideACharacterKeepsTheCharactersBeforeIt
+{
+	// "▁", then "±" as its two bytes, then the first byte of another "±" that the token limit cut.
+	XCTAssertEqualObjects(([_tokenizer decode:@[@1, @8, @9, @8]]), @"±");
+	XCTAssertEqualObjects(([_tokenizer decode:@[@2, @8]]), @"hello");
+}
+
+- (void)testAByteThatFormsNoCharacterDecodesToAReplacementCharacter
+{
+	// A lone continuation byte between two whole pieces can gain no lead byte.
+	XCTAssertEqualObjects(([_tokenizer decode:@[@2, @9, @3]]), @"hello� world");
+	XCTAssertEqualObjects(([_tokenizer decode:@[@2, @8, @3]]), @"hello� world", @"a lead byte a whole piece follows");
+}
+
 @end

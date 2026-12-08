@@ -66,6 +66,9 @@
 	}
 	XCTAssertGreaterThan(heard.segments.count, (NSUInteger)0, @"a spoken clip fills at least one window");
 	XCTAssertGreaterThan(heard.classifications.count, (NSUInteger)0);
+	for (NFKClassification *sound in heard.classifications) {
+		XCTAssertEqual(sound.classIndex, -1, @"SoundAnalysis publishes no index for %@", sound.label);
+	}
 }
 
 - (void)testTheSoundBackendNeedsAFile
@@ -118,6 +121,48 @@
 	NSError *error = nil;
 	XCTAssertNotNil([backend runInferenceForRequest:
 					 [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"One." }] error:&error], @"%@", error);
+}
+
+- (void)testTheSpokenAssetStatesTheFilesRateChannelsAndDuration
+{
+	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
+	if (!backend.isReady) {
+		return;
+	}
+	NSError *error = nil;
+	NFKInferenceResult *result =
+		[backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello there." }]
+								  error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	NFKAudioAsset *asset = [result outputForKey:NFKOutputAudio];
+	AVAudioFile *file = [[AVAudioFile alloc] initForReading:asset.fileURL error:&error];
+	XCTAssertNotNil(file, @"%@", error);
+	XCTAssertGreaterThan(asset.sampleRate, 0.0);
+	XCTAssertEqual(asset.sampleRate, file.fileFormat.sampleRate);
+	XCTAssertEqual(asset.channelCount, (NSInteger)file.fileFormat.channelCount);
+	XCTAssertEqualWithAccuracy(asset.durationSeconds, (double)file.length / file.fileFormat.sampleRate, 1e-3);
+}
+
+// AVFoundation's scale starts at 0, its slowest rate, so a request for 0 is a request for that rate.
+- (void)testTheSlowestRateSpeaksSlowerThanTheDefault
+{
+	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
+	XCTAssertEqualWithAccuracy(backend.rate, AVSpeechUtteranceDefaultSpeechRate, 1e-6);
+	if (!backend.isReady) {
+		return;
+	}
+	NSDictionary *inputs = @{ NFKInputPrompt: @"The quick brown fox jumps over the lazy dog." };
+	NSError *error = nil;
+	NFKInferenceResult *usual = [backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs] error:&error];
+	XCTAssertNotNil(usual, @"%@", error);
+	NFKInferenceResult *slowest = [backend runInferenceForRequest:
+		[NFKInferenceRequest requestWithInputs:inputs parameters:@{ NFKSpeechSynthesisParameterRate: @(AVSpeechUtteranceMinimumSpeechRate) }]
+															 error:&error];
+	XCTAssertNotNil(slowest, @"%@", error);
+	double usualSeconds = [[usual outputForKey:NFKOutputAudio] durationSeconds];
+	double slowestSeconds = [[slowest outputForKey:NFKOutputAudio] durationSeconds];
+	XCTAssertGreaterThan(usualSeconds, 0.0);
+	XCTAssertGreaterThan(slowestSeconds, usualSeconds * 1.2, @"usual %f s, slowest %f s", usualSeconds, slowestSeconds);
 }
 
 /*! The loudest sample of a spoken file, or a negative number when it cannot be read. */

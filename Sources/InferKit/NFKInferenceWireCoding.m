@@ -1601,11 +1601,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 
 - (nullable id)CGImageFromData:(NSData *)data key:(NSString *)key error:(NSError * _Nullable *)outError
 {
-	CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-	CGImageRef image = source != NULL ? CGImageSourceCreateImageAtIndex(source, 0, NULL) : NULL;
-	if (source != NULL) {
-		CFRelease(source);
-	}
+	CGImageRef image = [NFKImageCoding CGImageWithImageData:data];
 	if (image == NULL) {
 		return [self failForKey:key reason:@"the image could not be decoded" error:outError];
 	}

@@ -97,7 +97,7 @@
 	NSMutableArray<NFKDetection *> *detections = [NSMutableArray array];
 	for (VNRectangleObservation *observation in visionRequest.results) {
 		[detections addObject:[NFKDetection detectionWithLabel:[self labelForObservation:observation]
-													classIndex:detections.count
+													classIndex:0
 													confidence:observation.confidence
 												 quadrilateral:[self quadrilateralForObservation:observation]]];
 	}

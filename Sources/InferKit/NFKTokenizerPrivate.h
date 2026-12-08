@@ -26,6 +26,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSString *> *)segmentsOfText:(NSString *)text
 						bySpecialTokens:(nullable NSDictionary<NSString *, NSNumber *> *)specialTokens;
 
+/*! The text for decoded bytes that need not be valid UTF-8. Each ill-formed sequence becomes one
+	U+FFFD, which is what the reference tokenizers' "replace" decoding produces. A sequence that is
+	well formed as far as it goes and stops at the end of the bytes is a character cut by the token
+	limit or still arriving in a stream: with holdsIncompleteTail it yields nothing, so the text before
+	it stands and the character appears once its remaining bytes are decoded. */
++ (NSString *)textFromUTF8Bytes:(NSData *)bytes holdingIncompleteTail:(BOOL)holdsIncompleteTail;
+
 @end
 
 NS_ASSUME_NONNULL_END

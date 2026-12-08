@@ -247,11 +247,11 @@ static const double kNFKUnigramFallbackScore = -1.0e4;
 			unsigned char byte = (unsigned char)byteValue;
 			[byteRun appendBytes:&byte length:1];
 		} else {
-			[self flushBytes:byteRun into:out];
+			[self flushBytes:byteRun into:out holdingIncompleteTail:NO];
 			[out appendString:piece];
 		}
 	}
-	[self flushBytes:byteRun into:out];
+	[self flushBytes:byteRun into:out holdingIncompleteTail:YES];
 
 	NSString *text = [out stringByReplacingOccurrencesOfString:kNFKUnigramSpace withString:@" "];
 	if (_addDummyPrefix && [text hasPrefix:@" "]) {
@@ -289,15 +289,14 @@ static const double kNFKUnigramFallbackScore = -1.0e4;
 	return nil;
 }
 
-- (void)flushBytes:(NSMutableData *)byteRun into:(NSMutableString *)out
+// A run of byte-fallback pieces that a whole piece follows can gain no more bytes, so only the run
+// that ends the sequence holds an unfinished character back.
+- (void)flushBytes:(NSMutableData *)byteRun into:(NSMutableString *)out holdingIncompleteTail:(BOOL)holdsIncompleteTail
 {
 	if (byteRun.length == 0) {
 		return;
 	}
-	NSString *text = [[NSString alloc] initWithData:byteRun encoding:NSUTF8StringEncoding];
-	if (text != nil) {
-		[out appendString:text];
-	}
+	[out appendString:[NFKTokenizer textFromUTF8Bytes:byteRun holdingIncompleteTail:holdsIncompleteTail]];
 	byteRun.length = 0;
 }
 

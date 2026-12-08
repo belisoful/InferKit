@@ -343,7 +343,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		NSData *png = [NFKImageCoding PNGDataForImage:input];
 		if (png == nil) {
 			[self failWithCode:kNFKError_InferenceMissingInput
-						reason:@"an image under NFKInputImage or NFKInputImages is not a CGImage, CVPixelBuffer, or BGRA/RGBA texture" error:outError];
+						reason:@"an image under NFKInputImage or NFKInputImages is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 CVPixelBuffer, or a BGRA/RGBA texture" error:outError];
 			return nil;
 		}
 		[images addObject:png];
@@ -355,7 +355,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		sources.mask = [NFKImageCoding PNGDataForImage:mask];
 		if (sources.mask == nil) {
 			[self failWithCode:kNFKError_InferenceMissingInput
-						reason:@"the mask under NFKInputMask is not a CGImage, CVPixelBuffer, or BGRA/RGBA texture" error:outError];
+						reason:@"the mask under NFKInputMask is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 CVPixelBuffer, or a BGRA/RGBA texture" error:outError];
 			return nil;
 		}
 	}

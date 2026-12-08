@@ -44,7 +44,10 @@ typedef NS_ENUM(NSInteger, NFKVisionCropAndScale) {
 				a pixel buffer → NFKOutputMask;
 				anything else → the feature under its own name, as the model named it.
 
-				A model that emits several of those fills several keys. Introduced in InferKit 0.4.0.
+				A model that emits several of those fills several keys. A classification's or a
+				detection's classIndex is the index of its label in the class labels the model
+				publishes (`MLModelDescription.classLabels`), and -1 for a model that publishes none.
+				Introduced in InferKit 0.4.0.
 */
 @interface NFKVisionCoreMLBackend : NSObject <NFKInferenceBackend>
 

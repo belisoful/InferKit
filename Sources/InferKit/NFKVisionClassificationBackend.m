@@ -67,7 +67,7 @@
 			continue;
 		}
 		[classifications addObject:[NFKClassification classificationWithLabel:observation.identifier
-																   classIndex:classifications.count
+																   classIndex:-1
 																   confidence:observation.confidence]];
 	}
 	return [NFKInferenceResult resultWithOutputs:@{ NFKOutputClassifications: classifications }];

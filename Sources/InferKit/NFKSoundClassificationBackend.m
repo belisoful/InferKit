@@ -182,7 +182,7 @@
 	NSMutableArray<NFKClassification *> *classifications = [NSMutableArray arrayWithCapacity:ranked.count];
 	for (NSString *identifier in ranked) {
 		[classifications addObject:[NFKClassification classificationWithLabel:identifier
-																   classIndex:classifications.count
+																   classIndex:-1
 																   confidence:best[identifier].doubleValue]];
 	}
 

@@ -11,6 +11,8 @@
 #import <CoreImage/CoreImage.h>
 #import <Vision/Vision.h>
 #import <InferKit/InferKit.h>
+#import <simd/simd.h>
+#import "../../Sources/InferKit/NFKVisionSupport.h"
 
 @interface NFKVisionBackendTests : XCTestCase
 @end
@@ -862,6 +864,173 @@
 		CGContextSetRGBFillColor(context, 0.95, 0.85, 0.15, 1.0);
 		CGContextFillRect(context, CGRectMake(x, 120, 80, 80));
 	}];
+}
+
+
+#pragma mark Class indexes
+
+- (void)testADetectorOfOneClassReportsClassZeroForEveryDetection
+{
+	CGImageRef lines = [self imageOfWidth:600 height:280 drawing:^(CGContextRef context) {
+		CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 72.0, NULL);
+		NSDictionary *attributes = @{ (__bridge NSString *)kCTFontAttributeName: (__bridge id)font,
+									  (__bridge NSString *)kCTForegroundColorAttributeName: (__bridge id)CGColorGetConstantColor(kCGColorBlack) };
+		NSArray<NSString *> *texts = @[ @"INFERKIT", @"VISION" ];
+		for (NSUInteger index = 0; index < texts.count; index++) {
+			NSAttributedString *string = [[NSAttributedString alloc] initWithString:texts[index] attributes:attributes];
+			CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
+			CGContextSetTextPosition(context, 24.0, index == 0 ? 180.0 : 40.0);
+			CTLineDraw(line, context);
+			CFRelease(line);
+		}
+		CFRelease(font);
+	}];
+	NFKInferenceResult *read = [self resultOf:[NFKVisionTextBackend backend] image:lines];
+	CGImageRelease(lines);
+	XCTAssertEqual(read.detections.count, (NSUInteger)2, @"two lines are two detections");
+	for (NFKDetection *line in read.detections) {
+		XCTAssertEqual(line.classIndex, 0, @"%@ is a line of text, the detector's one class", line.label);
+	}
+
+	CGImageRef shapes = [self imageOfWidth:600 height:400 drawing:^(CGContextRef context) {
+		CGContextSetRGBFillColor(context, 0.0, 0.0, 0.0, 1.0);
+		CGContextFillRect(context, CGRectMake(0, 0, 600, 400));
+		CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+		CGContextFillRect(context, CGRectMake(40, 80, 220, 240));
+		CGContextFillRect(context, CGRectMake(340, 100, 220, 200));
+	}];
+	NFKVisionRectangleBackend *rectangles = [NFKVisionRectangleBackend backend];
+	rectangles.minimumSize = 0.1;
+	NFKInferenceResult *found = [self resultOf:rectangles image:shapes];
+	CGImageRelease(shapes);
+	XCTAssertEqual(found.detections.count, (NSUInteger)2, @"two rectangles are two detections");
+	for (NFKDetection *rectangle in found.detections) {
+		XCTAssertEqual(rectangle.classIndex, 0);
+	}
+}
+
+- (void)testAnEngineThatNamesClassesByLabelReportsNoClassIndex
+{
+	CGImageRef image = [self imageOfWidth:320 height:240 drawing:^(CGContextRef context) {
+		CGContextSetRGBFillColor(context, 0.2, 0.5, 0.9, 1.0);
+		CGContextFillRect(context, CGRectMake(0, 0, 320, 120));
+	}];
+	NFKInferenceResult *result = [self resultOf:[NFKVisionClassificationBackend backend] image:image];
+	CGImageRelease(image);
+	XCTAssertGreaterThan(result.classifications.count, (NSUInteger)0);
+	for (NFKClassification *classification in result.classifications) {
+		XCTAssertEqual(classification.classIndex, -1, @"Vision publishes no index for %@", classification.label);
+	}
+}
+
+#pragma mark Registration geometry
+
+// The texture stays clear of the top and bottom edges so that a vertical move keeps every block on the frame.
+- (CGImageRef)texturedFrameMovedDownBy:(CGFloat)rows CF_RETURNS_RETAINED
+{
+	return [self imageOfWidth:320 height:320 drawing:^(CGContextRef context) {
+		CGContextSetRGBFillColor(context, 0.1, 0.1, 0.1, 1.0);
+		CGContextFillRect(context, CGRectMake(0, 0, 320, 320));
+		uint32_t state = 7u;
+		for (NSInteger index = 0; index < 400; index++) {
+			state = state * 1664525u + 1013904223u;
+			CGFloat blockX = (CGFloat)((state >> 16) % 300u);
+			state = state * 1664525u + 1013904223u;
+			// A bitmap context draws from the bottom left, so moving down the picture lowers y.
+			CGFloat blockY = 50.0 + (CGFloat)((state >> 16) % 220u) - rows;
+			state = state * 1664525u + 1013904223u;
+			CGContextSetRGBFillColor(context, ((state >> 16) % 100u) / 100.0,
+									 ((state >> 8) % 100u) / 100.0, (state % 100u) / 100.0, 1.0);
+			CGContextFillRect(context, CGRectMake(blockX, blockY, 6.0, 6.0));
+		}
+	}];
+}
+
+- (void)testAFrameMovedDownReportsTheShiftInTheContractsGeometry
+{
+	CGImageRef reference = [self texturedFrameMovedDownBy:0];
+	CGImageRef moved = [self texturedFrameMovedDownBy:30];
+	NFKInferenceRequest *request =
+		[NFKInferenceRequest requestWithInputs:@{ NFKInputImages: @[ (__bridge id)reference, (__bridge id)moved ] }];
+	NSError *error = nil;
+	NFKInferenceResult *result = [[NFKVisionRegistrationBackend backend] runInferenceForRequest:request error:&error];
+	CGImageRelease(reference);
+	CGImageRelease(moved);
+	XCTAssertNotNil(result, @"%@", error);
+
+	// Rows count down from the top left, so content that moved 30 rows down maps back with ty of -30.
+	NSArray<NSNumber *> *transform = result.structured[@"transform"];
+	XCTAssertEqual(transform.count, (NSUInteger)6);
+	XCTAssertEqualWithAccuracy(transform[4].doubleValue, 0.0, 4.0);
+	XCTAssertEqualWithAccuracy(transform[5].doubleValue, -30.0, 4.0, @"transform %@", transform);
+}
+
+- (void)testATransformFromVisionIsRestatedFromTheTopLeft
+{
+	// A point of the moving frame, 100 rows tall, and where a transform sends it in the reference
+	// frame, 80 rows tall, both counted from the lower left as Vision counts.
+	CGAffineTransform fromLowerLeft = CGAffineTransformMake(1.1, 0.2, -0.3, 0.9, 7.0, -4.0);
+	CGPoint source = CGPointMake(12.0, 25.0);
+	CGPoint destination = CGPointApplyAffineTransform(source, fromLowerLeft);
+
+	CGAffineTransform fromTopLeft = [NFKVisionSupport contractTransform:fromLowerLeft sourceHeight:100.0 destinationHeight:80.0];
+	CGPoint mapped = CGPointApplyAffineTransform(CGPointMake(source.x, 100.0 - source.y), fromTopLeft);
+	XCTAssertEqualWithAccuracy(mapped.x, destination.x, 1e-9);
+	XCTAssertEqualWithAccuracy(mapped.y, 80.0 - destination.y, 1e-9);
+
+	matrix_float3x3 warp = simd_matrix(simd_make_float3(1.1f, 0.2f, 0.001f), simd_make_float3(-0.3f, 0.9f, -0.002f),
+									   simd_make_float3(7.0f, -4.0f, 1.0f));
+	simd_float3 warped = simd_mul(warp, simd_make_float3((float)source.x, (float)source.y, 1.0f));
+	matrix_float3x3 restated = [NFKVisionSupport contractWarp:warp sourceHeight:100.0 destinationHeight:80.0];
+	simd_float3 restatedPoint = simd_mul(restated, simd_make_float3((float)source.x, 100.0f - (float)source.y, 1.0f));
+	XCTAssertEqualWithAccuracy(restatedPoint[0] / restatedPoint[2], warped[0] / warped[2], 1e-3);
+	XCTAssertEqualWithAccuracy(restatedPoint[1] / restatedPoint[2], 80.0f - warped[1] / warped[2], 1e-3);
+}
+
+#pragma mark Trajectory geometry
+
+- (CGImageRef)frameWithBallAtX:(CGFloat)x yFromTop:(CGFloat)y CF_RETURNS_RETAINED
+{
+	return [self imageOfWidth:640 height:640 drawing:^(CGContextRef context) {
+		CGContextSetRGBFillColor(context, 0.08, 0.08, 0.1, 1.0);
+		CGContextFillRect(context, CGRectMake(0, 0, 640, 640));
+		CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+		CGContextFillEllipseInRect(context, CGRectMake(x * 640.0 - 10.0, (1.0 - y) * 640.0 - 10.0, 20.0, 20.0));
+	}];
+}
+
+- (void)testATrajectorysEquationDescribesItsPoints
+{
+	// A ball thrown left to right: it starts low in the picture, peaks in the middle, and falls. Counted
+	// from the top left its path is y = 3.75x^2 - 3.75x + 1.1375, a parabola that opens downward on
+	// screen and upward in the numbers.
+	NFKVisionTrackingBackend *backend = [NFKVisionTrackingBackend backendWithKind:NFKVisionTrackingKindTrajectory];
+	NSArray<NSDictionary *> *trajectories = @[];
+	for (NSInteger frame = 0; frame < 30; frame++) {
+		CGFloat progress = (CGFloat)frame / 39.0;
+		CGImageRef image = [self frameWithBallAtX:0.1 + 0.8 * progress yFromTop:0.8 - 2.4 * progress * (1.0 - progress)];
+		NSError *error = nil;
+		NFKInferenceResult *result = [backend runInferenceForRequest:[self requestWithImage:image] error:&error];
+		CGImageRelease(image);
+		XCTAssertNotNil(result, @"%@", error);
+		trajectories = result.structured[@"trajectories"] ?: @[];
+	}
+	XCTAssertGreaterThan(trajectories.count, (NSUInteger)0, @"Vision follows a ball on a parabola");
+
+	for (NSDictionary *trajectory in trajectories) {
+		NSArray<NSNumber *> *coefficients = trajectory[@"equationCoefficients"];
+		NSArray<NSNumber *> *points = trajectory[@"projectedPoints"];
+		XCTAssertEqualWithAccuracy(coefficients[0].doubleValue, 3.75, 0.2, @"%@", coefficients);
+		XCTAssertEqualWithAccuracy(coefficients[1].doubleValue, -3.75, 0.2, @"%@", coefficients);
+		XCTAssertEqualWithAccuracy(coefficients[2].doubleValue, 1.1375, 0.05, @"%@", coefficients);
+		XCTAssertGreaterThan(points.count, (NSUInteger)0);
+		for (NSUInteger index = 0; index + 1 < points.count; index += 2) {
+			double x = points[index].doubleValue;
+			double y = points[index + 1].doubleValue;
+			double onParabola = coefficients[0].doubleValue * x * x + coefficients[1].doubleValue * x + coefficients[2].doubleValue;
+			XCTAssertEqualWithAccuracy(y, onParabola, 0.01, @"point (%f, %f) of %@", x, y, coefficients);
+		}
+	}
 }
 
 @end

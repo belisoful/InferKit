@@ -62,7 +62,7 @@
 		CGImageRelease(moving);
 		[NFKVisionSupport failWithError:outError
 								   code:kNFKError_InferenceMissingInput
-								 reason:@"a frame is not a CGImage, CVPixelBuffer, or BGRA/RGBA texture"];
+								 reason:@"a frame is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 CVPixelBuffer, or a BGRA/RGBA texture"];
 		return nil;
 	}
 
@@ -76,24 +76,36 @@
 	}
 
 	BOOL ran = [NFKVisionSupport performRequests:@[ alignment ] onImage:reference handler:NULL error:outError];
+	CGFloat referenceHeight = (CGFloat)CGImageGetHeight(reference);
+	CGFloat movingHeight = (CGFloat)CGImageGetHeight(moving);
 	CGImageRelease(reference);
 	CGImageRelease(moving);
 	if (!ran) {
 		return nil;
 	}
-	return [NFKInferenceResult resultWithOutputs:@{ NFKOutputStructured: [self alignmentFrom:alignment] }];
+	NSDictionary<NSString *, id> *found = [self alignmentFrom:alignment movingHeight:movingHeight referenceHeight:referenceHeight];
+	return [NFKInferenceResult resultWithOutputs:@{ NFKOutputStructured: found }];
 }
 
+// Vision solves in pixels with the origin at the lower left, where a positive y is up (measured: a
+// frame whose content moved up reports a negative ty). The contract's pixels start at the top left.
 - (NSDictionary<NSString *, id> *)alignmentFrom:(VNTargetedImageRequest *)alignment
+								   movingHeight:(CGFloat)movingHeight
+								referenceHeight:(CGFloat)referenceHeight
 {
 	id observation = alignment.results.firstObject;
 	if ([observation isKindOfClass:VNImageTranslationAlignmentObservation.class]) {
-		CGAffineTransform transform = ((VNImageTranslationAlignmentObservation *)observation).alignmentTransform;
+		CGAffineTransform transform =
+			[NFKVisionSupport contractTransform:((VNImageTranslationAlignmentObservation *)observation).alignmentTransform
+								   sourceHeight:movingHeight
+							  destinationHeight:referenceHeight];
 		return @{ @"transform": @[ @(transform.a), @(transform.b), @(transform.c),
 								   @(transform.d), @(transform.tx), @(transform.ty) ] };
 	}
 	if ([observation isKindOfClass:VNImageHomographicAlignmentObservation.class]) {
-		matrix_float3x3 warp = ((VNImageHomographicAlignmentObservation *)observation).warpTransform;
+		matrix_float3x3 warp = [NFKVisionSupport contractWarp:((VNImageHomographicAlignmentObservation *)observation).warpTransform
+												 sourceHeight:movingHeight
+											destinationHeight:referenceHeight];
 		NSMutableArray<NSNumber *> *numbers = [NSMutableArray arrayWithCapacity:9];
 		for (int row = 0; row < 3; row++) {
 			for (int column = 0; column < 3; column++) {
