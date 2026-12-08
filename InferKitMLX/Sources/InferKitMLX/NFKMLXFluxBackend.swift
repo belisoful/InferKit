@@ -73,7 +73,8 @@ extension NFKMLXFlux {
     /// unmerged, so they stack, and a request sets each one's strength through `NFKParameterAdapterStrengths`, an
     /// array in the order of `adapterURLs`.
     ///
-    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts differ, and `NFKMLXError.loRANotApplicable`
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts differ or the residency plan streams
+    ///   transformer blocks, and `NFKMLXError.loRANotApplicable`
     ///   when an adapter does not fit FLUX.1 (at construction for a resident release, at the first image for a
     ///   staged one).
     ///

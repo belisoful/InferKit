@@ -317,6 +317,11 @@ public final class NFKMLXFluxTransformerNet: Module {
     public let config: NFKMLXFluxConfiguration
     let rope: NFKFluxRope
 
+    /// The reader of the blocks a streamed load leaves in the release, read in their turn on every pass;
+    /// nil where every block is held. One index runs over both stacks: the double blocks take
+    /// `0 ..< numLayers` and the single blocks follow them from `numLayers`.
+    var layerStream: NFKMLXLayerStream?
+
     public init(_ config: NFKMLXFluxConfiguration) {
         self.config = config
         self.rope = NFKFluxRope(axesDim: config.axesDimsRope, theta: 10000)
@@ -354,18 +359,26 @@ public final class NFKMLXFluxTransformerNet: Module {
         let (cos, sin) = rope.table(ids: ids)
 
         for (index, block) in transformerBlocks.enumerated() {
-            let (newContext, newImage) = block(image, encoder: context, temb: temb, cos: cos, sin: sin)
-            context = newContext
-            image = newImage
+            guard let output = NFKMLXLayerStream.run(layerStream, layer: block, index: index, {
+                block(image, encoder: context, temb: temb, cos: cos, sin: sin)
+            }, keeping: { [$0.context, $0.image] }) else {
+                continue
+            }
+            context = output.context
+            image = output.image
             if let residuals = controlnetBlockSamples {
                 let interval = Int((Double(transformerBlocks.count) / Double(residuals.count)).rounded(.up))
                 image = image + residuals[index / interval]
             }
         }
         for (index, block) in singleTransformerBlocks.enumerated() {
-            let (newContext, newImage) = block(image, encoder: context, temb: temb, cos: cos, sin: sin)
-            context = newContext
-            image = newImage
+            guard let output = NFKMLXLayerStream.run(layerStream, layer: block, index: transformerBlocks.count + index, {
+                block(image, encoder: context, temb: temb, cos: cos, sin: sin)
+            }, keeping: { [$0.context, $0.image] }) else {
+                continue
+            }
+            context = output.context
+            image = output.image
             if let residuals = controlnetSingleBlockSamples {
                 let interval = Int((Double(singleTransformerBlocks.count) / Double(residuals.count)).rounded(.up))
                 image = image + residuals[index / interval]
@@ -378,6 +391,20 @@ public final class NFKMLXFluxTransformerNet: Module {
         let shift = mod[0..., dim ..< 2 * dim][0..., .newAxis, 0...]
         image = sd3AffineFreeLayerNorm(image) * (1 + scale) + shift
         return projOut(image)                                              // [B, imgSeq, outChannels]
+    }
+
+    /// Throws the first failed read of a streamed block, and clears it so the next pass reads every
+    /// block again. Every pass after a failed read skips every block, so a caller holding a streamed
+    /// transformer checks after each image. Nothing is thrown where every block is held.
+    func verifyStream() throws {
+        guard let stream = layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
+    }
+
+    /// The blocks of both stacks in stream-index order: the double blocks, then the single blocks.
+    var streamableBlocks: [Module] {
+        transformerBlocks.map { $0 as Module } + singleTransformerBlocks.map { $0 as Module }
     }
 
     /// The `(0, row, col)` id grid for a packed latent of `height`×`width` (in latent-patch units), the
@@ -424,5 +451,54 @@ public final class NFKMLXFluxTransformerNet: Module {
                                    precision: NFKMLXWeightPrecision = .float32) throws {
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
         try NFKMLXWeights.apply(arrays, to: net)
+    }
+
+    /// The stream index a released transformer key belongs to and its name inside the block, or nil for
+    /// a key outside the two stacks. A double block keeps its own index; single block `n` takes
+    /// `doubleBlocks + n`.
+    static func block(ofKey key: String, doubleBlocks: Int) -> (layer: Int, name: String)? {
+        if let double = NFKMLXLayerStream.layer(ofDecoderName: key, layersKey: "transformer_blocks") {
+            return double
+        }
+        guard let single = NFKMLXLayerStream.layer(ofDecoderName: key, layersKey: "single_transformer_blocks") else {
+            return nil
+        }
+        return (doubleBlocks + single.layer, single.name)
+    }
+
+    /// The key prefix of stream index `index` in a transformer of `doubleBlocks` double blocks.
+    static func keyPrefix(ofLayer index: Int, doubleBlocks: Int) -> String {
+        index < doubleBlocks ? "transformer_blocks.\(index)." : "single_transformer_blocks.\(index - doubleBlocks)."
+    }
+
+    /// What a released transformer directory of `configuration`'s geometry holds at `precision`, or with
+    /// every floating tensor at `conversion` where it is given, each block of both stacks counted as a
+    /// repeated layer in stream-index order.
+    static func footprint(directory: URL, configuration: NFKMLXFluxConfiguration, precision: NFKMLXWeightPrecision,
+                          converting conversion: DType? = nil) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: precision, converting: conversion,
+                                        includes: { _ in true },
+                                        layerOf: { block(ofKey: $0, doubleBlocks: configuration.numLayers)?.layer })
+    }
+
+    /// Loads a released transformer directory into `net`, leaving the `streamed` blocks, by stream index,
+    /// in the release to be read in their turn on every pass (``layerStream``). Every floating tensor
+    /// takes `conversion` where it is given, and otherwise the type `precision` says.
+    static func loadWeights(into net: NFKMLXFluxTransformerNet, from directory: URL, precision: NFKMLXWeightPrecision,
+                            converting conversion: DType? = nil, streamed: Set<Int>) throws {
+        let doubleBlocks = net.transformerBlocks.count
+        let layerOf = { (key: String) in block(ofKey: key, doubleBlocks: doubleBlocks) }
+        let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.streamableBlocks,
+                                                     keyPrefix: { keyPrefix(ofLayer: $0, doubleBlocks: doubleBlocks) },
+                                                     directory: directory, precision: precision,
+                                                     converting: conversion, layerOf: layerOf)
+        let held: (String) -> String? = { key in
+            layerOf(key).map { streamed.contains($0.layer) } == true ? nil : key
+        }
+        let arrays = try conversion.map { try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: $0, remap: held) }
+            ?? NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
+        try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
+        net.layerStream = vacated?.stream
+        vacated?.stream.prime()
     }
 }

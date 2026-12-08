@@ -103,6 +103,9 @@ public final class NFKMLXFluxControlNetPipeline {
                                                 controlnetSingleBlockSamples: single.isEmpty ? nil : single)
             packed = scheduler.step(velocity: prediction, sample: packed, index: index)
             eval(packed)
+            if holder.transformer.layerStream?.readFailure != nil {
+                break
+            }
         }
 
         let unpacked = NFKMLXFluxPipeline.unpack(packed, channels: latentChannels, height: latentHeight,
@@ -112,5 +115,11 @@ public final class NFKMLXFluxControlNetPipeline {
         let image = holder.vae.decode(nhwc)
         eval(image)
         return image
+    }
+
+    /// Throws the first failed read of a streamed base-transformer block since the last check, and clears it.
+    /// A denoising loop stops at the step that met it, so the image it returns is not the prompt's.
+    func verifyStream() throws {
+        try holder.transformer.verifyStream()
     }
 }

@@ -345,7 +345,11 @@ enum NFKMLXOptionRegistrations {
             let schedule: NFKMLXFlowMatchConfiguration = name == "flux.1-dev" ? .flux : .fluxSchnell
             let flux = try NFKMLXFlux.flux(directoryURL: url, schedule: schedule, residency: options.residency,
                                            adapters: options.adapters())
-            report(flux.holdsStagesResident, to: options)
+            if flux.streamedLayerCount + flux.streamedTextEncoderLayerCount > 0 {
+                options.reportResidency(.streamed)
+            } else {
+                report(flux.holdsStagesResident, to: options)
+            }
             return flux.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["flux"], where: lists(NFKModelTaskControlNet)),
@@ -353,7 +357,11 @@ enum NFKMLXOptionRegistrations {
             let generator = try NFKMLXFluxControlNetGenerator.generator(
                 directoryURL: url.appendingPathComponent("base"),
                 controlNetDirectoryURL: url.appendingPathComponent("controlnet"), residency: options.residency)
-            report(generator.holdsStagesResident, to: options)
+            if generator.streamedLayerCount + generator.streamedTextEncoderLayerCount > 0 {
+                options.reportResidency(.streamed)
+            } else {
+                report(generator.holdsStagesResident, to: options)
+            }
             return generator.inferenceBackend()
         }
         let adapted = residency.union([NFKModelLoadOptionAdapters])
@@ -391,7 +399,11 @@ enum NFKMLXOptionRegistrations {
         registerDirectoryModels(registryNames(families: ["z-image"]), consumes: adapted) { url, _, options in
             let generator = try NFKMLXZImageGenerator.generator(directoryURL: url, residency: options.residency,
                                                                 adapters: options.adapters())
-            report(generator.holdsStagesResident, to: options)
+            if generator.streamedLayerCount > 0 {
+                options.reportResidency(.streamed)
+            } else {
+                report(generator.holdsStagesResident, to: options)
+            }
             return generator.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["qwen-image"]), consumes: residency) { url, _, options in

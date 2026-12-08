@@ -29,10 +29,12 @@ import MLXNN
 enum NFKMLXFluxAdapters {
 
     /// Holds each adapter beside `transformer`'s layers at its strength, in load order, and returns the strengths.
+    /// A streamed block holds its detours as a held one does.
     @discardableResult
     static func hold(_ adapters: [(url: URL, strength: Float)], in transformer: NFKMLXFluxTransformerNet) throws -> [Float] {
         try NFKMLXDiTAdapters.hold(adapters, in: transformer, layout: layout(
-            doubleBlocks: transformer.transformerBlocks.count, singleBlocks: transformer.singleTransformerBlocks.count))
+            doubleBlocks: transformer.transformerBlocks.count, singleBlocks: transformer.singleTransformerBlocks.count),
+            stream: transformer.layerStream)
     }
 
     /// FLUX.1's layout over a transformer of `doubleBlocks` and `singleBlocks` blocks.

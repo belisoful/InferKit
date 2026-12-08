@@ -4,10 +4,10 @@
 //
 //  Streaming the SD3 MMDiT's blocks. A random transformer is written out as a sharded bfloat16 diffusers
 //  release, and the same release loaded with every block held and with its blocks streamed must compute
-//  the same values, element for element. On released weights, the SD3.5 Large four-block cut streams to
-//  its held values, the whole 8B transformer streams at float32 to `run_reference.py sd35_layerwise`
-//  (`IK_VAL_SD35_LARGE_RELEASE`, `IK_PARITY_SD35_LARGE_LAYERWISE`), and the generator draws through its
-//  streamed transformer.
+//  the same values, element for element, with and without held adapters. On released weights, the SD3.5
+//  Large four-block cut streams to its held values, the whole 8B transformer streams at float32 to
+//  `run_reference.py sd35_layerwise` (`IK_VAL_SD35_LARGE_RELEASE`, `IK_PARITY_SD35_LARGE_LAYERWISE`), and
+//  the generator draws through its streamed transformer.
 //
 
 import XCTest
@@ -195,6 +195,111 @@ final class NFKMLXSD3StreamingTests: XCTestCase {
         XCTAssertEqual(widened.bytes, stored.bytes * 2)
         XCTAssertEqual(converted, stored)
         XCTAssertEqual(stored.bytes, try NFKMLXStageWeights.bytes(inDirectory: directory, holding: .bfloat16))
+    }
+
+    // MARK: Held adapters
+
+    private typealias Support = NFKMLXStreamedAdapterTestSupport
+
+    /// Two adapters over the tiny transformer the release at `directory` holds, in diffusers' layout: the first at
+    /// float32 over the patch embedding's convolution, the embedders, and layers of every block, the dual block's
+    /// second attention and the one-row modulations among them; the second at bfloat16 over a few of the same
+    /// layers and the output projection.
+    private func adapters(beside directory: URL) throws -> [URL] {
+        let net = try transformer(directory, precision: .checkpoint, converting: .bfloat16)
+        func file(_ halves: [String: (down: MLXArray, up: MLXArray)], type: DType) -> [String: MLXArray] {
+            halves.reduce(into: [String: MLXArray]()) {
+                $0["transformer.\($1.key).lora_A.weight"] = $1.value.down.asType(type)
+                $0["transformer.\($1.key).lora_B.weight"] = $1.value.up.asType(type)
+            }
+        }
+        let first = try Support.halves(of: net, paths: [
+            "pos_embed.proj", "context_embedder", "time_text_embed.timestep_embedder.linear_1",
+            "transformer_blocks.0.attn2.to_k", "transformer_blocks.1.norm1.linear", "transformer_blocks.2.ff.net.2",
+            "transformer_blocks.3.attn.add_q_proj", "transformer_blocks.4.ff_context.net.2",
+            "transformer_blocks.5.norm1_context.linear", "transformer_blocks.5.attn.to_q",
+        ], seed: 29)
+        let second = try Support.halves(of: net, paths: [
+            "transformer_blocks.1.norm1.linear", "transformer_blocks.3.attn.to_out.0", "transformer_blocks.4.attn.to_add_out",
+            "norm_out.linear", "proj_out",
+        ], seed: 31)
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sd3-stream-adapters-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return [try Support.write(file(first, type: .float32), named: "first.safetensors", in: folder),
+                try Support.write(file(second, type: .bfloat16), named: "second.safetensors", in: folder)]
+    }
+
+    private func held(_ files: [URL], at strengths: [Float], in net: NFKMLXSD3TransformerNet) throws {
+        XCTAssertEqual(try NFKMLXDiTAdapters.hold(zip(files, strengths).map { (url: $0, strength: $1) }, in: net),
+                       strengths)
+    }
+
+    private let runs: [[Float]] = [[1.3, 0], [0, 0.9], [-0.5]]
+
+    func testAStreamedTransformerHoldsAdaptersAsAHeldOneDoes() throws {
+        try requireMLXRuntime()
+        let directory = try release()
+        let files = try adapters(beside: directory)
+        for (precision, conversion) in [(NFKMLXWeightPrecision.checkpoint, DType?.some(.bfloat16)), (.float32, nil)] {
+            let input = inputs(dtype: conversion ?? .float32)
+            let condition = input.conditions[0]
+            func velocity(_ net: NFKMLXSD3TransformerNet) -> MLXArray {
+                net(input.latent, encoderHidden: condition.encoder, pooled: condition.pooled, timestep: input.timestep)
+            }
+            let unadapted = try transformer(directory, precision: precision, converting: conversion)
+            let base = Support.value(at: nil) { velocity(unadapted) }
+            for strengths in [[Float(1), 0.6], [0.4, -0.8]] {
+                let held = try transformer(directory, precision: precision, converting: conversion)
+                try self.held(files, at: strengths, in: held)
+                for plan in [Set([2, 3, 4, 5]), [0, 1, 2, 3, 4, 5]] {
+                    let label = "\(precision) at \(strengths) streaming \(plan.sorted())"
+                    let streamed = try transformer(directory, precision: precision, converting: conversion,
+                                                   streamed: plan)
+                    try self.held(files, at: strengths, in: streamed)
+                    Support.assertStreamedMatchesHeld(label, held: { velocity(held) }, streamed: { velocity(streamed) },
+                                                      base: base, runs: runs, adapterCount: files.count)
+                    let together = streamed.velocities(input.latent, conditions: input.conditions, timestep: input.timestep)
+                    let alone = held.velocities(input.latent, conditions: input.conditions, timestep: input.timestep)
+                    eval(together, alone)
+                    for (index, (value, expected)) in zip(together, alone).enumerated() {
+                        XCTAssertEqual(Support.maxDifference(value, expected), 0, "\(label) condition \(index)")
+                    }
+                    try assertHoldsNothing(streamed, label)
+                    Support.assertBasesHoldNothing(plan.sorted().map { streamed.transformerBlocks[$0] }, label: label)
+                    try streamed.verifyStream()
+                }
+            }
+        }
+    }
+
+    func testAdaptersHeldBeforeTheBlocksStreamComputeWhatHeldOnesDo() throws {
+        try requireMLXRuntime()
+        let directory = try release()
+        let files = try adapters(beside: directory)
+        let strengths: [Float] = [0.8, 0.5]
+        let input = inputs(dtype: .bfloat16)
+        let condition = input.conditions[0]
+        func velocity(_ net: NFKMLXSD3TransformerNet) -> MLXArray {
+            net(input.latent, encoderHidden: condition.encoder, pooled: condition.pooled, timestep: input.timestep)
+        }
+        let unadapted = try transformer(directory, precision: .checkpoint, converting: .bfloat16)
+        let base = Support.value(at: nil) { velocity(unadapted) }
+        let held = try transformer(directory, precision: .checkpoint, converting: .bfloat16)
+        try self.held(files, at: strengths, in: held)
+        let streamed = try transformer(directory, precision: .checkpoint, converting: .bfloat16)
+        try self.held(files, at: strengths, in: streamed)
+        try NFKMLXSD3TransformerNet.loadWeights(into: streamed, from: directory, precision: .checkpoint,
+                                                converting: .bfloat16, streamed: [1, 3, 5])
+        XCTAssertEqual(streamed.layerStream?.layers, [1, 3, 5])
+        Support.assertBasesHoldNothing([1, 3, 5].map { streamed.transformerBlocks[$0] }, label: "after the vacate")
+        Support.assertStreamedMatchesHeld("held before streaming", held: { velocity(held) },
+                                          streamed: { velocity(streamed) }, base: base, runs: runs,
+                                          adapterCount: files.count)
+        try assertHoldsNothing(streamed, "held before streaming")
+        Support.assertBasesHoldNothing([1, 3, 5].map { streamed.transformerBlocks[$0] }, label: "held before streaming")
+        try streamed.verifyStream()
     }
 
     // MARK: Released weights

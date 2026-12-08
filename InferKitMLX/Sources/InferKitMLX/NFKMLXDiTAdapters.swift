@@ -71,15 +71,19 @@ struct NFKMLXDiTAdapterLayout {
 enum NFKMLXDiTAdapters {
 
     /// Holds each adapter beside `transformer`'s layers at its strength, in load order, and returns the strengths.
+    ///
+    /// @discussion `stream` is the transformer's layer stream where its blocks stream. A streamed block's detours
+    /// take their shapes and type from the weights the stream installs, and stay resident while the block's own
+    /// weights are read in their turn; its base products run on those weights.
     @discardableResult
     static func hold(_ adapters: [(url: URL, strength: Float)], in transformer: Module,
-                     layout: NFKMLXDiTAdapterLayout) throws -> [Float] {
+                     layout: NFKMLXDiTAdapterLayout, stream: NFKMLXLayerStream? = nil) throws -> [Float] {
         guard !adapters.isEmpty else { return [] }
         let layers = Dictionary(transformer.leafModules().flattened(), uniquingKeysWith: { first, _ in first })
         var detours = [String: [NFKMLXLowRankDetour]]()
         for (index, adapter) in adapters.enumerated() {
             for (path, detour) in try read(adapter.url, adapter: index, strength: adapter.strength, layers: layers,
-                                           layout: layout) {
+                                           layout: layout, stream: stream) {
                 detours[path, default: []].append(detour)
             }
         }
@@ -103,6 +107,21 @@ enum NFKMLXDiTAdapters {
         strengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
     }
 
+    /// The bytes the detours of `adapters` hold at `dtype`, the type of the weights they sit beside, read from
+    /// each file's header: every down and up half's elements. A file that cannot be read counts nothing; holding
+    /// it reports why.
+    static func heldBytes(_ adapters: [(url: URL, strength: Float)], dtype: DType) -> Int {
+        let halves = [".lora_A.weight", ".lora_B.weight", ".lora_down.weight", ".lora_up.weight",
+                      ".lora_A.default.weight", ".lora_B.default.weight"]
+        return adapters.reduce(0) { total, adapter in
+            let entries = (try? NFKMLXSafetensors.entries(inFile: adapter.url)) ?? [:]
+            return total + entries.reduce(0) { bytes, entry in
+                guard halves.contains(where: entry.key.hasSuffix) else { return bytes }
+                return bytes + entry.value.shape.reduce(1, *) * dtype.size
+            }
+        }
+    }
+
     /// One stored adapter: its down and up halves and the diffusers layers they adapt.
     private struct Half {
         let stored: String
@@ -115,7 +134,7 @@ enum NFKMLXDiTAdapters {
 
     /// The detours one adapter file places, by module path.
     static func read(_ url: URL, adapter: Int, strength: Float, layers: [String: Module],
-                     layout: NFKMLXDiTAdapterLayout) throws -> [(String, NFKMLXLowRankDetour)] {
+                     layout: NFKMLXDiTAdapterLayout, stream: NFKMLXLayerStream? = nil) throws -> [(String, NFKMLXLowRankDetour)] {
         let name = url.lastPathComponent
         let (stored, metadata) = try MLX.loadArraysAndMetadata(url: url)
         try refuseUnheld(Array(stored.keys), name: name, family: layout.family)
@@ -158,14 +177,14 @@ enum NFKMLXDiTAdapters {
             }
             var row = 0
             for path in paths {
-                let outputs = try outputCount(of: path, in: layers, name: name, family: layout.family)
+                let outputs = try outputCount(of: path, in: layers, stream: stream, name: name, family: layout.family)
                 guard row + outputs <= up.dim(0) else {
                     throw NFKMLXError.loRANotApplicable(
                         "\(name) adapts \(half.stored) with \(up.dim(0)) outputs, fewer than the layers it fuses")
                 }
                 placed.append((path, try detour(down: half.down, up: up[row ..< row + outputs], scale: scale,
                                                 adapter: adapter, strength: strength, path: path, layers: layers,
-                                                name: name)))
+                                                stream: stream, name: name)))
                 row += outputs
             }
             guard row == up.dim(0) else {
@@ -295,12 +314,18 @@ enum NFKMLXDiTAdapters {
         return array
     }
 
-    private static func outputCount(of path: String, in layers: [String: Module], name: String,
-                                    family: String) throws -> Int {
+    private static func outputCount(of path: String, in layers: [String: Module], stream: NFKMLXLayerStream?,
+                                    name: String, family: String) throws -> Int {
         switch layers[path] {
-        case let quantized as QuantizedLinear: return quantized.shape.0
-        case let linear as Linear: return linear.weight.dim(0)
-        case let convolution as Conv2d: return convolution.weight.dim(0)
+        case let quantized as QuantizedLinear:
+            try NFKMLXAdapterLayers.requireHeld(quantized, path: path, name: name)
+            return quantized.shape.0
+        case let layer? where layer is Linear || layer is Conv2d:
+            guard let geometry = NFKMLXAdapterLayers.weightGeometry(of: layer, at: path, stream: stream),
+                  let outputs = geometry.shape.first else {
+                throw NFKMLXError.loRANotApplicable("\(name) adapts \(path), whose weight neither the layer nor a stream holds")
+            }
+            return outputs
         default:
             throw NFKMLXError.loRANotApplicable(
                 "\(name) adapts \(path), which is not a linear or convolution layer of \(family)")
@@ -308,28 +333,33 @@ enum NFKMLXDiTAdapters {
     }
 
     /// One detour beside the layer at `path`: a linear layer's, or a convolution's whose down half is a kernel
-    /// `[rank, inputs, kH, kW]` as PyTorch stores it, run at the convolution's stride, padding, and dilation.
+    /// `[rank, inputs, kH, kW]` as PyTorch stores it, run at the convolution's stride, padding, and dilation. A
+    /// streamed block's layer is fitted to the weight `stream` installs in its turn.
     private static func detour(down: MLXArray, up: MLXArray, scale: Double, adapter: Int, strength: Float,
-                               path: String, layers: [String: Module], name: String) throws -> NFKMLXLowRankDetour {
+                               path: String, layers: [String: Module], stream: NFKMLXLayerStream?,
+                               name: String) throws -> NFKMLXLowRankDetour {
         guard let convolution = layers[path] as? Conv2d else {
             return try NFKMLXDecoderAdapters.detour(down: down, up: up, scale: scale, adapter: adapter,
-                                                    strength: strength, path: path, layers: layers, name: name)
+                                                    strength: strength, path: path, layers: layers, name: name,
+                                                    stream: stream)
         }
         guard convolution.groups == 1 else {
             throw NFKMLXError.loRANotApplicable(
                 "\(name) adapts \(path), a grouped convolution, beside which a held adapter computes nothing")
         }
-        let weight = convolution.weight
+        guard let (weight, type) = NFKMLXAdapterLayers.weightGeometry(of: convolution, at: path, stream: stream),
+              weight.count == 4 else {
+            throw NFKMLXError.loRANotApplicable("\(name) adapts \(path), whose weight neither the layer nor a stream holds")
+        }
         let rank = down.dim(0)
         let kernel = down.ndim == 4 ? down.transposed(0, 2, 3, 1) : down.reshaped([rank, 1, 1, -1])
         let projection = up.reshaped([up.dim(0), -1])
-        guard kernel.shape == [rank, weight.dim(1), weight.dim(2), weight.dim(3)],
-              projection.shape == [weight.dim(0), rank] else {
+        guard kernel.shape == [rank, weight[1], weight[2], weight[3]], projection.shape == [weight[0], rank] else {
             throw NFKMLXError.loRANotApplicable(
                 "\(name) adapts \(path) with halves \(down.shape) and \(up.shape), which do not fit its "
-                + "\(weight.dim(0)) × \(weight.dim(1)) × \(weight.dim(2)) × \(weight.dim(3)) kernel")
+                + "\(weight[0]) × \(weight[1]) × \(weight[2]) × \(weight[3]) kernel")
         }
-        return NFKMLXLowRankDetour(down: kernel.asType(weight.dtype), up: projection.asType(weight.dtype),
+        return NFKMLXLowRankDetour(down: kernel.asType(type), up: projection.asType(type),
                                    scale: scale, adapter: adapter, strength: strength)
     }
 }
@@ -382,9 +412,10 @@ extension NFKMLXDiTAdapters {
 
     /// Holds adapters beside Z-Image's transformer. An original-model file names each attention's output
     /// projection `out`, which diffusers' `_convert_non_diffusers_z_image_lora_to_diffusers` reads as `to_out.0`.
+    /// A streamed main layer holds its detours as a held one does.
     @discardableResult
     static func hold(_ adapters: [(url: URL, strength: Float)], in transformer: NFKMLXZImageTransformerNet) throws -> [Float] {
-        try hold(adapters, in: transformer, layout: zImageLayout(of: transformer))
+        try hold(adapters, in: transformer, layout: zImageLayout(of: transformer), stream: transformer.layerStream)
     }
 
     /// Z-Image's layout over `transformer`'s blocks.
@@ -397,20 +428,13 @@ extension NFKMLXDiTAdapters {
         return NFKMLXDiTAdapterLayout(family: "Z-Image", original: original)
     }
 
-    /// Holds adapters beside SD3's transformer, named as diffusers names it. A transformer that reads blocks from
-    /// the release on each pass is refused: a held detour wraps the layer the stream writes weights into.
+    /// Holds adapters beside SD3's transformer, named as diffusers names it. A streamed block holds its detours as
+    /// a held one does.
     @discardableResult
     static func hold(_ adapters: [(url: URL, strength: Float)], in transformer: NFKMLXSD3TransformerNet) throws -> [Float] {
-        guard !adapters.isEmpty else { return [] }
-        guard transformer.layerStream == nil else {
-            throw NFKMLXError.unsupportedConfiguration(sd3StreamRefusal)
-        }
-        return try hold(adapters, in: transformer, layout: NFKMLXDiTAdapterLayout(family: "Stable Diffusion 3"))
+        try hold(adapters, in: transformer, layout: NFKMLXDiTAdapterLayout(family: "Stable Diffusion 3"),
+                 stream: transformer.layerStream)
     }
-
-    /// The refusal of adapters on an SD3 transformer whose blocks stream.
-    static let sd3StreamRefusal = "\(NFKMLXSD3Generator.modelName) holds adapters beside layers held in memory; "
-        + "load it with a residency that holds every layer"
 
     /// Holds adapters beside SANA's transformer, named as diffusers names it. A depthwise convolution
     /// (`ff.conv_depth`) is refused; the other convolutions hold a convolution detour.

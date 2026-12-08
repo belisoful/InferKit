@@ -151,6 +151,70 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   mixture router's 4-wide softmax during a single-token decode was one. Each kernel now takes the address space
   of its input.
 
+#### FLUX.1 streams its transformer's blocks
+
+- `NFKMLXFluxTransformerNet` streams blocks from both of its stacks under one index: the double blocks first,
+  then the single blocks. A pass that streams computes the held velocity bit for bit, with or without a
+  ControlNet's residuals.
+- `NFKMLXFlux` and `NFKMLXFluxControlNetGenerator` plan the transformer stage with the blocks as its layers.
+  Where the transformer and the autoencoder do not fit together, `.automatic` and `.streamed` hold the first
+  blocks that fit and read the others from the release on every step. `.resident`, `.staged`, and `.paged`
+  hold the transformer whole, as before. The ControlNet generator holds the ControlNet beside the base and
+  streams the base's blocks.
+- Both report `streamedLayerCount` and `streamedBytesPerPass`, and a registry load with streamed blocks
+  reports the streamed residency. A failed block read throws at the end of the image.
+- A streamed block holds adapters as a held one does (see below).
+- The catalog offers the streamed residency for `flux.1-schnell`, `flux.1-dev`, and `flux.1-controlnet`. The
+  transformer stage's layer facts wait on a measurement of the gated releases, so the memory tiers are
+  unchanged.
+
+#### FLUX.1 streams T5-XXL's blocks, and loads T5-XXL at bfloat16 on request
+
+- `NFKMLXT5EncoderNet`, the encoder-only T5 that FLUX.1, SD3, LTX-Video, and Wan share, streams its blocks
+  through `NFKMLXLayerStream`. A plain T5 holds block 0, whose relative-position table gives every block its
+  bias; umT5 streams any block. A streamed encoding computes the held one bit for bit, reads nothing ahead
+  between encodings, and reports a failed block read through `verifyStream()` on `NFKMLXT5Encoder` and
+  `NFKMLXFluxTextEncoder`.
+- `NFKMLXFlux` and `NFKMLXFluxControlNetGenerator` plan the text-encoder stage with T5-XXL's blocks as its
+  layers. Where CLIP-L and T5-XXL do not fit together, `.automatic` and `.streamed` hold T5-XXL's block 0 and
+  the blocks after it that fit, and read the others from the release on every prompt. The two stages load in
+  turn, and each stage's stream holds what the budget leaves beside that stage alone. On a 32 GB Mac the plan
+  holds blocks 0 to 19 at float32 and reads blocks 20 to 23, 3.09 GB, per prompt. Both report
+  `streamedTextEncoderLayerCount` and `streamedTextEncoderBytesPerPass`, and a registry load with streamed T5
+  blocks reports the streamed residency.
+- T5-XXL runs at float32 by default. `fluxWithDirectoryURL:residency:bfloat16TextEncoder:error:` and
+  `generatorWithDirectoryURL:controlNetDirectoryURL:residency:bfloat16TextEncoder:error:` load it at
+  bfloat16, and `encodesInFloat32` reports the choice. The catalog does not offer the bfloat16 text encoder
+  until its FLUX.1 bfloat16 parity record (`flux_t5_xxl_bf16` / `flux_t5_xxl_f32`) passes.
+- The catalog names `text_encoder_2` as a streamed directory of the three FLUX.1 entries, with block 0 held
+  (`NFKMLXLoadProfile.heldLayerCounts`). Its layer facts wait on a measurement of the gated releases, so the
+  memory tiers are unchanged.
+
+#### Z-Image streams its transformer's main layers, so Z-Image and Z-Image-Turbo fit a 32 GB Mac
+
+- The Z-Image transformer streams its 30 main layers the way the SD3 transformer streams its blocks; the
+  refiners stay held. Under `.automatic` and `.streamed`, `NFKMLXZImageGenerator` holds the first main
+  layers that fit beside the autoencoder and reads the others from the release on every pass. A guided
+  step runs its two predictions through each layer while it is held, so one read serves both.
+  `.resident`, `.staged`, and `.paged` hold the transformer whole, as before.
+- `NFKMLXZImageGenerator` reports `streamedLayerCount` and `streamedBytesPerPass`, and a failed read fails
+  the image.
+- The catalog's `z-image` and `z-image-base` entries offer the streamed residency. With their measured load
+  overhead counted, the 32 GB tier holds both streamed, where it refused them staged before.
+
+#### FLUX.1, Z-Image, and SD3 hold adapters beside streamed blocks
+
+- A held adapter's detours stay resident while a streamed block's own weights are read in their turn. The
+  adapted layer's base product runs on the weights the stream installs, with the base layer's own rounding,
+  and a block between its turns holds no weights through its base layers either. A detour beside a streamed
+  block takes its shape and type from the weight the stream installs.
+- A streamed transformer with held adapters computes the held transformer's values bit for bit at every
+  strength, a request's `NFKParameterAdapterStrengths` and 0 included. Adapters held before the blocks stream
+  compute the same values.
+- `NFKMLXFlux`, `NFKMLXZImageGenerator`, and `NFKMLXSD3Generator` count the detours beside the transformer
+  when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
+  layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of
@@ -2477,8 +2541,8 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `transformer.` prefix, PEFT's `save_pretrained` directory scaled by the `adapter_config.json` beside it, the
   original model's `diffusion_model.` names, and kohya's. A fused original-model layer splits onto the
   transformer's separate layers, as diffusers' converters split it. A LyCORIS LoKr or LoHa, a DoRA, a grouped
-  convolution's adapter, and a layer the transformer lacks are refused before any layer changes. SD3 refuses
-  adapters while its blocks stream.
+  convolution's adapter, and a layer the transformer lacks are refused before any layer changes. SD3 holds
+  adapters beside streamed blocks.
 - Measured against diffusers with the adapters active together:
   - FLUX.2 [klein] 4B at float32, a released diffusers adapter and a released kohya adapter: output cosine
     0.9999999999973.

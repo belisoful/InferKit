@@ -2182,7 +2182,7 @@ enum NFKMLXCatalogImage {
                                   + [.adapterStrengths],
                               license: release.license,
                               source: hubRelease(release.repository, components: NFKMLXFlux.releaseComponents),
-                              residencies: stagedResidencies)
+                              residencies: streamedStageResidencies)
             entry.adapterBases = [NFKModelAdapterBaseFlux1]
             return entry
         }
@@ -2274,7 +2274,7 @@ enum NFKMLXCatalogImage {
                                                components: NFKMLXFluxControlNetGenerator.controlNetComponents,
                                                base: NFKMLXFluxControlNetGenerator.releaseRepo,
                                                baseComponents: NFKMLXFlux.releaseComponents),
-                     residencies: stagedResidencies)
+                     residencies: streamedStageResidencies)
     }
 
     static var sd3ControlNet: NFKMLXCatalogEntry {
@@ -2339,7 +2339,7 @@ enum NFKMLXCatalogImage {
                               license: .license("Apache-2.0", name: "Apache License 2.0",
                                                 url: "https://huggingface.co/\(release.repository)"),
                               source: hubRelease(release.repository, components: NFKMLXZImageGenerator.releaseComponents),
-                              residencies: stagedResidencies)
+                              residencies: streamedStageResidencies)
             entry.takesAdapters(trainedOn: releases.map(\.repository))
             return entry
         }

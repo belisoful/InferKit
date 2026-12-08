@@ -122,6 +122,9 @@ struct NFKMLXLoadProfile {
     var streamedStages: Set<String> = []
     /// The repeated layers a streamed load holds whatever its budget.
     var heldLayerCount = 0
+    /// The repeated layers a streamed load holds whatever its budget, by streamed directory, where a
+    /// directory's count differs from ``heldLayerCount``.
+    var heldLayerCounts: [String: Int] = [:]
     /// The identifier of the single stage of a model that does not stage.
     var stageIdentifier = "model"
     /// True where a suggested preset halves the sampling steps.
@@ -168,10 +171,13 @@ struct NFKMLXLoadProfile {
     /// precision from its load plan, and the stages that widen. `precisions` offers a choice for
     /// `precisionStage` alone.
     static func diffusionPipeline(widenedStages: [String: String] = [:], precisions: [String] = [],
-                                  precisionStage: String? = nil, streamedStages: Set<String> = []) -> NFKMLXLoadProfile {
-        NFKMLXLoadProfile(precisions: precisions, defaultPrecision: NFKModelPrecisionCheckpoint,
-                          precisionStage: precisionStage, widenedStages: widenedStages, streamedStages: streamedStages,
-                          halvesSteps: true)
+                                  precisionStage: String? = nil, streamedStages: Set<String> = [],
+                                  heldLayerCounts: [String: Int] = [:]) -> NFKMLXLoadProfile {
+        var profile = NFKMLXLoadProfile(precisions: precisions, defaultPrecision: NFKModelPrecisionCheckpoint,
+                                        precisionStage: precisionStage, widenedStages: widenedStages,
+                                        streamedStages: streamedStages, halvesSteps: true)
+        profile.heldLayerCounts = heldLayerCounts
+        return profile
     }
 
     /// A model of one stage whose precision is a choice.
@@ -291,7 +297,10 @@ struct NFKMLXLoadProfile {
                                       defaultPrecision: NFKModelPrecisionFloat32)],
         "stablenormal": [NFKMLXLoadProfile(tasks: [NFKModelTaskNormalEstimation], precisions: [NFKModelPrecisionFloat32],
                                            defaultPrecision: NFKModelPrecisionFloat32)],
-        "flux": [.diffusionPipeline()],
+        // The transformer streams its blocks, and T5-XXL (`text_encoder_2`, beside CLIP-L in the first stage) the
+        // blocks past block 0, which carries the relative-position table.
+        "flux": [.diffusionPipeline(streamedStages: ["transformer", "text_encoder_2"],
+                                    heldLayerCounts: ["text_encoder_2": 1])],
         // The text encoder and umT5 widen to float32 where the budget holds them.
         "flux2": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32])],
         "wan": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32])],
@@ -307,7 +316,7 @@ struct NFKMLXLoadProfile {
                                          precisionStage: "transformer_full", quantizes: true,
                                          widenedStages: ["text_encoder": NFKModelPrecisionFloat32], halvesSteps: true)],
         "sana": [.diffusionPipeline()],
-        "z-image": [.diffusionPipeline()],
+        "z-image": [.diffusionPipeline(streamedStages: ["transformer"])],
         "qwen-image": [.diffusionPipeline()],
         "ltx-video": [.diffusionPipeline()],
         // Wan Animate streams the transformer's blocks it cannot hold, widens every stage to float32, or

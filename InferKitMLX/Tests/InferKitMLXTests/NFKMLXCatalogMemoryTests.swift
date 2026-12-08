@@ -142,6 +142,32 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(held, 2 * 1_048_576_000 + 3 * 167_785_472)
     }
 
+    // FLUX.1 streams T5-XXL's blocks past block 0 in its text-encoder stage, never CLIP-L's layers beside them,
+    // and the transformer's blocks in its pipeline stage.
+    func testFluxStreamsT5XXLBesideCLIPAndTheTransformerBlocks() throws {
+        let entry = try XCTUnwrap(NFKMLXCatalogImage.fluxEntries.first)
+        let recipe = NFKMLXFactsRecipe(entry: entry, profile: NFKMLXLoadProfile.profile(for: entry))
+        let row = measurement(tensorBytes: ["text_encoder": ["BF16": 1000], "text_encoder_2": ["BF16": 2600],
+                                            "transformer": ["BF16": 5900], "vae": ["F32": 300]],
+                              layers: ["text_encoder": NFKMLXMeasuredLayers(count: 12, largestBytes: ["BF16": 80],
+                                                                            totalBytes: ["BF16": 960]),
+                                       "text_encoder_2": NFKMLXMeasuredLayers(count: 24, largestBytes: ["BF16": 102],
+                                                                              totalBytes: ["BF16": 2400]),
+                                       "transformer": NFKMLXMeasuredLayers(count: 57, largestBytes: ["BF16": 100],
+                                                                           totalBytes: ["BF16": 5700])])
+        let facts = try XCTUnwrap(NFKMLXVariantFacts(row, plan: NFKMLXLoadPlan.plan(for: entry), converted: false,
+                                                     recipe: recipe, estimatesStoredBytes: false)).facts
+        XCTAssertEqual(facts.stages.map(\.identifier), ["text_encoder", "transformer"])
+        let text = facts.stages[0], pipeline = facts.stages[1]
+        XCTAssertEqual(text.layerCount, 23, "T5-XXL's blocks less block 0")
+        XCTAssertEqual(text.largestLayerByteCountByPrecision[NFKModelPrecisionFloat32]?.intValue, 204)
+        XCTAssertEqual(text.layerByteCountByPrecision[NFKModelPrecisionFloat32]?.intValue, 2 * (2400 - 102))
+        // CLIP-L as stored and T5-XXL at the float32 it loads at.
+        XCTAssertEqual(text.byteCountByPrecision[NFKMLXVariantFacts.loadedPrecision]?.intValue, 1000 + 5200)
+        XCTAssertEqual(pipeline.layerCount, 57)
+        XCTAssertEqual(pipeline.layerByteCountByPrecision[NFKModelPrecisionCheckpoint]?.intValue, 5700)
+    }
+
     // Wan's precision option converts its transformer alone: the transformer stage's figure at each precision
     // holds the transformer at it and the VAE at the float32 the plan gives it, while the text encoder's
     // stage, which holds no converted directory, keeps every figure as before.

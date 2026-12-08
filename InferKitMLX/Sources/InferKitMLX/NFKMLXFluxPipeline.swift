@@ -94,6 +94,9 @@ public final class NFKMLXFluxPipeline {
                                                 timestep: t, guidance: guidanceValue, imageIds: imageIds)
             packed = scheduler.step(velocity: prediction, sample: packed, index: index)
             eval(packed)
+            if holder.transformer.layerStream?.readFailure != nil {
+                break
+            }
         }
 
         let unpacked = Self.unpack(packed, channels: latentChannels, height: latentHeight, width: latentWidth)
@@ -102,5 +105,11 @@ public final class NFKMLXFluxPipeline {
         let image = holder.vae.decode(nhwc)
         eval(image)
         return image
+    }
+
+    /// Throws the first failed read of a streamed transformer block since the last check, and clears it.
+    /// A denoising loop stops at the step that met it, so the image it returns is not the prompt's.
+    func verifyStream() throws {
+        try holder.transformer.verifyStream()
     }
 }

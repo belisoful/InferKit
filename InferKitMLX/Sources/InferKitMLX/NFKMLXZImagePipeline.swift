@@ -119,15 +119,26 @@ public final class NFKMLXZImagePipeline {
             }
             let ditT = MLXArray([(train - scheduler.timesteps[index]) / train])
             let input = latent.asType(dtype)
-            var prediction = holder.transformer(input, capFeats: promptEmbeds, t: ditT).asType(.float32)
-            if let negativeEmbeds {
-                let unconditioned = holder.transformer(input, capFeats: negativeEmbeds, t: ditT).asType(.float32)
+            let captions = [promptEmbeds] + (negativeEmbeds.map { [$0] } ?? [])
+            let predictions = holder.transformer.velocities(input, captions: captions, t: ditT)
+            var prediction = predictions[0].asType(.float32)
+            if predictions.count > 1 {
+                let unconditioned = predictions[1].asType(.float32)
                 prediction = prediction + guidance * (prediction - unconditioned)
             }
             latent = scheduler.step(velocity: -prediction, sample: latent, index: index)
             eval(latent)
+            if holder.transformer.layerStream?.readFailure != nil {
+                break
+            }
         }
         return latent
+    }
+
+    /// Throws the first failed read of a streamed transformer layer since the last check, and clears it.
+    /// A denoising loop stops at the step that met it, so the image it returns is not the prompt's.
+    func verifyStream() throws {
+        try holder.transformer.verifyStream()
     }
 
     /// Decodes a latent `[C, 1, H, W]` into an image `[1, H, W, 3]` in `[-1, 1]` at ``pixelsPerLatent``. Flux latents are

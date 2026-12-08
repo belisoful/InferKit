@@ -9025,6 +9025,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 30574534158,
+                "residentBytes" : 30574534158
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -9070,7 +9078,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "FLUX.1 [dev] steered by a union ControlNet to follow a control image.",
@@ -9335,6 +9344,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 23970620942,
+                "residentBytes" : 23970620942
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -9390,7 +9407,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A guidance-distilled rectified-flow transformer that draws an image from a prompt.",
@@ -9623,6 +9641,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 23950160934,
+                "residentBytes" : 23950160934
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -9678,7 +9704,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer distilled to draw an image from a prompt in four steps.",
@@ -101596,6 +101623,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 15938616320,
+                "residentBytes" : 8044936192
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -101662,7 +101697,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A distilled single-stream diffusion transformer that draws an image from a prompt in nine steps.",
@@ -101696,6 +101732,17 @@
                   "loaded" : 12477456838
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 361820672,
+                  "checkpoint" : 723641344,
+                  "float32" : 723641344
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 10854620160,
+                  "checkpoint" : 21709240320,
+                  "float32" : 21709240320
+                },
+                "layerCount" : 30,
                 "title" : "transformer, vae"
               }
             ]
@@ -101924,6 +101971,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 15938616320,
+                "residentBytes" : 8044936192
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -101977,7 +102032,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A single-stream diffusion transformer that draws an image from a prompt.",
@@ -102011,6 +102067,17 @@
                   "loaded" : 12477456838
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 361820672,
+                  "checkpoint" : 361820672,
+                  "float32" : 723641344
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 10854620160,
+                  "checkpoint" : 10854620160,
+                  "float32" : 21709240320
+                },
+                "layerCount" : 30,
                 "title" : "transformer, vae"
               }
             ]

@@ -204,8 +204,8 @@ public final class NFKMLXSD3Generator: NSObject {
 
     /// ``generator(directoryURL:residency:)`` with `adapters` held beside the transformer at their strengths,
     /// read by ``NFKMLXDiTAdapters``. A staged release holds them again each time it loads the transformer, so
-    /// a misfit surfaces at the first image; a resident one at construction. A plan that streams transformer
-    /// blocks is refused.
+    /// a misfit surfaces at the first image; a resident one at construction. The plan counts the adapters'
+    /// detours beside the transformer, and a streamed block's detours stay resident while its weights stream.
     static func generator(directoryURL: URL, residency: NFKMLXResidency,
                           adapters: [(url: URL, strength: Float)]) throws -> NFKMLXSD3Generator {
         try generator(directoryURL: directoryURL, residency: residency, budget: NFKMLXResidencyBudget.current(),
@@ -244,7 +244,8 @@ public final class NFKMLXSD3Generator: NSObject {
         let transformer = try NFKMLXSD3TransformerNet.footprint(directory: directory("transformer"), precision: .checkpoint,
                                                                 converting: .bfloat16)
         let pipelineFootprint = NFKMLXStageFootprint(
-            bytes: transformer.bytes + (try NFKMLXStageWeights.bytes(inDirectory: directory("vae"), holding: .float32)),
+            bytes: transformer.bytes + (try NFKMLXStageWeights.bytes(inDirectory: directory("vae"), holding: .float32))
+                + NFKMLXDiTAdapters.heldBytes(adapters, dtype: .bfloat16),
             layerBytes: transformer.layerBytes)
         let plan = try NFKMLXResidencyBudget.plan(
             [NFKMLXStageFootprint(bytes: clipBytes + (try t5Bytes(.bfloat16)),
@@ -253,9 +254,6 @@ public final class NFKMLXSD3Generator: NSObject {
             residency: residency, budget: budget)
         let streamed = plan.streams(1)
             ? Set(plan.heldLayers(1, of: pipelineFootprint).upperBound ..< transformer.layerBytes.count) : []
-        guard adapters.isEmpty || streamed.isEmpty else {
-            throw NFKMLXError.unsupportedConfiguration(NFKMLXDiTAdapters.sd3StreamRefusal)
-        }
         let t5InFloat32 = plan.widens(0)
         let generator = NFKMLXSD3Generator(
             resident: plan.holdsStagesResident, tokenizerL: tokenizerL, tokenizerG: tokenizerG, segmenter: segmenter,

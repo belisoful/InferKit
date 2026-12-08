@@ -95,8 +95,16 @@ public final class NFKMLXLayerStream: @unchecked Sendable {
     private var pending = [Int: NFKMLXPendingLayer]()
     private var failure: Error?
     private var placeholders = [Int: [(String, MLXArray)]]()
+    /// Each streamed layer's module path, ending in a dot, from the root of the network whose layers the
+    /// stream was vacated from.
+    private(set) var layerPaths = [Int: String]()
     private var readBytes = 0
     private var readSeconds = 0.0
+
+    /// Whether the last streamed layer's turn starts reading the first, ready for the next pass; true by
+    /// default. A network that runs once per use, such as a text encoder in a staged pipeline, sets it
+    /// false and calls ``prime()`` as each pass starts, so between passes the stream holds no layer.
+    var readsAheadAcrossPasses = true
 
     /// Opens the release's weight files for the tensors of `layers`.
     ///
@@ -147,6 +155,25 @@ public final class NFKMLXLayerStream: @unchecked Sendable {
         tensors[index]?.first { $0.name == name }?.shape
     }
 
+    /// The shape and element type the parameter at `path` takes when it is installed, `path` naming it from the
+    /// root of the network the stream's layers were vacated from; nil where the stream does not read it.
+    func installed(parameterAt path: String) -> (shape: [Int], dtype: DType)? {
+        for (index, prefix) in layerPaths where path.hasPrefix(prefix) {
+            let name = String(path.dropFirst(prefix.count))
+            guard let tensor = tensors[index]?.first(where: { $0.name == name }) else { continue }
+            return (tensor.shape, installedType(of: tensor.dtype))
+        }
+        return nil
+    }
+
+    /// The element type a tensor stored as `stored` is installed at.
+    private func installedType(of stored: DType) -> DType {
+        if let conversion, stored.isFloatingPoint {
+            return conversion
+        }
+        return precision == .float32 && (stored == .float16 || stored == .bfloat16) ? .float32 : stored
+    }
+
     /// The bytes one pass reads: every streamed layer's tensors as stored.
     public var bytesPerPass: Int {
         tensors.values.reduce(0) { total, layer in total + layer.reduce(0) { $0 + $1.entry.byteCount } }
@@ -195,7 +222,7 @@ public final class NFKMLXLayerStream: @unchecked Sendable {
         lock.lock()
         pending[index] = nil
         lock.unlock()
-        if let position = layers.firstIndex(of: index) {
+        if let position = layers.firstIndex(of: index), readsAheadAcrossPasses || position + 1 < layers.count {
             schedule(layers[(position + 1) % layers.count])
         }
         do {
@@ -203,13 +230,11 @@ public final class NFKMLXLayerStream: @unchecked Sendable {
                 let array = MLXArray(rawPointer: buffer.pointer, buffer.shape, dtype: buffer.dtype) {
                     free(buffer.pointer)
                 }
-                if let conversion, buffer.dtype.isFloatingPoint {
-                    return (buffer.name, buffer.dtype == conversion ? array : array.asType(conversion))
-                }
-                let widens = precision == .float32 && (buffer.dtype == .float16 || buffer.dtype == .bfloat16)
-                return (buffer.name, widens ? array.asType(.float32) : array)
+                let type = installedType(of: buffer.dtype)
+                return (buffer.name, type == buffer.dtype ? array : array.asType(type))
             }
             try NFKMLXWeights.apply(arrays, to: module, strict: false)
+            NFKMLXAdapterLayers.followWeights(in: module)
             return true
         } catch {
             lock.lock()
@@ -224,15 +249,18 @@ public final class NFKMLXLayerStream: @unchecked Sendable {
     func release(_ index: Int, from module: Module, after outputs: [MLXArray]) {
         eval(outputs)
         module.update(parameters: ModuleParameters.unflattened(empty(index, module: module)))
+        NFKMLXAdapterLayers.followWeights(in: module)
     }
 
     /// Replaces a freshly built layer's parameters the release holds with empty placeholders, so the
     /// random weights its initializer described are dropped before anything evaluates them, and returns
-    /// those placeholders. A parameter the release does not hold (an adapter's) stays resident.
+    /// those placeholders. A parameter the release does not hold (an adapter's) stays resident, and so do the
+    /// detours of held adapters, which are no parameters.
     @discardableResult
     func vacate(_ index: Int, module: Module) -> [(String, MLXArray)] {
         let placeholders = empty(index, module: module)
         module.update(parameters: ModuleParameters.unflattened(placeholders))
+        NFKMLXAdapterLayers.followWeights(in: module)
         return placeholders
     }
 
@@ -466,12 +494,25 @@ extension NFKMLXLayerStream {
                          layerOf: (String) -> (layer: Int, name: String)?,
                          shaping: (String, [Int]) -> [Int] = { $1 }) throws
         -> (stream: NFKMLXLayerStream, placeholders: [(String, MLXArray)])? {
+        try vacating(streamed, of: layers, keyPrefix: { "\(prefix)\($0)." }, directory: directory, precision: precision,
+                     converting: conversion, layerOf: layerOf, shaping: shaping)
+    }
+
+    /// ``vacating(_:of:prefix:directory:precision:converting:layerOf:shaping:)`` for layers that span
+    /// more than one stack, such as FLUX.1's double and single blocks under one index: each placeholder
+    /// is named `keyPrefix` of its layer index followed by its name inside the layer.
+    static func vacating(_ streamed: Set<Int>, of layers: [Module], keyPrefix: (Int) -> String, directory: URL,
+                         precision: NFKMLXWeightPrecision, converting conversion: DType? = nil,
+                         layerOf: (String) -> (layer: Int, name: String)?,
+                         shaping: (String, [Int]) -> [Int] = { $1 }) throws
+        -> (stream: NFKMLXLayerStream, placeholders: [(String, MLXArray)])? {
         guard !streamed.isEmpty else { return nil }
         let stream = try streaming(directory: directory, layers: streamed, precision: precision,
                                    converting: conversion, layerOf: layerOf, shaping: shaping)
         var placeholders = [(String, MLXArray)]()
         for index in streamed.sorted() {
-            placeholders += stream.vacate(index, module: layers[index]).map { ("\(prefix)\(index).\($0)", $1) }
+            stream.layerPaths[index] = keyPrefix(index)
+            placeholders += stream.vacate(index, module: layers[index]).map { (keyPrefix(index) + $0, $1) }
         }
         return (stream, placeholders)
     }

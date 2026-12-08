@@ -267,6 +267,11 @@ final class NFKMLXT5EncoderNet: Module {
 
     let configuration: NFKMLXT5Configuration
 
+    /// The reader of the blocks a streamed load leaves in the release, read in their turn on every pass;
+    /// nil where every block is held. A pass reads its first streamed block when it starts and reads
+    /// nothing ahead past its last, so between passes the stream holds no block.
+    var layerStream: NFKMLXLayerStream?
+
     init(_ c: NFKMLXT5Configuration) {
         configuration = c
         _shared.wrappedValue = Embedding(embeddingCount: c.vocabularySize, dimensions: c.dModel)
@@ -284,11 +289,28 @@ final class NFKMLXT5EncoderNet: Module {
         // umT5 gives every layer its own bias; plain T5 shares block 0's across the stack.
         let sharedBias = configuration.perLayerBias ? nil
             : encoder.block[0].selfAttention.attention.computeBias(length)
-        for block in encoder.block {
-            let bias = sharedBias ?? block.selfAttention.attention.computeBias(length)
-            hidden = block(hidden, bias: mask.map { bias + Self.padding($0, dtype: bias.dtype) } ?? bias)
+        if layerStream?.readFailure == nil {
+            layerStream?.prime()
+        }
+        for (index, block) in encoder.block.enumerated() {
+            guard let output = NFKMLXLayerStream.run(layerStream, layer: block, index: index, {
+                let bias = sharedBias ?? block.selfAttention.attention.computeBias(length)
+                return block(hidden, bias: mask.map { bias + Self.padding($0, dtype: bias.dtype) } ?? bias)
+            }, keeping: { [$0] }) else {
+                continue
+            }
+            hidden = output
         }
         return encoder.finalLayerNorm(hidden)
+    }
+
+    /// Throws the first failed read of a streamed block, and clears it so the next pass reads every
+    /// block again. Every pass after a failed read skips every block, so a caller holding a streamed
+    /// encoder checks after each encoding. Nothing is thrown where every block is held.
+    func verifyStream() throws {
+        guard let stream = layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
     }
 
     /// The additive padding mask `[B, 1, 1, S]` in `dtype`. The fused attention takes a mask only in the
@@ -325,6 +347,21 @@ public final class NFKMLXT5Encoder: NSObject {
         eval(embedding)
         return embedding
     }
+
+    /// Throws the first failed read of a block the encoder streams, and clears it so the next encoding
+    /// reads every block again. An encoding after a failed read skips every block, so a caller holding a
+    /// streamed encoder checks after each one. Nothing is thrown where every block is held.
+    /// Introduced in InferKit 0.4.0.
+    public func verifyStream() throws {
+        try holder.net.verifyStream()
+    }
+
+    /// How many blocks the encoder leaves in the release, read in their turn on every encoding; 0 where
+    /// every block is held. Introduced in InferKit 0.4.0.
+    public var streamedLayerCount: Int { layerStream?.layers.count ?? 0 }
+
+    /// The reader of the blocks the encoder leaves in the release; nil where every block is held.
+    var layerStream: NFKMLXLayerStream? { holder.net.layerStream }
 
     /// Builds the encoder from a downloaded release directory (sharded diffusers safetensors).
     public static func encoder(configuration: NFKMLXT5Configuration = .xxl, directory: URL) throws -> NFKMLXT5Encoder {
@@ -363,13 +400,59 @@ public final class NFKMLXT5Encoder: NSObject {
     /// Loads a checkpoint. All weights are at most 2-D, so no transpose applies; the module keys mirror
     /// the reference's `T5EncoderModel`.
     ///
-    /// - Parameter dtype: a floating type to hold the weights in, in place of `precision`'s: a release
-    ///   stored at float32 (umT5-XXL, 22.7 GB) loads at bfloat16 in half the memory, the precision the
-    ///   reference pipelines run it at.
+    /// - Parameters:
+    ///   - dtype: a floating type to hold the weights in, in place of `precision`'s: a release stored at
+    ///     float32 (umT5-XXL, 22.7 GB) loads at bfloat16 in half the memory, the precision the reference
+    ///     pipelines run it at.
+    ///   - streamed: the blocks left in the release and read in their turn on every pass
+    ///     (``NFKMLXT5EncoderNet/layerStream``), at the values a held load gives them. Block 0 of a plain
+    ///     T5 stays held, since its relative-position table gives every block its bias.
     static func loadWeights(into net: NFKMLXT5EncoderNet, from directory: URL,
-                            precision: NFKMLXWeightPrecision = .float32, dtype: DType? = nil) throws {
-        let arrays = try dtype.map { try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: $0) }
-            ?? NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
-        try NFKMLXWeights.apply(arrays, to: net)
+                            precision: NFKMLXWeightPrecision = .float32, dtype: DType? = nil,
+                            streamed: Set<Int> = []) throws {
+        guard net.configuration.perLayerBias || !streamed.contains(0) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "T5 block 0 carries the relative-position table every block's bias comes from, so it is held")
+        }
+        let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.encoder.block.map { $0 as Module },
+                                                     prefix: blockPrefix, directory: directory, precision: precision,
+                                                     converting: dtype, layerOf: block(ofKey:))
+        let held: (String) -> String? = { key in
+            block(ofKey: key).map { streamed.contains($0.layer) } == true ? nil : key
+        }
+        let arrays = try dtype.map { try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: $0, remap: held) }
+            ?? NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
+        try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net)
+        vacated?.stream.readsAheadAcrossPasses = false
+        net.layerStream = vacated?.stream
+    }
+
+    /// The checkpoint prefix of the encoder's blocks.
+    static let blockPrefix = "encoder.block."
+
+    /// The block a checkpoint key under `encoder.block.` belongs to and its name inside the block, or nil
+    /// for a key outside the blocks.
+    static func block(ofKey key: String) -> (layer: Int, name: String)? {
+        guard key.hasPrefix("encoder.") else { return nil }
+        return NFKMLXLayerStream.layer(ofDecoderName: String(key.dropFirst("encoder.".count)), layersKey: "block")
+    }
+
+    /// What a release directory's encoder holds with every floating tensor at `dtype`, read from its shard
+    /// headers. The blocks from 1 on are the repeated layers, in order, and a stream may leave them in the
+    /// release: layer `i` is block `i + 1`. Block 0, the embedding, and the final norm are held.
+    /// transformers' `encoder.embed_tokens` copy of the embedding is not counted, since the network holds
+    /// the embedding once.
+    static func footprint(directory: URL, dtype: DType) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: .checkpoint, converting: dtype,
+                                        includes: { !$0.hasPrefix("encoder.embed_tokens.") },
+                                        layerOf: { key in block(ofKey: key).flatMap { $0.layer > 0 ? $0.layer - 1 : nil } })
+    }
+
+    /// The blocks a load leaves in the release where `plan` streams the stage at `index`, whose repeated
+    /// layers are the encoder's ``footprint(directory:dtype:)`` layers: the blocks past those the plan
+    /// holds, numbered as the encoder numbers them. Empty where the stage does not stream.
+    static func streamedBlocks(_ plan: NFKMLXResidencyPlan, stage index: Int, footprint: NFKMLXStageFootprint) -> Set<Int> {
+        guard plan.streams(index) else { return [] }
+        return Set((plan.heldLayers(index, of: footprint).upperBound ..< footprint.layerBytes.count).map { $0 + 1 })
     }
 }

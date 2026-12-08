@@ -2298,6 +2298,36 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // velocity compares apart from the bfloat16 distance between the two transformers.
     func testFluxHeldAdaptersMatchTheReference() throws {
         try requireMLXRuntime()
+        let record = try fluxAdapterRecord()
+        let velocities = try fluxAdapterVelocities(record, streamed: [])
+        try assertFluxAdapters("flux-adapters", velocities, record: record)
+    }
+
+    // testFluxHeldAdaptersMatchTheReference with six blocks streamed, three double and three single, the
+    // adapters' detours held beside them: the held transformer's velocities, element for element, at the
+    // record's strengths and at 0, and the record's bars.
+    func testStreamedFluxHeldAdaptersMatchTheReference() throws {
+        try requireMLXRuntime()
+        let record = try fluxAdapterRecord()
+        let held = try fluxAdapterVelocities(record, streamed: [])
+        NFKMLXGPU.clearCache()
+        let streamed = try fluxAdapterVelocities(record, streamed: [2, 9, 18, 19, 37, 56])
+        XCTAssertEqual(abs(streamed.adapted - held.adapted).max().item(Float.self), 0,
+                       "the streamed velocity at the record's strengths is the held one")
+        XCTAssertEqual(abs(streamed.base - held.base).max().item(Float.self), 0,
+                       "the streamed velocity with every adapter at 0 is the held one")
+        try assertFluxAdapters("flux-adapters-streamed", streamed, record: record)
+    }
+
+    /// The FLUX.1 adapter record with the release and the adapters it was made over.
+    private struct FluxAdapterRecord {
+        let arrays: [String: MLXArray]
+        let release: URL
+        let adapters: [URL]
+        let strengths: [Float]
+    }
+
+    private func fluxAdapterRecord() throws -> FluxAdapterRecord {
         guard let path = config["IK_PARITY_FLUX_ADAPTERS"], let release = config["IK_VAL_FLUX_SCHNELL"],
               let realism = config["IK_VAL_LORA_FLUX_SUPER_REALISM"], let hyper = config["IK_VAL_HYPER_FLUX_8STEP_LORA"] else {
             throw XCTSkip("set IK_PARITY_FLUX_ADAPTERS, IK_VAL_FLUX_SCHNELL, IK_VAL_LORA_FLUX_SUPER_REALISM, and "
@@ -2307,11 +2337,20 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let strengths = try XCTUnwrap(arrays["strengths"]).asArray(Float.self)
         let adapters = [URL(fileURLWithPath: realism), URL(fileURLWithPath: hyper)]
         XCTAssertEqual(strengths.count, adapters.count, "the record holds one strength per adapter")
-        let directory = URL(fileURLWithPath: release)
+        return FluxAdapterRecord(arrays: arrays, release: URL(fileURLWithPath: release), adapters: adapters,
+                                 strengths: strengths)
+    }
+
+    /// The released [schnell] transformer's velocity on the record's inputs with its adapters held, `streamed`
+    /// blocks left in the release: at the record's strengths, and with every adapter at 0.
+    private func fluxAdapterVelocities(_ record: FluxAdapterRecord,
+                                       streamed: Set<Int>) throws -> (adapted: MLXArray, base: MLXArray) {
+        let arrays = record.arrays
         let net = NFKMLXFluxTransformerNet(try NFKMLXFluxTransformerNet.configuration(
-            fromHuggingFace: directory.appendingPathComponent("config.json")))
-        try NFKMLXFluxTransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint)
-        try NFKMLXFluxAdapters.hold(zip(adapters, strengths).map { (url: $0, strength: $1) }, in: net)
+            fromHuggingFace: record.release.appendingPathComponent("config.json")))
+        try NFKMLXFluxTransformerNet.loadWeights(into: net, from: record.release, precision: .checkpoint,
+                                                 streamed: streamed)
+        try NFKMLXFluxAdapters.hold(zip(record.adapters, record.strengths).map { (url: $0, strength: $1) }, in: net)
 
         func velocity(at run: [Float]) throws -> MLXArray {
             let output = try NFKMLXAdapterRun.$strengths.withValue(run) {
@@ -2324,16 +2363,23 @@ final class NFKMLXReferenceParityTests: XCTestCase {
             eval(output)
             return output.asType(.float32)
         }
+        let velocities = (adapted: try velocity(at: record.strengths), base: try velocity(at: record.strengths.map { _ in 0 }))
+        try net.verifyStream()
+        return velocities
+    }
+
+    /// Holds FLUX.1 adapter velocities to the record's bars.
+    private func assertFluxAdapters(_ label: String, _ velocities: (adapted: MLXArray, base: MLXArray),
+                                    record: FluxAdapterRecord) throws {
         func values(_ array: MLXArray) -> [Double] { array.reshaped([-1]).asArray(Float.self).map(Double.init) }
-        let reference = try XCTUnwrap(arrays["output"])
-        let referenceBase = try XCTUnwrap(arrays["base_output"])
-        let adapted = try velocity(at: strengths)
-        let base = try velocity(at: strengths.map { _ in 0 })
+        let reference = try XCTUnwrap(record.arrays["output"])
+        let referenceBase = try XCTUnwrap(record.arrays["base_output"])
+        let (adapted, base) = velocities
         let similarity = cosine(values(adapted), values(reference))
         let baseSimilarity = cosine(values(base), values(referenceBase))
         let change = cosine(values(adapted - base), values(reference - referenceBase))
         let control = cosine(values(base), values(reference))
-        print("VALIDATION PARITY flux-adapters: strengths \(strengths), velocity cosine \(similarity); base transformer "
+        print("VALIDATION PARITY \(label): strengths \(record.strengths), velocity cosine \(similarity); base transformer "
               + "\(baseSimilarity); the adapters' change to the velocity, cosine \(change); control at strength 0 \(control)")
         XCTAssertLessThan(control, similarity, "the record tells the adapted transformer from the base")
         XCTAssertGreaterThan(similarity, 0.99999)
@@ -2388,9 +2434,11 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     /// `base_output`) and at float32 (`output_f32`, `base_output_f32`). `forward` runs the port with the adapters at
     /// the run strengths it is given, in the reference's layout. For the adapted output, the base, and the
     /// adapters' change, the port's 1 − cosine against the float32 reference stays inside the reference's own
-    /// bfloat16 1 − cosine against it. The bfloat16-to-bfloat16 cosines are printed for information.
+    /// bfloat16 1 − cosine against it. The bfloat16-to-bfloat16 cosines are printed for information. Returns the
+    /// output at the record's strengths and with every adapter at 0.
+    @discardableResult
     private func assertInsideBFloat16Floor(_ label: String, arrays: [String: MLXArray],
-                                           forward: () throws -> MLXArray) throws {
+                                           forward: () throws -> MLXArray) throws -> (adapted: MLXArray, base: MLXArray) {
         let strengths = try XCTUnwrap(arrays["strengths"]).asArray(Float.self)
         func run(at values: [Float]) throws -> MLXArray {
             let result = try NFKMLXAdapterRun.$strengths.withValue(values) { try forward() }
@@ -2419,6 +2467,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         }
         print("VALIDATION PARITY \(label): strengths \(strengths), control at strength 0 "
               + "\(cosine(values(base), values(reference32)))")
+        return (adapted, base)
     }
 
     // Two released FLUX.2 [klein] 4B adapters held beside the released transformer at their own strengths, one in
@@ -2479,6 +2528,40 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // output, for the base, and for the adapters' change.
     func testZImageHeldAdaptersMatchTheReference() throws {
         try requireMLXRuntime()
+        let (arrays, net) = try zImageAdapterTransformer(streamed: [])
+        try assertInsideBFloat16Floor("zimage-adapters", arrays: arrays) { try zImageVelocity(net, arrays: arrays) }
+    }
+
+    // testZImageHeldAdaptersMatchTheReference with five of the thirty main layers streamed, the adapters'
+    // detours held beside them: the held transformer's outputs, element for element, at the record's strengths
+    // and at 0, inside the same bfloat16 floor.
+    func testStreamedZImageHeldAdaptersMatchTheReference() throws {
+        try requireMLXRuntime()
+        let held: (adapted: MLXArray, base: MLXArray) = try {
+            let (arrays, net) = try zImageAdapterTransformer(streamed: [])
+            let strengths = try XCTUnwrap(arrays["strengths"]).asArray(Float.self)
+            func run(_ values: [Float]) throws -> MLXArray {
+                let output = try NFKMLXAdapterRun.$strengths.withValue(values) { try zImageVelocity(net, arrays: arrays) }
+                eval(output)
+                return output.asType(.float32)
+            }
+            return (try run(strengths), try run(strengths.map { _ in 0 }))
+        }()
+        NFKMLXGPU.clearCache()
+        let (arrays, net) = try zImageAdapterTransformer(streamed: [1, 8, 15, 22, 29])
+        let streamed = try assertInsideBFloat16Floor("zimage-adapters-streamed", arrays: arrays) {
+            try zImageVelocity(net, arrays: arrays)
+        }
+        try net.verifyStream()
+        XCTAssertEqual(abs(streamed.adapted - held.adapted).max().item(Float.self), 0,
+                       "the streamed output at the record's strengths is the held one")
+        XCTAssertEqual(abs(streamed.base - held.base).max().item(Float.self), 0,
+                       "the streamed output with every adapter at 0 is the held one")
+    }
+
+    /// The Z-Image adapter record and the released Turbo transformer at bfloat16 with the record's adapters held,
+    /// `streamed` main layers left in the release.
+    private func zImageAdapterTransformer(streamed: Set<Int>) throws -> ([String: MLXArray], NFKMLXZImageTransformerNet) {
         guard let path = config["IK_PARITY_ZIMAGE_ADAPTERS"], let release = config["IK_VAL_Z_IMAGE_TURBO"],
               let pixelArt = config["IK_VAL_LORA_ZIMAGE_TURBO_PIXEL_ART"],
               let realism = config["IK_VAL_LORA_ZIMAGE_TURBO_REALISM"] else {
@@ -2492,13 +2575,14 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let directory = URL(fileURLWithPath: release).appendingPathComponent("transformer")
         let net = NFKMLXZImageTransformerNet(try NFKMLXZImageRelease.transformerConfiguration(
             fromHuggingFace: directory.appendingPathComponent("config.json")))
-        try NFKMLXZImageRelease.loadTransformer(into: net, fromDirectory: directory, dtype: .bfloat16)
+        try NFKMLXZImageRelease.loadTransformer(into: net, fromDirectory: directory, dtype: .bfloat16, streamed: streamed)
         try NFKMLXDiTAdapters.hold(zip(adapters, strengths).map { (url: $0, strength: $1) }, in: net)
+        return (arrays, net)
+    }
 
-        try assertInsideBFloat16Floor("zimage-adapters", arrays: arrays) {
-            net(try XCTUnwrap(arrays["latent"]).asType(.bfloat16),
-                capFeats: try XCTUnwrap(arrays["cap_feats"]).asType(.bfloat16), t: try XCTUnwrap(arrays["timestep"]))
-        }
+    private func zImageVelocity(_ net: NFKMLXZImageTransformerNet, arrays: [String: MLXArray]) throws -> MLXArray {
+        net(try XCTUnwrap(arrays["latent"]).asType(.bfloat16),
+            capFeats: try XCTUnwrap(arrays["cap_feats"]).asType(.bfloat16), t: try XCTUnwrap(arrays["timestep"]))
     }
 
     // Two adapters run_reference.py made over the released SD3.5 Medium transformer, a PEFT save_pretrained

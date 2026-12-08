@@ -708,6 +708,27 @@ arithmetic as before.
   (`testUMT5XXLInBFloat16…`, `testT5XXLInBFloat16…`, and their `BlockPieces` tests). The oracle reads
   each `tokenizer.json` as a fast tokenizer; Wan's `tokenizer/` ships only `spiece.model`, so its run
   takes the store's `umt5-tokenizer`.
+  FLUX.1 [schnell]'s T5-XXL (`text_encoder_2/`, stored bf16) has its own pair, `flux_t5_xxl_bf16` /
+  `flux_t5_xxl_f32` (`testFluxT5XXLInBFloat16…` and `testFluxT5XXLBlockPieces…`, `IK_VAL_FLUX_SCHNELL_FULL`),
+  taken with `IK_PROBE_TOKENIZER` at the release's `tokenizer_2/`, since its sibling `tokenizer/` is CLIP's:
+  isolated worst 0.017 of the floor (block 0), and the final norm 1.007 times the floor from float32
+  (2.283e-04 against the reference's 2.269e-04).
+  **Streaming (2026-12-07).** `NFKMLXT5EncoderNet` streams its blocks through `NFKMLXLayerStream`
+  (`layerStream`, `verifyStream()`, `NFKMLXT5Encoder.loadWeights(into:from:precision:dtype:streamed:)`). A plain T5
+  holds block 0, whose table gives every block its bias, and refuses a plan that streams it. umT5 streams any
+  block, and a streamed block computes its own bias after its read. `NFKMLXT5Encoder.footprint(directory:dtype:)`
+  lists blocks 1 on as the repeated layers (layer `i` is block `i + 1`) and counts block 0, the embedding, and
+  the final norm as held; it skips transformers' `encoder.embed_tokens` copy of the embedding.
+  `streamedBlocks(_:stage:footprint:)` turns a plan into block numbers. The stream sets
+  `NFKMLXLayerStream.readsAheadAcrossPasses` false: each encoding primes its first streamed block, and the last
+  streamed block reads none after it, so between encodings the encoder holds no streamed block and the next
+  stage of a staged pipeline loads beside nothing the encoder read. Streamed and held encodings agree bit for
+  bit at float32 and bf16, masked and unmasked, and a failed read throws once (`NFKMLXT5StreamingTests`).
+  FLUX.1 streams T5-XXL (the FLUX.1 entry's "T5-XXL streaming"); SD3, LTX-Video, and Wan hold it whole. On
+  FLUX.1 [schnell]'s T5-XXL at float32, blocks 16 to 23 streamed, on a short prompt
+  (`testTheSchnellT5XXLEncodesItsHeldValuesStreamedOnReleasedWeights`): max difference from held 0, 3,087,138,816
+  bytes per pass, the encoding 2.94 s streamed and 5.38 s held. The held encoding runs first, and its time
+  includes its lazy weight reads.
 - `NFKMLXFlowMatchScheduler` — the rectified-flow sampler (`FlowMatchEulerDiscreteScheduler`), the sampler
   LTX / Flux / SD3 / Wan / Z-Image use, a value type with no parameters. The schedule is a sigma ramp from
   1 to 0 with **dynamic resolution-dependent shifting** (a per-sequence-length `mu = base_shift + slope·
@@ -1228,7 +1249,10 @@ arithmetic as before.
   block read as its forward reaches it (`run_reference.py sd35_layerwise`; `SD35_CHECK=1` holds the
   four-block cut bit-identical to a whole load), `IK_VAL_SD35_LARGE_RELEASE` /
   `IK_PARITY_SD35_LARGE_LAYERWISE`: patch 0.99999999999983; block 0 image / text 0.99999999999985 / 0.99999999999954; block 37 image 0.99999999999595; worst seam block 35 text 0.99999999999481; velocity 0.99999999999879. The four-block cut streams to its held velocity
-  exactly.
+  exactly. Held adapters work beside streamed blocks, their detours counted in the pipeline stage ("Held
+  adapters beside streamed blocks" in the FLUX.1 entry). With a batch above one at half precision,
+  `NFKSD3Attention`'s output projections compute `matmul(x, layer.weight.T) + bias` directly, which skips any
+  detour on `to_out.0` and `to_add_out`, held or streamed; the generator runs each condition at a batch of one.
 - `NFKMLXFluxTransformerNet` — the FLUX.1 transformer (`FluxTransformer2DModel`, Black Forest Labs), the
   seventh DiT family. Two block kinds. The double-stream blocks (`transformer_blocks`) are MMDiT
   joint-attention blocks like SD3's, but concatenate `[text, image]` (text first, the opposite of SD3)
@@ -1257,6 +1281,58 @@ arithmetic as before.
   where the machine can hold it, not by default. The catalog measures `black-forest-labs/FLUX.1-dev` at
   `45d95c49` and `FLUX.1-schnell` at `169573f5`, Black Forest Labs' commits of 2026-11-19, which change
   `README.md` and no file the download fetches (`3de623fc` and `741f7c3c` before them).
+  **Streaming (2026-12-07).** The transformer streams blocks from both stacks under one index: the 19 double
+  blocks take 0 to 18 and the 38 single blocks 19 to 56 (`block(ofKey:doubleBlocks:)`,
+  `loadWeights(into:from:precision:converting:streamed:)`, `layerStream`, `verifyStream()`).
+  `NFKMLXLayerStream.vacating(_:of:keyPrefix:directory:precision:converting:layerOf:shaping:)` names each
+  placeholder under its own stack. A pass without a stream runs the forward unchanged, and a ControlNet's
+  residuals add after the block's turn. At bfloat16 a double block is 679,662,592 bytes and a single block
+  283,183,616 (the ControlNet's measured five and ten blocks total 6,230,149,120), so the 57 blocks are
+  23,674,566,656 bytes. `NFKMLXFlux.plan(directoryURL:configuration:heldBesideTransformer:residency:budget:)`
+  plans the pipeline stage (the transformer's files and the autoencoder, plus the ControlNet for
+  `NFKMLXFluxControlNetGenerator`) with the blocks as its layers. `.automatic` and `.streamed` hold the first
+  blocks that fit and stream the rest, so single blocks go first. `.resident`, `.staged`, and `.paged` hold the
+  transformer whole, and the stage bytes they plan with are the file sizes they planned with before. The stage
+  streams where Metal recommends a working set below about 33.2 GB (23.95 GB of transformer and autoencoder
+  files and the 4 GiB reserve, over the 0.85 share). By the planner's rule a 32 GB machine (26.8 GB) holds the
+  19 double blocks and 13 single blocks and reads 25 single blocks, 7.08 GB, per step. Measured on the released
+  [schnell] transformer (`testTheStreamedSchnellTransformerComputesItsHeldVelocityOnReleasedWeights`, blocks
+  12 to 56 streamed): max difference from held 0, cosine 0.9999952 against `IK_PARITY_FLUX_REAL`, 15,518,615,552 bytes
+  per pass read in 21.1 s, load and pass 36 s. The facade at 256 × 256, two steps, the first 12 blocks held
+  (`testTheSchnellFacadeDrawsThroughItsStreamedTransformer`, `IK_VAL_FLUX_SCHNELL_FULL`): 45 blocks
+  streamed, 15,518,615,552 bytes per step, both steps in 80 s. Held adapters
+  work beside streamed blocks (the shared mechanism is under "Held adapters beside streamed blocks" below). The
+  catalog offers `streamed` for
+  the three FLUX.1 entries and counts the layers of the `transformer` directory only, never the ControlNet held
+  beside it (`NFKMLXFactsRecipe.streamedStages`). The releases are gated and their transformer headers unread
+  (HTTP 403), so the layer facts wait on `measure.py --models flux.1-schnell,flux.1-dev,flux.1-controlnet` with
+  a valid `HF_TOKEN`. That measurement also reads T5-XXL's headers, and the load plan counts T5-XXL at the
+  float32 it loads at, about 19.3 GB with CLIP-L, above the 18.48 GB a 32 GB tier's plan holds. The factory
+  stages that stage without a refusal.
+  **T5-XXL streaming and the bf16 text encoder (2026-12-07).** `NFKMLXFlux.plan(directoryURL:configuration:
+  heldBesideTransformer:residency:budget:textEncoderType:)` returns an `NFKMLXFluxPlacement`. Its text-encoder
+  stage is CLIP-L's file and T5-XXL's footprint at `textEncoderType`, with T5-XXL's blocks 1 to 23 as its
+  layers, so `.automatic` and `.streamed` stream T5 where the stage does not fit and hold CLIP-L, the
+  embedding, and block 0. A plan that streams stages the release, so the stages load in turn, and the core
+  planner gives each streamed stage the budget less the reserve, that stage's streamed minimum, and the load
+  overhead, never the other stage's bytes. The T5 stream reads nothing ahead between prompts (the T5 entry's
+  "Streaming"), so a streamed text-encoder stage leaves nothing behind when the transformer loads.
+  `testEachStageStreamsAgainstTheBudgetBesideItAlone` holds the two streams to plans of each stage alone. At
+  float32 the stage is 19,295,386,976 bytes from the [schnell] headers: CLIP-L 246,144,352, the embedding, block 0, and
+  the final norm 1,298,194,432, and 23 blocks of 771,784,704. A 32 GB tier (18.485 GB beside the reserve) holds blocks
+  0 to 19 and reads blocks 20 to 23, 3,087,138,816 bytes, per prompt; the stage at bf16, 9,770,765,664 bytes,
+  fits whole. The facade and `NFKMLXFluxControlNetGenerator` check `verifyStream()` after each prompt, report
+  `streamedTextEncoderLayerCount` and `streamedTextEncoderBytesPerPass`, and the registry reports the streamed
+  residency where either stage streams. T5-XXL runs at float32 by default; the factories' `bfloat16TextEncoder`
+  (`fluxWithDirectoryURL:residency:bfloat16TextEncoder:error:`, `generatorWithDirectoryURL:controlNetDirectoryURL:
+  residency:bfloat16TextEncoder:error:`) loads it at bf16 and `encodesInFloat32` reports the choice. SD3's
+  widen-where-it-fits is not used: it would pick bf16 wherever float32 does not fit whole, where FLUX.1 holds
+  float32 and streams it. The catalog does not offer the bf16 text encoder until `flux_t5_xxl_bf16` passes (the
+  T5 entry); the option it then takes is a precision choice for the text-encoder stage, float32 the default,
+  with `fallbackPrecision` bfloat16, the decoder families' rule. The catalog names `text_encoder_2` among the
+  FLUX.1 streamed directories with `heldLayerCounts` of 1 for block 0, so the text-encoder stage counts T5's
+  layers and never CLIP-L's; with the headers unread the tiers stay refused, and `measure.py --models
+  flux.1-schnell,flux.1-dev,flux.1-controlnet` fills both stages' layer facts.
   **Held adapters (2026-11-05).** `NFKMLXFluxAdapters.hold` reads diffusers' `transformer.<layer>.lora_A` /
   `lora_B` (scaled by `lora_adapter_metadata` or a layer's `alpha`, else 1), kohya's `lora_unet_<layer>` and
   Black Forest Labs' `diffusion_model.<layer>`. The last two name the original model, through
@@ -1293,8 +1369,7 @@ arithmetic as before.
     `global_proj`, and `cross_attention_proj` Sequentials sit under the port's `layers.`, and the
     `preprocess_conv` / `postprocess_conv` adapters are refused (Conv1d in diffusers, held as Linear here).
     SANA: the 1×1 convolutions take a convolution detour; the depthwise `ff.conv_depth` is refused.
-  - SD3 refuses adapters while transformer blocks stream: an adapted layer wraps the base layer, and the stream
-    writes weights into the tree. LTX-Video holds diffusers' names as they are.
+  - LTX-Video holds diffusers' names as they are.
   Each generator holds the adapters inside its staged pipeline loader, so a stage load holds them again, and its
   backend runs the request's strengths (`NFKParameterAdapterStrengths`) around generation.
   Parity, against diffusers' loaders with `set_adapters` (or PEFT on the transformer where diffusers has none):
@@ -1316,6 +1391,43 @@ arithmetic as before.
   - Qwen-Image 2.1 holds no adapters yet. Its base transformer at bfloat16 sits 1.7% past the reference's own
     bfloat16 floor against float32 (`run_reference.py qwen_image_adapters`, which records both), so the
     adapters' measurement waits on localizing that rounding placement.
+  **Held adapters beside streamed blocks (2026-12-07).** FLUX.1, Z-Image, and SD3 hold adapters on a streamed
+  transformer through one mechanism in `NFKMLXAdapterLayers.swift` and `NFKMLXLayerStreaming.swift`:
+  - The base product. `NFKMLXAdaptedLinear` and `NFKMLXAdaptedConv2d` keep the layer they replace
+    (`detourList.base`) for its rounding: `NFKLinear` on a one-row half-precision input (every modulation),
+    `NFKConv2d`. A stream writes a block's weights into the adapted layer by key path, which leaves the base on
+    the old arrays. `followWeights()` hands the base the adapted layer's arrays where either identity changed,
+    at each forward, and the stream calls `NFKMLXAdapterLayers.followWeights(in:)` after `install`, `release`,
+    and `vacate`, so a block between its turns holds no weights through a base either. A held layer's arrays
+    never change, so its forward adds two identity comparisons.
+  - Detour shapes. `vacating` records each streamed layer's module path (`layerPaths`), and
+    `NFKMLXLayerStream.installed(parameterAt:)` returns a parameter's installed shape and type (the rule
+    `install` applies, `installedType(of:)`). `NFKMLXAdapterLayers.weightGeometry(of:at:stream:)` reads a
+    layer's own weight, or the stream's for an empty placeholder. `NFKMLXDiTAdapters.hold(_:in:layout:stream:)`
+    and `NFKMLXDecoderAdapters.detour` take the stream; the three families pass their `layerStream`.
+  - The plan. `NFKMLXDiTAdapters.heldBytes(_:dtype:)` counts every down and up half a file's header lists at
+    the type the transformer holds: FLUX.1's stored type (`NFKMLXFlux.storedFloatingType(inDirectory:)`),
+    bfloat16 for Z-Image and SD3. Each factory adds it to what it holds beside the transformer
+    (`heldBesideTransformer`, `NFKMLXZImageGenerator.plan`'s `heldBeside`, SD3's pipeline stage), so the
+    detours stay resident and the plan streams the blocks they leave no room for. A file that cannot be read
+    counts 0, and the hold reports it, at construction for a resident load and at the first image for a staged
+    one.
+  - A quantized layer of a streamed block refuses an adapter (`NFKMLXAdapterLayers.requireHeld`); none of the
+    three streams a quantized transformer. A convolution detour reads its geometry the same way, though no
+    streamed block of the three holds a convolution; SD3's patch embedding stays held.
+  Tests at tiny configurations, bit-identical (`NFKMLXFluxStreamingTests`, `NFKMLXZImageStreamingTests`,
+  `NFKMLXSD3StreamingTests`, fixtures in `NFKMLXStreamedAdapterTestSupport`): a streamed transformer with two
+  adapters (diffusers' layout plus kohya's or the original model's) against the held one at two loaded
+  strengths, three run strengths, and 0 (which is the unadapted transformer), at bfloat16 and float32, with
+  every streamed block's bases empty between turns and its modulations' bases still `NFKLinear`; adapters held
+  before `loadWeights(…streamed:)` vacates the blocks compute the same values. On released weights,
+  `testStreamedFluxHeldAdaptersMatchTheReference` (blocks 2, 9, 18, 19, 37, 56) and
+  `testStreamedZImageHeldAdaptersMatchTheReference` (main layers 1, 8, 15, 22, 29) compare the streamed
+  velocities with the held ones element for element and hold the held tests' bars. Streamed and held agree
+  bit for bit, adapted and base, so each streamed run reads its held figures. FLUX.1: velocity cosine
+  0.9999943, base 0.9999961, the adapters' change 0.9991019, control at strength 0 0.9953414. Z-Image, bf16
+  against the float32 reference over the reference's bf16 floor: output 0.934, base 0.785, change 0.850;
+  control at strength 0 0.9808577.
 - `NFKMLXFlux2TransformerNet` — the FLUX.2 transformer (`Flux2Transformer2DModel`, Black Forest Labs).
   It keeps FLUX.1's two block kinds and changes four things. MODULATION LIVES ON THE MODEL: three
   heads (`double_stream_modulation_img`, `…_txt`, `single_stream_modulation`) are evaluated once from
@@ -1644,7 +1756,9 @@ arithmetic as before.
   0.999969542751324, T5-XXL sequence 0.9995037142323825. A full generation loads the 24 GB transformer
   beside the encoders, past the working set of a 32 GB machine, so the whole-pipeline image is left to a
   machine that can hold it; the two halves — the text encoding above and the released transformer velocity
-  — are each measured.
+  — are each measured. A staged facade streams the transformer's blocks where the transformer and the
+  autoencoder do not fit together (the transformer entry's "Streaming"), reports them in
+  `streamedLayerCount` and `streamedBytesPerPass`, and throws a failed block read at the end of the image.
 - `NFKMLXSD3ControlNetNet` / `NFKMLXSD3ControlNetPipeline` — the Stable Diffusion 3 ControlNet
   (`SD3ControlNetModel`, Stability AI / InstantX), a partial copy of the MMDiT that steers a generation
   with a spatial control image (Canny, depth, pose, blur, tile). It runs the first N joint blocks over
@@ -1690,6 +1804,9 @@ arithmetic as before.
   base, two residuals of each kind) 0.9999999999999251; the hint variant's residuals ≥ 0.9999999999999913
   and injected velocity 0.9999999999999771. FLUX has no CFG (the guidance embedding), so the ControlNet
   runs once per step. Only the `input_hint_block`'s 4-D convolutions transpose to NHWC.
+  `NFKMLXFluxControlNetGenerator` holds the ControlNet whole beside the base transformer and streams the base's
+  blocks as `NFKMLXFlux` does (the transformer entry's "Streaming"). The ControlNet's own blocks stay held, and
+  the plan counts its 6.6 GB (Union-Pro) outside the streamed layers.
 
 ## End-to-end generators (Qwen-Image, Z-Image, SD3, LTX-Video, Wan)
 
@@ -1764,7 +1881,28 @@ glue had wrong before the oracle:
   `model.` keys and a tied head, so the ordinary language loader reads it.
 - Z-Image-Turbo's transformer shards are float32 (24.6 GB). The generator loads them at bfloat16 through
   `NFKMLXReleaseWeights.arrays(inDirectory:converting:)`, which evaluates in ~256 MB groups; the planner
-  weighs the stage with `NFKMLXStageWeights.bytes(inDirectory:holding:)`.
+  weighs the stage from the shard headers at bfloat16 (`NFKMLXZImageTransformerNet.footprint(directory:converting:)`),
+  which equals `NFKMLXStageWeights.bytes(inDirectory:holding:)`.
+- The transformer streams its 30 main `layers` (`NFKMLXZImageTransformerNet.loadWeights(into:from:dtype:streamed:)`,
+  `layerStream`). The two refiners of each kind stay held with the embedders and the final layer, which keeps
+  the stream's layer facts the ones `measure.py` records (the largest container, 30 layers, 361.8 MB each at
+  bfloat16). The generator plans its pipeline stage with the main layers as the stage's layers
+  (`NFKMLXZImageGenerator.plan(textEncoder:transformer:heldBeside:residency:budget:)`, the autoencoder and any
+  adapters' detours held beside the transformer):
+  `.automatic` streams where the transformer and the autoencoder do not fit whole, `.streamed` streams
+  explicitly, and `.resident`, `.staged`, and `.paged` keep the held placement. A direct load plans with no
+  load overhead, so a 32 GB Mac stages the release whole; a catalog load counts the variant's 7.9 GB
+  overhead, which the transformer stage (12.5 GB) does not fit beside, and streams. The 32 GB tier reads
+  `streamed 18273006533 fits` for Turbo and `streamed 18200212934 fits` for the base release, where both
+  read `staged 20371136966 refused` before. `velocities(_:captions:t:)` runs a guided step's two
+  predictions through each main layer in turn, each the value its own pass computes, so a streamed layer
+  is read once per step. `streamedBytesPerPass` counts the layers as the release stores them, float32 for
+  Turbo. The pipeline stops at the step that met a failed read, and the generator throws it. Held adapters
+  work beside streamed main layers ("Held adapters beside streamed blocks" in the FLUX.1 entry). Measured on
+  the released Turbo weights
+  (`NFKMLXZImageStreamingTests`, `IK_VAL_Z_IMAGE_TURBO`): the streamed transformer against the held one,
+  bit for bit with 20 of 30 main layers streamed (bf16, 14,472,826,880 bytes per pass, 76 s); the generator
+  through 10 streamed layers, a 256 × 256 image in two guided passes in 69 s at 7,236,413,440 bytes per pass.
 
 Stable Diffusion 3 (`NFKMLXSD3Generator`, `run_reference.py sd3_pipeline`, key `IK_PARITY_SD3_PIPELINE`,
 tokenizers `IK_VAL_CLIP_TOKENIZER` (a FLUX.1 release's `tokenizer/`), `IK_VAL_CLIP_BANG_TOKENIZER` (the store's

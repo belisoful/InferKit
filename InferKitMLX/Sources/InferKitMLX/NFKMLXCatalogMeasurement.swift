@@ -555,6 +555,9 @@ struct NFKMLXFactsRecipe {
     var streamedStages: Set<String> = []
     /// The repeated layers a streamed load holds whatever its budget.
     var heldLayerCount = 0
+    /// The repeated layers a streamed load holds whatever its budget, by streamed directory, where a
+    /// directory's count differs from ``heldLayerCount``.
+    var heldLayerCounts: [String: Int] = [:]
 
     init(stageIdentifier: String = "model", quantizes: Bool = false, pagesExperts: Bool = false,
          streamsLayers: Bool = false, keyValue: NFKMLXKeyValueRule? = nil, widenedStages: [String: String] = [:],
@@ -578,6 +581,7 @@ struct NFKMLXFactsRecipe {
         widenedStages = profile?.widenedStages ?? [:]
         streamedStages = profile?.streamedStages ?? []
         heldLayerCount = profile?.heldLayerCount ?? 0
+        heldLayerCounts = profile?.heldLayerCounts ?? [:]
     }
 }
 
@@ -611,19 +615,25 @@ struct NFKMLXVariantFacts {
             precisions[split.identifier] = precision
             let pageable = recipe.pagesExperts
                 ? Self.bytesByPrecision(loads, tensors: measurement.expertBytes, opaque: [:]) : [:]
+            // A stage that names its streamed directory takes its layers from that directory alone, so a
+            // network held beside it (FLUX.1's ControlNet, or CLIP-L beside T5-XXL) never counts as the
+            // streamed blocks.
+            let streamedLoads = loads.filter { recipe.streamedStages.contains($0.0) }
             let holdsBlocks = recipe.streamedStages.isEmpty || recipe.streamedStages.contains(split.identifier)
-                || split.directories.first.map(recipe.streamedStages.contains) == true
+                || !streamedLoads.isEmpty
             var layerCount = 0
             var largestLayer = [String: NSNumber]()
             var layerTotal = [String: NSNumber]()
             if recipe.streamsLayers, holdsBlocks,
-               let (directory, layers) = loads.compactMap({ load in measurement.layers[load.0].map { (load, $0) } })
+               let (directory, layers) = (streamedLoads.isEmpty ? loads : streamedLoads)
+                .compactMap({ load in measurement.layers[load.0].map { (load, $0) } })
                 .max(by: { $0.1.count < $1.1.count }) {
-                layerCount = layers.count - recipe.heldLayerCount
+                let held = recipe.heldLayerCounts[directory.0] ?? recipe.heldLayerCount
+                layerCount = layers.count - held
                 largestLayer = Self.bytesByPrecision([directory], tensors: [directory.0: layers.largestBytes], opaque: [:])
                 if !layers.totalBytes.isEmpty {
                     let streamed = layers.totalBytes.reduce(into: [String: Int64]()) { result, entry in
-                        result[entry.key] = entry.value - Int64(recipe.heldLayerCount) * (layers.largestBytes[entry.key] ?? 0)
+                        result[entry.key] = entry.value - Int64(held) * (layers.largestBytes[entry.key] ?? 0)
                     }
                     layerTotal = Self.bytesByPrecision([directory], tensors: [directory.0: streamed], opaque: [:])
                 }

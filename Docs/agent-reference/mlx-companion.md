@@ -535,8 +535,10 @@ layers' bytes).
   the repeated layers that fit and reads each of the others from the release in its turn, on every pass
   (`NFKMLXLayerStreaming.swift`). Gemma 3, TranslateGemma, MADLAD-400's T5 encoder-decoder, the
   dense `NFKMLXLanguageNet` (Qwen3, Mistral Small, and the Qwen3-VL and Pixtral decoders), the dense
-  Gemma 4 decoders (the E-series, the 31B, and the 12B unified), Nemotron Nano 2, and the SD3
-  transformer's blocks stream.
+  Gemma 4 decoders (the E-series, the 31B, and the 12B unified), Nemotron Nano 2, the SD3
+  transformer's blocks, the FLUX.1 transformer's double and single blocks under one index, the
+  encoder-only T5's blocks past block 0 (FLUX.1's T5-XXL), and the Z-Image transformer's 30 main layers
+  stream. Z-Image holds its four refiner blocks.
 
 The cases: `.resident` holds everything and throws where it is known not to fit; `.staged` stages and
 never pages; `.paged` stages and pages; `.streamed` stages and streams each stage with layers that is
@@ -673,6 +675,13 @@ Streaming:
   coverage check still sees every layer, and a tensor the release lacks is refused there. A parameter
   the release does not hold (a LoRA adapter's `lora_a`/`lora_b`) is never emptied: the loader passes it
   to the held apply as the net already has it (`retaining:` on the hybrid loader).
+- A held adapter's detours beside an `NFKMLXAdaptedLinear` or `NFKMLXAdaptedConv2d` are no parameters, so
+  a stream never reads or empties them. Each write to a streamed block (`install`, `release`, `vacate`) ends
+  with `NFKMLXAdapterLayers.followWeights(in:)`, which hands each adapted layer's base layer
+  (`detourList.base`, kept for its own rounding) the arrays the stream wrote. A detour beside an empty
+  placeholder takes its shape and type from `NFKMLXLayerStream.installed(parameterAt:)`. FLUX.1, Z-Image,
+  and SD3 hold adapters this way and count the detours beside the streamed stage; the decoder families
+  refuse adapters while layers stream.
 - A read failure skips the layer and is sticky (`readFailure`). `NFKMLXGemma3Net.verifyStream()` throws
   it; `NFKMLXGemma3Model.generate` checks after every pass and empties the prompt cache it was writing.
   The non-throwing forward APIs (`hiddenStates`, `logits`) cannot report it themselves.

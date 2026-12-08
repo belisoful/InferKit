@@ -172,18 +172,25 @@ enum NFKMLXDecoderAdapters {
     }
 
     /// One detour beside the linear layer at `path`, its halves `down` `[rank, inputs]` and `up`
-    /// `[outputs, rank]` checked against the layer's shape and held at the layer's type.
+    /// `[outputs, rank]` checked against the layer's shape and held at the layer's type, which `stream` states for
+    /// a streamed block's empty placeholder.
     static func detour(down: MLXArray, up: MLXArray, scale: Double, adapter: Int, strength: Float,
-                       path: String, layers: [String: Module], name: String) throws -> NFKMLXLowRankDetour {
+                       path: String, layers: [String: Module], name: String,
+                       stream: NFKMLXLayerStream? = nil) throws -> NFKMLXLowRankDetour {
         let shape: (outputs: Int, inputs: Int)
         let type: DType
         switch layers[path] {
         case let quantized as QuantizedLinear:
+            try NFKMLXAdapterLayers.requireHeld(quantized, path: path, name: name)
             shape = quantized.shape
             type = quantized.scales.dtype
         case let linear as Linear:
-            shape = (linear.weight.dim(0), linear.weight.dim(1))
-            type = linear.weight.dtype
+            guard let geometry = NFKMLXAdapterLayers.weightGeometry(of: linear, at: path, stream: stream),
+                  geometry.shape.count == 2 else {
+                throw NFKMLXError.loRANotApplicable("\(name) adapts \(path), whose weight neither the layer nor a stream holds")
+            }
+            shape = (geometry.shape[0], geometry.shape[1])
+            type = geometry.dtype
         default:
             throw NFKMLXError.loRANotApplicable("\(name) adapts \(path), which is not a linear layer of this model")
         }

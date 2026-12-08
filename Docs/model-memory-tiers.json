@@ -2576,16 +2576,16 @@
       "32" : "resident 847682126 fits"
     },
     "z-image-base/default" : {
-      "8" : "staged 20371136966 refused",
-      "16" : "staged 20371136966 refused",
-      "24" : "staged 20371136966 refused",
-      "32" : "staged 20371136966 refused"
+      "8" : "streamed 15938616320 refused",
+      "16" : "streamed 15938616320 refused",
+      "24" : "streamed 15938616320 refused",
+      "32" : "streamed 18200212934 fits"
     },
     "z-image/default" : {
-      "8" : "staged 20371136966 refused",
-      "16" : "staged 20371136966 refused",
-      "24" : "staged 20371136966 refused",
-      "32" : "staged 20371136966 refused"
+      "8" : "streamed 15938616320 refused",
+      "16" : "streamed 15938616320 refused",
+      "24" : "streamed 15938616320 refused",
+      "32" : "streamed 18273006533 fits"
     },
     "zero-dce-plus/default" : {
       "8" : "resident 201378987 fits",

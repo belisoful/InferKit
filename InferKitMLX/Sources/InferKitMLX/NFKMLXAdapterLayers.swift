@@ -115,6 +115,15 @@ final class NFKMLXDetourList {
     init(base: Module) {
         self.base = base
     }
+
+    /// Gives ``base`` the arrays the adapted layer holds now.
+    func place(weight: MLXArray, bias: MLXArray?) {
+        var parameters = [("weight", weight)]
+        if let bias {
+            parameters.append(("bias", bias))
+        }
+        base.update(parameters: ModuleParameters.unflattened(parameters))
+    }
 }
 
 /// The detours beside each part of a fused projection, such as the query, key, and value parts of
@@ -137,6 +146,10 @@ final class NFKMLXFusedDetours {
 }
 
 /// A `Linear` with the detours of the adapters held beside it.
+///
+/// @discussion The base product runs on the arrays this layer holds, so a write to them, such as a layer stream
+/// installing a block's weights for its turn and emptying them after, reaches the base layer before its next
+/// product.
 final class NFKMLXAdaptedLinear: Linear {
     let detourList: NFKMLXDetourList
 
@@ -147,10 +160,17 @@ final class NFKMLXAdaptedLinear: Linear {
     }
 
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
+        followWeights()
         let output = (detourList.base as? Linear)?.callAsFunction(x) ?? super.callAsFunction(x)
         return detourList.detours.reduce(output) { output, detour in
             detour.linear(x).map { output + $0 } ?? output
         }
+    }
+
+    /// Gives the base layer the arrays this layer holds where a write replaced them since it last took them.
+    func followWeights() {
+        guard let base = detourList.base as? Linear, base.weight !== weight || base.bias !== bias else { return }
+        detourList.place(weight: weight, bias: bias)
     }
 }
 
@@ -174,7 +194,8 @@ final class NFKMLXAdaptedQuantizedLinear: QuantizedLinear {
     }
 }
 
-/// A `Conv2d` with the detours of the adapters held beside it.
+/// A `Conv2d` with the detours of the adapters held beside it. Its base product runs on the arrays it holds, as
+/// ``NFKMLXAdaptedLinear``'s does.
 final class NFKMLXAdaptedConv2d: Conv2d {
     let detourList: NFKMLXDetourList
 
@@ -195,10 +216,17 @@ final class NFKMLXAdaptedConv2d: Conv2d {
     }
 
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
+        followWeights()
         let output = (detourList.base as? Conv2d)?.callAsFunction(x) ?? super.callAsFunction(x)
         return detourList.detours.reduce(output) { output, detour in
             detour.convolution(x, of: self).map { output + $0 } ?? output
         }
+    }
+
+    /// Gives the base layer the arrays this layer holds where a write replaced them since it last took them.
+    func followWeights() {
+        guard let base = detourList.base as? Conv2d, base.weight !== weight || base.bias !== bias else { return }
+        detourList.place(weight: weight, bias: bias)
     }
 }
 
@@ -244,6 +272,47 @@ enum NFKMLXAdapterLayers {
         } catch {
             throw NFKMLXError.loRANotApplicable("an adapted layer could not be put in place: \(error)")
         }
+    }
+
+    /// Gives each adapted layer's base layer under `module` the arrays the adapted layer holds now. A layer
+    /// stream calls it after each write to a block, so a block between its turns holds no weights through a
+    /// base layer either.
+    static func followWeights(in module: Module) {
+        for (_, layer) in module.leafModules().flattened() {
+            switch layer {
+            case let adapted as NFKMLXAdaptedLinear:
+                adapted.followWeights()
+            case let adapted as NFKMLXAdaptedConv2d:
+                adapted.followWeights()
+            default:
+                break
+            }
+        }
+    }
+
+    /// The shape and element type of the weight an adapter beside `layer` fits: the layer's own, or, for a streamed
+    /// block's empty placeholder, the weight `stream` installs at `path` (the layer's module path) in its turn. Nil
+    /// for a placeholder the stream does not fill.
+    static func weightGeometry(of layer: Module, at path: String,
+                               stream: NFKMLXLayerStream?) -> (shape: [Int], dtype: DType)? {
+        let weight: MLXArray
+        switch layer {
+        case let linear as Linear: weight = linear.weight
+        case let convolution as Conv2d: weight = convolution.weight
+        default: return nil
+        }
+        guard weight.size == 0 else {
+            return (weight.shape, weight.dtype)
+        }
+        return stream?.installed(parameterAt: path + ".weight")
+    }
+
+    /// Refuses an adapter beside `quantized` where it belongs to a streamed block, whose packed weight is an empty
+    /// placeholder between its turns.
+    static func requireHeld(_ quantized: QuantizedLinear, path: String, name: String) throws {
+        guard quantized.weight.size == 0 else { return }
+        throw NFKMLXError.loRANotApplicable(
+            "\(name) adapts \(path), a quantized layer of a streamed block, beside which a held adapter computes nothing")
     }
 
     /// The bytes every detour of `model` holds.

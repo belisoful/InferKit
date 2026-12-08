@@ -74,9 +74,9 @@ extension NFKMLXZImageGenerator {
     /// they stack, and a request sets each one's strength through `NFKParameterAdapterStrengths`, an array in the order
     /// of `adapterURLs`.
     ///
-    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts differ, and `NFKMLXError.loRANotApplicable`
-    ///   when an adapter does not fit Z-Image (at construction for a resident release, at the first
-    ///   run for a staged one).
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the counts differ or the residency's plan streams
+    ///   transformer layers, and `NFKMLXError.loRANotApplicable` when an adapter does not fit Z-Image (at
+    ///   construction for a resident release, at the first run for a staged one).
     ///
     /// Introduced in InferKit 0.4.0.
     @objc(backendWithDirectoryURL:residency:adapterURLs:strengths:error:)

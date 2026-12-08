@@ -4368,6 +4368,14 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         try t5Encoder("t5_xxl", directory: URL(fileURLWithPath: release).appendingPathComponent("text_encoder_3"))
     }
 
+    // FLUX.1 [schnell]'s T5-XXL (`IK_VAL_FLUX_SCHNELL_FULL`, stored bfloat16) at bf16, as `NFKMLXFlux` loads it
+    // under `bfloat16TextEncoder`, against transformers' `T5EncoderModel` at bf16, as the SD3.5 test. The
+    // bfloat16 text encoder becomes a FLUX.1 load option only once this record passes.
+    func testFluxT5XXLInBFloat16MatchesTheBFloat16Reference() throws {
+        let release = try existing(config["IK_VAL_FLUX_SCHNELL_FULL"], "IK_VAL_FLUX_SCHNELL_FULL")
+        try t5Encoder("flux_t5_xxl", directory: URL(fileURLWithPath: release).appendingPathComponent("text_encoder_2"))
+    }
+
     func testUMT5XXLBlockPiecesMatchTheBFloat16Reference() throws {
         let release = try existing(config["IK_VAL_WAN21_T2V_1_3B"], "IK_VAL_WAN21_T2V_1_3B")
         try t5Pieces("umt5_xxl", directory: URL(fileURLWithPath: release).appendingPathComponent("text_encoder"))
@@ -4376,6 +4384,11 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
     func testT5XXLBlockPiecesMatchTheBFloat16Reference() throws {
         let release = try existing(config["IK_VAL_SD35_MEDIUM"], "IK_VAL_SD35_MEDIUM")
         try t5Pieces("t5_xxl", directory: URL(fileURLWithPath: release).appendingPathComponent("text_encoder_3"))
+    }
+
+    func testFluxT5XXLBlockPiecesMatchTheBFloat16Reference() throws {
+        let release = try existing(config["IK_VAL_FLUX_SCHNELL_FULL"], "IK_VAL_FLUX_SCHNELL_FULL")
+        try t5Pieces("flux_t5_xxl", directory: URL(fileURLWithPath: release).appendingPathComponent("text_encoder_2"))
     }
 
     /// The encoder at `directory` loaded at bf16 as the generators load it, with the record's tokens and

@@ -279,6 +279,10 @@ public final class NFKMLXZImageTransformerNet: Module {
     let config: NFKMLXZImageConfiguration
     let rope: NFKZImageRope
 
+    /// The reader of the main layers a streamed load leaves in the release, read in their turn on every pass;
+    /// nil where every layer is held. The refiners are always held.
+    var layerStream: NFKMLXLayerStream?
+
     public init(_ config: NFKMLXZImageConfiguration) {
         self.config = config
         self.rope = NFKZImageRope(axesDims: config.axesDims, theta: config.ropeTheta)
@@ -344,12 +348,60 @@ public final class NFKMLXZImageTransformerNet: Module {
 
     /// Velocity prediction. `x` `[C, F, H, W]`, `capFeats` `[Lc, captionFeatureDim]`, `t` scalar in `0...1`.
     public func callAsFunction(_ x: MLXArray, capFeats: MLXArray, t: MLXArray) -> MLXArray {
+        velocities(x, captions: [capFeats], t: t)[0]
+    }
+
+    /// The velocity of `x` under each of `captions`, each the value ``callAsFunction(_:capFeats:t:)`` gives it
+    /// alone. Each main layer runs every caption in turn, so a streamed layer is read once for all of them.
+    func velocities(_ x: MLXArray, captions: [MLXArray], t: MLXArray) -> [MLXArray] {
+        let f = x.dim(1), h = x.dim(2), w = x.dim(3)
+        let adaln = tEmbedder(t * config.timestepScale)[0]                 // [256]
+        let image = embeddedImage(x)
+        var sequences = captions.map { refinedSequence(image: image, captionFeatures: $0, adaln: adaln) }
+
+        for (index, block) in layers.enumerated() {
+            guard let outputs = NFKMLXLayerStream.run(layerStream, layer: block, index: index, {
+                sequences.map { block($0.tokens, cos: $0.cos, sin: $0.sin, adaln: adaln) }
+            }, keeping: { $0 }) else {
+                continue
+            }
+            for (caption, output) in outputs.enumerated() {
+                sequences[caption].tokens = output
+            }
+        }
+
+        return sequences.map { sequence in
+            let out = allFinalLayer.entry(sequence.tokens, adaln: adaln)  // [imageLen+capLen, patchInputDim]
+            let imageTokens = out[0 ..< image.count]                     // drop caption and padding
+            return unpatchify(imageTokens, f: f, h: h, w: w)
+        }
+    }
+
+    /// The image `[C, F, H, W]` as embedded patch tokens, padded to a multiple of 32 with the learned pad token
+    /// at `(0, 0, 0)`, with its patch grid, its unpadded token count, and its padding.
+    private func embeddedImage(_ x: MLXArray) -> NFKZImageEmbeddedImage {
         let f = x.dim(1), h = x.dim(2), w = x.dim(3)
         let pf = config.framePatchSize, ph = config.patchSize, pw = config.patchSize
         let ft = f / pf, ht = h / ph, wt = w / pw
+        let imageOri = ft * ht * wt
+        let imagePad = Self.padCount(imageOri)
+        let imageLen = imageOri + imagePad
+        var tokens = patchify(x)                                          // [imageOri, patchInputDim]
+        if imagePad > 0 {
+            tokens = concatenated([tokens, tiled(tokens[(imageOri - 1)...], repetitions: [imagePad, 1])], axis: 0)
+        }
+        var img = allXEmbedder.entry(tokens)
+        if imagePad > 0 {
+            let mask = concatenated([MLXArray.zeros([imageOri]), MLXArray.ones([imagePad])]).asType(.bool)
+            img = MLX.where(mask.reshaped([imageLen, 1]), xPadToken, img)
+        }
+        return NFKZImageEmbeddedImage(tokens: img, grid: (ft, ht, wt), count: imageOri, pad: imagePad)
+    }
 
-        let adaln = tEmbedder(t * config.timestepScale)[0]                 // [256]
-
+    /// The unified sequence the main layers read for one caption: the image refined by the noise refiner and
+    /// the caption by the context refiner, joined image first, with the rotary tables of the join.
+    private func refinedSequence(image: NFKZImageEmbeddedImage, captionFeatures capFeats: MLXArray,
+                                 adaln: MLXArray) -> NFKZImageSequence {
         // Caption tokens: pad length to a multiple of 32, positions continue sequentially from 1.
         let capOri = capFeats.dim(0)
         let capPad = Self.padCount(capOri)
@@ -363,34 +415,68 @@ public final class NFKMLXZImageTransformerNet: Module {
             let mask = concatenated([MLXArray.zeros([capOri]), MLXArray.ones([capPad])]).asType(.bool)
             cap = MLX.where(mask.reshaped([capLen, 1]), capPadToken, cap)
         }
-
-        // Image tokens: patchify, embed, pad to a multiple of 32 with the learned pad token at (0,0,0).
-        let imageOri = ft * ht * wt
-        let imagePad = Self.padCount(imageOri)
-        let imageLen = imageOri + imagePad
-        var tokens = patchify(x)                                          // [imageOri, patchInputDim]
-        if imagePad > 0 {
-            tokens = concatenated([tokens, tiled(tokens[(imageOri - 1)...], repetitions: [imagePad, 1])], axis: 0)
-        }
-        var img = allXEmbedder.entry(tokens)
-        if imagePad > 0 {
-            let mask = concatenated([MLXArray.zeros([imageOri]), MLXArray.ones([imagePad])]).asType(.bool)
-            img = MLX.where(mask.reshaped([imageLen, 1]), xPadToken, img)
-        }
-        let tables = ropeTables(captionLength: capLen, grid: (ft, ht, wt), imagePad: imagePad)
+        let tables = ropeTables(captionLength: capLen, grid: image.grid, imagePad: image.pad)
         let (capCos, capSin) = tables.caption, (imgCos, imgSin) = tables.image
 
-        // Refine each stream, then run the unified sequence.
+        // Refine each stream, then join them.
+        var img = image.tokens
         for block in noiseRefiner { img = block(img, cos: imgCos, sin: imgSin, adaln: adaln) }
         for block in contextRefiner { cap = block(cap, cos: capCos, sin: capSin, adaln: nil) }
 
-        var unified = concatenated([img, cap], axis: 0)
-        let uCos = concatenated([imgCos, capCos], axis: 0)
-        let uSin = concatenated([imgSin, capSin], axis: 0)
-        for block in layers { unified = block(unified, cos: uCos, sin: uSin, adaln: adaln) }
-
-        let out = allFinalLayer.entry(unified, adaln: adaln)              // [imageLen+capLen, patchInputDim]
-        let imageTokens = out[0 ..< imageOri]                            // drop caption and padding
-        return unpatchify(imageTokens, f: f, h: h, w: w)
+        return NFKZImageSequence(tokens: concatenated([img, cap], axis: 0),
+                                 cos: concatenated([imgCos, capCos], axis: 0),
+                                 sin: concatenated([imgSin, capSin], axis: 0))
     }
+
+    /// Throws the first failed read of a streamed layer, and clears it so the next pass reads every layer
+    /// again. Every pass after a failed read skips every main layer, so a caller holding a streamed
+    /// transformer checks after each image. Nothing is thrown where every layer is held.
+    func verifyStream() throws {
+        guard let stream = layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
+    }
+
+    /// The main layer a released transformer key belongs to and its name inside the layer, or nil for a key
+    /// outside `layers`, the refiners' included.
+    static func layer(ofKey key: String) -> (layer: Int, name: String)? {
+        NFKMLXLayerStream.layer(ofDecoderName: key, layersKey: "layers")
+    }
+
+    /// What a released transformer directory holds as stored, or with every floating tensor at `conversion`
+    /// where it is given, each main layer counted as a repeated layer and the refiners with the rest.
+    static func footprint(directory: URL, converting conversion: DType? = nil) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: .checkpoint, converting: conversion,
+                                        includes: { _ in true }, layerOf: { layer(ofKey: $0)?.layer })
+    }
+
+    /// Loads a released transformer directory into `net` with every floating tensor at `dtype`, leaving the
+    /// `streamed` main layers in the release to be read in their turn on every pass (``layerStream``).
+    static func loadWeights(into net: NFKMLXZImageTransformerNet, from directory: URL, dtype: DType,
+                            streamed: Set<Int>) throws {
+        let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.layers, prefix: "layers.", directory: directory,
+                                                     precision: .checkpoint, converting: dtype, layerOf: layer(ofKey:))
+        let held: (String) -> String? = { key in
+            layer(ofKey: key).map { streamed.contains($0.layer) } == true ? nil : key
+        }
+        let weights = try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: dtype, remap: held)
+        try NFKMLXWeights.apply(weights + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
+        net.layerStream = vacated?.stream
+        vacated?.stream.prime()
+    }
+}
+
+/// An image's embedded patch tokens, its patch grid, its unpadded token count, and its padding.
+private struct NFKZImageEmbeddedImage {
+    let tokens: MLXArray
+    let grid: (f: Int, h: Int, w: Int)
+    let count: Int
+    let pad: Int
+}
+
+/// One caption's unified sequence and the rotary tables of its positions.
+private struct NFKZImageSequence {
+    var tokens: MLXArray
+    let cos: MLXArray
+    let sin: MLXArray
 }

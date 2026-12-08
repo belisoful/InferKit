@@ -45,12 +45,12 @@ enum NFKMLXZImageRelease {
             axesDims: json["axes_dims"] as? [Int] ?? base.axesDims)
     }
 
-    /// Loads a release's `transformer/` weights, whose keys are the module's. The Turbo release stores
-    /// float32 and loads at `dtype`.
+    /// Loads a release's `transformer/` weights, whose keys are the module's, leaving the `streamed` main
+    /// layers in the release to be read in their turn on every pass. The Turbo release stores float32 and
+    /// loads at `dtype`.
     static func loadTransformer(into net: NFKMLXZImageTransformerNet, fromDirectory directory: URL,
-                                dtype: DType) throws {
-        try NFKMLXWeights.apply(try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: dtype),
-                                to: net, verifyShapes: true)
+                                dtype: DType, streamed: Set<Int> = []) throws {
+        try NFKMLXZImageTransformerNet.loadWeights(into: net, from: directory, dtype: dtype, streamed: streamed)
     }
 
     /// The schedule a `scheduler/scheduler_config.json` states, over the ramp to sigma 0 the pipeline
@@ -130,6 +130,15 @@ public final class NFKMLXZImageGenerator: NSObject {
     /// Whether the text encoder and the transformer stay loaded together between images.
     @objc public var holdsStagesResident: Bool { staging.resident }
 
+    /// How many of the transformer's main layers the model leaves in the release, read in their turn on every
+    /// pass; 0 where every layer is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedLayerCount = 0
+
+    /// The bytes each transformer pass reads from the release for the streamed layers, as the release stores
+    /// them; 0 where every layer is held. A guided step runs both of its predictions on one read. Introduced in
+    /// InferKit 0.4.0.
+    @objc public internal(set) var streamedBytesPerPass = 0
+
     init(resident: Bool, tokenizer: NFKTokenizer,
          loadTextEncoder: @escaping () throws -> NFKMLXLanguageNet,
          loadPipeline: @escaping () throws -> NFKMLXZImagePipeline) {
@@ -171,19 +180,44 @@ public final class NFKMLXZImageGenerator: NSObject {
     /// @discussion The text encoder loads at the bfloat16 it is stored in, about 8 GB. The transformer
     /// loads at bfloat16, about 12 GB, the type the reference pipelines run it at; the Turbo release
     /// stores it at float32 and converts as it reads. The autoencoder loads as stored. A machine that
-    /// cannot hold the two stages together stages under ``NFKMLXResidency/automatic``: a 32 GB Mac runs
-    /// the release staged. The release has no routed experts, so ``NFKMLXResidency/paged`` holds it as
-    /// ``NFKMLXResidency/staged`` does.
+    /// cannot hold the two stages together stages under ``NFKMLXResidency/automatic``. The release has no
+    /// routed experts, so ``NFKMLXResidency/paged`` holds it as ``NFKMLXResidency/staged`` does. Where the
+    /// transformer and the autoencoder do not fit together, ``NFKMLXResidency/automatic`` and
+    /// ``NFKMLXResidency/streamed`` hold the refiners and the first main layers that fit, and read the other
+    /// main layers from the release on every pass (``streamedLayerCount``). The release directory stays in
+    /// place for the life of a streamed generator.
     @objc(generatorWithDirectoryURL:residency:error:)
     public static func generator(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXZImageGenerator {
-        try generator(directoryURL: directoryURL, residency: residency, adapters: [])
+        try generator(directoryURL: directoryURL, residency: residency, budget: NFKMLXResidencyBudget.current())
     }
 
     /// ``generator(directoryURL:residency:)`` with `adapters` held beside the transformer at their strengths,
     /// read by ``NFKMLXDiTAdapters``. A staged release holds them again each time it loads the transformer, so
-    /// a misfit surfaces at the first image; a resident one at construction.
+    /// a misfit surfaces at the first image; a resident one at construction. The plan counts the adapters'
+    /// detours beside the transformer, and a streamed layer's detours stay resident while its weights stream.
     static func generator(directoryURL: URL, residency: NFKMLXResidency,
                           adapters: [(url: URL, strength: Float)]) throws -> NFKMLXZImageGenerator {
+        try generator(directoryURL: directoryURL, residency: residency, budget: NFKMLXResidencyBudget.current(),
+                      adapters: adapters)
+    }
+
+    /// How a release whose text encoder weighs `textEncoder` and whose pipeline stage holds `transformer` beside
+    /// `heldBeside` bytes (the autoencoder and any held adapters' detours) is held under `residency` against
+    /// `budget` bytes, and the transformer's main layers the plan leaves in the release.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` where the residency is known not to fit.
+    static func plan(textEncoder: NFKMLXStageFootprint, transformer: NFKMLXStageFootprint, heldBeside: Int,
+                     residency: NFKMLXResidency, budget: Int) throws -> (plan: NFKMLXResidencyPlan, streamed: Set<Int>) {
+        let pipeline = NFKMLXStageFootprint(bytes: transformer.bytes + heldBeside, layerBytes: transformer.layerBytes)
+        let plan = try NFKMLXResidencyBudget.plan([textEncoder, pipeline], residency: residency, budget: budget)
+        let streamed = plan.streams(1)
+            ? Set(plan.heldLayers(1, of: pipeline).upperBound ..< transformer.layerBytes.count) : []
+        return (plan, streamed)
+    }
+
+    /// ``generator(directoryURL:residency:adapters:)`` planned against `budget` bytes.
+    static func generator(directoryURL: URL, residency: NFKMLXResidency, budget: Int,
+                          adapters: [(url: URL, strength: Float)] = []) throws -> NFKMLXZImageGenerator {
         let encoderDirectory = directoryURL.appendingPathComponent("text_encoder")
         let transformerDirectory = directoryURL.appendingPathComponent("transformer")
         let vaeDirectory = directoryURL.appendingPathComponent("vae")
@@ -200,13 +234,14 @@ public final class NFKMLXZImageGenerator: NSObject {
         let schedule = try NFKMLXZImageRelease.schedule(
             fromHuggingFace: directoryURL.appendingPathComponent("scheduler/scheduler_config.json"))
 
-        let plan = try NFKMLXResidencyBudget.plan(
-            [NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: encoderDirectory,
-                                                                        precision: .checkpoint)),
-             NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: transformerDirectory,
-                                                                        holding: .bfloat16)
-                                     + NFKMLXStageWeights.bytes(inDirectory: vaeDirectory, precision: .checkpoint))],
-            residency: residency, budget: NFKMLXResidencyBudget.current())
+        let transformer = try NFKMLXZImageTransformerNet.footprint(directory: transformerDirectory, converting: .bfloat16)
+        let (plan, streamed) = try self.plan(
+            textEncoder: NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: encoderDirectory,
+                                                                                  precision: .checkpoint)),
+            transformer: transformer,
+            heldBeside: try NFKMLXStageWeights.bytes(inDirectory: vaeDirectory, precision: .checkpoint)
+                + NFKMLXDiTAdapters.heldBytes(adapters, dtype: .bfloat16),
+            residency: residency, budget: budget)
         let generator = NFKMLXZImageGenerator(
             resident: plan.holdsStagesResident, tokenizer: tokenizer,
             loadTextEncoder: {
@@ -217,7 +252,7 @@ public final class NFKMLXZImageGenerator: NSObject {
             loadPipeline: {
                 let transformer = NFKMLXZImageTransformerNet(configuration)
                 try NFKMLXZImageRelease.loadTransformer(into: transformer, fromDirectory: transformerDirectory,
-                                                        dtype: .bfloat16)
+                                                        dtype: .bfloat16, streamed: streamed)
                 try NFKMLXDiTAdapters.hold(adapters, in: transformer)
                 let vae = NFKMLXSDAutoencoder(configuration: vaeConfiguration)
                 try NFKMLXStableDiffusionModels.loadVAEWeights(
@@ -225,6 +260,11 @@ public final class NFKMLXZImageGenerator: NSObject {
                     precision: .checkpoint)
                 return NFKMLXZImagePipeline(transformer: transformer, vae: vae, schedule: schedule)
             })
+        generator.streamedLayerCount = streamed.count
+        if !streamed.isEmpty {
+            let stored = try NFKMLXZImageTransformerNet.footprint(directory: transformerDirectory)
+            generator.streamedBytesPerPass = streamed.reduce(0) { $0 + stored.layerBytes[$1] }
+        }
         generator.adapterStrengths = adapters.map(\.strength)
         if plan.holdsStagesResident {
             try generator.loadResident()
@@ -304,6 +344,7 @@ public final class NFKMLXZImageGenerator: NSObject {
                                               latentHeight: height / pipeline.pixelsPerLatent,
                                               latentWidth: width / pipeline.pixelsPerLatent, steps: steps,
                                               guidance: guidance, seed: seed)
+                try pipeline.verifyStream()
                 return clip(image[0].asType(.float32) / 2 + 0.5, min: 0, max: 1)
             }
         }

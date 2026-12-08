@@ -48,14 +48,24 @@ public final class NFKMLXFluxTextEncoder {
     /// Loads CLIP-L (`text_encoder/` + `tokenizer/`) and T5-XXL (`text_encoder_2/` + `tokenizer_2/`) from a
     /// diffusers FLUX release directory. schnell caps the T5 sequence at 256; [dev] at 512.
     public static func textEncoder(directoryURL: URL, t5Context: Int = 256) throws -> NFKMLXFluxTextEncoder {
+        try textEncoder(directoryURL: directoryURL, t5Context: t5Context, t5Type: .float32, streamedT5Blocks: [])
+    }
+
+    /// ``textEncoder(directoryURL:t5Context:)`` with T5-XXL's weights at `t5Type`, its `streamedT5Blocks`
+    /// left in the release and read in their turn on every encoding.
+    static func textEncoder(directoryURL: URL, t5Context: Int, t5Type: DType,
+                            streamedT5Blocks: Set<Int>) throws -> NFKMLXFluxTextEncoder {
         let clip = try NFKMLXSDTextEncoder.net(
             configuration: .stableDiffusion15,
             weightsURL: directoryURL.appendingPathComponent("text_encoder/model.safetensors"),
             precision: .checkpoint)
         let clipTokenizer = try NFKMLXSDPromptTokenizer(
             directoryURL: directoryURL.appendingPathComponent("tokenizer"))
-        let t5 = try NFKMLXT5Encoder.encoder(configuration: .xxl,
-                                             directory: directoryURL.appendingPathComponent("text_encoder_2"))
+        let t5Net = NFKMLXT5Encoder.makeNet(.xxl)
+        try NFKMLXT5Encoder.loadWeights(into: t5Net, from: directoryURL.appendingPathComponent("text_encoder_2"),
+                                        precision: .float32, dtype: t5Type == .float32 ? nil : t5Type,
+                                        streamed: streamedT5Blocks)
+        let t5 = NFKMLXT5Encoder(net: t5Net)
         let t5Model = try NFKMLXSentencePieceModel(
             contentsOf: directoryURL.appendingPathComponent("tokenizer_2/spiece.model"))
         return NFKMLXFluxTextEncoder(clip: clip, clipTokenizer: clipTokenizer, t5: t5,
@@ -86,6 +96,17 @@ public final class NFKMLXFluxTextEncoder {
         let embeds = t5.encode(t5Tokens)[0]                                // [t5Context, 4096]
         return (embeds, pooled)
     }
+
+    /// The reader of the T5-XXL blocks the encoder leaves in the release; nil where every block is held.
+    var t5LayerStream: NFKMLXLayerStream? { t5.layerStream }
+
+    /// Throws the first failed read of a T5-XXL block the encoder streams, and clears it so the next
+    /// encoding reads every block again. An encoding after a failed read skips every T5 block, so a caller
+    /// holding a streamed encoder checks after each prompt. Nothing is thrown where every block is held.
+    /// Introduced in InferKit 0.4.0.
+    public func verifyStream() throws {
+        try t5.verifyStream()
+    }
 }
 
 /// Building and running FLUX.1 text-to-image from a downloaded diffusers release directory.
@@ -113,6 +134,25 @@ public final class NFKMLXFlux: NSObject {
     /// The strengths the adapters held beside the transformer were loaded at, in load order; empty for a
     /// release that holds none.
     var adapterStrengths: [Float] = []
+
+    /// How many transformer blocks the model leaves in the release, read in their turn on every step; 0
+    /// where every block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedLayerCount = 0
+
+    /// The bytes each transformer pass reads from the release for the streamed blocks; 0 where every
+    /// block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedBytesPerPass = 0
+
+    /// How many T5-XXL blocks the text encoders leave in the release, read in their turn on every
+    /// prompt; 0 where every block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderLayerCount = 0
+
+    /// The bytes each prompt's T5-XXL pass reads from the release for the streamed blocks; 0 where every
+    /// block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderBytesPerPass = 0
+
+    /// Whether T5-XXL runs at float32, the default, rather than at bfloat16. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var encodesInFloat32 = true
 
     /// Whether the text encoders and the transformer stay loaded together between images. False where
     /// the release is staged: each image then loads CLIP-L and T5-XXL, encodes, releases them, and
@@ -153,6 +193,14 @@ public final class NFKMLXFlux: NSObject {
     @objc(fluxWithDirectoryURL:residency:error:)
     public static func flux(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXFlux {
         try flux(directoryURL: directoryURL, schedule: .fluxSchnell, residency: residency)
+    }
+
+    /// ``flux(directoryURL:residency:)`` with T5-XXL at bfloat16 where `bfloat16TextEncoder` is set, and at
+    /// float32 where it is not. Introduced in InferKit 0.4.0.
+    @objc(fluxWithDirectoryURL:residency:bfloat16TextEncoder:error:)
+    public static func flux(directoryURL: URL, residency: NFKMLXResidency, bfloat16TextEncoder: Bool) throws -> NFKMLXFlux {
+        try flux(directoryURL: directoryURL, schedule: .fluxSchnell, residency: residency,
+                 bfloat16TextEncoder: bfloat16TextEncoder)
     }
 
     /// The component folders ``flux(directoryURL:)`` reads, as a download fetches them.
@@ -229,56 +277,126 @@ public final class NFKMLXFlux: NSObject {
     /// @discussion The text encoders run once per image and the transformer on every step, so the two
     /// stages never need to be loaded together. A resident release holds both and loads them here; a
     /// staged one loads nothing here and, for each image, loads CLIP-L and T5-XXL, encodes, releases
-    /// them, then loads the transformer and the autoencoder. The plan weighs T5-XXL at the float32 it
-    /// runs at (about 19 GB) and the transformer at its stored bfloat16 (about 24 GB), so a machine that
+    /// them, then loads the transformer and the autoencoder. The plan weighs T5-XXL at the precision it
+    /// runs at (about 19 GB at float32) and the transformer at its stored bfloat16 (about 24 GB), so a machine that
     /// cannot hold the 43 GB together stages under ``NFKMLXResidency/automatic``. FLUX.1 has no routed
-    /// experts, so ``NFKMLXResidency/paged`` holds it as ``NFKMLXResidency/staged`` does.
-    /// ``holdsStagesResident`` reports the placement. Introduced in InferKit 0.4.0.
+    /// experts, so ``NFKMLXResidency/paged`` holds it as ``NFKMLXResidency/staged`` does. Where the
+    /// transformer and the autoencoder do not fit together, ``NFKMLXResidency/automatic`` and
+    /// ``NFKMLXResidency/streamed`` hold the first transformer blocks that fit and read the others from
+    /// the release on every step (``streamedLayerCount``). The blocks stream in the order a pass runs
+    /// them: the 19 double blocks, then the 38 single blocks. Where CLIP-L and T5-XXL do not fit
+    /// together, the same two residencies hold T5-XXL's block 0, which carries the relative-position
+    /// table, and the blocks after it that fit, and read the others from the release on every prompt
+    /// (``streamedTextEncoderLayerCount``). The two stages load in turn, so each stream exists only while
+    /// its stage is loaded. T5-XXL runs at float32 by default; `bfloat16TextEncoder` loads it at bfloat16,
+    /// half the memory. ``holdsStagesResident`` reports the placement. Introduced in InferKit 0.4.0.
     public static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration,
-                            residency: NFKMLXResidency = .automatic) throws -> NFKMLXFlux {
-        try flux(directoryURL: directoryURL, schedule: schedule, residency: residency, adapters: [])
+                            residency: NFKMLXResidency = .automatic, bfloat16TextEncoder: Bool = false) throws -> NFKMLXFlux {
+        try flux(directoryURL: directoryURL, schedule: schedule, residency: residency, adapters: [],
+                 textEncoderType: bfloat16TextEncoder ? .bfloat16 : .float32)
     }
 
-    /// ``flux(directoryURL:schedule:residency:)`` with `adapters` held beside the transformer at their strengths,
-    /// read by ``NFKMLXFluxAdapters``. A staged release holds them again each time it loads the transformer, so a
-    /// misfit surfaces at the first image; a resident one at construction.
+    /// ``flux(directoryURL:schedule:residency:bfloat16TextEncoder:)`` with T5-XXL's weights at `textEncoderType`
+    /// and `adapters` held beside the transformer at their strengths, read by ``NFKMLXFluxAdapters``. A staged release holds them again each time it loads the transformer, so a
+    /// misfit surfaces at the first image; a resident one at construction. The plan counts the adapters' detours
+    /// beside the transformer, and a streamed block's detours stay resident while its weights stream.
     static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration, residency: NFKMLXResidency,
-                     adapters: [(url: URL, strength: Float)]) throws -> NFKMLXFlux {
+                     adapters: [(url: URL, strength: Float)], textEncoderType: DType = .float32) throws -> NFKMLXFlux {
+        try flux(directoryURL: directoryURL, schedule: schedule, residency: residency, adapters: adapters,
+                 textEncoderType: textEncoderType, budget: NFKMLXResidencyBudget.current())
+    }
+
+    /// ``flux(directoryURL:schedule:residency:adapters:textEncoderType:)`` planned against `budget` bytes.
+    static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration, residency: NFKMLXResidency,
+                     adapters: [(url: URL, strength: Float)], textEncoderType: DType = .float32,
+                     budget: Int) throws -> NFKMLXFlux {
         let transformerDirectory = directoryURL.appendingPathComponent("transformer")
         let configuration = try NFKMLXFluxTransformerNet.configuration(
             fromHuggingFace: transformerDirectory.appendingPathComponent("config.json"))
         let vaeURL = directoryURL.appendingPathComponent("vae/diffusion_pytorch_model.safetensors")
-        let fileBytes = { (url: URL) in
-            (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        }
-        // CLIP-L loads as stored; T5-XXL loads at float32, twice its stored bfloat16.
-        let encoderBytes = fileBytes(directoryURL.appendingPathComponent("text_encoder/model.safetensors"))
-            + 2 * (try NFKMLXReleaseWeights.weightBytes(inDirectory: directoryURL.appendingPathComponent("text_encoder_2")))
-        let pipelineBytes = try NFKMLXReleaseWeights.weightBytes(inDirectory: transformerDirectory) + fileBytes(vaeURL)
-        let plan = try NFKMLXResidencyBudget.plan(
-            [NFKMLXStageFootprint(bytes: encoderBytes), NFKMLXStageFootprint(bytes: pipelineBytes)],
-            residency: residency, budget: NFKMLXResidencyBudget.current())
+        let adapterBytes = adapters.isEmpty ? 0
+            : NFKMLXDiTAdapters.heldBytes(adapters, dtype: try storedFloatingType(inDirectory: transformerDirectory))
+        let placement = try plan(directoryURL: directoryURL, configuration: configuration,
+                                 heldBesideTransformer: fileBytes(vaeURL) + adapterBytes, residency: residency,
+                                 budget: budget, textEncoderType: textEncoderType)
 
         let flux = NFKMLXFlux(
-            resident: plan.holdsStagesResident,
+            resident: placement.plan.holdsStagesResident,
             loadTextEncoder: {
                 try NFKMLXFluxTextEncoder.textEncoder(directoryURL: directoryURL,
-                                                      t5Context: NFKMLXFluxTextEncoder.t5Context(for: configuration))
+                                                      t5Context: NFKMLXFluxTextEncoder.t5Context(for: configuration),
+                                                      t5Type: textEncoderType,
+                                                      streamedT5Blocks: placement.streamedTextEncoderBlocks)
             },
             loadPipeline: {
                 let transformer = NFKMLXFluxTransformerNet(configuration)
                 try NFKMLXFluxTransformerNet.loadWeights(into: transformer, from: transformerDirectory,
-                                                         precision: .checkpoint)
+                                                         precision: .checkpoint, streamed: placement.streamed)
                 try NFKMLXFluxAdapters.hold(adapters, in: transformer)
                 let vae = NFKMLXSDAutoencoder(configuration: .flux)
                 try NFKMLXStableDiffusionModels.loadVAEWeights(into: vae, from: vaeURL, precision: .checkpoint)
                 return NFKMLXFluxPipeline(transformer: transformer, vae: vae, schedule: schedule)
             })
         flux.adapterStrengths = adapters.map(\.strength)
-        if plan.holdsStagesResident {
+        flux.streamedLayerCount = placement.streamed.count
+        flux.streamedBytesPerPass = placement.streamedBytesPerPass
+        flux.streamedTextEncoderLayerCount = placement.streamedTextEncoderBlocks.count
+        flux.streamedTextEncoderBytesPerPass = placement.streamedTextEncoderBytesPerPass
+        flux.encodesInFloat32 = textEncoderType == .float32
+        if placement.plan.holdsStagesResident {
             try flux.loadResident()
         }
         return flux
+    }
+
+    /// The type a release directory stores its floating tensors in, the type a load at
+    /// ``NFKMLXWeightPrecision/checkpoint`` holds them in: its first floating tensor's, by name; bfloat16 for a
+    /// directory without one.
+    static func storedFloatingType(inDirectory directory: URL) throws -> DType {
+        for url in try NFKMLXReleaseWeights.files(inDirectory: directory) {
+            let entries = try NFKMLXSafetensors.entries(inFile: url).sorted { $0.key < $1.key }
+            if let type = entries.lazy.compactMap({ NFKMLXSafetensors.dtype($0.value.dtype) }).first(where: \.isFloatingPoint) {
+                return type
+            }
+        }
+        return .bfloat16
+    }
+
+    /// The size of the file at `url`, or 0 where it cannot be read.
+    static func fileBytes(_ url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    }
+
+    /// How a FLUX.1 release's two stages are held under `residency` against `budget`, and the blocks of
+    /// each stage a load leaves in the release.
+    ///
+    /// @discussion The first stage is CLIP-L as stored and T5-XXL with every floating tensor at
+    /// `textEncoderType`, T5-XXL's blocks from 1 on as its repeated layers. The second is the transformer's
+    /// weight files and `heldBesideTransformer` bytes (the autoencoder, and a ControlNet where one runs),
+    /// with the transformer's blocks as its repeated layers at their stored type. A plan that streams stages
+    /// them, so the two load in turn, and each stage's stream holds the blocks the budget leaves room for
+    /// beside that stage alone. The plan streams the blocks past those it holds in each stage that streams.
+    static func plan(directoryURL: URL, configuration: NFKMLXFluxConfiguration, heldBesideTransformer: Int,
+                     residency: NFKMLXResidency, budget: Int, textEncoderType: DType = .float32) throws -> NFKMLXFluxPlacement {
+        let transformerDirectory = directoryURL.appendingPathComponent("transformer")
+        let t5 = try NFKMLXT5Encoder.footprint(directory: directoryURL.appendingPathComponent("text_encoder_2"),
+                                               dtype: textEncoderType)
+        let encoders = NFKMLXStageFootprint(
+            bytes: fileBytes(directoryURL.appendingPathComponent("text_encoder/model.safetensors")) + t5.bytes,
+            layerBytes: t5.layerBytes)
+        let transformer = try NFKMLXFluxTransformerNet.footprint(directory: transformerDirectory, configuration: configuration,
+                                                                 precision: .checkpoint)
+        let pipeline = NFKMLXStageFootprint(
+            bytes: try NFKMLXReleaseWeights.weightBytes(inDirectory: transformerDirectory) + heldBesideTransformer,
+            layerBytes: transformer.layerBytes)
+        let plan = try NFKMLXResidencyBudget.plan([encoders, pipeline], residency: residency, budget: budget)
+        let streamed = plan.streams(1)
+            ? Set(plan.heldLayers(1, of: pipeline).upperBound ..< transformer.layerBytes.count) : []
+        let streamedT5 = NFKMLXT5Encoder.streamedBlocks(plan, stage: 0, footprint: encoders)
+        return NFKMLXFluxPlacement(plan: plan, streamed: streamed,
+                                   streamedBytesPerPass: streamed.reduce(0) { $0 + transformer.layerBytes[$1] },
+                                   streamedTextEncoderBlocks: streamedT5,
+                                   streamedTextEncoderBytesPerPass: streamedT5.reduce(0) { $0 + t5.layerBytes[$1 - 1] })
     }
 
     /// Encodes a prompt into FLUX's conditioning: the T5 sequence and the CLIP pooled projection. A
@@ -286,6 +404,7 @@ public final class NFKMLXFlux: NSObject {
     public func encode(prompt: String) throws -> (promptEmbeds: MLXArray, pooled: MLXArray) {
         let encoded = try staging.with(textEncoderStage) { encoder -> [MLXArray] in
             let (embeds, pooled) = encoder.encode(prompt: prompt)
+            try encoder.verifyStream()
             return [embeds, pooled]
         }
         return (encoded[0], encoded[1])
@@ -298,8 +417,10 @@ public final class NFKMLXFlux: NSObject {
         try staging.exclusively {
             let (embeds, pooled) = try encode(prompt: prompt)
             return try staging.with(pipelineStage) { pipeline in
-                pipeline.generate(promptEmbeds: embeds, pooled: pooled, latentHeight: height / 8,
-                                  latentWidth: width / 8, steps: steps, guidance: guidance, seed: seed)
+                let image = pipeline.generate(promptEmbeds: embeds, pooled: pooled, latentHeight: height / 8,
+                                              latentWidth: width / 8, steps: steps, guidance: guidance, seed: seed)
+                try pipeline.verifyStream()
+                return image
             }
         }
     }
@@ -312,4 +433,18 @@ public final class NFKMLXFlux: NSObject {
         return try NFKMLXImageBridge.cgImage(from: clip(array[0].asType(.float32) / 2 + 0.5, min: 0, max: 1),
                                              options: NFKMLXImageOptions())
     }
+}
+
+/// How a FLUX.1 release is held: the residency plan of its two stages, and the blocks of each that a load
+/// leaves in the release.
+struct NFKMLXFluxPlacement {
+    let plan: NFKMLXResidencyPlan
+    /// The transformer blocks, by stream index, the pipeline stage leaves in the release.
+    let streamed: Set<Int>
+    /// The bytes each transformer pass reads for ``streamed``.
+    let streamedBytesPerPass: Int
+    /// The T5-XXL blocks, numbered as the encoder numbers them, the text-encoder stage leaves in the release.
+    let streamedTextEncoderBlocks: Set<Int>
+    /// The bytes each T5-XXL pass reads for ``streamedTextEncoderBlocks``.
+    let streamedTextEncoderBytesPerPass: Int
 }

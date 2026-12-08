@@ -1977,7 +1977,10 @@ Z-Image is a 6B single-stream DiT conditioned on Qwen3-4B, under the Apache 2.0 
 `NFKMLXZImageGenerator` assembles it from a diffusers release directory (`Tongyi-MAI/Z-Image-Turbo` or
 `Tongyi-MAI/Z-Image`) and holds it as an `NFKMLXResidency` says. The text encoder loads at its stored
 bfloat16, about 8 GB, and the transformer at bfloat16, about 12 GB. A 32 GB machine runs the two staged.
-The schedule is read from the release's `scheduler_config.json`.
+Where the transformer does not fit whole, `.automatic` and `.streamed` hold its first main layers and read
+the others from the release on every pass; `streamedLayerCount` says how many. A load through the model
+catalog counts the request's working memory too, and on a 32 GB machine it streams. The schedule is read
+from the release's `scheduler_config.json`.
 
 ```swift
 let zImage = try NFKMLXZImageGenerator.generator(directoryURL: release, residency: .automatic)

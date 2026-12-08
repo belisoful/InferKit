@@ -1700,6 +1700,17 @@
 	//   NFKMLXFlux *flux = [NFKMLXFlux fluxWithDirectoryURL:dir residency:NFKMLXResidencyStaged error:&error];
 	XCTAssertTrue([NFKMLXFlux respondsToSelector:@selector(fluxWithDirectoryURL:residency:error:)]);
 	XCTAssertTrue([NFKMLXFlux instancesRespondToSelector:@selector(holdsStagesResident)]);
+	// T5-XXL loads at float32 and streams its blocks where the text encoders do not fit whole; the
+	// bfloat16 text encoder is an opt-in:
+	//   NFKMLXFlux *flux = [NFKMLXFlux fluxWithDirectoryURL:dir residency:NFKMLXResidencyAutomatic
+	//                                   bfloat16TextEncoder:YES error:&error];
+	XCTAssertTrue([NFKMLXFlux respondsToSelector:@selector(fluxWithDirectoryURL:residency:bfloat16TextEncoder:error:)]);
+	XCTAssertTrue([NFKMLXFluxControlNetGenerator respondsToSelector:
+		@selector(generatorWithDirectoryURL:controlNetDirectoryURL:residency:bfloat16TextEncoder:error:)]);
+	for (NSString *property in @[ @"encodesInFloat32", @"streamedTextEncoderLayerCount", @"streamedTextEncoderBytesPerPass" ]) {
+		XCTAssertTrue([NFKMLXFlux instancesRespondToSelector:NSSelectorFromString(property)], @"%@", property);
+		XCTAssertTrue([NFKMLXFluxControlNetGenerator instancesRespondToSelector:NSSelectorFromString(property)], @"%@", property);
+	}
 	// Qwen-Image 2.1, Z-Image, Stable Diffusion 3, LTX-Video and Wan assemble from their diffusers release directories the same way,
 	// staging where the release does not fit whole. Qwen-Image answers an RGBA image; the two video
 	// models answer their frames, each element a CGImageRef:

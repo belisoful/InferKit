@@ -60,6 +60,25 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
     /// Introduced in InferKit 0.4.0.
     @objc public var holdsStagesResident: Bool { staging.resident }
 
+    /// How many base-transformer blocks the model leaves in the release, read in their turn on every
+    /// step; 0 where every block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedLayerCount = 0
+
+    /// The bytes each base-transformer pass reads from the release for the streamed blocks; 0 where every
+    /// block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedBytesPerPass = 0
+
+    /// How many T5-XXL blocks the text encoders leave in the release, read in their turn on every
+    /// prompt; 0 where every block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderLayerCount = 0
+
+    /// The bytes each prompt's T5-XXL pass reads from the release for the streamed blocks; 0 where every
+    /// block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderBytesPerPass = 0
+
+    /// Whether T5-XXL runs at float32, the default, rather than at bfloat16. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var encodesInFloat32 = true
+
     init(resident: Bool, controlModeCount: Int, steps: Int, pixelsPerLatent: Int = 8,
          loadTextEncoder: @escaping () throws -> NFKMLXFluxTextEncoder,
          loadPipeline: @escaping () throws -> NFKMLXFluxControlNetPipeline) {
@@ -93,14 +112,36 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
     /// Assembles the model from a FLUX.1 release directory and a ControlNet release directory, holding
     /// it as `residency` says.
     ///
-    /// @discussion CLIP-L loads as stored and T5-XXL at float32 (about 19 GB). The transformer, the
+    /// @discussion CLIP-L loads as stored and T5-XXL at float32 (about 19 GB) by default. The transformer, the
     /// ControlNet, and the autoencoder load as stored, the [dev] transformer at bfloat16 (about 24 GB).
     /// A machine that cannot hold the two stages together stages under ``NFKMLXResidency/automatic``.
     /// FLUX.1 has no routed experts, so ``NFKMLXResidency/paged`` holds it as
-    /// ``NFKMLXResidency/staged`` does. Introduced in InferKit 0.4.0.
+    /// ``NFKMLXResidency/staged`` does. Where the transformer, the ControlNet, and the autoencoder do not
+    /// fit together, ``NFKMLXResidency/automatic`` and ``NFKMLXResidency/streamed`` hold the ControlNet
+    /// and the first base-transformer blocks that fit, and read the other blocks from the release on
+    /// every step (``streamedLayerCount``). Where CLIP-L and T5-XXL do not fit together, the same two
+    /// residencies stream T5-XXL's blocks past block 0 and those that fit, as ``NFKMLXFlux`` does
+    /// (``streamedTextEncoderLayerCount``). Introduced in InferKit 0.4.0.
     @objc(generatorWithDirectoryURL:controlNetDirectoryURL:residency:error:)
     public static func generator(directoryURL: URL, controlNetDirectoryURL: URL,
                                  residency: NFKMLXResidency) throws -> NFKMLXFluxControlNetGenerator {
+        try generator(directoryURL: directoryURL, controlNetDirectoryURL: controlNetDirectoryURL, residency: residency,
+                      bfloat16TextEncoder: false)
+    }
+
+    /// ``generator(directoryURL:controlNetDirectoryURL:residency:)`` with T5-XXL at bfloat16 where
+    /// `bfloat16TextEncoder` is set, and at float32 where it is not. Introduced in InferKit 0.4.0.
+    @objc(generatorWithDirectoryURL:controlNetDirectoryURL:residency:bfloat16TextEncoder:error:)
+    public static func generator(directoryURL: URL, controlNetDirectoryURL: URL, residency: NFKMLXResidency,
+                                 bfloat16TextEncoder: Bool) throws -> NFKMLXFluxControlNetGenerator {
+        try generator(directoryURL: directoryURL, controlNetDirectoryURL: controlNetDirectoryURL, residency: residency,
+                      textEncoderType: bfloat16TextEncoder ? .bfloat16 : .float32, budget: NFKMLXResidencyBudget.current())
+    }
+
+    /// ``generator(directoryURL:controlNetDirectoryURL:residency:bfloat16TextEncoder:)`` with T5-XXL's weights
+    /// at `textEncoderType`, planned against `budget` bytes.
+    static func generator(directoryURL: URL, controlNetDirectoryURL: URL, residency: NFKMLXResidency,
+                          textEncoderType: DType = .float32, budget: Int) throws -> NFKMLXFluxControlNetGenerator {
         let transformerDirectory = directoryURL.appendingPathComponent("transformer")
         let configuration = try NFKMLXFluxTransformerNet.configuration(
             fromHuggingFace: transformerDirectory.appendingPathComponent("config.json"))
@@ -110,28 +151,24 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
         let distilled = configuration.guidanceEmbeds
         let schedule: NFKMLXFlowMatchConfiguration = distilled ? .flux : .fluxSchnell
         let t5Context = NFKMLXFluxTextEncoder.t5Context(for: configuration)
-
-        let fileBytes = { (url: URL) in
-            (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        }
-        // CLIP-L loads as stored; T5-XXL loads at float32, twice its stored bfloat16.
-        let encoderBytes = fileBytes(directoryURL.appendingPathComponent("text_encoder/model.safetensors"))
-            + 2 * (try NFKMLXReleaseWeights.weightBytes(inDirectory: directoryURL.appendingPathComponent("text_encoder_2")))
-        let pipelineBytes = try NFKMLXReleaseWeights.weightBytes(inDirectory: transformerDirectory)
-            + NFKMLXReleaseWeights.weightBytes(inDirectory: controlNetDirectoryURL) + fileBytes(vaeURL)
-        let plan = try NFKMLXResidencyBudget.plan(
-            [NFKMLXStageFootprint(bytes: encoderBytes), NFKMLXStageFootprint(bytes: pipelineBytes)],
-            residency: residency, budget: NFKMLXResidencyBudget.current())
+        let placement = try NFKMLXFlux.plan(
+            directoryURL: directoryURL, configuration: configuration,
+            heldBesideTransformer: try NFKMLXReleaseWeights.weightBytes(inDirectory: controlNetDirectoryURL)
+                + NFKMLXFlux.fileBytes(vaeURL),
+            residency: residency, budget: budget, textEncoderType: textEncoderType)
 
         let generator = NFKMLXFluxControlNetGenerator(
-            resident: plan.holdsStagesResident, controlModeCount: controlConfiguration.numMode ?? 0,
+            resident: placement.plan.holdsStagesResident, controlModeCount: controlConfiguration.numMode ?? 0,
             steps: distilled ? 28 : 4,
             pixelsPerLatent: 1 << (NFKMLXSDVAEConfiguration.flux.blockChannels.count - 1),
-            loadTextEncoder: { try NFKMLXFluxTextEncoder.textEncoder(directoryURL: directoryURL, t5Context: t5Context) },
+            loadTextEncoder: {
+                try NFKMLXFluxTextEncoder.textEncoder(directoryURL: directoryURL, t5Context: t5Context, t5Type: textEncoderType,
+                                                      streamedT5Blocks: placement.streamedTextEncoderBlocks)
+            },
             loadPipeline: {
                 let transformer = NFKMLXFluxTransformerNet(configuration)
                 try NFKMLXFluxTransformerNet.loadWeights(into: transformer, from: transformerDirectory,
-                                                         precision: .checkpoint)
+                                                         precision: .checkpoint, streamed: placement.streamed)
                 let controlnet = NFKMLXFluxControlNetNet(controlConfiguration)
                 try NFKMLXFluxControlNetNet.loadWeights(into: controlnet, from: controlNetDirectoryURL,
                                                         precision: .checkpoint)
@@ -140,7 +177,12 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
                 return NFKMLXFluxControlNetPipeline(transformer: transformer, controlnet: controlnet, vae: vae,
                                                     schedule: schedule)
             })
-        if plan.holdsStagesResident {
+        generator.streamedLayerCount = placement.streamed.count
+        generator.streamedBytesPerPass = placement.streamedBytesPerPass
+        generator.streamedTextEncoderLayerCount = placement.streamedTextEncoderBlocks.count
+        generator.streamedTextEncoderBytesPerPass = placement.streamedTextEncoderBytesPerPass
+        generator.encodesInFloat32 = textEncoderType == .float32
+        if placement.plan.holdsStagesResident {
             try generator.loadResident()
         }
         return generator
@@ -213,6 +255,7 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
         return try staging.exclusively {
             let encoded = try staging.with(textStage) { encoder -> [MLXArray] in
                 let (embeds, pooled) = encoder.encode(prompt: prompt)
+                try encoder.verifyStream()
                 return [embeds, pooled]
             }
             return try staging.with(pipelineStage) { pipeline in
@@ -220,6 +263,7 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
                                               controlnetScale: conditioningScale, controlnetMode: controlMode,
                                               latentHeight: height / pixelsPerLatent, latentWidth: width / pixelsPerLatent, steps: steps,
                                               guidance: guidance, seed: seed)
+                try pipeline.verifyStream()
                 return clip(image[0].asType(.float32) / 2 + 0.5, min: 0, max: 1)
             }
         }
