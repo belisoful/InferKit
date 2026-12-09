@@ -264,4 +264,5 @@ the core discovers it by name at runtime — see <doc:DynamicDiscovery>.
 ### Media coding
 
 - ``NFKImageCoding``
+- ``NFKImageColorReading``
 - ``NFKVideoSampling``

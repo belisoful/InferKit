@@ -119,8 +119,17 @@ form all read through it, so a file input, a server `image_url` part, and a wire
   throughout. The exact reader in `NFKValueFiles.m` copies stored samples, so it now takes an RGB image
   only when its color space reads as sRGB, probed by drawing six colors, since a profile that describes
   sRGB has no name to compare. A Display P3 file falls to the drawn decode and matches the server route.
-  PIL ignores an embedded profile and reads stored samples, so on a wide-gamut file the references see
-  different numbers than every route here; that difference is deliberate and recorded here.
+  PIL ignores an embedded profile and reads stored samples, so under the default the references see
+  different numbers than every route here on a wide-gamut file.
+- **`NFKImageCoding.colorReading`** (2026-12-08) chooses between the two. `NFKImageColorReadingMatched`
+  (the default) matches into sRGB as above. `NFKImageColorReadingStored` is the reference reading:
+  `+CGImageWithImageData:` retags an RGB image sRGB and a gray image gray gamma 2.2
+  (`CGImageCreateCopyWithColorSpace`) before the turn, so every later draw, the exact reader's probe, and the
+  MLX bridge read the stored samples. Indexed, CMYK, and Lab images keep their space. It is process-wide
+  because the routes that decode bytes (provider replies, server parts, wire coding, file inputs) carry no
+  request to read an option from. A `CGImage` handed in is outside it: it is already decoded, and drawing
+  matches it. The validation store holds two images with a non-sRGB profile, both TripoSR repository
+  figures, and no test reads either, so no recorded parity figure depends on the setting.
 - A gray file reads the same on both routes: gray gamma 2.2 samples of 64, 128, 192, and 250 draw as the
   same four values, so the exact reader keeps taking gray images as stored.
 - **Video pixel formats.** `CGImageForImage:` converts the 8-bit biplanar 4:2:0 formats (`420v`, `420f`)

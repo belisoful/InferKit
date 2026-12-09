@@ -7,6 +7,9 @@
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <stdatomic.h>
+
+static _Atomic NSInteger NFKImageCodingColorReading = NFKImageColorReadingMatched;
 
 @interface NFKImageCoding ()
 + (nullable CGImageRef)CGImageFromPixelBuffer:(CVPixelBufferRef)pixelBuffer CF_RETURNS_RETAINED;
@@ -14,6 +17,7 @@
 + (nullable CGImageRef)packedCopyOfImage:(CGImageRef)image CF_RETURNS_RETAINED;
 + (nullable CGImageRef)uprightCopyOfImage:(CGImageRef)image
 							  orientation:(CGImagePropertyOrientation)orientation CF_RETURNS_RETAINED;
++ (CGImageRef)storedSamplesOfImage:(CGImageRef)image CF_RETURNS_RETAINED;
 + (nullable CGImageRef)CGImageFromTexture:(id<MTLTexture>)texture CF_RETURNS_RETAINED;
 + (nullable CGImageRef)CGImageWithBytes:(NSData *)bytes
 								  width:(size_t)width
@@ -23,6 +27,16 @@
 @end
 
 @implementation NFKImageCoding
+
++ (NFKImageColorReading)colorReading
+{
+	return (NFKImageColorReading)atomic_load(&NFKImageCodingColorReading);
+}
+
++ (void)setColorReading:(NFKImageColorReading)colorReading
+{
+	atomic_store(&NFKImageCodingColorReading, (NSInteger)colorReading);
+}
 
 #pragma mark Encoding
 
@@ -187,6 +201,11 @@
 	if (stored == NULL) {
 		return NULL;
 	}
+	if (self.colorReading == NFKImageColorReadingStored) {
+		CGImageRef retagged = [self storedSamplesOfImage:stored];
+		CGImageRelease(stored);
+		stored = retagged;
+	}
 	NSNumber *orientation = properties[(__bridge NSString *)kCGImagePropertyOrientation];
 	BOOL turned = [orientation isKindOfClass:NSNumber.class]
 		&& orientation.integerValue > kCGImagePropertyOrientationUp
@@ -197,6 +216,22 @@
 	CGImageRef upright = [self uprightCopyOfImage:stored orientation:(CGImagePropertyOrientation)orientation.integerValue];
 	CGImageRelease(stored);
 	return upright;
+}
+
+// Gray gamma 2.2 is the gray space that draws into RGB unchanged. An indexed, CMYK, or Lab image keeps
+// its space, since its samples are not RGB or gray values to read as stored.
++ (CGImageRef)storedSamplesOfImage:(CGImageRef)image
+{
+	CGColorSpaceModel model = CGColorSpaceGetModel(CGImageGetColorSpace(image));
+	CFStringRef name = model == kCGColorSpaceModelRGB ? kCGColorSpaceSRGB
+		: (model == kCGColorSpaceModelMonochrome ? kCGColorSpaceGenericGrayGamma2_2 : NULL);
+	if (name == NULL) {
+		return CGImageRetain(image);
+	}
+	CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
+	CGImageRef retagged = space != NULL ? CGImageCreateCopyWithColorSpace(image, space) : NULL;
+	CGColorSpaceRelease(space);
+	return retagged != NULL ? retagged : CGImageRetain(image);
 }
 
 // The pixels are moved whole, so an upright copy holds the stored samples exactly: no resampling, no

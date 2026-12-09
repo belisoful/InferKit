@@ -13,6 +13,21 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /*!
+	@enum       NFKImageColorReading
+	@abstract   How the colors of an encoded image that carries a color profile are read.
+	@constant   NFKImageColorReadingMatched  The colors are matched into sRGB by the file's profile, so a
+				Display P3 photograph reads as the colors it shows. The default.
+	@constant   NFKImageColorReadingStored   The stored samples are read as sRGB and the profile is set
+				aside, which is what PIL does for the reference pipelines. An sRGB or untagged file reads
+				the same either way.
+	@discussion Introduced in InferKit 0.4.0.
+*/
+typedef NS_ENUM(NSInteger, NFKImageColorReading) {
+	NFKImageColorReadingMatched = 0,
+	NFKImageColorReadingStored = 1,
+};
+
+/*!
 	@class      NFKImageCoding
 	@abstract   Encoded image bytes to and from the image representations the contract carries.
 	@discussion A remote service takes an image as PNG bytes and returns one the same way, while
@@ -32,6 +47,14 @@ NS_ASSUME_NONNULL_BEGIN
 				  pipelines.
 				- A CGImage, pixel buffer, or texture carries no orientation and is read as it is.
 
+				Color:
+				- colorReading decides how encoded bytes with a color profile decode: matched into
+				  sRGB (the default) or as their stored samples. It covers every route that decodes
+				  bytes: this class, file inputs, server image parts, and wire coding.
+				- A CGImage handed in is already decoded and keeps its own color space; drawing it
+				  into a pixel buffer matches it into sRGB. A caller who wants its stored samples
+				  retags it with CGImageCreateCopyWithColorSpace.
+
 				Alpha:
 				- A texture holds straight (unpremultiplied) color, so its PNG keeps every byte,
 				  including the color under zero alpha.
@@ -43,6 +66,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (instancetype)init NS_UNAVAILABLE;
 
+/*! How encoded images with a color profile decode, process-wide. NFKImageColorReadingMatched by
+	default. Introduced in InferKit 0.4.0. */
+@property (class, atomic) NFKImageColorReading colorReading;
+
 /*! PNG bytes for a CGImage, CVPixelBuffer, or MTLTexture, or nil where the representation is not one of those. */
 + (nullable NSData *)PNGDataForImage:(id)image;
 
@@ -53,8 +80,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable CGImageRef)CGImageForImage:(id)image CF_RETURNS_RETAINED;
 
 /*! An upright CGImage decoded from PNG, JPEG, or any other format ImageIO reads, with the file's
-	orientation tag applied to the pixels. An image stored upright keeps ImageIO's own layout and
-	color space; a turned one keeps its samples and has them moved. The caller releases it.
+	orientation tag applied to the pixels. An image stored upright keeps ImageIO's own layout; a
+	turned one keeps its samples and has them moved. Under NFKImageColorReadingStored an RGB image
+	is tagged sRGB and a gray one gray gamma 2.2, so drawing reads the stored samples; otherwise the
+	file's color space is kept. The caller releases it.
 	Introduced in InferKit 0.4.0. */
 + (nullable CGImageRef)CGImageWithImageData:(NSData *)data CF_RETURNS_RETAINED;
 

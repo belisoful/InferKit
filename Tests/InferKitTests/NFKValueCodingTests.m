@@ -621,6 +621,76 @@
 	[self assertColor:[self colorAtColumn:3 row:2 ofBuffer:image] isNear:cool within:12];
 }
 
+- (NSData *)grayPNGOfValue:(uint8_t)value colorSpace:(CFStringRef)spaceName
+{
+	size_t width = 8, height = 8;
+	NSMutableData *pixels = [NSMutableData dataWithLength:width * height];
+	memset(pixels.mutableBytes, value, pixels.length);
+	CGColorSpaceRef space = CGColorSpaceCreateWithName(spaceName);
+	CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+	CGImageRef image = CGImageCreate(width, height, 8, 8, width, space, (CGBitmapInfo)kCGImageAlphaNone,
+									 provider, NULL, false, kCGRenderingIntentDefault);
+	CGDataProviderRelease(provider);
+	CGColorSpaceRelease(space);
+	NSMutableData *encoded = [NSMutableData data];
+	CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)encoded, CFSTR("public.png"), 1, NULL);
+	CGImageDestinationAddImage(destination, image, NULL);
+	XCTAssertTrue(CGImageDestinationFinalize(destination));
+	CFRelease(destination);
+	CGImageRelease(image);
+	return encoded;
+}
+
+- (void)testTheReferenceColorReadingReadsAWideGamutFilesStoredSamplesOnEveryRoute
+{
+	XCTAssertEqual(NFKImageCoding.colorReading, NFKImageColorReadingMatched, @"colors are matched into sRGB by default");
+	NFKImageCoding.colorReading = NFKImageColorReadingStored;
+	[self addTeardownBlock:^{
+		NFKImageCoding.colorReading = NFKImageColorReadingMatched;
+	}];
+	const uint8_t stored[3] = { 255, 64, 32 };
+	NSArray<NSNumber *> *samples = @[ @255, @64, @32 ];
+	NFKValueCoding *coding = [[NFKValueCoding alloc] init];
+	NSError *error = nil;
+
+	NSData *wide = [self pictureOfType:CFSTR("public.png") colorSpace:kCGColorSpaceDisplayP3 orientation:0 left:stored right:stored];
+	CVPixelBufferRef fromFile = (__bridge CVPixelBufferRef)[coding valueOfType:NFKModelValueTypeImage
+																   fromFileURL:[self write:wide named:@"wide.png"] error:&error];
+	XCTAssertNotEqual(fromFile, NULL, @"%@", error);
+	XCTAssertEqualObjects([self colorAtColumn:4 row:4 ofBuffer:fromFile], samples, @"the file route reads the stored samples");
+	CVPixelBufferRef fromBytes = [NFKImageCoding pixelBufferWithImageData:wide];
+	XCTAssertEqualObjects([self colorAtColumn:4 row:4 ofBuffer:fromBytes], samples, @"the bytes route reads the stored samples");
+	CVPixelBufferRelease(fromBytes);
+	CGImageRef decoded = [NFKImageCoding CGImageWithImageData:wide];
+	XCTAssertEqualObjects((__bridge_transfer NSString *)CGColorSpaceCopyName(CGImageGetColorSpace(decoded)),
+						  (__bridge NSString *)kCGColorSpaceSRGB, @"the samples are tagged as the sRGB they are read as");
+	CGImageRelease(decoded);
+
+	NSData *turned = [self pictureOfType:CFSTR("public.png") colorSpace:kCGColorSpaceDisplayP3 orientation:6 left:stored right:stored];
+	CVPixelBufferRef upright = (__bridge CVPixelBufferRef)[coding valueOfType:NFKModelValueTypeImage
+																  fromFileURL:[self write:turned named:@"turned.png"] error:&error];
+	XCTAssertNotEqual(upright, NULL, @"%@", error);
+	XCTAssertEqual(CVPixelBufferGetWidth(upright), 8u, @"the turn is still applied");
+	XCTAssertEqualObjects([self colorAtColumn:4 row:4 ofBuffer:upright], samples, @"a turned file reads its stored samples");
+}
+
+- (void)testTheColorReadingDecidesHowAGrayFileWithItsOwnProfileReads
+{
+	NSData *linear = [self grayPNGOfValue:128 colorSpace:kCGColorSpaceLinearGray];
+	CVPixelBufferRef matched = [NFKImageCoding pixelBufferWithImageData:linear];
+	NSArray<NSNumber *> *matchedColor = [self colorAtColumn:4 row:4 ofBuffer:matched];
+	CVPixelBufferRelease(matched);
+	XCTAssertGreaterThan(matchedColor[0].intValue, 160, @"linear gray 128 matches to a lighter sRGB gray: %@", matchedColor);
+
+	NFKImageCoding.colorReading = NFKImageColorReadingStored;
+	[self addTeardownBlock:^{
+		NFKImageCoding.colorReading = NFKImageColorReadingMatched;
+	}];
+	CVPixelBufferRef asStored = [NFKImageCoding pixelBufferWithImageData:linear];
+	XCTAssertEqualObjects([self colorAtColumn:4 row:4 ofBuffer:asStored], (@[ @128, @128, @128 ]), @"the stored gray is read as it is");
+	CVPixelBufferRelease(asStored);
+}
+
 - (void)testAWideGamutFileReadsAsTheColorsEveryOtherRouteReads
 {
 	const uint8_t stored[3] = { 255, 64, 32 };

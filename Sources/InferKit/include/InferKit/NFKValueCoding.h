@@ -101,7 +101,8 @@ NS_ASSUME_NONNULL_BEGIN
 				- image, mask → a 32BGRA pixel buffer of any image ImageIO reads, upright: a file's
 				  orientation tag is applied to the pixels. The 8-bit samples of a gray or sRGB image are
 				  read as stored; an image in another color space, such as a Display P3 photograph, is
-				  matched into sRGB, as NFKImageCoding does for the same bytes. images → an array of one.
+				  matched into sRGB, or read as stored under NFKImageColorReadingStored, as
+				  NFKImageCoding does for the same bytes. images → an array of one.
 				- audio → an NFKAudioAsset over the file, with the duration, sample rate, and channel count
 				  AVAudioFile reads. audios → an array of one.
 				- video → an NFKVideoAsset over the file. videos → an array of one.

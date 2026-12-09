@@ -72,7 +72,8 @@ BOOL NFKValueFileImageFitsLimit(NSData *data, NSError * _Nullable * _Nullable er
 /*! A pixel buffer of format holding a PNG's pixels, upright. A PNG this form wrote comes back byte for byte;
 	any other gray or sRGB image of 8-bit samples is read as stored, moved where the file's orientation tag
 	names a turn. Returns NULL with an error for an image of another layout or color model, an RGB image
-	whose color space is not sRGB (a wide-gamut photograph, which the drawn decode matches into sRGB), or
+	whose color space is not sRGB (a wide-gamut photograph, which the drawn decode matches into sRGB; under
+	NFKImageColorReadingStored the decode tags it sRGB, so it is read here as stored), or
 	one larger than NFKValueFileImagePixelLimit. */
 CVPixelBufferRef _Nullable NFKValueFilePixelBufferFromPNG(NSData *data, OSType format, NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED;
 

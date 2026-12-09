@@ -168,6 +168,7 @@ prefers ``NFKInferenceJob`` for anything interactive. See <doc:TheInferenceContr
 ### Media coding
 
 - ``NFKImageCoding``
+- ``NFKImageColorReading``
 - ``NFKVideoSampling``
 
 ### Dynamic discovery
