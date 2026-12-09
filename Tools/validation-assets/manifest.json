@@ -6802,6 +6802,7 @@
         "gemma4_conditional_budget_real",
         "gemma4_release_chat_real",
         "gemma4_thinking_real",
+        "gemma4_media_real",
         "gemma3",
         "gemma3_tiny",
         "gemma3_bidirectional_tiny",
@@ -8375,6 +8376,24 @@
       "record": "reference/gemma4-e2b-thinking.safetensors",
       "environment": "gemma",
       "command": "IK_GEMMA4_CHAT_TEMPLATE=$IK_VAL_MEDGEMMA2_E4B/chat_template.jinja gemma4_thinking_real --checkpoint $IK_VAL_GEMMA4 (the E-series template, which the E2B validation directory does not carry; 17 MB)"
+    },
+    {
+      "key": "IK_PARITY_GEMMA4_12B_MEDIA",
+      "record": "records/gemma4_12b_cut6_media.safetensors",
+      "environment": "gemma",
+      "command": "IK_GEMMA4_PROCESSOR=$IK_VAL_GEMMA4_12B gemma4_media_real --checkpoint $IK_VAL_GEMMA4_12B_CUT6 (a picture, a question, and a clip through the 12B's block and frame embedders and its six-layer cut at float32, about 12 GB; the cut carries no processor_config.json)"
+    },
+    {
+      "key": "IK_PARITY_GEMMA4_26B_MEDIA",
+      "record": "records/gemma4_26b_cut6_media.safetensors",
+      "environment": "gemma",
+      "command": "IK_GEMMA4_PROCESSOR=$IK_VAL_GEMMA4_31B gemma4_media_real --checkpoint $IK_VAL_GEMMA4_26B_CUT6 (a picture and a question through the 26B-A4B's vision tower and its six-layer cut at float32, about 26 GB; the 31B's processor, whose configuration the 26B-A4B's equals)"
+    },
+    {
+      "key": "IK_PARITY_GEMMA4_31B_MEDIA",
+      "record": "records/gemma4_31b_cut6_media.safetensors",
+      "environment": "gemma",
+      "command": "IK_GEMMA4_PROCESSOR=$IK_VAL_GEMMA4_31B gemma4_media_real --checkpoint $IK_VAL_GEMMA4_31B_CUT6 (a picture and a question through the 31B's vision tower and its six-layer cut at float32, about 20 GB)"
     },
     {
       "key": "IK_PARITY_QWEN3_5_CONVERSATION",

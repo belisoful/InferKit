@@ -17654,7 +17654,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "A Gemma 4 decoder with the vision and audio towers its release carries, answering about an image or a recording and calling tools.",
+      "summary" : "A Gemma 4 decoder with the vision and audio paths its release carries, answering about an image or a recording and calling tools.",
       "tasks" : [
         "text-generation",
         "vision-question-answering",
@@ -17807,6 +17807,158 @@
             "repository" : "google/gemma-4-E4B-it",
             "requiresConversion" : false,
             "revision" : "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c"
+          }
+        },
+        {
+          "displayName" : "Gemma 4 12B IT",
+          "id" : "gemma-4-12b-it",
+          "isDefault" : false,
+          "registryName" : "gemma4-multimodal",
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4423,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 32157161,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "9788bdb6a021b3170357cd3587b5d622b1177561ad3c5bf43d73728fd71aeacb"
+              },
+              {
+                "bytes" : 18683,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 3089,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 23919549408,
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "5a84cb313260ac447237b890387116dfa8682e49a6b44bc585ae8353abbff18d"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "google/gemma-4-12B-it",
+            "requiresConversion" : false,
+            "revision" : "43c9d014b231474fa7212dbb48a762566c2b255d"
+          }
+        },
+        {
+          "displayName" : "Gemma 4 26B-A4B IT",
+          "id" : "gemma-4-26b-a4b-it",
+          "isDefault" : false,
+          "registryName" : "gemma4-multimodal",
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 3815,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 32169626,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+              },
+              {
+                "bytes" : 18683,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 3082,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 103196,
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "google/gemma-4-26B-A4B-it",
+            "requiresConversion" : false
+          }
+        },
+        {
+          "displayName" : "Gemma 4 31B IT",
+          "id" : "gemma-4-31b-it",
+          "isDefault" : false,
+          "registryName" : "gemma4-multimodal",
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4621,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 32169626,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer",
+                "sha256" : "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"
+              },
+              {
+                "bytes" : 18683,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 3082,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 120246,
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "google/gemma-4-31B-it",
+            "requiresConversion" : false
           }
         },
         {

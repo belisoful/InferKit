@@ -10361,6 +10361,85 @@ def run_gemma4_release_chat_real(image, checkpoint):
     return logits[-16:].float().contiguous()
 
 
+def run_gemma4_media_real(image, checkpoint):
+    """A picture, a question, and, where the release reads audio, a clip through a Gemma 4 release's processor and
+    chat template and the FULL conditional-generation model at float32: the processor's patches at a 280 budget,
+    the vision path (the tower and pooler, or the 12B's block embedder), the frame embedder of a 12B clip, the
+    splice, the decoder over the fused sequence under the release's picture attention
+    (`use_bidirectional_attention`), and the greedy continuation.
+
+    `--checkpoint` is a release directory or a cut of one; the 6-layer cuts of the 12B, the 26B-A4B, and the 31B
+    keep every media tensor. `IK_GEMMA4_PROCESSOR` names the directory whose processor_config.json builds the
+    processor where the checkpoint ships none. The tokenizer and the chat template are the checkpoint's. The
+    picture is a seeded uint8 768 x 768, which a 280 budget leaves unresized (256 soft tokens). The clip is two
+    seeded seconds at 16 kHz, decoded from 16-bit PCM. Records the picture, the samples, the token ids, the
+    reference's picture-attention blocks, the patches, the position grid, the soft-token counts, the projected
+    picture and clip soft tokens, the post-norm last hidden state at every position, the logits at the last 16
+    positions, and 8 greedy tokens.
+    """
+    import json
+    import os
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoProcessor, AutoTokenizer
+
+    processor = AutoProcessor.from_pretrained(os.environ.get("IK_GEMMA4_PROCESSOR", checkpoint))
+    processor.tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    template = open(os.path.join(checkpoint, "chat_template.jinja")).read()
+    config = json.load(open(os.path.join(checkpoint, "config.json")))
+    hears = bool(config.get("audio_config"))
+    generator = np.random.default_rng(17)
+    picture = generator.integers(0, 256, size=(768, 768, 3), dtype=np.uint8)
+    content = [{"type": "image"},
+               {"type": "text", "text": "Describe this image and the recording." if hears else "Describe this image."}]
+    arguments = {"images": [[torch.from_numpy(picture).permute(2, 0, 1)]]}
+    extra = {"picture": torch.from_numpy(picture).contiguous()}
+    if hears:
+        seconds = np.arange(32_000, dtype=np.float64) / 16_000
+        signal = (0.3 * np.sin(2 * np.pi * 330 * seconds) + 0.2 * np.sin(2 * np.pi * 587 * seconds)
+                  + 0.05 * generator.standard_normal(32_000)).astype(np.float32)
+        # 16-bit PCM decoded as the backend's WAV reader decodes it, so a WAV of `pcm` carries this waveform exactly.
+        pcm = np.trunc(np.clip(signal, -1, 1) * np.float32(32767)).astype(np.int16)
+        waveform = pcm.astype(np.float32) / np.float32(32767)
+        content.append({"type": "audio"})
+        arguments["audio"] = [waveform]
+        extra["pcm"] = torch.from_numpy(pcm.astype(np.int32)).contiguous()
+        extra["waveform"] = torch.from_numpy(waveform).contiguous()
+    messages = [{"role": "user", "content": content}]
+    text = processor.apply_chat_template(messages, chat_template=template, tokenize=False, add_generation_prompt=True,
+                                         enable_thinking=False)
+    inputs = processor(text=[text], return_tensors="pt", **arguments)
+    model = AutoModelForImageTextToText.from_pretrained(checkpoint, dtype=torch.float32).eval()
+    with torch.no_grad():
+        output = model(**inputs, output_hidden_states=True)
+        features = model.model.get_image_features(inputs["pixel_values"], inputs["image_position_ids"]).pooler_output
+        generated = model.generate(**inputs, max_new_tokens=8, do_sample=False)
+        if hears:
+            heard = model.model.get_audio_features(inputs["input_features"], inputs["input_features_mask"]).pooler_output
+            extra["input_features"] = inputs["input_features"][0].float().contiguous()
+            extra["audio_soft_tokens"] = heard[0][inputs["input_features_mask"][0].bool()].float().contiguous()
+    continuation = generated[0, inputs["input_ids"].shape[1]:]
+    types = inputs["mm_token_type_ids"][0]
+    is_vision = (types == 1) | (types == 2)
+    starts = is_vision & ~torch.cat([torch.tensor([False]), is_vision[:-1]])
+    blocks = torch.where(is_vision, torch.cumsum(starts.int(), 0) - 1, torch.full_like(types, -1))
+    counts = [int(c.shape[0]) for c in features]
+    print(f"  {inputs['input_ids'].shape[1]} tokens, soft tokens per image {counts}, "
+          f"patches {tuple(inputs['pixel_values'].shape)}, attention {config['text_config'].get('use_bidirectional_attention')}, "
+          f"continuation {continuation.tolist()}")
+    extra.update({
+        "tokens": inputs["input_ids"][0].to(torch.int32).contiguous(),
+        "blocks": blocks.to(torch.int32).contiguous(),
+        "pixel_values": inputs["pixel_values"][0].float().contiguous(),
+        "position_ids": inputs["image_position_ids"][0].to(torch.int32).contiguous(),
+        "soft_token_counts": torch.tensor(counts, dtype=torch.int32),
+        "image_soft_tokens": torch.cat(list(features), 0).float().contiguous(),
+        "hidden": output.hidden_states[-1][0].float().contiguous(),
+        "continuation": continuation.to(torch.int32).contiguous(),
+    })
+    globals()["_extra"] = extra
+    return output.logits[0, -16:].float().contiguous()
+
+
 def run_gemma4_audio_real(image, checkpoint):
     """The Gemma 4 audio path on the RELEASED weights: the audio Conformer and its multimodal embedder,
     loaded selectively from the tri-modal checkpoint. Random mel features are fed to both sides, so the
@@ -35328,6 +35407,7 @@ CHECKPOINT_MODELS["gemma3n_conversation"] = run_gemma3n_conversation
 CHECKPOINT_MODELS["gemma4_conversation"] = run_gemma4_conversation
 
 CHECKPOINT_MODELS["gemma4_thinking_real"] = run_gemma4_thinking_real
+CHECKPOINT_MODELS["gemma4_media_real"] = run_gemma4_media_real
 
 CHECKPOINT_MODELS["nemotron_h_conversation"] = run_nemotron_h_conversation
 

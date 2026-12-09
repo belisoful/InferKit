@@ -30,6 +30,19 @@ public enum NFKMLXGemmaAttentionKind: String, Sendable {
     case full = "full_attention"
 }
 
+/// How a Gemma 4 decoder's attention treats the soft tokens of one picture or one video frame, as a release's
+/// `use_bidirectional_attention` states it. Introduced in InferKit 0.4.0.
+public enum NFKMLXGemmaMediaAttention: Sendable {
+    /// Causal on every layer, as for text: the E-series.
+    case causal
+    /// A picture's soft tokens attend to each other in both directions on the sliding layers, inside the
+    /// window, and causally on the full layers: `"vision"` in a `gemma4` release (the 26B-A4B and the 31B).
+    case slidingBlocks
+    /// A picture's soft tokens attend to each other in both directions on every layer, past the sliding window
+    /// too: `"vision"` in a `gemma4_unified` release (the 12B).
+    case blocks
+}
+
 /// The geometry of a Gemma 4 text decoder.
 public struct NFKMLXGemmaConfiguration: Sendable {
     public var hiddenSize: Int
@@ -88,6 +101,9 @@ public struct NFKMLXGemmaConfiguration: Sendable {
 
     /// Whether the block runs the routed-expert branch beside its dense feed-forward.
     public var isMixtureOfExperts: Bool { expertCount > 0 }
+
+    /// How the attention treats a picture's soft tokens. Introduced in InferKit 0.4.0.
+    public var mediaAttention: NFKMLXGemmaMediaAttention = .causal
 
     public init(hiddenSize: Int = 1536, layerCount: Int = 35, intermediateSize: Int = 6144,
                 vocabularySize: Int = 262_144, rmsEpsilon: Float = 1e-6, headCount: Int = 8,
@@ -293,9 +309,8 @@ final class NFKGemmaAttention: Module {
     }
 
     /// - Parameters:
-    ///   - mask: an additive mask over the keys this pass attends to. Without a cache, a sliding layer of more
-    ///     than one position builds its own window mask in its place; with one, the caller's mask is the
-    ///     layer kind's, built against the rows the cache retains.
+    ///   - mask: an additive mask over the keys this pass attends to, the layer kind's
+    ///     (``NFKMLXGemmaCachedPass/masks(length:cache:window:blocks:media:)``).
     ///   - shared: keys and values from an earlier layer, for a layer that shares them.
     ///   - cache: the cache of this layer's kind, whose position count is the rotary offset; a layer that
     ///     computes its own keys and values writes them there and attends over everything it retains.
@@ -339,15 +354,10 @@ final class NFKGemmaAttention: Module {
             }
         }
 
-        // A sliding layer additionally forbids anything older than the window.
-        var effective = mask
-        if cache == nil, kind == .sliding, length > 1 {
-            effective = NFKMLXGemmaLanguage.windowMask(length, window: c.slidingWindow)
-        }
         // The masks are built float32, and a `.checkpoint`-precision load makes this a bf16 module;
         // the fused attention refuses a mask that does not promote to its own type, so the mask takes
         // the queries' dtype. Invisible at float32, which is why no float32 run ever raised it.
-        effective = effective.map { $0.asType(queries.dtype) }
+        let effective = mask.map { $0.asType(queries.dtype) }
         // The queries are already per-head normalized, so the reference attends at scale 1.
         let attended = NFKReferenceRounding.attention(queries: queries, keys: keys, values: values,
                                                       scale: 1, mask: effective)
@@ -719,6 +729,21 @@ public final class NFKMLXGemmaNet: Module {
         return forward(embeddings, tokens: tokens, trace: &trace)
     }
 
+    /// ``logits(fromEmbeddings:tokens:)`` with each picture's soft tokens numbered by `blocks`
+    /// (``NFKMLXGemmaCachedPass/blocks(of:media:)``), which the configuration's ``NFKMLXGemmaMediaAttention`` reads.
+    func logits(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> MLXArray {
+        var trace = [MLXArray]()
+        return forward(embeddings, tokens: tokens, trace: &trace, blocks: blocks)
+    }
+
+    /// The final normalized hidden state at every position, and the logits, of the pass
+    /// ``logits(fromEmbeddings:tokens:blocks:)`` runs.
+    func normalized(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> (hidden: MLXArray, logits: MLXArray) {
+        var trace = [MLXArray]()
+        let logits = forward(embeddings, tokens: tokens, trace: &trace, blocks: blocks)
+        return (trace[trace.count - 1], logits)
+    }
+
     private func forward(_ tokens: MLXArray, trace: inout [MLXArray]) -> MLXArray {
         return forward(embed(tokens), tokens: tokens, trace: &trace)
     }
@@ -747,15 +772,18 @@ public final class NFKMLXGemmaNet: Module {
 
     /// The logits `[batch, vocabulary]` at the last of `tokens`, which follow the positions `cache` holds; the
     /// cache takes the new positions. `embeddings`, where given, replace the token embedding, as
-    /// ``logits(fromEmbeddings:tokens:)``'s do.
-    func lastLogits(_ tokens: MLXArray, embeddings: MLXArray? = nil, cache: NFKMLXGemma3Cache) -> MLXArray {
+    /// ``logits(fromEmbeddings:tokens:)``'s do, and `blocks` numbers the media blocks from the first position the
+    /// cache holds.
+    func lastLogits(_ tokens: MLXArray, embeddings: MLXArray? = nil, blocks: [Int]? = nil,
+                    cache: NFKMLXGemma3Cache) -> MLXArray {
         var trace = [MLXArray]()
         return forward(embeddings ?? embed(tokens), tokens: tokens, trace: &trace, lastPositionOnly: true,
-                       cache: cache)[0..., 0]
+                       cache: cache, blocks: blocks)[0..., 0]
     }
 
     private func forward(_ embeddings: MLXArray, tokens: MLXArray, trace: inout [MLXArray],
-                         lastPositionOnly: Bool = false, cache: NFKMLXGemma3Cache? = nil) -> MLXArray {
+                         lastPositionOnly: Bool = false, cache: NFKMLXGemma3Cache? = nil,
+                         blocks: [Int]? = nil) -> MLXArray {
         let c = configuration
         let length = tokens.shape[1]
 
@@ -765,7 +793,8 @@ public final class NFKMLXGemmaNet: Module {
         let normalized = perLayerInputs(embeddings: embeddings, tokens: tokens)
 
         trace.append(hidden)
-        let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache)
+        let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache, window: c.slidingWindow,
+                                                blocks: blocks, media: c.mediaAttention)
         // The sharing layers reuse the keys and values of the LAST non-sharing layer OF THEIR OWN
         // KIND: a sliding layer shares with the last sliding one, a full layer with the last full one.
         var latest = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
@@ -864,7 +893,7 @@ public final class NFKMLXGemmaLanguage: NSObject {
             text, headDimensions: integer("global_head_dim", 512),
             keyValueHeadCount: (text["num_global_key_value_heads"] as? NSNumber)?.intValue)
 
-        return NFKMLXGemmaConfiguration(
+        var configuration = NFKMLXGemmaConfiguration(
             hiddenSize: integer("hidden_size", 1536),
             layerCount: integer("num_hidden_layers", 35),
             intermediateSize: integer("intermediate_size", 6144),
@@ -890,6 +919,21 @@ public final class NFKMLXGemmaLanguage: NSObject {
             perLayerVocabularySize: integer("vocab_size_per_layer_input", 262_144),
             expertCount: expertCount, activeExpertCount: activeExpertCount,
             moeIntermediateSize: moeIntermediateSize)
+        configuration.mediaAttention = try mediaAttention(text, reaching: .slidingBlocks)
+        return configuration
+    }
+
+    /// The media attention a decoder's `use_bidirectional_attention` states: `reaching` for `"vision"`, causal
+    /// where it is absent or null. `"all"`, the bidirectional encoder's setting, is refused.
+    static func mediaAttention(_ text: [String: Any], reaching: NFKMLXGemmaMediaAttention) throws -> NFKMLXGemmaMediaAttention {
+        switch text["use_bidirectional_attention"] as? String {
+        case nil:
+            return .causal
+        case "vision":
+            return reaching
+        case let other?:
+            throw NFKMLXError.unsupportedConfiguration("a Gemma 4 decoder attends bidirectionally over pictures alone, not \(other)")
+        }
     }
 
     /// The checkpoint key a parameter of this module corresponds to.

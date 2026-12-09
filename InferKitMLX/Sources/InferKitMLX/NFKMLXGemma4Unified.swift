@@ -100,23 +100,52 @@ public final class NFKMLXGemma4UnifiedNet: Module {
         return (trace, logits)
     }
 
-    /// The logits `[batch, vocabulary]` at the last of `tokens`, which follow the positions `cache` holds; the
-    /// cache takes the new positions.
-    func lastLogits(_ tokens: MLXArray, cache: NFKMLXGemma3Cache) -> MLXArray {
-        var trace = [MLXArray]()
-        return forward(tokens, trace: &trace, cache: cache)[0..., 0]
+    /// The scaled token embedding, the main stream a caller splices media soft tokens into. Introduced in
+    /// InferKit 0.4.0.
+    public func embed(_ tokens: MLXArray) -> MLXArray {
+        embedTokens(tokens) * sqrt(Float(configuration.hiddenSize))
     }
 
-    /// The pass over `tokens`, through `cache` where one is given; a cached pass projects only its last
-    /// position.
-    private func forward(_ tokens: MLXArray, trace: inout [MLXArray], cache: NFKMLXGemma3Cache? = nil) -> MLXArray {
-        let c = configuration
-        let length = tokens.shape[1]
+    /// The logits over a sequence whose embeddings are supplied, the media soft tokens spliced in, with each
+    /// picture's soft tokens numbered by `blocks` (``NFKMLXGemmaCachedPass/blocks(of:media:)``).
+    func logits(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]? = nil) -> MLXArray {
+        var trace = [MLXArray]()
+        return forward(embeddings, length: tokens.dim(1), trace: &trace, blocks: blocks)
+    }
 
-        var hidden = embedTokens(tokens) * sqrt(Float(c.hiddenSize))
+    /// The final normalized hidden state at every position, and the logits, of the pass
+    /// ``logits(fromEmbeddings:tokens:blocks:)`` runs.
+    func normalized(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> (hidden: MLXArray, logits: MLXArray) {
+        var trace = [MLXArray]()
+        let logits = forward(embeddings, length: tokens.dim(1), trace: &trace, blocks: blocks)
+        return (trace[trace.count - 1], logits)
+    }
+
+    /// The logits `[batch, vocabulary]` at the last of `tokens`, which follow the positions `cache` holds; the
+    /// cache takes the new positions. `embeddings`, where given, replace the token embedding, and `blocks`
+    /// numbers the media blocks from the first position the cache holds.
+    func lastLogits(_ tokens: MLXArray, embeddings: MLXArray? = nil, blocks: [Int]? = nil,
+                    cache: NFKMLXGemma3Cache) -> MLXArray {
+        var trace = [MLXArray]()
+        return forward(embeddings ?? embed(tokens), length: tokens.dim(1), trace: &trace, cache: cache,
+                       blocks: blocks)[0..., 0]
+    }
+
+    private func forward(_ tokens: MLXArray, trace: inout [MLXArray], cache: NFKMLXGemma3Cache? = nil) -> MLXArray {
+        forward(embed(tokens), length: tokens.dim(1), trace: &trace, cache: cache)
+    }
+
+    /// The pass over `embeddings`, through `cache` where one is given; a cached pass projects only its last
+    /// position.
+    private func forward(_ embeddings: MLXArray, length: Int, trace: inout [MLXArray], cache: NFKMLXGemma3Cache? = nil,
+                         blocks: [Int]? = nil) -> MLXArray {
+        let c = configuration
+
+        var hidden = embeddings
         trace.append(hidden)
 
-        let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache)
+        let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache, window: c.slidingWindow,
+                                                blocks: blocks, media: c.mediaAttention)
         // A sharing layer reuses the keys and values of the last non-sharing layer OF ITS OWN KIND.
         var latest = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
         for (index, layer) in layers.enumerated() {
@@ -194,7 +223,7 @@ public extension NFKMLXGemmaLanguage {
         let (globalHeadDimensions, globalKeyValueHeadCount) = try fullAttentionGeometry(
             text, headDimensions: integer("global_head_dim", 512),
             keyValueHeadCount: (text["num_global_key_value_heads"] as? NSNumber)?.intValue)
-        return NFKMLXGemmaConfiguration(
+        var configuration = NFKMLXGemmaConfiguration(
             hiddenSize: hidden,
             layerCount: integer("num_hidden_layers", 48),
             intermediateSize: integer("intermediate_size", 15360),
@@ -213,6 +242,8 @@ public extension NFKMLXGemmaLanguage {
             finalLogitSoftcap: real("final_logit_softcapping", 0),
             layerTypes: (text["layer_types"] as? [String])?
                 .compactMap { NFKMLXGemmaAttentionKind(rawValue: $0) })
+        configuration.mediaAttention = try mediaAttention(text, reaching: .blocks)
+        return configuration
     }
 
     /// Loads the unified decoder from a released directory, taking only the language model's tensors.

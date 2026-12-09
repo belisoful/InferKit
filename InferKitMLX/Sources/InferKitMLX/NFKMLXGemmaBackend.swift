@@ -744,15 +744,15 @@ public extension NFKMLXGemmaLanguage {
 
     /// Generation through the cache of the E-series, mixture, or 31B decoder.
     internal static func cachedGeneration(_ net: NFKMLXGemmaNet) -> NFKGemmaCachedGeneration {
-        NFKGemmaCachedGeneration(configuration: net.configuration) { tokens, embeddings, cache in
-            net.lastLogits(tokens, embeddings: embeddings, cache: cache)
+        NFKGemmaCachedGeneration(configuration: net.configuration) { tokens, embeddings, blocks, cache in
+            net.lastLogits(tokens, embeddings: embeddings, blocks: blocks, cache: cache)
         }
     }
 
     /// Generation through the cache of the 12B unified decoder.
     internal static func cachedGeneration(_ net: NFKMLXGemma4UnifiedNet) -> NFKGemmaCachedGeneration {
-        NFKGemmaCachedGeneration(configuration: net.configuration) { tokens, _, cache in
-            net.lastLogits(tokens, cache: cache)
+        NFKGemmaCachedGeneration(configuration: net.configuration) { tokens, embeddings, blocks, cache in
+            net.lastLogits(tokens, embeddings: embeddings, blocks: blocks, cache: cache)
         }
     }
 
@@ -979,7 +979,7 @@ public extension NFKMLXGemmaLanguage {
     }
 
     /// Whether a config describes the unified decoder rather than the E-series or the mixture.
-    private static func isUnified(_ configURL: URL) throws -> Bool {
+    static func isUnified(_ configURL: URL) throws -> Bool {
         let data = try Data(contentsOf: configURL)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
         let text = (json["text_config"] as? [String: Any]) ?? json

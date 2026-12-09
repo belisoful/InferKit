@@ -62,9 +62,9 @@ final class NFKMLXGemma4Conversation: NFKMLXConversationState {
         return zip(tokens[..<limit], prompt).prefix { $0.0 == $0.1 }.count
     }
 
-    /// The position ``resume(for:)`` would continue `prompt` from, and whether it reads a snapshot.
-    private func resumption(for prompt: [Int]) -> (position: Int, snapshot: Int?) {
-        let shared = sharedLength(with: prompt)
+    /// The position ``resume(for:aligned:)`` would continue `prompt` from, and whether it reads a snapshot.
+    private func resumption(for prompt: [Int], aligned: (Int) -> Int = { $0 }) -> (position: Int, snapshot: Int?) {
+        let shared = aligned(sharedLength(with: prompt))
         if shared == tokens.count || cache.canRollback(by: tokens.count - shared, kinds: storingKinds) {
             return (shared, nil)
         }
@@ -76,10 +76,12 @@ final class NFKMLXGemma4Conversation: NFKMLXConversationState {
     }
 
     /// Moves the cache to where `prompt` continues and returns that position; the caller prefills the prompt
-    /// from there. Where nothing held can be continued, the conversation starts over and returns 0.
-    func resume(for prompt: [Int]) -> Int {
+    /// from there. `aligned` moves the shared prefix's end back to where a prefill may start, which the start of
+    /// a picture's soft tokens is and a position inside them is not. Where nothing held can be continued, the
+    /// conversation starts over and returns 0.
+    func resume(for prompt: [Int], aligned: (Int) -> Int = { $0 }) -> Int {
         defer { lastPromptLength = prompt.count }
-        let (position, snapshot) = resumption(for: prompt)
+        let (position, snapshot) = resumption(for: prompt, aligned: aligned)
         guard position > 0 else {
             reset()
             return 0

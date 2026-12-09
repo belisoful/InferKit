@@ -598,6 +598,47 @@ quarter of the floor.
   `<|tool_call>` and `<tool_call|>` are special and the `.gemma` call reader needs them; `<|tool_response>`
   joins the stops. `testToolsRenderThroughTheReleaseTemplateBesideTheMedia` pins that the rendering with no
   media equals `NFKMLXToolCalling.toolPrompt`'s, and that an image opens the user turn inside it.
+- **Pictures on the 12B, 26B-A4B, and 31B; recordings on the 12B (2026-12-08).** Three pieces, read from
+  transformers 5.16.0.dev0 (`modeling_gemma4.py`, `modeling_gemma4_unified.py`, `masking_utils.py`):
+  - **Picture attention** (`NFKMLXGemmaMediaAttention`, `NFKMLXGemmaCachedPass.masks`). A release with
+    `use_bidirectional_attention: "vision"` lets each run of `<|image|>` (and `<|video|>`) placeholders attend to
+    itself in both directions; the `<|image>` and `<image|>` markers around a run, and audio, stay causal. The two model types
+    differ, and the port follows each reference forward:
+    - `gemma4` (26B-A4B, 31B; `Gemma4Model.forward` → `create_masks_for_vision_model`): the full layers stay
+      causal; the sliding layers admit `(causal or same block) and inside the window` → `.slidingBlocks`.
+    - `gemma4_unified` (12B; `Gemma4UnifiedModel.forward` passes `block_sequence_ids` to the generic
+      `create_masks_for_generate`): full `causal or same block`, sliding `(causal and inside the window) or same
+      block` → `.blocks`. Its `ForConditionalGeneration.create_masks_for_generate` builds the `gemma4` form
+      instead, but only for a compileable (static) cache; a plain forward and a default `generate` take the
+      first. The 280-token default budget keeps a picture inside the 1024 window, where the two sliding forms
+      agree; a 1120-token picture does not.
+    - The E-series reads null and stays causal. `"all"` (the bidirectional encoder's setting) is refused.
+  - **One pass per picture.** A cached prefill builds its masks from the keys its pass holds, so a picture split
+    across two passes would lose its later tokens for its earlier rows. `prefill(_:embeddings:blocks:...)` ends a
+    pass at a block's first position or extends it past the block's last
+    (`NFKMLXGemmaCachedPass.boundary`), skips a snapshot stop inside a block, and a conversation resumes at a
+    block's first position (`NFKMLXGemma4Conversation.resume(for:aligned:)`). The no-cache window mask moved
+    from the attention into `masks`, so every mask is built in one place.
+  - **The 12B's media path** (`NFKMLXGemma4UnifiedMedia.swift`). No tower:
+    - Picture: `NFKMLXGemma4ImageProcessor(patchSize: 48, poolingKernelSize: 1)` reproduces the release's 16-pixel
+      patchify plus 3×3 `patches_merge` exactly (a 48 × 48 block flattened row, column, channel; positions in
+      48-pixel units; same resize rule). `model.vision_embedder`: `patch_ln1` (LayerNorm 6912, eps 1e-5, the
+      PyTorch default), `patch_dense` (6912 → 3840 with bias), `patch_ln2`, plus `pos_embedding[x, 0] +
+      pos_embedding[y, 1]` from a `[1120, 2, 3840]` table, then `pos_norm`; then `embed_vision`'s scale-free RMS
+      norm and projection. The padding rows are dropped before the embedder (every op is per block).
+    - Recording: the raw 16 kHz waveform in 640-sample frames, the last zero-padded, no mel and no amplitude
+      normalization, through `embed_audio`'s RMS norm and 640 → 3840 projection: 25 soft tokens a second.
+    - The placeholders embed as the pad id and are overwritten, so the `sqrt(hidden)` scale never reaches a soft
+      token, as on the E-series.
+  - Measurement: `run_reference.py gemma4_media_real` on the six-layer cuts at float32 (the cuts keep every
+    media tensor; `IK_GEMMA4_PROCESSOR` names the full release whose `processor_config.json` builds the
+    processor, the 31B's for the 26B-A4B, whose configuration is the same), records
+    `IK_PARITY_GEMMA4_{12B,26B,31B}_MEDIA`, tests `testTheGemma4TwelveBAnswersAPictureAndAClipAsTheReferenceDoes`,
+    `testTheGemma4MixtureAnswersAPictureAsTheReferenceDoes`, `testTheGemma4ThirtyOneBAnswersAPictureAsTheReferenceDoes`:
+    the patches and positions exactly, the attention blocks against the reference's `mm_token_type_ids`, the
+    soft tokens, the final hidden state at every position, the last 16 logits, and the backend's greedy reply.
+    The 12B cut's `tokenizer.json` differs from the full release's in its `model` section (the release changed
+    after the cut); both sides read the cut's. MedGemma 2 26B-A4B runs the 26B-A4B's path unmeasured.
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),
@@ -668,12 +709,8 @@ quarter of the floor.
   architectures, both towers' full forwards (the optional vision standardization included), the input
   adapters, the fusion, and the conditional-generation chain are at reference parity on the released
   weights, and the text decoders generate through `NFKMLXGemmaBackend`. Not yet ported or measured:
-  - The 12B's image and audio input. Its checkpoint carries `model.vision_embedder.*` (9 tensors),
-    `model.embed_vision.*`, and `model.embed_audio.*` beside the 666 decoder tensors, and
-    `gemmaMultimodalBackend` refuses the unified decoder.
   - Video input, which the cards describe as frames on every size (`video_token_id` in every config).
-  - Image input on the 26B-A4B and the 31B, whose releases carry a vision tower: the multimodal backend
-    builds it from the config, and no parity run covers those sizes' towers.
+  - Pictures on MedGemma 2 26B-A4B, which runs the 26B-A4B's path with no record of its own.
   - The `gemma4_assistant` releases (`google/gemma-4-*-it-assistant`, `Gemma4AssistantForCausalLM`).
   - The vision and audio tower probes the customization ledger marks trainable.
   E4B is measured too, at the precision it ships in: its 16 GB of bf16 weights double past this

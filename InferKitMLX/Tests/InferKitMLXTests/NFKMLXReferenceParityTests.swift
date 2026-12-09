@@ -11064,6 +11064,111 @@ final class NFKMLXReferenceParityTests: XCTestCase {
                        "the backend's greedy reply is the reference's")
     }
 
+    // The 12B on its six-layer cut at float32, against Gemma4UnifiedForConditionalGeneration: a picture through the
+    // block embedder, a clip through the frame embedder, and the decoder attending over the picture in both
+    // directions on every layer.
+    func testTheGemma4TwelveBAnswersAPictureAndAClipAsTheReferenceDoes() throws {
+        try measureGemma4Media(record: "IK_PARITY_GEMMA4_12B_MEDIA", release: "IK_VAL_GEMMA4_12B_CUT6", name: "gemma4-12b-media")
+    }
+
+    // The 26B-A4B on its six-layer cut at float32, against Gemma4ForConditionalGeneration: a picture through the
+    // release's vision tower, and the mixture decoder attending over the picture in both directions on its sliding
+    // layers.
+    func testTheGemma4MixtureAnswersAPictureAsTheReferenceDoes() throws {
+        try measureGemma4Media(record: "IK_PARITY_GEMMA4_26B_MEDIA", release: "IK_VAL_GEMMA4_26B_CUT6", name: "gemma4-26b-media")
+    }
+
+    // The 31B on its six-layer cut at float32, as the 26B-A4B's test runs it.
+    func testTheGemma4ThirtyOneBAnswersAPictureAsTheReferenceDoes() throws {
+        try measureGemma4Media(record: "IK_PARITY_GEMMA4_31B_MEDIA", release: "IK_VAL_GEMMA4_31B_CUT6", name: "gemma4-31b-media")
+    }
+
+    /// A `gemma4_media_real` record against the multimodal backend over `release`: the picture's patches and
+    /// positions, its projected soft tokens, a clip's frames and soft tokens where the record carries one, the
+    /// rendered and expanded prompt, the picture's attention blocks, the final hidden state at every position, the
+    /// logits at the last 16, and the backend's greedy reply.
+    private func measureGemma4Media(record: String, release: String, name: String) throws {
+        try requireMLXRuntime()
+        guard let path = config[record], let directory = config[release] else {
+            throw XCTSkip("set \(record) and \(release)")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        func doubles(_ array: MLXArray) -> [Double] { array.reshaped([-1]).asArray(Float.self).map(Double.init) }
+        let referenceTokens = try XCTUnwrap(arrays["tokens"]).asArray(Int32.self).map(Int.init)
+        let referenceBlocks = try XCTUnwrap(arrays["blocks"]).asArray(Int32.self).map(Int.init)
+        let referencePixels = try XCTUnwrap(arrays["pixel_values"])
+        let referencePositions = try XCTUnwrap(arrays["position_ids"]).asType(.int32)
+        let referenceCount = try XCTUnwrap(arrays["soft_token_counts"]).asArray(Int32.self).map(Int.init)
+        let referenceSoft = try XCTUnwrap(arrays["image_soft_tokens"])
+        let referenceHidden = try XCTUnwrap(arrays["hidden"])
+        let referenceLogits = try XCTUnwrap(arrays["output"])
+        let continuation = try XCTUnwrap(arrays["continuation"]).asArray(Int32.self).map(Int.init)
+        let image = try picture(fromRGB: try XCTUnwrap(arrays["picture"]))
+        let waveform = arrays["waveform"]?.asArray(Float.self)
+
+        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+            directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .resident)
+            as? NFKMLXGemma4MultimodalBackend)
+        let model = backend.model
+        let prepared = try model.preparedImage(image)
+        XCTAssertEqual([prepared.count], referenceCount, "the release's budget sets the picture's soft tokens")
+        XCTAssertEqual(abs(prepared.pixels - referencePixels).max().item(Float.self), 0, "the picture's patches")
+        XCTAssertEqual(prepared.positions.asType(.int32).asArray(Int32.self), referencePositions.asArray(Int32.self))
+        let visionSoft = try XCTUnwrap(model.chain.visionSoftTokens(prepared: prepared))
+        let softSimilarity = cosine(doubles(visionSoft), doubles(referenceSoft))
+
+        var inputs: [String: Any] = [NFKInputMessages: [["role": "user", "content": waveform == nil
+                                                            ? "Describe this image." : "Describe this image and the recording."]],
+                                     NFKInputImage: image]
+        var audioSoft: MLXArray?
+        var audioSimilarity = 1.0
+        if let waveform {
+            let clip = waveFile(pcm: try XCTUnwrap(arrays["pcm"]).asArray(Int32.self))
+            inputs[NFKInputAudio] = clip
+            let frames = NFKMLXGemma4UnifiedAudio.frames(waveform)
+            XCTAssertEqual(abs(frames - (try XCTUnwrap(arrays["input_features"]))).max().item(Float.self), 0, "the clip's frames")
+            audioSoft = try XCTUnwrap(model.chain.audioSoftTokens(for: waveform))
+            audioSimilarity = cosine(doubles(try XCTUnwrap(audioSoft)), doubles(try XCTUnwrap(arrays["audio_soft_tokens"])))
+        }
+        let request = NFKInferenceRequest(inputs: inputs, parameters: [
+            NFKParameterMaxTokens: continuation.count, NFKParameterTemperature: 0,
+            NFKMLXGenerationParameterKey.reusesPromptCache: false])
+        let tokens = model.tokenizer.encode(try model.promptText(request, imageTokens: [prepared.count],
+                                                                 audioTokens: audioSoft?.dim(0)))
+        XCTAssertEqual(tokens, referenceTokens, "the template renders and the processor expands the prompt as ours does")
+        let blocks = model.chain.mediaBlocks(of: tokens)
+        if referenceBlocks.contains(where: { $0 >= 0 }), model.decoder.configuration.mediaAttention != .causal {
+            XCTAssertEqual(blocks, referenceBlocks, "the picture is one attention block")
+        }
+
+        let (embeddings, ids) = model.chain.fusedEmbeddings(tokens: tokens, visionSoftTokens: visionSoft,
+                                                            audioSoftTokens: audioSoft)
+        let (hidden, logits) = model.decoder.normalized(fromEmbeddings: embeddings, tokens: ids, blocks: blocks)
+        let rows = hidden.reshaped([tokens.count, -1])
+        let last = logits.reshaped([tokens.count, -1])[(tokens.count - referenceLogits.dim(0))...]
+        eval(rows, last)
+        let worstRow = (0 ..< tokens.count).map { cosine(doubles(rows[$0]), doubles(referenceHidden[$0])) }.min() ?? 0
+        let logitSimilarity = cosine(doubles(last), doubles(referenceLogits))
+        let ours = last.argMax(axis: -1).asArray(Int32.self), theirs = referenceLogits.argMax(axis: -1).asArray(Int32.self)
+        let agreeing = zip(ours, theirs).filter { $0 == $1 }.count
+        print("VALIDATION PARITY \(name): picture soft tokens \(softSimilarity), clip soft tokens \(audioSimilarity), "
+              + "worst hidden row \(worstRow), logit cosine \(logitSimilarity), argmax \(agreeing)/\(ours.count), "
+              + "\(tokens.count) tokens, attention \(model.decoder.configuration.mediaAttention)")
+        XCTAssertGreaterThan(softSimilarity, 0.9999, "the picture's soft tokens match the reference")
+        XCTAssertGreaterThan(audioSimilarity, 0.9999, "the clip's soft tokens match the reference")
+        XCTAssertGreaterThan(worstRow, 0.9999, "every position's final hidden state matches the reference")
+        XCTAssertGreaterThan(logitSimilarity, 0.9999, "the fused sequence's logits match the reference")
+        XCTAssertEqual(agreeing, ours.count)
+
+        let result = try backend.runInference(for: request)
+        let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+        XCTAssertEqual(usage[NFKUsageInputTokens], referenceTokens.count)
+        let stops: Set<Int> = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>")].compactMap { $0 })
+        let expected = Array(continuation.prefix { !stops.contains($0) })
+        XCTAssertEqual(result.output(forKey: NFKOutputText) as? String, model.tokenizer.decode(expected, skipSpecial: true),
+                       "the backend's greedy reply, through the cache, is the reference's")
+    }
+
     // The audio Conformer and its multimodal embedder on the RELEASED E2B weights, fed random mel
     // features. Validates the audio tower and its projection into the decoder's space on real weights.
     func testGemma4AudioPathOnTheReleasedWeights() throws {

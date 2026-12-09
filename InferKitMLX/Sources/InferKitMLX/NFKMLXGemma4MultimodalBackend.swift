@@ -3,8 +3,8 @@
 //  InferKitMLX
 //
 //  Text generation from a Gemma 4 release with a picture or a clip in the prompt: the release's vision
-//  and audio towers, their embedders, and the E-series or mixture decoder, joined through
-//  `NFKMLXGemma4ConditionalGeneration`.
+//  and audio paths (the towers, or the 12B's block and frame embedders), their embedders, and the
+//  decoder, joined through `NFKMLXGemma4ConditionalGeneration`.
 //
 //  Introduced in InferKit 0.4.0.
 //
@@ -19,7 +19,7 @@ import MLXRandom
 /// A Gemma 4 release's towers and decoder, assembled for the multimodal backend.
 final class NFKGemma4MultimodalModel: @unchecked Sendable {
     let chain: NFKMLXGemma4ConditionalGeneration
-    let decoder: NFKMLXGemmaNet
+    let decoder: any NFKGemma4SplicingDecoder
     let tokenizer: NFKMLXGemmaTokenizer
     /// The release's chat template, or nil to build Gemma 4's turns without one.
     let chatTemplate: String?
@@ -28,8 +28,19 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// The sampling the release's generation config sets: step 3 of ``NFKMLXGenerationOptions``' sampling order.
     let releaseSampling: NFKMLXReleaseSampling?
 
-    init(decoder: NFKMLXGemmaNet, vision: (tower: NFKMLXGemma4VisionNet, embedder: NFKMLXGemma4MultimodalEmbedder)?,
-         audio: (tower: NFKMLXGemma4AudioNet, embedder: NFKMLXGemma4MultimodalEmbedder)?,
+    convenience init(decoder: NFKMLXGemmaNet, vision: (tower: NFKMLXGemma4VisionNet, embedder: NFKMLXGemma4MultimodalEmbedder)?,
+                     audio: (tower: NFKMLXGemma4AudioNet, embedder: NFKMLXGemma4MultimodalEmbedder)?,
+                     imageProcessor: NFKMLXGemma4ImageProcessor, tokenizer: NFKMLXGemmaTokenizer,
+                     imageTokenId: Int, audioTokenId: Int, chatTemplate: String? = nil, contextLength: Int? = nil,
+                     releaseSampling: NFKMLXReleaseSampling? = nil) {
+        self.init(splicing: decoder, visionPath: vision.map { .tower($0.tower, $0.embedder) },
+                  audioPath: audio.map { .tower($0.tower, $0.embedder) }, imageProcessor: imageProcessor,
+                  tokenizer: tokenizer, imageTokenId: imageTokenId, audioTokenId: audioTokenId,
+                  chatTemplate: chatTemplate, contextLength: contextLength, releaseSampling: releaseSampling)
+    }
+
+    /// A model over any Gemma 4 decoder and media path, the 12B unified release's included.
+    init(splicing decoder: any NFKGemma4SplicingDecoder, visionPath: NFKGemma4VisionPath?, audioPath: NFKGemma4AudioPath?,
          imageProcessor: NFKMLXGemma4ImageProcessor, tokenizer: NFKMLXGemmaTokenizer,
          imageTokenId: Int, audioTokenId: Int, chatTemplate: String? = nil, contextLength: Int? = nil,
          releaseSampling: NFKMLXReleaseSampling? = nil) {
@@ -39,8 +50,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         self.contextLength = contextLength
         self.releaseSampling = releaseSampling
         chain = NFKMLXGemma4ConditionalGeneration(
-            decoder: decoder, visionTower: vision?.tower, visionEmbedder: vision?.embedder,
-            audioTower: audio?.tower, audioEmbedder: audio?.embedder, imageProcessor: imageProcessor,
+            splicing: decoder, vision: visionPath, audio: audioPath, imageProcessor: imageProcessor,
             imageTokenId: imageTokenId, audioTokenId: audioTokenId,
             padTokenId: tokenizer.id(forToken: "<pad>") ?? 0)
     }
@@ -49,7 +59,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// image. See ``NFKMLXGemma4ConditionalGeneration/visionSoftTokens(for:)``.
     func visionSoftTokens(_ image: CGImage) throws -> MLXArray {
         guard let soft = chain.visionSoftTokens(for: image) else {
-            throw NFKMLXError.unsupportedConfiguration("the release carries no vision tower")
+            throw NFKMLXError.unsupportedConfiguration("the release reads no pictures")
         }
         return soft
     }
@@ -57,7 +67,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// The projected soft tokens of a 16 kHz waveform, `[count, hidden]`.
     func audioSoftTokens(_ waveform: [Float]) throws -> MLXArray {
         guard let soft = chain.audioSoftTokens(for: waveform) else {
-            throw NFKMLXError.unsupportedConfiguration("the release carries no audio tower")
+            throw NFKMLXError.unsupportedConfiguration("the release reads no recordings")
         }
         return soft
     }
@@ -69,7 +79,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// its soft-token count and pixel digest.
     func preparedImage(_ image: CGImage, softTokenBudget: Int? = nil) throws -> NFKGemma4PreparedImage {
         guard let prepared = try chain.preparedImage(image, softTokenBudget: softTokenBudget) else {
-            throw NFKMLXError.unsupportedConfiguration("the release carries no vision tower")
+            throw NFKMLXError.unsupportedConfiguration("the release reads no pictures")
         }
         return prepared
     }
@@ -77,7 +87,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// A clip's soft tokens and the digest of its features.
     func preparedAudio(_ waveform: [Float]) throws -> (soft: MLXArray, digest: UInt64) {
         guard let prepared = chain.preparedAudio(waveform) else {
-            throw NFKMLXError.unsupportedConfiguration("the release carries no audio tower")
+            throw NFKMLXError.unsupportedConfiguration("the release reads no recordings")
         }
         return prepared
     }
@@ -236,9 +246,9 @@ extension NFKMLXGemmaLanguage {
     /// Builds the multimodal backend from a Gemma 4 release directory: the decoder, and every tower the
     /// release's `config.json` describes (`vision_config`, `audio_config`) with its embedder.
     ///
-    /// @discussion A release without a tower answers a request that needs it with an error. The 12B
-    /// unified decoder is refused; ``gemmaBackend(directoryURL:)`` runs it for text. The mixture's
-    /// routed experts are held as `residency` says. The prompt renders through the release's chat
+    /// @discussion A release without a tower answers a request that needs it with an error. The 12B unified
+    /// release carries no towers: its pictures pass through its block embedder and its recordings through
+    /// its frame embedder. The mixture's routed experts are held as `residency` says. The prompt renders through the release's chat
     /// template where it ships one. The towers and the decoder load at float32. Run
     /// inference off the render thread. Introduced in InferKit 0.4.0.
     @objc(gemmaMultimodalBackendWithDirectoryURL:residency:error:)
@@ -261,12 +271,12 @@ extension NFKMLXGemmaLanguage {
         guard let json = try JSONSerialization.jsonObject(with: Data(contentsOf: configURL)) as? [String: Any] else {
             throw NFKMLXError.unsupportedConfiguration("config.json is not a JSON object")
         }
-        let text = (json["text_config"] as? [String: Any]) ?? json
-        if ((text["model_type"] as? String) ?? "").hasPrefix("gemma4_unified") {
-            throw NFKMLXError.unsupportedConfiguration("the unified decoder takes no spliced media; use gemmaBackend for text")
-        }
         guard let tokenizer = NFKMLXGemmaTokenizer(directoryURL: directoryURL) else {
             throw NFKMLXError.unsupportedConfiguration("the Gemma release has no readable tokenizer.json")
+        }
+        if try isUnified(configURL) {
+            return try unifiedMultimodalBackend(directoryURL: directoryURL, json: json, tokenizer: tokenizer,
+                                                precision: precision, residency: residency)
         }
         let decoder = makeNet(try configuration(fromHuggingFace: configURL))
         let hidden = decoder.configuration.hiddenSize
@@ -306,6 +316,55 @@ extension NFKMLXGemmaLanguage {
             audioTokenId: (json["audio_token_id"] as? NSNumber)?.intValue ?? tokenizer.id(forToken: "<|audio|>") ?? 258_881,
             chatTemplate: NFKMLXLanguage.chatTemplate(inDirectory: directoryURL),
             contextLength: ((json["text_config"] as? [String: Any])?["max_position_embeddings"] as? NSNumber)?.intValue,
+            releaseSampling: NFKMLXReleaseSampling(directoryURL: directoryURL))
+        return multimodalBackend(model, releaseDirectoryURL: directoryURL)
+    }
+
+    /// The multimodal backend over the 12B unified release: its decoder, the block embedder its `vision_config`
+    /// describes (`model.vision_embedder`, `model.embed_vision`), and the frame embedder its `audio_config`
+    /// describes (`model.embed_audio`).
+    private static func unifiedMultimodalBackend(directoryURL: URL, json: [String: Any], tokenizer: NFKMLXGemmaTokenizer,
+                                                 precision: NFKMLXWeightPrecision,
+                                                 residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+        let decoder = makeUnifiedNet(try unifiedConfiguration(fromHuggingFace: directoryURL.appendingPathComponent("config.json")))
+        let hidden = decoder.configuration.hiddenSize
+        func integer(_ object: [String: Any], _ key: String) -> Int? { (object[key] as? NSNumber)?.intValue }
+        func epsilon(_ object: [String: Any]) -> Float { (object["rms_norm_eps"] as? NSNumber)?.floatValue ?? 1e-6 }
+
+        var vision: NFKGemma4VisionPath?
+        var imageProcessor = NFKMLXGemma4ImageProcessor()
+        if let visionJSON = json["vision_config"] as? [String: Any] {
+            let side = integer(visionJSON, "model_patch_size")
+                ?? (integer(visionJSON, "patch_size") ?? 16) * (integer(visionJSON, "pooling_kernel_size") ?? 3)
+            let width = integer(visionJSON, "mm_embed_dim") ?? hidden
+            let blocks = NFKMLXGemma4UnifiedVisionEmbedder(blockWidth: 3 * side * side, hidden: width,
+                                                           positions: integer(visionJSON, "mm_posemb_size") ?? 1120)
+            try NFKMLXWeights.apply(arrays(inDirectory: directoryURL, prefix: "model.vision_embedder."), to: blocks)
+            let embedder = NFKMLXGemma4MultimodalEmbedder(multimodalHidden: integer(visionJSON, "output_proj_dims") ?? width,
+                                                          textHidden: hidden, eps: epsilon(visionJSON))
+            try NFKMLXWeights.apply(arrays(inDirectory: directoryURL, prefix: "model.embed_vision."), to: embedder)
+            vision = .blocks(blocks, embedder)
+            imageProcessor = NFKMLXGemma4ImageProcessor(
+                patchSize: side, poolingKernelSize: 1,
+                maxSoftTokens: integer(json, "vision_soft_tokens_per_image") ?? integer(visionJSON, "num_soft_tokens") ?? 280)
+        }
+        var audio: NFKGemma4AudioPath?
+        if let audioJSON = json["audio_config"] as? [String: Any] {
+            let samples = integer(audioJSON, "audio_samples_per_token") ?? NFKMLXGemma4UnifiedAudio.samplesPerToken
+            let embedder = NFKMLXGemma4MultimodalEmbedder(multimodalHidden: integer(audioJSON, "output_proj_dims") ?? samples,
+                                                          textHidden: hidden, eps: epsilon(audioJSON))
+            try NFKMLXWeights.apply(arrays(inDirectory: directoryURL, prefix: "model.embed_audio."), to: embedder)
+            audio = .frames(samplesPerToken: samples, embedder)
+        }
+        let media = (vision?.modules ?? []) + (audio?.modules ?? [])
+        try loadUnifiedWeights(into: decoder, fromDirectory: directoryURL, precision: precision, residency: residency,
+                               streams: true, reserving: media.reduce(0) { $0 + NFKMLXLanguage.heldBytes(of: $1) })
+        let model = NFKGemma4MultimodalModel(
+            splicing: decoder, visionPath: vision, audioPath: audio, imageProcessor: imageProcessor, tokenizer: tokenizer,
+            imageTokenId: integer(json, "image_token_id") ?? tokenizer.id(forToken: "<|image|>") ?? 258_880,
+            audioTokenId: integer(json, "audio_token_id") ?? tokenizer.id(forToken: "<|audio|>") ?? 258_881,
+            chatTemplate: NFKMLXLanguage.chatTemplate(inDirectory: directoryURL),
+            contextLength: ((json["text_config"] as? [String: Any]).flatMap { integer($0, "max_position_embeddings") }),
             releaseSampling: NFKMLXReleaseSampling(directoryURL: directoryURL))
         return multimodalBackend(model, releaseDirectoryURL: directoryURL)
     }
@@ -484,7 +543,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     private func generate(_ promptTokens: [Int], key: [Int], images: [NFKGemma4PreparedImage], audio: MLXArray?,
                           request: NFKInferenceRequest, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
                           stops: Set<Int>) throws -> (produced: [Int], cached: Int) {
-        let cached = NFKMLXGemmaLanguage.cachedGeneration(model.decoder)
+        let cached = model.decoder.cachedGeneration
         let c = cached.configuration
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
         let (name, state) = conversations.conversation(
@@ -501,7 +560,8 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             conversations.finish(name, failed: failed, afforded: NFKMLXConversationBudget.afforded(
                 info: modelInfo, runBytes: Self.keyValueBytes(c, positions: model.contextLength)), spills: true)
         }
-        let start = state.resume(for: key)
+        let blocks = model.chain.mediaBlocks(of: promptTokens)
+        let start = state.resume(for: key) { NFKMLXGemmaCachedPass.opening(of: $0, blocks: blocks) }
         let fresh = Array(promptTokens[start...])
         let ids = model.chain.placeholderIds
         // A medium's positions the cache already holds.
@@ -518,7 +578,8 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         let turnStart = model.tokenizer.id(forToken: "<|turn>").flatMap { promptTokens.lastIndex(of: $0) }
         let snapshotAt = name == nil ? [] : NFKMLXGemma4Conversation.snapshotPositions(
             start: start, end: promptTokens.count, turnStart: turnStart)
-        var logits = cached.prefill(padded.asArray(Int32.self).map(Int.init), embeddings: embeddings, cache: state.cache,
+        var logits = cached.prefill(padded.asArray(Int32.self).map(Int.init), embeddings: embeddings,
+                                    blocks: blocks.map { Array($0[start...]) }, cache: state.cache,
                                     stops: snapshotAt) { _ in state.snapshot() }
         try verify()
         var produced = [Int]()

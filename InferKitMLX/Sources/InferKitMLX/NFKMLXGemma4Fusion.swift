@@ -67,20 +67,77 @@ public enum NFKMLXGemma4Fusion {
 /// a digest of its pixels.
 typealias NFKGemma4PreparedImage = (pixels: MLXArray, positions: MLXArray, count: Int, digest: UInt64)
 
+/// A Gemma 4 decoder the media soft tokens splice into: the E-series, mixture, and 31B decoder
+/// (``NFKMLXGemmaNet``), or the 12B unified one (``NFKMLXGemma4UnifiedNet``).
+protocol NFKGemma4SplicingDecoder: Module {
+    var configuration: NFKMLXGemmaConfiguration { get }
+    var layerStream: NFKMLXLayerStream? { get }
+    /// The scaled token embedding.
+    func embed(_ tokens: MLXArray) -> MLXArray
+    /// The logits over a whole sequence whose embeddings are supplied, its media blocks numbered by `blocks`.
+    func logits(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> MLXArray
+    /// The final normalized hidden state at every position, and the logits, of that pass.
+    func normalized(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> (hidden: MLXArray, logits: MLXArray)
+    /// Generation through the decoder's key-value cache.
+    var cachedGeneration: NFKGemmaCachedGeneration { get }
+}
+
+extension NFKGemma4SplicingDecoder {
+    /// The logits over a whole sequence whose embeddings are supplied, attending causally over its media.
+    func logits(fromEmbeddings embeddings: MLXArray, tokens: MLXArray) -> MLXArray {
+        logits(fromEmbeddings: embeddings, tokens: tokens, blocks: nil)
+    }
+}
+
+extension NFKMLXGemmaNet: NFKGemma4SplicingDecoder {
+    var cachedGeneration: NFKGemmaCachedGeneration { NFKMLXGemmaLanguage.cachedGeneration(self) }
+}
+
+extension NFKMLXGemma4UnifiedNet: NFKGemma4SplicingDecoder {
+    var cachedGeneration: NFKGemmaCachedGeneration { NFKMLXGemmaLanguage.cachedGeneration(self) }
+}
+
+/// How a Gemma 4 release turns a picture into soft tokens: a vision tower and its pooler (the E-series, the
+/// 26B-A4B, and the 31B), or the 12B's block embedder; each followed by the release's `embed_vision`.
+enum NFKGemma4VisionPath {
+    case tower(NFKMLXGemma4VisionNet, NFKMLXGemma4MultimodalEmbedder)
+    case blocks(NFKMLXGemma4UnifiedVisionEmbedder, NFKMLXGemma4MultimodalEmbedder)
+
+    var modules: [Module] {
+        switch self {
+        case let .tower(tower, embedder): [tower, embedder]
+        case let .blocks(blocks, embedder): [blocks, embedder]
+        }
+    }
+}
+
+/// How a Gemma 4 release turns a recording into soft tokens: an audio tower over its mel features (the
+/// E-series), or the 12B's 640-sample frames; each followed by the release's `embed_audio`.
+enum NFKGemma4AudioPath {
+    case tower(NFKMLXGemma4AudioNet, NFKMLXGemma4MultimodalEmbedder)
+    case frames(samplesPerToken: Int, NFKMLXGemma4MultimodalEmbedder)
+
+    var modules: [Module] {
+        switch self {
+        case let .tower(tower, embedder): [tower, embedder]
+        case let .frames(_, embedder): [embedder]
+        }
+    }
+}
+
 /// The full `Gemma4ForConditionalGeneration` chain: an image and/or audio and a token sequence with
 /// placeholder tokens in, a generated continuation out. It processes the image and audio into the
 /// towers, projects their soft tokens into the decoder's space, splices them at the placeholder
-/// positions, and runs the E-series decoder over the fused embeddings.
+/// positions, and runs the decoder over the fused embeddings. A release whose decoder attends over a
+/// picture in both directions (``NFKMLXGemmaMediaAttention``) does so here.
 ///
 /// The fused prompt prefills the decoder's key-value cache, and each generated token, which is text, then
 /// runs alone through it. The whole numeric path is verified only once the
 /// released tri-modal weights are available; every component it chains is at reference parity.
 public final class NFKMLXGemma4ConditionalGeneration {
-    private let decoder: NFKMLXGemmaNet
-    private let visionTower: NFKMLXGemma4VisionNet?
-    private let visionEmbedder: NFKMLXGemma4MultimodalEmbedder?
-    private let audioTower: NFKMLXGemma4AudioNet?
-    private let audioEmbedder: NFKMLXGemma4MultimodalEmbedder?
+    private let decoder: any NFKGemma4SplicingDecoder
+    private let vision: NFKGemma4VisionPath?
+    private let audio: NFKGemma4AudioPath?
     private let imageProcessor: NFKMLXGemma4ImageProcessor
     private let featureExtractor: NFKMLXGemma4AudioFeatureExtractor
     private let imageTokenId: Int
@@ -88,19 +145,29 @@ public final class NFKMLXGemma4ConditionalGeneration {
     private let padTokenId: Int
     private let stopTokens: Set<Int>
 
-    public init(decoder: NFKMLXGemmaNet,
-                visionTower: NFKMLXGemma4VisionNet? = nil,
-                visionEmbedder: NFKMLXGemma4MultimodalEmbedder? = nil,
-                audioTower: NFKMLXGemma4AudioNet? = nil,
-                audioEmbedder: NFKMLXGemma4MultimodalEmbedder? = nil,
-                imageProcessor: NFKMLXGemma4ImageProcessor = NFKMLXGemma4ImageProcessor(),
-                featureExtractor: NFKMLXGemma4AudioFeatureExtractor = NFKMLXGemma4AudioFeatureExtractor(),
-                imageTokenId: Int, audioTokenId: Int, padTokenId: Int, stopTokens: Set<Int> = []) {
+    public convenience init(decoder: NFKMLXGemmaNet,
+                            visionTower: NFKMLXGemma4VisionNet? = nil,
+                            visionEmbedder: NFKMLXGemma4MultimodalEmbedder? = nil,
+                            audioTower: NFKMLXGemma4AudioNet? = nil,
+                            audioEmbedder: NFKMLXGemma4MultimodalEmbedder? = nil,
+                            imageProcessor: NFKMLXGemma4ImageProcessor = NFKMLXGemma4ImageProcessor(),
+                            featureExtractor: NFKMLXGemma4AudioFeatureExtractor = NFKMLXGemma4AudioFeatureExtractor(),
+                            imageTokenId: Int, audioTokenId: Int, padTokenId: Int, stopTokens: Set<Int> = []) {
+        let vision = visionTower.flatMap { tower in visionEmbedder.map { NFKGemma4VisionPath.tower(tower, $0) } }
+        let audio = audioTower.flatMap { tower in audioEmbedder.map { NFKGemma4AudioPath.tower(tower, $0) } }
+        self.init(splicing: decoder, vision: vision, audio: audio, imageProcessor: imageProcessor,
+                  featureExtractor: featureExtractor, imageTokenId: imageTokenId, audioTokenId: audioTokenId,
+                  padTokenId: padTokenId, stopTokens: stopTokens)
+    }
+
+    /// A chain over any Gemma 4 decoder and media path, the 12B unified release's included.
+    init(splicing decoder: any NFKGemma4SplicingDecoder, vision: NFKGemma4VisionPath?, audio: NFKGemma4AudioPath?,
+         imageProcessor: NFKMLXGemma4ImageProcessor = NFKMLXGemma4ImageProcessor(),
+         featureExtractor: NFKMLXGemma4AudioFeatureExtractor = NFKMLXGemma4AudioFeatureExtractor(),
+         imageTokenId: Int, audioTokenId: Int, padTokenId: Int, stopTokens: Set<Int> = []) {
         self.decoder = decoder
-        self.visionTower = visionTower
-        self.visionEmbedder = visionEmbedder
-        self.audioTower = audioTower
-        self.audioEmbedder = audioEmbedder
+        self.vision = vision
+        self.audio = audio
         self.imageProcessor = imageProcessor
         self.featureExtractor = featureExtractor
         self.imageTokenId = imageTokenId
@@ -149,25 +216,41 @@ public final class NFKMLXGemma4ConditionalGeneration {
     }
 
     private func prepared(_ image: CGImage, by processor: NFKMLXGemma4ImageProcessor) -> NFKGemma4PreparedImage? {
-        guard let visionTower else { return nil }
+        guard let vision else { return nil }
         let (pixels, positions) = processor.process(image)
-        let kernel = visionTower.configuration.poolingKernelSize
-        let count = Self.pooledCells(positionIds: positions, kernel: kernel,
+        let count: Int
+        switch vision {
+        case let .tower(tower, _):
+            let kernel = tower.configuration.poolingKernelSize
+            count = Self.pooledCells(positionIds: positions, kernel: kernel,
                                      cellCount: pixels.shape[0] / (kernel * kernel)).count
+        case .blocks:
+            count = Self.realBlocks(positionIds: positions)
+        }
         return (pixels, positions, count, NFKMLXVisionImage.digest(of: pixels))
+    }
+
+    /// The blocks of a processed picture that are not the processor's padding, which come first.
+    static func realBlocks(positionIds: MLXArray) -> Int {
+        positionIds[0..., 0].asType(.int32).asArray(Int32.self).prefix { $0 >= 0 }.count
     }
 
     /// The projected vision soft tokens of a prepared image, `[count, hidden]`.
     func visionSoftTokens(prepared: NFKGemma4PreparedImage) -> MLXArray? {
-        guard let visionTower, let visionEmbedder else { return nil }
+        guard let vision else { return nil }
         let (pixels, positions) = (prepared.pixels, prepared.positions)
-        let soft = visionTower.softTokens(pixels.reshaped([1, pixels.shape[0], pixels.shape[1]]),
-                                          positionIds: positions.reshaped([1, positions.shape[0], 2]))
-        let projected = visionEmbedder(soft).reshaped([-1, decoderHidden])
-        let kept = Self.pooledCells(positionIds: positions, kernel: visionTower.configuration.poolingKernelSize,
-                                    cellCount: projected.dim(0))
-        guard kept.count < projected.dim(0) else { return projected }
-        return projected.take(MLXArray(kept), axis: 0)
+        switch vision {
+        case let .tower(tower, embedder):
+            let soft = tower.softTokens(pixels.reshaped([1, pixels.shape[0], pixels.shape[1]]),
+                                        positionIds: positions.reshaped([1, positions.shape[0], 2]))
+            let projected = embedder(soft).reshaped([-1, decoderHidden])
+            let kept = Self.pooledCells(positionIds: positions, kernel: tower.configuration.poolingKernelSize,
+                                        cellCount: projected.dim(0))
+            guard kept.count < projected.dim(0) else { return projected }
+            return projected.take(MLXArray(kept), axis: 0)
+        case let .blocks(blocks, embedder):
+            return embedder(blocks(pixels[..<prepared.count], positions: positions[..<prepared.count]))
+        }
     }
 
     /// The pooled cells at least one patch averages into, ascending: the reference pooler's mask, which
@@ -197,19 +280,33 @@ public final class NFKMLXGemma4ConditionalGeneration {
     /// A clip's projected soft tokens and a digest of the features the tower read; nil when no audio tower is
     /// configured.
     func preparedAudio(_ waveform: [Float]) -> (soft: MLXArray, digest: UInt64)? {
-        guard let audioTower, let audioEmbedder else { return nil }
-        let features = featureExtractor.features(waveform)
-        let encoded = audioTower(features.reshaped([1, features.shape[0], features.shape[1]]))
-        return (audioEmbedder(encoded).reshaped([-1, decoderHidden]), NFKMLXVisionImage.digest(of: features))
+        switch audio {
+        case nil:
+            return nil
+        case let .tower(tower, embedder):
+            let features = featureExtractor.features(waveform)
+            let encoded = tower(features.reshaped([1, features.shape[0], features.shape[1]]))
+            return (embedder(encoded).reshaped([-1, decoderHidden]), NFKMLXVisionImage.digest(of: features))
+        case let .frames(samplesPerToken, embedder):
+            let frames = NFKMLXGemma4UnifiedAudio.frames(waveform, samplesPerToken: samplesPerToken)
+            return (embedder(frames), NFKMLXVisionImage.digest(of: frames))
+        }
     }
 
     private var decoderHidden: Int { decoder.configuration.hiddenSize }
 
     /// The towers and embedders the chain holds, which a description of the model counts.
-    var towerModules: [Module] { [visionTower, visionEmbedder, audioTower, audioEmbedder].compactMap { $0 } }
+    var towerModules: [Module] { (vision?.modules ?? []) + (audio?.modules ?? []) }
 
     /// The placeholder ids an image's and a clip's soft tokens take in a prompt.
     var placeholderIds: (image: Int, audio: Int) { (imageTokenId, audioTokenId) }
+
+    /// Each position's picture among `tokens`, or nil where the decoder attends causally over pictures or none
+    /// appears (``NFKMLXGemmaCachedPass/blocks(of:media:)``).
+    func mediaBlocks(of tokens: [Int]) -> [Int]? {
+        guard decoder.configuration.mediaAttention != .causal else { return nil }
+        return NFKMLXGemmaCachedPass.blocks(of: tokens, media: [imageTokenId])
+    }
 
     /// Greedy generation from an image and/or audio and a placeholder-carrying prompt, through the decoder's
     /// cache: the prompt, its soft tokens spliced in, prefills it, and each new token runs alone. The prompt
@@ -222,9 +319,10 @@ public final class NFKMLXGemma4ConditionalGeneration {
         let audioSoft = waveform.flatMap(audioSoftTokens)
         let (embeddings, ids) = fusedEmbeddings(tokens: promptTokens, visionSoftTokens: visionSoft,
                                                 audioSoftTokens: audioSoft)
-        let cached = NFKMLXGemmaLanguage.cachedGeneration(decoder)
+        let cached = decoder.cachedGeneration
         let cache = cached.makeCache()
-        var logits = cached.prefill(ids.asArray(Int32.self).map(Int.init), embeddings: embeddings, cache: cache)
+        var logits = cached.prefill(ids.asArray(Int32.self).map(Int.init), embeddings: embeddings,
+                                    blocks: mediaBlocks(of: promptTokens), cache: cache)
         var produced = [Int]()
         for index in 0 ..< maxTokens {
             let next = logits.argMax(axis: -1).item(Int.self)

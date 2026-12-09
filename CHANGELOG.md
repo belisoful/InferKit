@@ -386,6 +386,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
   layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
 
+#### Gemma 4 12B, 26B-A4B, and 31B answer about pictures, and the 12B about recordings
+
+- `gemma4-multimodal` builds over the 12B unified release, which `gemmaMultimodalBackend` refused before. Its
+  pictures pass through the release's block embedder (`NFKMLXGemma4UnifiedVisionEmbedder`) and its recordings
+  through 640-sample frames (`NFKMLXGemma4UnifiedAudio`), 25 soft tokens a second.
+- The 12B, 26B-A4B, and 31B decoders attend over a picture's soft tokens in both directions, as their
+  `use_bidirectional_attention` states (`NFKMLXGemmaConfiguration.mediaAttention`): the 26B-A4B and the 31B on
+  their sliding layers, the 12B on every layer. A prompt prefill keeps each picture in one pass, and a
+  conversation resumes before a picture, never inside one.
+- The catalog's `gemma4-multimodal` entry lists the 12B, 26B-A4B, and 31B.
+
 #### The Gemma 4 image and audio backend calls tools
 
 - `gemma4-multimodal` reads `NFKParameterTools` and `NFKMLXGenerationParameterKey.toolCallFormat`, as

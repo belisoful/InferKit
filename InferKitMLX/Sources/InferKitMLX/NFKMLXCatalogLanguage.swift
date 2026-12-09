@@ -1037,7 +1037,7 @@ extension NFKMLXCatalogLanguage {
                                  weights: NFKMLXGemmaLanguage.weightFiles)
         return NFKMLXCatalogEntry(
             identifier: name, displayName: "Gemma 4 (image and audio)", family: "gemma4",
-            summary: "A Gemma 4 decoder with the vision and audio towers its release carries, answering about an image or a recording and calling tools.",
+            summary: "A Gemma 4 decoder with the vision and audio paths its release carries, answering about an image or a recording and calling tools.",
             registryName: name,
             tasks: [NFKModelTaskTextGeneration, NFKModelTaskVisionQuestionAnswering, NFKModelTaskTranscription],
             inputs: [promptInput, messagesInput,
@@ -1050,8 +1050,12 @@ extension NFKMLXCatalogLanguage {
             variants: [familyVariant(name, "google/gemma-4-E2B-it", displayName: "Gemma 4 E2B IT", isDefault: true,
                                      revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E2B-it"], files: files),
                        familyVariant(name, "google/gemma-4-E4B-it", displayName: "Gemma 4 E4B IT",
-                                     revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E4B-it"], files: files),
-                       familyVariant(name, "google/medgemma-2-E4B-it", displayName: "MedGemma 2 E4B IT",
+                                     revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-E4B-it"], files: files)]
+                + ["12B", "26B-A4B", "31B"].map { size in
+                    familyVariant(name, "google/gemma-4-\(size)-it", displayName: "Gemma 4 \(size) IT",
+                                  revision: NFKMLXGemmaLanguage.measuredRevisions["google/gemma-4-\(size)-it"], files: files)
+                }
+                + [familyVariant(name, "google/medgemma-2-E4B-it", displayName: "MedGemma 2 E4B IT",
                                      revision: NFKMLXGemmaLanguage.measuredRevisions["google/medgemma-2-E4B-it"], files: files,
                                      license: healthAIDeveloperFoundationsTerms)],
             license: gemma4License, load: .plain)

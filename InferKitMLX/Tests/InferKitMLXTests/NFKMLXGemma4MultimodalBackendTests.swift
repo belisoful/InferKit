@@ -156,7 +156,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         }
         let base = try model()
         let model = NFKGemma4MultimodalModel(
-            decoder: base.decoder, vision: nil, audio: nil,
+            splicing: base.decoder, visionPath: nil, audioPath: nil,
             imageProcessor: NFKMLXGemma4ImageProcessor(patchSize: 4, poolingKernelSize: 1, maxSoftTokens: 8),
             tokenizer: base.tokenizer, imageTokenId: Self.imageToken, audioTokenId: 101, chatTemplate: template)
         let tools: [[String: Any]] = [["name": "get_weather", "description": "Current weather.",
