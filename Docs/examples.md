@@ -1583,7 +1583,7 @@ for (id frame in frames) {
 
 The readings Vision puts a name to arrive under `NFKOutputStructured`: the aesthetics score, whether
 a photograph is a utility shot, the horizon, the contours it traced, and the alignment between two
-frames.
+frames (a transform in pixels from the top-left, carrying the second frame onto the first).
 
 ```objc
 NSDictionary *reading = [[[NFKVisionMeasurementBackend backendWithKind:NFKVisionMeasurementKindAesthetics]
@@ -1698,8 +1698,12 @@ NFKSpeechSynthesisBackend *voice = [NFKSpeechSynthesisBackend backend];
 voice.language = @"en-US";                          // or voiceIdentifier, from +availableVoices
 NFKInferenceResult *spoken = [voice runInferenceForRequest:
     [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"The plate is ready." }] error:&error];
-NFKAudioAsset *audio = [spoken outputForKey:NFKOutputAudio];   // a WAV file on disk
+NFKAudioAsset *audio = [spoken outputForKey:NFKOutputAudio];   // a .caf file; rate, channels, duration
 ```
+
+`rate` is AVFoundation's scale from 0, the slowest rate, to 1, the fastest; it starts at 0.5, the
+system's default pace. The asset states the file's sample rate, channel count, and duration, which are
+the voice's own.
 
 The utterance is written on the main run loop, which is where Apple delivers its buffers. A caller
 on the main thread has its own timers and sources run during the write; a caller off it, which is
@@ -4634,7 +4638,11 @@ let png = NFKImageCoding.pngData(for: image)            // the codec under both,
 
 The three image representations the contract carries (`CGImage`, `CVPixelBuffer`, `MTLTexture`) are
 accepted wherever an image is taken, through `NFKImageCoding`, which is public: PNG bytes or a data
-URL out of any of them, and a 32BGRA pixel buffer back from any format ImageIO reads. Several images
+URL out of any of them, and a 32BGRA pixel buffer back from any format ImageIO reads. A pixel buffer
+is 32BGRA, 32RGBA, or a camera's 8-bit 4:2:0 format (420v, 420f). Decoded bytes come back upright, with
+a photograph's orientation tag applied. A file with a color profile (a Display P3 photograph) is matched
+into sRGB by default; set `NFKImageCoding.colorReading` to `NFKImageColorReadingStored` to read its stored
+samples, as the reference pipelines' PIL does. Several images
 go under `NFKInputImages` (an array), attached in order after `NFKInputImage`.
 
 **The chat backends stream.** `submitInferenceJobForRequest:` on `NFKRemoteBackend` and
@@ -8081,6 +8089,10 @@ NSString *text = [tokenizer decode:ids];
 belong to the model's geometry, so they are added where the context length is known — for the
 diffusion path, by `NFKMLXSDPromptTokenizer`.
 
+`decode:` of ids that end inside a character returns the text before it, so a partial decoded at every
+step of a stream only grows. Bytes that form no character decode to U+FFFD, as Python's
+`decode("utf-8", "replace")` does.
+
 ### Tensor conversion (`NFKTensorConversion`, `NFKMLMultiArray`)
 
 RGBA-interleaved float images ↔ planar CHW / HWC tensors with per-channel normalization, and the
@@ -8094,7 +8106,7 @@ NFKInterleavedToTensor(interleavedRGBA, tensor, spec);
 
 MLMultiArray *array = NFKMultiArrayFromInterleaved(interleavedRGBA, spec, &error);  // [1, 3, H, W] float32
 // … run a Core ML model, then read a model output back:
-NFKInterleavedFromMultiArray(outputArray, interleavedRGBA, spec);
+NFKInterleavedFromMultiArray(outputArray, interleavedRGBA, spec);   // NO for an array of another shape; reads by stride
 ```
 
 ### Hugging Face hub (`NFKHFHub`)

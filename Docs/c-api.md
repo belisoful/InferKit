@@ -327,8 +327,10 @@ inline. Each buffer is `NFK_BUFFER_BYTES`, valid until `nfk_result_free`.
 - A file, audio, or video output is `{"$nfk": "file", "path", "name"}` (or `audio`, `video` with their
   fields). The file lives at least as long as the result.
 - InferKit's value classes arrive as JSON objects tagged by class. A point is `{"x", "y"}` and a
-  rectangle `{"x", "y", "width", "height"}`, in the coordinates the backend reports (Vision's are
-  normalized, origin bottom-left). A figure that is not finite is `null`, and a string field that is
+  rectangle `{"x", "y", "width", "height"}`, in the coordinates the backend reports (a box or point
+  from an engine is normalized, origin top-left). `classIndex` is the model's class id: a Core ML
+  model's label index, 0 from a detector of one class, and -1 from an engine that names its classes by
+  label alone. A figure that is not finite is `null`, and a string field that is
   absent is left out.
 
 | Tag | Fields |

@@ -55,6 +55,51 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - Google shuts `lyria-realtime-exp` down on 2026-12-15 and names no successor. `NFKRealtimeSession`'s
   `NFKRealtimeAPIStyleGeminiLiveMusic` no longer defaults to it, so a live music session names its model.
 
+#### Encoded images decode upright, and a profile's colors are read as the caller chooses
+
+- Image bytes decode upright on every route that decodes them (`NFKImageCoding`, file inputs, server
+  image parts, provider replies, and the wire coding): a file's orientation tag is applied to the
+  pixels, as the reference pipelines' `exif_transpose` does. A portrait photograph from a phone read
+  sideways. `+[NFKImageCoding CGImageWithImageData:]` is the decode, public. A `CGImage`, pixel buffer,
+  or texture handed in carries no orientation and is read as it is.
+- `NFKImageCoding.colorReading` chooses how bytes with a color profile decode:
+  `NFKImageColorReadingMatched` (the default) matches them into sRGB, and `NFKImageColorReadingStored`
+  reads their stored samples, which is what PIL hands the reference models. An sRGB or untagged file
+  reads the same either way.
+- A Display P3 file reads the same colors through a file input as through every other route. The file
+  reader copied its stored samples while the others matched them into sRGB.
+- A camera's 8-bit 4:2:0 pixel buffer (`420v`, `420f`) is converted by its own color attachments
+  wherever an image is taken. It was refused with a message saying it was not a pixel buffer; the
+  message for a format still refused now names the accepted ones.
+
+#### Class indexes, Vision geometry, and the Apple engines' outputs
+
+- `classIndex` is the model's class id on every core engine: the label's index in a Core ML model's
+  class labels through `NFKVisionCoreMLBackend` (-1 for a model that publishes none), 0 from the
+  one-class detectors (faces, rectangles, text, tracking), and -1 from the engines that name classes by
+  label alone (Vision's classifier and animal detector, SoundAnalysis). They reported each result's
+  position in its list, so the same class carried different indexes from frame to frame.
+- `NFKVisionRegistrationBackend` states its translation and homography in pixels from the top-left,
+  carrying the second frame onto the first. It passed Vision's bottom-left values through, so a
+  vertical shift came back with its sign reversed.
+- A trajectory from `NFKVisionTrackingBackend` states its equation in the normalized top-left space its
+  points are in. The coefficients were Vision's bottom-left ones.
+- `NFKVideoToolboxBackend` transfers a frame whose height differs from its buffer's. It reused a buffer
+  of the same width and another height.
+- `NFKSpeechSynthesisBackend`'s asset states the file's sample rate, channel count, and duration, which
+  were 0. `rate` is AVFoundation's scale and starts at 0.5, the system's default; 0 is the slowest rate.
+  0 read as the default, so the slowest rate could not be asked for.
+
+#### Tokenizer decoding and the tensor bridge
+
+- Byte-level BPE and unigram `decode:` return the text before a character that the ids end inside, so a
+  partial decoded at every step of a stream only grows. Byte-level BPE returned an empty string for the
+  whole text, and unigram dropped the whole run of byte tokens, the complete characters in it included.
+  Bytes that form no character decode to U+FFFD, as Python's `decode("utf-8", "replace")` does.
+- `NFKInterleavedFromMultiArray` returns NO, writing nothing, for an array whose shape is not the
+  spec's, and reads a padded or stepped array by its strides. It checked the data type alone, so a
+  smaller array was read out of bounds and a view read sheared.
+
 #### The server's HTTPS listener requires TLS 1.3
 
 - `NFKInferenceServer.minimumTLSVersion` is the lowest TLS version the HTTPS listener accepts. It

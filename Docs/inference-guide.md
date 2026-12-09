@@ -161,16 +161,16 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKVisionPoseBackend` | core | Apple's body and hand pose | `NFKOutputPose`, normalized top-left like every other engine. |
 | `NFKVisionFaceBackend` | core | Apple's face detector and landmarks | `NFKOutputDetections` plus landmarks under `NFKOutputPose`. |
 | `NFKVisionFeaturePrintBackend` | core | Apple's image embedding | `NFKOutputEmbedding`, for image-to-image similarity. No text tower. |
-| `NFKVisionClassificationBackend` | core | Apple's scene taxonomy | `NFKOutputClassifications`, filtered by confidence or by Vision's precision-recall curve. |
-| `NFKVisionAnimalBackend` | core | Apple's cat and dog detector | `NFKOutputDetections`. The species the installed revision knows, which is two. |
+| `NFKVisionClassificationBackend` | core | Apple's scene taxonomy | `NFKOutputClassifications`, filtered by confidence or by Vision's precision-recall curve. Vision names classes by label alone, so `classIndex` is -1. |
+| `NFKVisionAnimalBackend` | core | Apple's cat and dog detector | `NFKOutputDetections`. The species the installed revision knows, which is two, named by label with `classIndex` -1. |
 | `NFKVisionRectangleBackend` | core | Apple's rectangles, documents, and barcodes | `NFKOutputDetections` carrying four corners; a barcode's payload is its label. |
 | `NFKVisionMeasurementBackend` | core | Apple's aesthetics score and horizon | Named readings under `NFKOutputStructured`. The horizon angle stays in Vision's space, because its transform is applied to pixels. |
 | `NFKVisionContourBackend` | core | Apple's contour tracing | `contours` under `NFKOutputStructured`, each a normalized point list. |
-| `NFKVisionRegistrationBackend` | core | Apple's frame alignment | Two frames in, the translation or the homography under `NFKOutputStructured`. |
-| `NFKVisionCoreMLBackend` | core | A Core ML model through Vision | Vision resizes and crops the image the model's way; `NFKCoreMLBackend` is the path for tensors a caller builds. |
-| `NFKVisionTrackingBackend` | core | Apple's object tracking | Stateful: a box to start, under `NFKVisionTrackingParameterRegion` or `startTrackingBoundingBox:`, a frame per run, the new position under `NFKOutputDetections`. |
-| `NFKSoundClassificationBackend` | core | Apple's everyday-sound classifier | A segment per window under `NFKOutputSegments`, the clip's best guesses under `NFKOutputClassifications`. |
-| `NFKSpeechSynthesisBackend` | core | Apple's speech voices | Text in, an `NFKAudioAsset` out, the contract the remote and MLX voices answer. |
+| `NFKVisionRegistrationBackend` | core | Apple's frame alignment | Two frames in, the translation or the homography under `NFKOutputStructured`, in pixels from the top-left like every other engine. |
+| `NFKVisionCoreMLBackend` | core | A Core ML model through Vision | Vision resizes and crops the image the model's way; `NFKCoreMLBackend` is the path for tensors a caller builds. A classification's `classIndex` is its label's index in the model's class labels. |
+| `NFKVisionTrackingBackend` | core | Apple's object tracking | Stateful: a box to start, under `NFKVisionTrackingParameterRegion` or `startTrackingBoundingBox:`, a frame per run, the new position under `NFKOutputDetections`. A trajectory's equation is stated in the normalized top-left space its points are in. |
+| `NFKSoundClassificationBackend` | core | Apple's everyday-sound classifier | A segment per window under `NFKOutputSegments`, the clip's best guesses under `NFKOutputClassifications`, named by label with `classIndex` -1. |
+| `NFKSpeechSynthesisBackend` | core | Apple's speech voices | Text in, an `NFKAudioAsset` (a .caf file with its rate, channels, and duration) out, the contract the remote and MLX voices answer. `rate` is AVFoundation's 0 (slowest) to 1 (fastest), 0.5 by default. |
 | `NFKTextEmbeddingBackend` | core | Apple's word and sentence vectors | `NFKOutputEmbedding` from NaturalLanguage, with no model to ship. |
 | `NFKVideoToolboxBackend` | core | Apple's neural video processors | Upscaling and interpolation (macOS 26), optical flow (macOS 15.4). Apple silicon. The flow map is smaller than the frame; sample it in normalized coordinates. |
 | `NFKVisionDocumentBackend` | `InferKitAppleSwift/` | Apple's document reader | Transcript plus paragraphs, lists, and tables. Swift-only in Vision, so it needs the companion. macOS 26. |
@@ -783,7 +783,11 @@ the ordinary chat backends: `NFKRemoteBackend` sends it as an inline `image_url`
 local runners' vision models read too (measured against Ollama with `qwen3.5:27b`), and
 `NFKAnthropicBackend` as an `image` block. `NFKImageCoding` is the public codec under all of it —
 `CGImage`, `CVPixelBuffer`, or `MTLTexture` to PNG, and any ImageIO-readable bytes back to a 32BGRA
-pixel buffer.
+pixel buffer. Bytes decode upright: a photograph's orientation tag is applied, as the reference
+pipelines' `exif_transpose` does. A file with a color profile, such as a Display P3 photograph, is matched
+into sRGB by default; `NFKImageCoding.colorReading = NFKImageColorReadingStored` reads its stored samples
+instead, which is what PIL hands the reference models. The setting is process-wide and covers every
+route that decodes bytes: file inputs, server image parts, provider replies, and the wire coding.
 
 **The chat backends stream, and a cancelled job cancels the request.** `submitInferenceJobForRequest:`
 on both sends the request with streaming on and reads server-sent events into the job's
