@@ -357,15 +357,16 @@ the mesh type, the surface extraction, and the writers every later port uses.
     `SubMConv3d` as the same gather product (equal to a dense `Conv3d` within 2.1e-14), flash-attn as torch SDPA
     per sequence, `kaolin.check_tensor` and `easydict`, and `rembg`, `open3d`, `plyfile`, `utils3d`, and `cv2` as
     stand-ins that raise when called. FlexiCubes and the mesh extractor take the CPU device.
-  - Parity (float32 on the GPU against the reference's float32 CPU run, `NFKMLXTrellisTests`, 2026-11-11):
-    the condition 0.9999999999275 (max 3.2e-4); the structure flow 0.99999999999984, …88, …87, and
+  - Parity (float32 on the GPU against the reference's float32 CPU run, `NFKMLXTrellisTests`, 2026-11-11; the
+    condition, the latent flow, and the samplers 2026-12-08, after the encoder's MLP took the exact GELU):
+    the condition 0.99999999996602; the structure flow 0.99999999999984, …88, …87, and
     0.99999999999799 at its last forward; the occupancy logits 0.9999999999996767 with the 8,640 voxels identical;
-    the latent flow 0.99999999999966, …955, …981, and 0.99999999999762; the Gaussian decoder's features
+    the latent flow 0.99999999999965, …954, …977, and 0.99999999999762; the Gaussian decoder's features
     0.999999999999205 and every field ≥ 0.9999999999743; the mesh decoder's 552,960 × 101 features
     0.9999999999937 in the reference's voxel order; the prepared image byte for byte (804,972 bytes); FlexiCubes on the reference's
     features the reference's mesh (247,172 vertices, identical faces, positions within 3.0e-8, colors exact); both samplers from the recorded noise over 25
-    steps 0.99999999998208 (the structure, its 8,640 voxels identical) and 0.99999999999985 (the structured
-    latent; 0.99999999999987 denormalized). Text: (run 5, 2026-11-11; the CLIP condition 0.99999999999843 and the empty prompt's 0.99999999999863 for all three, the tokens identical) text-base: structure flow 0.99999999999988, 0.99999999999989, and 0.99999999999860 at its last forward, latent flow 0.99999999999956, 0.99999999999957, 0.99999999999492, samplers over 25 steps 0.99999999998588 and 0.99999999999934; text-large: structure flow 0.99999999999988, 0.99999999999988, 0.99999999999769, latent flow 0.99999999999953, 0.99999999999955, 0.99999999999591, samplers 0.99999999987970 and 0.99999999999927; text-xlarge: structure flow 0.99999999999989, 0.99999999999989, 0.99999999999867, latent flow 0.99999999999970, 0.99999999999970, 0.99999999999828, samplers 0.99999999986941 and 0.99999999999959.
+    steps 0.99999999998579 (the structure, its 8,640 voxels identical) and 0.99999999999972 (the structured
+    latent; 0.99999999999973 denormalized). Text: (run 5, 2026-11-11; the CLIP condition 0.99999999999843 and the empty prompt's 0.99999999999863 for all three, the tokens identical) text-base: structure flow 0.99999999999988, 0.99999999999989, and 0.99999999999860 at its last forward, latent flow 0.99999999999956, 0.99999999999957, 0.99999999999492, samplers over 25 steps 0.99999999998588 and 0.99999999999934; text-large: structure flow 0.99999999999988, 0.99999999999988, 0.99999999999769, latent flow 0.99999999999953, 0.99999999999955, 0.99999999999591, samplers 0.99999999987970 and 0.99999999999927; text-xlarge: structure flow 0.99999999999989, 0.99999999999989, 0.99999999999867, latent flow 0.99999999999970, 0.99999999999970, 0.99999999999828, samplers 0.99999999986941 and 0.99999999999959.
     Floors (run 11, 2026-11-18): each seam is held to twice the reference's own float32 spread from float64.
     `run_reference.py trellis_floor`, `trellis_floor_structure_sampling`, `trellis_floor_latent_sampling`, and
     `trellis_floor_mesh` rerun the release's code in float64 on each parity record's inputs (`_trellis_float64`
@@ -374,9 +375,9 @@ the mesh type, the surface extraction, and the writers every later port uses.
     alone often equals the float32 record. The floor is one minus the cosine of the float32 record against that
     result, taken as half the squared distance between the unit vectors: the plain form keeps about 1e-13 of
     float64 summation error over a million elements, more than `gaussian.get_xyz`'s floor of 8.7e-15. Port over
-    floor, image: condition 1.35; structure flow 1.03, 1.03, 1.03, and 1.05 at its last forward; occupancy logits
-    0.84; latent flow 0.56 to 0.80; Gaussian decoder features 1.10 and activated fields 1.08 to 1.12; mesh
-    features 0.76; samplers 0.63 (structure, floor 1.6e-10) and 0.37 (latent, floor 2.1e-13). Text, base /
+    floor, image: condition 0.67; structure flow 1.03, 1.03, 1.03, and 1.05 at its last forward; occupancy logits
+    0.84; latent flow 0.57 to 0.79; Gaussian decoder features 1.10 and activated fields 1.08 to 1.12; mesh
+    features 0.76; samplers 0.63 (structure, floor 1.6e-10) and 0.39 (latent, floor 2.1e-13). Text, base /
     large / xlarge: CLIP condition 0.32 and empty prompt 0.29; structure flow 0.99 to 1.02; latent flow 0.43 to
     1.00; structure sampling 0.37 / 1.43 / 1.00 (floors 7.9e-11 / 3.4e-11 / 1.7e-10); latent sampling 0.45 /
     0.49 / 0.66. The Gaussians' stored fields, which the floor records do not cover, keep 0.9999999999. Bytes,
@@ -498,12 +499,13 @@ the mesh type, the surface extraction, and the writers every later port uses.
     `trellis_shims`; the shim's sparse convolution gathers in 65,536-row chunks (`ROW_CHUNK`), which holds the
     256³ stage within this machine. The reference's `skimage.measure.marching_cubes` runs as released.
   - Parity of the pipeline (float32 on the GPU against the reference's float32 CPU run, `NFKMLXHi3DGenTests`,
-    hi3dgen-run1, 2026-11-20): BiRefNet's mask 0 of 262,144 pixels apart; the prepared image byte for byte
-    (4,194,304 bytes); the condition 0.99999999978; the structure flow 0.99999999999814 to 0.99999999999858 at
+    hi3dgen-run1, 2026-11-20; the condition, the latent flow, and the samplers 2026-12-08): BiRefNet's mask
+    0 of 262,144 pixels apart; the prepared image byte for byte
+    (4,194,304 bytes); the condition 0.99999999982; the structure flow 0.99999999999814 to 0.99999999999858 at
     its first four forwards and 0.99999999999324 at its last; the occupancy logits 0.99999999999967 with the
-    24,672 voxels identical; the latent flow ≥ 0.99999999999960 at its first four forwards and 0.99999999999924
+    24,672 voxels identical; the latent flow ≥ 0.99999999999961 at its first four forwards and 0.99999999999926
     at its last; both samplers from the recorded noise 0.99999999999865 (the structure, its 24,672 voxels
-    identical) and 0.99999999999952 (the structured latent; 0.99999999999948 denormalized); the mesh decoder's
+    identical) and 0.99999999999950 (the structured latent; 0.99999999999947 denormalized); the mesh decoder's
     1,579,008 × 101 features 0.99999999998712. The backend at 4 and 2 steps returns 166,731 vertices and 330,700
     faces. The bars sit at about three times each measured gap.
   - **Customization: LoRA (or full), both flows, through `NFKMLXTrellisTraining`.** Stable3DGen at `c29f668`

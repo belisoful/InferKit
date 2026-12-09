@@ -399,7 +399,7 @@ final class NFKTrellisEncoderMLP: Module {
         _fc1.wrappedValue = Linear(width, hidden)
         _fc2.wrappedValue = Linear(hidden, width)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(gelu(fc1(x))) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }
 
 final class NFKTrellisEncoderBlock: Module {
