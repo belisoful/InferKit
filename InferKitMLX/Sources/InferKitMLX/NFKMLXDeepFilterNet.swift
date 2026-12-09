@@ -225,7 +225,7 @@ final class NFKDFEncoder: Module {
         _dfFCEmb.wrappedValue = NFKDFGroupedLinear(inFeatures: c * config.nbDF / 2, outFeatures: embIn, groups: config.encLinearGroups)
         _embGRU.wrappedValue = NFKDFSqueezedGRU(inputSize: embIn, hidden: config.embHiddenDim, output: embIn,
                                                 groups: config.linearGroups, numLayers: 1)
-        _lsnrFC.wrappedValue = Linear(embIn, 1)
+        _lsnrFC.wrappedValue = NFKTrainingLinear(embIn, 1)
     }
 
     /// Returns the recurrent embedding `[B, T, embIn]`, the ERB skips (e0..e3), the DF skip (c0), and lsnr.
@@ -311,7 +311,7 @@ final class NFKDFDfDecoder: Module {
                                                groups: config.dfLinearGroups, numLayers: config.dfNumLayers)
         _dfSkip.wrappedValue = NFKDFGroupedLinear(inFeatures: embIn, outFeatures: config.dfHiddenDim, groups: config.linearGroups)
         _dfOut.wrappedValue = NFKDFGroupedLinear(inFeatures: config.dfHiddenDim, outFeatures: config.nbDF * dfOutCh, groups: config.linearGroups)
-        _dfFCA.wrappedValue = Linear(config.dfHiddenDim, 1)
+        _dfFCA.wrappedValue = NFKTrainingLinear(config.dfHiddenDim, 1)
     }
 
     /// Returns the deep-filter coefficients `[B, dfOrder, T, nbDF, 2]`.

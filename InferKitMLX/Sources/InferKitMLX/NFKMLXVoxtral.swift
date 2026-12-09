@@ -108,8 +108,8 @@ final class NFKVoxtralProjector: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(inputSize: Int, hiddenSize: Int) {
-        _linear1.wrappedValue = Linear(inputSize, hiddenSize, bias: false)
-        _linear2.wrappedValue = Linear(hiddenSize, hiddenSize, bias: false)
+        _linear1.wrappedValue = NFKTrainingLinear(inputSize, hiddenSize, bias: false)
+        _linear2.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize, bias: false)
         super.init()
     }
 

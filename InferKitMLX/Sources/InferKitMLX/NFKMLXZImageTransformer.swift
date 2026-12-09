@@ -123,10 +123,10 @@ final class NFKZImageAttention: Module {
     init(_ config: NFKMLXZImageConfiguration) {
         self.heads = config.heads
         self.headDim = config.headDim
-        _toQ.wrappedValue = Linear(config.dim, config.dim, bias: false)
-        _toK.wrappedValue = Linear(config.dim, config.dim, bias: false)
-        _toV.wrappedValue = Linear(config.dim, config.dim, bias: false)
-        _toOut.wrappedValue = [Linear(config.dim, config.dim, bias: false)]
+        _toQ.wrappedValue = NFKTrainingLinear(config.dim, config.dim, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(config.dim, config.dim, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(config.dim, config.dim, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(config.dim, config.dim, bias: false)]
         _normQ.wrappedValue = RMSNorm(dimensions: config.headDim, eps: 1e-5)
         _normK.wrappedValue = RMSNorm(dimensions: config.headDim, eps: 1e-5)
     }
@@ -159,9 +159,9 @@ final class NFKZImageFeedForward: Module {
     @ModuleInfo(key: "w3") var w3: Linear
 
     init(dim: Int, hiddenDim: Int) {
-        _w1.wrappedValue = Linear(dim, hiddenDim, bias: false)
-        _w2.wrappedValue = Linear(hiddenDim, dim, bias: false)
-        _w3.wrappedValue = Linear(dim, hiddenDim, bias: false)
+        _w1.wrappedValue = NFKTrainingLinear(dim, hiddenDim, bias: false)
+        _w2.wrappedValue = NFKTrainingLinear(hiddenDim, dim, bias: false)
+        _w3.wrappedValue = NFKTrainingLinear(dim, hiddenDim, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -191,7 +191,7 @@ final class NFKZImageBlock: Module {
         _attentionNorm2.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.normEps)
         _ffnNorm2.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.normEps)
         if modulation {
-            _adaLNModulation.wrappedValue = [Linear(min(config.dim, 256), 4 * config.dim)]
+            _adaLNModulation.wrappedValue = [NFKTrainingLinear(min(config.dim, 256), 4 * config.dim)]
         } else {
             _adaLNModulation.wrappedValue = nil
         }
@@ -226,8 +226,8 @@ final class NFKZImageFinalLayer: Module {
 
     init(dim: Int, outChannels: Int) {
         _normFinal.wrappedValue = NFKLayerNorm(dimensions: dim, eps: 1e-6, affine: false)
-        _linear.wrappedValue = Linear(dim, outChannels)
-        _adaLNModulation.wrappedValue = [Module(), Linear(min(dim, 256), dim)]
+        _linear.wrappedValue = NFKTrainingLinear(dim, outChannels)
+        _adaLNModulation.wrappedValue = [Module(), NFKTrainingLinear(min(dim, 256), dim)]
     }
 
     func callAsFunction(_ x: MLXArray, adaln: MLXArray) -> MLXArray {
@@ -251,7 +251,7 @@ final class NFKZImageTimestepEmbedder: Module {
 
     init(outSize: Int, midSize: Int, frequencySize: Int = 256) {
         self.frequencySize = frequencySize
-        _mlp.wrappedValue = [Linear(frequencySize, midSize), Module(), Linear(midSize, outSize)]
+        _mlp.wrappedValue = [NFKTrainingLinear(frequencySize, midSize), Module(), NFKTrainingLinear(midSize, outSize)]
     }
 
     func callAsFunction(_ t: MLXArray) -> MLXArray {
@@ -286,14 +286,14 @@ public final class NFKMLXZImageTransformerNet: Module {
     public init(_ config: NFKMLXZImageConfiguration) {
         self.config = config
         self.rope = NFKZImageRope(axesDims: config.axesDims, theta: config.ropeTheta)
-        _allXEmbedder.wrappedValue = NFKZImagePatchDict(Linear(config.patchInputDim, config.dim))
+        _allXEmbedder.wrappedValue = NFKZImagePatchDict(NFKTrainingLinear(config.patchInputDim, config.dim))
         _allFinalLayer.wrappedValue = NFKZImagePatchDict(
             NFKZImageFinalLayer(dim: config.dim, outChannels: config.patchInputDim))
         _noiseRefiner.wrappedValue = (0 ..< config.refinerLayers).map { _ in NFKZImageBlock(config, modulation: true) }
         _contextRefiner.wrappedValue = (0 ..< config.refinerLayers).map { _ in NFKZImageBlock(config, modulation: false) }
         _tEmbedder.wrappedValue = NFKZImageTimestepEmbedder(outSize: min(config.dim, 256), midSize: 1024)
         _capEmbedder.wrappedValue = [RMSNorm(dimensions: config.captionFeatureDim, eps: config.normEps),
-                                     Linear(config.captionFeatureDim, config.dim)]
+                                     NFKTrainingLinear(config.captionFeatureDim, config.dim)]
         _layers.wrappedValue = (0 ..< config.layers).map { _ in NFKZImageBlock(config, modulation: true) }
         _xPadToken.wrappedValue = MLXArray.zeros([1, config.dim])
         _capPadToken.wrappedValue = MLXArray.zeros([1, config.dim])

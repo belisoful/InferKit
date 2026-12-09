@@ -354,13 +354,15 @@ public enum NFKMLXTrainer {
         cachePolicy: NFKMLXTrainingCachePolicy = .disabledOnGPU,
         observer: Observer? = nil
     ) throws -> [Float] {
-        try run(model, optimizer: optimizer, steps: steps,
-                arrays: { let (input, target) = batch($0); return [input, target] },
-                loss: { model, arrays in loss(model, arrays[0], arrays[1]) },
-                accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
-                learningRateSchedule: learningRateSchedule,
-                precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
-                observer: observer)
+        try NFKMLXChunkedProducts.training {
+            try run(model, optimizer: optimizer, steps: steps,
+                    arrays: { let (input, target) = batch($0); return [input, target] },
+                    loss: { model, arrays in loss(model, arrays[0], arrays[1]) },
+                    accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
+                    learningRateSchedule: learningRateSchedule,
+                    precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
+                    observer: observer)
+        }
     }
 
     /// Trains `model` for `steps` steps against a loss that needs no ground truth, and returns the
@@ -404,13 +406,15 @@ public enum NFKMLXTrainer {
         cachePolicy: NFKMLXTrainingCachePolicy = .disabledOnGPU,
         observer: Observer? = nil
     ) throws -> [Float] {
-        try run(model, optimizer: optimizer, steps: steps,
-                arrays: { [sample($0)] },
-                loss: { model, arrays in loss(model, arrays[0]) },
-                accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
-                learningRateSchedule: learningRateSchedule,
-                precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
-                observer: observer)
+        try NFKMLXChunkedProducts.training {
+            try run(model, optimizer: optimizer, steps: steps,
+                    arrays: { [sample($0)] },
+                    loss: { model, arrays in loss(model, arrays[0]) },
+                    accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
+                    learningRateSchedule: learningRateSchedule,
+                    precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
+                    observer: observer)
+        }
     }
 
     /// Trains `model` on any number of arrays per step: an image, a prompt, and a target, for instance.
@@ -440,12 +444,14 @@ public enum NFKMLXTrainer {
         constraint: ((Model) -> Void)? = nil,
         observer: Observer? = nil
     ) throws -> [Float] {
-        try run(model, optimizer: optimizer, steps: steps, arrays: arrays, loss: loss,
-                accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
-                learningRateSchedule: learningRateSchedule,
-                precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
-                constraint: constraint,
-                observer: observer)
+        try NFKMLXChunkedProducts.training {
+            try run(model, optimizer: optimizer, steps: steps, arrays: arrays, loss: loss,
+                    accumulationSteps: accumulationSteps, clipGradientNorm: clipGradientNorm,
+                    learningRateSchedule: learningRateSchedule,
+                    precision: precision, accumulation: accumulation, checkpoint: checkpoint, cachePolicy: cachePolicy,
+                    constraint: constraint,
+                    observer: observer)
+        }
     }
 
     /// An observer that validates `model` every `every` updates, for any run or recipe that takes an

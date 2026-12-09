@@ -67,11 +67,11 @@ final class NFKPhi4MMMixtureLoRALinear: Linear {
     }
 
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
-        let y = super.callAsFunction(x)
+        let y = NFKMLXChunkedProducts.linear(x, weight: weight, bias: bias) ?? super.callAsFunction(x)
         switch active {
         case .language: return y
-        case .vision: return y + matmul(matmul(x, visionA), visionB) * visionScale
-        case .speech: return y + matmul(matmul(x, speechA), speechB) * speechScale
+        case .vision: return y + NFKMLXChunkedProducts.matmul(NFKMLXChunkedProducts.matmul(x, visionA), visionB) * visionScale
+        case .speech: return y + NFKMLXChunkedProducts.matmul(NFKMLXChunkedProducts.matmul(x, speechA), speechB) * speechScale
         }
     }
 }

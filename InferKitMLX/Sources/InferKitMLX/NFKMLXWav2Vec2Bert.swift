@@ -140,8 +140,8 @@ final class NFKW2VBertFeedForward: Module {
     /// A swish feed-forward of the encoder's width, or the adapter's relu one of `width`.
     init(_ c: NFKMLXWav2Vec2BertConfiguration, width: Int? = nil, rectified: Bool = false) {
         self.rectified = rectified
-        _intermediate.wrappedValue = Linear(width ?? c.hiddenSize, c.intermediateSize)
-        _output.wrappedValue = Linear(c.intermediateSize, width ?? c.hiddenSize)
+        _intermediate.wrappedValue = NFKTrainingLinear(width ?? c.hiddenSize, c.intermediateSize)
+        _output.wrappedValue = NFKTrainingLinear(c.intermediateSize, width ?? c.hiddenSize)
         super.init()
     }
 
@@ -161,10 +161,10 @@ final class NFKW2VBertPlainAttention: Module {
 
     init(width: Int, heads: Int) {
         self.heads = heads
-        _q.wrappedValue = Linear(width, width)
-        _k.wrappedValue = Linear(width, width)
-        _v.wrappedValue = Linear(width, width)
-        _out.wrappedValue = Linear(width, width)
+        _q.wrappedValue = NFKTrainingLinear(width, width)
+        _k.wrappedValue = NFKTrainingLinear(width, width)
+        _v.wrappedValue = NFKTrainingLinear(width, width)
+        _out.wrappedValue = NFKTrainingLinear(width, width)
         super.init()
     }
 
@@ -236,7 +236,7 @@ final class NFKW2VBertAdapter: Module {
         kernel = c.adapterKernel
         stride = c.adapterStride
         let projects = c.outputHiddenSize != c.hiddenSize
-        _projection.wrappedValue = projects ? Linear(c.hiddenSize, c.outputHiddenSize) : nil
+        _projection.wrappedValue = projects ? NFKTrainingLinear(c.hiddenSize, c.outputHiddenSize) : nil
         _projectionNorm.wrappedValue = projects ? NFKLayerNorm(dimensions: c.outputHiddenSize, eps: c.layerNormEps) : nil
         _layers.wrappedValue = (0 ..< c.adapterLayers).map { _ in NFKW2VBertAdapterLayer(c, rates: rates) }
         super.init()
@@ -281,10 +281,10 @@ final class NFKW2VBertAttention: Module {
         heads = c.numAttentionHeads
         left = c.leftPositions
         right = c.rightPositions
-        _q.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _k.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _v.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _out.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
+        _q.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _k.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _v.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _out.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
         _distance.wrappedValue = Embedding(embeddingCount: c.leftPositions + c.rightPositions + 1,
                                            dimensions: c.hiddenSize / c.numAttentionHeads)
         super.init()
@@ -397,7 +397,7 @@ final class NFKW2VBertFeatureProjection: Module {
 
     init(_ c: NFKMLXWav2Vec2BertConfiguration) {
         _norm.wrappedValue = NFKLayerNorm(dimensions: c.featureDimensions, eps: c.layerNormEps)
-        _projection.wrappedValue = Linear(c.featureDimensions, c.hiddenSize)
+        _projection.wrappedValue = NFKTrainingLinear(c.featureDimensions, c.hiddenSize)
         super.init()
     }
 
@@ -473,7 +473,7 @@ public final class NFKMLXWav2Vec2BertNet: Module {
         _maskedSpecEmbed.wrappedValue = MLXArray.zeros([configuration.hiddenSize])
         _adapter.wrappedValue = configuration.addsAdapter ? NFKW2VBertAdapter(configuration, rates: rates) : nil
         let headWidth = configuration.addsAdapter ? configuration.outputHiddenSize : configuration.hiddenSize
-        _head.wrappedValue = configuration.vocabularySize.map { Linear(headWidth, $0) }
+        _head.wrappedValue = configuration.vocabularySize.map { NFKTrainingLinear(headWidth, $0) }
         super.init()
         train(false)
     }

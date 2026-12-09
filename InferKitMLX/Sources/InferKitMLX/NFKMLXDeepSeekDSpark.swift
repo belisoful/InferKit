@@ -33,7 +33,7 @@ public final class NFKMLXDeepSeekDraftInput: Module {
     init(_ c: NFKMLXDeepSeekConfiguration) {
         blockSize = c.dsparkBlockSize
         noiseToken = c.dsparkNoiseToken
-        _projection.wrappedValue = Linear(c.hiddenSize * c.dsparkTargetLayers.count, c.hiddenSize,
+        _projection.wrappedValue = NFKTrainingLinear(c.hiddenSize * c.dsparkTargetLayers.count, c.hiddenSize,
                                           bias: false)
         _norm.wrappedValue = NFKDeepSeekRMSNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         super.init()
@@ -58,7 +58,7 @@ public final class NFKMLXDeepSeekMarkovHead: Module {
 
     init(vocabularySize: Int, rank: Int) {
         _embed.wrappedValue = Embedding(embeddingCount: vocabularySize, dimensions: rank)
-        _head.wrappedValue = Linear(rank, vocabularySize, bias: false)
+        _head.wrappedValue = NFKTrainingLinear(rank, vocabularySize, bias: false)
         super.init()
     }
 
@@ -81,7 +81,7 @@ public final class NFKMLXDeepSeekConfidenceHead: Module {
     @ModuleInfo(key: "proj") var projection: Linear
 
     init(hiddenSize: Int, rank: Int) {
-        _projection.wrappedValue = Linear(hiddenSize + rank, 1, bias: false)
+        _projection.wrappedValue = NFKTrainingLinear(hiddenSize + rank, 1, bias: false)
         super.init()
     }
 
@@ -110,7 +110,7 @@ final class NFKDeepSeekDraftStage: NFKDeepSeekBlock {
     init(_ c: NFKMLXDeepSeekConfiguration, stage: Int) {
         super.init(c.draftShaped, layer: stage)
         if stage == 0 {
-            _mainProjection.wrappedValue = Linear(c.hiddenSize * c.dsparkTargetLayers.count,
+            _mainProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize * c.dsparkTargetLayers.count,
                                                   c.hiddenSize, bias: false)
             _mainNorm.wrappedValue = NFKDeepSeekRMSNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         }

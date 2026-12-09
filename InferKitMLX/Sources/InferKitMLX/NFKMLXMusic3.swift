@@ -192,10 +192,10 @@ final class NFKMusic3DepthAttention: Module {
     init(dimensions: Int, heads: Int) {
         self.heads = heads
         headDimensions = dimensions / heads
-        _toQ.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _toK.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _toV.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _toOut.wrappedValue = Linear(dimensions, dimensions, bias: false)
+        _toQ.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray, mask: MLXArray) -> MLXArray {
@@ -223,9 +223,9 @@ final class NFKMusic3DepthBlock: Module {
         _inputNorm.wrappedValue = RMSNorm(dimensions: c.hiddenSize, eps: 1e-6)
         _attention.wrappedValue = NFKMusic3DepthAttention(dimensions: c.hiddenSize, heads: c.headCount)
         _postNorm.wrappedValue = RMSNorm(dimensions: c.hiddenSize, eps: 1e-6)
-        _gate.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _up.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _down.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray, mask: MLXArray) -> MLXArray {
@@ -254,13 +254,13 @@ final class NFKMusic3DepthDecoderNet: Module {
         _audioEmbeddings.wrappedValue = Embedding(
             embeddingCount: configuration.audioVocabSize * (configuration.codebookCount - 1),
             dimensions: configuration.hiddenSize)
-        _projection.wrappedValue = Linear(configuration.hiddenSize, configuration.hiddenSize, bias: false)
+        _projection.wrappedValue = NFKTrainingLinear(configuration.hiddenSize, configuration.hiddenSize, bias: false)
         _posEmbedding.wrappedValue = Embedding(embeddingCount: configuration.maxPositions,
                                                dimensions: configuration.hiddenSize)
         _layers.wrappedValue = (0 ..< configuration.layerCount).map { _ in NFKMusic3DepthBlock(configuration) }
         _norm.wrappedValue = RMSNorm(dimensions: configuration.hiddenSize, eps: 1e-6)
         _audioHeads.wrappedValue = (0 ..< configuration.codebookCount - 1).map { _ in
-            Linear(configuration.hiddenSize, configuration.audioVocabSize, bias: false)
+            NFKTrainingLinear(configuration.hiddenSize, configuration.audioVocabSize, bias: false)
         }
     }
 
@@ -396,8 +396,8 @@ final class NFKMusic3TimestepEmbedding: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(inputDimensions: Int, dimensions: Int) {
-        _linear1.wrappedValue = Linear(inputDimensions, dimensions)
-        _linear2.wrappedValue = Linear(dimensions, dimensions)
+        _linear1.wrappedValue = NFKTrainingLinear(inputDimensions, dimensions)
+        _linear2.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(silu(linear1(x))) }
@@ -415,12 +415,12 @@ final class NFKMusic3DiTAttention: Module {
     init(_ c: NFKMLXMusic3DiTConfiguration) {
         heads = c.headCount
         headDimensions = c.headDimensions
-        _toQ.wrappedValue = Linear(c.innerDimensions, c.innerDimensions, bias: false)
-        _toK.wrappedValue = Linear(c.innerDimensions, c.innerDimensions, bias: false)
-        _toV.wrappedValue = Linear(c.innerDimensions, c.innerDimensions, bias: false)
+        _toQ.wrappedValue = NFKTrainingLinear(c.innerDimensions, c.innerDimensions, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(c.innerDimensions, c.innerDimensions, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(c.innerDimensions, c.innerDimensions, bias: false)
         // The reference wraps the output projection with a Dropout in a ModuleList, so the
         // checkpoint key is `to_out.0`.
-        _toOut.wrappedValue = [Linear(c.innerDimensions, c.innerDimensions, bias: false)]
+        _toOut.wrappedValue = [NFKTrainingLinear(c.innerDimensions, c.innerDimensions, bias: false)]
     }
 
     /// Partial rotary: only the leading `rotaryDimensions` of each head turn, rotate-half convention.
@@ -463,8 +463,8 @@ final class NFKMusic3DiTBlock: Module {
         _norm1.wrappedValue = LayerNorm(dimensions: c.innerDimensions)
         _attention.wrappedValue = NFKMusic3DiTAttention(c)
         _norm2.wrappedValue = LayerNorm(dimensions: c.innerDimensions)
-        _feedForwardIn.wrappedValue = Linear(c.innerDimensions, 2 * c.feedForwardInnerDimensions)
-        _feedForwardOut.wrappedValue = Linear(c.feedForwardInnerDimensions, c.innerDimensions)
+        _feedForwardIn.wrappedValue = NFKTrainingLinear(c.innerDimensions, 2 * c.feedForwardInnerDimensions)
+        _feedForwardOut.wrappedValue = NFKTrainingLinear(c.feedForwardInnerDimensions, c.innerDimensions)
     }
 
     func callAsFunction(_ x: MLXArray, cosines: MLXArray, sines: MLXArray) -> MLXArray {
@@ -499,9 +499,9 @@ final class NFKMusic3DiTNet: Module {
         _preprocessConv.wrappedValue = Conv1d(inputChannels: configuration.concatChannels,
                                               outputChannels: configuration.concatChannels,
                                               kernelSize: 1, bias: false)
-        _projIn.wrappedValue = Linear(configuration.concatChannels, configuration.innerDimensions, bias: false)
+        _projIn.wrappedValue = NFKTrainingLinear(configuration.concatChannels, configuration.innerDimensions, bias: false)
         _blocks.wrappedValue = (0 ..< configuration.layerCount).map { _ in NFKMusic3DiTBlock(configuration) }
-        _projOut.wrappedValue = Linear(configuration.innerDimensions, configuration.latentChannels, bias: false)
+        _projOut.wrappedValue = NFKTrainingLinear(configuration.innerDimensions, configuration.latentChannels, bias: false)
         _postprocessConv.wrappedValue = Conv1d(inputChannels: configuration.latentChannels,
                                                outputChannels: configuration.latentChannels,
                                                kernelSize: 1, bias: false)

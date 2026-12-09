@@ -119,7 +119,7 @@ final class NFKGemma4AudioSubSample: Module {
         _layer1.wrappedValue = NFKGemma4AudioSubSampleLayer(inputChannels: c.subsampleChannels[0],
             outputChannels: c.subsampleChannels[1], eps: c.rmsEpsilon)
         let projectionInput = (c.subsampleChannels[0] / 4) * c.subsampleChannels[1]
-        _inputProjection.wrappedValue = Linear(projectionInput, c.hiddenSize, bias: false)
+        _inputProjection.wrappedValue = NFKTrainingLinear(projectionInput, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -240,7 +240,7 @@ final class NFKGemma4AudioAttention: Module {
         _keyProjection.wrappedValue = NFKGemmaClippableLinear(c.hiddenSize, headCount * width, clipped: c.useClippedLinears)
         _valueProjection.wrappedValue = NFKGemmaClippableLinear(c.hiddenSize, headCount * width, clipped: c.useClippedLinears)
         _post.wrappedValue = NFKGemmaClippableLinear(c.hiddenSize, c.hiddenSize, clipped: c.useClippedLinears)
-        _relativeKeyProjection.wrappedValue = Linear(c.hiddenSize, headCount * width, bias: false)
+        _relativeKeyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, headCount * width, bias: false)
         _perDimensionScale.wrappedValue = MLXArray.zeros([width])
         super.init()
     }
@@ -378,7 +378,7 @@ public final class NFKMLXGemma4AudioNet: Module {
         configuration = c
         _subsample.wrappedValue = NFKGemma4AudioSubSample(c)
         _layers.wrappedValue = (0 ..< c.layerCount).map { _ in NFKGemma4AudioLayer(c) }
-        _outputProjection.wrappedValue = Linear(c.hiddenSize, c.outputProjDims, bias: true)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.outputProjDims, bias: true)
         super.init()
     }
 

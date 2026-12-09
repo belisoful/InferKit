@@ -137,10 +137,10 @@ final class NFKSigLIPAttention: Module {
         heads = c.headCount
         headDimensions = c.headDimensions
         scale = 1 / sqrt(Float(c.headDimensions))
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
-        _outputProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -168,8 +168,8 @@ final class NFKSigLIPMLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(_ c: NFKMLXSigLIPConfiguration) {
-        _fc1.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: true)
-        _fc2.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: true)
+        _fc1.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: true)
+        _fc2.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -273,7 +273,7 @@ final class NFKSmolVLMProjection: Module {
     @ModuleInfo(key: "proj") var proj: Linear
 
     init(inputSize: Int, outputSize: Int) {
-        _proj.wrappedValue = Linear(inputSize, outputSize, bias: false)
+        _proj.wrappedValue = NFKTrainingLinear(inputSize, outputSize, bias: false)
         super.init()
     }
 

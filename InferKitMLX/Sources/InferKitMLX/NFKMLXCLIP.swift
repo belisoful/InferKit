@@ -90,7 +90,7 @@ final class NFKCLIPAttention: Module {
         self.heads = heads
         _inProjWeight.wrappedValue = NFKCLIPInit.parameter([3 * dimensions, dimensions])
         _inProjBias.wrappedValue = MLXArray.zeros([3 * dimensions])
-        _outProj.wrappedValue = Linear(dimensions, dimensions)
+        _outProj.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
     }
 
     func callAsFunction(_ x: MLXArray, mask: MLXArray?) -> MLXArray {
@@ -155,8 +155,8 @@ final class NFKCLIPMLP: Module {
 
     init(dimensions: Int, intermediate: Int? = nil, activation: NFKCLIPActivation = .quickGELU) {
         self.activation = activation
-        _cFc.wrappedValue = Linear(dimensions, intermediate ?? dimensions * 4)
-        _cProj.wrappedValue = Linear(intermediate ?? dimensions * 4, dimensions)
+        _cFc.wrappedValue = NFKTrainingLinear(dimensions, intermediate ?? dimensions * 4)
+        _cProj.wrappedValue = NFKTrainingLinear(intermediate ?? dimensions * 4, dimensions)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

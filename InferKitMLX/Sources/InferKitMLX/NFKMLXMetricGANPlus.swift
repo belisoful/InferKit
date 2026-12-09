@@ -70,8 +70,8 @@ public final class NFKMLXMetricGANPlusNet: Module {
         _blstm.wrappedValue = (0 ..< c.layerCount).map {
             NFKMetricGANBiLSTM(inputSize: $0 == 0 ? c.bins : 2 * c.hiddenSize, hiddenSize: c.hiddenSize)
         }
-        _linear1.wrappedValue = Linear(2 * c.hiddenSize, c.projectionSize)
-        _linear2.wrappedValue = Linear(c.projectionSize, c.bins)
+        _linear1.wrappedValue = NFKTrainingLinear(2 * c.hiddenSize, c.projectionSize)
+        _linear2.wrappedValue = NFKTrainingLinear(c.projectionSize, c.bins)
         _learnableSigmoid.wrappedValue = NFKMetricGANLearnableSigmoid(bins: c.bins)
         super.init()
     }

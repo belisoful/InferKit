@@ -92,7 +92,7 @@ final class NFKPhi4MMAudioSubsampling: Module {
         }
         _conv.wrappedValue = stack
         let reducedMels = (0 ..< stages).reduce(c.mels) { m, _ in (m + 2 - 3) / 2 + 1 }
-        _out.wrappedValue = Linear(channels * reducedMels, c.modelDimensions)
+        _out.wrappedValue = NFKTrainingLinear(channels * reducedMels, c.modelDimensions)
     }
 
     /// `[1, T, mels]` → `[1, T/8, dModel]`.
@@ -135,7 +135,7 @@ final class NFKPhi4MMGLULinear: Module {
     @ModuleInfo(key: "linear") var linear: Linear
 
     init(_ inputDimensions: Int, _ outputDimensions: Int) {
-        _linear.wrappedValue = Linear(inputDimensions, 2 * outputDimensions)
+        _linear.wrappedValue = NFKTrainingLinear(inputDimensions, 2 * outputDimensions)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -155,7 +155,7 @@ final class NFKPhi4MMAudioFeedForward: Module {
         _norm.wrappedValue = NFKLayerNorm(dimensions: c.modelDimensions)
         _net.wrappedValue = [
             NFKPhi4MMGLULinear(c.modelDimensions, c.feedForwardDimensions), Module(),
-            Linear(c.feedForwardDimensions, c.modelDimensions), Module(),
+            NFKTrainingLinear(c.feedForwardDimensions, c.modelDimensions), Module(),
         ]
     }
 
@@ -248,10 +248,10 @@ final class NFKPhi4MMAudioAttention: Module {
         let d = c.modelDimensions
         heads = c.heads
         headDimensions = d / c.heads
-        _q.wrappedValue = Linear(d, d)
-        _k.wrappedValue = Linear(d, d)
-        _v.wrappedValue = Linear(d, d)
-        _out.wrappedValue = Linear(d, d)
+        _q.wrappedValue = NFKTrainingLinear(d, d)
+        _k.wrappedValue = NFKTrainingLinear(d, d)
+        _v.wrappedValue = NFKTrainingLinear(d, d)
+        _out.wrappedValue = NFKTrainingLinear(d, d)
     }
 
     /// `keyMask` (`[batch, 1, 1, time]`, true where a key is real) removes padded keys the way the
@@ -358,8 +358,8 @@ final class NFKPhi4MMAudioProjection: Module {
 
     init(_ c: NFKMLXPhi4MMAudioConfiguration) {
         func head() -> [Module] {
-            [Linear(c.modelDimensions, c.projectionDimensions), Module(),
-             Linear(c.projectionDimensions, c.projectionDimensions)]
+            [NFKTrainingLinear(c.modelDimensions, c.projectionDimensions), Module(),
+             NFKTrainingLinear(c.projectionDimensions, c.projectionDimensions)]
         }
         _speech.wrappedValue = head()
         _vision.wrappedValue = head()

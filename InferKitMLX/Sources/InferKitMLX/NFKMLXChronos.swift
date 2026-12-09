@@ -64,10 +64,10 @@ final class NFKChronosAttention: Module {
         heads = c.heads; keyDim = c.keyDim; buckets = c.relativeBuckets
         maxDistance = c.relativeMaxDistance; self.bidirectional = bidirectional
         let inner = c.heads * c.keyDim
-        _q.wrappedValue = Linear(c.dModel, inner, bias: false)
-        _k.wrappedValue = Linear(c.dModel, inner, bias: false)
-        _v.wrappedValue = Linear(c.dModel, inner, bias: false)
-        _o.wrappedValue = Linear(inner, c.dModel, bias: false)
+        _q.wrappedValue = NFKTrainingLinear(c.dModel, inner, bias: false)
+        _k.wrappedValue = NFKTrainingLinear(c.dModel, inner, bias: false)
+        _v.wrappedValue = NFKTrainingLinear(c.dModel, inner, bias: false)
+        _o.wrappedValue = NFKTrainingLinear(inner, c.dModel, bias: false)
         if hasBias {
             _relativeAttentionBias.wrappedValue = Embedding(embeddingCount: c.relativeBuckets, dimensions: c.heads)
         }
@@ -119,8 +119,8 @@ final class NFKChronosFeedForward: Module {
     @ModuleInfo(key: "wi") var wi: Linear
     @ModuleInfo(key: "wo") var wo: Linear
     init(_ c: NFKMLXChronosConfiguration) {
-        _wi.wrappedValue = Linear(c.dModel, c.dFF, bias: false)
-        _wo.wrappedValue = Linear(c.dFF, c.dModel, bias: false)
+        _wi.wrappedValue = NFKTrainingLinear(c.dModel, c.dFF, bias: false)
+        _wo.wrappedValue = NFKTrainingLinear(c.dFF, c.dModel, bias: false)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { wo(relu(wi(x))) }
 }
@@ -235,9 +235,9 @@ final class NFKChronosResidualBlock: Module {
     @ModuleInfo(key: "output_layer") var output: Linear
     @ModuleInfo(key: "residual_layer") var residual: Linear
     init(inDim: Int, hidden: Int, outDim: Int) {
-        _hidden.wrappedValue = Linear(inDim, hidden, bias: true)
-        _output.wrappedValue = Linear(hidden, outDim, bias: true)
-        _residual.wrappedValue = Linear(inDim, outDim, bias: true)
+        _hidden.wrappedValue = NFKTrainingLinear(inDim, hidden, bias: true)
+        _output.wrappedValue = NFKTrainingLinear(hidden, outDim, bias: true)
+        _residual.wrappedValue = NFKTrainingLinear(inDim, outDim, bias: true)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { output(relu(hidden(x))) + residual(x) }
 }

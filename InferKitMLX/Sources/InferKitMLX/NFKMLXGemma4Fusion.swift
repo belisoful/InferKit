@@ -25,7 +25,7 @@ public final class NFKMLXGemma4MultimodalEmbedder: Module {
     let epsilon: Float
 
     public init(multimodalHidden: Int, textHidden: Int, eps: Float = 1e-6) {
-        _projection.wrappedValue = Linear(multimodalHidden, textHidden, bias: false)
+        _projection.wrappedValue = NFKTrainingLinear(multimodalHidden, textHidden, bias: false)
         epsilon = eps
         super.init()
     }

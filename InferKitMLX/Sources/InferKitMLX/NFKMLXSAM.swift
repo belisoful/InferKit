@@ -115,8 +115,8 @@ final class NFKSAMImageAttention: Module {
 
     init(dim: Int, heads: Int, inputSize: Int) {
         self.heads = heads
-        _qkv.wrappedValue = Linear(dim, dim * 3)
-        _proj.wrappedValue = Linear(dim, dim)
+        _qkv.wrappedValue = NFKTrainingLinear(dim, dim * 3)
+        _proj.wrappedValue = NFKTrainingLinear(dim, dim)
         _relPosH.wrappedValue = MLXArray.zeros([2 * inputSize - 1, dim / heads])
         _relPosW.wrappedValue = MLXArray.zeros([2 * inputSize - 1, dim / heads])
     }
@@ -187,8 +187,8 @@ final class NFKSAMViTBlock: Module {
         _norm1.wrappedValue = LayerNorm(dimensions: dim)
         _attn.wrappedValue = NFKSAMImageAttention(dim: dim, heads: heads, inputSize: windowSize > 0 ? windowSize : gridSize)
         _norm2.wrappedValue = LayerNorm(dimensions: dim)
-        _lin1.wrappedValue = Linear(dim, dim * 4)
-        _lin2.wrappedValue = Linear(dim * 4, dim)
+        _lin1.wrappedValue = NFKTrainingLinear(dim, dim * 4)
+        _lin2.wrappedValue = NFKTrainingLinear(dim * 4, dim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -368,10 +368,10 @@ final class NFKSAMAttention: Module {
     init(dim: Int, heads: Int, downsample: Int = 1) {
         self.heads = heads
         let inner = dim / downsample
-        _qProj.wrappedValue = Linear(dim, inner)
-        _kProj.wrappedValue = Linear(dim, inner)
-        _vProj.wrappedValue = Linear(dim, inner)
-        _outProj.wrappedValue = Linear(inner, dim)
+        _qProj.wrappedValue = NFKTrainingLinear(dim, inner)
+        _kProj.wrappedValue = NFKTrainingLinear(dim, inner)
+        _vProj.wrappedValue = NFKTrainingLinear(dim, inner)
+        _outProj.wrappedValue = NFKTrainingLinear(inner, dim)
     }
 
     func callAsFunction(_ q: MLXArray, _ k: MLXArray, _ v: MLXArray) -> MLXArray {
@@ -451,7 +451,7 @@ final class NFKSAMMLP: Module {
         var input = dim
         for i in 0 ..< count {
             let output = i == count - 1 ? out : hidden
-            linears.append(Linear(input, output))
+            linears.append(NFKTrainingLinear(input, output))
             input = output
         }
         _layers.wrappedValue = linears

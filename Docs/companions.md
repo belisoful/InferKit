@@ -1192,7 +1192,9 @@ models.
   `NFKMLXVideoSR.clipBackend` upscales one.
 - Customizing a model on device — `NFKMLXTrainer` runs supervised and zero-reference fine-tuning
   with clipping, gradient accumulation, half precision, validation, early stop, and checkpoints that
-  resume with the optimizer's state. `NFKMLXLoRA` adapts attention blocks and merges the result back
+  resume with the optimizer's state. `NFKMLXChunkedProducts.isEnabled = true` sums its float32 linear
+  products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
+  `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
   embeddings. Sixty-two models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not

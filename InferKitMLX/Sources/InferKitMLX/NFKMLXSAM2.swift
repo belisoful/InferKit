@@ -67,7 +67,7 @@ final class NFKSAM2MLP: Module {
     @ModuleInfo(key: "layers") var layers: [Linear]
 
     init(dimensions: Int, hidden: Int) {
-        _layers.wrappedValue = [Linear(dimensions, hidden), Linear(hidden, dimensions)]
+        _layers.wrappedValue = [NFKTrainingLinear(dimensions, hidden), NFKTrainingLinear(hidden, dimensions)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { layers[1](NFKReferenceRounding.gelu(layers[0](x))) }
@@ -82,8 +82,8 @@ final class NFKSAM2Attention: Module {
     let poolsQueries: Bool
 
     init(dimensions: Int, outDimensions: Int, heads: Int, poolsQueries: Bool) {
-        _qkv.wrappedValue = Linear(dimensions, outDimensions * 3)
-        _proj.wrappedValue = Linear(outDimensions, outDimensions)
+        _qkv.wrappedValue = NFKTrainingLinear(dimensions, outDimensions * 3)
+        _proj.wrappedValue = NFKTrainingLinear(outDimensions, outDimensions)
         self.heads = heads
         self.poolsQueries = poolsQueries
     }
@@ -139,7 +139,7 @@ final class NFKSAM2Block: Module {
         _norm2.wrappedValue = NFKLayerNorm(dimensions: outDimensions, eps: 1e-6)
         _mlp.wrappedValue = NFKSAM2MLP(dimensions: outDimensions, hidden: outDimensions * 4)
         if dimensions != outDimensions {
-            _proj.wrappedValue = Linear(dimensions, outDimensions)
+            _proj.wrappedValue = NFKTrainingLinear(dimensions, outDimensions)
         }
         self.windowSize = windowSize
         self.poolsQueries = poolsQueries
@@ -751,10 +751,10 @@ final class NFKSAM2MemoryAttention: Module {
 
     init(dimensions: Int, keyDimensions: Int, heads: Int, downsample: Int = 1, usesRotary: Bool = true) {
         let inner = dimensions / downsample
-        _qProj.wrappedValue = Linear(dimensions, inner)
-        _kProj.wrappedValue = Linear(keyDimensions, inner)
-        _vProj.wrappedValue = Linear(keyDimensions, inner)
-        _outProj.wrappedValue = Linear(inner, dimensions)
+        _qProj.wrappedValue = NFKTrainingLinear(dimensions, inner)
+        _kProj.wrappedValue = NFKTrainingLinear(keyDimensions, inner)
+        _vProj.wrappedValue = NFKTrainingLinear(keyDimensions, inner)
+        _outProj.wrappedValue = NFKTrainingLinear(inner, dimensions)
         self.heads = heads
         self.usesRotary = usesRotary
     }
@@ -817,8 +817,8 @@ final class NFKSAM2MemoryLayer: Module {
         _norm1.wrappedValue = LayerNorm(dimensions: dimensions)
         _norm2.wrappedValue = LayerNorm(dimensions: dimensions)
         _norm3.wrappedValue = LayerNorm(dimensions: dimensions)
-        _linear1.wrappedValue = Linear(dimensions, hidden)
-        _linear2.wrappedValue = Linear(hidden, dimensions)
+        _linear1.wrappedValue = NFKTrainingLinear(dimensions, hidden)
+        _linear2.wrappedValue = NFKTrainingLinear(hidden, dimensions)
     }
 
     func callAsFunction(_ target: MLXArray, memory: MLXArray, queryPosition: MLXArray,
@@ -873,8 +873,8 @@ final class NFKSAM2ConvNeXtBlock: Module {
         _dwconv.wrappedValue = Conv2d(inputChannels: dimensions, outputChannels: dimensions,
                                       kernelSize: 7, padding: 3, groups: dimensions)
         _norm.wrappedValue = LayerNorm(dimensions: dimensions, eps: 1e-6)
-        _pwconv1.wrappedValue = Linear(dimensions, dimensions * 4)
-        _pwconv2.wrappedValue = Linear(dimensions * 4, dimensions)
+        _pwconv1.wrappedValue = NFKTrainingLinear(dimensions, dimensions * 4)
+        _pwconv2.wrappedValue = NFKTrainingLinear(dimensions * 4, dimensions)
         _gamma.wrappedValue = MLXArray.ones([dimensions])
     }
 

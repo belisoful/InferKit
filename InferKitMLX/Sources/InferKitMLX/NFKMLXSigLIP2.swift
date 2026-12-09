@@ -163,7 +163,7 @@ final class NFKSigLIP2ProbeAttention: Module {
         headDimensions = c.headDimensions
         _inProjWeight.wrappedValue = MLXArray.zeros([3 * c.hiddenSize, c.hiddenSize])
         _inProjBias.wrappedValue = MLXArray.zeros([3 * c.hiddenSize])
-        _outProj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
+        _outProj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
     }
 
     /// Query `[B, 1, hidden]`, key/value `[B, N, hidden]` → `[B, 1, hidden]`.
@@ -257,7 +257,7 @@ final class NFKSigLIP2TextNet: Module {
         _embeddings.wrappedValue = NFKSigLIP2TextEmbeddings(c)
         _encoder.wrappedValue = NFKSigLIPEncoder(c.encoderConfiguration)
         _finalLayerNorm.wrappedValue = NFKLayerNorm(dimensions: c.hiddenSize, eps: c.layerNormEpsilon)
-        _head.wrappedValue = Linear(c.hiddenSize, c.projectionSize, bias: true)
+        _head.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.projectionSize, bias: true)
     }
 
     /// Token ids `[B, T]` → the text embedding `[B, hidden]`. SigLIP pools the LAST position.

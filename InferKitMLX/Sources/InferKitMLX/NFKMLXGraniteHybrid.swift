@@ -284,10 +284,10 @@ final class NFKGraniteAttention: Module {
         keyValueHeadCount = config.keyValueHeadCount
         headDimensions = config.headDimensions
         scale = config.attentionMultiplier
-        _queryProjection.wrappedValue = Linear(config.hiddenSize, headCount * headDimensions, bias: false)
-        _keyProjection.wrappedValue = Linear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
-        _valueProjection.wrappedValue = Linear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
-        _outputProjection.wrappedValue = Linear(headCount * headDimensions, config.hiddenSize, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, headCount * headDimensions, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(headCount * headDimensions, config.hiddenSize, bias: false)
         super.init()
     }
 
@@ -327,8 +327,8 @@ final class NFKGraniteMLP: Module {
     @ModuleInfo(key: "output_linear") var outputLinear: Linear
 
     init(hiddenSize: Int, intermediateSize: Int) {
-        _inputLinear.wrappedValue = Linear(hiddenSize, 2 * intermediateSize, bias: false)
-        _outputLinear.wrappedValue = Linear(intermediateSize, hiddenSize, bias: false)
+        _inputLinear.wrappedValue = NFKTrainingLinear(hiddenSize, 2 * intermediateSize, bias: false)
+        _outputLinear.wrappedValue = NFKTrainingLinear(intermediateSize, hiddenSize, bias: false)
         super.init()
     }
 
@@ -346,7 +346,7 @@ final class NFKGraniteRouter: Module {
     @ModuleInfo(key: "layer") var layer: Linear
 
     init(hiddenSize: Int, expertCount: Int) {
-        _layer.wrappedValue = Linear(hiddenSize, expertCount, bias: false)
+        _layer.wrappedValue = NFKTrainingLinear(hiddenSize, expertCount, bias: false)
         super.init()
     }
 
@@ -494,7 +494,7 @@ public final class NFKMLXGraniteHybridNet: Module {
         self.config = config
         _model.wrappedValue = NFKMLXGraniteModel(config)
         _lmHead.wrappedValue = config.tiesWordEmbeddings
-            ? nil : Linear(config.hiddenSize, config.vocabularySize, bias: false)
+            ? nil : NFKTrainingLinear(config.hiddenSize, config.vocabularySize, bias: false)
         super.init()
     }
 

@@ -163,8 +163,8 @@ final class NFKTrellisSelfAttention: Module {
 
     init(width: Int, heads: Int, headNorm: Bool) {
         self.heads = heads
-        _toQKV.wrappedValue = Linear(width, width * 3)
-        _toOut.wrappedValue = Linear(width, width)
+        _toQKV.wrappedValue = NFKTrainingLinear(width, width * 3)
+        _toOut.wrappedValue = NFKTrainingLinear(width, width)
         _queryNorm.wrappedValue = headNorm ? NFKTrellisHeadNorm(heads: heads, width: width / heads) : nil
         _keyNorm.wrappedValue = headNorm ? NFKTrellisHeadNorm(heads: heads, width: width / heads) : nil
     }
@@ -193,9 +193,9 @@ final class NFKTrellisCrossAttention: Module {
 
     init(width: Int, contextWidth: Int, heads: Int, headNorm: Bool) {
         self.heads = heads
-        _toQ.wrappedValue = Linear(width, width)
-        _toKV.wrappedValue = Linear(contextWidth, width * 2)
-        _toOut.wrappedValue = Linear(width, width)
+        _toQ.wrappedValue = NFKTrainingLinear(width, width)
+        _toKV.wrappedValue = NFKTrainingLinear(contextWidth, width * 2)
+        _toOut.wrappedValue = NFKTrainingLinear(width, width)
         _queryNorm.wrappedValue = headNorm ? NFKTrellisHeadNorm(heads: heads, width: width / heads) : nil
         _keyNorm.wrappedValue = headNorm ? NFKTrellisHeadNorm(heads: heads, width: width / heads) : nil
     }
@@ -219,7 +219,7 @@ final class NFKTrellisFeedForward: Module {
     @ModuleInfo(key: "mlp") var layers: [Module]
 
     init(width: Int, hidden: Int) {
-        _layers.wrappedValue = [Linear(width, hidden), NFKTrellisSlot(), Linear(hidden, width)]
+        _layers.wrappedValue = [NFKTrainingLinear(width, hidden), NFKTrellisSlot(), NFKTrainingLinear(hidden, width)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -243,7 +243,7 @@ final class NFKTrellisModulatedCrossBlock: Module {
         _crossAttention.wrappedValue = NFKTrellisCrossAttention(width: width, contextWidth: contextWidth, heads: heads,
                                                                 headNorm: crossHeadNorm)
         _feedForward.wrappedValue = NFKTrellisFeedForward(width: width, hidden: hidden)
-        _modulation.wrappedValue = [NFKTrellisSlot(), Linear(width, width * 6)]
+        _modulation.wrappedValue = [NFKTrellisSlot(), NFKTrainingLinear(width, width * 6)]
     }
 
     var modulationLinear: Linear { modulation[1] as! Linear }
@@ -283,7 +283,7 @@ final class NFKTrellisTimestepEmbedder: Module {
 
     init(width: Int, frequencyWidth: Int) {
         self.frequencyWidth = frequencyWidth
-        _layers.wrappedValue = [Linear(frequencyWidth, width), NFKTrellisSlot(), Linear(width, width)]
+        _layers.wrappedValue = [NFKTrainingLinear(frequencyWidth, width), NFKTrellisSlot(), NFKTrainingLinear(width, width)]
     }
 
     static func sinusoid(_ t: MLXArray, width: Int) -> MLXArray {
@@ -381,8 +381,8 @@ final class NFKTrellisEncoderAttention: Module {
 
     init(width: Int, heads: Int) {
         self.heads = heads
-        _qkv.wrappedValue = Linear(width, width * 3)
-        _projection.wrappedValue = Linear(width, width)
+        _qkv.wrappedValue = NFKTrainingLinear(width, width * 3)
+        _projection.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -396,8 +396,8 @@ final class NFKTrellisEncoderMLP: Module {
     @ModuleInfo(key: "fc1") var fc1: Linear
     @ModuleInfo(key: "fc2") var fc2: Linear
     init(width: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(width, hidden)
-        _fc2.wrappedValue = Linear(hidden, width)
+        _fc1.wrappedValue = NFKTrainingLinear(width, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, width)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }
@@ -504,12 +504,12 @@ public final class NFKMLXTrellisStructureFlow: Module {
         let width = configuration.flowWidth
         _timestepEmbedder.wrappedValue = NFKTrellisTimestepEmbedder(width: width, frequencyWidth: configuration.frequencyWidth)
         _positions.wrappedValue = NFKTrellisPositions.absolute(NFKTrellisPositions.cube(side: configuration.structureResolution), width: width)
-        _inputLayer.wrappedValue = Linear(configuration.structureChannels, width)
+        _inputLayer.wrappedValue = NFKTrainingLinear(configuration.structureChannels, width)
         _blocks.wrappedValue = (0 ..< configuration.flowBlocks).map { _ in
             NFKTrellisModulatedCrossBlock(width: width, contextWidth: configuration.conditionWidth, heads: configuration.flowHeads,
                                           hidden: configuration.flowHidden, crossHeadNorm: configuration.crossAttentionHeadNorm)
         }
-        _outputLayer.wrappedValue = Linear(width, configuration.structureChannels)
+        _outputLayer.wrappedValue = NFKTrainingLinear(width, configuration.structureChannels)
     }
 
     /// The velocity `[N, R, R, R, C]` at latent `x` `[N, R, R, R, C]`, timestep `t` `[N]` on the

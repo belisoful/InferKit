@@ -162,8 +162,8 @@ final class NFKDA3Attention: Module {
     init(dimensions: Int, heads: Int, qkNorm: Bool, frequency: Float) {
         self.heads = heads
         self.frequency = frequency
-        qkv = Linear(dimensions, dimensions * 3, bias: true)
-        proj = Linear(dimensions, dimensions, bias: true)
+        qkv = NFKTrainingLinear(dimensions, dimensions * 3, bias: true)
+        proj = NFKTrainingLinear(dimensions, dimensions, bias: true)
         if qkNorm {
             _qNorm.wrappedValue = LayerNorm(dimensions: dimensions / heads)
             _kNorm.wrappedValue = LayerNorm(dimensions: dimensions / heads)
@@ -215,8 +215,8 @@ final class NFKDA3MLP: Module {
         self.init(inputDimensions: dimensions, hidden: hidden, outputDimensions: dimensions)
     }
     init(inputDimensions: Int, hidden: Int, outputDimensions: Int) {
-        fc1 = Linear(inputDimensions, hidden, bias: true)
-        fc2 = Linear(hidden, outputDimensions, bias: true)
+        fc1 = NFKTrainingLinear(inputDimensions, hidden, bias: true)
+        fc2 = NFKTrainingLinear(hidden, outputDimensions, bias: true)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }
@@ -703,14 +703,14 @@ final class NFKDA3CameraDecoder: Module {
 
     init(dimensions: Int) {
         _backbone.wrappedValue = [
-            Linear(dimensions, dimensions, bias: true),
+            NFKTrainingLinear(dimensions, dimensions, bias: true),
             Module(),
-            Linear(dimensions, dimensions, bias: true),
+            NFKTrainingLinear(dimensions, dimensions, bias: true),
             Module(),
         ]
-        _translation.wrappedValue = Linear(dimensions, 3, bias: true)
-        _quaternion.wrappedValue = Linear(dimensions, 4, bias: true)
-        _fieldOfView.wrappedValue = [Linear(dimensions, 2, bias: true), Module()]
+        _translation.wrappedValue = NFKTrainingLinear(dimensions, 3, bias: true)
+        _quaternion.wrappedValue = NFKTrainingLinear(dimensions, 4, bias: true)
+        _fieldOfView.wrappedValue = [NFKTrainingLinear(dimensions, 2, bias: true), Module()]
     }
 
     /// - Parameter token: a camera token, `[1, 2*dimensions]`.

@@ -85,10 +85,10 @@ final class NFKSAM3DenseAttention: Module {
         self.headDim = configuration.headDim
         self.dropout = dropout
         let width = configuration.hiddenSize
-        _qProj.wrappedValue = Linear(width, width)
-        _kProj.wrappedValue = Linear(width, width)
-        _vProj.wrappedValue = Linear(width, width)
-        _oProj.wrappedValue = Linear(width, width)
+        _qProj.wrappedValue = NFKTrainingLinear(width, width)
+        _kProj.wrappedValue = NFKTrainingLinear(width, width)
+        _vProj.wrappedValue = NFKTrainingLinear(width, width)
+        _oProj.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     /// `query` `[1, Q, C]`, `key` and `value` `[1, K, C]`, `mask` `[1, heads, Q, K]` or nil.
@@ -115,8 +115,8 @@ final class NFKSAM3DetrMLP: Module {
 
     init(_ configuration: NFKMLXSAM3DetectorConfiguration, dropout: NFKSAM3DropoutRate) {
         self.dropout = dropout
-        _fc1.wrappedValue = Linear(configuration.hiddenSize, configuration.intermediateSize)
-        _fc2.wrappedValue = Linear(configuration.intermediateSize, configuration.hiddenSize)
+        _fc1.wrappedValue = NFKTrainingLinear(configuration.hiddenSize, configuration.intermediateSize)
+        _fc2.wrappedValue = NFKTrainingLinear(configuration.intermediateSize, configuration.hiddenSize)
     }
 
     /// The reference drops after the activation; the residual's own dropout is its layer's.
@@ -137,12 +137,12 @@ final class NFKSAM3DecoderMLP: Module {
     init(input: Int, hidden: Int, output: Int, layers: Int, dropout: NFKSAM3DropoutRate? = nil) {
         self.dropout = dropout
         if layers == 3 {
-            _layer1.wrappedValue = Linear(input, hidden)
-            _layer2.wrappedValue = Linear(hidden, hidden)
-            _layer3.wrappedValue = Linear(hidden, output)
+            _layer1.wrappedValue = NFKTrainingLinear(input, hidden)
+            _layer2.wrappedValue = NFKTrainingLinear(hidden, hidden)
+            _layer3.wrappedValue = NFKTrainingLinear(hidden, output)
         } else {
-            _layer1.wrappedValue = Linear(input, hidden)
-            _layer2.wrappedValue = Linear(hidden, output)
+            _layer1.wrappedValue = NFKTrainingLinear(input, hidden)
+            _layer2.wrappedValue = NFKTrainingLinear(hidden, output)
             _layer3.wrappedValue = nil
         }
     }
@@ -425,8 +425,8 @@ final class NFKSAM3Scoring: Module {
         _textMLP.wrappedValue = NFKSAM3DecoderMLP(input: width, hidden: configuration.intermediateSize,
                                                   output: width, layers: 2, dropout: dropout)
         _textNorm.wrappedValue = LayerNorm(dimensions: width, eps: configuration.layerNormEpsilon)
-        _textProjection.wrappedValue = Linear(width, width)
-        _queryProjection.wrappedValue = Linear(width, width)
+        _textProjection.wrappedValue = NFKTrainingLinear(width, width)
+        _queryProjection.wrappedValue = NFKTrainingLinear(width, width)
         self.clamp = configuration.scoreClamp
         self.scale = 1 / sqrt(Float(width))
     }
@@ -479,7 +479,7 @@ final class NFKSAM3MaskEmbedder: Module {
 
     init(_ configuration: NFKMLXSAM3DetectorConfiguration) {
         let width = configuration.hiddenSize
-        _layers.wrappedValue = (0 ..< 3).map { _ in Linear(width, width) }
+        _layers.wrappedValue = (0 ..< 3).map { _ in NFKTrainingLinear(width, width) }
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

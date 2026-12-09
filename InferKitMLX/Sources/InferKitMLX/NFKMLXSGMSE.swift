@@ -316,7 +316,7 @@ final class NFKSGMSEResnetBlock: Module {
                                                        channels: inChannels, eps: 1e-6)
         self._conv0.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels,
                                           kernelSize: 3, padding: 1)
-        self._dense0.wrappedValue = Linear(timeChannels, outChannels)
+        self._dense0.wrappedValue = NFKTrainingLinear(timeChannels, outChannels)
         self._groupNorm1.wrappedValue = NFKSDGroupNorm(groups: nfkNCSNppGroups(outChannels),
                                                        channels: outChannels, eps: 1e-6)
         self._conv1.wrappedValue = Conv2d(inputChannels: outChannels, outputChannels: outChannels,
@@ -406,8 +406,8 @@ public final class NFKMLXNCSNppNet: Module {
         // the network is time-conditional (the score net).
         modules.append(NFKSGMSEGaussianFourier(size: nf, scale: config.fourierScale))
         if config.conditional {
-            modules.append(Linear(2 * nf, tembDim))
-            modules.append(Linear(tembDim, tembDim))
+            modules.append(NFKTrainingLinear(2 * nf, tembDim))
+            modules.append(NFKTrainingLinear(tembDim, tembDim))
         }
         // Input convolution: total_channels → nf.
         modules.append(Conv2d(inputChannels: channels, outputChannels: nf, kernelSize: 3, padding: 1))

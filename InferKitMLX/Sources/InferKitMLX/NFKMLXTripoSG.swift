@@ -260,7 +260,7 @@ final class NFKTripoSGFeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]
 
     init(width: Int, hidden: Int) {
-        _net.wrappedValue = [NFKSD3GELUProj(width, hidden), NFKSD3Marker(), Linear(hidden, width)]
+        _net.wrappedValue = [NFKSD3GELUProj(width, hidden), NFKSD3Marker(), NFKTrainingLinear(hidden, width)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -303,10 +303,10 @@ final class NFKTripoSGAttention: Module {
         headWidth = width / heads
         isCross = contextWidth != nil
         let context = contextWidth ?? width
-        _toQ.wrappedValue = Linear(width, width, bias: false)
-        _toK.wrappedValue = Linear(context, width, bias: false)
-        _toV.wrappedValue = Linear(context, width, bias: false)
-        _toOut.wrappedValue = [Linear(width, width)]
+        _toQ.wrappedValue = NFKTrainingLinear(width, width, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(context, width, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(context, width, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(width, width)]
         _normQ.wrappedValue = headNorm ? NFKTripoSGHeadNorm(width: width / heads) : nil
         _normK.wrappedValue = headNorm ? NFKTripoSGHeadNorm(width: width / heads) : nil
         _normCross.wrappedValue = contextNorm ? NFKLayerNorm(dimensions: context, eps: 1e-5) : nil
@@ -387,8 +387,8 @@ final class NFKTripoSGTimestepEmbedding: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(width: Int) {
-        _linear1.wrappedValue = Linear(width, 4 * width)
-        _linear2.wrappedValue = Linear(4 * width, width)
+        _linear1.wrappedValue = NFKTrainingLinear(width, 4 * width)
+        _linear2.wrappedValue = NFKTrainingLinear(4 * width, width)
     }
 
     /// `[sin(t · f), cos(t · f)]` `[B, width]` in float32 for timesteps `t` `[B]` on the 0…1000 scale, with
@@ -443,7 +443,7 @@ final class NFKTripoSGBlock: Module {
         }
         _norm3.wrappedValue = NFKTripoSGWideLayerNorm(dimensions: width)
         _ff.wrappedValue = NFKTripoSGFeedForward(width: width, hidden: 4 * width)
-        _skipLinear.wrappedValue = skips ? Linear(2 * width, width) : nil
+        _skipLinear.wrappedValue = skips ? NFKTrainingLinear(2 * width, width) : nil
         _skipNorm.wrappedValue = skips ? NFKTripoSGWideLayerNorm(dimensions: width) : nil
     }
 
@@ -515,10 +515,10 @@ public final class NFKMLXTripoSGTransformer: Module {
     public init(_ configuration: NFKMLXTripoSGConfiguration) {
         self.configuration = configuration
         _timeProjection.wrappedValue = NFKTripoSGTimestepEmbedding(width: configuration.width)
-        _projIn.wrappedValue = Linear(configuration.latentChannels, configuration.width)
+        _projIn.wrappedValue = NFKTrainingLinear(configuration.latentChannels, configuration.width)
         _blocks.wrappedValue = (0 ..< configuration.layers).map { NFKTripoSGBlock(configuration, skips: $0 > configuration.layers / 2) }
         _normOut.wrappedValue = NFKLayerNorm(dimensions: configuration.width, eps: 1e-5)
-        _projOut.wrappedValue = Linear(configuration.width, configuration.latentChannels)
+        _projOut.wrappedValue = NFKTrainingLinear(configuration.width, configuration.latentChannels)
     }
 
     /// The element type the transformer's weights hold, which its inputs take.
@@ -696,7 +696,7 @@ public final class NFKMLXTripoSGEncoder: Module {
 
     init(_ configuration: NFKMLXTripoSGConfiguration) {
         let width = configuration.encoderWidth, heads = configuration.autoencoderHeads
-        _projIn.wrappedValue = Linear(configuration.embeddingWidth + configuration.pointFeatureChannels, width)
+        _projIn.wrappedValue = NFKTrainingLinear(configuration.embeddingWidth + configuration.pointFeatureChannels, width)
         _blocks.wrappedValue = [NFKTripoSGAutoencoderBlock(width: width, heads: heads, cross: true)]
             + (0 ..< configuration.encoderLayers).map { _ in NFKTripoSGAutoencoderBlock(width: width, heads: heads, cross: false) }
         _normOut.wrappedValue = NFKLayerNorm(dimensions: width, eps: 1e-5)
@@ -727,11 +727,11 @@ public final class NFKMLXTripoSGDecoder: Module {
     init(_ configuration: NFKMLXTripoSGConfiguration) {
         let width = configuration.decoderWidth, heads = configuration.autoencoderHeads
         frequencies = configuration.frequencies
-        _projQuery.wrappedValue = Linear(configuration.embeddingWidth, width)
+        _projQuery.wrappedValue = NFKTrainingLinear(configuration.embeddingWidth, width)
         _blocks.wrappedValue = (0 ..< configuration.decoderLayers).map { _ in NFKTripoSGAutoencoderBlock(width: width, heads: heads, cross: false) }
             + [NFKTripoSGAutoencoderBlock(width: width, heads: heads, cross: true)]
         _normOut.wrappedValue = NFKLayerNorm(dimensions: width, eps: 1e-5)
-        _projOut.wrappedValue = Linear(width, 1)
+        _projOut.wrappedValue = NFKTrainingLinear(width, 1)
     }
 
     /// The refined latent set `[B, N, decoderWidth]` of projected latents.
@@ -765,8 +765,8 @@ public final class NFKMLXTripoSGAutoencoder: Module {
     public init(_ configuration: NFKMLXTripoSGConfiguration, includesEncoder: Bool = false) {
         self.configuration = configuration
         _encoder.wrappedValue = includesEncoder ? NFKMLXTripoSGEncoder(configuration) : nil
-        _quant.wrappedValue = includesEncoder ? Linear(configuration.encoderWidth, 2 * configuration.latentChannels) : nil
-        _postQuant.wrappedValue = Linear(configuration.latentChannels, configuration.decoderWidth)
+        _quant.wrappedValue = includesEncoder ? NFKTrainingLinear(configuration.encoderWidth, 2 * configuration.latentChannels) : nil
+        _postQuant.wrappedValue = NFKTrainingLinear(configuration.latentChannels, configuration.decoderWidth)
         _decoder.wrappedValue = NFKMLXTripoSGDecoder(configuration)
     }
 

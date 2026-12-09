@@ -85,10 +85,10 @@ final class NFKT5CachedAttention: Module {
     init(_ c: NFKMLXT5Configuration, hasBias: Bool, rates: NFKDropoutRates) {
         configuration = c
         self.rates = rates
-        _q.wrappedValue = Linear(c.dModel, c.inner, bias: false)
-        _k.wrappedValue = Linear(c.dModel, c.inner, bias: false)
-        _v.wrappedValue = Linear(c.dModel, c.inner, bias: false)
-        _o.wrappedValue = Linear(c.inner, c.dModel, bias: false)
+        _q.wrappedValue = NFKTrainingLinear(c.dModel, c.inner, bias: false)
+        _k.wrappedValue = NFKTrainingLinear(c.dModel, c.inner, bias: false)
+        _v.wrappedValue = NFKTrainingLinear(c.dModel, c.inner, bias: false)
+        _o.wrappedValue = NFKTrainingLinear(c.inner, c.dModel, bias: false)
         if hasBias {
             _relativeAttentionBias.wrappedValue = Embedding(embeddingCount: c.relativeBuckets, dimensions: c.heads)
         }
@@ -269,7 +269,7 @@ public final class NFKMLXT5Seq2SeqNet: Module {
         _encoder.wrappedValue = NFKT5Stack(c, rates: rates)
         _decoder.wrappedValue = NFKT5DecoderStack(c, layers: configuration.decoderLayers, rates: rates)
         if configuration.untiedHead {
-            _lmHead.wrappedValue = Linear(c.dModel, c.vocabularySize, bias: false)
+            _lmHead.wrappedValue = NFKTrainingLinear(c.dModel, c.vocabularySize, bias: false)
         }
         super.init()
         // A module starts in training mode, which would apply the dropout at inference; the trainer

@@ -386,9 +386,9 @@ final class NFKRFDetrDinov2SelfAttention: Module {
     init(_ config: NFKMLXRFDetrConfiguration) {
         heads = config.backboneHeads
         headDim = config.backboneHiddenSize / config.backboneHeads
-        _query.wrappedValue = Linear(config.backboneHiddenSize, config.backboneHiddenSize)
-        _key.wrappedValue = Linear(config.backboneHiddenSize, config.backboneHiddenSize)
-        _value.wrappedValue = Linear(config.backboneHiddenSize, config.backboneHiddenSize)
+        _query.wrappedValue = NFKTrainingLinear(config.backboneHiddenSize, config.backboneHiddenSize)
+        _key.wrappedValue = NFKTrainingLinear(config.backboneHiddenSize, config.backboneHiddenSize)
+        _value.wrappedValue = NFKTrainingLinear(config.backboneHiddenSize, config.backboneHiddenSize)
     }
 
     private func split(_ t: MLXArray) -> MLXArray {
@@ -409,7 +409,7 @@ final class NFKRFDetrDinov2SelfAttention: Module {
 final class NFKRFDetrDinov2SelfOutput: Module {
     @ModuleInfo(key: "dense") var dense: Linear
     init(_ config: NFKMLXRFDetrConfiguration) {
-        _dense.wrappedValue = Linear(config.backboneHiddenSize, config.backboneHiddenSize)
+        _dense.wrappedValue = NFKTrainingLinear(config.backboneHiddenSize, config.backboneHiddenSize)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { dense(x) }
 }
@@ -430,8 +430,8 @@ final class NFKRFDetrDinov2MLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
     init(_ config: NFKMLXRFDetrConfiguration) {
         let hidden = config.backboneHiddenSize * config.mlpRatio
-        _fc1.wrappedValue = Linear(config.backboneHiddenSize, hidden)
-        _fc2.wrappedValue = Linear(hidden, config.backboneHiddenSize)
+        _fc1.wrappedValue = NFKTrainingLinear(config.backboneHiddenSize, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, config.backboneHiddenSize)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }
@@ -679,7 +679,7 @@ final class NFKRFDetrMLP: Module {
         var dims = [inputDim]
         dims.append(contentsOf: Array(repeating: hiddenDim, count: numLayers - 1))
         dims.append(outputDim)
-        _layers.wrappedValue = (0 ..< numLayers).map { Linear(dims[$0], dims[$0 + 1]) }
+        _layers.wrappedValue = (0 ..< numLayers).map { NFKTrainingLinear(dims[$0], dims[$0 + 1]) }
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -706,10 +706,10 @@ final class NFKRFDetrSelfAttention: Module {
         heads = config.decoderSelfAttentionHeads
         headDim = config.dModel / config.decoderSelfAttentionHeads
         let projected = heads * headDim
-        _qProj.wrappedValue = Linear(config.dModel, projected)
-        _kProj.wrappedValue = Linear(config.dModel, projected)
-        _vProj.wrappedValue = Linear(config.dModel, projected)
-        _oProj.wrappedValue = Linear(projected, config.dModel)
+        _qProj.wrappedValue = NFKTrainingLinear(config.dModel, projected)
+        _kProj.wrappedValue = NFKTrainingLinear(config.dModel, projected)
+        _vProj.wrappedValue = NFKTrainingLinear(config.dModel, projected)
+        _oProj.wrappedValue = NFKTrainingLinear(projected, config.dModel)
     }
 
     private func split(_ t: MLXArray) -> MLXArray {
@@ -745,10 +745,10 @@ final class NFKRFDetrDeformableAttention: Module {
         levels = config.numFeatureLevels
         points = config.decoderNPoints
         dModel = config.dModel
-        _samplingOffsets.wrappedValue = Linear(dModel, heads * levels * points * 2)
-        _attentionWeights.wrappedValue = Linear(dModel, heads * levels * points)
-        _valueProj.wrappedValue = Linear(dModel, dModel)
-        _outputProj.wrappedValue = Linear(dModel, dModel)
+        _samplingOffsets.wrappedValue = NFKTrainingLinear(dModel, heads * levels * points * 2)
+        _attentionWeights.wrappedValue = NFKTrainingLinear(dModel, heads * levels * points)
+        _valueProj.wrappedValue = NFKTrainingLinear(dModel, dModel)
+        _outputProj.wrappedValue = NFKTrainingLinear(dModel, dModel)
     }
 
     /// Bilinear gather of `value` `[heads, H, W, hd]` at normalized `coords` `[heads, n, 2]` in `0...1`,
@@ -854,8 +854,8 @@ final class NFKRFDetrDecoderMLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(_ config: NFKMLXRFDetrConfiguration) {
-        _fc1.wrappedValue = Linear(config.dModel, config.decoderFFNDim)
-        _fc2.wrappedValue = Linear(config.decoderFFNDim, config.dModel)
+        _fc1.wrappedValue = NFKTrainingLinear(config.dModel, config.decoderFFNDim)
+        _fc2.wrappedValue = NFKTrainingLinear(config.decoderFFNDim, config.dModel)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { x + fc2(relu(fc1(x))) }
@@ -972,14 +972,14 @@ final class NFKRFDetrModel: Module {
         _referencePointEmbed.wrappedValue = Embedding(embeddingCount: config.numQueries * config.groupDetr, dimensions: 4)
         _queryFeat.wrappedValue = Embedding(embeddingCount: config.numQueries * config.groupDetr, dimensions: config.dModel)
         _decoder.wrappedValue = NFKRFDetrDecoder(config)
-        _encOutput.wrappedValue = (0 ..< config.groupDetr).map { _ in Linear(config.dModel, config.dModel) }
+        _encOutput.wrappedValue = (0 ..< config.groupDetr).map { _ in NFKTrainingLinear(config.dModel, config.dModel) }
         _encOutputNorm.wrappedValue = (0 ..< config.groupDetr).map { _ in
             LayerNorm(dimensions: config.dModel, eps: config.layerNormEps)
         }
         _encOutBboxEmbed.wrappedValue = (0 ..< config.groupDetr).map { _ in
             NFKRFDetrMLP(inputDim: config.dModel, hiddenDim: config.dModel, outputDim: 4, numLayers: 3)
         }
-        _encOutClassEmbed.wrappedValue = (0 ..< config.groupDetr).map { _ in Linear(config.dModel, config.numLabels) }
+        _encOutClassEmbed.wrappedValue = (0 ..< config.groupDetr).map { _ in NFKTrainingLinear(config.dModel, config.numLabels) }
     }
 
     /// The single-feature-level anchor proposals (`gen_encoder_output_proposals`) for a `[h, w]` grid,
@@ -1080,7 +1080,7 @@ public final class NFKMLXRFDetrNet: Module {
     public init(_ config: NFKMLXRFDetrConfiguration) {
         self.config = config
         _model.wrappedValue = NFKRFDetrModel(config)
-        _classEmbed.wrappedValue = Linear(config.dModel, config.numLabels)
+        _classEmbed.wrappedValue = NFKTrainingLinear(config.dModel, config.numLabels)
         _bboxEmbed.wrappedValue = NFKRFDetrMLP(inputDim: config.dModel, hiddenDim: config.dModel, outputDim: 4, numLayers: 3)
         super.init()
         // A module starts in training mode, which would normalize with each batch's statistics at

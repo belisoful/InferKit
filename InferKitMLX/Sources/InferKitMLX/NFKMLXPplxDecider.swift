@@ -267,7 +267,7 @@ public final class NFKMLXPplxDeciderNet: Module {
     public init(_ c: NFKMLXPplxDeciderConfiguration) {
         configuration = c
         _decoder.wrappedValue = NFKMLXHybridLanguage.makeNet(c.decoder)
-        _readout.wrappedValue = Linear(c.decoder.hiddenSize, c.codes.count, bias: false)
+        _readout.wrappedValue = NFKTrainingLinear(c.decoder.hiddenSize, c.codes.count, bias: false)
         super.init()
     }
 

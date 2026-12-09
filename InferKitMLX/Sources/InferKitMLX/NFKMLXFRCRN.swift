@@ -142,8 +142,8 @@ final class NFKFRCRNFSMN: Module {
 
     init(_ input: Int, hidden: Int, output: Int, order: Int) {
         self.order = order
-        _linear.wrappedValue = Linear(input, hidden)
-        _project.wrappedValue = Linear(hidden, output, bias: false)
+        _linear.wrappedValue = NFKTrainingLinear(input, hidden)
+        _project.wrappedValue = NFKTrainingLinear(hidden, output, bias: false)
         _memory.wrappedValue = Conv1d(inputChannels: output, outputChannels: output, kernelSize: order, groups: output, bias: false)
     }
 
@@ -221,8 +221,8 @@ final class NFKFRCRNSqueezeExcite: Module {
     @ModuleInfo(key: "fc_i") var imaginary: [Module]
 
     init(_ channels: Int, reduction: Int) {
-        _real.wrappedValue = [Linear(channels, channels / reduction), NFKFRCRNMarker(), Linear(channels / reduction, channels), NFKFRCRNMarker()]
-        _imaginary.wrappedValue = [Linear(channels, channels / reduction), NFKFRCRNMarker(), Linear(channels / reduction, channels), NFKFRCRNMarker()]
+        _real.wrappedValue = [NFKTrainingLinear(channels, channels / reduction), NFKFRCRNMarker(), NFKTrainingLinear(channels / reduction, channels), NFKFRCRNMarker()]
+        _imaginary.wrappedValue = [NFKTrainingLinear(channels, channels / reduction), NFKFRCRNMarker(), NFKTrainingLinear(channels / reduction, channels), NFKFRCRNMarker()]
     }
 
     private static func gate(_ stack: [Module], _ x: MLXArray) -> MLXArray {

@@ -71,10 +71,10 @@ final class NFKWanAnimateImageEncoderLayer: Module {
         @ModuleInfo(key: "v_proj") var v: Linear
         @ModuleInfo(key: "out_proj") var out: Linear
         init(_ width: Int) {
-            _q.wrappedValue = Linear(width, width)
-            _k.wrappedValue = Linear(width, width)
-            _v.wrappedValue = Linear(width, width)
-            _out.wrappedValue = Linear(width, width)
+            _q.wrappedValue = NFKTrainingLinear(width, width)
+            _k.wrappedValue = NFKTrainingLinear(width, width)
+            _v.wrappedValue = NFKTrainingLinear(width, width)
+            _out.wrappedValue = NFKTrainingLinear(width, width)
         }
     }
     final class MLP: Module {
@@ -83,8 +83,8 @@ final class NFKWanAnimateImageEncoderLayer: Module {
         let activation: NFKCLIPActivation
         init(_ width: Int, _ inner: Int, activation: NFKCLIPActivation) {
             self.activation = activation
-            _fc1.wrappedValue = Linear(width, inner)
-            _fc2.wrappedValue = Linear(inner, width)
+            _fc1.wrappedValue = NFKTrainingLinear(width, inner)
+            _fc2.wrappedValue = NFKTrainingLinear(inner, width)
         }
         func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(activation(fc1(x))) }
     }

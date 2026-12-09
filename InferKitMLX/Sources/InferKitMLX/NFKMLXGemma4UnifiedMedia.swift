@@ -30,7 +30,7 @@ public final class NFKMLXGemma4UnifiedVisionEmbedder: Module {
     public init(blockWidth: Int, hidden: Int, positions: Int, eps: Float = 1e-5) {
         self.blockWidth = blockWidth
         _blockNorm.wrappedValue = LayerNorm(dimensions: blockWidth, eps: eps)
-        _blockProjection.wrappedValue = Linear(blockWidth, hidden, bias: true)
+        _blockProjection.wrappedValue = NFKTrainingLinear(blockWidth, hidden, bias: true)
         _projectedNorm.wrappedValue = LayerNorm(dimensions: hidden, eps: eps)
         _positionTable.wrappedValue = MLXArray.zeros([positions, 2, hidden])
         _positionNorm.wrappedValue = LayerNorm(dimensions: hidden, eps: eps)

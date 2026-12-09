@@ -306,7 +306,7 @@ public final class NFKMLXVADNet: Module {
             defer { channels = block.filters }
             return NFKVADBlock(channels, block, dropout: c.dropout)
         }
-        _head.wrappedValue = Linear(c.blocks.last?.filters ?? c.mels, c.classes)
+        _head.wrappedValue = NFKTrainingLinear(c.blocks.last?.filters ?? c.mels, c.classes)
         super.init()
         // A module starts in training mode, which would run the dropout and the batch statistics at
         // inference; the trainer switches training on for a run and restores this.

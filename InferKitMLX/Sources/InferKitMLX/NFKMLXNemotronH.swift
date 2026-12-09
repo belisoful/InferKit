@@ -207,10 +207,10 @@ final class NFKNemotronAttention: Module, UnaryLayer {
         keyValueHeadCount = config.keyValueHeadCount
         headDimensions = config.headDimensions
         scale = 1.0 / Float(headDimensions).squareRoot()
-        _queryProjection.wrappedValue = Linear(config.hiddenSize, headCount * headDimensions, bias: false)
-        _keyProjection.wrappedValue = Linear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
-        _valueProjection.wrappedValue = Linear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
-        _outputProjection.wrappedValue = Linear(headCount * headDimensions, config.hiddenSize, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, headCount * headDimensions, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(headCount * headDimensions, config.hiddenSize, bias: false)
         super.init()
     }
 
@@ -257,8 +257,8 @@ final class NFKNemotronMLP: Module, UnaryLayer {
     @ModuleInfo(key: "down_proj") var downProjection: Linear
 
     init(_ config: NFKMLXNemotronHConfiguration) {
-        _upProjection.wrappedValue = Linear(config.hiddenSize, config.intermediateSize, bias: config.mlpBias)
-        _downProjection.wrappedValue = Linear(config.intermediateSize, config.hiddenSize, bias: config.mlpBias)
+        _upProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize, bias: config.mlpBias)
+        _downProjection.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize, bias: config.mlpBias)
         super.init()
     }
 
@@ -344,7 +344,7 @@ public final class NFKMLXNemotronHNet: Module {
     public init(_ config: NFKMLXNemotronHConfiguration) {
         self.config = config
         _model.wrappedValue = NFKMLXNemotronModel(config)
-        _lmHead.wrappedValue = Linear(config.hiddenSize, config.vocabularySize, bias: false)
+        _lmHead.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.vocabularySize, bias: false)
         super.init()
     }
 

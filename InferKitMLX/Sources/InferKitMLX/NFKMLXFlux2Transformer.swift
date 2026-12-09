@@ -119,8 +119,8 @@ final class NFKFlux2FeedForward: Module {
     @ModuleInfo(key: "linear_out") var linearOut: Linear
 
     init(dim: Int, inner: Int) {
-        _linearIn.wrappedValue = Linear(dim, inner * 2, bias: false)
-        _linearOut.wrappedValue = Linear(inner, dim, bias: false)
+        _linearIn.wrappedValue = NFKTrainingLinear(dim, inner * 2, bias: false)
+        _linearOut.wrappedValue = NFKTrainingLinear(inner, dim, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linearOut(flux2SwiGLU(linearIn(x))) }
@@ -131,7 +131,7 @@ final class NFKFlux2FeedForward: Module {
 final class NFKFlux2Modulation: Module {
     @ModuleInfo(key: "linear") var linear: Linear
 
-    init(dim: Int, outDim: Int) { _linear.wrappedValue = Linear(dim, outDim, bias: false) }
+    init(dim: Int, outDim: Int) { _linear.wrappedValue = NFKTrainingLinear(dim, outDim, bias: false) }
 
     convenience init(dim: Int, sets: Int) { self.init(dim: dim, outDim: dim * 3 * sets) }
 
@@ -257,14 +257,14 @@ final class NFKFlux2Attention: Module {
         self.heads = heads
         self.headDim = headDim
         let inner = heads * headDim
-        _toQ.wrappedValue = Linear(dim, inner, bias: false)
-        _toK.wrappedValue = Linear(dim, inner, bias: false)
-        _toV.wrappedValue = Linear(dim, inner, bias: false)
-        _toOut.wrappedValue = [Linear(inner, dim, bias: false), NFKSD3Marker()]
-        _addQ.wrappedValue = Linear(dim, inner, bias: false)
-        _addK.wrappedValue = Linear(dim, inner, bias: false)
-        _addV.wrappedValue = Linear(dim, inner, bias: false)
-        _toAddOut.wrappedValue = Linear(inner, dim, bias: false)
+        _toQ.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, dim, bias: false), NFKSD3Marker()]
+        _addQ.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _addK.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _addV.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toAddOut.wrappedValue = NFKTrainingLinear(inner, dim, bias: false)
         _normQ.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
         _normK.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
         _normAddedQ.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
@@ -312,8 +312,8 @@ final class NFKFlux2ParallelAttention: Module {
         self.headDim = headDim
         self.mlpHidden = mlpHidden
         let inner = heads * headDim
-        _toQKVMLP.wrappedValue = Linear(dim, inner * 3 + mlpHidden * 2, bias: false)
-        _toOut.wrappedValue = Linear(inner + mlpHidden, dim, bias: false)
+        _toQKVMLP.wrappedValue = NFKTrainingLinear(dim, inner * 3 + mlpHidden * 2, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(inner + mlpHidden, dim, bias: false)
         _normQ.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
         _normK.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
     }
@@ -469,8 +469,8 @@ final class NFKFlux2MLP: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(_ inDim: Int, _ outDim: Int) {
-        _linear1.wrappedValue = Linear(inDim, outDim, bias: false)
-        _linear2.wrappedValue = Linear(outDim, outDim, bias: false)
+        _linear1.wrappedValue = NFKTrainingLinear(inDim, outDim, bias: false)
+        _linear2.wrappedValue = NFKTrainingLinear(outDim, outDim, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.silu(linear1(x))) }
@@ -525,8 +525,8 @@ public final class NFKMLXFlux2TransformerNet: Module {
         self.config = config
         self.rope = NFKFluxRope(axesDim: config.axesDimsRope, theta: config.ropeTheta)
         let inner = config.innerDim
-        _xEmbedder.wrappedValue = Linear(config.inChannels, inner, bias: false)
-        _contextEmbedder.wrappedValue = Linear(config.jointAttentionDim, inner, bias: false)
+        _xEmbedder.wrappedValue = NFKTrainingLinear(config.inChannels, inner, bias: false)
+        _contextEmbedder.wrappedValue = NFKTrainingLinear(config.jointAttentionDim, inner, bias: false)
         _timeGuidanceEmbed.wrappedValue = NFKFlux2TimeGuidanceEmbed(config)
         _doubleModImage.wrappedValue = NFKFlux2Modulation(dim: inner, sets: 2)
         _doubleModText.wrappedValue = NFKFlux2Modulation(dim: inner, sets: 2)
@@ -537,7 +537,7 @@ public final class NFKMLXFlux2TransformerNet: Module {
         // `norm_out` is the reference's `AdaLayerNormContinuous`: the same `silu → linear` shape as a
         // modulation head, producing scale and shift in that order (no gate).
         _normOut.wrappedValue = NFKFlux2Modulation(dim: inner, outDim: 2 * inner)
-        _projOut.wrappedValue = Linear(
+        _projOut.wrappedValue = NFKTrainingLinear(
             inner, config.patchSize * config.patchSize * config.resolvedOutChannels, bias: false)
     }
 

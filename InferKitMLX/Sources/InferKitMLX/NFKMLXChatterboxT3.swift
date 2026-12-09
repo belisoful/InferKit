@@ -83,10 +83,10 @@ final class NFKT3AttentionBlock: Module {
     init(channels: Int, heads: Int) {
         self.heads = heads
         _norm.wrappedValue = LayerNorm(dimensions: channels)
-        _toQuery.wrappedValue = Linear(channels, channels)
-        _toKey.wrappedValue = Linear(channels, channels)
-        _toValue.wrappedValue = Linear(channels, channels)
-        _projection.wrappedValue = Linear(channels, channels)
+        _toQuery.wrappedValue = NFKTrainingLinear(channels, channels)
+        _toKey.wrappedValue = NFKTrainingLinear(channels, channels)
+        _toValue.wrappedValue = NFKTrainingLinear(channels, channels)
+        _projection.wrappedValue = NFKTrainingLinear(channels, channels)
         super.init()
     }
 
@@ -131,8 +131,8 @@ final class NFKT3ConditionEncoder: Module {
     @ModuleInfo(key: "perceiver") var perceiver: NFKT3Perceiver
 
     init(_ configuration: NFKMLXT3Configuration) {
-        _speaker.wrappedValue = Linear(configuration.speakerEmbeddingSize, configuration.hiddenSize)
-        _emotion.wrappedValue = Linear(1, configuration.hiddenSize, bias: false)
+        _speaker.wrappedValue = NFKTrainingLinear(configuration.speakerEmbeddingSize, configuration.hiddenSize)
+        _emotion.wrappedValue = NFKTrainingLinear(1, configuration.hiddenSize, bias: false)
         _perceiver.wrappedValue = NFKT3Perceiver(queries: configuration.perceiverQueries,
                                                  channels: configuration.hiddenSize,
                                                  heads: configuration.perceiverHeads)
@@ -223,8 +223,8 @@ public final class NFKMLXT3Net: Module {
         _speechEmbedding.wrappedValue = Embedding(embeddingCount: configuration.speechVocabulary, dimensions: width)
         _textPositions.wrappedValue = NFKT3LearnedPositions(positions: configuration.textPositions, dimensions: width)
         _speechPositions.wrappedValue = NFKT3LearnedPositions(positions: configuration.speechPositions, dimensions: width)
-        _textHead.wrappedValue = Linear(width, configuration.textVocabulary, bias: false)
-        _speechHead.wrappedValue = Linear(width, configuration.speechVocabulary, bias: false)
+        _textHead.wrappedValue = NFKTrainingLinear(width, configuration.textVocabulary, bias: false)
+        _speechHead.wrappedValue = NFKTrainingLinear(width, configuration.speechVocabulary, bias: false)
         super.init()
     }
 

@@ -76,8 +76,8 @@ final class NFKDinoAttention: Module {
 
     init(dimensions: Int, heads: Int) {
         self.heads = heads
-        qkv = Linear(dimensions, dimensions * 3, bias: true)
-        proj = Linear(dimensions, dimensions, bias: true)
+        qkv = NFKTrainingLinear(dimensions, dimensions * 3, bias: true)
+        proj = NFKTrainingLinear(dimensions, dimensions, bias: true)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -137,8 +137,8 @@ final class NFKDinoMLP: Module {
     let fc1: Linear
     let fc2: Linear
     init(dimensions: Int, hidden: Int) {
-        fc1 = Linear(dimensions, hidden, bias: true)
-        fc2 = Linear(hidden, dimensions, bias: true)
+        fc1 = NFKTrainingLinear(dimensions, hidden, bias: true)
+        fc2 = NFKTrainingLinear(hidden, dimensions, bias: true)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }

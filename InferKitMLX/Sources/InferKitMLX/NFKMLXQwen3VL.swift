@@ -208,7 +208,7 @@ final class NFKQwen3VLPatchEmbed: Module {
     @ModuleInfo(key: "proj") var proj: Linear
 
     init(_ c: NFKMLXQwen3VLVisionConfiguration) {
-        _proj.wrappedValue = Linear(c.patchInputSize, c.hiddenSize, bias: true)
+        _proj.wrappedValue = NFKTrainingLinear(c.patchInputSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -229,8 +229,8 @@ final class NFKQwen3VLVisionAttention: Module {
         heads = c.headCount
         headDimensions = c.headDimensions
         scale = 1 / sqrt(Float(c.headDimensions))
-        _qkv.wrappedValue = Linear(c.hiddenSize, 3 * c.hiddenSize, bias: true)
-        _proj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
+        _qkv.wrappedValue = NFKTrainingLinear(c.hiddenSize, 3 * c.hiddenSize, bias: true)
+        _proj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -266,8 +266,8 @@ final class NFKQwen3VLVisionMLP: Module {
     @ModuleInfo(key: "linear_fc2") var fc2: Linear
 
     init(_ c: NFKMLXQwen3VLVisionConfiguration) {
-        _fc1.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: true)
-        _fc2.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: true)
+        _fc1.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: true)
+        _fc2.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -311,8 +311,8 @@ final class NFKQwen3VLMerger: Module {
         self.postShuffle = postShuffle
         _norm.wrappedValue = NFKLayerNorm(dimensions: postShuffle ? c.mergedSize : c.hiddenSize,
                                           eps: c.layerNormEpsilon)
-        _fc1.wrappedValue = Linear(c.mergedSize, c.mergedSize, bias: true)
-        _fc2.wrappedValue = Linear(c.mergedSize, c.outHiddenSize, bias: true)
+        _fc1.wrappedValue = NFKTrainingLinear(c.mergedSize, c.mergedSize, bias: true)
+        _fc2.wrappedValue = NFKTrainingLinear(c.mergedSize, c.outHiddenSize, bias: true)
         super.init()
     }
 

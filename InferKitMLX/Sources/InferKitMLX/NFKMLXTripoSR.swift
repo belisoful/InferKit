@@ -63,9 +63,9 @@ final class NFKTripoViTSelfAttention: Module {
 
     init(width: Int, heads: Int) {
         self.heads = heads
-        _query.wrappedValue = Linear(width, width)
-        _key.wrappedValue = Linear(width, width)
-        _value.wrappedValue = Linear(width, width)
+        _query.wrappedValue = NFKTrainingLinear(width, width)
+        _key.wrappedValue = NFKTrainingLinear(width, width)
+        _value.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -80,7 +80,7 @@ final class NFKTripoViTSelfAttention: Module {
 
 final class NFKTripoViTSelfOutput: Module {
     @ModuleInfo(key: "dense") var dense: Linear
-    init(width: Int) { _dense.wrappedValue = Linear(width, width) }
+    init(width: Int) { _dense.wrappedValue = NFKTrainingLinear(width, width) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { dense(x) }
 }
 
@@ -96,7 +96,7 @@ final class NFKTripoViTAttention: Module {
 
 final class NFKTripoViTDense: Module {
     @ModuleInfo(key: "dense") var dense: Linear
-    init(_ inputs: Int, _ outputs: Int) { _dense.wrappedValue = Linear(inputs, outputs) }
+    init(_ inputs: Int, _ outputs: Int) { _dense.wrappedValue = NFKTrainingLinear(inputs, outputs) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { dense(x) }
 }
 
@@ -200,10 +200,10 @@ final class NFKTripoAttention: Module {
         self.heads = heads
         self.headDimensions = headDimensions
         let inner = heads * headDimensions
-        _toQ.wrappedValue = Linear(width, inner, bias: false)
-        _toK.wrappedValue = Linear(contextWidth, inner, bias: false)
-        _toV.wrappedValue = Linear(contextWidth, inner, bias: false)
-        _toOut.wrappedValue = [Linear(inner, width)]
+        _toQ.wrappedValue = NFKTrainingLinear(width, inner, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(contextWidth, inner, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(contextWidth, inner, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, width)]
     }
 
     func callAsFunction(_ x: MLXArray, context: MLXArray? = nil) -> MLXArray {
@@ -222,7 +222,7 @@ final class NFKTripoAttention: Module {
 /// `ff.net.0`: one projection to twice the hidden width, half gating the other through an exact GELU.
 final class NFKTripoGEGLU: Module {
     @ModuleInfo(key: "proj") var proj: Linear
-    init(width: Int, hidden: Int) { _proj.wrappedValue = Linear(width, hidden * 2) }
+    init(width: Int, hidden: Int) { _proj.wrappedValue = NFKTrainingLinear(width, hidden * 2) }
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let parts = proj(x).split(parts: 2, axis: -1)
         return parts[0] * NFKReferenceRounding.gelu(parts[1])
@@ -236,7 +236,7 @@ final class NFKTripoPlaceholder: Module {}
 final class NFKTripoFeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]
     init(width: Int) {
-        _net.wrappedValue = [NFKTripoGEGLU(width: width, hidden: width * 4), NFKTripoPlaceholder(), Linear(width * 4, width)]
+        _net.wrappedValue = [NFKTripoGEGLU(width: width, hidden: width * 4), NFKTripoPlaceholder(), NFKTrainingLinear(width * 4, width)]
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         let gated = (net[0] as! NFKTripoGEGLU)(x)
@@ -283,9 +283,9 @@ final class NFKTripoBackbone: Module {
         let width = configuration.tokenWidth
         _norm.wrappedValue = GroupNorm(groupCount: configuration.normGroups, dimensions: width, eps: 1e-6,
                                        affine: true, pytorchCompatible: true)
-        _projIn.wrappedValue = Linear(width, width)
+        _projIn.wrappedValue = NFKTrainingLinear(width, width)
         _blocks.wrappedValue = (0 ..< configuration.backboneDepth).map { _ in NFKTripoTransformerBlock(configuration) }
-        _projOut.wrappedValue = Linear(width, width)
+        _projOut.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     /// - Parameters:
@@ -318,12 +318,12 @@ final class NFKTripoDecoder: Module {
     @ModuleInfo(key: "layers") var layers: [Module]
 
     init(_ configuration: NFKMLXTripoSRConfiguration) {
-        var sequence: [Module] = [Linear(configuration.decoderInputs, configuration.decoderNeurons), NFKTripoPlaceholder()]
+        var sequence: [Module] = [NFKTrainingLinear(configuration.decoderInputs, configuration.decoderNeurons), NFKTripoPlaceholder()]
         for _ in 0 ..< (configuration.decoderHiddenLayers - 1) {
-            sequence.append(Linear(configuration.decoderNeurons, configuration.decoderNeurons))
+            sequence.append(NFKTrainingLinear(configuration.decoderNeurons, configuration.decoderNeurons))
             sequence.append(NFKTripoPlaceholder())
         }
-        sequence.append(Linear(configuration.decoderNeurons, 4))
+        sequence.append(NFKTrainingLinear(configuration.decoderNeurons, 4))
         _layers.wrappedValue = sequence
     }
 

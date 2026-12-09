@@ -191,8 +191,8 @@ final class NFKGemma3nLaurel: Module {
     @ModuleInfo(key: "post_laurel_norm") var norm: NFKGemma3nNorm
 
     init(_ c: NFKMLXGemma3nConfiguration) {
-        _left.wrappedValue = Linear(c.hiddenSize, c.laurelRank, bias: false)
-        _right.wrappedValue = Linear(c.laurelRank, c.hiddenSize, bias: false)
+        _left.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.laurelRank, bias: false)
+        _right.wrappedValue = NFKTrainingLinear(c.laurelRank, c.hiddenSize, bias: false)
         _norm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         super.init()
     }
@@ -214,9 +214,9 @@ final class NFKGemma3nFeedForward: Module {
 
     init(_ c: NFKMLXGemma3nConfiguration, layer: Int) {
         let width = c.intermediateSizes[layer]
-        _gate.wrappedValue = Linear(c.hiddenSize, width, bias: false)
-        _up.wrappedValue = Linear(c.hiddenSize, width, bias: false)
-        _down.wrappedValue = Linear(width, c.hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(c.hiddenSize, width, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(c.hiddenSize, width, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(width, c.hiddenSize, bias: false)
         let sparsity = c.activationSparsity[layer]
         standardDeviations = sparsity > 0 ? Float(NFKGemma3nStatistics.standardNormalQuantile(Double(sparsity))) : nil
         super.init()
@@ -307,10 +307,10 @@ final class NFKGemma3nAltUp: Module {
         activeIndex = c.altupActiveIndex
         routerInputScale = 1 / Float(c.hiddenSize)
         _correctOutputScale.wrappedValue = MLXArray.zeros([c.hiddenSize])
-        _correctionCoefficients.wrappedValue = Linear(c.altupInputCount, c.altupInputCount, bias: false)
-        _predictionCoefficients.wrappedValue = Linear(c.altupInputCount, c.altupInputCount * c.altupInputCount,
+        _correctionCoefficients.wrappedValue = NFKTrainingLinear(c.altupInputCount, c.altupInputCount, bias: false)
+        _predictionCoefficients.wrappedValue = NFKTrainingLinear(c.altupInputCount, c.altupInputCount * c.altupInputCount,
                                                       bias: false)
-        _router.wrappedValue = Linear(c.hiddenSize, c.altupInputCount, bias: false)
+        _router.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.altupInputCount, bias: false)
         _routerNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         super.init()
     }
@@ -376,12 +376,12 @@ final class NFKGemma3nAttention: Module {
         ropeBase = full ? c.ropeTheta : c.ropeLocalTheta
         sharesKeyValues = c.sharesKeyValues(layer: layer)
 
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
-        _outputProjection.wrappedValue = Linear(c.headCount * c.headDimensions, c.hiddenSize, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * c.headDimensions, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         if !sharesKeyValues {
-            _keyProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
-            _valueProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
+            _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
+            _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
             _keyNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
             // The value normalization carries NO weight, which is why the checkpoint has no tensor
             // for it and a strict load would refuse one.
@@ -469,8 +469,8 @@ final class NFKGemma3nBlock: Module {
         _postFeedForwardNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         _altup.wrappedValue = NFKGemma3nAltUp(c)
         _laurel.wrappedValue = NFKGemma3nLaurel(c)
-        _perLayerInputGate.wrappedValue = Linear(c.hiddenSize, c.perLayerInputSize, bias: false)
-        _perLayerProjection.wrappedValue = Linear(c.perLayerInputSize, c.hiddenSize, bias: false)
+        _perLayerInputGate.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.perLayerInputSize, bias: false)
+        _perLayerProjection.wrappedValue = NFKTrainingLinear(c.perLayerInputSize, c.hiddenSize, bias: false)
         _postPerLayerInputNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         super.init()
     }
@@ -559,14 +559,14 @@ public final class NFKMLXGemma3nNet: Module {
         _embedTokens.wrappedValue = Embedding(embeddingCount: c.vocabularySize, dimensions: c.hiddenSize)
         _embedTokensPerLayer.wrappedValue = Embedding(embeddingCount: c.perLayerVocabularySize,
                                                       dimensions: c.layerCount * c.perLayerInputSize)
-        _perLayerModelProjection.wrappedValue = Linear(c.hiddenSize, c.layerCount * c.perLayerInputSize,
+        _perLayerModelProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.layerCount * c.perLayerInputSize,
                                                        bias: false)
         _perLayerProjectionNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.perLayerInputSize, eps: c.rmsEpsilon)
         _altupProjections.wrappedValue = (1 ..< c.altupInputCount).map { _ in
-            Linear(c.hiddenSize, c.hiddenSize, bias: false)
+            NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         }
         _altupUnembedProjections.wrappedValue = (1 ..< c.altupInputCount).map { _ in
-            Linear(c.hiddenSize, c.hiddenSize, bias: false)
+            NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         }
         _layers.wrappedValue = (0 ..< c.layerCount).map { NFKGemma3nBlock(c, layer: $0) }
         _norm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)

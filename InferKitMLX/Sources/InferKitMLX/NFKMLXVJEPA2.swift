@@ -140,10 +140,10 @@ final class NFKVJEPA2Attention: Module {
         headDim = c.headDim
         axisDim = c.rotaryAxisDim
         scale = 1.0 / Float(headDim).squareRoot()
-        _query.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
-        _key.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
-        _value.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
-        _proj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
+        _query.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
+        _key.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
+        _value.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
+        _proj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
     }
 
     private func split(_ t: MLXArray) -> MLXArray {
@@ -185,8 +185,8 @@ final class NFKVJEPA2MLP: Module {
 
     init(_ c: NFKMLXVJEPA2Configuration) {
         let hidden = Int(Double(c.hiddenSize) * c.mlpRatio)
-        _fc1.wrappedValue = Linear(c.hiddenSize, hidden)
-        _fc2.wrappedValue = Linear(hidden, c.hiddenSize)
+        _fc1.wrappedValue = NFKTrainingLinear(c.hiddenSize, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, c.hiddenSize)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
@@ -309,10 +309,10 @@ final class NFKVJEPA2PoolerSelfAttentionLayer: Module {
         @ModuleInfo(key: "v_proj") var v: Linear
         @ModuleInfo(key: "out_proj") var out: Linear
         init(_ width: Int) {
-            _q.wrappedValue = Linear(width, width)
-            _k.wrappedValue = Linear(width, width)
-            _v.wrappedValue = Linear(width, width)
-            _out.wrappedValue = Linear(width, width)
+            _q.wrappedValue = NFKTrainingLinear(width, width)
+            _k.wrappedValue = NFKTrainingLinear(width, width)
+            _v.wrappedValue = NFKTrainingLinear(width, width)
+            _out.wrappedValue = NFKTrainingLinear(width, width)
         }
     }
     @ModuleInfo(key: "layer_norm1") var norm1: LayerNorm
@@ -344,9 +344,9 @@ final class NFKVJEPA2PoolerCrossAttentionLayer: Module {
         @ModuleInfo(key: "k_proj") var k: Linear
         @ModuleInfo(key: "v_proj") var v: Linear
         init(_ width: Int) {
-            _q.wrappedValue = Linear(width, width)
-            _k.wrappedValue = Linear(width, width)
-            _v.wrappedValue = Linear(width, width)
+            _q.wrappedValue = NFKTrainingLinear(width, width)
+            _k.wrappedValue = NFKTrainingLinear(width, width)
+            _v.wrappedValue = NFKTrainingLinear(width, width)
         }
     }
     @ModuleInfo(key: "layer_norm1") var norm1: LayerNorm
@@ -411,7 +411,7 @@ public final class NFKMLXVJEPA2Net: Module {
         _encoder.wrappedValue = NFKVJEPA2Encoder(configuration)
         let classifies = !configuration.labels.isEmpty
         _pooler.wrappedValue = classifies ? NFKVJEPA2AttentivePooler(configuration) : nil
-        _classifier.wrappedValue = classifies ? Linear(configuration.hiddenSize, configuration.labels.count) : nil
+        _classifier.wrappedValue = classifies ? NFKTrainingLinear(configuration.hiddenSize, configuration.labels.count) : nil
         super.init()
     }
 

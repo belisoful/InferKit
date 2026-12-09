@@ -208,8 +208,8 @@ final class NFKMODNetSEBlock: Module {
     @ModuleInfo(key: "expand") var expand: Linear
 
     init(channels: Int, reduction: Int) {
-        _reduce.wrappedValue = Linear(channels, channels / reduction, bias: false)
-        _expand.wrappedValue = Linear(channels / reduction, channels, bias: false)
+        _reduce.wrappedValue = NFKTrainingLinear(channels, channels / reduction, bias: false)
+        _expand.wrappedValue = NFKTrainingLinear(channels / reduction, channels, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

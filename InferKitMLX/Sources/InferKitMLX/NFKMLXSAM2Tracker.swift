@@ -211,7 +211,7 @@ public final class NFKMLXSAM2TrackerNet: Module {
         _memoryEncoder.wrappedValue = NFKMLXSAM2MemoryEncoderNet()
         _objectPointerProjection.wrappedValue = NFKSAMMLP(dim: hidden, hidden: hidden, out: hidden, layers: 3)
         _objectPointerTemporalProjection.wrappedValue =
-            configuration.temporalPositionEncodingForObjectPointers ? Linear(hidden, memory) : nil
+            configuration.temporalPositionEncodingForObjectPointers ? NFKTrainingLinear(hidden, memory) : nil
         _maskDownsample.wrappedValue = Conv2d(inputChannels: 1, outputChannels: 1, kernelSize: 4, stride: 4)
         _noMemoryEmbedding.wrappedValue = MLXArray.zeros([1, 1, hidden])
         _noMemoryPositionEncoding.wrappedValue = MLXArray.zeros([1, 1, hidden])

@@ -125,10 +125,10 @@ final class NFKSkyReelsV3AudioProjection: Module {
 
     init(_ c: NFKMLXSkyReelsV3AvatarConfiguration) {
         let perWindow = c.audioBlocks * c.audioChannels
-        _proj1.wrappedValue = Linear(c.audioWindow * perWindow, c.audioIntermediate)
-        _proj1Later.wrappedValue = Linear(c.laterWindows * perWindow, c.audioIntermediate)
-        _proj2.wrappedValue = Linear(c.audioIntermediate, c.audioIntermediate)
-        _proj3.wrappedValue = Linear(c.audioIntermediate, c.audioTokens * c.audioOutput)
+        _proj1.wrappedValue = NFKTrainingLinear(c.audioWindow * perWindow, c.audioIntermediate)
+        _proj1Later.wrappedValue = NFKTrainingLinear(c.laterWindows * perWindow, c.audioIntermediate)
+        _proj2.wrappedValue = NFKTrainingLinear(c.audioIntermediate, c.audioIntermediate)
+        _proj3.wrappedValue = NFKTrainingLinear(c.audioIntermediate, c.audioTokens * c.audioOutput)
         _norm.wrappedValue = c.normalizesAudioOutput ? NFKLayerNorm(dimensions: c.audioOutput) : nil
         tokens = c.audioTokens
         width = c.audioOutput
@@ -153,9 +153,9 @@ final class NFKSkyReelsV3AudioAttention: Module {
 
     init(_ c: NFKMLXSkyReelsV3AvatarConfiguration) {
         heads = c.heads
-        _qLinear.wrappedValue = Linear(c.dim, c.dim)
-        _kvLinear.wrappedValue = Linear(c.audioOutput, 2 * c.dim)
-        _proj.wrappedValue = Linear(c.dim, c.dim)
+        _qLinear.wrappedValue = NFKTrainingLinear(c.dim, c.dim)
+        _kvLinear.wrappedValue = NFKTrainingLinear(c.audioOutput, 2 * c.dim)
+        _proj.wrappedValue = NFKTrainingLinear(c.dim, c.dim)
     }
 
     /// `x` `[F'·S, dim]` over `audio` `[F', tokens, width]`.
@@ -188,7 +188,7 @@ final class NFKSkyReelsV3AvatarBlock: Module {
         _selfAttn.wrappedValue = NFKWanDancerAttention(dim: c.dim, heads: c.heads, eps: c.eps, imageInput: false)
         _crossAttn.wrappedValue = NFKWanDancerAttention(dim: c.dim, heads: c.heads, eps: c.eps, imageInput: true)
         _norm3.wrappedValue = NFKLayerNorm(dimensions: c.dim, eps: c.eps)
-        _ffn.wrappedValue = [Linear(c.dim, c.ffnDim), Module(), Linear(c.ffnDim, c.dim)]
+        _ffn.wrappedValue = [NFKTrainingLinear(c.dim, c.ffnDim), Module(), NFKTrainingLinear(c.ffnDim, c.dim)]
         _modulation.wrappedValue = MLXArray.zeros([1, 6, c.dim])
         _audioCrossAttn.wrappedValue = NFKSkyReelsV3AudioAttention(c)
         _normX.wrappedValue = c.normalizesVisualInput ? NFKLayerNorm(dimensions: c.dim, eps: c.eps) : nil
@@ -253,9 +253,9 @@ public final class NFKMLXSkyReelsV3AvatarNet: Module {
         configuration = c
         let patch = IntOrTriple(c.patchSize)
         _patchEmbedding.wrappedValue = Conv3d(inputChannels: c.inChannels, outputChannels: c.dim, kernelSize: patch, stride: patch)
-        _textEmbedding.wrappedValue = [Linear(c.textDim, c.dim), Module(), Linear(c.dim, c.dim)]
-        _timeEmbedding.wrappedValue = [Linear(c.freqDim, c.dim), Module(), Linear(c.dim, c.dim)]
-        _timeProjection.wrappedValue = [Module(), Linear(c.dim, 6 * c.dim)]
+        _textEmbedding.wrappedValue = [NFKTrainingLinear(c.textDim, c.dim), Module(), NFKTrainingLinear(c.dim, c.dim)]
+        _timeEmbedding.wrappedValue = [NFKTrainingLinear(c.freqDim, c.dim), Module(), NFKTrainingLinear(c.dim, c.dim)]
+        _timeProjection.wrappedValue = [Module(), NFKTrainingLinear(c.dim, 6 * c.dim)]
         _blocks.wrappedValue = (0 ..< c.layers).map { _ in NFKSkyReelsV3AvatarBlock(c) }
         _head.wrappedValue = NFKWanDancerHead(c.blockGeometry)
         _imageEmbedding.wrappedValue = NFKWanDancerImageProjection(input: c.imageDim, output: c.dim)

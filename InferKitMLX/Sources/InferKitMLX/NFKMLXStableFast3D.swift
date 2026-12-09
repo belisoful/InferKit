@@ -103,7 +103,7 @@ final class NFKSF3DModulation: Module {
     @ModuleInfo(key: "linear2") var linear2: Linear
 
     init(width: Int, conditionWidth: Int) {
-        _linear2.wrappedValue = Linear(conditionWidth, width * 2)
+        _linear2.wrappedValue = NFKTrainingLinear(conditionWidth, width * 2)
     }
 
     /// - Parameters:
@@ -123,9 +123,9 @@ final class NFKSF3DDinoSelfAttention: Module {
 
     init(width: Int, heads: Int) {
         self.heads = heads
-        _query.wrappedValue = Linear(width, width)
-        _key.wrappedValue = Linear(width, width)
-        _value.wrappedValue = Linear(width, width)
+        _query.wrappedValue = NFKTrainingLinear(width, width)
+        _key.wrappedValue = NFKTrainingLinear(width, width)
+        _value.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -159,8 +159,8 @@ final class NFKSF3DDinoMLP: Module {
     @ModuleInfo(key: "fc1") var fc1: Linear
     @ModuleInfo(key: "fc2") var fc2: Linear
     init(width: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(width, hidden)
-        _fc2.wrappedValue = Linear(hidden, width)
+        _fc1.wrappedValue = NFKTrainingLinear(width, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, width)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }
@@ -260,7 +260,7 @@ final class NFKSF3DImageTokenizer: Module {
 final class NFKSF3DCameraEmbedder: Module {
     @ModuleInfo(key: "linear") var linear: Linear
     init(_ configuration: NFKMLXStableFast3DConfiguration) {
-        _linear.wrappedValue = Linear(configuration.cameraInputs, configuration.modulationWidth)
+        _linear.wrappedValue = NFKTrainingLinear(configuration.cameraInputs, configuration.modulationWidth)
     }
     func callAsFunction(_ condition: MLXArray) -> MLXArray { linear(condition) }
 }
@@ -277,10 +277,10 @@ final class NFKSF3DAttention: Module {
 
     init(width: Int, contextWidth: Int, heads: Int) {
         self.heads = heads
-        _wq.wrappedValue = Linear(width, width, bias: false)
-        _wk.wrappedValue = Linear(contextWidth, width, bias: false)
-        _wv.wrappedValue = Linear(contextWidth, width, bias: false)
-        _proj.wrappedValue = Linear(width, width)
+        _wq.wrappedValue = NFKTrainingLinear(width, width, bias: false)
+        _wk.wrappedValue = NFKTrainingLinear(contextWidth, width, bias: false)
+        _wv.wrappedValue = NFKTrainingLinear(contextWidth, width, bias: false)
+        _proj.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     func callAsFunction(_ x: MLXArray, context: MLXArray) -> MLXArray {
@@ -389,14 +389,14 @@ final class NFKSF3DBackbone: Module {
         let inner = configuration.innerWidth
         _normTriplane.wrappedValue = GroupNorm(groupCount: configuration.normGroups, dimensions: width, eps: 1e-6,
                                                affine: true, pytorchCompatible: true)
-        _projTriplane.wrappedValue = Linear(width, width)
+        _projTriplane.wrappedValue = NFKTrainingLinear(width, width)
         _normImage.wrappedValue = LayerNorm(dimensions: configuration.dinoWidth)
-        _projImage.wrappedValue = Linear(configuration.dinoWidth, inner)
+        _projImage.wrappedValue = NFKTrainingLinear(configuration.dinoWidth, inner)
         _normLatent.wrappedValue = LayerNorm(dimensions: inner)
-        _projLatent.wrappedValue = Linear(inner, inner)
+        _projLatent.wrappedValue = NFKTrainingLinear(inner, inner)
         _latentInit.wrappedValue = MLXArray.zeros([1, configuration.latentCount, inner])
         _blocks.wrappedValue = (0 ..< configuration.backboneBlocks).map { _ in NFKSF3DTwoStreamBlock(configuration) }
-        _projOut.wrappedValue = Linear(width, width)
+        _projOut.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     /// - Parameters:
@@ -482,10 +482,10 @@ enum NFKSF3DLayers {
     static func stack(inputs: Int, neurons: Int, hidden: Int, outputs: Int) -> [Module] {
         var sequence = [Module]()
         for index in 0 ..< hidden {
-            sequence.append(Linear(index == 0 ? inputs : neurons, neurons))
+            sequence.append(NFKTrainingLinear(index == 0 ? inputs : neurons, neurons))
             sequence.append(NFKTripoPlaceholder())
         }
-        sequence.append(Linear(hidden == 0 ? inputs : neurons, outputs))
+        sequence.append(NFKTrainingLinear(hidden == 0 ? inputs : neurons, outputs))
         return sequence
     }
 
@@ -536,9 +536,9 @@ final class NFKSF3DBetaHead: Module {
     @ModuleInfo(key: "beta") var beta: [Module]
 
     init(width: Int, hidden: Int) {
-        _shared.wrappedValue = (0 ..< hidden).flatMap { _ in [Linear(width, width), NFKTripoPlaceholder()] as [Module] }
-        _alpha.wrappedValue = [Linear(width, width), NFKTripoPlaceholder(), Linear(width, 1)]
-        _beta.wrappedValue = [Linear(width, width), NFKTripoPlaceholder(), Linear(width, 1)]
+        _shared.wrappedValue = (0 ..< hidden).flatMap { _ in [NFKTrainingLinear(width, width), NFKTripoPlaceholder()] as [Module] }
+        _alpha.wrappedValue = [NFKTrainingLinear(width, width), NFKTripoPlaceholder(), NFKTrainingLinear(width, 1)]
+        _beta.wrappedValue = [NFKTrainingLinear(width, width), NFKTripoPlaceholder(), NFKTrainingLinear(width, 1)]
     }
 
     /// The beta distribution's mode `[N]` for features `[N, width]`: torch's `Beta.mode` with each

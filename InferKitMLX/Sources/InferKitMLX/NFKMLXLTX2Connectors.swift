@@ -144,8 +144,8 @@ public final class NFKMLXLTX2ConnectorsNet: Module {
     public init(_ c: NFKMLXLTX2ConnectorConfiguration) {
         configuration = c
         let input = c.captionChannels * c.layerCount
-        _videoProjection.wrappedValue = Linear(input, c.videoWidth, bias: c.projectionBias)
-        _audioProjection.wrappedValue = Linear(input, c.audioWidth, bias: c.projectionBias)
+        _videoProjection.wrappedValue = NFKTrainingLinear(input, c.videoWidth, bias: c.projectionBias)
+        _audioProjection.wrappedValue = NFKTrainingLinear(input, c.audioWidth, bias: c.projectionBias)
         _videoConnector.wrappedValue = NFKLTX2ConnectorTransformer(
             heads: c.videoHeads, headDim: c.videoHeadDim, layers: c.videoLayers, registers: c.videoRegisters,
             ropeBaseLength: c.ropeBaseLength, ropeTheta: c.ropeTheta)

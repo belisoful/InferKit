@@ -401,10 +401,10 @@ final class NFKLTX2NeighborhoodAttention: Module {
         self.headDim = headDim
         self.kernel = kernel
         rotary = NFKLTX2DecoderRotary(headDim: headDim)
-        _toQ.wrappedValue = Linear(dim, dim)
-        _toK.wrappedValue = Linear(dim, dim)
-        _toV.wrappedValue = Linear(dim, dim)
-        _toOut.wrappedValue = [Linear(dim, dim)]
+        _toQ.wrappedValue = NFKTrainingLinear(dim, dim)
+        _toK.wrappedValue = NFKTrainingLinear(dim, dim)
+        _toV.wrappedValue = NFKTrainingLinear(dim, dim)
+        _toOut.wrappedValue = [NFKTrainingLinear(dim, dim)]
         _normQ.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
         _normK.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
     }
@@ -445,9 +445,9 @@ final class NFKLTX2SwiGLU: Module {
 
     init(dim: Int, ratio: Double = 4) {
         let hidden = (Int(Double(dim) * ratio) + 15) / 16 * 16
-        _up.wrappedValue = Linear(dim, hidden, bias: false)
-        _gate.wrappedValue = Linear(dim, hidden, bias: false)
-        _down.wrappedValue = Linear(hidden, dim, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(dim, hidden, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(dim, hidden, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(hidden, dim, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -503,7 +503,7 @@ final class NFKLTX2DecoderDiffusionBlock: Module {
     @ModuleInfo(key: "mlp") var mlp: NFKLTX2SwiGLU
 
     init(dim: Int, kernel: [Int], contextChannels: Int, headDim: Int, parameters: Int) {
-        _contextProj.wrappedValue = Linear(contextChannels, dim)
+        _contextProj.wrappedValue = NFKTrainingLinear(contextChannels, dim)
         _scaleShiftTable.wrappedValue = MLXArray.zeros([parameters, dim])
         _norm1.wrappedValue = RMSNorm(dimensions: dim, eps: 1e-6)
         _attn.wrappedValue = NFKLTX2NeighborhoodAttention(dim: dim, kernel: kernel, headDim: headDim)
@@ -548,7 +548,7 @@ final class NFKLTX2DecoderUpsampler: Module {
         self.stride = stride
         let expanded = stride.reduce(1, *) * inChannels / reduction
         outChannels = expanded / stride.reduce(1, *)
-        _proj.wrappedValue = Linear(inChannels, expanded)
+        _proj.wrappedValue = NFKTrainingLinear(inChannels, expanded)
     }
 
     func callAsFunction(_ x: MLXArray, dropsLeadingFrame: Bool = true) -> MLXArray {
@@ -576,7 +576,7 @@ final class NFKLTX2DecoderAdaptiveNorm: Module {
 
     init(dim: Int, timeEmbeddingDim: Int, parameters: Int = 7) {
         self.parameters = parameters
-        _proj.wrappedValue = Linear(timeEmbeddingDim, parameters * dim)
+        _proj.wrappedValue = NFKTrainingLinear(timeEmbeddingDim, parameters * dim)
     }
 
     /// `[B, timeEmbeddingDim]` → `[B, parameters, dim]`.
@@ -603,7 +603,7 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
 
     public init(_ c: NFKMLXLTX2DiffusionDecoderConfiguration) {
         configuration = c
-        _convIn.wrappedValue = Linear(c.latentChannels, c.stageChannels[0])
+        _convIn.wrappedValue = NFKTrainingLinear(c.latentChannels, c.stageChannels[0])
         _typeEmbedding.wrappedValue = c.keyframeTypeEmbedding ? MLXArray.zeros([c.latentChannels]) : nil
         _stages.wrappedValue = c.upsampleStrides.indices.map { stage in
             (0 ..< c.stageDepths[stage]).map { _ in
@@ -617,14 +617,14 @@ public final class NFKMLXLTX2DiffusionDecoderNet: Module {
         _timeEmbedder.wrappedValue = NFKLTX2TimestepEmbedder(c.timeEmbeddingDim)
         let width = c.stageChannels[c.stageChannels.count - 1]
         let pixels = c.outChannels * c.patchSize * c.patchSize
-        _convInSample.wrappedValue = Linear(pixels, width)
+        _convInSample.wrappedValue = NFKTrainingLinear(pixels, width)
         _sharedAdaptiveNorm.wrappedValue = NFKLTX2DecoderAdaptiveNorm(dim: width, timeEmbeddingDim: c.timeEmbeddingDim)
         _diffusionBlocks.wrappedValue = (0 ..< c.stageDepths[c.stageDepths.count - 1]).map { _ in
             NFKLTX2DecoderDiffusionBlock(dim: width, kernel: c.diffusionKernel, contextChannels: width,
                                          headDim: c.headDim, parameters: 7)
         }
         _normOut.wrappedValue = RMSNorm(dimensions: width, eps: 1e-6)
-        _convOut.wrappedValue = Linear(width, pixels)
+        _convOut.wrappedValue = NFKTrainingLinear(width, pixels)
     }
 
     /// Every deterministic stage but the last: a latent `[B, F, H, W, latentChannels]` → features, the

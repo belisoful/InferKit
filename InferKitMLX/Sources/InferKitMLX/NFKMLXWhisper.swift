@@ -287,10 +287,10 @@ final class NFKWhisperAttention: Module {
 
     init(state: Int, heads: Int) {
         self.heads = heads
-        _query.wrappedValue = Linear(state, state)
-        _key.wrappedValue = Linear(state, state, bias: false)
-        _value.wrappedValue = Linear(state, state)
-        _out.wrappedValue = Linear(state, state)
+        _query.wrappedValue = NFKTrainingLinear(state, state)
+        _key.wrappedValue = NFKTrainingLinear(state, state, bias: false)
+        _value.wrappedValue = NFKTrainingLinear(state, state)
+        _out.wrappedValue = NFKTrainingLinear(state, state)
     }
 
     func callAsFunction(_ x: MLXArray, source: MLXArray?, mask: MLXArray?) -> MLXArray {
@@ -405,7 +405,7 @@ final class NFKWhisperBlock: Module {
             _crossAttn.wrappedValue = NFKWhisperAttention(state: state, heads: heads)
             _crossAttnLN.wrappedValue = NFKLayerNorm(dimensions: state)
         }
-        _mlp.wrappedValue = [Linear(state, state * 4), GELU(), Linear(state * 4, state)]
+        _mlp.wrappedValue = [NFKTrainingLinear(state, state * 4), GELU(), NFKTrainingLinear(state * 4, state)]
         _mlpLN.wrappedValue = NFKLayerNorm(dimensions: state)
     }
 

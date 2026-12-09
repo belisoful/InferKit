@@ -33,7 +33,7 @@ public final class NFKMLXEmbeddingAdapter: Module {
     /// Builds an identity adapter over `dimensions`-wide embeddings.
     public init(dimensions: Int) {
         self.dimensions = dimensions
-        self._projection.wrappedValue = Linear(dimensions, dimensions, bias: false)
+        self._projection.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
         super.init()
         projection.update(parameters: ModuleParameters.unflattened(
             ["weight": MLXArray.eye(dimensions)]))

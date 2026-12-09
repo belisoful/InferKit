@@ -158,7 +158,7 @@ public final class NFKMLXOpenJevDeBERTaNet: Module {
         configuration = c
         let hidden = c.encoder.hiddenSize
         _backbone.wrappedValue = NFKMLXDeBERTaV2Net(c.encoder)
-        _head.wrappedValue = [Linear(3 * hidden, hidden), GELU(), Linear(hidden, 1)]
+        _head.wrappedValue = [NFKTrainingLinear(3 * hidden, hidden), GELU(), NFKTrainingLinear(hidden, 1)]
         super.init()
         train(false)
     }

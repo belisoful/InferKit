@@ -283,11 +283,11 @@ final class NFKMLXMamba2Mixer: Module {
 
     init(_ config: NFKMLXMamba2Configuration) {
         self.config = config
-        _inProjection.wrappedValue = Linear(config.hiddenSize, config.inputProjectionWidth,
+        _inProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.inputProjectionWidth,
                                             bias: config.useProjectionBias)
         _conv1d.wrappedValue = NFKMambaDepthwiseConv1d(channels: config.convolutionWidth,
                                                        kernel: config.convolutionKernel)
-        _outProjection.wrappedValue = Linear(config.intermediateSize, config.hiddenSize,
+        _outProjection.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize,
                                              bias: config.useProjectionBias)
         _norm.wrappedValue = NFKMambaRMSNormGated(dimensions: config.intermediateSize,
                                                   eps: config.rmsEpsilon,
@@ -482,7 +482,7 @@ public final class NFKMLXMamba2Net: Module {
         self.config = config
         _backbone.wrappedValue = NFKMLXMamba2Backbone(config)
         _lmHead.wrappedValue = config.tiesWordEmbeddings
-            ? nil : Linear(config.hiddenSize, config.vocabularySize, bias: false)
+            ? nil : NFKTrainingLinear(config.hiddenSize, config.vocabularySize, bias: false)
         super.init()
     }
 

@@ -211,9 +211,9 @@ final class NFKAllInOneAttention: Module {
         self.kernelSize = kernelSize
         self.dilation = dilation
         self.twoDimensional = twoDimensional
-        _query.wrappedValue = Linear(dimension, dimension, bias: bias)
-        _key.wrappedValue = Linear(dimension, dimension, bias: bias)
-        _value.wrappedValue = Linear(dimension, dimension, bias: bias)
+        _query.wrappedValue = NFKTrainingLinear(dimension, dimension, bias: bias)
+        _key.wrappedValue = NFKTrainingLinear(dimension, dimension, bias: bias)
+        _value.wrappedValue = NFKTrainingLinear(dimension, dimension, bias: bias)
         let span = 2 * kernelSize - 1
         _rpb.wrappedValue = twoDimensional ? MLXArray.zeros([heads, span, span]) : MLXArray.zeros([heads, span])
     }
@@ -297,7 +297,7 @@ final class NFKAllInOneAttention: Module {
 final class NFKAllInOneDense: Module {
     @ModuleInfo(key: "dense") var dense: Linear
     init(_ inputDimension: Int, _ outputDimension: Int) {
-        _dense.wrappedValue = Linear(inputDimension, outputDimension)
+        _dense.wrappedValue = NFKTrainingLinear(inputDimension, outputDimension)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { dense(x) }
 }
@@ -512,7 +512,7 @@ final class NFKAllInOneHead: Module {
     @ModuleInfo(key: "classifier") var classifier: Linear
 
     init(inputDimension: Int, classes: Int) {
-        _classifier.wrappedValue = Linear(inputDimension, classes)
+        _classifier.wrappedValue = NFKTrainingLinear(inputDimension, classes)
     }
 
     /// `[B, instruments, T, C]` → `[B, classes, T]`.

@@ -125,7 +125,7 @@ public final class NFKMLXPhi4MMImageNet: Module {
         hidden = c.hiddenSize
         _processor.wrappedValue = NFKMLXPhi4MMVisionNet(c)
         _projection.wrappedValue = [
-            Linear(c.hiddenSize, decoderHidden), Module(), Linear(decoderHidden, decoderHidden),
+            NFKTrainingLinear(c.hiddenSize, decoderHidden), Module(), NFKTrainingLinear(decoderHidden, decoderHidden),
         ]
         _globalSeparator.wrappedValue = MLXArray.zeros([1, 1, c.hiddenSize])
         _subSeparator.wrappedValue = MLXArray.zeros([1, 1, 1, c.hiddenSize])

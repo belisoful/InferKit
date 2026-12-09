@@ -121,10 +121,10 @@ final class NFKWanAttention: Module {
         self.heads = config.heads
         self.headDim = config.headDim
         let inner = config.innerDim
-        _toQ.wrappedValue = Linear(inner, inner)
-        _toK.wrappedValue = Linear(inner, inner)
-        _toV.wrappedValue = Linear(inner, inner)
-        _toOut.wrappedValue = [Linear(inner, inner)]
+        _toQ.wrappedValue = NFKTrainingLinear(inner, inner)
+        _toK.wrappedValue = NFKTrainingLinear(inner, inner)
+        _toV.wrappedValue = NFKTrainingLinear(inner, inner)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, inner)]
         _normQ.wrappedValue = RMSNorm(dimensions: inner, eps: config.eps)
         _normK.wrappedValue = RMSNorm(dimensions: inner, eps: config.eps)
     }
@@ -179,7 +179,7 @@ final class NFKWanAttention: Module {
 /// A `GELU(approximate: tanh)` projection, the first entry of the reference's feed-forward `net`.
 final class NFKWanGELU: Module {
     @ModuleInfo(key: "proj") var proj: Linear
-    init(_ dim: Int, _ hidden: Int) { _proj.wrappedValue = Linear(dim, hidden) }
+    init(_ dim: Int, _ hidden: Int) { _proj.wrappedValue = NFKTrainingLinear(dim, hidden) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { NFKReferenceRounding.geluTanh(proj(x)) }
 }
 
@@ -188,7 +188,7 @@ final class NFKWanFeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]                             // [NFKWanGELU, marker, Linear]
 
     init(dim: Int, hidden: Int) {
-        _net.wrappedValue = [NFKWanGELU(dim, hidden), Module(), Linear(hidden, dim)]
+        _net.wrappedValue = [NFKWanGELU(dim, hidden), Module(), NFKTrainingLinear(hidden, dim)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -202,7 +202,7 @@ final class NFKWanSampleInfoProjection: Module {
     @ModuleInfo(key: "net") var net: [Module]                             // [NFKWanSiLUProjection, marker, Linear]
 
     init(dim: Int) {
-        _net.wrappedValue = [NFKWanSiLUProjection(dim), Module(), Linear(dim, 6 * dim)]
+        _net.wrappedValue = [NFKWanSiLUProjection(dim), Module(), NFKTrainingLinear(dim, 6 * dim)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -213,7 +213,7 @@ final class NFKWanSampleInfoProjection: Module {
 /// A linear layer under SiLU (diffusers `LinearActivation` with `silu`).
 final class NFKWanSiLUProjection: Module {
     @ModuleInfo(key: "proj") var proj: Linear
-    init(_ dim: Int) { _proj.wrappedValue = Linear(dim, dim) }
+    init(_ dim: Int) { _proj.wrappedValue = NFKTrainingLinear(dim, dim) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { NFKReferenceRounding.silu(proj(x)) }
 }
 
@@ -238,9 +238,9 @@ final class NFKWanBlock: Module {
     init(_ config: NFKMLXWanConfiguration, vaceIndex: Int? = nil) {
         eps = config.eps
         if let vaceIndex {
-            _afterProj.wrappedValue = Linear(config.innerDim, config.innerDim)
+            _afterProj.wrappedValue = NFKTrainingLinear(config.innerDim, config.innerDim)
             if vaceIndex == 0 {
-                _beforeProj.wrappedValue = Linear(config.innerDim, config.innerDim)
+                _beforeProj.wrappedValue = NFKTrainingLinear(config.innerDim, config.innerDim)
             }
         }
         _attn1.wrappedValue = NFKWanAttention(config)
@@ -338,7 +338,7 @@ final class NFKWanConditionEmbedder: Module {
 
     init(_ config: NFKMLXWanConfiguration) {
         _timeEmbedder.wrappedValue = NFKSANATimestepMLP(config.innerDim)
-        _timeProj.wrappedValue = Linear(config.innerDim, 6 * config.innerDim)
+        _timeProj.wrappedValue = NFKTrainingLinear(config.innerDim, 6 * config.innerDim)
         _textEmbedder.wrappedValue = NFKSANATextProjection(inFeatures: config.textDim, hidden: config.innerDim)
     }
 
@@ -548,7 +548,7 @@ public final class NFKMLXWanTransformerNet: Module {
         _conditionEmbedder.wrappedValue = NFKWanConditionEmbedder(config)
         _blocks.wrappedValue = (0 ..< config.layers).map { _ in NFKWanBlock(config) }
         _scaleShiftTable.wrappedValue = MLXArray.zeros([1, 2, config.innerDim])
-        _projOut.wrappedValue = Linear(config.innerDim, config.outChannels * config.patchSize.reduce(1, *))
+        _projOut.wrappedValue = NFKTrainingLinear(config.innerDim, config.outChannels * config.patchSize.reduce(1, *))
         self.normOut = LayerNorm(dimensions: config.innerDim, eps: config.eps, affine: false)
         let spatialPatch = [config.patchSize[1], config.patchSize[2]]
         _refConv.wrappedValue = config.referenceChannels.map {

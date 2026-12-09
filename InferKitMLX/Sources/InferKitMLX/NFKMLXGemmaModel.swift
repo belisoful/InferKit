@@ -283,12 +283,12 @@ final class NFKGemmaAttention: Module {
             : nil
         inverseFrequencies = proportionalRope?.frequencies
             ?? (0 ..< width / 2).map { 1 / powf(c.ropeTheta(for: kind), Float(2 * $0) / Float(width)) }
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * width, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * width, bias: false)
         let keyValueHeads = c.keyValueHeadCount(for: kind)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, keyValueHeads * width, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, keyValueHeads * width, bias: false)
         _valueProjection.wrappedValue = c.sharesKeyAndValue(for: kind)
-            ? nil : Linear(c.hiddenSize, keyValueHeads * width, bias: false)
-        _outputProjection.wrappedValue = Linear(c.headCount * width, c.hiddenSize, bias: false)
+            ? nil : NFKTrainingLinear(c.hiddenSize, keyValueHeads * width, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * width, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKGemmaNorm(dimensions: width, eps: c.rmsEpsilon)
         _keyNorm.wrappedValue = NFKGemmaNorm(dimensions: width, eps: c.rmsEpsilon)
         valueEpsilon = c.rmsEpsilon
@@ -402,8 +402,8 @@ final class NFKGemmaBlock: Module {
         _postFeedForwardNorm.wrappedValue = NFKGemmaNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         if c.hasPerLayerInput {
             _postPerLayerNorm.wrappedValue = NFKGemmaNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
-            _perLayerGate.wrappedValue = Linear(c.hiddenSize, c.perLayerInputSize, bias: false)
-            _perLayerProjection.wrappedValue = Linear(c.perLayerInputSize, c.hiddenSize, bias: false)
+            _perLayerGate.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.perLayerInputSize, bias: false)
+            _perLayerProjection.wrappedValue = NFKTrainingLinear(c.perLayerInputSize, c.hiddenSize, bias: false)
         }
         _layerScalar.wrappedValue = MLXArray.ones([1])
         if c.isMixtureOfExperts {
@@ -524,9 +524,9 @@ final class NFKGemmaFeedForward: Module {
     @ModuleInfo(key: "down_proj") var down: Linear
 
     init(hiddenSize: Int, intermediateSize: Int) {
-        _gate.wrappedValue = Linear(hiddenSize, intermediateSize, bias: false)
-        _up.wrappedValue = Linear(hiddenSize, intermediateSize, bias: false)
-        _down.wrappedValue = Linear(intermediateSize, hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(hiddenSize, intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(hiddenSize, intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(intermediateSize, hiddenSize, bias: false)
         super.init()
     }
 
@@ -552,7 +552,7 @@ final class NFKGemmaRouter: Module {
     let activeExperts: Int
 
     init(hiddenSize: Int, expertCount: Int, activeExperts: Int, eps: Float) {
-        _proj.wrappedValue = Linear(hiddenSize, expertCount, bias: false)
+        _proj.wrappedValue = NFKTrainingLinear(hiddenSize, expertCount, bias: false)
         _scale.wrappedValue = MLXArray.ones([hiddenSize])
         _perExpertScale.wrappedValue = MLXArray.ones([expertCount])
         epsilon = eps
@@ -681,7 +681,7 @@ public final class NFKMLXGemmaNet: Module {
         if c.hasPerLayerInput {
             _embedPerLayer.wrappedValue = Embedding(embeddingCount: c.perLayerVocabularySize,
                                                     dimensions: c.perLayerEmbeddingWidth)
-            _perLayerModelProjection.wrappedValue = Linear(c.hiddenSize, c.perLayerEmbeddingWidth, bias: false)
+            _perLayerModelProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.perLayerEmbeddingWidth, bias: false)
             _perLayerProjectionNorm.wrappedValue = NFKGemmaNorm(dimensions: c.perLayerInputSize,
                                                                 eps: c.rmsEpsilon)
         }

@@ -75,7 +75,7 @@ final class NFKHiFTF0Predictor: Module {
             layers.append(NFKHiFTELU())
         }
         _condnet.wrappedValue = layers
-        _classifier.wrappedValue = Linear(channels, 1)
+        _classifier.wrappedValue = NFKTrainingLinear(channels, 1)
         super.init()
     }
 
@@ -101,7 +101,7 @@ final class NFKHiFTSource: Module {
     init(sampleRate: Int, harmonics: Int = 8) {
         self.sampleRate = Float(sampleRate)
         self.harmonics = harmonics
-        _merge.wrappedValue = Linear(harmonics + 1, 1)
+        _merge.wrappedValue = NFKTrainingLinear(harmonics + 1, 1)
         super.init()
     }
 

@@ -64,9 +64,9 @@ final class NFKGemma4AssistantAttention: Module {
         let width = self.width
         inverseFrequencies = proportionalRope?.frequencies
             ?? (0 ..< width / 2).map { 1 / powf(theta, Float(2 * $0) / Float(width)) }
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * width, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * width, bias: false)
         _queryNorm.wrappedValue = NFKGemmaNorm(dimensions: width, eps: c.rmsEpsilon)
-        _outputProjection.wrappedValue = Linear(c.headCount * width, c.hiddenSize, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * width, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -147,7 +147,7 @@ final class NFKGemma4CentroidHead: Module {
     let topK: Int
 
     init(hidden: Int, centroidCount: Int, vocabularySize: Int, topK: Int) {
-        _centroids.wrappedValue = Linear(hidden, centroidCount, bias: false)
+        _centroids.wrappedValue = NFKTrainingLinear(hidden, centroidCount, bias: false)
         ordering = NFKGemma4IndexTable(
             MLXArray(Array(0 ..< Int32(vocabularySize))).reshaped([centroidCount, vocabularySize / centroidCount]))
         self.topK = topK
@@ -193,8 +193,8 @@ public final class NFKMLXGemma4AssistantNet: Module {
 
     init(_ c: NFKMLXGemma4AssistantConfiguration) {
         configuration = c
-        _preProjection.wrappedValue = Linear(2 * c.backboneHiddenSize, c.text.hiddenSize, bias: false)
-        _postProjection.wrappedValue = Linear(c.text.hiddenSize, c.backboneHiddenSize, bias: false)
+        _preProjection.wrappedValue = NFKTrainingLinear(2 * c.backboneHiddenSize, c.text.hiddenSize, bias: false)
+        _postProjection.wrappedValue = NFKTrainingLinear(c.text.hiddenSize, c.backboneHiddenSize, bias: false)
         _model.wrappedValue = NFKGemma4AssistantStack(c.text)
         if c.usesOrderedEmbeddings {
             _centroidHead.wrappedValue = NFKGemma4CentroidHead(hidden: c.text.hiddenSize, centroidCount: c.centroidCount,

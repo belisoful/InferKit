@@ -83,7 +83,7 @@ public struct NFKMLXFlux3Configuration: Sendable {
 final class NFKFlux3Modulation: Module {
     @ModuleInfo(key: "linear") var linear: Linear
 
-    init(dim: Int) { _linear.wrappedValue = Linear(dim, dim * 3, bias: false) }
+    init(dim: Int) { _linear.wrappedValue = NFKTrainingLinear(dim, dim * 3, bias: false) }
 
     func callAsFunction(_ activated: MLXArray) -> MLXArray { linear(activated) }
 }
@@ -107,8 +107,8 @@ final class NFKFlux3Embedders: Module {
     @ModuleInfo(key: "image_cond") var imageCondition: Linear
 
     init(inChannels: Int, conditionInChannels: Int, dim: Int) {
-        _image.wrappedValue = Linear(inChannels, dim, bias: false)
-        _imageCondition.wrappedValue = Linear(conditionInChannels, dim, bias: false)
+        _image.wrappedValue = NFKTrainingLinear(inChannels, dim, bias: false)
+        _imageCondition.wrappedValue = NFKTrainingLinear(conditionInChannels, dim, bias: false)
     }
 }
 
@@ -131,12 +131,12 @@ final class NFKFlux3Attention: Module {
         self.headDim = headDim
         self.eps = eps
         let inner = heads * headDim
-        _toQ.wrappedValue = Linear(dim, inner, bias: false)
-        _toK.wrappedValue = Linear(dim, inner, bias: false)
-        _toV.wrappedValue = Linear(dim, inner, bias: false)
+        _toQ.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
         _normQ.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
         _normK.wrappedValue = RMSNorm(dimensions: headDim, eps: eps)
-        _toOut.wrappedValue = [Linear(inner, dim, bias: false), NFKSD3Marker()]
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, dim, bias: false), NFKSD3Marker()]
     }
 
     /// `x` `[B, S, dim]` and the rotary table `[S, headDim]` → `[B, S, dim]`.
@@ -283,14 +283,14 @@ public final class NFKMLXFlux3TransformerNet: Module {
         _singleModulations.wrappedValue = NFKFlux3ModeModulations(dim: inner)
         _xEmbedders.wrappedValue = NFKFlux3Embedders(inChannels: config.inChannels,
                                                      conditionInChannels: config.conditionInChannels, dim: inner)
-        _contextEmbedder.wrappedValue = Linear(config.jointAttentionDim, inner, bias: false)
+        _contextEmbedder.wrappedValue = NFKTrainingLinear(config.jointAttentionDim, inner, bias: false)
         _modeBlocks.wrappedValue = NFKFlux3ModeBlocks(config)
         _textModeBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in NFKFlux3Block(config) }
         _singleTransformerBlocks.wrappedValue = (0 ..< config.numSingleLayers).map { _ in NFKFlux3Block(config) }
         // `norm_out` is the reference's output AdaLayerNorm: SiLU, then one projection to scale and shift
         // in that order, the shape of a modulation head without a gate.
         _normOut.wrappedValue = NFKFlux2Modulation(dim: inner, outDim: 2 * inner)
-        _projOut.wrappedValue = Linear(inner, config.inChannels, bias: false)
+        _projOut.wrappedValue = NFKTrainingLinear(inner, config.inChannels, bias: false)
     }
 
     /// The sinusoid of a timestep fraction `[B]` through `embedder`, `[B, 1, dim]`. The fraction takes the

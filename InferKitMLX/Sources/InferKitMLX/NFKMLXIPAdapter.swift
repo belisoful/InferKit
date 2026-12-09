@@ -26,7 +26,7 @@ public final class NFKMLXIPAdapterImageProjection: Module {
 
     public init(imageEmbedDim: Int = 1024, crossAttentionDim: Int = 768, numTokens: Int = 4) {
         self.numTokens = numTokens
-        _imageEmbeds.wrappedValue = Linear(imageEmbedDim, numTokens * crossAttentionDim)
+        _imageEmbeds.wrappedValue = NFKTrainingLinear(imageEmbedDim, numTokens * crossAttentionDim)
         _norm.wrappedValue = NFKLayerNorm(dimensions: crossAttentionDim)
     }
 
@@ -122,12 +122,12 @@ public final class NFKMLXIPAdapterAttention: Module {
         self.heads = heads
         self.headDim = headDim
         let inner = heads * headDim
-        _toQ.wrappedValue = Linear(queryDim, inner, bias: false)
-        _toK.wrappedValue = Linear(crossAttentionDim, inner, bias: false)
-        _toV.wrappedValue = Linear(crossAttentionDim, inner, bias: false)
-        _toOut.wrappedValue = [Linear(inner, queryDim)]
-        _toKIP.wrappedValue = [Linear(crossAttentionDim, inner, bias: false)]
-        _toVIP.wrappedValue = [Linear(crossAttentionDim, inner, bias: false)]
+        _toQ.wrappedValue = NFKTrainingLinear(queryDim, inner, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(crossAttentionDim, inner, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(crossAttentionDim, inner, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, queryDim)]
+        _toKIP.wrappedValue = [NFKTrainingLinear(crossAttentionDim, inner, bias: false)]
+        _toVIP.wrappedValue = [NFKTrainingLinear(crossAttentionDim, inner, bias: false)]
     }
 
     private func split(_ t: MLXArray) -> MLXArray {

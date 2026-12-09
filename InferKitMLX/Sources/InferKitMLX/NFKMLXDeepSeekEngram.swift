@@ -347,7 +347,7 @@ final class NFKDeepSeekEngram: Module, NFKMLXPagedParameters {
         epsilon = c.rmsEpsilon
         _table.wrappedValue = pagingTable
             ? nil : Embedding(embeddingCount: rows, dimensions: c.engramHeadDimensions)
-        _keyValue.wrappedValue = Linear(c.engramHashColumns * c.engramHeadDimensions,
+        _keyValue.wrappedValue = NFKTrainingLinear(c.engramHashColumns * c.engramHeadDimensions,
                                         c.hiddenSize * (c.hyperConnectionCopies + 1), bias: false)
         _queryWeight.wrappedValue = MLXArray.ones([c.hyperConnectionCopies, c.hiddenSize])
         _keyWeight.wrappedValue = MLXArray.ones([c.hyperConnectionCopies, c.hiddenSize])

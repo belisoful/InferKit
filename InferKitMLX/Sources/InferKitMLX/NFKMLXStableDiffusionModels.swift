@@ -341,9 +341,9 @@ final class NFKSDTimestepEmbedding: Module {
     @ModuleInfo(key: "cond_proj") var conditionProjection: Linear?
 
     init(inputChannels: Int, timeChannels: Int, conditionChannels: Int? = nil) {
-        self._linear1.wrappedValue = Linear(inputChannels, timeChannels)
-        self._linear2.wrappedValue = Linear(timeChannels, timeChannels)
-        self._conditionProjection.wrappedValue = conditionChannels.map { Linear($0, inputChannels, bias: false) }
+        self._linear1.wrappedValue = NFKTrainingLinear(inputChannels, timeChannels)
+        self._linear2.wrappedValue = NFKTrainingLinear(timeChannels, timeChannels)
+        self._conditionProjection.wrappedValue = conditionChannels.map { NFKTrainingLinear($0, inputChannels, bias: false) }
     }
 
     func callAsFunction(_ x: MLXArray, condition: MLXArray? = nil) -> MLXArray {
@@ -417,7 +417,7 @@ final class NFKSDResnetBlock: Module {
         self._norm1.wrappedValue = NFKSDGroupNorm(groups: groups, channels: inputChannels, eps: eps)
         self._conv1.wrappedValue = NFKConv2d(inputChannels: inputChannels, outputChannels: outputChannels,
                                              kernelSize: 3, padding: 1)
-        self._timeProjection.wrappedValue = timeChannels.map { Linear($0, outputChannels) }
+        self._timeProjection.wrappedValue = timeChannels.map { NFKTrainingLinear($0, outputChannels) }
         self._norm2.wrappedValue = NFKSDGroupNorm(groups: groups, channels: outputChannels, eps: eps)
         self._conv2.wrappedValue = NFKConv2d(inputChannels: outputChannels, outputChannels: outputChannels,
                                              kernelSize: 3, padding: 1)
@@ -460,8 +460,8 @@ final class NFKSDFeedForward: Module {
 
     init(dimensions: Int, multiplier: Int = 4) {
         let inner = dimensions * multiplier
-        self._proj.wrappedValue = Linear(dimensions, inner * 2)
-        self._out.wrappedValue = Linear(inner, dimensions)
+        self._proj.wrappedValue = NFKTrainingLinear(dimensions, inner * 2)
+        self._out.wrappedValue = NFKTrainingLinear(inner, dimensions)
     }
 
     /// `x`: `[B, T, C]`. With `NFKMLXOrderedBlocks.stripsLargeMaps` set, the tokens run in ordered pieces.
@@ -519,10 +519,10 @@ final class NFKSDAttention: Module {
         self.heads = heads
         self.dimensions = dimensions
         self.contextDimensions = contextDimensions
-        self._toQ.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        self._toK.wrappedValue = Linear(contextDimensions, dimensions, bias: false)
-        self._toV.wrappedValue = Linear(contextDimensions, dimensions, bias: false)
-        self._toOut.wrappedValue = Linear(dimensions, dimensions)
+        self._toQ.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        self._toK.wrappedValue = NFKTrainingLinear(contextDimensions, dimensions, bias: false)
+        self._toV.wrappedValue = NFKTrainingLinear(contextDimensions, dimensions, bias: false)
+        self._toOut.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
     }
 
     /// Adds the IP-Adapter image key/value projections, loaded from the adapter's weights, so this
@@ -530,8 +530,8 @@ final class NFKSDAttention: Module {
     /// width and write the query width, matching the text `to_k`/`to_v`. The projections are attached
     /// through `update(modules:)`, the sanctioned way to register a `@ModuleInfo` child after init.
     func attachIPAdapter(keyWeight: MLXArray, valueWeight: MLXArray) throws {
-        let toK = Linear(contextDimensions, dimensions, bias: false)
-        let toV = Linear(contextDimensions, dimensions, bias: false)
+        let toK = NFKTrainingLinear(contextDimensions, dimensions, bias: false)
+        let toV = NFKTrainingLinear(contextDimensions, dimensions, bias: false)
         toK.update(parameters: ModuleParameters.unflattened([("weight", keyWeight)]))
         toV.update(parameters: ModuleParameters.unflattened([("weight", valueWeight)]))
         try update(modules: ModuleChildren.unflattened([("to_k_ip", toK), ("to_v_ip", toV)]),
@@ -613,8 +613,8 @@ final class NFKSDTransformer2D: Module {
         // The reference's input norm is the one place its epsilon is 1e-6 rather than 1e-5.
         self._norm.wrappedValue = NFKSDGroupNorm(groups: groups, channels: channels, eps: 1e-6)
         if usesLinearProjection {
-            self._projInLinear.wrappedValue = Linear(channels, channels)
-            self._projOutLinear.wrappedValue = Linear(channels, channels)
+            self._projInLinear.wrappedValue = NFKTrainingLinear(channels, channels)
+            self._projOutLinear.wrappedValue = NFKTrainingLinear(channels, channels)
         } else {
             self._projInConv.wrappedValue = NFKConv2d(inputChannels: channels, outputChannels: channels,
                                                       kernelSize: 1)
@@ -1081,10 +1081,10 @@ final class NFKSDVAEAttention: Module {
 
     init(channels: Int, groups: Int) {
         self._groupNorm.wrappedValue = NFKSDGroupNorm(groups: groups, channels: channels, eps: 1e-6)
-        self._toQ.wrappedValue = Linear(channels, channels)
-        self._toK.wrappedValue = Linear(channels, channels)
-        self._toV.wrappedValue = Linear(channels, channels)
-        self._toOut.wrappedValue = Linear(channels, channels)
+        self._toQ.wrappedValue = NFKTrainingLinear(channels, channels)
+        self._toK.wrappedValue = NFKTrainingLinear(channels, channels)
+        self._toV.wrappedValue = NFKTrainingLinear(channels, channels)
+        self._toOut.wrappedValue = NFKTrainingLinear(channels, channels)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

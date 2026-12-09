@@ -113,8 +113,8 @@ final class NFKNUWaveDiffusionEmbedding: Module {
     init(_ c: NFKMLXNUWave2Configuration) {
         channels = c.positionEmbeddingChannels
         scale = c.positionEmbeddingScale
-        _projection1.wrappedValue = Linear(c.positionEmbeddingChannels, c.positionEmbeddingDimension)
-        _projection2.wrappedValue = Linear(c.positionEmbeddingDimension, c.positionEmbeddingDimension)
+        _projection1.wrappedValue = NFKTrainingLinear(c.positionEmbeddingChannels, c.positionEmbeddingDimension)
+        _projection2.wrappedValue = NFKTrainingLinear(c.positionEmbeddingDimension, c.positionEmbeddingDimension)
     }
 
     /// `[B]` → `[B, dimension]`.
@@ -233,7 +233,7 @@ final class NFKNUWaveResidualBlock: Module {
     init(_ c: NFKMLXNUWave2Configuration, spectrum: NFKNUWaveSpectrum) {
         let width = c.residualChannels
         _ffc.wrappedValue = NFKNUWaveFFC(input: width, output: 2 * width, bsftChannels: c.bsftChannels, spectrum: spectrum)
-        _diffusionProjection.wrappedValue = Linear(c.positionEmbeddingDimension, width)
+        _diffusionProjection.wrappedValue = NFKTrainingLinear(c.positionEmbeddingDimension, width)
         _outputProjection.wrappedValue = Conv1d(inputChannels: width, outputChannels: 2 * width, kernelSize: 1)
     }
 

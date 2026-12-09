@@ -293,7 +293,7 @@ final class NFKLTX2AdaptiveNorm: Module {
 
     init(dim: Int, count: Int) {
         _emb.wrappedValue = NFKLTX2TimestepEmbedder(dim)
-        _linear.wrappedValue = Linear(dim, count * dim)
+        _linear.wrappedValue = NFKTrainingLinear(dim, count * dim)
     }
 
     func callAsFunction(_ timestep: MLXArray) -> (modulation: MLXArray, embedded: MLXArray) {
@@ -337,11 +337,11 @@ final class NFKLTX2Attention: Module {
         let inner = heads * headDim
         _normQ.wrappedValue = RMSNorm(dimensions: inner, eps: eps)
         _normK.wrappedValue = RMSNorm(dimensions: inner, eps: eps)
-        _toQ.wrappedValue = Linear(queryDim, inner, bias: bias)
-        _toK.wrappedValue = Linear(contextDim, inner, bias: bias)
-        _toV.wrappedValue = Linear(contextDim, inner, bias: bias)
-        _toOut.wrappedValue = [Linear(inner, queryDim, bias: outBias), NFKSD3Marker()]
-        _toGateLogits.wrappedValue = gated ? Linear(queryDim, heads) : nil
+        _toQ.wrappedValue = NFKTrainingLinear(queryDim, inner, bias: bias)
+        _toK.wrappedValue = NFKTrainingLinear(contextDim, inner, bias: bias)
+        _toV.wrappedValue = NFKTrainingLinear(contextDim, inner, bias: bias)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, queryDim, bias: outBias), NFKSD3Marker()]
+        _toGateLogits.wrappedValue = gated ? NFKTrainingLinear(queryDim, heads) : nil
     }
 
     /// `hidden` is the query side, `context` the key and value side (the same tensor for
@@ -396,7 +396,7 @@ final class NFKLTX2FeedForward: Module {
 
     init(dim: Int, bias: Bool) {
         _net.wrappedValue = [NFKLTX2GELUProjection(dim, dim * 4, bias: bias), NFKSD3Marker(),
-                             Linear(dim * 4, dim, bias: bias)]
+                             NFKTrainingLinear(dim * 4, dim, bias: bias)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -407,7 +407,7 @@ final class NFKLTX2FeedForward: Module {
 /// The feed-forward's first entry, whose linear the reference keeps under `proj`.
 final class NFKLTX2GELUProjection: Module {
     @ModuleInfo(key: "proj") var proj: Linear
-    init(_ inDim: Int, _ outDim: Int, bias: Bool) { _proj.wrappedValue = Linear(inDim, outDim, bias: bias) }
+    init(_ inDim: Int, _ outDim: Int, bias: Bool) { _proj.wrappedValue = NFKTrainingLinear(inDim, outDim, bias: bias) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { proj(x) }
 }
 
@@ -669,8 +669,8 @@ public final class NFKMLXLTX2TransformerNet: Module {
     public init(_ config: NFKMLXLTX2Configuration) {
         self.config = config
         let dim = config.innerDim, audioDim = config.audioInnerDim
-        _projIn.wrappedValue = Linear(config.inChannels, dim)
-        _audioProjIn.wrappedValue = Linear(config.audioInChannels, audioDim)
+        _projIn.wrappedValue = NFKTrainingLinear(config.inChannels, dim)
+        _audioProjIn.wrappedValue = NFKTrainingLinear(config.audioInChannels, audioDim)
         _captionProjection.wrappedValue = config.usesPromptEmbeddings
             ? NFKLTXCaptionProjection(config.captionChannels, dim) : nil
         _audioCaptionProjection.wrappedValue = config.usesPromptEmbeddings
@@ -687,8 +687,8 @@ public final class NFKMLXLTX2TransformerNet: Module {
         _audioPromptAdaptiveNorm.wrappedValue = config.usesPromptAdaptiveNorm
             ? NFKLTX2AdaptiveNorm(dim: audioDim, count: 2) : nil
         _transformerBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in NFKLTX2Block(config) }
-        _projOut.wrappedValue = Linear(dim, config.outChannels)
-        _audioProjOut.wrappedValue = Linear(audioDim, config.audioOutChannels)
+        _projOut.wrappedValue = NFKTrainingLinear(dim, config.outChannels)
+        _audioProjOut.wrappedValue = NFKTrainingLinear(audioDim, config.audioOutChannels)
         _scaleShiftTable.wrappedValue = MLXArray.zeros([2, dim])
         _audioScaleShiftTable.wrappedValue = MLXArray.zeros([2, audioDim])
         _keyframeEmbedding.wrappedValue = config.usesKeyframeEmbedding

@@ -453,7 +453,7 @@ public final class NFKMLXTripoSGSurfaceEncoder: Module {
     init(_ configuration: NFKMLXTripoSGConfiguration) {
         self.configuration = configuration
         _encoder.wrappedValue = NFKMLXTripoSGEncoder(configuration)
-        _quant.wrappedValue = Linear(configuration.encoderWidth, 2 * configuration.latentChannels)
+        _quant.wrappedValue = NFKTrainingLinear(configuration.encoderWidth, 2 * configuration.latentChannels)
     }
 
     /// The bytes of float32 scores a block of the cross-attention's queries holds at most.

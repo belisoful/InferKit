@@ -187,8 +187,8 @@ final class NFKSa2VAAttention: Module {
     init(_ c: NFKMLXSa2VAConfiguration) {
         heads = c.visionHeads
         scale = pow(Float(c.visionHiddenSize / c.visionHeads), -0.5)
-        _qkv.wrappedValue = Linear(c.visionHiddenSize, 3 * c.visionHiddenSize, bias: c.qkvBias)
-        _proj.wrappedValue = Linear(c.visionHiddenSize, c.visionHiddenSize)
+        _qkv.wrappedValue = NFKTrainingLinear(c.visionHiddenSize, 3 * c.visionHiddenSize, bias: c.qkvBias)
+        _proj.wrappedValue = NFKTrainingLinear(c.visionHiddenSize, c.visionHiddenSize)
         let normalizes = c.visionQueryKeyNormalization
         _queryNorm.wrappedValue = normalizes ? RMSNorm(dimensions: c.visionHiddenSize, eps: c.visionLayerNormEps) : nil
         _keyNorm.wrappedValue = normalizes ? RMSNorm(dimensions: c.visionHiddenSize, eps: c.visionLayerNormEps) : nil
@@ -221,8 +221,8 @@ final class NFKSa2VAMLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(_ c: NFKMLXSa2VAConfiguration) {
-        _fc1.wrappedValue = Linear(c.visionHiddenSize, c.visionIntermediateSize)
-        _fc2.wrappedValue = Linear(c.visionIntermediateSize, c.visionHiddenSize)
+        _fc1.wrappedValue = NFKTrainingLinear(c.visionHiddenSize, c.visionIntermediateSize)
+        _fc2.wrappedValue = NFKTrainingLinear(c.visionIntermediateSize, c.visionHiddenSize)
         super.init()
     }
 
@@ -347,8 +347,8 @@ final class NFKSa2VAProjector: Module {
         scaleFactor = c.downsampleRatio
         let shuffledWidth = Int(Double(c.visionHiddenSize) / (c.downsampleRatio * c.downsampleRatio))
         _norm.wrappedValue = NFKLayerNorm(dimensions: shuffledWidth)
-        _fc1.wrappedValue = Linear(shuffledWidth, c.decoderHiddenSize)
-        _fc2.wrappedValue = Linear(c.decoderHiddenSize, c.decoderHiddenSize)
+        _fc1.wrappedValue = NFKTrainingLinear(shuffledWidth, c.decoderHiddenSize)
+        _fc2.wrappedValue = NFKTrainingLinear(c.decoderHiddenSize, c.decoderHiddenSize)
         super.init()
     }
 
@@ -390,8 +390,8 @@ final class NFKSa2VATextHiddenFCS: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(inputSize: Int, outputSize: Int) {
-        _fc1.wrappedValue = Linear(inputSize, inputSize)
-        _fc2.wrappedValue = Linear(inputSize, outputSize)
+        _fc1.wrappedValue = NFKTrainingLinear(inputSize, inputSize)
+        _fc2.wrappedValue = NFKTrainingLinear(inputSize, outputSize)
         super.init()
     }
 

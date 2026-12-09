@@ -87,10 +87,10 @@ final class NFKCanaryAttention: Module {
         heads = config.decoderHeads
         headDim = config.decoderHeadDim
         let d = config.dModel, inner = heads * headDim
-        _q.wrappedValue = Linear(d, inner, bias: true)
-        _k.wrappedValue = Linear(d, inner, bias: true)
-        _v.wrappedValue = Linear(d, inner, bias: true)
-        _o.wrappedValue = Linear(inner, d, bias: true)
+        _q.wrappedValue = NFKTrainingLinear(d, inner, bias: true)
+        _k.wrappedValue = NFKTrainingLinear(d, inner, bias: true)
+        _v.wrappedValue = NFKTrainingLinear(d, inner, bias: true)
+        _o.wrappedValue = NFKTrainingLinear(inner, d, bias: true)
     }
 
     /// `query` `[1, Tq, D]`, `keyValue` `[1, Tk, D]`; `causal` adds the upper-triangular −inf mask.
@@ -131,8 +131,8 @@ final class NFKCanaryDecoderLayer: Module {
         _crossNorm.wrappedValue = LayerNorm(dimensions: d)
         _crossAttn.wrappedValue = NFKCanaryAttention(config)
         _mlpNorm.wrappedValue = LayerNorm(dimensions: d)
-        _fc1.wrappedValue = Linear(d, config.decoderIntermediate, bias: true)
-        _fc2.wrappedValue = Linear(config.decoderIntermediate, d, bias: true)
+        _fc1.wrappedValue = NFKTrainingLinear(d, config.decoderIntermediate, bias: true)
+        _fc2.wrappedValue = NFKTrainingLinear(config.decoderIntermediate, d, bias: true)
     }
 
     func callAsFunction(_ x: MLXArray, encoder: MLXArray) -> MLXArray {
@@ -285,7 +285,7 @@ public final class NFKMLXCanaryNet: Module {
         frontEnd = NFKParakeetFrontEnd(configuration.encoderConfiguration)
         _encoder.wrappedValue = NFKParakeetEncoder(configuration.encoderConfiguration)
         _decoder.wrappedValue = NFKCanaryDecoder(configuration)
-        _projOut.wrappedValue = Linear(configuration.dModel, configuration.vocabulary, bias: true)
+        _projOut.wrappedValue = NFKTrainingLinear(configuration.dModel, configuration.vocabulary, bias: true)
         super.init()
         // A module starts in training mode, which would normalize with each batch's statistics at
         // inference; the trainer switches training on for a run and restores this.

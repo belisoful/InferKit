@@ -82,7 +82,7 @@ final class NFKKokoroAdaLayerNorm: Module {
 
     init(styleDim: Int, channels: Int) {
         self.channels = channels
-        _fc.wrappedValue = Linear(styleDim, channels * 2)
+        _fc.wrappedValue = NFKTrainingLinear(styleDim, channels * 2)
     }
 
     func callAsFunction(_ x: MLXArray, _ style: MLXArray) -> MLXArray {
@@ -102,7 +102,7 @@ final class NFKKokoroAdaIN1d: Module {
 
     init(styleDim: Int, channels: Int) {
         self.channels = channels
-        _fc.wrappedValue = Linear(styleDim, channels * 2)
+        _fc.wrappedValue = NFKTrainingLinear(styleDim, channels * 2)
     }
 
     func callAsFunction(_ x: MLXArray, _ style: MLXArray) -> MLXArray {
@@ -158,8 +158,8 @@ final class NFKKokoroAlbertLayer: Module {
 
     init(_ config: NFKMLXKokoroConfiguration) {
         _attention.wrappedValue = NFKKokoroAlbertAttention(config)
-        _ffn.wrappedValue = Linear(config.bertHidden, config.bertIntermediate)
-        _ffnOutput.wrappedValue = Linear(config.bertIntermediate, config.bertHidden)
+        _ffn.wrappedValue = NFKTrainingLinear(config.bertHidden, config.bertIntermediate)
+        _ffnOutput.wrappedValue = NFKTrainingLinear(config.bertIntermediate, config.bertHidden)
         _fullNorm.wrappedValue = LayerNorm(dimensions: config.bertHidden, eps: 1e-12)
     }
 
@@ -183,10 +183,10 @@ final class NFKKokoroAlbertAttention: Module {
     init(_ config: NFKMLXKokoroConfiguration) {
         heads = config.bertHeads
         headDim = config.bertHidden / config.bertHeads
-        _query.wrappedValue = Linear(config.bertHidden, config.bertHidden)
-        _key.wrappedValue = Linear(config.bertHidden, config.bertHidden)
-        _value.wrappedValue = Linear(config.bertHidden, config.bertHidden)
-        _dense.wrappedValue = Linear(config.bertHidden, config.bertHidden)
+        _query.wrappedValue = NFKTrainingLinear(config.bertHidden, config.bertHidden)
+        _key.wrappedValue = NFKTrainingLinear(config.bertHidden, config.bertHidden)
+        _value.wrappedValue = NFKTrainingLinear(config.bertHidden, config.bertHidden)
+        _dense.wrappedValue = NFKTrainingLinear(config.bertHidden, config.bertHidden)
         _norm.wrappedValue = LayerNorm(dimensions: config.bertHidden, eps: 1e-12)
     }
 
@@ -216,7 +216,7 @@ final class NFKKokoroAlbert: Module {
     init(_ config: NFKMLXKokoroConfiguration) {
         layerCount = config.bertLayers
         _embeddings.wrappedValue = NFKKokoroAlbertEmbeddings(config)
-        _mapping.wrappedValue = Linear(config.bertEmbedding, config.bertHidden)
+        _mapping.wrappedValue = NFKTrainingLinear(config.bertEmbedding, config.bertHidden)
         _layer.wrappedValue = NFKKokoroAlbertLayer(config)
     }
 
@@ -393,7 +393,7 @@ final class NFKKokoroProsodyPredictor: Module {
         let hidden = config.hiddenDim, style = config.styleDim
         _textEncoder.wrappedValue = NFKKokoroDurationEncoder(config)
         _lstm.wrappedValue = NFKKokoroBiLSTM(inputSize: hidden + style, hiddenSize: hidden / 2)
-        _durationProj.wrappedValue = Linear(hidden, config.maxDur)
+        _durationProj.wrappedValue = NFKTrainingLinear(hidden, config.maxDur)
         _shared.wrappedValue = NFKKokoroBiLSTM(inputSize: hidden + style, hiddenSize: hidden / 2)
         _f0Blocks.wrappedValue = [
             NFKKokoroAdainResBlk1d(dimIn: hidden, dimOut: hidden, styleDim: style, upsample: false),
@@ -464,7 +464,7 @@ public final class NFKMLXKokoroNet: Module {
     public init(_ config: NFKMLXKokoroConfiguration) {
         self.config = config
         _bert.wrappedValue = NFKKokoroAlbert(config)
-        _bertEncoder.wrappedValue = Linear(config.bertHidden, config.hiddenDim)
+        _bertEncoder.wrappedValue = NFKTrainingLinear(config.bertHidden, config.hiddenDim)
         _predictor.wrappedValue = NFKKokoroProsodyPredictor(config)
         _textEncoder.wrappedValue = NFKKokoroTextEncoder(config)
         _decoder.wrappedValue = NFKKokoroDecoder(config)
@@ -763,7 +763,7 @@ final class NFKKokoroSourceModule: Module {
         self.harmonics = harmonics
         self.samplingRate = samplingRate
         self.upsampleScale = upsampleScale
-        _linear.wrappedValue = Linear(harmonics + 1, 1)
+        _linear.wrappedValue = NFKTrainingLinear(harmonics + 1, 1)
     }
 
     /// `f0` `[1, L, 1]` (already upsampled) → the merged source `[1, L, 1]`.

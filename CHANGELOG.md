@@ -650,6 +650,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   step, where a plain one adds 15.825 GB. The training forward runs the two passes block by block, so no
   block's keys and values outlive it.
 
+#### The linear layers' products can sum in chunks while a model trains
+
+- `NFKMLXChunkedProducts.isEnabled = true` sums every recipe's float32 linear products 64 terms at a time,
+  the chunks added in a pairwise tree, in the forward and in both products of the backward. MLX's product
+  adds a long contraction into one running sum. TripoSG's LoRA objective moves from just inside torch's
+  float32 reruns (signed-rank z 1.94) to clearly nearer float64 (z −7.19), and its float32 pass peaks at
+  15.4 GB against 13.3 GB. Off by default. Inference, half-precision products, and quantized bases keep
+  MLX's product.
+
 #### The blocked attention's key gradient sums in 64-query chunks
 
 - `NFKMLXBlockedAttention` forms each query block's key gradient over 64 queries per matrix product and adds

@@ -228,11 +228,11 @@ final class NFKCFTransformerLayer: Module {
     init(dimensions: Int, heads: Int) {
         _inProjWeight.wrappedValue = NFKCodeFormerOps.parameter([dimensions * 3, dimensions])
         _inProjBias.wrappedValue = MLXArray.zeros([dimensions * 3])
-        _outProj.wrappedValue = Linear(dimensions, dimensions)
+        _outProj.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
         _norm1.wrappedValue = LayerNorm(dimensions: dimensions)
         _norm2.wrappedValue = LayerNorm(dimensions: dimensions)
-        _linear1.wrappedValue = Linear(dimensions, dimensions * 2)
-        _linear2.wrappedValue = Linear(dimensions * 2, dimensions)
+        _linear1.wrappedValue = NFKTrainingLinear(dimensions, dimensions * 2)
+        _linear2.wrappedValue = NFKTrainingLinear(dimensions * 2, dimensions)
         self.heads = heads
     }
 
@@ -268,7 +268,7 @@ final class NFKCFIndexPredictor: Module {
 
     init(dimensions: Int, codebookSize: Int) {
         _norm.wrappedValue = LayerNorm(dimensions: dimensions)
-        _proj.wrappedValue = Linear(dimensions, codebookSize, bias: false)
+        _proj.wrappedValue = NFKTrainingLinear(dimensions, codebookSize, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -372,7 +372,7 @@ final class NFKMLXCodeFormerNet: Module {
         _generator.wrappedValue = NFKCFCoder(blocks: generatorBlocks)
 
         _quantize.wrappedValue = NFKCFQuantizer(codebookSize: c.codebookSize, dimensions: c.embeddingDimensions)
-        _featEmb.wrappedValue = Linear(c.embeddingDimensions, c.transformerDimensions)
+        _featEmb.wrappedValue = NFKTrainingLinear(c.embeddingDimensions, c.transformerDimensions)
         _positionEmb.wrappedValue = NFKCodeFormerOps.parameter([c.latentTokens, c.transformerDimensions])
         _ftLayers.wrappedValue = (0 ..< c.codePredictorLayers).map { _ in
             NFKCFTransformerLayer(dimensions: c.transformerDimensions, heads: c.heads)

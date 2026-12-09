@@ -124,9 +124,9 @@ final class NFKGemma2MLP: Module {
     @ModuleInfo(key: "down_proj") var down: Linear
 
     init(_ config: NFKMLXGemma2Configuration) {
-        _gate.wrappedValue = Linear(config.hiddenSize, config.intermediateSize, bias: false)
-        _up.wrappedValue = Linear(config.hiddenSize, config.intermediateSize, bias: false)
-        _down.wrappedValue = Linear(config.intermediateSize, config.hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { down(NFKReferenceRounding.geluTanh(gate(x)) * up(x)) }
@@ -153,10 +153,10 @@ final class NFKGemma2Attention: Module {
         self.scaling = pow(config.queryPreAttnScalar, -0.5)
         self.softcap = config.attnLogitSoftcap
         self.ropeTheta = config.ropeTheta
-        _qProj.wrappedValue = Linear(config.hiddenSize, heads * headDim, bias: false)
-        _kProj.wrappedValue = Linear(config.hiddenSize, kvHeads * headDim, bias: false)
-        _vProj.wrappedValue = Linear(config.hiddenSize, kvHeads * headDim, bias: false)
-        _oProj.wrappedValue = Linear(heads * headDim, config.hiddenSize, bias: false)
+        _qProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, heads * headDim, bias: false)
+        _kProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, kvHeads * headDim, bias: false)
+        _vProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, kvHeads * headDim, bias: false)
+        _oProj.wrappedValue = NFKTrainingLinear(heads * headDim, config.hiddenSize, bias: false)
     }
 
     /// `x` `[N, hidden]` (batch 1), `mask` `[N, N]` additive → `[N, hidden]`.

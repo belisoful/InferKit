@@ -94,8 +94,8 @@ final class NFKCMGANFeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]
 
     init(dim: Int, multiplier: Int) {
-        _net.wrappedValue = [Linear(dim, dim * multiplier), NFKCMGANMarker(), NFKCMGANMarker(),
-                             Linear(dim * multiplier, dim), NFKCMGANMarker()]
+        _net.wrappedValue = [NFKTrainingLinear(dim, dim * multiplier), NFKCMGANMarker(), NFKCMGANMarker(),
+                             NFKTrainingLinear(dim * multiplier, dim), NFKCMGANMarker()]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -145,9 +145,9 @@ final class NFKCMGANAttention: Module {
         self.headDimension = headDimension
         self.maximumPosition = maximumPosition
         let inner = heads * headDimension
-        _toQ.wrappedValue = Linear(dim, inner, bias: false)
-        _toKV.wrappedValue = Linear(dim, inner * 2, bias: false)
-        _toOut.wrappedValue = Linear(inner, dim)
+        _toQ.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toKV.wrappedValue = NFKTrainingLinear(dim, inner * 2, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(inner, dim)
         _relativePosition.wrappedValue = Embedding(embeddingCount: 2 * maximumPosition + 1, dimensions: headDimension)
     }
 

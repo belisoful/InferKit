@@ -110,8 +110,8 @@ final class NFKDeepSeekVisionAttention: Module {
     init(_ c: NFKMLXDeepSeekVisionConfiguration) {
         heads = c.headCount
         headDimensions = c.headDimensions
-        _fused.wrappedValue = Linear(c.hiddenSize, 3 * c.hiddenSize, bias: true)
-        _output.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
+        _fused.wrappedValue = NFKTrainingLinear(c.hiddenSize, 3 * c.hiddenSize, bias: true)
+        _output.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -158,8 +158,8 @@ final class NFKDeepSeekVisionMLP: Module {
 
     init(_ c: NFKMLXDeepSeekVisionConfiguration) {
         intermediateSize = c.intermediateSize
-        _gateUp.wrappedValue = Linear(c.hiddenSize, 2 * c.intermediateSize, bias: false)
-        _down.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: false)
+        _gateUp.wrappedValue = NFKTrainingLinear(c.hiddenSize, 2 * c.intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -227,7 +227,7 @@ final class NFKDeepSeekVisionPatchEmbed: Module {
     @ModuleInfo(key: "proj") var projection: Linear
 
     init(_ c: NFKMLXDeepSeekVisionConfiguration) {
-        _projection.wrappedValue = Linear(3 * c.patchSize * c.patchSize, c.hiddenSize, bias: true)
+        _projection.wrappedValue = NFKTrainingLinear(3 * c.patchSize * c.patchSize, c.hiddenSize, bias: true)
         super.init()
     }
 
@@ -251,9 +251,9 @@ public final class NFKMLXDeepSeekAligner: Module {
     init(_ c: NFKMLXDeepSeekVisionConfiguration) {
         ratio = c.downsampleRatio
         hiddenSize = c.hiddenSize
-        _input.wrappedValue = Linear(c.hiddenSize * c.downsampleRatio * c.downsampleRatio,
+        _input.wrappedValue = NFKTrainingLinear(c.hiddenSize * c.downsampleRatio * c.downsampleRatio,
                                      c.outputSize, bias: true)
-        _output.wrappedValue = Linear(c.outputSize, c.outputSize, bias: true)
+        _output.wrappedValue = NFKTrainingLinear(c.outputSize, c.outputSize, bias: true)
         super.init()
     }
 

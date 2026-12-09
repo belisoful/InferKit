@@ -61,7 +61,7 @@ public final class NFKMLXChatterboxVoiceEncoderNet: Module {
                                hiddenSize: configuration.hiddenSize))
         }
         _lstm.wrappedValue = layers
-        _proj.wrappedValue = Linear(configuration.hiddenSize, configuration.embeddingSize)
+        _proj.wrappedValue = NFKTrainingLinear(configuration.hiddenSize, configuration.embeddingSize)
         super.init()
     }
 
@@ -216,10 +216,10 @@ final class NFKS3FSMNAttention: Module {
         heads = configuration.headCount
         rotaryDimensions = configuration.rotaryDimensions
         rotaryBase = configuration.rotaryBase
-        _query.wrappedValue = Linear(width, width)
-        _key.wrappedValue = Linear(width, width, bias: false)
-        _value.wrappedValue = Linear(width, width)
-        _out.wrappedValue = Linear(width, width)
+        _query.wrappedValue = NFKTrainingLinear(width, width)
+        _key.wrappedValue = NFKTrainingLinear(width, width, bias: false)
+        _value.wrappedValue = NFKTrainingLinear(width, width)
+        _out.wrappedValue = NFKTrainingLinear(width, width)
         _fsmn.wrappedValue = Conv1d(inputChannels: width, outputChannels: width,
                                     kernelSize: configuration.fsmnKernel,
                                     padding: (configuration.fsmnKernel - 1) / 2, groups: width, bias: false)
@@ -259,7 +259,7 @@ final class NFKS3Block: Module {
         _attention.wrappedValue = NFKS3FSMNAttention(configuration)
         _attentionNorm.wrappedValue = LayerNorm(dimensions: width, eps: configuration.normEpsilon)
         // The reference's `nn.Sequential(Linear, GELU, Linear)`: the activation holds index 1.
-        _mlp.wrappedValue = [Linear(width, width * 4), NFKS3GELU(), Linear(width * 4, width)]
+        _mlp.wrappedValue = [NFKTrainingLinear(width, width * 4), NFKS3GELU(), NFKTrainingLinear(width * 4, width)]
         _mlpNorm.wrappedValue = LayerNorm(dimensions: width, eps: configuration.normEpsilon)
         super.init()
     }
@@ -310,7 +310,7 @@ public final class NFKMLXS3TokenizerNet: Module {
     public init(_ configuration: NFKMLXS3TokenizerConfiguration = .released) {
         self.configuration = configuration
         _encoder.wrappedValue = NFKS3Encoder(configuration)
-        _projectDown.wrappedValue = Linear(configuration.stateSize, configuration.codeChannels)
+        _projectDown.wrappedValue = NFKTrainingLinear(configuration.stateSize, configuration.codeChannels)
         super.init()
     }
 

@@ -31,7 +31,7 @@ final class NFKRFDetrSegmentationBlock: Module {
         _depthwise.wrappedValue = Conv2d(inputChannels: width, outputChannels: width,
                                          kernelSize: 3, padding: 1, groups: width)
         _norm.wrappedValue = LayerNorm(dimensions: width, eps: 1e-6)
-        _pointwise.wrappedValue = Linear(width, width)
+        _pointwise.wrappedValue = NFKTrainingLinear(width, width)
         super.init()
     }
 
@@ -48,7 +48,7 @@ final class NFKRFDetrSegmentationMLPBlock: Module {
 
     init(_ width: Int, intermediateSize: Int) {
         _norm.wrappedValue = LayerNorm(dimensions: width)
-        _layers.wrappedValue = [Linear(width, intermediateSize), Linear(intermediateSize, width)]
+        _layers.wrappedValue = [NFKTrainingLinear(width, intermediateSize), NFKTrainingLinear(intermediateSize, width)]
         super.init()
     }
 
@@ -73,7 +73,7 @@ public final class NFKMLXRFDetrSegmentationHead: Module {
         _blocks.wrappedValue = (0 ..< blockCount).map { _ in NFKRFDetrSegmentationBlock(width) }
         _spatialProjection.wrappedValue = Conv2d(inputChannels: width, outputChannels: width, kernelSize: 1)
         _queryBlock.wrappedValue = NFKRFDetrSegmentationMLPBlock(width, intermediateSize: intermediateSize)
-        _queryProjection.wrappedValue = Linear(width, width)
+        _queryProjection.wrappedValue = NFKTrainingLinear(width, width)
         _bias.wrappedValue = MLXArray.zeros([1])
         self.downsampleRatio = downsampleRatio
         super.init()
@@ -129,7 +129,7 @@ public final class NFKMLXRFDetrSegmentationNet: Module {
     public init(_ config: NFKMLXRFDetrConfiguration) {
         self.config = config
         _model.wrappedValue = NFKRFDetrModel(config)
-        _classEmbed.wrappedValue = Linear(config.dModel, config.numLabels)
+        _classEmbed.wrappedValue = NFKTrainingLinear(config.dModel, config.numLabels)
         _bboxEmbed.wrappedValue = NFKRFDetrMLP(inputDim: config.dModel, hiddenDim: config.dModel,
                                                outputDim: 4, numLayers: 3)
         _segmentationHead.wrappedValue = NFKMLXRFDetrSegmentationHead(

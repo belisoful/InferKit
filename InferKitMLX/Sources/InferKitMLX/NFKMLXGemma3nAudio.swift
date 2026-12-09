@@ -193,7 +193,7 @@ final class NFKGemma3nAudioSubSample: Module {
         _first.wrappedValue = NFKGemma3nAudioConvBlock(c, index: 0)
         _second.wrappedValue = NFKGemma3nAudioConvBlock(c, index: 1)
         let width = c.convFrequencyWidths[c.convFrequencyWidths.count - 1] * c.convChannels[c.convChannels.count - 1]
-        _projection.wrappedValue = Linear(width, c.hiddenSize, bias: false)
+        _projection.wrappedValue = NFKTrainingLinear(width, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -228,7 +228,7 @@ final class NFKGemma3nAudioRelativePosition: Module {
         channels = c.hiddenSize
         maximumBackward = c.maximumPast
         maximumForward = c.maximumFuture
-        _positionProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
+        _positionProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
 
         let count = c.hiddenSize / 2
         let increment = Foundation.log(1.0e4) / Double(Swift.max(count - 1, 1))
@@ -307,9 +307,9 @@ final class NFKGemma3nAudioAttention: Module {
         softcap = c.attentionLogitCap
         queryScale = Float(pow(Double(c.headDimensions), -0.5) / Foundation.log(2.0))
 
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
         _relativePosition.wrappedValue = NFKGemma3nAudioRelativePosition(c)
         _perDimensionScale.wrappedValue = MLXArray.zeros([c.headDimensions])
         super.init()
@@ -423,8 +423,8 @@ final class NFKGemma3nAudioFeedForward: Module {
         clip = c.gradientClipping
         residualWeight = c.residualWeight
         _preNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
-        _expand.wrappedValue = Linear(c.hiddenSize, c.hiddenSize * 4, bias: false)
-        _contract.wrappedValue = Linear(c.hiddenSize * 4, c.hiddenSize, bias: false)
+        _expand.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize * 4, bias: false)
+        _contract.wrappedValue = NFKTrainingLinear(c.hiddenSize * 4, c.hiddenSize, bias: false)
         _postNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         super.init()
     }
@@ -449,7 +449,7 @@ final class NFKGemma3nAudioConformerAttention: Module {
         clip = c.gradientClipping
         _preNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         _attention.wrappedValue = NFKGemma3nAudioAttention(c)
-        _post.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
+        _post.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         _postNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         super.init()
     }
@@ -478,12 +478,12 @@ final class NFKGemma3nAudioLightConvolution: Module {
         clip = c.gradientClipping
         causalPadding = c.convolutionKernelSize - 1
         _preNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
-        _start.wrappedValue = Linear(c.hiddenSize, c.hiddenSize * 2, bias: false)
+        _start.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize * 2, bias: false)
         _depthwise.wrappedValue = NFKConv1d(inputChannels: c.hiddenSize, outputChannels: c.hiddenSize,
                                             kernelSize: c.convolutionKernelSize, stride: 1, padding: 0,
                                             groups: c.hiddenSize, bias: false)
         _convNorm.wrappedValue = NFKGemma3nNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
-        _end.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
+        _end.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         super.init()
     }
 

@@ -106,9 +106,9 @@ final class NFKDinov2SelfAttention: Module {
     @ModuleInfo(key: "value") var value: Linear
 
     init(width: Int) {
-        _query.wrappedValue = Linear(width, width)
-        _key.wrappedValue = Linear(width, width)
-        _value.wrappedValue = Linear(width, width)
+        _query.wrappedValue = NFKTrainingLinear(width, width)
+        _key.wrappedValue = NFKTrainingLinear(width, width)
+        _value.wrappedValue = NFKTrainingLinear(width, width)
     }
 }
 
@@ -116,7 +116,7 @@ final class NFKDinov2SelfOutput: Module {
     @ModuleInfo(key: "dense") var dense: Linear
 
     init(width: Int) {
-        _dense.wrappedValue = Linear(width, width)
+        _dense.wrappedValue = NFKTrainingLinear(width, width)
     }
 }
 
@@ -157,8 +157,8 @@ final class NFKDinov2MLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(width: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(width, hidden)
-        _fc2.wrappedValue = Linear(hidden, width)
+        _fc1.wrappedValue = NFKTrainingLinear(width, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, width)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }

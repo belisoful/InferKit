@@ -199,10 +199,10 @@ final class NFKTableTransformerAttention: Module {
         self.heads = heads
         self.dropout = dropout
         self.headDim = embedDim / heads
-        _kProj.wrappedValue = Linear(embedDim, embedDim)
-        _vProj.wrappedValue = Linear(embedDim, embedDim)
-        _qProj.wrappedValue = Linear(embedDim, embedDim)
-        _outProj.wrappedValue = Linear(embedDim, embedDim)
+        _kProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
+        _vProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
+        _qProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
+        _outProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
     }
 
     private func split(_ t: MLXArray) -> MLXArray {
@@ -237,8 +237,8 @@ final class NFKTableTransformerEncoderLayer: Module {
         _selfAttn.wrappedValue = NFKTableTransformerAttention(config.dModel, heads: config.encoderAttentionHeads,
                                                               dropout: dropout)
         _selfAttnNorm.wrappedValue = LayerNorm(dimensions: config.dModel)
-        _fc1.wrappedValue = Linear(config.dModel, config.encoderFFNDim)
-        _fc2.wrappedValue = Linear(config.encoderFFNDim, config.dModel)
+        _fc1.wrappedValue = NFKTrainingLinear(config.dModel, config.encoderFFNDim)
+        _fc2.wrappedValue = NFKTrainingLinear(config.encoderFFNDim, config.dModel)
         _finalNorm.wrappedValue = LayerNorm(dimensions: config.dModel)
     }
 
@@ -290,8 +290,8 @@ final class NFKTableTransformerDecoderLayer: Module {
         _encoderAttn.wrappedValue = NFKTableTransformerAttention(config.dModel, heads: config.decoderAttentionHeads,
                                                                  dropout: dropout)
         _encoderAttnNorm.wrappedValue = LayerNorm(dimensions: config.dModel)
-        _fc1.wrappedValue = Linear(config.dModel, config.decoderFFNDim)
-        _fc2.wrappedValue = Linear(config.decoderFFNDim, config.dModel)
+        _fc1.wrappedValue = NFKTrainingLinear(config.dModel, config.decoderFFNDim)
+        _fc2.wrappedValue = NFKTrainingLinear(config.decoderFFNDim, config.dModel)
         _finalNorm.wrappedValue = LayerNorm(dimensions: config.dModel)
     }
 
@@ -343,7 +343,7 @@ final class NFKTableTransformerMLP: Module {
 
     init(inputDim: Int, hiddenDim: Int, outputDim: Int, numLayers: Int) {
         let widths = [inputDim] + Array(repeating: hiddenDim, count: numLayers - 1) + [outputDim]
-        _layers.wrappedValue = (0 ..< numLayers).map { Linear(widths[$0], widths[$0 + 1]) }
+        _layers.wrappedValue = (0 ..< numLayers).map { NFKTrainingLinear(widths[$0], widths[$0 + 1]) }
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -395,7 +395,7 @@ public final class NFKMLXTableTransformerNet: Module {
     public init(_ config: NFKMLXTableTransformerConfiguration) {
         self.config = config
         _model.wrappedValue = NFKTableTransformerModel(config)
-        _classifier.wrappedValue = Linear(config.dModel, config.numLabels + 1)
+        _classifier.wrappedValue = NFKTrainingLinear(config.dModel, config.numLabels + 1)
         _bboxPredictor.wrappedValue = NFKTableTransformerMLP(
             inputDim: config.dModel, hiddenDim: config.dModel, outputDim: 4, numLayers: 3)
         super.init()

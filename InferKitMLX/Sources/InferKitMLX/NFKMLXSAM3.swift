@@ -128,10 +128,10 @@ final class NFKSAM3Attention: Module {
         self.heads = configuration.heads
         self.headDim = configuration.headDim
         let width = configuration.hiddenSize
-        _qProj.wrappedValue = Linear(width, width)
-        _kProj.wrappedValue = Linear(width, width)
-        _vProj.wrappedValue = Linear(width, width)
-        _oProj.wrappedValue = Linear(width, width)
+        _qProj.wrappedValue = NFKTrainingLinear(width, width)
+        _kProj.wrappedValue = NFKTrainingLinear(width, width)
+        _vProj.wrappedValue = NFKTrainingLinear(width, width)
+        _oProj.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     /// `x` `[batch, height, width, hidden]` → the same shape. A windowed layer arrives with its
@@ -199,8 +199,8 @@ final class NFKSAM3MLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(_ configuration: NFKMLXSAM3Configuration) {
-        _fc1.wrappedValue = Linear(configuration.hiddenSize, configuration.intermediateSize)
-        _fc2.wrappedValue = Linear(configuration.intermediateSize, configuration.hiddenSize)
+        _fc1.wrappedValue = NFKTrainingLinear(configuration.hiddenSize, configuration.intermediateSize)
+        _fc2.wrappedValue = NFKTrainingLinear(configuration.intermediateSize, configuration.hiddenSize)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
@@ -509,10 +509,10 @@ final class NFKSAM3TextAttention: Module {
     init(width: Int, heads: Int) {
         self.heads = heads
         self.headDim = width / heads
-        _qProj.wrappedValue = Linear(width, width)
-        _kProj.wrappedValue = Linear(width, width)
-        _vProj.wrappedValue = Linear(width, width)
-        _outProj.wrappedValue = Linear(width, width)
+        _qProj.wrappedValue = NFKTrainingLinear(width, width)
+        _kProj.wrappedValue = NFKTrainingLinear(width, width)
+        _vProj.wrappedValue = NFKTrainingLinear(width, width)
+        _outProj.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     func callAsFunction(_ x: MLXArray, mask: MLXArray?) -> MLXArray {
@@ -534,8 +534,8 @@ final class NFKSAM3TextMLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(width: Int, intermediate: Int) {
-        _fc1.wrappedValue = Linear(width, intermediate)
-        _fc2.wrappedValue = Linear(intermediate, width)
+        _fc1.wrappedValue = NFKTrainingLinear(width, intermediate)
+        _fc2.wrappedValue = NFKTrainingLinear(intermediate, width)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
@@ -640,7 +640,7 @@ final class NFKSAM3TextEncoder: Module {
 
     init(_ configuration: NFKMLXSAM3TextConfiguration) {
         _textModel.wrappedValue = NFKSAM3TextTransformer(configuration)
-        _projection.wrappedValue = Linear(configuration.hiddenSize, configuration.projectionSize,
+        _projection.wrappedValue = NFKTrainingLinear(configuration.hiddenSize, configuration.projectionSize,
                                           bias: false)
     }
 }
@@ -656,7 +656,7 @@ public final class NFKMLXSAM3TextNet: Module {
     public init(_ configuration: NFKMLXSAM3TextConfiguration = .base) {
         self.configuration = configuration
         _encoder.wrappedValue = NFKSAM3TextEncoder(configuration)
-        _promptProjection.wrappedValue = Linear(configuration.hiddenSize, configuration.promptSize)
+        _promptProjection.wrappedValue = NFKTrainingLinear(configuration.hiddenSize, configuration.promptSize)
     }
 
     /// `ids` `[1, L]` → the tower's token features `[1, L, hiddenSize]`.

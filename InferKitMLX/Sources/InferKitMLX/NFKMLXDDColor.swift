@@ -80,8 +80,8 @@ final class NFKDDColorConvNeXtBlock: Module {
         _depthwise.wrappedValue = Conv2d(inputChannels: dimensions, outputChannels: dimensions,
                                          kernelSize: 7, padding: 3, groups: dimensions)
         _norm.wrappedValue = LayerNorm(dimensions: dimensions, eps: eps)
-        _pointwise1.wrappedValue = Linear(dimensions, dimensions * 4, bias: true)
-        _pointwise2.wrappedValue = Linear(dimensions * 4, dimensions, bias: true)
+        _pointwise1.wrappedValue = NFKTrainingLinear(dimensions, dimensions * 4, bias: true)
+        _pointwise2.wrappedValue = NFKTrainingLinear(dimensions * 4, dimensions, bias: true)
         _gamma.wrappedValue = MLXArray.ones([dimensions])
     }
 
@@ -257,7 +257,7 @@ final class NFKDDColorAttention: Module {
         self.heads = heads
         _inProjWeight.wrappedValue = MLXArray.zeros([dimensions * 3, dimensions])
         _inProjBias.wrappedValue = MLXArray.zeros([dimensions * 3])
-        _outProj.wrappedValue = Linear(dimensions, dimensions, bias: true)
+        _outProj.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: true)
     }
 
     /// - Parameters:
@@ -329,8 +329,8 @@ final class NFKDDColorFFNLayer: Module {
     @ModuleInfo(key: "norm") var norm: LayerNorm
 
     init(dimensions: Int, hidden: Int) {
-        _linear1.wrappedValue = Linear(dimensions, hidden, bias: true)
-        _linear2.wrappedValue = Linear(hidden, dimensions, bias: true)
+        _linear1.wrappedValue = NFKTrainingLinear(dimensions, hidden, bias: true)
+        _linear2.wrappedValue = NFKTrainingLinear(hidden, dimensions, bias: true)
         _norm.wrappedValue = LayerNorm(dimensions: dimensions)
     }
 
@@ -344,7 +344,7 @@ final class NFKDDColorMLP: Module {
     init(inputDimensions: Int, hidden: Int, outputDimensions: Int, count: Int) {
         let widths = [inputDimensions] + Array(repeating: hidden, count: count - 1)
         let outputs = Array(repeating: hidden, count: count - 1) + [outputDimensions]
-        _layers.wrappedValue = (0 ..< count).map { Linear(widths[$0], outputs[$0], bias: true) }
+        _layers.wrappedValue = (0 ..< count).map { NFKTrainingLinear(widths[$0], outputs[$0], bias: true) }
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

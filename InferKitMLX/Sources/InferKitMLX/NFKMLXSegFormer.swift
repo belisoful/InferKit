@@ -103,9 +103,9 @@ final class NFKSegFormerAttention: Module {
 
     init(dimensions: Int, heads: Int, reduction: Int) {
         self.heads = heads
-        _q.wrappedValue = Linear(dimensions, dimensions)
-        _kv.wrappedValue = Linear(dimensions, dimensions * 2)
-        _proj.wrappedValue = Linear(dimensions, dimensions)
+        _q.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
+        _kv.wrappedValue = NFKTrainingLinear(dimensions, dimensions * 2)
+        _proj.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
         if reduction > 1 {
             _sr.wrappedValue = Conv2d(inputChannels: dimensions, outputChannels: dimensions,
                                       kernelSize: IntOrPair(reduction), stride: IntOrPair(reduction))
@@ -145,9 +145,9 @@ final class NFKSegFormerMixFFN: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(dimensions: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(dimensions, hidden)
+        _fc1.wrappedValue = NFKTrainingLinear(dimensions, hidden)
         _dwconv.wrappedValue = Conv2d(inputChannels: hidden, outputChannels: hidden, kernelSize: 3, padding: 1, groups: hidden)
-        _fc2.wrappedValue = Linear(hidden, dimensions)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, dimensions)
     }
 
     func callAsFunction(_ x: MLXArray, height: Int, width: Int) -> MLXArray {
@@ -262,7 +262,7 @@ public final class NFKMLXSegFormerNet: Module {
         _stage2.wrappedValue = NFKSegFormerStage(inChannels: e[0], outChannels: e[1], patch: 3, stride: 2, heads: c.heads[1], reduction: c.reductions[1], depth: c.depths[1], rates: rates, depths: depths(1))
         _stage3.wrappedValue = NFKSegFormerStage(inChannels: e[1], outChannels: e[2], patch: 3, stride: 2, heads: c.heads[2], reduction: c.reductions[2], depth: c.depths[2], rates: rates, depths: depths(2))
         _stage4.wrappedValue = NFKSegFormerStage(inChannels: e[2], outChannels: e[3], patch: 3, stride: 2, heads: c.heads[3], reduction: c.reductions[3], depth: c.depths[3], rates: rates, depths: depths(3))
-        _linearC.wrappedValue = e.map { Linear($0, c.decodeDimensions) }
+        _linearC.wrappedValue = e.map { NFKTrainingLinear($0, c.decodeDimensions) }
         // The reference fuses with a bias-free 1×1 convolution followed by BatchNorm and ReLU.
         _linearFuse.wrappedValue = Conv2d(inputChannels: c.decodeDimensions * 4, outputChannels: c.decodeDimensions,
                                           kernelSize: 1, bias: false)

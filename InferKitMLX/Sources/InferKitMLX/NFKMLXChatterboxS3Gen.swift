@@ -455,11 +455,11 @@ final class NFKS3RelativeAttention: Module {
 
     init(width: Int, heads: Int) {
         self.heads = heads
-        _linearQ.wrappedValue = Linear(width, width)
-        _linearK.wrappedValue = Linear(width, width)
-        _linearV.wrappedValue = Linear(width, width)
-        _linearOut.wrappedValue = Linear(width, width)
-        _linearPos.wrappedValue = Linear(width, width, bias: false)
+        _linearQ.wrappedValue = NFKTrainingLinear(width, width)
+        _linearK.wrappedValue = NFKTrainingLinear(width, width)
+        _linearV.wrappedValue = NFKTrainingLinear(width, width)
+        _linearOut.wrappedValue = NFKTrainingLinear(width, width)
+        _linearPos.wrappedValue = NFKTrainingLinear(width, width, bias: false)
         _biasU.wrappedValue = MLXArray.zeros([heads, width / heads])
         _biasV.wrappedValue = MLXArray.zeros([heads, width / heads])
         super.init()
@@ -496,8 +496,8 @@ final class NFKS3FeedForward: Module {
     @ModuleInfo(key: "w_1") var w1: Linear
     @ModuleInfo(key: "w_2") var w2: Linear
     init(width: Int, hidden: Int) {
-        _w1.wrappedValue = Linear(width, hidden)
-        _w2.wrappedValue = Linear(hidden, width)
+        _w1.wrappedValue = NFKTrainingLinear(width, hidden)
+        _w2.wrappedValue = NFKTrainingLinear(hidden, width)
         super.init()
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { w2(silu(w1(x))) }
@@ -532,7 +532,7 @@ final class NFKS3InputEmbed: Module {
     @ModuleInfo(key: "linear") var linear: Linear
     @ModuleInfo(key: "norm") var norm: LayerNorm
     init(width: Int) {
-        _linear.wrappedValue = Linear(width, width)
+        _linear.wrappedValue = NFKTrainingLinear(width, width)
         _norm.wrappedValue = LayerNorm(dimensions: width, eps: 1e-5)
         super.init()
     }
@@ -646,7 +646,7 @@ final class NFKS3ResnetBlock: Module {
     init(inChannels: Int, outChannels: Int, timeWidth: Int) {
         _block1.wrappedValue = NFKS3CausalBlock(inChannels: inChannels, outChannels: outChannels)
         _block2.wrappedValue = NFKS3CausalBlock(inChannels: outChannels, outChannels: outChannels)
-        _timeProjection.wrappedValue = Linear(timeWidth, outChannels)
+        _timeProjection.wrappedValue = NFKTrainingLinear(timeWidth, outChannels)
         _skip.wrappedValue = Conv1d(inputChannels: inChannels, outputChannels: outChannels, kernelSize: 1)
         super.init()
     }
@@ -667,10 +667,10 @@ final class NFKS3EstimatorAttention: Module {
     let heads: Int
     init(width: Int, heads: Int, headDim: Int) {
         self.heads = heads
-        _toQ.wrappedValue = Linear(width, heads * headDim, bias: false)
-        _toK.wrappedValue = Linear(width, heads * headDim, bias: false)
-        _toV.wrappedValue = Linear(width, heads * headDim, bias: false)
-        _toOut.wrappedValue = Linear(heads * headDim, width)
+        _toQ.wrappedValue = NFKTrainingLinear(width, heads * headDim, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(width, heads * headDim, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(width, heads * headDim, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(heads * headDim, width)
         super.init()
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -694,8 +694,8 @@ final class NFKS3TransformerBlock: Module {
         _norm1.wrappedValue = LayerNorm(dimensions: width)
         _attention.wrappedValue = NFKS3EstimatorAttention(width: width, heads: heads, headDim: headDim)
         _norm3.wrappedValue = LayerNorm(dimensions: width)
-        _ffProj.wrappedValue = Linear(width, width * 4)
-        _ffOut.wrappedValue = Linear(width * 4, width)
+        _ffProj.wrappedValue = NFKTrainingLinear(width, width * 4)
+        _ffOut.wrappedValue = NFKTrainingLinear(width * 4, width)
         super.init()
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -740,8 +740,8 @@ public final class NFKS3EstimatorNet: Module {
          heads: Int = 8, headDim: Int = 64) {
         self.inChannels = inChannels
         let timeWidth = channels * 4
-        _timeLinear1.wrappedValue = Linear(inChannels, timeWidth)
-        _timeLinear2.wrappedValue = Linear(timeWidth, timeWidth)
+        _timeLinear1.wrappedValue = NFKTrainingLinear(inChannels, timeWidth)
+        _timeLinear2.wrappedValue = NFKTrainingLinear(timeWidth, timeWidth)
         _downBlocks.wrappedValue = [NFKS3EstimatorStage(inChannels: inChannels, outChannels: channels, timeWidth: timeWidth,
                                                         blocks: blocks, heads: heads, headDim: headDim, resample: true)]
         _midBlocks.wrappedValue = (0 ..< midBlocks).map { _ in
@@ -805,9 +805,9 @@ public final class NFKS3FlowNet: Module {
 
     init(vocabulary: Int = 6561, width: Int = 512, xVectorSize: Int = 192) {
         _inputEmbedding.wrappedValue = Embedding(embeddingCount: vocabulary, dimensions: width)
-        _speakerProjection.wrappedValue = Linear(xVectorSize, melChannels)
+        _speakerProjection.wrappedValue = NFKTrainingLinear(xVectorSize, melChannels)
         _encoder.wrappedValue = NFKS3FlowEncoderNet(width: width)
-        _encoderProjection.wrappedValue = Linear(width, melChannels)
+        _encoderProjection.wrappedValue = NFKTrainingLinear(width, melChannels)
         _estimator.wrappedValue = NFKS3EstimatorNet()
         super.init()
     }

@@ -188,9 +188,9 @@ final class NFKVitPoseSelfAttention: Module {
     init(_ c: NFKMLXVitPoseConfiguration) {
         heads = c.headCount
         headDimensions = c.headDimensions
-        _query.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
-        _key.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
-        _value.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true)
+        _query.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
+        _key.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
+        _value.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -207,7 +207,7 @@ final class NFKVitPoseSelfAttention: Module {
 
 final class NFKVitPoseSelfOutput: Module {
     @ModuleInfo(key: "dense") var dense: Linear
-    init(_ c: NFKMLXVitPoseConfiguration) { _dense.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: true) }
+    init(_ c: NFKMLXVitPoseConfiguration) { _dense.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: true) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { dense(x) }
 }
 
@@ -217,8 +217,8 @@ final class NFKVitPoseMLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(_ c: NFKMLXVitPoseConfiguration) {
-        _fc1.wrappedValue = Linear(c.hiddenSize, c.hiddenSize * c.mlpRatio, bias: true)
-        _fc2.wrappedValue = Linear(c.hiddenSize * c.mlpRatio, c.hiddenSize, bias: true)
+        _fc1.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize * c.mlpRatio, bias: true)
+        _fc2.wrappedValue = NFKTrainingLinear(c.hiddenSize * c.mlpRatio, c.hiddenSize, bias: true)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }

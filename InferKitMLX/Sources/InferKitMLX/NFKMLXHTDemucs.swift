@@ -404,7 +404,7 @@ final class NFKHTAttention: Module {
         let bound = sqrt(6 / Float(4 * dimensions))
         self._inProjWeight.wrappedValue = MLXRandom.uniform(low: -bound, high: bound, [3 * dimensions, dimensions])
         self._inProjBias.wrappedValue = MLXArray.zeros([3 * dimensions])
-        self._outProj.wrappedValue = Linear(dimensions, dimensions)
+        self._outProj.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
     }
 
     func callAsFunction(_ query: MLXArray, _ memory: MLXArray) -> MLXArray {
@@ -456,8 +456,8 @@ final class NFKHTSelfLayer: Module {
 
     init(dimensions: Int, heads: Int, hidden: Int, dropout: Float) {
         self._attn.wrappedValue = NFKHTAttention(dimensions: dimensions, heads: heads, dropout: dropout)
-        self._linear1.wrappedValue = Linear(dimensions, hidden)
-        self._linear2.wrappedValue = Linear(hidden, dimensions)
+        self._linear1.wrappedValue = NFKTrainingLinear(dimensions, hidden)
+        self._linear2.wrappedValue = NFKTrainingLinear(hidden, dimensions)
         self._norm1.wrappedValue = LayerNorm(dimensions: dimensions)
         self._norm2.wrappedValue = LayerNorm(dimensions: dimensions)
         self._normOut.wrappedValue = NFKHTGroupNorm(dimensions)
@@ -493,8 +493,8 @@ final class NFKHTCrossLayer: Module {
 
     init(dimensions: Int, heads: Int, hidden: Int, dropout: Float) {
         self._attn.wrappedValue = NFKHTAttention(dimensions: dimensions, heads: heads, dropout: dropout)
-        self._linear1.wrappedValue = Linear(dimensions, hidden)
-        self._linear2.wrappedValue = Linear(hidden, dimensions)
+        self._linear1.wrappedValue = NFKTrainingLinear(dimensions, hidden)
+        self._linear2.wrappedValue = NFKTrainingLinear(hidden, dimensions)
         self._norm1.wrappedValue = LayerNorm(dimensions: dimensions)
         self._norm2.wrappedValue = LayerNorm(dimensions: dimensions)
         self._norm3.wrappedValue = LayerNorm(dimensions: dimensions)
@@ -737,10 +737,10 @@ public final class NFKMLXHTDemucsNet: Module {
         self._frequencyEmbedding.wrappedValue = Embedding(embeddingCount: c.nFFT / 8,
                                                           dimensions: c.channels)
         if c.bottomChannels > 0 {
-            self._channelUpsampler.wrappedValue = Linear(frequencyIn, c.bottomChannels)
-            self._channelDownsampler.wrappedValue = Linear(c.bottomChannels, frequencyIn)
-            self._timeUpsampler.wrappedValue = Linear(timeIn, c.bottomChannels)
-            self._timeDownsampler.wrappedValue = Linear(c.bottomChannels, timeIn)
+            self._channelUpsampler.wrappedValue = NFKTrainingLinear(frequencyIn, c.bottomChannels)
+            self._channelDownsampler.wrappedValue = NFKTrainingLinear(c.bottomChannels, frequencyIn)
+            self._timeUpsampler.wrappedValue = NFKTrainingLinear(timeIn, c.bottomChannels)
+            self._timeDownsampler.wrappedValue = NFKTrainingLinear(c.bottomChannels, timeIn)
         }
         self._crossTransformer.wrappedValue = NFKHTCrossTransformer(
             dimensions: c.transformerWidth, heads: c.transformerHeads,

@@ -102,8 +102,8 @@ final class NFKGraniteSpeechConformerFeedForward: Module, UnaryLayer {
 
     init(_ config: NFKMLXGraniteSpeechEncoderConfiguration) {
         _preNorm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenDim)
-        _upProjection.wrappedValue = Linear(config.hiddenDim, config.hiddenDim * config.feedForwardMultiplier)
-        _downProjection.wrappedValue = Linear(config.hiddenDim * config.feedForwardMultiplier, config.hiddenDim)
+        _upProjection.wrappedValue = NFKTrainingLinear(config.hiddenDim, config.hiddenDim * config.feedForwardMultiplier)
+        _downProjection.wrappedValue = NFKTrainingLinear(config.hiddenDim * config.feedForwardMultiplier, config.hiddenDim)
         super.init()
     }
 
@@ -136,9 +136,9 @@ final class NFKGraniteSpeechConformerAttention: Module {
         scale = 1.0 / Float(config.headDimensions).squareRoot()
         let inner = config.headCount * config.headDimensions
         _preNorm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenDim)
-        _toQuery.wrappedValue = Linear(config.hiddenDim, inner, bias: false)
-        _toKeyValue.wrappedValue = Linear(config.hiddenDim, inner * 2, bias: false)
-        _toOut.wrappedValue = Linear(inner, config.hiddenDim)
+        _toQuery.wrappedValue = NFKTrainingLinear(config.hiddenDim, inner, bias: false)
+        _toKeyValue.wrappedValue = NFKTrainingLinear(config.hiddenDim, inner * 2, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(inner, config.hiddenDim)
         _relativePositionEmbedding.wrappedValue = Embedding(
             embeddingCount: 2 * config.maxPositionEmbeddings + 1, dimensions: config.headDimensions)
         super.init()
@@ -311,10 +311,10 @@ public final class NFKMLXGraniteSpeechEncoder: Module {
 
     public init(_ config: NFKMLXGraniteSpeechEncoderConfiguration) {
         self.config = config
-        _inputLinear.wrappedValue = Linear(config.inputDim, config.hiddenDim)
+        _inputLinear.wrappedValue = NFKTrainingLinear(config.inputDim, config.hiddenDim)
         _layers.wrappedValue = (0 ..< config.layerCount).map { _ in NFKGraniteSpeechConformerBlock(config) }
-        _out.wrappedValue = Linear(config.hiddenDim, config.outputDim)
-        _outMid.wrappedValue = Linear(config.outputDim, config.hiddenDim)
+        _out.wrappedValue = NFKTrainingLinear(config.hiddenDim, config.outputDim)
+        _outMid.wrappedValue = NFKTrainingLinear(config.outputDim, config.hiddenDim)
         super.init()
     }
 
@@ -349,9 +349,9 @@ final class NFKGraniteSpeechQFormerMHA: Module {
         headDimensions = config.hiddenSize / config.headCount
         scale = 1.0 / Float(headDimensions).squareRoot()
         let keyValueInput = isCrossAttention ? config.encoderHiddenSize : config.hiddenSize
-        _query.wrappedValue = Linear(config.hiddenSize, config.hiddenSize)
-        _key.wrappedValue = Linear(keyValueInput, config.hiddenSize)
-        _value.wrappedValue = Linear(keyValueInput, config.hiddenSize)
+        _query.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.hiddenSize)
+        _key.wrappedValue = NFKTrainingLinear(keyValueInput, config.hiddenSize)
+        _value.wrappedValue = NFKTrainingLinear(keyValueInput, config.hiddenSize)
         super.init()
     }
 
@@ -378,7 +378,7 @@ final class NFKGraniteSpeechQFormerSelfOutput: Module {
     @ModuleInfo(key: "LayerNorm") var norm: LayerNorm
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration) {
-        _dense.wrappedValue = Linear(config.hiddenSize, config.hiddenSize)
+        _dense.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.hiddenSize)
         _norm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenSize, eps: config.layerNormEpsilon)
         super.init()
     }
@@ -409,7 +409,7 @@ final class NFKGraniteSpeechQFormerIntermediate: Module {
     @ModuleInfo(key: "dense") var dense: Linear
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration) {
-        _dense.wrappedValue = Linear(config.hiddenSize, config.intermediateSize)
+        _dense.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize)
         super.init()
     }
 
@@ -422,7 +422,7 @@ final class NFKGraniteSpeechQFormerOutput: Module {
     @ModuleInfo(key: "LayerNorm") var norm: LayerNorm
 
     init(_ config: NFKMLXGraniteSpeechProjectorConfiguration) {
-        _dense.wrappedValue = Linear(config.intermediateSize, config.hiddenSize)
+        _dense.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize)
         _norm.wrappedValue = NFKLayerNorm(dimensions: config.hiddenSize, eps: config.layerNormEpsilon)
         super.init()
     }
@@ -502,7 +502,7 @@ public final class NFKMLXGraniteSpeechProjector: Module {
         self.config = config
         _query.wrappedValue = MLXArray.zeros([1, config.queryCount, config.hiddenSize])
         _qformer.wrappedValue = NFKGraniteSpeechQFormer(config)
-        _linear.wrappedValue = Linear(config.hiddenSize, textHiddenSize)
+        _linear.wrappedValue = NFKTrainingLinear(config.hiddenSize, textHiddenSize)
         super.init()
     }
 
@@ -584,10 +584,10 @@ final class NFKGraniteTextAttention: Module {
         headDimensions = config.headDimensions
         scale = config.attentionMultiplier
         ropeBase = config.ropeTheta
-        _queryProjection.wrappedValue = Linear(config.hiddenSize, headCount * headDimensions, bias: false)
-        _keyProjection.wrappedValue = Linear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
-        _valueProjection.wrappedValue = Linear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
-        _outputProjection.wrappedValue = Linear(headCount * headDimensions, config.hiddenSize, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, headCount * headDimensions, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(config.hiddenSize, keyValueHeadCount * headDimensions, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(headCount * headDimensions, config.hiddenSize, bias: false)
         super.init()
     }
 
@@ -634,9 +634,9 @@ final class NFKGraniteTextMLP: Module, UnaryLayer {
     @ModuleInfo(key: "down_proj") var down: Linear
 
     init(_ config: NFKMLXGraniteTextConfiguration) {
-        _gate.wrappedValue = Linear(config.hiddenSize, config.intermediateSize, bias: false)
-        _up.wrappedValue = Linear(config.hiddenSize, config.intermediateSize, bias: false)
-        _down.wrappedValue = Linear(config.intermediateSize, config.hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize, bias: false)
         super.init()
     }
 
@@ -701,7 +701,7 @@ public final class NFKMLXGraniteTextNet: Module {
     public init(_ config: NFKMLXGraniteTextConfiguration) {
         self.config = config
         _model.wrappedValue = NFKGraniteTextModel(config)
-        _lmHead.wrappedValue = config.tiesWordEmbeddings ? nil : Linear(config.hiddenSize, config.vocabularySize, bias: false)
+        _lmHead.wrappedValue = config.tiesWordEmbeddings ? nil : NFKTrainingLinear(config.hiddenSize, config.vocabularySize, bias: false)
         super.init()
     }
 

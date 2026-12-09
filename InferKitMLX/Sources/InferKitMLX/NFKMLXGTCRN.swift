@@ -62,8 +62,8 @@ final class NFKGTCRNERB: Module {
         // The reference's erb_fc/ierb_fc are bias-FREE Linears holding the fixed ERB filterbank
         // (erb_filters and its transpose, requires_grad=False).
         let high = config.nfreqs - config.erbLowBins
-        _erbFC.wrappedValue = Linear(high, config.erbBands, bias: false)
-        _ierbFC.wrappedValue = Linear(config.erbBands, high, bias: false)
+        _erbFC.wrappedValue = NFKTrainingLinear(high, config.erbBands, bias: false)
+        _ierbFC.wrappedValue = NFKTrainingLinear(config.erbBands, high, bias: false)
     }
 
     /// PARITY: the reference applies the linear on the last (frequency) axis of an NCHW tensor; here the
@@ -165,7 +165,7 @@ final class NFKGTCRNTRA: Module {
 
     init(channels: Int) {
         _attGRU.wrappedValue = NFKMLXGRUCell(inputSize: channels, hiddenSize: channels * 2)
-        _attFC.wrappedValue = Linear(channels * 2, channels)
+        _attFC.wrappedValue = NFKTrainingLinear(channels * 2, channels)
     }
 
     /// `x` `[B, T, F, C]` → the gated `[B, T, F, C]`.
@@ -350,10 +350,10 @@ final class NFKGTCRNDPGRNN: Module {
     init(_ config: NFKMLXGTCRNConfiguration) {
         let (c, w) = (config.channels, config.width)
         _intraRNN.wrappedValue = NFKGTCRNGroupedBiGRU(inputSize: c, hiddenSize: c / 2)
-        _intraFC.wrappedValue = Linear(c, c)
+        _intraFC.wrappedValue = NFKTrainingLinear(c, c)
         _intraLN.wrappedValue = NFKGTCRNLayerNorm2D(width: w, channels: c)
         _interRNN.wrappedValue = NFKGTCRNGroupedGRU(inputSize: c, hiddenSize: c)
-        _interFC.wrappedValue = Linear(c, c)
+        _interFC.wrappedValue = NFKTrainingLinear(c, c)
         _interLN.wrappedValue = NFKGTCRNLayerNorm2D(width: w, channels: c)
     }
 

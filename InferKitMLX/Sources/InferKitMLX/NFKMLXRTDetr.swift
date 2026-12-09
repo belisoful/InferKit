@@ -480,10 +480,10 @@ final class NFKRTDetrMultiheadAttention: Module {
     init(_ embedDim: Int, heads: Int) {
         self.heads = heads
         self.headDim = embedDim / heads
-        _kProj.wrappedValue = Linear(embedDim, embedDim)
-        _vProj.wrappedValue = Linear(embedDim, embedDim)
-        _qProj.wrappedValue = Linear(embedDim, embedDim)
-        _outProj.wrappedValue = Linear(embedDim, embedDim)
+        _kProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
+        _vProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
+        _qProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
+        _outProj.wrappedValue = NFKTrainingLinear(embedDim, embedDim)
     }
 
     private func split(_ t: MLXArray) -> MLXArray {
@@ -516,8 +516,8 @@ final class NFKRTDetrEncoderLayer: Module {
     init(_ config: NFKMLXRTDetrConfiguration) {
         _selfAttn.wrappedValue = NFKRTDetrMultiheadAttention(config.encoderHiddenDim, heads: config.numAttentionHeads)
         _selfAttnNorm.wrappedValue = LayerNorm(dimensions: config.encoderHiddenDim, eps: config.layerNormEps)
-        _fc1.wrappedValue = Linear(config.encoderHiddenDim, config.encoderFFNDim)
-        _fc2.wrappedValue = Linear(config.encoderFFNDim, config.encoderHiddenDim)
+        _fc1.wrappedValue = NFKTrainingLinear(config.encoderHiddenDim, config.encoderFFNDim)
+        _fc2.wrappedValue = NFKTrainingLinear(config.encoderFFNDim, config.encoderHiddenDim)
         _finalNorm.wrappedValue = LayerNorm(dimensions: config.encoderHiddenDim, eps: config.layerNormEps)
     }
 
@@ -653,10 +653,10 @@ final class NFKRTDetrDeformableAttention: Module {
         dModel = config.dModel
         offsetScale = config.decoderOffsetScale
         method = config.decoderMethod
-        _samplingOffsets.wrappedValue = Linear(dModel, heads * levels * points * 2)
-        _attentionWeights.wrappedValue = Linear(dModel, heads * levels * points)
-        _valueProj.wrappedValue = Linear(dModel, dModel)
-        _outputProj.wrappedValue = Linear(dModel, dModel)
+        _samplingOffsets.wrappedValue = NFKTrainingLinear(dModel, heads * levels * points * 2)
+        _attentionWeights.wrappedValue = NFKTrainingLinear(dModel, heads * levels * points)
+        _valueProj.wrappedValue = NFKTrainingLinear(dModel, dModel)
+        _outputProj.wrappedValue = NFKTrainingLinear(dModel, dModel)
     }
 
     /// Nearest-cell gather, RT-DETRv2's `decoder_method: "discrete"`.
@@ -770,7 +770,7 @@ final class NFKRTDetrMLP: Module {
         var dims = [inputDim]
         dims.append(contentsOf: Array(repeating: hiddenDim, count: numLayers - 1))
         dims.append(outputDim)
-        _layers.wrappedValue = (0 ..< numLayers).map { Linear(dims[$0], dims[$0 + 1]) }
+        _layers.wrappedValue = (0 ..< numLayers).map { NFKTrainingLinear(dims[$0], dims[$0 + 1]) }
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -796,8 +796,8 @@ final class NFKRTDetrDecoderLayer: Module {
         _selfAttnNorm.wrappedValue = LayerNorm(dimensions: config.dModel, eps: config.layerNormEps)
         _encoderAttn.wrappedValue = NFKRTDetrDeformableAttention(config)
         _encoderAttnNorm.wrappedValue = LayerNorm(dimensions: config.dModel, eps: config.layerNormEps)
-        _fc1.wrappedValue = Linear(config.dModel, config.decoderFFNDim)
-        _fc2.wrappedValue = Linear(config.decoderFFNDim, config.dModel)
+        _fc1.wrappedValue = NFKTrainingLinear(config.dModel, config.decoderFFNDim)
+        _fc2.wrappedValue = NFKTrainingLinear(config.decoderFFNDim, config.dModel)
         _finalNorm.wrappedValue = LayerNorm(dimensions: config.dModel, eps: config.layerNormEps)
     }
 
@@ -824,7 +824,7 @@ final class NFKRTDetrDecoder: Module {
         _layers.wrappedValue = (0 ..< config.decoderLayers).map { _ in NFKRTDetrDecoderLayer(config) }
         _queryPosHead.wrappedValue = NFKRTDetrMLP(inputDim: 4, hiddenDim: 2 * config.dModel,
                                                   outputDim: config.dModel, numLayers: 2)
-        _classEmbed.wrappedValue = (0 ..< config.decoderLayers).map { _ in Linear(config.dModel, config.numLabels) }
+        _classEmbed.wrappedValue = (0 ..< config.decoderLayers).map { _ in NFKTrainingLinear(config.dModel, config.numLabels) }
         _bboxEmbed.wrappedValue = (0 ..< config.decoderLayers).map { _ in
             NFKRTDetrMLP(inputDim: config.dModel, hiddenDim: config.dModel, outputDim: 4, numLayers: 3)
         }
@@ -904,9 +904,9 @@ public final class NFKMLXRTDetrNet: Module {
              NFKTorchBatchNorm(featureCount: config.encoderHiddenDim, eps: 1e-5)]
         }
         _encoder.wrappedValue = NFKRTDetrHybridEncoder(config)
-        _encOutput.wrappedValue = [Linear(config.dModel, config.dModel),
+        _encOutput.wrappedValue = [NFKTrainingLinear(config.dModel, config.dModel),
                                    LayerNorm(dimensions: config.dModel, eps: config.layerNormEps)]
-        _encScoreHead.wrappedValue = Linear(config.dModel, config.numLabels)
+        _encScoreHead.wrappedValue = NFKTrainingLinear(config.dModel, config.numLabels)
         _encBboxHead.wrappedValue = NFKRTDetrMLP(inputDim: config.dModel, hiddenDim: config.dModel,
                                                  outputDim: 4, numLayers: 3)
         _decoderInputProj.wrappedValue = (0 ..< config.numFeatureLevels).map { _ in

@@ -110,8 +110,8 @@ final class NFKModernBertAttention: Module {
         scale = 1 / sqrt(Float(c.headDimensions))
         base = global ? c.globalRopeTheta : c.localRopeTheta
         self.global = global
-        _wqkv.wrappedValue = Linear(c.hiddenSize, 3 * c.hiddenSize, bias: false)
-        _wo.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
+        _wqkv.wrappedValue = NFKTrainingLinear(c.hiddenSize, 3 * c.hiddenSize, bias: false)
+        _wo.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -141,8 +141,8 @@ final class NFKModernBertMLP: Module {
     @ModuleInfo(key: "Wo") var wo: Linear
 
     init(_ c: NFKMLXModernBertConfiguration) {
-        _wi.wrappedValue = Linear(c.hiddenSize, 2 * c.intermediateSize, bias: false)
-        _wo.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: false)
+        _wi.wrappedValue = NFKTrainingLinear(c.hiddenSize, 2 * c.intermediateSize, bias: false)
+        _wo.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -256,7 +256,7 @@ final class NFKModernBertHead: Module {
     @ModuleInfo(key: "norm") var norm: NFKModernBertNorm
 
     init(_ c: NFKMLXModernBertConfiguration) {
-        _dense.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
+        _dense.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         _norm.wrappedValue = NFKModernBertNorm(dimensions: c.hiddenSize, eps: c.normEpsilon)
         super.init()
     }
@@ -277,7 +277,7 @@ public final class NFKMLXModernBertRerankerNet: Module {
         configuration = c
         _model.wrappedValue = NFKModernBertModel(c)
         _head.wrappedValue = NFKModernBertHead(c)
-        _classifier.wrappedValue = Linear(c.hiddenSize, 1, bias: true)
+        _classifier.wrappedValue = NFKTrainingLinear(c.hiddenSize, 1, bias: true)
         super.init()
     }
 

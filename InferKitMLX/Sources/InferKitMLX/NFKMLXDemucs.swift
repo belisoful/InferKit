@@ -274,7 +274,7 @@ final class NFKDemucsBLSTM: Module {
         _reverse.wrappedValue = bidirectional
             ? (0 ..< count).map { LSTM(inputSize: inputSize($0), hiddenSize: dimensions) }
             : []
-        _projection.wrappedValue = bidirectional ? Linear(2 * dimensions, dimensions) : nil
+        _projection.wrappedValue = bidirectional ? NFKTrainingLinear(2 * dimensions, dimensions) : nil
     }
 
     /// `[N, L, C]` → `[N, L, C]`, running the sequence along the time axis.

@@ -175,7 +175,7 @@ public final class NFKMLXSD3ControlNetNet: Module {
             attentionHeadDim: config.attentionHeadDim, numAttentionHeads: config.numAttentionHeads,
             pooledProjectionDim: config.pooledProjectionDim))
         if config.useContextEmbedder {
-            _contextEmbedder.wrappedValue = Linear(config.jointAttentionDim, dim)
+            _contextEmbedder.wrappedValue = NFKTrainingLinear(config.jointAttentionDim, dim)
         }
         // The base config for the joint blocks (all context_pre_only=false in a ControlNet).
         let blockConfig = NFKMLXSD3Configuration(
@@ -191,7 +191,7 @@ public final class NFKMLXSD3ControlNetNet: Module {
                 NFKSD3SingleBlock(dim: dim, heads: config.numAttentionHeads, headDim: config.attentionHeadDim)
             }
         }
-        _controlnetBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in Linear(dim, dim) }
+        _controlnetBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in NFKTrainingLinear(dim, dim) }
         _posEmbedInput.wrappedValue = NFKSD3InputPatchEmbed(
             inChannels: config.inChannels + config.extraConditioningChannels, innerDim: dim,
             patchSize: config.patchSize)

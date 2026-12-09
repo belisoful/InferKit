@@ -148,9 +148,9 @@ public final class NFKMLXFluxControlNetNet: Module {
             numAttentionHeads: config.numAttentionHeads, jointAttentionDim: config.jointAttentionDim,
             pooledProjectionDim: config.pooledProjectionDim, guidanceEmbeds: config.guidanceEmbeds,
             axesDimsRope: config.axesDimsRope)
-        _xEmbedder.wrappedValue = Linear(config.inChannels, dim)
-        _contextEmbedder.wrappedValue = Linear(config.jointAttentionDim, dim)
-        _controlnetXEmbedder.wrappedValue = Linear(config.inChannels, dim)
+        _xEmbedder.wrappedValue = NFKTrainingLinear(config.inChannels, dim)
+        _contextEmbedder.wrappedValue = NFKTrainingLinear(config.jointAttentionDim, dim)
+        _controlnetXEmbedder.wrappedValue = NFKTrainingLinear(config.inChannels, dim)
         _controlnetModeEmbedder.wrappedValue = config.numMode.map { Embedding(embeddingCount: $0, dimensions: dim) }
         _inputHintBlock.wrappedValue = config.conditioningEmbeddingChannels.map {
             NFKFluxControlNetHintEmbedding(conditioningChannels: config.conditioningChannels,
@@ -159,8 +159,8 @@ public final class NFKMLXFluxControlNetNet: Module {
         _timeTextEmbed.wrappedValue = NFKFluxTimeTextEmbed(base)
         _transformerBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in NFKFluxDoubleBlock(base) }
         _singleTransformerBlocks.wrappedValue = (0 ..< config.numSingleLayers).map { _ in NFKFluxSingleBlock(base) }
-        _controlnetBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in Linear(dim, dim) }
-        _controlnetSingleBlocks.wrappedValue = (0 ..< config.numSingleLayers).map { _ in Linear(dim, dim) }
+        _controlnetBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in NFKTrainingLinear(dim, dim) }
+        _controlnetSingleBlocks.wrappedValue = (0 ..< config.numSingleLayers).map { _ in NFKTrainingLinear(dim, dim) }
     }
 
     /// A double block's residual through its zero-initialized projection.

@@ -150,7 +150,7 @@ final class NFKParakeetSubsampling: Module {
         }
         _conv.wrappedValue = stack
         let reducedMels = (0 ..< stages).reduce(config.mels) { m, _ in (m + 2 - 3) / 2 + 1 }
-        _out.wrappedValue = Linear(c * reducedMels, config.dModel)
+        _out.wrappedValue = NFKTrainingLinear(c * reducedMels, config.dModel)
     }
 
     /// `[1, T, mels]` → `[1, T/8, dModel]`.
@@ -183,11 +183,11 @@ final class NFKParakeetAttention: Module {
         heads = config.heads
         headDim = config.dModel / config.heads
         let d = config.dModel
-        _q.wrappedValue = Linear(d, d, bias: config.useBias)
-        _k.wrappedValue = Linear(d, d, bias: config.useBias)
-        _v.wrappedValue = Linear(d, d, bias: config.useBias)
-        _outProj.wrappedValue = Linear(d, d, bias: config.useBias)
-        _pos.wrappedValue = Linear(d, d, bias: false)
+        _q.wrappedValue = NFKTrainingLinear(d, d, bias: config.useBias)
+        _k.wrappedValue = NFKTrainingLinear(d, d, bias: config.useBias)
+        _v.wrappedValue = NFKTrainingLinear(d, d, bias: config.useBias)
+        _outProj.wrappedValue = NFKTrainingLinear(d, d, bias: config.useBias)
+        _pos.wrappedValue = NFKTrainingLinear(d, d, bias: false)
         _biasU.wrappedValue = MLXArray.zeros([heads, headDim])
         _biasV.wrappedValue = MLXArray.zeros([heads, headDim])
     }
@@ -250,8 +250,8 @@ final class NFKParakeetFeedForward: Module {
 
     init(_ config: NFKMLXParakeetConfiguration) {
         let d = config.dModel, ff = config.dModel * config.feedForwardExpansion
-        _linear1.wrappedValue = Linear(d, ff, bias: config.useBias)
-        _linear2.wrappedValue = Linear(ff, d, bias: config.useBias)
+        _linear1.wrappedValue = NFKTrainingLinear(d, ff, bias: config.useBias)
+        _linear2.wrappedValue = NFKTrainingLinear(ff, d, bias: config.useBias)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(silu(linear1(x))) }
@@ -388,10 +388,10 @@ final class NFKParakeetJoint: Module {
     @ModuleInfo(key: "joint_net") var jointNet: [Module]
 
     init(_ config: NFKMLXParakeetConfiguration) {
-        _pred.wrappedValue = Linear(config.predictionHidden, config.jointHidden)
-        _enc.wrappedValue = Linear(config.dModel, config.jointHidden)
+        _pred.wrappedValue = NFKTrainingLinear(config.predictionHidden, config.jointHidden)
+        _enc.wrappedValue = NFKTrainingLinear(config.dModel, config.jointHidden)
         _jointNet.wrappedValue = [Module(), Module(),
-                                  Linear(config.jointHidden, config.vocabulary + 1 + config.durations.count)]
+                                  NFKTrainingLinear(config.jointHidden, config.vocabulary + 1 + config.durations.count)]
     }
 
     /// `f` `[1, D]` one encoder frame, `g` `[1, 1, H]` → logits `[V + 1 + durations]`.

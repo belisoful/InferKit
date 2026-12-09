@@ -183,14 +183,14 @@ final class NFKHybridAttention: Module {
         configuration = c
         rope = RoPE(dimensions: max(c.rotaryDimensions, 1), traditional: false, base: c.ropeTheta)
         let queries = c.headCount * c.headDimensions
-        _queryProjection.wrappedValue = Linear(c.hiddenSize,
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize,
                                                c.gatesAttentionOutput ? queries * 2 : queries,
                                                bias: false)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                              bias: false)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                                bias: false)
-        _outputProjection.wrappedValue = Linear(queries, c.hiddenSize, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(queries, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKHybridNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         _keyNorm.wrappedValue = NFKHybridNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         super.init()
@@ -302,11 +302,11 @@ final class NFKHybridLinearAttention: Module {
 
     init(_ c: NFKMLXHybridConfiguration) {
         configuration = c
-        _qkvProjection.wrappedValue = Linear(c.hiddenSize, c.linearQKVWidth, bias: false)
-        _gateProjection.wrappedValue = Linear(c.hiddenSize, c.linearValueWidth, bias: false)
-        _decayProjection.wrappedValue = Linear(c.hiddenSize, c.linearValueHeadCount, bias: false)
-        _writeProjection.wrappedValue = Linear(c.hiddenSize, c.linearValueHeadCount, bias: false)
-        _outputProjection.wrappedValue = Linear(c.linearValueWidth, c.hiddenSize, bias: false)
+        _qkvProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearQKVWidth, bias: false)
+        _gateProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearValueWidth, bias: false)
+        _decayProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearValueHeadCount, bias: false)
+        _writeProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearValueHeadCount, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.linearValueWidth, c.hiddenSize, bias: false)
         // The gated normalization runs over one value head's channels.
         _norm.wrappedValue = RMSNorm(dimensions: c.linearValueHeadDimensions, eps: c.rmsEpsilon)
         // Depthwise over the fused projection: one filter per channel.
@@ -600,7 +600,7 @@ public final class NFKMLXHybridLanguageNet: Module {
         _model.wrappedValue = NFKHybridCore(c)
         // A tied release ships no `lm_head.weight`: the embedding matrix is the output projection.
         _lmHead.wrappedValue = c.tiesWordEmbeddings
-            ? nil : Linear(c.hiddenSize, c.vocabularySize, bias: false)
+            ? nil : NFKTrainingLinear(c.hiddenSize, c.vocabularySize, bias: false)
         super.init()
     }
 

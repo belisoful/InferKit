@@ -164,10 +164,10 @@ final class NFKWanAnimateSelfAttention: Module {
     init(_ config: NFKMLXWanAnimateConfiguration) {
         self.heads = config.heads
         self.headDim = config.headDim
-        _toQ.wrappedValue = Linear(config.dim, config.dim)
-        _toK.wrappedValue = Linear(config.dim, config.dim)
-        _toV.wrappedValue = Linear(config.dim, config.dim)
-        _toOut.wrappedValue = [Linear(config.dim, config.dim)]
+        _toQ.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+        _toK.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+        _toV.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+        _toOut.wrappedValue = [NFKTrainingLinear(config.dim, config.dim)]
         _normQ.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.eps)
         _normK.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.eps)
     }
@@ -202,15 +202,15 @@ final class NFKWanAnimateCrossAttention: Module {
     init(_ config: NFKMLXWanAnimateConfiguration) {
         self.heads = config.heads
         self.headDim = config.headDim
-        _toQ.wrappedValue = Linear(config.dim, config.dim)
-        _toK.wrappedValue = Linear(config.dim, config.dim)
-        _toV.wrappedValue = Linear(config.dim, config.dim)
-        _toOut.wrappedValue = [Linear(config.dim, config.dim)]
+        _toQ.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+        _toK.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+        _toV.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+        _toOut.wrappedValue = [NFKTrainingLinear(config.dim, config.dim)]
         _normQ.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.eps)
         _normK.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.eps)
         if config.useImageEmbedding {
-            _addK.wrappedValue = Linear(config.dim, config.dim)
-            _addV.wrappedValue = Linear(config.dim, config.dim)
+            _addK.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
+            _addV.wrappedValue = NFKTrainingLinear(config.dim, config.dim)
             _normAddedK.wrappedValue = RMSNorm(dimensions: config.dim, eps: config.eps)
         }
     }
@@ -256,7 +256,7 @@ final class NFKWanAnimateBlock: Module {
         _crossAttention.wrappedValue = NFKWanAnimateCrossAttention(config)
         _norm3.wrappedValue = NFKLayerNorm(dimensions: config.dim, eps: config.eps,
                                            affine: config.crossAttentionNorm)
-        _ffn.wrappedValue = [Linear(config.dim, config.ffnDim), Module(), Linear(config.ffnDim, config.dim)]
+        _ffn.wrappedValue = [NFKTrainingLinear(config.dim, config.ffnDim), Module(), NFKTrainingLinear(config.ffnDim, config.dim)]
         _modulation.wrappedValue = MLXArray.zeros([1, 6, config.dim])
         self.norm1 = LayerNorm(dimensions: config.dim, eps: config.eps, affine: false)
         self.norm2 = LayerNorm(dimensions: config.dim, eps: config.eps, affine: false)
@@ -295,9 +295,9 @@ final class NFKWanAnimateImageProjection: Module {
 
     init(_ config: NFKMLXWanAnimateConfiguration) {
         _proj.wrappedValue = [NFKLayerNorm(dimensions: config.imageDim),
-                              Linear(config.imageDim, config.imageDim),
+                              NFKTrainingLinear(config.imageDim, config.imageDim),
                               Module(),
-                              Linear(config.imageDim, config.dim),
+                              NFKTrainingLinear(config.imageDim, config.dim),
                               NFKLayerNorm(dimensions: config.dim)]
     }
 
@@ -320,7 +320,7 @@ final class NFKWanAnimateHead: Module {
     init(_ config: NFKMLXWanAnimateConfiguration) {
         self.dim = config.dim
         let patch = config.patchSize.reduce(1, *)
-        _head.wrappedValue = Linear(config.dim, patch * config.outChannels)
+        _head.wrappedValue = NFKTrainingLinear(config.dim, patch * config.outChannels)
         _modulation.wrappedValue = MLXArray.zeros([1, 2, config.dim])
         self.norm = LayerNorm(dimensions: config.dim, eps: config.eps, affine: false)
     }
@@ -381,11 +381,11 @@ public final class NFKMLXWanAnimateNet: Module {
                                               outputChannels: config.dim,
                                               kernelSize: IntOrTriple(config.patchSize),
                                               stride: IntOrTriple(config.patchSize))
-        _textEmbedding.wrappedValue = [Linear(config.textDim, config.dim), Module(),
-                                       Linear(config.dim, config.dim)]
-        _timeEmbedding.wrappedValue = [Linear(config.freqDim, config.dim), Module(),
-                                       Linear(config.dim, config.dim)]
-        _timeProjection.wrappedValue = [Module(), Linear(config.dim, 6 * config.dim)]
+        _textEmbedding.wrappedValue = [NFKTrainingLinear(config.textDim, config.dim), Module(),
+                                       NFKTrainingLinear(config.dim, config.dim)]
+        _timeEmbedding.wrappedValue = [NFKTrainingLinear(config.freqDim, config.dim), Module(),
+                                       NFKTrainingLinear(config.dim, config.dim)]
+        _timeProjection.wrappedValue = [Module(), NFKTrainingLinear(config.dim, 6 * config.dim)]
         _imageProjection.wrappedValue = config.useImageEmbedding
             ? NFKWanAnimateImageProjection(config) : nil
         _blocks.wrappedValue = (0 ..< config.layers).map { _ in NFKWanAnimateBlock(config) }

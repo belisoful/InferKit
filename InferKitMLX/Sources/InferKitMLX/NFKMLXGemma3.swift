@@ -158,10 +158,10 @@ final class NFKGemma3Attention: Module {
         ropeBase = fullAttention ? c.ropeTheta : c.ropeLocalTheta
         ropeScale = fullAttention ? 1 / Swift.max(c.ropeScalingFactor, 1) : 1
 
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
-        _outputProjection.wrappedValue = Linear(c.headCount * c.headDimensions, c.hiddenSize, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * c.headDimensions, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKGemma3Norm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         _keyNorm.wrappedValue = NFKGemma3Norm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         super.init()
@@ -213,9 +213,9 @@ final class NFKGemma3FeedForward: Module {
     @ModuleInfo(key: "down_proj") var down: Linear
 
     init(_ c: NFKMLXGemma3Configuration) {
-        _gate.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _up.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _down.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: false)
         super.init()
     }
 

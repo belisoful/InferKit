@@ -205,7 +205,7 @@ final class NFKLayaHeadAttention: Module {
         let bound = 1 / sqrt(Float(dimensions))
         _inputProjectionWeight.wrappedValue = MLXRandom.uniform(low: -bound, high: bound, [3 * dimensions, dimensions])
         _inputProjectionBias.wrappedValue = MLXArray.zeros([3 * dimensions])
-        _outputProjection.wrappedValue = Linear(dimensions, dimensions, bias: true)
+        _outputProjection.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: true)
         super.init()
     }
 
@@ -236,8 +236,8 @@ final class NFKLayaHeadLayer: Module {
     init(dimensions: Int, heads: Int, dropout: NFKLayaHeadDropout) {
         self.dropout = dropout
         _attention.wrappedValue = NFKLayaHeadAttention(dimensions: dimensions, heads: heads, dropout: dropout)
-        _linear1.wrappedValue = Linear(dimensions, 4 * dimensions, bias: true)
-        _linear2.wrappedValue = Linear(4 * dimensions, dimensions, bias: true)
+        _linear1.wrappedValue = NFKTrainingLinear(dimensions, 4 * dimensions, bias: true)
+        _linear2.wrappedValue = NFKTrainingLinear(4 * dimensions, dimensions, bias: true)
         _norm1.wrappedValue = LayerNorm(dimensions: dimensions, eps: 1e-5)
         _norm2.wrappedValue = LayerNorm(dimensions: dimensions, eps: 1e-5)
         super.init()
@@ -323,8 +323,8 @@ public final class NFKMLXLayaNet: Module {
         _encoder.wrappedValue = NFKModernBertModel(c.encoder)
         _head.wrappedValue = NFKLayaHead(dimensions: d, heads: c.headDimensions, count: c.headLayers)
         _typeEmbedding.wrappedValue = Embedding(embeddingCount: 3, dimensions: d)
-        _scorer.wrappedValue = [LayerNorm(dimensions: d, eps: 1e-5), Linear(d, d, bias: true), NFKLayaGELU(), Linear(d, 1, bias: true)]
-        _actHead.wrappedValue = [Linear(d + 4, 256, bias: true), NFKLayaGELU(), Linear(256, 2, bias: true)]
+        _scorer.wrappedValue = [LayerNorm(dimensions: d, eps: 1e-5), NFKTrainingLinear(d, d, bias: true), NFKLayaGELU(), NFKTrainingLinear(d, 1, bias: true)]
+        _actHead.wrappedValue = [NFKTrainingLinear(d + 4, 256, bias: true), NFKLayaGELU(), NFKTrainingLinear(256, 2, bias: true)]
         _temperature.wrappedValue = MLXArray.ones([3])
         super.init()
         train(false)

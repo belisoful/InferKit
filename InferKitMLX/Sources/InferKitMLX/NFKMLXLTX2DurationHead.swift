@@ -57,10 +57,10 @@ final class NFKLTX2DurationPooler: Module {
     init(hidden: Int, queries: Int, heads: Int) {
         self.heads = heads
         _queryTokens.wrappedValue = MLXArray.zeros([queries, hidden])
-        _toQ.wrappedValue = Linear(hidden, hidden)
-        _toK.wrappedValue = Linear(hidden, hidden)
-        _toV.wrappedValue = Linear(hidden, hidden)
-        _toOut.wrappedValue = Linear(hidden, hidden)
+        _toQ.wrappedValue = NFKTrainingLinear(hidden, hidden)
+        _toK.wrappedValue = NFKTrainingLinear(hidden, hidden)
+        _toV.wrappedValue = NFKTrainingLinear(hidden, hidden)
+        _toOut.wrappedValue = NFKTrainingLinear(hidden, hidden)
     }
 
     func callAsFunction(_ tokens: MLXArray) -> MLXArray {
@@ -91,14 +91,14 @@ public final class NFKMLXLTX2DurationHeadNet: Module {
 
     public init(_ c: NFKMLXLTX2DurationHeadConfiguration) {
         configuration = c
-        _videoInputProj.wrappedValue = Linear(c.videoCrossAttentionDim, c.poolerHiddenDim)
+        _videoInputProj.wrappedValue = NFKTrainingLinear(c.videoCrossAttentionDim, c.poolerHiddenDim)
         _videoModalityEmbedding.wrappedValue = MLXArray.zeros([c.poolerHiddenDim])
-        _audioInputProj.wrappedValue = Linear(c.audioCrossAttentionDim, c.poolerHiddenDim)
+        _audioInputProj.wrappedValue = NFKTrainingLinear(c.audioCrossAttentionDim, c.poolerHiddenDim)
         _audioModalityEmbedding.wrappedValue = MLXArray.zeros([c.poolerHiddenDim])
         _pooler.wrappedValue = NFKLTX2DurationPooler(hidden: c.poolerHiddenDim, queries: c.queries,
                                                      heads: c.poolerHeads)
-        _mlpHidden.wrappedValue = Linear(c.poolerHiddenDim * c.queries, c.mlpHiddenDim)
-        _mlpOut.wrappedValue = Linear(c.mlpHiddenDim, 1)
+        _mlpHidden.wrappedValue = NFKTrainingLinear(c.poolerHiddenDim * c.queries, c.mlpHiddenDim)
+        _mlpOut.wrappedValue = NFKTrainingLinear(c.mlpHiddenDim, 1)
     }
 
     /// The predicted duration in seconds `[B]` from either or both connector outputs, cast to the head's type.

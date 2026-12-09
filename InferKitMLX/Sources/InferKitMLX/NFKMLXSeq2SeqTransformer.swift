@@ -358,10 +358,10 @@ final class NFKSeq2SeqAttention: Module {
         heads = c.heads
         headDim = c.headDim
         self.rates = rates
-        _qProj.wrappedValue = Linear(c.dModel, c.dModel)
-        _kProj.wrappedValue = Linear(keyValueWidth ?? c.dModel, c.dModel)
-        _vProj.wrappedValue = Linear(keyValueWidth ?? c.dModel, c.dModel)
-        _outProj.wrappedValue = Linear(c.dModel, c.dModel)
+        _qProj.wrappedValue = NFKTrainingLinear(c.dModel, c.dModel)
+        _kProj.wrappedValue = NFKTrainingLinear(keyValueWidth ?? c.dModel, c.dModel)
+        _vProj.wrappedValue = NFKTrainingLinear(keyValueWidth ?? c.dModel, c.dModel)
+        _outProj.wrappedValue = NFKTrainingLinear(c.dModel, c.dModel)
     }
 
     private func split(_ t: MLXArray) -> MLXArray {
@@ -412,8 +412,8 @@ final class NFKSeq2SeqEncoderLayer: Module {
         self.rates = rates
         _selfAttn.wrappedValue = NFKSeq2SeqAttention(c, rates: rates)
         _selfAttnLayerNorm.wrappedValue = LayerNorm(dimensions: c.dModel, eps: c.layerNormEps)
-        _fc1.wrappedValue = Linear(c.dModel, c.encoderFFDim)
-        _fc2.wrappedValue = Linear(c.encoderFFDim, c.dModel)
+        _fc1.wrappedValue = NFKTrainingLinear(c.dModel, c.encoderFFDim)
+        _fc2.wrappedValue = NFKTrainingLinear(c.encoderFFDim, c.dModel)
         _finalLayerNorm.wrappedValue = LayerNorm(dimensions: c.dModel, eps: c.layerNormEps)
     }
 
@@ -463,8 +463,8 @@ final class NFKSeq2SeqDecoderLayer: Module {
         _selfAttnLayerNorm.wrappedValue = LayerNorm(dimensions: c.dModel, eps: c.layerNormEps)
         _encoderAttn.wrappedValue = NFKSeq2SeqAttention(c, rates: rates, keyValueWidth: c.crossAttentionWidth)
         _encoderAttnLayerNorm.wrappedValue = LayerNorm(dimensions: c.dModel, eps: c.layerNormEps)
-        _fc1.wrappedValue = Linear(c.dModel, c.decoderFFDim)
-        _fc2.wrappedValue = Linear(c.decoderFFDim, c.dModel)
+        _fc1.wrappedValue = NFKTrainingLinear(c.dModel, c.decoderFFDim)
+        _fc2.wrappedValue = NFKTrainingLinear(c.decoderFFDim, c.dModel)
         _finalLayerNorm.wrappedValue = LayerNorm(dimensions: c.dModel, eps: c.layerNormEps)
     }
 
@@ -574,7 +574,7 @@ public final class NFKMLXSeq2SeqNet: Module {
         }
         _decoder.wrappedValue = NFKSeq2SeqDecoder(configuration, rates: rates)
         if configuration.untiedOutputProjection {
-            _lmHead.wrappedValue = Linear(configuration.dModel, configuration.vocabularySize, bias: false)
+            _lmHead.wrappedValue = NFKTrainingLinear(configuration.dModel, configuration.vocabularySize, bias: false)
         }
         if configuration.finalLogitsBias {
             _finalLogitsBias.wrappedValue = MLXArray.zeros([1, configuration.vocabularySize])

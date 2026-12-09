@@ -39,7 +39,7 @@ public final class NFKGemma3nMultimodalEmbedder: Module {
         _embedding.wrappedValue = Embedding(embeddingCount: vocabularySize, dimensions: hiddenSize)
         _hardNorm.wrappedValue = NFKGemma3nNorm(dimensions: hiddenSize, eps: eps)
         _softNorm.wrappedValue = NFKGemma3nNorm(dimensions: hiddenSize, eps: eps)
-        _projection.wrappedValue = Linear(hiddenSize, textHiddenSize, bias: false)
+        _projection.wrappedValue = NFKTrainingLinear(hiddenSize, textHiddenSize, bias: false)
         // The closing normalization carries no weight, so the checkpoint has no tensor for it.
         _postNorm.wrappedValue = NFKGemma3nNorm(dimensions: textHiddenSize, eps: eps, scaled: false)
         super.init()

@@ -737,6 +737,7 @@ The figures have three limits:
 - ``NFKMLXTrainingCheckpoint``
 - ``NFKMLXTrainingStep``
 - ``NFKMLXTrainingPrecision``
+- ``NFKMLXChunkedProducts``
 - ``NFKMLXGradientAccumulation``
 - ``NFKMLXResumableOptimizer``
 - ``NFKMLXAdam``

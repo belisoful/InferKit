@@ -241,8 +241,8 @@ final class NFKTrellisSparseResidualBlock: Module {
         _norm1.wrappedValue = LayerNorm(dimensions: channels, eps: 1e-6)
         _conv1.wrappedValue = NFKTrellisSparseConvolutionSlot(inputChannels: channels, outputChannels: outputChannels, kernel: 3)
         _conv2.wrappedValue = NFKTrellisSparseConvolutionSlot(inputChannels: outputChannels, outputChannels: outputChannels, kernel: 3)
-        _embedding.wrappedValue = [NFKTrellisSlot(), Linear(embeddingWidth, outputChannels * 2)]
-        _skip.wrappedValue = channels == outputChannels ? nil : Linear(channels, outputChannels)
+        _embedding.wrappedValue = [NFKTrellisSlot(), NFKTrainingLinear(embeddingWidth, outputChannels * 2)]
+        _skip.wrappedValue = channels == outputChannels ? nil : NFKTrainingLinear(channels, outputChannels)
     }
 
     var modulationLinear: Linear { embedding[1] as! Linear }
@@ -305,7 +305,7 @@ public final class NFKMLXTrellisLatentFlow: Module {
         self.configuration = configuration
         let width = configuration.flowWidth, io = configuration.latentFlowIOWidth
         _timestepEmbedder.wrappedValue = NFKTrellisTimestepEmbedder(width: width, frequencyWidth: configuration.frequencyWidth)
-        _inputLayer.wrappedValue = Linear(configuration.latentChannels, io)
+        _inputLayer.wrappedValue = NFKTrainingLinear(configuration.latentChannels, io)
         let same = configuration.latentFlowIOBlocks - 1
         _inputBlocks.wrappedValue = (0 ..< same).map { _ in
             NFKTrellisSparseResidualBlock(channels: io, outputChannels: io, embeddingWidth: width, resampling: .none)
@@ -319,7 +319,7 @@ public final class NFKMLXTrellisLatentFlow: Module {
         ] + (0 ..< same).map { _ in
             NFKTrellisSparseResidualBlock(channels: io * 2, outputChannels: io, embeddingWidth: width, resampling: .none)
         }
-        _outputLayer.wrappedValue = Linear(io, configuration.latentChannels)
+        _outputLayer.wrappedValue = NFKTrainingLinear(io, configuration.latentChannels)
     }
 
     /// The velocity `[N, latentChannels]` at latent features `x` `[N, latentChannels]` on `coordinates`
@@ -389,8 +389,8 @@ final class NFKTrellisWindowedAttention: Module {
         self.heads = heads
         self.size = size
         self.shift = shift
-        _toQKV.wrappedValue = Linear(width, width * 3)
-        _toOut.wrappedValue = Linear(width, width)
+        _toQKV.wrappedValue = NFKTrainingLinear(width, width * 3)
+        _toOut.wrappedValue = NFKTrainingLinear(width, width)
     }
 
     func callAsFunction(_ x: MLXArray, grid: NFKTrellisVoxelGrid) -> MLXArray {
@@ -479,11 +479,11 @@ public final class NFKMLXTrellisMeshDecoder: Module {
     init(_ configuration: NFKMLXTrellisConfiguration) {
         self.configuration = configuration
         let width = configuration.decoderWidth
-        _inputLayer.wrappedValue = Linear(configuration.latentChannels, width)
+        _inputLayer.wrappedValue = NFKTrainingLinear(configuration.latentChannels, width)
         _blocks.wrappedValue = NFKTrellisDecoderTrunk.blocks(configuration)
         _upsample.wrappedValue = [NFKTrellisSubdivideBlock(channels: width, outputChannels: width / 4),
                                   NFKTrellisSubdivideBlock(channels: width / 4, outputChannels: width / 8)]
-        _outputLayer.wrappedValue = Linear(width / 8, configuration.meshFeatureChannels)
+        _outputLayer.wrappedValue = NFKTrainingLinear(width / 8, configuration.meshFeatureChannels)
     }
 
     /// The mesh features `[64N, meshFeatureChannels]` and their voxels at four times the resolution for
@@ -548,9 +548,9 @@ public final class NFKMLXTrellisGaussianDecoder: Module {
     init(_ configuration: NFKMLXTrellisConfiguration) {
         self.configuration = configuration
         let count = configuration.gaussiansPerVoxel
-        _inputLayer.wrappedValue = Linear(configuration.latentChannels, configuration.decoderWidth)
+        _inputLayer.wrappedValue = NFKTrainingLinear(configuration.latentChannels, configuration.decoderWidth)
         _blocks.wrappedValue = NFKTrellisDecoderTrunk.blocks(configuration)
-        _outputLayer.wrappedValue = Linear(configuration.decoderWidth, count * 14)
+        _outputLayer.wrappedValue = NFKTrainingLinear(configuration.decoderWidth, count * 14)
         _perturbation.wrappedValue = MLXArray.zeros([count, 3])
     }
 

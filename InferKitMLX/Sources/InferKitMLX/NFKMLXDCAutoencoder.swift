@@ -129,11 +129,11 @@ final class NFKDCMultiscaleAttention: Module {
         self.headDim = headDim
         self.heads = headCount
         let inner = headCount * headDim
-        _toQ.wrappedValue = Linear(channels, inner, bias: false)
-        _toK.wrappedValue = Linear(channels, inner, bias: false)
-        _toV.wrappedValue = Linear(channels, inner, bias: false)
+        _toQ.wrappedValue = NFKTrainingLinear(channels, inner, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(channels, inner, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(channels, inner, bias: false)
         _multiscale.wrappedValue = kernels.map { NFKDCMultiscaleProjection(inner: inner, heads: headCount, kernel: $0) }
-        _toOut.wrappedValue = Linear(inner * (1 + kernels.count), channels, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(inner * (1 + kernels.count), channels, bias: false)
         _normOut.wrappedValue = NFKDCRMSNorm(channels)
     }
 

@@ -114,7 +114,7 @@ func sd3TimestepEmbedding(_ timesteps: MLXArray, dimensions: Int, maxPeriod: Flo
 /// `proj`), followed by the tanh-approximate GELU applied in the feed-forward's forward.
 final class NFKSD3GELUProj: Module {
     @ModuleInfo(key: "proj") var proj: Linear
-    init(_ inDim: Int, _ outDim: Int) { _proj.wrappedValue = Linear(inDim, outDim) }
+    init(_ inDim: Int, _ outDim: Int) { _proj.wrappedValue = NFKTrainingLinear(inDim, outDim) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { proj(x) }
 }
 
@@ -128,7 +128,7 @@ final class NFKSD3FeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]                             // [NFKSD3GELUProj, marker, Linear]
 
     init(_ dim: Int) {
-        _net.wrappedValue = [NFKSD3GELUProj(dim, dim * 4), NFKSD3Marker(), Linear(dim * 4, dim)]
+        _net.wrappedValue = [NFKSD3GELUProj(dim, dim * 4), NFKSD3Marker(), NFKTrainingLinear(dim * 4, dim)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -176,8 +176,8 @@ final class NFKSD3MLP: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(_ inDim: Int, _ hiddenDim: Int, _ outDim: Int) {
-        _linear1.wrappedValue = Linear(inDim, hiddenDim)
-        _linear2.wrappedValue = Linear(hiddenDim, outDim)
+        _linear1.wrappedValue = NFKTrainingLinear(inDim, hiddenDim)
+        _linear2.wrappedValue = NFKTrainingLinear(hiddenDim, outDim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.silu(linear1(x))) }
@@ -206,7 +206,7 @@ final class NFKSD3TimeTextEmbed: Module {
 /// with the affine-free normalization applied by the caller. Holds only the `linear`.
 final class NFKSD3AdaLinear: Module {
     @ModuleInfo(key: "linear") var linear: Linear
-    init(_ inDim: Int, _ outDim: Int) { _linear.wrappedValue = Linear(inDim, outDim) }
+    init(_ inDim: Int, _ outDim: Int) { _linear.wrappedValue = NFKTrainingLinear(inDim, outDim) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear(NFKReferenceRounding.silu(x)) }
 }
 
@@ -239,15 +239,15 @@ final class NFKSD3Attention: Module {
         self.hasAdded = added
         self.contextPreOnly = contextPreOnly
         let inner = heads * headDim
-        _toQ.wrappedValue = Linear(dim, inner)
-        _toK.wrappedValue = Linear(dim, inner)
-        _toV.wrappedValue = Linear(dim, inner)
-        _toOut.wrappedValue = [Linear(inner, dim), NFKSD3Marker()]
+        _toQ.wrappedValue = NFKTrainingLinear(dim, inner)
+        _toK.wrappedValue = NFKTrainingLinear(dim, inner)
+        _toV.wrappedValue = NFKTrainingLinear(dim, inner)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, dim), NFKSD3Marker()]
         if added {
-            _addQ.wrappedValue = Linear(dim, inner)
-            _addK.wrappedValue = Linear(dim, inner)
-            _addV.wrappedValue = Linear(dim, inner)
-            _toAddOut.wrappedValue = contextPreOnly ? nil : Linear(inner, dim)
+            _addQ.wrappedValue = NFKTrainingLinear(dim, inner)
+            _addK.wrappedValue = NFKTrainingLinear(dim, inner)
+            _addV.wrappedValue = NFKTrainingLinear(dim, inner)
+            _toAddOut.wrappedValue = contextPreOnly ? nil : NFKTrainingLinear(inner, dim)
         }
         if qkNorm {
             _normQ.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
@@ -408,13 +408,13 @@ public final class NFKMLXSD3TransformerNet: Module {
         self.config = config
         _posEmbed.wrappedValue = NFKSD3PatchEmbed(config)
         _timeTextEmbed.wrappedValue = NFKSD3TimeTextEmbed(config)
-        _contextEmbedder.wrappedValue = Linear(config.jointAttentionDim, config.innerDim)
+        _contextEmbedder.wrappedValue = NFKTrainingLinear(config.jointAttentionDim, config.innerDim)
         _transformerBlocks.wrappedValue = (0 ..< config.numLayers).map { index in
             NFKSD3JointBlock(config, contextPreOnly: index == config.numLayers - 1,
                              useDualAttention: config.dualAttentionLayers.contains(index))
         }
         _normOut.wrappedValue = NFKSD3AdaLinear(config.innerDim, 2 * config.innerDim)
-        _projOut.wrappedValue = Linear(config.innerDim, config.patchOutputDim)
+        _projOut.wrappedValue = NFKTrainingLinear(config.innerDim, config.patchOutputDim)
     }
 
     /// Velocity prediction. `hiddenStates` `[B, C, H, W]`, `encoderHidden` `[B, L, jointDim]`, `pooled`

@@ -39,7 +39,7 @@ public final class NFKMLXQwen3VLRerankerHead: Module {
     /// Builds a head from the released scoring direction, `[dimensions]`.
     public init(direction: MLXArray) {
         self.dimensions = direction.dim(0)
-        self._score.wrappedValue = Linear(direction.dim(0), 1, bias: false)
+        self._score.wrappedValue = NFKTrainingLinear(direction.dim(0), 1, bias: false)
         super.init()
         score.update(parameters: ModuleParameters.unflattened(
             ["weight": direction.reshaped([1, direction.dim(0)])]))

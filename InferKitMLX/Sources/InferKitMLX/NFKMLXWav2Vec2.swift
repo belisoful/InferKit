@@ -191,7 +191,7 @@ final class NFKWav2Vec2FeatureProjection: Module {
     init(_ c: NFKMLXWav2Vec2Configuration) {
         let features = c.convDimensions.last ?? 512
         _norm.wrappedValue = c.featureProjectionLayerNorm ? NFKLayerNorm(dimensions: features, eps: c.layerNormEps) : nil
-        _projection.wrappedValue = Linear(features, c.hiddenSize)
+        _projection.wrappedValue = NFKTrainingLinear(features, c.hiddenSize)
         super.init()
     }
 
@@ -290,10 +290,10 @@ final class NFKWav2Vec2Attention: Module {
 
     init(_ c: NFKMLXWav2Vec2Configuration) {
         heads = c.numAttentionHeads
-        _qProj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _kProj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _vProj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _outProj.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
+        _qProj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _kProj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _vProj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _outProj.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
         super.init()
     }
 
@@ -313,8 +313,8 @@ final class NFKWav2Vec2FeedForward: Module {
     @ModuleInfo(key: "output_dense") var output: Linear
 
     init(_ c: NFKMLXWav2Vec2Configuration) {
-        _intermediate.wrappedValue = Linear(c.hiddenSize, c.intermediateSize)
-        _output.wrappedValue = Linear(c.intermediateSize, c.hiddenSize)
+        _intermediate.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize)
+        _output.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize)
         super.init()
     }
 
@@ -406,7 +406,7 @@ public final class NFKMLXWav2Vec2Net: Module {
         _featureProjection.wrappedValue = NFKWav2Vec2FeatureProjection(configuration)
         _encoder.wrappedValue = NFKWav2Vec2Encoder(configuration)
         _maskedSpecEmbed.wrappedValue = MLXRandom.uniform(low: 0, high: 1, [configuration.hiddenSize])
-        _head.wrappedValue = configuration.vocabularySize.map { Linear(configuration.hiddenSize, $0) }
+        _head.wrappedValue = configuration.vocabularySize.map { NFKTrainingLinear(configuration.hiddenSize, $0) }
         super.init()
     }
 

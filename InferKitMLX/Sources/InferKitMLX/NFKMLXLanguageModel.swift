@@ -935,13 +935,13 @@ final class NFKLMAttention: Module {
         slidingWindow = layer < c.slidingWindows.count ? c.slidingWindows[layer] : nil
         _sinks.wrappedValue = c.attentionSinks ? MLXArray.zeros([c.headCount]) : nil
 
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.headCount * c.headDimensions,
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions,
                                                bias: c.attentionBias)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                              bias: c.attentionBias)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                                bias: c.attentionBias)
-        _outputProjection.wrappedValue = Linear(c.headCount * c.headDimensions, c.hiddenSize,
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * c.headDimensions, c.hiddenSize,
                                                 bias: c.outputProjectionBias)
         // Present exactly when the checkpoint carries them, so a strict load stays strict either way.
         _queryNorm.wrappedValue = c.normalizesQueryAndKey
@@ -1110,9 +1110,9 @@ final class NFKLMFeedForward: NFKLMMLP {
     }
 
     init(hiddenSize: Int, intermediateSize: Int) {
-        _gate.wrappedValue = Linear(hiddenSize, intermediateSize, bias: false)
-        _up.wrappedValue = Linear(hiddenSize, intermediateSize, bias: false)
-        _down.wrappedValue = Linear(intermediateSize, hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(hiddenSize, intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(hiddenSize, intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(intermediateSize, hiddenSize, bias: false)
         super.init()
     }
 
@@ -1363,12 +1363,12 @@ final class NFKLMMixtureFeedForward: NFKLMMLP {
         softmaxesKeptLogits = c.clampedSwiGLU != nil
         sigmoidRouterScale = c.sigmoidRouterScale
         sumsExpertsInFloat32 = c.sumsExpertsInFloat32
-        _router.wrappedValue = Linear(c.hiddenSize, c.expertCount, bias: c.routerBias)
+        _router.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.expertCount, bias: c.routerBias)
         _experts.wrappedValue = NFKLMExperts.make(c)
         _sharedExpert.wrappedValue = c.sharedExpertIntermediateSize > 0
             ? NFKLMFeedForward(hiddenSize: c.hiddenSize, intermediateSize: c.sharedExpertIntermediateSize) : nil
         _sharedExpertGate.wrappedValue = c.sharedExpertIntermediateSize > 0 && c.gatesSharedExpert
-            ? Linear(c.hiddenSize, 1, bias: false) : nil
+            ? NFKTrainingLinear(c.hiddenSize, 1, bias: false) : nil
         _expertBias.wrappedValue = c.sigmoidRouterScale != nil ? MLXArray.zeros([c.expertCount]) : nil
         super.init()
     }
@@ -1505,7 +1505,7 @@ public final class NFKMLXLanguageNet: Module {
         // A tied checkpoint carries no `lm_head.weight`: the embedding matrix is the output
         // projection. Building one anyway would leave it randomly initialized and produce noise.
         _lmHead.wrappedValue = c.tiesWordEmbeddings
-            ? nil : Linear(c.hiddenSize, c.vocabularySize, bias: false)
+            ? nil : NFKTrainingLinear(c.hiddenSize, c.vocabularySize, bias: false)
         super.init()
     }
 

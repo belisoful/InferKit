@@ -166,8 +166,8 @@ final class NFKSwinMlp: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(dimensions: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(dimensions, hidden)
-        _fc2.wrappedValue = Linear(hidden, dimensions)
+        _fc1.wrappedValue = NFKTrainingLinear(dimensions, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, dimensions)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -205,7 +205,7 @@ final class NFKSwinPatchMerging: Module {
     @ModuleInfo(key: "norm") var norm: LayerNorm
 
     init(dimensions: Int) {
-        _reduction.wrappedValue = Linear(4 * dimensions, 2 * dimensions, bias: false)
+        _reduction.wrappedValue = NFKTrainingLinear(4 * dimensions, 2 * dimensions, bias: false)
         _norm.wrappedValue = LayerNorm(dimensions: 4 * dimensions)
     }
 

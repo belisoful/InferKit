@@ -80,7 +80,7 @@ final class NFKGemmaClippableLinear: Module {
     @ParameterInfo(key: "output_max") var outputMaximum: MLXArray?
 
     init(_ inputSize: Int, _ outputSize: Int, clipped: Bool = false) {
-        _linear.wrappedValue = Linear(inputSize, outputSize, bias: false)
+        _linear.wrappedValue = NFKTrainingLinear(inputSize, outputSize, bias: false)
         if clipped {
             _inputMinimum.wrappedValue = MLXArray(-Float.greatestFiniteMagnitude)
             _inputMaximum.wrappedValue = MLXArray(Float.greatestFiniteMagnitude)
@@ -218,7 +218,7 @@ final class NFKGemma4VisionPatchEmbedder: Module {
     @ParameterInfo(key: "position_embedding_table") var positionTable: MLXArray
 
     init(_ c: NFKMLXGemma4VisionConfiguration) {
-        _inputProjection.wrappedValue = Linear(3 * c.patchSize * c.patchSize, c.hiddenSize, bias: false)
+        _inputProjection.wrappedValue = NFKTrainingLinear(3 * c.patchSize * c.patchSize, c.hiddenSize, bias: false)
         _positionTable.wrappedValue = MLXArray.ones([2, c.positionEmbeddingSize, c.hiddenSize])
         super.init()
     }

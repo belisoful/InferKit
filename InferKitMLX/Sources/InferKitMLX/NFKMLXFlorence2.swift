@@ -119,8 +119,8 @@ final class NFKFlorence2MLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(dim: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(dim, hidden)
-        _fc2.wrappedValue = Linear(hidden, dim)
+        _fc1.wrappedValue = NFKTrainingLinear(dim, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, dim)
         super.init()
     }
 
@@ -140,8 +140,8 @@ final class NFKFlorence2WindowAttention: Module {
     init(dim: Int, heads: Int, windowSize: Int, qkvBias: Bool) {
         self.heads = heads
         self.windowSize = windowSize
-        _qkv.wrappedValue = Linear(dim, dim * 3, bias: qkvBias)
-        _proj.wrappedValue = Linear(dim, dim)
+        _qkv.wrappedValue = NFKTrainingLinear(dim, dim * 3, bias: qkvBias)
+        _proj.wrappedValue = NFKTrainingLinear(dim, dim)
         super.init()
     }
 
@@ -192,8 +192,8 @@ final class NFKFlorence2ChannelAttention: Module {
 
     init(dim: Int, groups: Int, qkvBias: Bool) {
         self.groups = groups
-        _qkv.wrappedValue = Linear(dim, dim * 3, bias: qkvBias)
-        _proj.wrappedValue = Linear(dim, dim)
+        _qkv.wrappedValue = NFKTrainingLinear(dim, dim * 3, bias: qkvBias)
+        _proj.wrappedValue = NFKTrainingLinear(dim, dim)
         super.init()
     }
 

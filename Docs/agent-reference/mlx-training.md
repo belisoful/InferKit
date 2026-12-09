@@ -191,6 +191,39 @@ gap (`NFKMLXTripoSGTrainingTests.testTheAttentionBackwardMatchesItsFloor`, recor
 `IK_PARITY_TRIPOSG_FLOOR_ATTENTION`). The row term Σ dP · P is formed from the recomputed probabilities, which
 keeps it consistent with them, and stays as it is.
 
+**The linear layers' products can sum in chunks while a model trains (2026-12-07; off by default,
+2026-12-08).** MLX's float32 matrix product adds a contraction into one running sum per output. TripoSG's
+LoRA objective (190 seams, held by the signed-rank test against 27 summation-order reruns of the reference)
+sits at z 1.94 under it, just inside the bar; computing every linear in float64 earlier halved block 20's
+excess, which placed the remainder in the linear products. `NFKMLXChunkedProducts` sums each float32 product
+64 terms at a time and adds the chunks in a pairwise tree, in the forward and in both products of the
+backward (a custom VJP). Under it the objective's z is −7.19, no seam lies beyond the widest rerun, and the
+gradients' distance from float64 falls to 0.55 times (conditioned case) and 0.06 times (drop case).
+
+- `NFKMLXChunkedProducts.isEnabled` is false by default. The memory below decided it: TripoSG passes its
+  bar without the chunking, and a large float32 backward would pay several GB.
+- `NFKMLXTrainer.train` runs its steps in the scope (`NFKMLXChunkedProducts.isTraining`), so with the switch
+  on every recipe takes it. A test that forms the gradients itself opens the scope with
+  `NFKMLXChunkedProducts.training { }` to compute what the recipe computes.
+- The models build their linear layers as `NFKTrainingLinear`, which takes the chunked product in the
+  scope and MLXNN's otherwise. `NFKLinear`, which loading puts in place of each biased one, keeps its
+  half-precision single-row rounding and chunks the same way. `NFKMLXLoRALinear` and Phi-4-multimodal's
+  mixture LoRA chunk their base product and both adapter products; `NFKMLXAdaptedLinear` chunks its base
+  product, and a held adapter's detour keeps MLX's. A new model builds `NFKTrainingLinear`, never MLXNN's
+  `Linear`.
+- A half-precision product, a product whose three contractions (K in the forward, N in the input gradient,
+  the rows in the weight gradient) are each at most 64 terms, and a quantized base keep MLX's product.
+  Inference never chunks. A LoRA up-projection contracts over its rank in the forward and over the output
+  channels in its input gradient, so it chunks.
+- Memory: each chunk allocates a partial the size of the product's output. MLX releases a buffer only when
+  its command buffer completes, and its evaluation queues a product's chunks well ahead of the GPU, so a
+  product holds most of its partials at once (`depends` on the running sums orders the chunks and does not
+  bound them). Measured on one product: 124 of 128 partials of 4 MB (496 MB), 207 of 256, all 64 of 16 MB
+  (1 GB); with MLX's memory limit 64 MB above the operands, evaluation waits and peaks at 120 MB. TripoSG's
+  float32 objective pass peaks at 15.4 GB with the chunking, against 13.3 GB with MLX's product and 17.4 GB
+  for a test-only version without the `depends` ordering. The recipe's 16 GB-tier runs (half precision, an
+  8-bit base) keep MLX's product (3.96 GB peak).
+
 **The schedule is the reference's too.** `NFKMLXTrainer.train(…learningRateSchedule:)` multiplies every
 group's base rate by an `NFKMLXLearningRateSchedule` before each step and restores the rates when the
 run ends. A `MultiOptimizer`'s groups keep their ratios. The schedules are the references' own formulas,

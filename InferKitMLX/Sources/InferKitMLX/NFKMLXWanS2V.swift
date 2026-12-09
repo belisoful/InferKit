@@ -109,7 +109,7 @@ final class NFKWanS2VMotionEncoder: Module {
         _conv1Global.wrappedValue = NFKWanS2VCausalConv(inDim, hidden / 4)
         _conv2.wrappedValue = NFKWanS2VCausalConv(hidden / 4, hidden / 2, stride: 2)
         _conv3.wrappedValue = NFKWanS2VCausalConv(hidden / 2, hidden, stride: 2)
-        _finalLinear.wrappedValue = Linear(hidden, hidden)
+        _finalLinear.wrappedValue = NFKTrainingLinear(hidden, hidden)
         _paddingTokens.wrappedValue = MLXArray.zeros([1, 1, 1, hidden])
     }
 
@@ -164,10 +164,10 @@ final class NFKWanS2VAudioAttention: Module {
 
     init(dim: Int, heads: Int, eps: Float) {
         self.heads = heads
-        _q.wrappedValue = Linear(dim, dim)
-        _k.wrappedValue = Linear(dim, dim)
-        _v.wrappedValue = Linear(dim, dim)
-        _o.wrappedValue = Linear(dim, dim)
+        _q.wrappedValue = NFKTrainingLinear(dim, dim)
+        _k.wrappedValue = NFKTrainingLinear(dim, dim)
+        _v.wrappedValue = NFKTrainingLinear(dim, dim)
+        _o.wrappedValue = NFKTrainingLinear(dim, dim)
         _normQ.wrappedValue = RMSNorm(dimensions: dim, eps: eps)
         _normK.wrappedValue = RMSNorm(dimensions: dim, eps: eps)
     }
@@ -188,7 +188,7 @@ final class NFKWanS2VAudioAttention: Module {
 final class NFKWanS2VAdaLayerNorm: Module {
     @ModuleInfo(key: "linear") var linear: Linear
 
-    init(dim: Int) { _linear.wrappedValue = Linear(dim, 2 * dim) }
+    init(dim: Int) { _linear.wrappedValue = NFKTrainingLinear(dim, 2 * dim) }
 
     /// `x` `[F, N, dim]`, `embedding` `[F, dim]`.
     func callAsFunction(_ x: MLXArray, embedding: MLXArray) -> MLXArray {
@@ -270,7 +270,7 @@ public final class NFKMLXWanS2VNet: Module {
         _conditionEmbedder.wrappedValue = NFKWanConditionEmbedder(base)
         _blocks.wrappedValue = (0 ..< base.layers).map { _ in NFKWanBlock(base) }
         _scaleShiftTable.wrappedValue = MLXArray.zeros([1, 2, base.innerDim])
-        _projOut.wrappedValue = Linear(base.innerDim, base.outChannels * base.patchSize.reduce(1, *))
+        _projOut.wrappedValue = NFKTrainingLinear(base.innerDim, base.outChannels * base.patchSize.reduce(1, *))
         _condEncoder.wrappedValue = Conv3d(inputChannels: configuration.conditionChannels, outputChannels: base.innerDim,
                                            kernelSize: patch, stride: patch)
         _audioEncoder.wrappedValue = NFKWanS2VAudioEncoder(configuration)

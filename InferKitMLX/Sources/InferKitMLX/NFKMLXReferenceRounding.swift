@@ -487,15 +487,23 @@ final class NFKConv1d: Conv1d {
     }
 }
 
-/// MLXNN's biased `Linear`, rounding once on a half-precision single row as torch's `linear` does.
+/// MLXNN's `Linear` as the models build it: while a model trains, a float32 product sums in
+/// ``NFKMLXChunkedProducts``' chunks. Every other input takes MLXNN's path unchanged.
+class NFKTrainingLinear: Linear {
+    override func callAsFunction(_ x: MLXArray) -> MLXArray {
+        NFKMLXChunkedProducts.linear(x, weight: weight, bias: bias) ?? super.callAsFunction(x)
+    }
+}
+
+/// A biased linear layer rounding once on a half-precision single row, as torch's `linear` does.
 /// MLX's `addmm` on one row takes a matrix-vector kernel that rounds the product and then the bias;
 /// from two rows it rounds once. A single row is doubled and the first copy kept, which reads the
 /// weight once. A layer of a language decoder (``takesRowKernel``) instead takes ``rowProduct(_:weight:bias:)``
 /// on a single GPU row, a matrix-vector kernel that rounds once and reads the weight at the matrix-vector
-/// kernel's bandwidth, which is what a decode step reads. Every other input takes MLXNN's path unchanged.
-/// ``NFKMLXWeights/apply(_:to:strict:verifyShapes:)`` puts this in place of every plain biased `Linear`
-/// it loads.
-final class NFKLinear: Linear {
+/// kernel's bandwidth, which is what a decode step reads. Every other input takes `NFKTrainingLinear`'s path.
+/// ``NFKMLXWeights/apply(_:to:strict:verifyShapes:)`` puts this in place of every plain biased `Linear` and
+/// `NFKTrainingLinear` it loads.
+final class NFKLinear: NFKTrainingLinear {
     /// Whether a single row this layer accepts takes ``rowProduct(_:weight:bias:)``. The kernel sums in
     /// another order than the doubled row's matrix-matrix kernel, so it moves a sum across a rounding boundary
     /// in about one output of a hundred; only a language decoder's layers take it.
@@ -514,9 +522,9 @@ final class NFKLinear: Linear {
         return doubled[0 ..< 1].reshaped(shape)
     }
 
-    /// `module` with each plain biased `Linear` under it replaced by one of these on the same arrays,
-    /// keeping its training mode and its frozen parameters frozen. Each is placed through the module
-    /// that owns it, since MLX rebuilds a mixed module array wrongly from a whole-tree update. A layer
+    /// `module` with each plain biased `Linear` or `NFKTrainingLinear` under it replaced by one of these on
+    /// the same arrays, keeping its training mode and its frozen parameters frozen. Each is placed through the
+    /// module that owns it, since MLX rebuilds a mixed module array wrongly from a whole-tree update. A layer
     /// reached by two paths gets one replacement, so a shared layer stays shared. Each layer under a
     /// language decoder takes the row kernel (``takesRowKernel``).
     static func adopt(in module: Module) {
@@ -530,7 +538,8 @@ final class NFKLinear: Linear {
                 adopted.takesRowKernel = adopted.takesRowKernel || inDecoder(path)
                 continue
             }
-            guard type(of: child) == Linear.self, let linear = child as? Linear, linear.bias != nil else { continue }
+            guard type(of: child) == Linear.self || type(of: child) == NFKTrainingLinear.self,
+                  let linear = child as? Linear, linear.bias != nil else { continue }
             let replacement = replaced[ObjectIdentifier(linear)] ?? {
                 let made = NFKLinear(weight: linear.weight, bias: linear.bias)
                 made.train(linear.training)

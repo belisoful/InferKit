@@ -617,9 +617,9 @@ final class NFKDeepSeekExpert: Module {
     let servedBlock: Int?
 
     init(hiddenSize: Int, intermediateSize: Int, limit: Float, servedBlock: Int? = nil) {
-        _gate.wrappedValue = Linear(hiddenSize, intermediateSize, bias: false)
-        _down.wrappedValue = Linear(intermediateSize, hiddenSize, bias: false)
-        _up.wrappedValue = Linear(hiddenSize, intermediateSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(hiddenSize, intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(intermediateSize, hiddenSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(hiddenSize, intermediateSize, bias: false)
         self.limit = limit
         self.servedBlock = servedBlock
         super.init()
@@ -629,9 +629,9 @@ final class NFKDeepSeekExpert: Module {
     /// A paged mixture decodes an expert as it is routed to, and allocating the zeros first would
     /// cost the decoded weight's full size a second time.
     init(gate: MLXArray, down: MLXArray, up: MLXArray, limit: Float, servedBlock: Int? = nil) {
-        _gate.wrappedValue = Linear(weight: gate)
-        _down.wrappedValue = Linear(weight: down)
-        _up.wrappedValue = Linear(weight: up)
+        _gate.wrappedValue = NFKTrainingLinear(weight: gate)
+        _down.wrappedValue = NFKTrainingLinear(weight: down)
+        _up.wrappedValue = NFKTrainingLinear(weight: up)
         self.limit = limit
         self.servedBlock = servedBlock
         super.init()
@@ -779,12 +779,12 @@ final class NFKDeepSeekAttention: Module {
                                  theta: compressed ? c.compressRopeTheta : c.ropeTheta,
                                  scaling: compressed || !c.compressedLayersRotateAtCompressedBase
                                      ? c.ropeScaling : nil)
-        _queryDown.wrappedValue = Linear(c.hiddenSize, c.queryLoRARank, bias: false)
-        _queryUp.wrappedValue = Linear(c.queryLoRARank, c.headCount * c.headDimensions, bias: false)
-        _latentKeyValue.wrappedValue = Linear(c.hiddenSize, c.headDimensions, bias: false)
-        _outputDown.wrappedValue = Linear(c.headCount * c.headDimensions / c.outputGroups,
+        _queryDown.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.queryLoRARank, bias: false)
+        _queryUp.wrappedValue = NFKTrainingLinear(c.queryLoRARank, c.headCount * c.headDimensions, bias: false)
+        _latentKeyValue.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headDimensions, bias: false)
+        _outputDown.wrappedValue = NFKTrainingLinear(c.headCount * c.headDimensions / c.outputGroups,
                                           c.outputGroups * c.outputLoRARank, bias: false)
-        _outputUp.wrappedValue = Linear(c.outputGroups * c.outputLoRARank, c.hiddenSize, bias: false)
+        _outputUp.wrappedValue = NFKTrainingLinear(c.outputGroups * c.outputLoRARank, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKDeepSeekRMSNorm(dimensions: c.queryLoRARank, eps: c.rmsEpsilon)
         _latentNorm.wrappedValue = NFKDeepSeekRMSNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         _sink.wrappedValue = MLXArray.zeros([c.headCount])
@@ -1246,7 +1246,7 @@ public final class NFKMLXDeepSeekNet: Module {
             NFKDeepSeekBlock(c, layer: $0, expertStore: store, pagingNgramTable: paging.ngramTables)
         }
         _norm.wrappedValue = NFKDeepSeekRMSNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
-        _head.wrappedValue = Linear(c.hiddenSize, c.vocabularySize, bias: false)
+        _head.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.vocabularySize, bias: false)
         _headConnection.wrappedValue = c.collapsesThroughLearnedHead
             ? NFKDeepSeekHyperHead(copies: c.hyperConnectionCopies, hiddenSize: c.hiddenSize,
                                    epsilon: c.hyperConnectionEpsilon, normEpsilon: c.rmsEpsilon)
@@ -1933,8 +1933,8 @@ final class NFKDeepSeekCompressor: Module {
         ropeHeadDimensions = c.ropeHeadDimensions
         overlaps = ratio == 4
         let width = (overlaps ? 2 : 1) * headDimensions
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, width, bias: false)
-        _scoreProjection.wrappedValue = ratio > 1 ? Linear(c.hiddenSize, width, bias: false) : nil
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, width, bias: false)
+        _scoreProjection.wrappedValue = ratio > 1 ? NFKTrainingLinear(c.hiddenSize, width, bias: false) : nil
         _norm.wrappedValue = NFKDeepSeekRMSNorm(dimensions: headDimensions, eps: c.rmsEpsilon)
         _positionBias.wrappedValue = c.compressorHasPositionBias
             ? MLXArray.zeros([ratio, width]) : nil
@@ -2129,13 +2129,13 @@ final class NFKDeepSeekIndexer: Module {
         // the attention rotated, so the two cannot disagree about the base.
         rope = shared ?? NFKDeepSeekRotary(width: c.ropeHeadDimensions, theta: c.ropeTheta,
                                            scaling: c.ropeScaling)
-        _queryUp.wrappedValue = Linear(c.queryLoRARank, c.indexHeadCount * c.indexHeadDimensions,
+        _queryUp.wrappedValue = NFKTrainingLinear(c.queryLoRARank, c.indexHeadCount * c.indexHeadDimensions,
                                        bias: false)
-        _headWeights.wrappedValue = Linear(c.hiddenSize, c.indexHeadCount, bias: false)
+        _headWeights.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.indexHeadCount, bias: false)
         if derivesKeysFromCompressor {
             _compressor.wrappedValue = nil
             _keyProjection.wrappedValue = ownsKeys
-                ? Linear(c.headDimensions, c.indexHeadDimensions, bias: false) : nil
+                ? NFKTrainingLinear(c.headDimensions, c.indexHeadDimensions, bias: false) : nil
             _keyNorm.wrappedValue = ownsKeys
                 ? NFKDeepSeekRMSNorm(dimensions: c.indexHeadDimensions, eps: c.rmsEpsilon) : nil
         } else {

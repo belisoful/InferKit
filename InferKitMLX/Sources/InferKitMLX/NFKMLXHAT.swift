@@ -140,8 +140,8 @@ final class NFKHATMlp: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(dimensions: Int, hidden: Int) {
-        _fc1.wrappedValue = Linear(dimensions, hidden)
-        _fc2.wrappedValue = Linear(hidden, dimensions)
+        _fc1.wrappedValue = NFKTrainingLinear(dimensions, hidden)
+        _fc2.wrappedValue = NFKTrainingLinear(hidden, dimensions)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
@@ -219,9 +219,9 @@ final class NFKHATOverlapBlock: Module {
         let dimensions = configuration.dimensions
         let stride = windowSize + overlapWindowSize - 1
         _norm1.wrappedValue = LayerNorm(dimensions: dimensions)
-        _qkv.wrappedValue = Linear(dimensions, dimensions * 3)
+        _qkv.wrappedValue = NFKTrainingLinear(dimensions, dimensions * 3)
         _biasTable.wrappedValue = NFKCodeFormerOps.parameter([stride * stride, configuration.heads])
-        _proj.wrappedValue = Linear(dimensions, dimensions)
+        _proj.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
         _norm2.wrappedValue = LayerNorm(dimensions: dimensions)
         _mlp.wrappedValue = NFKHATMlp(dimensions: dimensions,
                                       hidden: Int(Float(dimensions) * configuration.mlpRatio))

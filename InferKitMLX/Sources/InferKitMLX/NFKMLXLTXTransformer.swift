@@ -62,7 +62,7 @@ final class NFKLTXTimeEmbed: Module {
 
     init(_ innerDim: Int) {
         _emb.wrappedValue = NFKLTXTimestepMLP(innerDim)
-        _linear.wrappedValue = Linear(innerDim, 6 * innerDim)
+        _linear.wrappedValue = NFKTrainingLinear(innerDim, 6 * innerDim)
     }
 
     /// A timestep → `(temb [B, 6·inner], embedded [B, inner])`.
@@ -87,8 +87,8 @@ final class NFKLTXLinearAct: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(_ inDim: Int, _ hidden: Int, _ outDim: Int) {
-        _linear1.wrappedValue = Linear(inDim, hidden)
-        _linear2.wrappedValue = Linear(hidden, outDim)
+        _linear1.wrappedValue = NFKTrainingLinear(inDim, hidden)
+        _linear2.wrappedValue = NFKTrainingLinear(hidden, outDim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.silu(linear1(x))) }
@@ -101,8 +101,8 @@ final class NFKLTXCaptionProjection: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(_ captionChannels: Int, _ innerDim: Int) {
-        _linear1.wrappedValue = Linear(captionChannels, innerDim)
-        _linear2.wrappedValue = Linear(innerDim, innerDim)
+        _linear1.wrappedValue = NFKTrainingLinear(captionChannels, innerDim)
+        _linear2.wrappedValue = NFKTrainingLinear(innerDim, innerDim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.geluTanh(linear1(x))) }
@@ -180,10 +180,10 @@ final class NFKLTXAttention: Module {
         self.heads = heads
         self.headDim = headDim
         let inner = heads * headDim
-        _toQ.wrappedValue = Linear(queryDim, inner)
-        _toK.wrappedValue = Linear(contextDim, inner)
-        _toV.wrappedValue = Linear(contextDim, inner)
-        _toOut.wrappedValue = [Linear(inner, queryDim)]
+        _toQ.wrappedValue = NFKTrainingLinear(queryDim, inner)
+        _toK.wrappedValue = NFKTrainingLinear(contextDim, inner)
+        _toV.wrappedValue = NFKTrainingLinear(contextDim, inner)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, queryDim)]
         _normQ.wrappedValue = RMSNorm(dimensions: inner, eps: 1e-5)
         _normK.wrappedValue = RMSNorm(dimensions: inner, eps: 1e-5)
     }
@@ -218,7 +218,7 @@ final class NFKLTXFeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]                            // [proj(Linear), GELU marker, Linear]
 
     init(_ dim: Int) {
-        _net.wrappedValue = [NFKLTXGEGLUProj(dim, dim * 4), NFKLTXActMarker(), Linear(dim * 4, dim)]
+        _net.wrappedValue = [NFKLTXGEGLUProj(dim, dim * 4), NFKLTXActMarker(), NFKTrainingLinear(dim * 4, dim)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -231,7 +231,7 @@ final class NFKLTXFeedForward: Module {
 /// The first feed-forward entry: a `proj` linear (diffusers' `GELU` module holds its linear under `proj`).
 final class NFKLTXGEGLUProj: Module {
     @ModuleInfo(key: "proj") var proj: Linear
-    init(_ inDim: Int, _ outDim: Int) { _proj.wrappedValue = Linear(inDim, outDim) }
+    init(_ inDim: Int, _ outDim: Int) { _proj.wrappedValue = NFKTrainingLinear(inDim, outDim) }
     func callAsFunction(_ x: MLXArray) -> MLXArray { proj(x) }
 }
 
@@ -314,12 +314,12 @@ public final class NFKMLXLTXTransformerNet: Module {
     public init(_ c: NFKMLXLTXTransformerConfiguration) {
         configuration = c
         rotary = NFKLTXRotary(dim: c.innerDim)
-        _projIn.wrappedValue = Linear(c.inChannels, c.innerDim)
+        _projIn.wrappedValue = NFKTrainingLinear(c.inChannels, c.innerDim)
         _timeEmbed.wrappedValue = NFKLTXTimeEmbed(c.innerDim)
         _captionProjection.wrappedValue = NFKLTXCaptionProjection(c.captionChannels, c.innerDim)
         _blocks.wrappedValue = (0 ..< c.layers).map { _ in NFKLTXBlock(c) }
         _scaleShiftTable.wrappedValue = MLXArray.zeros([2, c.innerDim])
-        _projOut.wrappedValue = Linear(c.innerDim, c.inChannels)
+        _projOut.wrappedValue = NFKTrainingLinear(c.innerDim, c.inChannels)
     }
 
     /// Latent tokens `[B, S, inChannels]`, text `[B, L, captionChannels]`, a timestep, and the latent grid

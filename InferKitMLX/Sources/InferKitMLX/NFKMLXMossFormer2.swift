@@ -188,7 +188,7 @@ final class NFKMossFFConvM: Module {
         case .scale: _norm.wrappedValue = NFKMossScaleNorm(dim: dimIn)
         case .layer: _norm.wrappedValue = LayerNorm(dimensions: dimIn)
         }
-        _linear.wrappedValue = Linear(dimIn, dimOut)
+        _linear.wrappedValue = NFKTrainingLinear(dimIn, dimOut)
         _convModule.wrappedValue = NFKMossConvModule(dim: dimOut)
         _dropout.wrappedValue = Dropout(p: dropout)
     }
@@ -313,8 +313,8 @@ final class NFKMossUniDeepFsmn: Module {
 
     init(inputDim: Int, outputDim: Int, lorder: Int, hidden: Int) {
         self.lorder = lorder
-        _linear.wrappedValue = Linear(inputDim, hidden)
-        _project.wrappedValue = Linear(hidden, outputDim, bias: false)
+        _linear.wrappedValue = NFKTrainingLinear(inputDim, hidden)
+        _project.wrappedValue = NFKTrainingLinear(hidden, outputDim, bias: false)
         _conv.wrappedValue = Conv2d(inputChannels: outputDim, outputChannels: outputDim,
                                     kernelSize: IntOrPair((2 * lorder - 1, 1)), stride: 1,
                                     padding: IntOrPair((lorder - 1, 0)), groups: outputDim, bias: false)

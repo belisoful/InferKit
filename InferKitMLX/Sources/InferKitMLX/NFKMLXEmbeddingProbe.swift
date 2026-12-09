@@ -43,7 +43,7 @@ public final class NFKMLXEmbeddingProbe: Module {
     public init(embedDimensions: Int, classCount: Int) {
         self.embedDimensions = embedDimensions
         self.classCount = classCount
-        _classifier.wrappedValue = Linear(embedDimensions, classCount)
+        _classifier.wrappedValue = NFKTrainingLinear(embedDimensions, classCount)
     }
 
     /// Reloads a saved probe, reading its width and class count from the file.

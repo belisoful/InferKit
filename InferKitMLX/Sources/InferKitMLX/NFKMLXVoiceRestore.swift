@@ -54,7 +54,7 @@ final class NFKVRAdaptiveRMSNorm: Module {
 
     init(dim: Int, condDim: Int) {
         scale = powf(Float(dim), 0.5)
-        _toGamma.wrappedValue = Linear(condDim, dim, bias: false)
+        _toGamma.wrappedValue = NFKTrainingLinear(condDim, dim, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray, cond: MLXArray) -> MLXArray {
@@ -70,7 +70,7 @@ final class NFKVRAdaLNZero: Module {
     @ModuleInfo(key: "to_gamma") var toGamma: Linear
 
     init(dim: Int, condDim: Int) {
-        _toGamma.wrappedValue = Linear(condDim, dim)
+        _toGamma.wrappedValue = NFKTrainingLinear(condDim, dim)
     }
 
     func callAsFunction(_ x: MLXArray, cond: MLXArray) -> MLXArray {
@@ -148,11 +148,11 @@ final class NFKVRAttention: Module {
         self.softclamp = softclamp
         self.rotary = rotary
         let inner = heads * dimHead
-        _toQ.wrappedValue = Linear(dim, inner, bias: false)
-        _toK.wrappedValue = Linear(dim, inner, bias: false)
-        _toV.wrappedValue = Linear(dim, inner, bias: false)
-        _toOut.wrappedValue = Linear(inner, dim, bias: false)
-        _toVHeadGate.wrappedValue = Linear(dim, heads)
+        _toQ.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(dim, inner, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(inner, dim, bias: false)
+        _toVHeadGate.wrappedValue = NFKTrainingLinear(dim, heads)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -177,8 +177,8 @@ final class NFKVRFeedForward: Module {
 
     init(dim: Int, mult: Int) {
         let inner = dim * mult
-        _projIn.wrappedValue = Linear(dim, inner * 2)                          // GLU: value + gate
-        _projOut.wrappedValue = Linear(inner, dim)
+        _projIn.wrappedValue = NFKTrainingLinear(dim, inner * 2)                          // GLU: value + gate
+        _projOut.wrappedValue = NFKTrainingLinear(inner, dim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -197,7 +197,7 @@ final class NFKVRGateLoop: Module {
 
     init(dim: Int) {
         _norm.wrappedValue = NFKVRGateLoopNorm(dim: dim)
-        _toQKVA.wrappedValue = Linear(dim, dim * 3, bias: false)
+        _toQKVA.wrappedValue = NFKTrainingLinear(dim, dim * 3, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -229,7 +229,7 @@ final class NFKVRBlock: Module {
 
     init(_ config: NFKMLXVoiceRestoreConfiguration, hasSkip: Bool, rotary: NFKVRRotary) {
         _gateloop.wrappedValue = NFKVRGateLoop(dim: config.dim)
-        _skipProj.wrappedValue = hasSkip ? Linear(config.dim * 2, config.dim, bias: false) : nil
+        _skipProj.wrappedValue = hasSkip ? NFKTrainingLinear(config.dim * 2, config.dim, bias: false) : nil
         _attnNorm.wrappedValue = NFKVRAdaptiveRMSNorm(dim: config.dim, condDim: config.dim)
         _attn.wrappedValue = NFKVRAttention(dim: config.dim, heads: config.heads, dimHead: config.dimHead,
                                             softclamp: config.softclamp, rotary: rotary)
@@ -267,7 +267,7 @@ final class NFKVRTransformer: Module {
         self.config = config
         _absPosEmb.wrappedValue = Embedding(embeddingCount: config.maxSeqLen, dimensions: config.dim)
         _registers.wrappedValue = MLXArray.zeros([config.numRegisters, config.dim])
-        _timeLinear.wrappedValue = Linear(1, config.dim)
+        _timeLinear.wrappedValue = NFKTrainingLinear(1, config.dim)
         let rotary = NFKVRRotary(dim: config.dimHead, theta: config.ropeTheta)
         half = config.depth / 2
         _layers.wrappedValue = (0 ..< config.depth).map { NFKVRBlock(config, hasSkip: $0 >= config.depth / 2, rotary: rotary) }
@@ -310,10 +310,10 @@ public final class NFKMLXVoiceRestore: Module {
 
     public init(_ config: NFKMLXVoiceRestoreConfiguration) {
         self.config = config
-        _projIn.wrappedValue = Linear(config.numChannels, config.dim)
-        _condProj.wrappedValue = Linear(config.numChannels, config.dim)
+        _projIn.wrappedValue = NFKTrainingLinear(config.numChannels, config.dim)
+        _condProj.wrappedValue = NFKTrainingLinear(config.numChannels, config.dim)
         _transformer.wrappedValue = NFKVRTransformer(config)
-        _toPred.wrappedValue = Linear(config.dim, config.numChannels)
+        _toPred.wrappedValue = NFKTrainingLinear(config.dim, config.numChannels)
     }
 
     /// `cond` nil is the classifier-free-guidance unconditional branch (the additive condition term is

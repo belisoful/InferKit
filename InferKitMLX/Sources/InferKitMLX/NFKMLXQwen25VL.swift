@@ -52,8 +52,8 @@ final class NFKQwen25VLVisionBlock: Module {
         @ModuleInfo(key: "qkv") var qkv: Linear
         @ModuleInfo(key: "proj") var proj: Linear
         init(_ width: Int) {
-            _qkv.wrappedValue = Linear(width, 3 * width)
-            _proj.wrappedValue = Linear(width, width)
+            _qkv.wrappedValue = NFKTrainingLinear(width, 3 * width)
+            _proj.wrappedValue = NFKTrainingLinear(width, width)
         }
     }
     final class MLP: Module {
@@ -61,9 +61,9 @@ final class NFKQwen25VLVisionBlock: Module {
         @ModuleInfo(key: "up_proj") var up: Linear
         @ModuleInfo(key: "down_proj") var down: Linear
         init(_ width: Int, _ inner: Int) {
-            _gate.wrappedValue = Linear(width, inner)
-            _up.wrappedValue = Linear(width, inner)
-            _down.wrappedValue = Linear(inner, width)
+            _gate.wrappedValue = NFKTrainingLinear(width, inner)
+            _up.wrappedValue = NFKTrainingLinear(width, inner)
+            _down.wrappedValue = NFKTrainingLinear(inner, width)
         }
         func callAsFunction(_ x: MLXArray) -> MLXArray { down(NFKReferenceRounding.silu(gate(x)) * up(x)) }
     }
@@ -126,7 +126,7 @@ final class NFKQwen25VLMerger: Module {
     init(_ c: NFKMLXQwen25VLVisionConfiguration) {
         let merged = c.hiddenSize * c.spatialMergeSize * c.spatialMergeSize
         _norm.wrappedValue = RMSNorm(dimensions: c.hiddenSize, eps: 1e-6)
-        _mlp.wrappedValue = [Linear(merged, merged), Linear(merged, c.outHiddenSize)]
+        _mlp.wrappedValue = [NFKTrainingLinear(merged, merged), NFKTrainingLinear(merged, c.outHiddenSize)]
     }
 
     func callAsFunction(_ x: MLXArray, mergeUnit: Int) -> MLXArray {
@@ -278,7 +278,7 @@ public final class NFKMLXQwen25VLVisionNet: Module {
 final class NFKQwen25VLPatchEmbed: Module {
     @ModuleInfo(key: "proj") var proj: Linear
     init(_ c: NFKMLXQwen25VLVisionConfiguration) {
-        _proj.wrappedValue = Linear(c.patchInputSize, c.hiddenSize, bias: false)
+        _proj.wrappedValue = NFKTrainingLinear(c.patchInputSize, c.hiddenSize, bias: false)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { proj(x) }
 }

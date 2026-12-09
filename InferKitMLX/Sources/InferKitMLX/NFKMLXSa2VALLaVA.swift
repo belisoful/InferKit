@@ -48,18 +48,18 @@ final class NFKLLaVAVisionLayer: Module {
         @ModuleInfo(key: "v_proj") var v: Linear
         @ModuleInfo(key: "out_proj") var out: Linear
         init(_ width: Int) {
-            _q.wrappedValue = Linear(width, width)
-            _k.wrappedValue = Linear(width, width)
-            _v.wrappedValue = Linear(width, width)
-            _out.wrappedValue = Linear(width, width)
+            _q.wrappedValue = NFKTrainingLinear(width, width)
+            _k.wrappedValue = NFKTrainingLinear(width, width)
+            _v.wrappedValue = NFKTrainingLinear(width, width)
+            _out.wrappedValue = NFKTrainingLinear(width, width)
         }
     }
     final class MLP: Module {
         @ModuleInfo(key: "fc1") var fc1: Linear
         @ModuleInfo(key: "fc2") var fc2: Linear
         init(_ width: Int, _ inner: Int) {
-            _fc1.wrappedValue = Linear(width, inner)
-            _fc2.wrappedValue = Linear(inner, width)
+            _fc1.wrappedValue = NFKTrainingLinear(width, inner)
+            _fc2.wrappedValue = NFKTrainingLinear(inner, width)
         }
         /// CLIP's `quick_gelu`, `x · σ(1.702 x)`, each step rounding at half precision as the reference's does.
         func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -144,8 +144,8 @@ final class NFKLLaVAProjector: Module {
     @ModuleInfo(key: "linear_1") var linear1: Linear
     @ModuleInfo(key: "linear_2") var linear2: Linear
     init(visionWidth: Int, decoderWidth: Int) {
-        _linear1.wrappedValue = Linear(visionWidth, decoderWidth)
-        _linear2.wrappedValue = Linear(decoderWidth, decoderWidth)
+        _linear1.wrappedValue = NFKTrainingLinear(visionWidth, decoderWidth)
+        _linear2.wrappedValue = NFKTrainingLinear(decoderWidth, decoderWidth)
     }
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.gelu(linear1(x))) }
 }

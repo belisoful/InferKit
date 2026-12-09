@@ -113,10 +113,10 @@ final class NFKT5Attention: Module {
         keyDim = c.keyDim
         configuration = c
         self.rates = rates
-        _q.wrappedValue = Linear(c.dModel, c.inner, bias: false)
-        _k.wrappedValue = Linear(c.dModel, c.inner, bias: false)
-        _v.wrappedValue = Linear(c.dModel, c.inner, bias: false)
-        _o.wrappedValue = Linear(c.inner, c.dModel, bias: false)
+        _q.wrappedValue = NFKTrainingLinear(c.dModel, c.inner, bias: false)
+        _k.wrappedValue = NFKTrainingLinear(c.dModel, c.inner, bias: false)
+        _v.wrappedValue = NFKTrainingLinear(c.dModel, c.inner, bias: false)
+        _o.wrappedValue = NFKTrainingLinear(c.inner, c.dModel, bias: false)
         if hasBias {
             _relativeAttentionBias.wrappedValue = Embedding(embeddingCount: c.relativeBuckets, dimensions: c.heads)
         }
@@ -180,12 +180,12 @@ final class NFKT5FeedForward: Module {
     init(_ c: NFKMLXT5Configuration, rates: NFKDropoutRates? = nil) {
         self.rates = rates
         if c.gatedFeedForward {
-            _wi0.wrappedValue = Linear(c.dModel, c.ffDim, bias: false)
-            _wi1.wrappedValue = Linear(c.dModel, c.ffDim, bias: false)
+            _wi0.wrappedValue = NFKTrainingLinear(c.dModel, c.ffDim, bias: false)
+            _wi1.wrappedValue = NFKTrainingLinear(c.dModel, c.ffDim, bias: false)
         } else {
-            _wi.wrappedValue = Linear(c.dModel, c.ffDim, bias: false)
+            _wi.wrappedValue = NFKTrainingLinear(c.dModel, c.ffDim, bias: false)
         }
-        _wo.wrappedValue = Linear(c.ffDim, c.dModel, bias: false)
+        _wo.wrappedValue = NFKTrainingLinear(c.ffDim, c.dModel, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

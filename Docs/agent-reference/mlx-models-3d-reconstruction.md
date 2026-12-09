@@ -646,7 +646,8 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     twice each seam's floor failed on gradients summed over tokens (up to 3.85 times on block 20's
     `to_k.lora_A`), and per-seam floors from the reruns failed narrowly. The cause is the float32 rounding of
     MLX's matrix products in the linears: computing every linear in float64 brought block 20 to 0.68 to 1.79
-    times. Three oracle records stay in the manifest for localizing a future miss and are read by no test:
+    times, and summing the training products in 64-term chunks (`NFKMLXChunkedProducts.isEnabled`, off by
+    default for its memory) gives z −7.19. Three oracle records stay in the manifest for localizing a future miss and are read by no test:
     `triposg_floor_chain` (every block output and arriving gradient), `triposg_floor_inner` (block 20's
     steps), and `triposg_floor_block` (block 20 alone on torch's float32 inputs).
   - The freezing policy (`NFKMLXTripoSGTrainable`):

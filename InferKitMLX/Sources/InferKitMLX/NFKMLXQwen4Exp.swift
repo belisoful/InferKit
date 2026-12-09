@@ -296,9 +296,9 @@ final class NFKQwen4ExpGatedResidual: Module {
         hiddenSize = c.hiddenSize
         _norm.wrappedValue = NFKQwen4ExpNorm(dimensions: c.hyperWidth, groupSize: c.hiddenSize,
                                              eps: c.rmsEpsilon)
-        _mixDown.wrappedValue = Linear(c.hyperWidth, c.hyperConnectionRank, bias: false)
-        _mixUp.wrappedValue = Linear(c.hyperConnectionRank, c.hyperWidth, bias: false)
-        _inject.wrappedValue = combines ? Linear(c.hyperWidth, c.hyperConnectionCount, bias: false) : nil
+        _mixDown.wrappedValue = NFKTrainingLinear(c.hyperWidth, c.hyperConnectionRank, bias: false)
+        _mixUp.wrappedValue = NFKTrainingLinear(c.hyperConnectionRank, c.hyperWidth, bias: false)
+        _inject.wrappedValue = combines ? NFKTrainingLinear(c.hyperWidth, c.hyperConnectionCount, bias: false) : nil
         super.init()
     }
 
@@ -495,8 +495,8 @@ final class NFKQwen4ExpPLE: Module {
         configuration = c
         convolutionState = (c.pleConvolutionKernel - 1) * c.ngramSize
         _embedding.wrappedValue = NFKQwen4ExpNGramEmbedding(c, layerIndex: layerIndex)
-        _keyProjection.wrappedValue = Linear(c.pleEmbedDimensions, c.hyperWidth, bias: false)
-        _valueProjection.wrappedValue = Linear(c.pleEmbedDimensions, c.hiddenSize, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.pleEmbedDimensions, c.hyperWidth, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.pleEmbedDimensions, c.hiddenSize, bias: false)
         _keyNorm.wrappedValue = NFKQwen4ExpNorm(dimensions: c.hyperWidth, groupSize: c.hiddenSize,
                                                 eps: c.rmsEpsilon)
         _queryNorm.wrappedValue = NFKQwen4ExpNorm(dimensions: c.hyperWidth, groupSize: c.hiddenSize,
@@ -556,7 +556,7 @@ final class NFKQwen4ExpIndexer: Module {
 
     init(_ c: NFKMLXQwen4ExpConfiguration) {
         configuration = c
-        _projection.wrappedValue = Linear(
+        _projection.wrappedValue = NFKTrainingLinear(
             c.hiddenSize,
             (c.indexerHeadCount + c.indexerKeyValueHeadCount) * c.indexerHeadDimensions, bias: false)
         _queryNorm.wrappedValue = NFKQwen4ExpNorm(dimensions: c.indexerHeadDimensions, eps: c.rmsEpsilon)
@@ -650,12 +650,12 @@ final class NFKQwen4ExpAttention: Module {
     init(_ c: NFKMLXQwen4ExpConfiguration) {
         configuration = c
         let queries = c.headCount * c.headDimensions
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, queries * 2, bias: false)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, queries * 2, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                              bias: false)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                                bias: false)
-        _outputProjection.wrappedValue = Linear(queries, c.hiddenSize, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(queries, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKQwen4ExpNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         _keyNorm.wrappedValue = NFKQwen4ExpNorm(dimensions: c.headDimensions, eps: c.rmsEpsilon)
         _indexer.wrappedValue = NFKQwen4ExpIndexer(c)
@@ -731,11 +731,11 @@ final class NFKQwen4ExpLinearAttention: Module {
 
     init(_ c: NFKMLXQwen4ExpConfiguration) {
         configuration = c
-        _qkvProjection.wrappedValue = Linear(c.hiddenSize, c.linearQKVWidth, bias: false)
-        _gateProjection.wrappedValue = Linear(c.hiddenSize, c.linearValueWidth, bias: false)
-        _decayProjection.wrappedValue = Linear(c.hiddenSize, c.linearValueHeadCount, bias: false)
-        _writeProjection.wrappedValue = Linear(c.hiddenSize, c.linearValueHeadCount, bias: false)
-        _outputProjection.wrappedValue = Linear(c.linearValueWidth, c.hiddenSize, bias: false)
+        _qkvProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearQKVWidth, bias: false)
+        _gateProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearValueWidth, bias: false)
+        _decayProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearValueHeadCount, bias: false)
+        _writeProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.linearValueHeadCount, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.linearValueWidth, c.hiddenSize, bias: false)
         _norm.wrappedValue = NFKQwen4ExpGatedNorm(dimensions: c.linearValueHeadDimensions,
                                                   eps: c.rmsEpsilon,
                                                   activation: c.outputGateActivation)
@@ -891,11 +891,11 @@ final class NFKQwen4ExpMixture: Module {
                      "a mixture routes each token to between one and every expert")
         activeExpertCount = c.activeExpertCount
         normalizesWeights = c.normalizesExpertWeights
-        _router.wrappedValue = Linear(c.hiddenSize, c.expertCount, bias: false)
+        _router.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.expertCount, bias: false)
         _experts.wrappedValue = NFKQwen4ExpExperts(c)
         _sharedExpert.wrappedValue = NFKLMFeedForward(hiddenSize: c.hiddenSize,
                                                       intermediateSize: c.sharedExpertIntermediateSize)
-        _sharedExpertGate.wrappedValue = Linear(c.hiddenSize, 1, bias: false)
+        _sharedExpertGate.wrappedValue = NFKTrainingLinear(c.hiddenSize, 1, bias: false)
         super.init()
     }
 
@@ -1006,7 +1006,7 @@ public final class NFKMLXQwen4ExpNet: Module {
         configuration = c
         _model.wrappedValue = NFKQwen4ExpModel(c)
         _lmHead.wrappedValue = c.tiesWordEmbeddings
-            ? nil : Linear(c.hiddenSize, c.vocabularySize, bias: false)
+            ? nil : NFKTrainingLinear(c.hiddenSize, c.vocabularySize, bias: false)
         super.init()
     }
 

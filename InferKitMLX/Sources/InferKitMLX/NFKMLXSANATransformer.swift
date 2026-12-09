@@ -68,8 +68,8 @@ final class NFKSANATimestepMLP: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(_ innerDim: Int) {
-        _linear1.wrappedValue = Linear(256, innerDim)
-        _linear2.wrappedValue = Linear(innerDim, innerDim)
+        _linear1.wrappedValue = NFKTrainingLinear(256, innerDim)
+        _linear2.wrappedValue = NFKTrainingLinear(innerDim, innerDim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.silu(linear1(x))) }
@@ -92,7 +92,7 @@ final class NFKSANAAdaLNSingle: Module {
 
     init(_ innerDim: Int) {
         _emb.wrappedValue = NFKSANATimestepEmb(innerDim)
-        _linear.wrappedValue = Linear(innerDim, 6 * innerDim)
+        _linear.wrappedValue = NFKTrainingLinear(innerDim, 6 * innerDim)
     }
 
     /// `t` scalar → `(modulation [B, 6·inner], embedded [B, inner])`.
@@ -108,8 +108,8 @@ final class NFKSANATextProjection: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(inFeatures: Int, hidden: Int) {
-        _linear1.wrappedValue = Linear(inFeatures, hidden)
-        _linear2.wrappedValue = Linear(hidden, hidden)
+        _linear1.wrappedValue = NFKTrainingLinear(inFeatures, hidden)
+        _linear2.wrappedValue = NFKTrainingLinear(hidden, hidden)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.geluTanh(linear1(x))) }
@@ -128,10 +128,10 @@ final class NFKSANALinearAttention: Module {
     init(_ config: NFKMLXSANAConfiguration) {
         self.heads = config.heads
         self.headDim = config.headDim
-        _toQ.wrappedValue = Linear(config.innerDim, config.innerDim, bias: config.attentionBias)
-        _toK.wrappedValue = Linear(config.innerDim, config.innerDim, bias: config.attentionBias)
-        _toV.wrappedValue = Linear(config.innerDim, config.innerDim, bias: config.attentionBias)
-        _toOut.wrappedValue = [Linear(config.innerDim, config.innerDim)]
+        _toQ.wrappedValue = NFKTrainingLinear(config.innerDim, config.innerDim, bias: config.attentionBias)
+        _toK.wrappedValue = NFKTrainingLinear(config.innerDim, config.innerDim, bias: config.attentionBias)
+        _toV.wrappedValue = NFKTrainingLinear(config.innerDim, config.innerDim, bias: config.attentionBias)
+        _toOut.wrappedValue = [NFKTrainingLinear(config.innerDim, config.innerDim)]
     }
 
     /// `x` `[N, inner]` (batch 1) → `[N, inner]`.
@@ -165,10 +165,10 @@ final class NFKSANACrossAttention: Module {
         self.heads = config.crossHeads
         self.headDim = config.crossHeadDim
         let inner = config.crossHeads * config.crossHeadDim
-        _toQ.wrappedValue = Linear(config.innerDim, inner)
-        _toK.wrappedValue = Linear(config.innerDim, inner)
-        _toV.wrappedValue = Linear(config.innerDim, inner)
-        _toOut.wrappedValue = [Linear(inner, config.innerDim)]
+        _toQ.wrappedValue = NFKTrainingLinear(config.innerDim, inner)
+        _toK.wrappedValue = NFKTrainingLinear(config.innerDim, inner)
+        _toV.wrappedValue = NFKTrainingLinear(config.innerDim, inner)
+        _toOut.wrappedValue = [NFKTrainingLinear(inner, config.innerDim)]
     }
 
     /// `x` `[N, inner]`, `context` `[Lc, inner]` → `[N, inner]`.
@@ -269,7 +269,7 @@ public final class NFKMLXSANATransformerNet: Module {
         _captionNorm.wrappedValue = RMSNorm(dimensions: config.innerDim, eps: 1e-5)
         _blocks.wrappedValue = (0 ..< config.layers).map { _ in NFKSANABlock(config) }
         _scaleShiftTable.wrappedValue = MLXArray.zeros([2, config.innerDim])
-        _projOut.wrappedValue = Linear(config.innerDim, config.patchSize * config.patchSize * config.inChannels)
+        _projOut.wrappedValue = NFKTrainingLinear(config.innerDim, config.patchSize * config.patchSize * config.inChannels)
         self.normOut = LayerNorm(dimensions: config.innerDim, eps: 1e-6, affine: false)
     }
 

@@ -94,10 +94,10 @@ final class NFKPixtralAttention: Module {
         heads = c.headCount
         headDimensions = c.headDimensions
         scale = 1 / sqrt(Float(c.headDimensions))
-        _queryProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
-        _keyProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
-        _valueProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
-        _outputProjection.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
+        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
+        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
+        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
+        _outputProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -131,9 +131,9 @@ final class NFKPixtralMLP: Module {
     @ModuleInfo(key: "down_proj") var down: Linear
 
     init(_ c: NFKMLXPixtralVisionConfiguration) {
-        _gate.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _up.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _down.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: false)
+        _gate.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _up.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _down.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: false)
         super.init()
     }
 
@@ -184,7 +184,7 @@ public final class NFKMLXPixtralVisionNet: Module {
         configuration = c
         // The patch convolution has kernel = stride = patch, so it is one linear projection over each
         // flattened `[channels, patch, patch]` patch. The loader reshapes the 4-D conv weight to match.
-        _patchConv.wrappedValue = Linear(c.patchInputSize, c.hiddenSize, bias: false)
+        _patchConv.wrappedValue = NFKTrainingLinear(c.patchInputSize, c.hiddenSize, bias: false)
         _lnPre.wrappedValue = RMSNorm(dimensions: c.hiddenSize, eps: c.rmsEpsilon)
         _transformer.wrappedValue = NFKPixtralTransformer(c)
         super.init()
@@ -256,8 +256,8 @@ public final class NFKMLXPixtralConnector: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(visionSize: Int, textSize: Int) {
-        _linear1.wrappedValue = Linear(visionSize, textSize, bias: true)
-        _linear2.wrappedValue = Linear(textSize, textSize, bias: true)
+        _linear1.wrappedValue = NFKTrainingLinear(visionSize, textSize, bias: true)
+        _linear2.wrappedValue = NFKTrainingLinear(textSize, textSize, bias: true)
         super.init()
     }
 

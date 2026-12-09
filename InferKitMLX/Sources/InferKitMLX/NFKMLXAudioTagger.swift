@@ -152,8 +152,8 @@ public final class NFKMLXAudioTaggerNet: Module {
             channels = out
         }
         _blocks.wrappedValue = stack
-        _fc1.wrappedValue = Linear(channels, c.embedding)
-        _classifier.wrappedValue = Linear(c.embedding, c.classCount)
+        _fc1.wrappedValue = NFKTrainingLinear(channels, c.embedding)
+        _classifier.wrappedValue = NFKTrainingLinear(c.embedding, c.classCount)
         super.init()
         // A module starts in training mode, which would normalize with each clip's statistics and drop
         // features at inference; the trainer switches training on for a run and restores this.

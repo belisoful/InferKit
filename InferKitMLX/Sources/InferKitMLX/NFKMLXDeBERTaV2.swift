@@ -177,9 +177,9 @@ final class NFKDeBERTaSelfAttention: Module {
     init(_ c: NFKMLXDeBERTaV2Configuration, rates: NFKDeBERTaDropoutRates) {
         configuration = c
         self.rates = rates
-        _query.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _key.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
-        _value.wrappedValue = Linear(c.hiddenSize, c.hiddenSize)
+        _query.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _key.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
+        _value.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize)
         super.init()
     }
 
@@ -232,7 +232,7 @@ final class NFKDeBERTaResidualOutput: Module {
 
     init(inputs: Int, _ c: NFKMLXDeBERTaV2Configuration, rates: NFKDeBERTaDropoutRates) {
         self.rates = rates
-        _dense.wrappedValue = Linear(inputs, c.hiddenSize)
+        _dense.wrappedValue = NFKTrainingLinear(inputs, c.hiddenSize)
         _norm.wrappedValue = LayerNorm(dimensions: c.hiddenSize, eps: c.layerNormEpsilon)
         super.init()
     }
@@ -257,7 +257,7 @@ final class NFKDeBERTaIntermediate: Module {
     @ModuleInfo(key: "dense") var dense: Linear
 
     init(_ c: NFKMLXDeBERTaV2Configuration) {
-        _dense.wrappedValue = Linear(c.hiddenSize, c.intermediateSize)
+        _dense.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize)
         super.init()
     }
 }

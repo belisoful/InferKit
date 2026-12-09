@@ -158,7 +158,7 @@ final class NFKMPSEAttention: Module {
         self.heads = heads
         _inProjWeight.wrappedValue = MLXArray.zeros([3 * dim, dim])
         _inProjBias.wrappedValue = MLXArray.zeros([3 * dim])
-        _outProj.wrappedValue = Linear(dim, dim)
+        _outProj.wrappedValue = NFKTrainingLinear(dim, dim)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -191,7 +191,7 @@ final class NFKMPSEFFN: Module {
 
     init(dim: Int) {
         _gru.wrappedValue = NFKMLXBiGRU(inputSize: dim, hiddenSize: dim * 2)
-        _linear.wrappedValue = Linear(dim * 4, dim)                        // bidirectional 2·(2·dim) → dim
+        _linear.wrappedValue = NFKTrainingLinear(dim * 4, dim)                        // bidirectional 2·(2·dim) → dim
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {

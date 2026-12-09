@@ -129,9 +129,9 @@ final class NFKQwenImageTextProjection: Module {
     init(_ configuration: NFKMLXQwenImageConfiguration) {
         _textNorm.wrappedValue = NFKQwenImageZeroCenterRMSNorm(
             dimensions: configuration.contextInDimensions, eps: configuration.eps)
-        _inLayer.wrappedValue = Linear(configuration.contextInDimensions, configuration.dimensions,
+        _inLayer.wrappedValue = NFKTrainingLinear(configuration.contextInDimensions, configuration.dimensions,
                                        bias: false)
-        _outLayer.wrappedValue = Linear(configuration.dimensions, configuration.dimensions, bias: false)
+        _outLayer.wrappedValue = NFKTrainingLinear(configuration.dimensions, configuration.dimensions, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -146,9 +146,9 @@ final class NFKQwenImageFeedForward: Module {
     @ModuleInfo(key: "out") var out: Linear
 
     init(dimensions: Int, hidden: Int) {
-        _proj.wrappedValue = Linear(dimensions, hidden, bias: false)
-        _gateLayer.wrappedValue = Linear(dimensions, hidden, bias: false)
-        _out.wrappedValue = Linear(hidden, dimensions, bias: false)
+        _proj.wrappedValue = NFKTrainingLinear(dimensions, hidden, bias: false)
+        _gateLayer.wrappedValue = NFKTrainingLinear(dimensions, hidden, bias: false)
+        _out.wrappedValue = NFKTrainingLinear(hidden, dimensions, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -162,8 +162,8 @@ final class NFKQwenImageTimestepEmbedder: Module {
     @ModuleInfo(key: "linear_2") var linear2: Linear
 
     init(input: Int, dimensions: Int) {
-        _linear1.wrappedValue = Linear(input, dimensions, bias: false)
-        _linear2.wrappedValue = Linear(dimensions, dimensions, bias: false)
+        _linear1.wrappedValue = NFKTrainingLinear(input, dimensions, bias: false)
+        _linear2.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.silu(linear1(x))) }
@@ -318,10 +318,10 @@ final class NFKQwenImageAttention: Module {
         self.heads = configuration.heads
         self.headDimensions = configuration.headDimensions
         let dimensions = configuration.dimensions
-        _toQ.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _toK.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _toV.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _toOut.wrappedValue = [Linear(dimensions, dimensions, bias: false)]
+        _toQ.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(dimensions, dimensions, bias: false)]
         _normQ.wrappedValue = NFKQwenImageRMSNorm(dimensions: configuration.headDimensions,
                                                   eps: configuration.eps)
         _normK.wrappedValue = NFKQwenImageRMSNorm(dimensions: configuration.headDimensions,
@@ -415,11 +415,11 @@ public final class NFKMLXQwenImageNet: Module {
         let dimensions = configuration.dimensions
         _timeTextEmbed.wrappedValue = NFKQwenImageTimeTextEmbed(dimensions: dimensions)
         _textIn.wrappedValue = NFKQwenImageTextProjection(configuration)
-        _imageIn.wrappedValue = Linear(configuration.patchInputDimensions, dimensions, bias: false)
-        _modulation.wrappedValue = Linear(dimensions, 4 * dimensions, bias: false)
+        _imageIn.wrappedValue = NFKTrainingLinear(configuration.patchInputDimensions, dimensions, bias: false)
+        _modulation.wrappedValue = NFKTrainingLinear(dimensions, 4 * dimensions, bias: false)
         _blocks.wrappedValue = (0 ..< configuration.layers).map { _ in NFKQwenImageBlock(configuration) }
-        _normOut.wrappedValue = Linear(dimensions, dimensions, bias: false)
-        _projectionOut.wrappedValue = Linear(
+        _normOut.wrappedValue = NFKTrainingLinear(dimensions, dimensions, bias: false)
+        _projectionOut.wrappedValue = NFKTrainingLinear(
             dimensions, configuration.patchSize * configuration.patchSize * configuration.outChannels,
             bias: false)
         super.init()

@@ -297,8 +297,8 @@ final class NFKSwinWindowAttention: Module {
 
     init(dimensions: Int, heads: Int, windowSize ws: Int) {
         self.heads = heads
-        _qkv.wrappedValue = Linear(dimensions, dimensions * 3)
-        _proj.wrappedValue = Linear(dimensions, dimensions)
+        _qkv.wrappedValue = NFKTrainingLinear(dimensions, dimensions * 3)
+        _proj.wrappedValue = NFKTrainingLinear(dimensions, dimensions)
         _biasTable.wrappedValue = NFKCodeFormerOps.parameter([(2 * ws - 1) * (2 * ws - 1), heads])
         indexBox = NFKSwinIndexBox(MLXArray(NFKSwinOps.relativePositionIndex(windowSize: ws)))
     }
@@ -347,8 +347,8 @@ final class NFKSwinLayer: Module {
         _norm1.wrappedValue = LayerNorm(dimensions: dimensions)
         _attn.wrappedValue = NFKSwinWindowAttention(dimensions: dimensions, heads: heads, windowSize: windowSize)
         _norm2.wrappedValue = LayerNorm(dimensions: dimensions)
-        _fc1.wrappedValue = Linear(dimensions, dimensions * mlpRatio)
-        _fc2.wrappedValue = Linear(dimensions * mlpRatio, dimensions)
+        _fc1.wrappedValue = NFKTrainingLinear(dimensions, dimensions * mlpRatio)
+        _fc2.wrappedValue = NFKTrainingLinear(dimensions * mlpRatio, dimensions)
     }
 
     /// `x`: `[1, H·W, C]`. `mask`: the shifted-window mask for `h` × `w`, which a shifted layer applies.

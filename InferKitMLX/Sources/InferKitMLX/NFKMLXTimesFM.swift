@@ -81,9 +81,9 @@ final class NFKTimesFMResidualBlock: Module {
     @ModuleInfo(key: "residual_layer") var residual: Linear
 
     init(input: Int, hidden: Int, output: Int, bias: Bool) {
-        _hidden.wrappedValue = Linear(input, hidden, bias: bias)
-        _output.wrappedValue = Linear(hidden, output, bias: bias)
-        _residual.wrappedValue = Linear(input, output, bias: bias)
+        _hidden.wrappedValue = NFKTrainingLinear(input, hidden, bias: bias)
+        _output.wrappedValue = NFKTrainingLinear(hidden, output, bias: bias)
+        _residual.wrappedValue = NFKTrainingLinear(input, output, bias: bias)
         super.init()
     }
 
@@ -148,10 +148,10 @@ final class NFKTimesFMAttention: Module {
     init(_ c: NFKMLXTimesFMConfiguration) {
         heads = c.numHeads
         headDimension = c.headDimension
-        _query.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
-        _key.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
-        _value.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
-        _out.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: false)
+        _query.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
+        _key.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
+        _value.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
+        _out.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: false)
         _queryNorm.wrappedValue = NFKTimesFMRMSNorm(c.headDimension, eps: 1e-6)
         _keyNorm.wrappedValue = NFKTimesFMRMSNorm(c.headDimension, eps: 1e-6)
         _perDimScale.wrappedValue = NFKTimesFMPerDimScale(c.headDimension)
@@ -208,8 +208,8 @@ final class NFKTimesFMLayer: Module {
         _attention.wrappedValue = NFKTimesFMAttention(c)
         _postAttentionNorm.wrappedValue = NFKTimesFMRMSNorm(c.hiddenSize, eps: c.rmsNormEps)
         _preFeedForwardNorm.wrappedValue = NFKTimesFMRMSNorm(c.hiddenSize, eps: c.rmsNormEps)
-        _ff0.wrappedValue = Linear(c.hiddenSize, c.intermediateSize, bias: false)
-        _ff1.wrappedValue = Linear(c.intermediateSize, c.hiddenSize, bias: false)
+        _ff0.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.intermediateSize, bias: false)
+        _ff1.wrappedValue = NFKTrainingLinear(c.intermediateSize, c.hiddenSize, bias: false)
         _postFeedForwardNorm.wrappedValue = NFKTimesFMRMSNorm(c.hiddenSize, eps: c.rmsNormEps)
         super.init()
     }

@@ -138,17 +138,17 @@ final class NFKFluxAttention: Module {
         self.hasAdded = added
         self.preOnly = preOnly
         let inner = heads * headDim
-        _toQ.wrappedValue = Linear(dim, inner)
-        _toK.wrappedValue = Linear(dim, inner)
-        _toV.wrappedValue = Linear(dim, inner)
-        _toOut.wrappedValue = preOnly ? nil : [Linear(inner, dim), NFKSD3Marker()]
+        _toQ.wrappedValue = NFKTrainingLinear(dim, inner)
+        _toK.wrappedValue = NFKTrainingLinear(dim, inner)
+        _toV.wrappedValue = NFKTrainingLinear(dim, inner)
+        _toOut.wrappedValue = preOnly ? nil : [NFKTrainingLinear(inner, dim), NFKSD3Marker()]
         _normQ.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
         _normK.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
         if added {
-            _addQ.wrappedValue = Linear(dim, inner)
-            _addK.wrappedValue = Linear(dim, inner)
-            _addV.wrappedValue = Linear(dim, inner)
-            _toAddOut.wrappedValue = Linear(inner, dim)
+            _addQ.wrappedValue = NFKTrainingLinear(dim, inner)
+            _addK.wrappedValue = NFKTrainingLinear(dim, inner)
+            _addV.wrappedValue = NFKTrainingLinear(dim, inner)
+            _toAddOut.wrappedValue = NFKTrainingLinear(inner, dim)
             _normAddedQ.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
             _normAddedK.wrappedValue = RMSNorm(dimensions: headDim, eps: 1e-6)
         }
@@ -253,8 +253,8 @@ final class NFKFluxSingleBlock: Module {
         self.dim = config.innerDim
         self.mlpHidden = config.innerDim * 4
         _norm.wrappedValue = NFKSD3AdaLinear(dim, 3 * dim)
-        _projMLP.wrappedValue = Linear(dim, mlpHidden)
-        _projOut.wrappedValue = Linear(dim + mlpHidden, dim)
+        _projMLP.wrappedValue = NFKTrainingLinear(dim, mlpHidden)
+        _projOut.wrappedValue = NFKTrainingLinear(dim + mlpHidden, dim)
         _attn.wrappedValue = NFKFluxAttention(dim: dim, heads: config.numAttentionHeads,
                                               headDim: config.attentionHeadDim, added: false, preOnly: true)
     }
@@ -325,13 +325,13 @@ public final class NFKMLXFluxTransformerNet: Module {
     public init(_ config: NFKMLXFluxConfiguration) {
         self.config = config
         self.rope = NFKFluxRope(axesDim: config.axesDimsRope, theta: 10000)
-        _xEmbedder.wrappedValue = Linear(config.inChannels, config.innerDim)
-        _contextEmbedder.wrappedValue = Linear(config.jointAttentionDim, config.innerDim)
+        _xEmbedder.wrappedValue = NFKTrainingLinear(config.inChannels, config.innerDim)
+        _contextEmbedder.wrappedValue = NFKTrainingLinear(config.jointAttentionDim, config.innerDim)
         _timeTextEmbed.wrappedValue = NFKFluxTimeTextEmbed(config)
         _transformerBlocks.wrappedValue = (0 ..< config.numLayers).map { _ in NFKFluxDoubleBlock(config) }
         _singleTransformerBlocks.wrappedValue = (0 ..< config.numSingleLayers).map { _ in NFKFluxSingleBlock(config) }
         _normOut.wrappedValue = NFKSD3AdaLinear(config.innerDim, 2 * config.innerDim)
-        _projOut.wrappedValue = Linear(config.innerDim, config.patchOutputDim)
+        _projOut.wrappedValue = NFKTrainingLinear(config.innerDim, config.patchOutputDim)
     }
 
     /// Velocity prediction on the PACKED latent. `hiddenStates` `[B, imgSeq, inChannels]`, `encoderHidden`

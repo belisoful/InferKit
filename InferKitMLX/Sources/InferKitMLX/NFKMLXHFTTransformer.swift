@@ -139,10 +139,10 @@ final class NFKHFTAttention: Module {
     init(hidden: Int, heads: Int) {
         self.heads = heads
         headDimension = hidden / heads
-        _query.wrappedValue = Linear(hidden, hidden)
-        _key.wrappedValue = Linear(hidden, hidden)
-        _value.wrappedValue = Linear(hidden, hidden)
-        _output.wrappedValue = Linear(hidden, hidden)
+        _query.wrappedValue = NFKTrainingLinear(hidden, hidden)
+        _key.wrappedValue = NFKTrainingLinear(hidden, hidden)
+        _value.wrappedValue = NFKTrainingLinear(hidden, hidden)
+        _output.wrappedValue = NFKTrainingLinear(hidden, hidden)
     }
 
     /// Returns the attended values and the attention itself, which the frequency decoder keeps: it is
@@ -170,8 +170,8 @@ final class NFKHFTFeedForward: Module {
     @ModuleInfo(key: "fc_2") var project: Linear
 
     init(hidden: Int, feedForward: Int) {
-        _expand.wrappedValue = Linear(hidden, feedForward)
-        _project.wrappedValue = Linear(feedForward, hidden)
+        _expand.wrappedValue = NFKTrainingLinear(hidden, feedForward)
+        _project.wrappedValue = NFKTrainingLinear(feedForward, hidden)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { project(relu(expand(x))) }
@@ -257,7 +257,7 @@ final class NFKHFTEncoder: Module {
         self.configuration = configuration
         _conv.wrappedValue = Conv2d(inputChannels: 1, outputChannels: configuration.cnnChannels,
                                     kernelSize: [1, configuration.cnnKernel])
-        _tokenEmbedding.wrappedValue = Linear(configuration.cnnDimension, configuration.hidden)
+        _tokenEmbedding.wrappedValue = NFKTrainingLinear(configuration.cnnDimension, configuration.hidden)
         _positionEmbedding.wrappedValue = Embedding(embeddingCount: configuration.melBins,
                                                     dimensions: configuration.hidden)
         _layers.wrappedValue = (0 ..< configuration.layers).map { _ in NFKHFTEncoderLayer(configuration) }
@@ -333,16 +333,16 @@ final class NFKHFTDecoder: Module {
         _notePositions.wrappedValue = Embedding(embeddingCount: configuration.notes, dimensions: hidden)
         _firstLayer.wrappedValue = NFKHFTDecoderZeroLayer(configuration)
         _frequencyLayers.wrappedValue = (0 ..< (configuration.layers - 1)).map { _ in NFKHFTDecoderLayer(configuration) }
-        _onsetFrequency.wrappedValue = Linear(hidden, 1)
-        _offsetFrequency.wrappedValue = Linear(hidden, 1)
-        _mpeFrequency.wrappedValue = Linear(hidden, 1)
-        _velocityFrequency.wrappedValue = Linear(hidden, configuration.velocities)
+        _onsetFrequency.wrappedValue = NFKTrainingLinear(hidden, 1)
+        _offsetFrequency.wrappedValue = NFKTrainingLinear(hidden, 1)
+        _mpeFrequency.wrappedValue = NFKTrainingLinear(hidden, 1)
+        _velocityFrequency.wrappedValue = NFKTrainingLinear(hidden, configuration.velocities)
         _timePositions.wrappedValue = Embedding(embeddingCount: configuration.segmentFrames, dimensions: hidden)
         _timeLayers.wrappedValue = (0 ..< configuration.layers).map { _ in NFKHFTEncoderLayer(configuration) }
-        _onsetTime.wrappedValue = Linear(hidden, 1)
-        _offsetTime.wrappedValue = Linear(hidden, 1)
-        _mpeTime.wrappedValue = Linear(hidden, 1)
-        _velocityTime.wrappedValue = Linear(hidden, configuration.velocities)
+        _onsetTime.wrappedValue = NFKTrainingLinear(hidden, 1)
+        _offsetTime.wrappedValue = NFKTrainingLinear(hidden, 1)
+        _mpeTime.wrappedValue = NFKTrainingLinear(hidden, 1)
+        _velocityTime.wrappedValue = NFKTrainingLinear(hidden, configuration.velocities)
     }
 
     /// `[frames, bins, hidden]` → both levels.

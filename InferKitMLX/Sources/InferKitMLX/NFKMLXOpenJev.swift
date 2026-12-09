@@ -190,7 +190,7 @@ public final class NFKMLXOpenJevNet: Module {
     public init(_ c: NFKMLXOpenJevConfiguration) {
         configuration = c
         _decoder.wrappedValue = NFKMLXHybridLanguage.makeNet(c.decoder)
-        _head.wrappedValue = Linear(c.decoder.hiddenSize, 1)
+        _head.wrappedValue = NFKTrainingLinear(c.decoder.hiddenSize, 1)
         super.init()
     }
 

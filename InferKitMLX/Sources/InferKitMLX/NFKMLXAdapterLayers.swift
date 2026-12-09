@@ -161,7 +161,8 @@ final class NFKMLXAdaptedLinear: Linear {
 
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
         followWeights()
-        let output = (detourList.base as? Linear)?.callAsFunction(x) ?? super.callAsFunction(x)
+        let output = (detourList.base as? Linear)?.callAsFunction(x)
+            ?? NFKMLXChunkedProducts.linear(x, weight: weight, bias: bias) ?? super.callAsFunction(x)
         return detourList.detours.reduce(output) { output, detour in
             detour.linear(x).map { output + $0 } ?? output
         }

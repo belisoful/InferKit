@@ -240,10 +240,10 @@ final class NFKMimiAttention: Module {
         headDim = config.headDim
         scale = 1 / sqrtf(Float(config.headDim))
         let inner = config.numHeads * config.headDim
-        _qProj.wrappedValue = Linear(config.hiddenSize, inner, bias: false)
-        _kProj.wrappedValue = Linear(config.hiddenSize, inner, bias: false)
-        _vProj.wrappedValue = Linear(config.hiddenSize, inner, bias: false)
-        _oProj.wrappedValue = Linear(inner, config.hiddenSize, bias: false)
+        _qProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, inner, bias: false)
+        _kProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, inner, bias: false)
+        _vProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, inner, bias: false)
+        _oProj.wrappedValue = NFKTrainingLinear(inner, config.hiddenSize, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray, cos: MLXArray, sin: MLXArray, mask: MLXArray) -> MLXArray {
@@ -291,8 +291,8 @@ final class NFKMimiMLP: Module {
     @ModuleInfo(key: "fc2") var fc2: Linear
 
     init(_ config: NFKMLXMimiConfiguration) {
-        _fc1.wrappedValue = Linear(config.hiddenSize, config.intermediateSize, bias: false)
-        _fc2.wrappedValue = Linear(config.intermediateSize, config.hiddenSize, bias: false)
+        _fc1.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.intermediateSize, bias: false)
+        _fc2.wrappedValue = NFKTrainingLinear(config.intermediateSize, config.hiddenSize, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
@@ -372,8 +372,8 @@ final class NFKMimiResidualVectorQuantizer: Module {
 
     init(_ config: NFKMLXMimiConfiguration, count: Int) {
         _layers.wrappedValue = (0 ..< count).map { _ in NFKMimiVectorQuantization(size: config.codebookSize, dim: config.codebookDim) }
-        _inputProj.wrappedValue = Linear(config.hiddenSize, config.codebookDim, bias: false)
-        _outputProj.wrappedValue = Linear(config.codebookDim, config.hiddenSize, bias: false)
+        _inputProj.wrappedValue = NFKTrainingLinear(config.hiddenSize, config.codebookDim, bias: false)
+        _outputProj.wrappedValue = NFKTrainingLinear(config.codebookDim, config.hiddenSize, bias: false)
     }
 
     /// `x [B, T, hidden]` → codes `[count, B, T]`.

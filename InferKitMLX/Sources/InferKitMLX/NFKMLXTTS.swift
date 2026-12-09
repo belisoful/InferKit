@@ -44,9 +44,9 @@ final class NFKMLXAcousticNet: Module {
         _encoder.wrappedValue = (0 ..< configuration.encoderLayers).map { _ in NFKWhisperBlock(state: configuration.state, heads: configuration.heads, cross: false) }
         _durationConv1.wrappedValue = Conv1d(inputChannels: configuration.state, outputChannels: configuration.state, kernelSize: 3, padding: 1)
         _durationConv2.wrappedValue = Conv1d(inputChannels: configuration.state, outputChannels: configuration.state, kernelSize: 3, padding: 1)
-        _durationLinear.wrappedValue = Linear(configuration.state, 1)
+        _durationLinear.wrappedValue = NFKTrainingLinear(configuration.state, 1)
         _decoder.wrappedValue = (0 ..< configuration.decoderLayers).map { _ in NFKWhisperBlock(state: configuration.state, heads: configuration.heads, cross: false) }
-        _melLinear.wrappedValue = Linear(configuration.state, configuration.melBins)
+        _melLinear.wrappedValue = NFKTrainingLinear(configuration.state, configuration.melBins)
     }
 
     /// Phoneme ids → mel `[1, T, melBins]`.

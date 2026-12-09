@@ -290,7 +290,7 @@ final class NFKNemotronASRSubsampling: Module {
         _layers.wrappedValue = (1 ..< stages).map { _ in NFKNemotronASRSubsamplingLayer(config) }
         let pad = config.subsamplingKernel - 1 + config.subsamplingStride - 1
         let reducedMels = (0 ..< stages).reduce(config.mels) { m, _ in (m + pad - config.subsamplingKernel) / config.subsamplingStride + 1 }
-        _linear.wrappedValue = Linear(config.subsamplingChannels * reducedMels, config.dModel)
+        _linear.wrappedValue = NFKTrainingLinear(config.subsamplingChannels * reducedMels, config.dModel)
     }
 
     /// `[B, T, mels]` → `[B, T', dModel]`.
@@ -325,11 +325,11 @@ final class NFKNemotronASRAttention: Module {
         headDim = config.dModel / config.heads
         leftContext = config.leftContext
         let d = config.dModel
-        _q.wrappedValue = Linear(d, d, bias: config.attentionBias)
-        _k.wrappedValue = Linear(d, d, bias: config.attentionBias)
-        _v.wrappedValue = Linear(d, d, bias: config.attentionBias)
-        _o.wrappedValue = Linear(d, d, bias: config.attentionBias)
-        _relative.wrappedValue = Linear(d, d, bias: false)
+        _q.wrappedValue = NFKTrainingLinear(d, d, bias: config.attentionBias)
+        _k.wrappedValue = NFKTrainingLinear(d, d, bias: config.attentionBias)
+        _v.wrappedValue = NFKTrainingLinear(d, d, bias: config.attentionBias)
+        _o.wrappedValue = NFKTrainingLinear(d, d, bias: config.attentionBias)
+        _relative.wrappedValue = NFKTrainingLinear(d, d, bias: false)
         _biasU.wrappedValue = MLXArray.zeros([heads, headDim])
         _biasV.wrappedValue = MLXArray.zeros([heads, headDim])
     }
@@ -416,8 +416,8 @@ final class NFKNemotronASRFeedForward: Module {
     @ModuleInfo(key: "linear2") var linear2: Linear
 
     init(_ config: NFKMLXNemotronASRConfiguration) {
-        _linear1.wrappedValue = Linear(config.dModel, config.intermediate, bias: config.attentionBias)
-        _linear2.wrappedValue = Linear(config.intermediate, config.dModel, bias: config.attentionBias)
+        _linear1.wrappedValue = NFKTrainingLinear(config.dModel, config.intermediate, bias: config.attentionBias)
+        _linear2.wrappedValue = NFKTrainingLinear(config.intermediate, config.dModel, bias: config.attentionBias)
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray { linear2(NFKReferenceRounding.silu(linear1(x))) }
@@ -535,7 +535,7 @@ final class NFKNemotronASRDecoder: Module {
         _embedding.wrappedValue = Embedding(embeddingCount: config.vocabulary, dimensions: config.decoderHidden)
         _lstm.wrappedValue = NFKNemotronASRStackedLSTM(inputSize: config.decoderHidden, hiddenSize: config.decoderHidden,
                                                        layers: config.decoderLayers)
-        _projector.wrappedValue = Linear(config.decoderHidden, config.decoderHidden)
+        _projector.wrappedValue = NFKTrainingLinear(config.decoderHidden, config.decoderHidden)
     }
 
     /// One step from `token` (the blank starts the sequence) → the projected output `[1, H]` and the state.
@@ -571,7 +571,7 @@ final class NFKNemotronASRJoint: Module {
     @ModuleInfo(key: "head") var head: Linear
 
     init(_ config: NFKMLXNemotronASRConfiguration) {
-        _head.wrappedValue = Linear(config.decoderHidden, config.vocabulary)
+        _head.wrappedValue = NFKTrainingLinear(config.decoderHidden, config.vocabulary)
     }
 
     func callAsFunction(encoder f: MLXArray, prediction g: MLXArray) -> MLXArray { head(relu(f + g)) }
@@ -602,7 +602,7 @@ public final class NFKMLXNemotronASRNet: Module {
         self.configuration = configuration
         frontEnd = NFKNemotronASRFrontEnd(configuration)
         _encoder.wrappedValue = NFKNemotronASREncoder(configuration)
-        _encoderProjector.wrappedValue = Linear(configuration.dModel, configuration.decoderHidden)
+        _encoderProjector.wrappedValue = NFKTrainingLinear(configuration.dModel, configuration.decoderHidden)
         _decoder.wrappedValue = NFKNemotronASRDecoder(configuration)
         _joint.wrappedValue = NFKNemotronASRJoint(configuration)
         super.init()

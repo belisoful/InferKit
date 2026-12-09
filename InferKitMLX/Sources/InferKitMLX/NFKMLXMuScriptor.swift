@@ -183,7 +183,7 @@ final class NFKMuScriptorMelConditioner: Module {
     init(_ configuration: NFKMLXMuScriptorConfiguration) {
         self.configuration = configuration
         _melSpectrogram.wrappedValue = NFKMuScriptorMelSpectrogram(configuration)
-        _outputProjection.wrappedValue = Linear(configuration.melBins, configuration.dimension)
+        _outputProjection.wrappedValue = NFKTrainingLinear(configuration.melBins, configuration.dimension)
     }
 
     /// The frames a clip of `count` samples fills. Centered framing produces one more than this, and
@@ -273,7 +273,7 @@ final class NFKMuScriptorAttention: Module {
         self.heads = heads
         headDimension = dimension / heads
         _inProjection.wrappedValue = MLXArray.zeros([3 * dimension, dimension])
-        _outProjection.wrappedValue = Linear(dimension, dimension, bias: false)
+        _outProjection.wrappedValue = NFKTrainingLinear(dimension, dimension, bias: false)
     }
 
     /// `[B, T, C]` → `[B, T, C]`. `cache` carries the keys and values of everything already read.
@@ -310,8 +310,8 @@ final class NFKMuScriptorLayer: Module {
         _attention.wrappedValue = NFKMuScriptorAttention(dimension: dimension, heads: configuration.heads)
         _norm1.wrappedValue = LayerNorm(dimensions: dimension, eps: 1e-5)
         _norm2.wrappedValue = LayerNorm(dimensions: dimension, eps: 1e-5)
-        _linear1.wrappedValue = Linear(dimension, hidden, bias: false)
-        _linear2.wrappedValue = Linear(hidden, dimension, bias: false)
+        _linear1.wrappedValue = NFKTrainingLinear(dimension, hidden, bias: false)
+        _linear2.wrappedValue = NFKTrainingLinear(hidden, dimension, bias: false)
     }
 
     func callAsFunction(_ x: MLXArray, cache: NFKMuScriptorLayerCache?, mask: MLXArray?) -> MLXArray {
@@ -379,7 +379,7 @@ public final class NFKMLXMuScriptorNet: Module {
                                             dimensions: configuration.dimension)
         _transformer.wrappedValue = NFKMuScriptorTransformer(configuration)
         _outNorm.wrappedValue = LayerNorm(dimensions: configuration.dimension, eps: 1e-5)
-        _head.wrappedValue = Linear(configuration.dimension, configuration.card, bias: false)
+        _head.wrappedValue = NFKTrainingLinear(configuration.dimension, configuration.card, bias: false)
         _conditionProvider.wrappedValue = NFKMuScriptorConditionProvider(configuration)
     }
 

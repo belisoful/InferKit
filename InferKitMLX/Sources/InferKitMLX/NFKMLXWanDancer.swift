@@ -127,15 +127,15 @@ final class NFKWanDancerAttention: Module {
 
     init(dim: Int, heads: Int, eps: Float, imageInput: Bool) {
         self.heads = heads
-        _q.wrappedValue = Linear(dim, dim)
-        _k.wrappedValue = Linear(dim, dim)
-        _v.wrappedValue = Linear(dim, dim)
-        _o.wrappedValue = Linear(dim, dim)
+        _q.wrappedValue = NFKTrainingLinear(dim, dim)
+        _k.wrappedValue = NFKTrainingLinear(dim, dim)
+        _v.wrappedValue = NFKTrainingLinear(dim, dim)
+        _o.wrappedValue = NFKTrainingLinear(dim, dim)
         _normQ.wrappedValue = NFKWanDancerRMSNorm(dim, eps: eps)
         _normK.wrappedValue = NFKWanDancerRMSNorm(dim, eps: eps)
         if imageInput {
-            _kImage.wrappedValue = Linear(dim, dim)
-            _vImage.wrappedValue = Linear(dim, dim)
+            _kImage.wrappedValue = NFKTrainingLinear(dim, dim)
+            _vImage.wrappedValue = NFKTrainingLinear(dim, dim)
             _normKImage.wrappedValue = NFKWanDancerRMSNorm(dim, eps: eps)
         }
     }
@@ -195,7 +195,7 @@ final class NFKWanDancerBlock: Module {
         _selfAttn.wrappedValue = NFKWanDancerAttention(dim: c.dim, heads: c.heads, eps: c.eps, imageInput: false)
         _crossAttn.wrappedValue = NFKWanDancerAttention(dim: c.dim, heads: c.heads, eps: c.eps, imageInput: true)
         _norm3.wrappedValue = NFKLayerNorm(dimensions: c.dim, eps: c.eps)
-        _ffn.wrappedValue = [Linear(c.dim, c.ffnDim), Module(), Linear(c.ffnDim, c.dim)]
+        _ffn.wrappedValue = [NFKTrainingLinear(c.dim, c.ffnDim), Module(), NFKTrainingLinear(c.ffnDim, c.dim)]
         _modulation.wrappedValue = MLXArray.zeros([1, 6, c.dim])
         norm1 = LayerNorm(dimensions: c.dim, eps: c.eps, affine: false)
         norm2 = LayerNorm(dimensions: c.dim, eps: c.eps, affine: false)
@@ -219,7 +219,7 @@ final class NFKWanDancerImageProjection: Module {
     @ModuleInfo(key: "proj") var proj: [Module]                            // [LayerNorm, Linear, marker, Linear, LayerNorm]
 
     init(input: Int, output: Int) {
-        _proj.wrappedValue = [NFKLayerNorm(dimensions: input), Linear(input, input), Module(), Linear(input, output),
+        _proj.wrappedValue = [NFKLayerNorm(dimensions: input), NFKTrainingLinear(input, input), Module(), NFKTrainingLinear(input, output),
                               NFKLayerNorm(dimensions: output)]
     }
 
@@ -236,7 +236,7 @@ final class NFKWanDancerHead: Module {
     let norm: LayerNorm
 
     init(_ c: NFKMLXWanDancerConfiguration) {
-        _head.wrappedValue = Linear(c.dim, c.outChannels * c.patchSize.reduce(1, *))
+        _head.wrappedValue = NFKTrainingLinear(c.dim, c.outChannels * c.patchSize.reduce(1, *))
         _modulation.wrappedValue = MLXArray.zeros([1, 2, c.dim])
         norm = LayerNorm(dimensions: c.dim, eps: c.eps, affine: false)
     }
@@ -259,7 +259,7 @@ final class NFKWanDancerMusicLayer: Module {
         init(_ width: Int) {
             _inProjWeight.wrappedValue = MLXArray.zeros([3 * width, width])
             _inProjBias.wrappedValue = MLXArray.zeros([3 * width])
-            _outProj.wrappedValue = Linear(width, width)
+            _outProj.wrappedValue = NFKTrainingLinear(width, width)
         }
     }
 
@@ -273,8 +273,8 @@ final class NFKWanDancerMusicLayer: Module {
     init(_ c: NFKMLXWanDancerConfiguration) {
         heads = c.musicHeads
         _selfAttn.wrappedValue = Attention(c.musicWidth)
-        _linear1.wrappedValue = Linear(c.musicWidth, c.musicFeedForward)
-        _linear2.wrappedValue = Linear(c.musicFeedForward, c.musicWidth)
+        _linear1.wrappedValue = NFKTrainingLinear(c.musicWidth, c.musicFeedForward)
+        _linear2.wrappedValue = NFKTrainingLinear(c.musicFeedForward, c.musicWidth)
         _norm1.wrappedValue = NFKLayerNorm(dimensions: c.musicWidth, eps: 1e-5)
         _norm2.wrappedValue = NFKLayerNorm(dimensions: c.musicWidth, eps: 1e-5)
     }
@@ -394,16 +394,16 @@ public final class NFKMLXWanDancerNet: Module {
         _patchEmbedding.wrappedValue = Conv3d(inputChannels: c.inChannels, outputChannels: c.dim, kernelSize: patch, stride: patch)
         _patchEmbeddingGlobal.wrappedValue = Conv3d(inputChannels: c.inChannels, outputChannels: c.dim, kernelSize: patch,
                                                     stride: patch)
-        _textEmbedding.wrappedValue = [Linear(c.textDim, c.dim), Module(), Linear(c.dim, c.dim)]
-        _timeEmbedding.wrappedValue = [Linear(c.freqDim, c.dim), Module(), Linear(c.dim, c.dim)]
-        _timeProjection.wrappedValue = [Module(), Linear(c.dim, 6 * c.dim)]
+        _textEmbedding.wrappedValue = [NFKTrainingLinear(c.textDim, c.dim), Module(), NFKTrainingLinear(c.dim, c.dim)]
+        _timeEmbedding.wrappedValue = [NFKTrainingLinear(c.freqDim, c.dim), Module(), NFKTrainingLinear(c.dim, c.dim)]
+        _timeProjection.wrappedValue = [Module(), NFKTrainingLinear(c.dim, 6 * c.dim)]
         _blocks.wrappedValue = (0 ..< c.layers).map { _ in NFKWanDancerBlock(c) }
         _head.wrappedValue = NFKWanDancerHead(c)
         _headGlobal.wrappedValue = NFKWanDancerHead(c)
         _imageEmbedding.wrappedValue = NFKWanDancerImageProjection(input: c.imageDim, output: c.dim)
         _referenceEmbedding.wrappedValue = NFKWanDancerImageProjection(input: c.imageDim, output: c.dim)
         _referenceConv.wrappedValue = Conv2d(inputChannels: 16, outputChannels: c.dim, kernelSize: 2, stride: 2)
-        _musicProjection.wrappedValue = Linear(c.musicFeatures, c.musicWidth)
+        _musicProjection.wrappedValue = NFKTrainingLinear(c.musicFeatures, c.musicWidth)
         _musicEncoder.wrappedValue = (0 ..< c.musicLayers).map { _ in NFKWanDancerMusicLayer(c) }
         _musicInjector.wrappedValue = NFKWanDancerMusicInjector(c)
     }

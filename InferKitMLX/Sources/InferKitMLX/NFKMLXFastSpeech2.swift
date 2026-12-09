@@ -83,11 +83,11 @@ final class NFKFS2Attention: Module {
     init(hiddenSize: Int, heads: Int) {
         self.heads = heads
         headDimensions = hiddenSize / heads
-        _linearQ.wrappedValue = Linear(hiddenSize, hiddenSize)
-        _linearK.wrappedValue = Linear(hiddenSize, hiddenSize)
-        _linearV.wrappedValue = Linear(hiddenSize, hiddenSize)
-        _linearOut.wrappedValue = Linear(hiddenSize, hiddenSize)
-        _linearPos.wrappedValue = Linear(hiddenSize, hiddenSize, bias: false)
+        _linearQ.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize)
+        _linearK.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize)
+        _linearV.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize)
+        _linearOut.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize)
+        _linearPos.wrappedValue = NFKTrainingLinear(hiddenSize, hiddenSize, bias: false)
         _posBiasU.wrappedValue = MLXArray.zeros([heads, hiddenSize / heads])
         _posBiasV.wrappedValue = MLXArray.zeros([heads, hiddenSize / heads])
         super.init()
@@ -226,7 +226,7 @@ final class NFKFS2VariancePredictor: Module {
         _layers.wrappedValue = (0 ..< count).map {
             NFKFS2PredictorLayer(input: $0 == 0 ? input : channels, channels: channels, kernel: kernel)
         }
-        _linear.wrappedValue = Linear(channels, 1)
+        _linear.wrappedValue = NFKTrainingLinear(channels, 1)
         super.init()
     }
 
@@ -276,7 +276,7 @@ final class NFKFS2Postnet: Module {
     @ModuleInfo(key: "layers") var layers: [NFKFS2PostnetLayer]
 
     init(_ c: NFKMLXFastSpeech2Configuration) {
-        _featOut.wrappedValue = Linear(c.hiddenSize, c.melBins)
+        _featOut.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.melBins)
         _layers.wrappedValue = (0 ..< c.postnetLayers).map { index in
             NFKFS2PostnetLayer(input: index == 0 ? c.melBins : c.postnetChannels,
                                output: index == c.postnetLayers - 1 ? c.melBins : c.postnetChannels,

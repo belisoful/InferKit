@@ -477,7 +477,7 @@ final class NFKMLXLoRATests: XCTestCase {
         let adapted = model(input())
         XCTAssertEqual(try NFKMLXLoRA.merge(into: model), 1)
         XCTAssertEqual(model.net.count, 4)
-        XCTAssertTrue(type(of: model.net[0]) == Linear.self)
+        XCTAssertTrue(type(of: model.net[0]) == NFKTrainingLinear.self, "the merged layer chunks its products when it trains again")
         XCTAssertLessThan(abs(model(input()) - adapted).max().item(Float.self), 1e-5)
     }
 

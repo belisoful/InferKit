@@ -122,7 +122,7 @@ final class NFKTrOCRDense: Module {
     @ModuleInfo(key: "dense") var dense: Linear
 
     init(_ inFeatures: Int, _ outFeatures: Int) {
-        _dense.wrappedValue = Linear(inFeatures, outFeatures)
+        _dense.wrappedValue = NFKTrainingLinear(inFeatures, outFeatures)
         super.init()
     }
 
@@ -140,9 +140,9 @@ final class NFKTrOCRSelfAttention: Module {
     init(_ c: NFKMLXTrOCRVisionConfiguration) {
         heads = c.heads
         headDim = c.headDim
-        _query.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
-        _key.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
-        _value.wrappedValue = Linear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
+        _query.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
+        _key.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
+        _value.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.hiddenSize, bias: c.qkvBias)
         super.init()
     }
 

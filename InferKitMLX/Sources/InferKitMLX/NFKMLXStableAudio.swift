@@ -346,8 +346,8 @@ final class NFKStableAudioProjectionMLP: Module {
     @ModuleInfo(key: "layers") var layers: [Module]
 
     init(_ inputDim: Int, _ outputDim: Int, bias: Bool) {
-        _layers.wrappedValue = [Linear(inputDim, outputDim, bias: bias), NFKSD3Marker(),
-                                Linear(outputDim, outputDim, bias: bias)]
+        _layers.wrappedValue = [NFKTrainingLinear(inputDim, outputDim, bias: bias), NFKSD3Marker(),
+                                NFKTrainingLinear(outputDim, outputDim, bias: bias)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -362,7 +362,7 @@ final class NFKStableAudioFeedForward: Module {
     @ModuleInfo(key: "net") var net: [Module]
 
     init(dim: Int, inner: Int) {
-        _net.wrappedValue = [NFKSD3GELUProj(dim, inner * 2), NFKSD3Marker(), Linear(inner, dim)]
+        _net.wrappedValue = [NFKSD3GELUProj(dim, inner * 2), NFKSD3Marker(), NFKTrainingLinear(inner, dim)]
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -389,10 +389,10 @@ final class NFKStableAudioAttention: Module {
         self.heads = heads
         self.keyValueHeads = keyValueHeads
         self.headDim = headDim
-        _toQ.wrappedValue = Linear(queryDim, heads * headDim, bias: false)
-        _toK.wrappedValue = Linear(keyValueDim, keyValueHeads * headDim, bias: false)
-        _toV.wrappedValue = Linear(keyValueDim, keyValueHeads * headDim, bias: false)
-        _toOut.wrappedValue = [Linear(heads * headDim, queryDim, bias: false), NFKSD3Marker()]
+        _toQ.wrappedValue = NFKTrainingLinear(queryDim, heads * headDim, bias: false)
+        _toK.wrappedValue = NFKTrainingLinear(keyValueDim, keyValueHeads * headDim, bias: false)
+        _toV.wrappedValue = NFKTrainingLinear(keyValueDim, keyValueHeads * headDim, bias: false)
+        _toOut.wrappedValue = [NFKTrainingLinear(heads * headDim, queryDim, bias: false), NFKSD3Marker()]
     }
 
     /// `hidden` `[B, S, queryDim]`, `context` `[B, L, keyValueDim]` (nil for self-attention) → `[B, S, queryDim]`.
@@ -485,11 +485,11 @@ public final class NFKMLXStableAudioDiTNet: Module {
         _globalProj.wrappedValue = NFKStableAudioProjectionMLP(c.globalStatesInputDim, c.innerDim, bias: false)
         _crossAttentionProj.wrappedValue = NFKStableAudioProjectionMLP(c.crossAttentionInputDim, c.crossAttentionDim,
                                                                        bias: false)
-        _preprocessConv.wrappedValue = Linear(c.inChannels, c.inChannels, bias: false)
-        _projIn.wrappedValue = Linear(c.inChannels, c.innerDim, bias: false)
+        _preprocessConv.wrappedValue = NFKTrainingLinear(c.inChannels, c.inChannels, bias: false)
+        _projIn.wrappedValue = NFKTrainingLinear(c.inChannels, c.innerDim, bias: false)
         _transformerBlocks.wrappedValue = (0 ..< c.layers).map { _ in NFKStableAudioDiTBlock(c) }
-        _projOut.wrappedValue = Linear(c.innerDim, c.outChannels, bias: false)
-        _postprocessConv.wrappedValue = Linear(c.outChannels, c.outChannels, bias: false)
+        _projOut.wrappedValue = NFKTrainingLinear(c.innerDim, c.outChannels, bias: false)
+        _postprocessConv.wrappedValue = NFKTrainingLinear(c.outChannels, c.outChannels, bias: false)
     }
 
     /// The prediction for `latents` `[B, frames, inChannels]` at `timestep` `[1]` or `[B]` (the preconditioned
@@ -574,7 +574,7 @@ final class NFKStableAudioNumberConditioner: Module {
         minValue = c.minValue
         maxValue = c.maxValue
         _timePositionalEmbedding.wrappedValue = [NFKStableAudioPositionalEmbedding(dim: internalDim),
-                                                 Linear(internalDim + 1, c.conditioningDim)]
+                                                 NFKTrainingLinear(internalDim + 1, c.conditioningDim)]
     }
 
     /// Seconds `[B]` → one token per value, `[B, 1, conditioningDim]`.
@@ -600,7 +600,7 @@ public final class NFKMLXStableAudioProjectionNet: Module {
     public init(_ c: NFKMLXStableAudioProjectionConfiguration = .release) {
         configuration = c
         if c.textEncoderDim != c.conditioningDim {
-            _textProjection.wrappedValue = Linear(c.textEncoderDim, c.conditioningDim)
+            _textProjection.wrappedValue = NFKTrainingLinear(c.textEncoderDim, c.conditioningDim)
         }
         _startNumberConditioner.wrappedValue = NFKStableAudioNumberConditioner(c)
         _endNumberConditioner.wrappedValue = NFKStableAudioNumberConditioner(c)

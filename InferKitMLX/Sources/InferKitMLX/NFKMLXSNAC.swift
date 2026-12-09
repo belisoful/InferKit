@@ -115,8 +115,8 @@ final class NFKSNACLocalAttention: Module {
         heads = dim / headDim
         self.window = window
         _norm.wrappedValue = LayerNorm(dimensions: dim)
-        _toQKV.wrappedValue = Linear(dim, dim * 3, bias: false)
-        _toOut.wrappedValue = Linear(dim, dim, bias: false)
+        _toQKV.wrappedValue = NFKTrainingLinear(dim, dim * 3, bias: false)
+        _toOut.wrappedValue = NFKTrainingLinear(dim, dim, bias: false)
     }
 
     /// `[B, T, C]` with `T` a multiple of `window`.

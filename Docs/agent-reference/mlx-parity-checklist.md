@@ -87,7 +87,10 @@ architecture allows (developer decision, 2026-10-21).
   - the precision ladder (as published, float32, bfloat16) and runtime weight quantization (8, 6, 5, 4,
     3, 2 bits);
   - for a decoder, the key-value cache options (context length, cache quantization) and a draft model;
-  - the catalog's memory facts, so the estimate and the residency planner size it.
+  - the catalog's memory facts, so the estimate and the residency planner size it;
+  - its linear layers built as `NFKTrainingLinear`, never MLXNN's `Linear`, so its training products sum in
+    chunks when `NFKMLXChunkedProducts.isEnabled` is on (`mlx-training.md`, "The linear layers' products can
+    sum in chunks while a model trains").
   A capability the architecture cannot take is named in the model's entry with the reason, as the
   customization ledger names a path that cannot be implemented.
 

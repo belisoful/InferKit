@@ -166,10 +166,10 @@ The causes and their fixes:
   dictionary literal) the same way, as 25-row dictionaries one `Dictionary(uniqueKeysWithValues:)` joins.
 
 1. `swift build` + `swift test` on the host — **0 warnings**, all tests green. Grep the log for
-   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2220 tests
-   (2026-12-11): the Objective-C `- (void)test` methods under `Tests/` (2087) and in
-   `Examples/NFKExamples.m` (70, the `InferKitExamples` target), plus the `func test` methods in
-   `SwiftExamples/` (63).
+   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2235 tests
+   (2026-12-14): the Objective-C `- (void)test` methods under `Tests/` (2100) and in
+   `Examples/NFKExamples.m` (71, the `InferKitExamples` target), plus the `func test` methods in
+   `SwiftExamples/` (64).
 2. `xcodebuild build` for a `generic/platform=iOS` destination (cross-platform compile), and for tvOS
    through the SDK: `-workspace InferKit.xcworkspace -scheme InferKit -sdk appletvos -arch arm64`.
    A tvOS destination does not resolve here and that is not the same as tvOS being unbuildable.
@@ -244,9 +244,9 @@ The causes and their fixes:
    -skipPackagePluginValidation` throughout):
 
    ```
-   xcodebuild test -scheme InferKitMLXTests        …    # 3818 — the model and API suite
-   xcodebuild test -scheme InferKitMLXExamples     …    #  186 — the Swift documented snippets
-   xcodebuild test -scheme InferKitMLXObjCExamples …    #   78 — the Objective-C ones
+   xcodebuild test -scheme InferKitMLXTests        …    # 3903 — the model and API suite
+   xcodebuild test -scheme InferKitMLXExamples     …    #  188 — the Swift documented snippets
+   xcodebuild test -scheme InferKitMLXObjCExamples …    #   79 — the Objective-C ones
    ```
 
    Without the library, `swift test` must still exit 0, with the MLX-dependent tests reported as

@@ -93,17 +93,19 @@ public final class NFKMLXLoRALinear: Linear, NFKMLXLoRAAdapter {
     }
 
     public override func callAsFunction(_ x: MLXArray) -> MLXArray {
-        guard strength != 0 else { return super.callAsFunction(x) }
-        let sum = super.callAsFunction(x)
-            + matmul(matmul(NFKDropout.apply(x, rate: dropout, active: training), loraA), loraB) * (scale * strength)
+        let base = NFKMLXChunkedProducts.linear(x, weight: weight, bias: bias) ?? super.callAsFunction(x)
+        guard strength != 0 else { return base }
+        let down = NFKMLXChunkedProducts.matmul(NFKDropout.apply(x, rate: dropout, active: training), loraA)
+        let sum = base + NFKMLXChunkedProducts.matmul(down, loraB) * (scale * strength)
         return resultType.map { sum.asType($0) } ?? sum
     }
 
-    /// The equivalent plain `Linear`, with the detour folded into the weights.
+    /// The equivalent linear layer, with the detour folded into the weights. The layer is the one the models
+    /// build, so it chunks its products when it trains again with ``NFKMLXChunkedProducts`` enabled.
     ///
     /// `Linear` computes `x·Wᵀ`, so the detour `x·A·B` corresponds to a weight delta of `(A·B)ᵀ`.
     public func merged() -> Linear {
-        Linear(weight: weight + matmul(loraA, loraB).transposed() * scale, bias: bias)
+        NFKTrainingLinear(weight: weight + matmul(loraA, loraB).transposed() * scale, bias: bias)
     }
 }
 
