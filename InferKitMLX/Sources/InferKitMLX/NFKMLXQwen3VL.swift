@@ -70,10 +70,13 @@ public struct NFKMLXQwen3VLImageProcessor {
 
     /// The reference `smart_resize`: both sides a multiple of `patchSize · mergeSize`, the pixel count
     /// held within `[minPixels, maxPixels]`, the aspect ratio kept as closely as possible.
+    ///
+    /// @discussion A side halfway between two multiples takes the even one, as Python's `round` does:
+    /// 720 at a factor of 32 is 704, where rounding away from zero gives 736.
     public func smartResize(height: Int, width: Int) -> (height: Int, width: Int) {
         let factor = patchSize * mergeSize
-        var barHeight = Int((Double(height) / Double(factor)).rounded()) * factor
-        var barWidth = Int((Double(width) / Double(factor)).rounded()) * factor
+        var barHeight = Int((Double(height) / Double(factor)).rounded(.toNearestOrEven)) * factor
+        var barWidth = Int((Double(width) / Double(factor)).rounded(.toNearestOrEven)) * factor
         if barHeight * barWidth > maxPixels {
             let beta = (Double(height * width) / Double(maxPixels)).squareRoot()
             barHeight = Swift.max(factor, Int((Double(height) / beta / Double(factor)).rounded(.down)) * factor)
@@ -87,14 +90,24 @@ public struct NFKMLXQwen3VLImageProcessor {
     }
 
     /// The flattened patches `[grid_t·grid_h·grid_w, 3·temporalPatch·patch²]` and the `(t, h, w)` grid.
+    ///
+    /// @discussion An image with alpha is composited onto white, as the release's vision toolkit pastes it
+    /// (`to_rgb` in `qwen_vl_utils`).
     public func process(_ image: CGImage) -> (pixelValues: MLXArray, grid: (t: Int, h: Int, w: Int)) {
-        let (height, width) = smartResize(height: image.height, width: image.width)
         let source = NFKMLXImageBridge.rgbaBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let opaque = NFKMLXImageBridge.compositedOnWhite(rgba: source.bytes)
         var rgb = [UInt8](repeating: 0, count: source.width * source.height * 3)
         for pixel in 0 ..< source.width * source.height {
-            for channel in 0 ..< 3 { rgb[pixel * 3 + channel] = source.bytes[pixel * 4 + channel] }
+            for channel in 0 ..< 3 { rgb[pixel * 3 + channel] = opaque[pixel * 4 + channel] }
         }
-        let bytes = NFKMLXPILResample.resampled(rgb, width: source.width, height: source.height,
+        return process(rgb: rgb, width: source.width, height: source.height)
+    }
+
+    /// ``process(_:)`` for 8-bit RGB bytes, row-major, three to a pixel.
+    func process(rgb: [UInt8], width sourceWidth: Int,
+                 height sourceHeight: Int) -> (pixelValues: MLXArray, grid: (t: Int, h: Int, w: Int)) {
+        let (height, width) = smartResize(height: sourceHeight, width: sourceWidth)
+        let bytes = NFKMLXPILResample.resampled(rgb, width: sourceWidth, height: sourceHeight,
                                                 toWidth: width, toHeight: height, filter: .bicubic,
                                                 precision: .torchvision)
 
@@ -926,11 +939,36 @@ public final class NFKMLXQwen3VL: NSObject {
                                     applyFinalNorm: applyFinalNorm)
     }
 
+    /// ``hiddenStates(decoder:inputIds:visionFeatures:deepstack:gridT:gridH:gridW:applyFinalNorm:layout:)``
+    /// over a prompt with several images: `visionFeatures` and each deepstack level hold the images'
+    /// tokens in prompt order, and the `n`th image block takes its positions from `grids[n]`.
+    static func hiddenStates(decoder: NFKMLXLanguageNet, inputIds: [Int], visionFeatures: MLXArray?,
+                             deepstack: [MLXArray], grids: [(t: Int, h: Int, w: Int)],
+                             applyFinalNorm: Bool = true,
+                             layout: NFKMLXMRoPELayout = .interleaved) -> MLXArray {
+        let input = decoderInput(decoder: decoder, inputIds: inputIds, visionFeatures: visionFeatures,
+                                 deepstack: deepstack, layout: layout) { index in
+            grids.isEmpty ? (t: 1, h: 1, w: 1) : grids[Swift.min(index, grids.count - 1)]
+        }
+        return decoder.hiddenStates(fromEmbeddings: input.embeddings, multimodal: input.multimodal,
+                                    applyFinalNorm: applyFinalNorm)
+    }
+
     /// The decoder's fused input embeddings `[1, sequence, hidden]`, in the decoder's type, and the M-RoPE
     /// tables and deepstack the decoder reads beside them.
     static func decoderInput(decoder: NFKMLXLanguageNet, inputIds: [Int], visionFeatures: MLXArray?,
                              deepstack: [MLXArray], gridT: Int, gridH: Int, gridW: Int,
                              layout: NFKMLXMRoPELayout) -> (embeddings: MLXArray, multimodal: NFKLMMultimodal) {
+        decoderInput(decoder: decoder, inputIds: inputIds, visionFeatures: visionFeatures, deepstack: deepstack,
+                     layout: layout) { _ in (gridT, gridH, gridW) }
+    }
+
+    /// ``decoderInput(decoder:inputIds:visionFeatures:deepstack:gridT:gridH:gridW:layout:)`` with the
+    /// `n`th image block's positions taken from `grid(n)`.
+    static func decoderInput(decoder: NFKMLXLanguageNet, inputIds: [Int], visionFeatures: MLXArray?,
+                             deepstack: [MLXArray], layout: NFKMLXMRoPELayout,
+                             grid: (Int) -> (t: Int, h: Int, w: Int))
+        -> (embeddings: MLXArray, multimodal: NFKLMMultimodal) {
         let sequence = inputIds.count
         let width = decoder.configuration.hiddenSize
         var embeddings = decoder.embed(MLXArray(inputIds.map(Int32.init)).reshaped([1, sequence]))[0]
@@ -950,7 +988,7 @@ public final class NFKMLXQwen3VL: NSObject {
             embeddings = MLX.where(flatMask, gathered, embeddings)
         }
 
-        let positions = ropePositionIds(inputIds: inputIds, gridT: gridT, gridH: gridH, gridW: gridW)
+        let positions = ropePositionIds(inputIds: inputIds, grid: grid)
         let rope = mropeCosSin(positionIds: positions,
                                headDimensions: decoder.configuration.headDimensions,
                                theta: decoder.configuration.ropeTheta, layout: layout)

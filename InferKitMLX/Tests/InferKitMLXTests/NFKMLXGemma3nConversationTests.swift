@@ -295,4 +295,35 @@ final class NFKMLXGemma3nConversationTests: XCTestCase {
         XCTAssertEqual(try run(served, opening, [NFKMLXGenerationParameterKey.reusesPromptCache: false]).cached, 0)
         XCTAssertEqual(served.conversationCacheCount, 0, "a request that turns reuse off keeps nothing")
     }
+
+    // MARK: Input preparation
+
+    // The release chat template opens the first turn with the system text, places the media after it, and
+    // trims each turn's text.
+    func testTheChatTurnsPutTheSystemTextBeforeTheMediaAndTrimTheText() throws {
+        try requireMLXRuntime()
+        let gemma = try audioModel()
+        let messages: [[String: Any]] = [["role": "system", "content": "ab"], ["role": "user", "content": "  cd \n"]]
+        let expected = "<bos><start_of_turn>user\nab\n\n" + gemma.audioSequence
+            + "cd<end_of_turn>\n<start_of_turn>model\n"
+        XCTAssertEqual(gemma.chatTokens(messages: messages, withAudio: true), gemma.tokenizer.encode(expected))
+        XCTAssertEqual(gemma.promptTokens(" cd\n"),
+                       gemma.tokenizer.encode("<bos><start_of_turn>user\ncd<end_of_turn>\n<start_of_turn>model\n"))
+    }
+
+    func testARequestWhoseAudioDoesNotDecodeIsRefused() throws {
+        try requireMLXRuntime()
+        let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi", NFKInputAudio: Data([1, 2, 3, 4])],
+                                          parameters: [NFKParameterMaxTokens: 1])
+        XCTAssertThrowsError(try backend().runInference(for: request))
+    }
+
+    // A clip shorter than one 513-sample frame carries no feature.
+    func testAClipShorterThanOneFrameIsRefused() throws {
+        try requireMLXRuntime()
+        let gemma = try audioModel()
+        XCTAssertEqual(NFKMLXGemma3nAudioFeatures().frameCount(samples: 400), 0)
+        XCTAssertThrowsError(try gemma.preparedMedia(image: nil, audio: MLXArray.zeros([400])))
+        XCTAssertEqual(try gemma.preparedMedia(image: nil, audio: MLXArray.zeros([513])).mel?.dim(1), 1)
+    }
 }

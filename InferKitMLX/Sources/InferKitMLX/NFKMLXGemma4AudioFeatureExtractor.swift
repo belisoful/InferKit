@@ -23,6 +23,9 @@ public struct NFKMLXGemma4AudioFeatureExtractor {
     public var minFrequency: Float
     public var maxFrequency: Float
     public var melFloor: Float
+    /// The most samples read from a clip: 480,000, the released extractor's `max_length`, 30 seconds at
+    /// 16 kHz, which fill the 750 soft tokens a prompt reserves at most. Introduced in InferKit 0.4.0.
+    public var maximumSamples = 480_000
 
     public init(sampleRate: Int = 16_000, frameLength: Int = 320, hopLength: Int = 160,
                 featureSize: Int = 128, fftLength: Int = 512, minFrequency: Float = 0,
@@ -38,9 +41,12 @@ public struct NFKMLXGemma4AudioFeatureExtractor {
     }
 
     /// The log-mel features `[frames, featureSize]` for a mono waveform in `-1 … 1`.
+    ///
+    /// @discussion A waveform past ``maximumSamples`` is cut to it, as the released extractor truncates
+    /// (`truncation` with `max_length` 480,000).
     public func features(_ waveform: [Float]) -> MLXArray {
         // Semicausal padding: prepend `frameLength / 2` zeros so the first frame is centered at t = 0.
-        let padded = [Float](repeating: 0, count: frameLength / 2) + waveform
+        let padded = [Float](repeating: 0, count: frameLength / 2) + waveform.prefix(maximumSamples)
         // The reference unfolds `frameLength + 1` samples per frame and drops the last, so the frame
         // count is measured against that window.
         let unfoldSize = frameLength + 1

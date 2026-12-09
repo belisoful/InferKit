@@ -31,8 +31,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   level (`tiesWordEmbeddings: false`) rather than reusing the embedding — loading it tied scored logit
   cosine 0.83 and drifted after the sixth continuation token. **The consumer path:**
   `NFKMLXSmolVLMImageProcessor` tiles a `CGImage` the way SmolVLM does (longest edge scaled to 2048,
-  split into `⌈h/512⌉ × ⌈w/512⌉` 512×512 sub-tiles plus a global 512×512 thumbnail appended last, each
-  normalized to `-1 … 1`), and `NFKMLXSmolVLM.prompt(rows:cols:question:)` builds the expanded
+  split into 512×512 sub-tiles plus a global 512×512 thumbnail appended last, each normalized to
+  `-1 … 1`). The grid follows the reference's integer arithmetic (`tileGrid`): the short side is
+  truncated and raised to even, so 1999 × 1000 resizes to 2048 × 1024 and takes 2 rows of 4 tiles.
+  `NFKMLXSmolVLM.prompt(rows:cols:question:)` builds the expanded
   `User:` + per-tile `<fake_token_around_image><row_r_col_c>` + 64 `<image>` + `<global-img>` tile +
   question + `<end_of_utterance>\nAssistant:` string, which the release's own tokenizer (every added
   token registered as a special so the string segments on them) turns into ids **token-exactly** against
@@ -119,7 +121,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (`IK_PARITY_QWEN3_VL_32B`): logits 0.99979705, argmax 5/5, worst layer state 0.99987406 at layer 37,
   the continuation token-exact. Its resize is `Qwen2VLImageProcessorFast`'s, torchvision's
   antialiased bicubic on the 8-bit image (`int16` weights), exact to float rounding (see Sa2VA's
-  preprocessing below).
+  preprocessing below). `smartResize` rounds a side halfway between two multiples to the even one, as
+  Python's `round` does: 1280 × 720 at a factor of 32 is 1280 × 704. An image with alpha is composited
+  onto white first, as `qwen_vl_utils`' `to_rgb` pastes it. A prompt with several images positions each
+  image block by its own grid (`NFKMLXQwen3VL.hiddenStates(…grids:…)`), which is how the reranker reads a
+  query image and a document image of different shapes (`NFKMLXVisionLanguageInputTests`).
   The larger sizes are read from their own releases: `NFKMLXQwen3VLVisionConfiguration.configuration(fromHuggingFace:)`
   (model_type `qwen3_vl` or `qwen3_vl_moe`; the position grid's side is the square root of
   `num_position_embeddings`), `visionNet(directoryURL:)` (sharded through `NFKMLXReleaseWeights.arrays`),
@@ -175,8 +181,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   projection, the transformers `MistralConfig` default it inherits, which `decoderConfiguration` applies
   when the count is absent. `NFKMLXPixtralImageProcessor` resizes a `CGImage` within the longest edge
   and to a multiple of the patch, then normalizes with the CLIP mean and standard deviation; the resize
-  is CoreGraphics rather than the reference's bicubic, the documented approximation the SmolVLM and
-  Qwen3-VL processors also carry. An image with alpha is first composited onto white
+  is CoreGraphics rather than the reference's bicubic, the documented approximation the SmolVLM
+  processor also carries. An image with alpha is first composited onto white
   (`NFKMLXImageBridge.compositedOnWhite`), as the reference's `convert_to_rgb` pastes it; SmolVLM's
   processor does the same. ObjC reaches the model through `modelWithDirectoryURL:error:`,
   `modelWithDirectoryURL:precision:residency:error:`, and `answerForImage:question:maxTokens:error:`. Customization is **offline-only**: the 12B decoder is a language
@@ -314,12 +320,15 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `blocks: [[NFKFlorence2VisionBlock]]` gives the `blocks.N.M` keys (the Gemma3nVision pattern).
 - **Consumer surface** (`NFKMLXFlorence2Backend`): `NFKInputImage` + a task token under `NFKInputPrompt`
   → `NFKOutputText`, plus `NFKOutputDetections` for the localization tasks (`<OD>`,
-  `<DENSE_REGION_CAPTION>`, `<REGION_PROPOSAL>`, grounding). The processor expands the task token to its
+  `<DENSE_REGION_CAPTION>`, `<REGION_PROPOSAL>`, grounding) and for `<OCR_WITH_REGION>`, whose text and
+  eight-value quadrilaterals (`parseRegionText`) become labeled `NFKDetection`s with their corners read
+  clockwise from the top left. The processor expands the task token to its
   natural-language prompt (both dicts from `processing_florence2.py`), tokenizes with the base BART
   byte-level BPE (the core `NFKTokenizer`) EXTENDED with the 1024 added tokens as specials (four OD/OCR
   markers, `<loc_0..999>`, twenty structural markers, ids continuing from 50265), wraps the prompt
-  `<s> … </s>` (`encodePrompt` — the core tokenizer returns bare ids), resizes the image through the
-  validated `NFKMLXImageBridge.tensor` + `NFKMLXResample.resizeBilinear` and ImageNet-normalizes, then
+  `<s> … </s>` (`encodePrompt` — the core tokenizer returns bare ids), resizes the image as the release's
+  `CLIPImageProcessor` does (PIL's antialiased bicubic on the 8-bit pixels, `NFKMLXPILResample`, with
+  alpha dropped and the stored color kept as `convert("RGB")` keeps it) and ImageNet-normalizes, then
   generates through a `NFKMLXSeq2SeqDecodable` wrapper whose `encodeSource` returns the fused memory.
   `<loc_>` quads dequantize to normalized boxes as `(bin + 0.5) / 1000`.
 - **Traps** (all found by seam localization): the image-processor comparison failed at cosine −0.40
@@ -530,7 +539,14 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   A stop word can span tokens no fixed run matches: phi3's `<|end|>` merges with the text before it in
   a Qwen vocabulary. The answer is `predict_forward`'s: the generated tokens decoded with their special
   tokens and trimmed, and the end token `generate` stopped on is kept (Sa2VA-1B answers
-  `Sure, [SEG].<|im_end|>`).
+  `Sure, [SEG].<|im_end|>`). A request generates up to 2048 tokens by default (`NFKMLXSa2VA.maximumTokens`),
+  the releases' `max_new_tokens`. The mask is the image's size: the grounding logits are resized
+  bilinearly (`align_corners` false) and then thresholded at zero, which is `predict_forward`'s
+  `F.interpolate` then `sigmoid() > 0.5` (`NFKMLXSa2VABackend.maskImage`). On the Qwen-VL path the picture
+  is first resized as `process_vision_info` resizes it (`NFKMLXSa2VAQwen.visionInfoSize`: `smart_resize` at
+  a factor of 28 between `4·28²` and `16384·28²` pixels, PIL bicubic), and the image processor reads that
+  picture; a 1000 × 667 picture takes a 672 × 1024 grid on Qwen3-VL, where resizing the original gives
+  672 × 992. The preprocessing parity below calls the image processor directly, as the oracle does.
 - **Reuse**: the decoder is the shared `NFKMLXLanguageNet` (Qwen2.5 needs only a config); the whole SAM 2
   stack is the shared `NFKMLXSAM2TrackerNet` at `NFKMLXSAM2Configuration.large`. The new work is the
   InternViT tower, the InternVL projector, the `[SEG]` bridge, and the loader. `NFKMLXSa2VA.backend(directoryURL:)`
@@ -936,7 +952,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   between 8 and 16 kHz by `rate / 8000`, read as 8 kHz, whose spectrum fills the lower half of the 16 kHz
   one. 44.1 kHz therefore becomes 22.05 kHz read as 16 kHz, the reference's own behavior. Measured at
   44.1 kHz 0.9999999999993252, 48 kHz 0.9999999999998265, 8 kHz 0.9999999999999564, and 11.025 kHz
-  0.9999999999999464, each with the reference's token count.
+  0.9999999999999464, each with the reference's token count. The catalog's audio help names the rates
+  read at the right speed (16 kHz, 8 kHz, and their whole multiples) and asks a caller to resample a
+  44.1 kHz clip first. A clip shorter than one 400-sample frame yields no frames and
+  `logMel(_:sampleRate:)` refuses it, where the reference fails on its empty frame list.
 - **The oracle** is `run_reference.py phi4mm`, the release's remote code run with `trust_remote_code`,
   eager attention, float32, on the CPU. The remote code targets transformers 4.46.1, which the llm
   environment's 4.57 breaks, so it runs in its own environment (`phi4mm` in the manifest's

@@ -90,19 +90,22 @@ public final class NFKMLXGemma3MultimodalProjector: Module {
     }
 }
 
-/// Gemma 3's image processor: a `CGImage` becomes one `[1, 896, 896, 3]` tile in `-1 … 1`
+/// Gemma 3's image processor: a picture becomes one `[1, 896, 896, 3]` tile in `-1 … 1`
 /// (`rescale 1/255`, mean 0.5, std 0.5), the aspect ratio squashed to the square.
 ///
-/// @discussion The resize is CoreGraphics bilinear rather than the reference's PIL bilinear, so the
-/// pixel values differ slightly and an answer may not be token-identical to the reference's; the
-/// network is at reference parity on the reference's own pixel values. Pan-and-scan (the optional
-/// crops the reference processor can add) is off in every release and is not reproduced.
+/// @discussion The resize is the release processor's: torchvision's antialiased bilinear filter on the
+/// 8-bit pixels (`resample` 2), so a large picture is averaged down, not point-sampled. An image with
+/// alpha has it dropped and its stored color kept, as the processor's `convert_to_rgb` converts it.
+/// Pan-and-scan (the optional crops the reference processor can add) is off in every release and is
+/// not reproduced.
 public enum NFKMLXGemma3ImageProcessor {
     /// `image` is a `CGImage`, `CVPixelBuffer`, or `MTLTexture` — what `NFKInputImage` carries.
     public static func pixelValues(from image: Any, imageSize: Int = 896) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
-        let batched = rgb.reshaped([1, rgb.shape[0], rgb.shape[1], rgb.shape[2]])          // [1, H, W, 3] in 0…1
-        return NFKMLXResample.resizeBilinear(batched, height: imageSize, width: imageSize) * 2 - 1
+        let bytes = try NFKMLXPILResample.rgbResampled(from: image, toWidth: imageSize, toHeight: imageSize,
+                                                       filter: .bilinear, precision: .torchvision)
+        // The processor folds the rescale into the normalization: (byte − 127.5) / 127.5.
+        let pixels = bytes.map { (Float($0) - 127.5) / 127.5 }
+        return MLXArray(pixels).reshaped([1, imageSize, imageSize, 3])
     }
 }
 

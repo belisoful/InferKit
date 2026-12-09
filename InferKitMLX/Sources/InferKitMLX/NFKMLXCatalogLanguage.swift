@@ -1002,7 +1002,7 @@ extension NFKMLXCatalogLanguage {
             registryName: release.name,
             tasks: [NFKModelTaskTextGeneration, NFKModelTaskVisionQuestionAnswering, NFKModelTaskTranscription],
             inputs: [promptInput, messagesInput, imageInput(help: "An image the reply is about."),
-                     .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about.")],
+                     .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about. Its first 30 seconds are read.")],
             outputs: [textOutput, usageOutput, finishReasonOutput],
             parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(), conversationKeyOption()],
             variants: [variant(release, files: releaseFiles(required: NFKMLXGemma3n.requiredFiles,
@@ -1046,7 +1046,7 @@ extension NFKMLXCatalogLanguage {
             inputs: [promptInput, messagesInput,
                      imageInput(help: "An image the reply is about, for a release with a vision tower."),
                      .input(NFKInputImages, title: "Images", help: "Further images, after the first, in the order the turns show them."),
-                     .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about, for a release that reads audio."),
+                     .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about, for a release that reads audio. Its first 30 seconds are read."),
                      .input(NFKInputVideo, title: "Video", help: "A video the reply is about, read as evenly spaced frames.")],
             outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
             parameters: toolDecoderOptions(sampling: gemmaSampling) + [conversationKeyOption(), reasoningEffortOption(),
@@ -1303,6 +1303,11 @@ extension NFKMLXCatalogLanguage {
     private static let phi4MMToolCallFormatHelp =
         "The syntax the model writes a tool call in. Without it the calls are read as Phi-4-mini writes them, \"phi\"."
 
+    /// The release's processor decimates by a whole factor and reads the result as 16 kHz or 8 kHz.
+    private static let phi4MMAudioHelp = "A recording the reply is about, at 16 kHz, 8 kHz, or a whole multiple "
+        + "of either. Another rate, 44.1 kHz among them, is read at the wrong speed, as the release's processor "
+        + "reads it; resample such a recording to 16 kHz first."
+
     fileprivate static var phi4MMEntry: NFKMLXCatalogEntry {
         let name = NFKMLXPhi4MM.modelName
         let release = NFKMLXLanguageRelease(name: name, displayName: "Phi-4-multimodal",
@@ -1315,8 +1320,8 @@ extension NFKMLXCatalogLanguage {
             inputs: [promptInput, messagesInput,
                      imageInput(help: "An image the reply is about."),
                      .input(NFKInputImages, title: "Images", help: "Several images the reply is about."),
-                     .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about."),
-                     .input(NFKInputAudios, title: "Recordings", help: "Several recordings the reply is about.")],
+                     .input(NFKInputAudio, title: "Audio", help: phi4MMAudioHelp),
+                     .input(NFKInputAudios, title: "Recordings", help: "Several recordings the reply is about, each at a rate the Audio input reads.")],
             outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
             parameters: [temperatureOption(), topPOption(), maxTokensOption(), seedOption(), conversationKeyOption(),
                          toolsOption(), toolCallFormatOption(help: phi4MMToolCallFormatHelp)],

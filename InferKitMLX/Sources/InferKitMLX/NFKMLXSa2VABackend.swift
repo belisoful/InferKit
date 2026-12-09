@@ -201,6 +201,12 @@ public enum NFKMLXSa2VAProcessor {
         return ((pixels - groundingMean) / groundingStd).transposed(0, 3, 1, 2)
     }
 
+    /// The image's width and height in pixels.
+    static func size(of image: Any) throws -> (width: Int, height: Int) {
+        let source = try NFKMLXImageBridge.cgImage(fromValue: image)
+        return (source.width, source.height)
+    }
+
     /// The image's 8-bit RGB bytes, row-major, with its width and height.
     static func rgbBytes(_ image: Any) throws -> (bytes: [UInt8], width: Int, height: Int) {
         let (rgba, width, height) = try NFKMLXImageBridge.rgbaBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
@@ -291,8 +297,10 @@ public final class NFKMLXSa2VA: NSObject {
                                 "preprocessor_config.json"]
     static let weightFiles = ["model.safetensors", "model.safetensors.index.json"]
 
-    /// The maximum tokens generated after the prompt when a request sets no `NFKParameterMaxTokens`.
-    @objc public static var maximumTokens = 256
+    /// The maximum tokens generated after the prompt when a request sets no `NFKParameterMaxTokens`:
+    /// 2048, the `max_new_tokens` every release's `predict_forward` generates under. An answer cut
+    /// before its `[SEG]` token carries no mask.
+    @objc public static var maximumTokens = 2048
 
     /// The request's `NFKParameterMaxTokens`, at least 1, else ``maximumTokens``.
     static func maximumTokens(for request: NFKInferenceRequest) -> Int {
@@ -562,20 +570,22 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
             let groundingImage = try NFKMLXSa2VAProcessor.groundingPixels(imageValue)
                 .transposed(0, 2, 3, 1)                                        // [1, 1024, 1024, 3]
             let mask = net.segment(segHidden: segHidden, groundingImage: groundingImage)
-            outputs[NFKOutputMask] = NFKMLXSa2VABackend.maskImage(mask.highResolution)
+            let size = try NFKMLXSa2VAProcessor.size(of: imageValue)
+            outputs[NFKOutputMask] = NFKMLXSa2VABackend.maskImage(mask.highResolution, width: size.width,
+                                                                  height: size.height)
         }
         return NFKInferenceResult(outputs: outputs)
     }
 
-    /// The Qwen-VL releases' turn: the image at the reference's pixel bounds, the chat template's user
-    /// turn (any `<image>` marker dropped, as `predict_forward` drops it), greedy generation to
-    /// `<|im_end|>` or `<|endoftext|>`, and the first `[SEG]`'s mask.
+    /// The Qwen-VL releases' turn: the image resized as `process_vision_info` resizes it and then read at
+    /// the reference's pixel bounds, the chat template's user turn (any `<image>` marker dropped, as
+    /// `predict_forward` drops it), greedy generation to `<|im_end|>` or `<|endoftext|>`, and the first
+    /// `[SEG]`'s mask.
     private func runQwen(_ net: NFKMLXSa2VAQwenNet, image imageValue: Any, prompt: String,
                          request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let image = try? NFKMLXImageBridge.cgImage(fromValue: imageValue) else {
-            throw NFKMLXError.unsupportedInput
-        }
-        let (pixelValues, grid) = net.imageProcessor.process(image)
+        let (rgb, width, height) = try NFKMLXSa2VAProcessor.rgbBytes(imageValue)
+        let (pixelValues, grid) = NFKMLXSa2VAQwen.process(rgb: rgb, width: width, height: height,
+                                                          processor: net.imageProcessor)
         let features = net.imageFeatures(pixelValues: pixelValues, grid: grid)
         let text = net.promptText(prompt.replacingOccurrences(of: "<image>", with: ""),
                                   imageTokens: grid.h * grid.w / 4)
@@ -588,8 +598,8 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
         if let segHidden = generated.segmentationHiddenStates.first {
             let groundingImage = try NFKMLXSa2VAProcessor.groundingPixels(imageValue, side: net.groundingSize)
                 .transposed(0, 2, 3, 1)
-            outputs[NFKOutputMask] = NFKMLXSa2VABackend.maskImage(net.segment(segHidden: segHidden,
-                                                                              groundingImage: groundingImage).highResolution)
+            let mask = net.segment(segHidden: segHidden, groundingImage: groundingImage)
+            outputs[NFKOutputMask] = NFKMLXSa2VABackend.maskImage(mask.highResolution, width: width, height: height)
         }
         return NFKInferenceResult(outputs: outputs)
     }
@@ -610,8 +620,10 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
         var outputs: [String: Any] = [NFKOutputText: answer]
         if let segHidden = generated.segmentationHiddenStates.first {
             let groundingImage = try NFKMLXSa2VAProcessor.groundingPixels(imageValue).transposed(0, 2, 3, 1)
-            outputs[NFKOutputMask] = NFKMLXSa2VABackend.maskImage(net.segment(segHidden: segHidden,
-                                                                              groundingImage: groundingImage).highResolution)
+            let mask = net.segment(segHidden: segHidden, groundingImage: groundingImage)
+            let size = try NFKMLXSa2VAProcessor.size(of: imageValue)
+            outputs[NFKOutputMask] = NFKMLXSa2VABackend.maskImage(mask.highResolution, width: size.width,
+                                                                  height: size.height)
         }
         return NFKInferenceResult(outputs: outputs)
     }
@@ -624,16 +636,24 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
         return tokenizer.decode(sequence.map { NSNumber(value: $0) }).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// A binary mask CGImage from `[1, side, side]` logits, thresholded at zero (sigmoid > 0.5).
-    static func maskImage(_ logits: MLXArray) -> CGImage? {
+    /// A binary mask `CGImage` of `width` × `height`, the image's size, from the grounding encoder's
+    /// `[1, side, side]` logits.
+    ///
+    /// @discussion The logits are resized by bilinear interpolation (`align_corners` false, no
+    /// antialiasing) and then thresholded at zero, which is `sigmoid > 0.5`. That is the order of the
+    /// releases' `predict_forward`; a mask thresholded at the network's square and resized afterwards
+    /// has a different edge.
+    static func maskImage(_ logits: MLXArray, width: Int, height: Int) -> CGImage? {
         let side = logits.dim(1)
-        let binary = (logits[0] .> 0)
+        let plane = logits[0].asType(.float32).reshaped([1, side, logits.dim(2), 1])
+        let resized = NFKMLXResample.resizeBilinear(plane, height: height, width: width)
+        let binary = resized.reshaped([height, width]) .> 0
         let bytes = MLX.where(binary, MLXArray(UInt8(255)), MLXArray(UInt8(0))).asType(.uint8)
         eval(bytes)
         let raw = bytes.asArray(UInt8.self)
         guard let provider = CGDataProvider(data: Data(raw) as CFData) else { return nil }
-        return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8,
-                       bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                       bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
                        bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
                        decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }

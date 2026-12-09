@@ -414,7 +414,6 @@ public final class NFKMLXQwen3VLReranker: NSObject {
 
         var features: MLXArray?
         var deepstack = [MLXArray]()
-        var grid = (t: 1, h: 1, w: 1)
         if !pixels.isEmpty {
             // One tower pass over the images the pair carries, concatenated in prompt order.
             var outputs = [MLXArray]()
@@ -428,11 +427,9 @@ public final class NFKMLXQwen3VLReranker: NSObject {
             deepstack = stacks.count == 1 ? stacks[0] : (0 ..< stacks[0].count).map { index in
                 concatenated(stacks.map { $0[index].reshaped([-1, $0[index].dim(-1)]) }, axis: 0)
             }
-            grid = grids[0]
         }
         let hidden = NFKMLXQwen3VL.hiddenStates(decoder: decoder, inputIds: ids, visionFeatures: features,
-                                                deepstack: deepstack, gridT: grid.t, gridH: grid.h,
-                                                gridW: grid.w)
+                                                deepstack: deepstack, grids: grids)
         let last = hidden[0..., (hidden.dim(1) - 1)...]
         if let head {
             let logit = head(last.reshaped([1, last.dim(-1)]))

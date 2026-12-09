@@ -191,7 +191,8 @@ public final class NFKMLXSa2VAQwenNet: Module {
     }
 
     /// The image processor the reference's `predict_forward` runs: the release family's patch size and
-    /// normalization at `512·28²` to `2048·28²` pixels.
+    /// normalization at `512·28²` to `2048·28²` pixels. `predict_forward` hands it the picture
+    /// `process_vision_info` resized (``NFKMLXSa2VAQwen/process(rgb:width:height:processor:)``).
     public var imageProcessor: NFKMLXQwen3VLImageProcessor {
         switch tower {
         case .qwen3: return NFKMLXSa2VAQwen.imageProcessor
@@ -265,6 +266,44 @@ public enum NFKMLXSa2VAQwen {
     public static let qwen25ImageProcessor = NFKMLXQwen3VLImageProcessor(
         patchSize: 14, minPixels: 512 * 28 * 28, maxPixels: 2048 * 28 * 28,
         mean: [0.48145466, 0.4578275, 0.40821073], std: [0.26862954, 0.26130258, 0.27577711])
+
+    /// The size `process_vision_info` resizes a picture to before the image processor reads it:
+    /// `smart_resize` of `qwen_vl_utils` at its default factor of 28, between `4·28²` and `16384·28²`
+    /// pixels.
+    ///
+    /// @discussion `predict_forward` calls `process_vision_info` without a patch size, so both the
+    /// Qwen2.5-VL and the Qwen3-VL releases take the factor of 28. A side rounds to the nearest multiple,
+    /// a half to the even one as Python's `round` does, and is at least one factor.
+    public static func visionInfoSize(height: Int, width: Int) -> (height: Int, width: Int) {
+        let factor = 28
+        let minPixels = 4 * factor * factor, maxPixels = 16384 * factor * factor
+        func multiple(_ value: Double, _ rule: FloatingPointRoundingRule) -> Int {
+            Int((value / Double(factor)).rounded(rule)) * factor
+        }
+        var barHeight = Swift.max(factor, multiple(Double(height), .toNearestOrEven))
+        var barWidth = Swift.max(factor, multiple(Double(width), .toNearestOrEven))
+        if barHeight * barWidth > maxPixels {
+            let beta = (Double(height * width) / Double(maxPixels)).squareRoot()
+            barHeight = multiple(Double(height) / beta, .down)
+            barWidth = multiple(Double(width) / beta, .down)
+        } else if barHeight * barWidth < minPixels {
+            let beta = (Double(minPixels) / Double(height * width)).squareRoot()
+            barHeight = multiple(Double(height) * beta, .up)
+            barWidth = multiple(Double(width) * beta, .up)
+        }
+        return (barHeight, barWidth)
+    }
+
+    /// The patches and grid of a picture as `predict_forward` prepares it: the 8-bit RGB picture resized to
+    /// ``visionInfoSize(height:width:)`` by PIL's default bicubic filter, which is `fetch_image`'s
+    /// `image.resize`, then read by `processor`.
+    static func process(rgb: [UInt8], width: Int, height: Int, processor: NFKMLXQwen3VLImageProcessor)
+        -> (pixelValues: MLXArray, grid: (t: Int, h: Int, w: Int)) {
+        let size = visionInfoSize(height: height, width: width)
+        let resized = NFKMLXPILResample.resampled(rgb, width: width, height: height, toWidth: size.width,
+                                                  toHeight: size.height, filter: .bicubic)
+        return processor.process(rgb: resized, width: size.width, height: size.height)
+    }
 
     /// The system turn Qwen2.5-VL's chat template opens a conversation with when it has none. Qwen3-VL's
     /// template adds no system turn.

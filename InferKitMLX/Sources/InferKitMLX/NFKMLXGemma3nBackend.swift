@@ -57,38 +57,49 @@ extension NFKMLXGemma3n {
     /// the same trap.
     public func promptTokens(_ prompt: String, withImage image: Bool = false,
                              withAudio audio: Bool = false) -> [Int] {
-        var text = "<bos><start_of_turn>user\n"
-        if image { text += imageSequence }
-        if audio { text += audioSequence }
-        text += prompt + "<end_of_turn>\n<start_of_turn>model\n"
-        return tokenizer.encode(text)
+        tokenizer.encode(Self.chatText(messages: [["role": "user", "content": prompt]],
+                                       media: mediaSequence(image: image, audio: audio)))
     }
 
-    /// A conversation rendered into Gemma's turns. A system message opens the first user turn, which
-    /// is where Gemma's own template puts it.
+    /// A conversation rendered into Gemma's turns, as the release's chat template renders it.
     public func chatTokens(messages: [[String: Any]], withImage image: Bool = false,
                            withAudio audio: Bool = false) -> [Int] {
+        tokenizer.encode(Self.chatText(messages: messages, media: mediaSequence(image: image, audio: audio)))
+    }
+
+    /// The text a request's picture and clip occupy in the turn that carries them, the picture first.
+    func mediaSequence(image: Bool, audio: Bool) -> String {
+        (image ? imageSequence : "") + (audio ? audioSequence : "")
+    }
+
+    /// The release chat template's text for `messages`, with `media` in the first user turn.
+    ///
+    /// @discussion The template's layout, which the turns follow:
+    /// - A system message is a prefix of the next turn, followed by a blank line. It opens the turn's
+    ///   text, ahead of the media.
+    /// - The media precede the turn's own text, the order of a content list that names them first.
+    /// - Each turn's text is trimmed of the whitespace around it, the template's `trim`; a system
+    ///   message is not.
+    static func chatText(messages: [[String: Any]], media: String) -> String {
         var text = "<bos>"
-        var pending = ""
+        var prefix = ""
         var placed = false
         for message in messages {
             let role = (message["role"] as? String) ?? "user"
             let content = (message["content"] as? String) ?? ""
             if role == "system" {
-                pending = content + "\n\n"
+                prefix = content + "\n\n"
                 continue
             }
-            text += "<start_of_turn>\(role == "assistant" ? "model" : "user")\n"
+            text += "<start_of_turn>\(role == "assistant" ? "model" : "user")\n" + prefix
+            prefix = ""
             if role != "assistant", !placed {
-                if image { text += imageSequence }
-                if audio { text += audioSequence }
+                text += media
                 placed = true
             }
-            text += pending + content + "<end_of_turn>\n"
-            pending = ""
+            text += content.trimmingCharacters(in: .whitespacesAndNewlines) + "<end_of_turn>\n"
         }
-        text += "<start_of_turn>model\n"
-        return tokenizer.encode(text)
+        return text + "<start_of_turn>model\n"
     }
 
     /// The text for a run of generated ids, with the markers left out.
@@ -109,9 +120,16 @@ extension NFKMLXGemma3n {
     }
 
     /// The picture's pixels and the clip's mel features as the towers read them.
+    ///
+    /// @discussion A clip shorter than one analysis frame (513 samples at 16 kHz) is refused: it yields
+    /// no feature for the tower to read.
     func preparedMedia(image: Any?, audio: MLXArray?) throws -> (pixels: MLXArray?, mel: MLXArray?) {
-        (try image.map { try NFKMLXGemma3nImageProcessor.pixelValues(from: $0) },
-         audio.map { NFKMLXGemma3nAudioFeatures()($0) })
+        let mel = audio.map { NFKMLXGemma3nAudioFeatures()($0) }
+        if let mel, mel.dim(1) == 0 {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the clip is shorter than one 513-sample frame at 16 kHz, so it carries no audio feature")
+        }
+        return (try image.map { try NFKMLXGemma3nImageProcessor.pixelValues(from: $0) }, mel)
     }
 
     /// The key a conversation keeps `tokens` under: the ids, with the picture's and the clip's soft-token
@@ -432,7 +450,11 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedConfiguration("\(identifier) carries no vision tower")
         }
         var waveform: MLXArray?
-        if let clip = NFKMLXGemma3nBackend.audio(from: request) {
+        let clip = NFKMLXGemma3nBackend.audio(from: request)
+        if request.input(forKey: NFKInputAudio) != nil, clip == nil {
+            throw NFKMLXError.unsupportedInput
+        }
+        if let clip {
             guard acceptsAudio else {
                 throw NFKMLXError.unsupportedConfiguration("\(identifier) carries no audio tower")
             }
@@ -449,8 +471,9 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
         throw NFKMLXError.unsupportedInput
     }
 
-    /// The samples an `NFKAudioAsset` or raw WAV bytes carry.
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
+    /// The samples an `NFKAudioAsset` or audio file bytes carry, or nil for a request without audio and
+    /// for audio that does not decode, which ``prompt(for:)`` refuses.
+    static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
         guard let value = request.input(forKey: NFKInputAudio) else { return nil }
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL,
            let data = try? Data(contentsOf: url) {

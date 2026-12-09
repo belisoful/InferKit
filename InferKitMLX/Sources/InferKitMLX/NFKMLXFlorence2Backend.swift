@@ -99,14 +99,16 @@ public enum NFKMLXFlorence2Processor {
         return try? NFKTokenizer(forManifest: manifest, directory: scratch)
     }
 
-    /// The `[1, 768, 768, 3]` NHWC pixel tensor: the image as `[H, W, 3]` in `0…1` through the shared
-    /// bridge, bilinear-resized to 768, then ImageNet normalization, matching the reference preprocessor
-    /// (the reference's bicubic resize differs only slightly).
+    /// The `[1, side, side, 3]` NHWC pixel tensor the release's `CLIPImageProcessor` prepares: the
+    /// picture resized to the square by PIL's antialiased bicubic filter on the 8-bit pixels
+    /// (`resample` 3), scaled to `0…1`, and ImageNet-normalized.
+    ///
+    /// @discussion An image with alpha has it dropped and its stored color kept, which is Pillow's
+    /// `convert("RGB")`.
     public static func pixelValues(_ image: Any, side: Int = 768) throws -> MLXArray {
-        let native = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                                  colorSpace: CGColorSpaceCreateDeviceRGB())   // [H, W, 3] 0…1
-        let batched = native.reshaped([1, native.dim(0), native.dim(1), 3])
-        let resized = NFKMLXResample.resizeBilinear(batched, height: side, width: side)          // [1, side, side, 3]
+        let bytes = try NFKMLXPILResample.rgbResampled(from: image, toWidth: side, toHeight: side,
+                                                       filter: .bicubic, precision: .pil)
+        let resized = MLXArray(bytes.map { Float($0) / 255 }).reshaped([1, side, side, 3])
         let mean = MLXArray([Float(0.485), 0.456, 0.406]).reshaped([1, 1, 1, 3])
         let std = MLXArray([Float(0.229), 0.224, 0.225]).reshaped([1, 1, 1, 3])
         return (resized - mean) / std
@@ -152,6 +154,35 @@ public enum NFKMLXFlorence2Processor {
             labelStart = match.range.location + match.range.length
         }
         return detections
+    }
+
+    /// The task token whose answer is lines of text, each followed by the four corners of its region.
+    static let regionTextTask = "<OCR_WITH_REGION>"
+
+    /// Parses `text<loc_x1><loc_y1>…<loc_x4><loc_y4>…` region OCR text into one `NFKDetection` a line:
+    /// the line's text as its label and its region as a quadrilateral, normalized to `0…1`.
+    ///
+    /// @discussion This is the release processor's `ocr` post-processing. Each line is the shortest run of
+    /// text before eight location tokens, and each location bin dequantizes to its center,
+    /// `(bin + 0.5) / 1000`. The release names the eight values `x1, y1, … x4, y4`, a polygon's points in
+    /// order; they are read clockwise from the top left.
+    public static func parseRegionText(_ text: String) -> [NFKDetection] {
+        let cleaned = cleanText(text)
+        let pattern = "(.+?)" + String(repeating: "<loc_(\\d+)>", count: 8)
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = cleaned as NSString
+        return regex.matches(in: cleaned, range: NSRange(location: 0, length: ns.length)).map { match in
+            func center(_ group: Int) -> Double {
+                ((Double(ns.substring(with: match.range(at: group))) ?? 0) + 0.5) / 1000
+            }
+            func corner(_ index: Int) -> CGPoint {
+                CGPoint(x: center(2 + 2 * index), y: center(3 + 2 * index))
+            }
+            let region = NFKQuadrilateral(topLeft: corner(0), topRight: corner(1), bottomLeft: corner(3),
+                                          bottomRight: corner(2))
+            return NFKDetection(label: ns.substring(with: match.range(at: 1)), classIndex: -1, confidence: 1,
+                                quadrilateral: region)
+        }
     }
 }
 
@@ -248,7 +279,8 @@ public final class NFKMLXFlorence2: NSObject {
 }
 
 /// The Florence-2 inference backend: an image plus a task token in, a caption (`NFKOutputText`) out, with
-/// detections (`NFKOutputDetections`) added for the localization tasks.
+/// detections (`NFKOutputDetections`) added for the localization tasks and for `<OCR_WITH_REGION>`, whose
+/// detections carry each line's text and its region's four corners.
 ///
 /// @discussion Generation follows the release's settings (three beams, no repeated 3-gram). A request
 /// may set `NFKParameterMaxTokens` and ``NFKMLXTranslationParameterKey/beamCount`` (1 decodes greedily).
@@ -306,6 +338,8 @@ public final class NFKMLXFlorence2Backend: NSObject, NFKInferenceBackend {
         let taskToken = task.hasPrefix("<") ? String(task.prefix(while: { $0 != ">" })) + ">" : task
         if NFKMLXFlorence2Processor.detectionTasks.contains(taskToken) {
             outputs[NFKOutputDetections] = NFKMLXFlorence2Processor.parseDetections(text)
+        } else if taskToken == NFKMLXFlorence2Processor.regionTextTask {
+            outputs[NFKOutputDetections] = NFKMLXFlorence2Processor.parseRegionText(text)
         }
         return NFKInferenceResult(outputs: outputs)
     }

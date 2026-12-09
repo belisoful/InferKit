@@ -376,8 +376,9 @@ public final class NFKMLXSmolVLMNet {
 /// @discussion The resize is CoreGraphics rather than the reference's PIL LANCZOS, so the pixel values
 /// differ slightly and a caption may not be token-identical to the reference; the tile geometry and the
 /// prompt structure match exactly, and the network is at reference parity on the reference's own pixel
-/// values. The image's longest edge is scaled to 2048, split into `⌈h/512⌉ × ⌈w/512⌉` sub-tiles, and the
-/// whole image is resized to one 512×512 global tile appended last. An image with alpha is first
+/// values. The image's longest edge is scaled to 2048, split into the reference's grid of 512×512
+/// sub-tiles (``tileGrid(width:height:tileSize:longestEdge:)``), and the whole image is resized to one
+/// 512×512 global tile appended last. An image with alpha is first
 /// composited onto white, as the reference's `convert_to_rgb` composites it.
 public enum NFKMLXSmolVLMImageProcessor {
     /// The 500M and 256M releases tile at 512 inside a 2048 frame; the 2.2B tiles at 384 inside 1536.
@@ -396,11 +397,8 @@ public enum NFKMLXSmolVLMImageProcessor {
     public static func process(_ image: CGImage, tileSize: Int,
                                longestEdge: Int) -> (pixelValues: MLXArray, rows: Int, cols: Int) {
         let image = NFKMLXImageBridge.compositedOnWhite(image)
-        let scale = Double(longestEdge) / Double(max(image.width, image.height))
-        let resizedWidth = Swift.max(tileSize, Int((Double(image.width) * scale).rounded()))
-        let resizedHeight = Swift.max(tileSize, Int((Double(image.height) * scale).rounded()))
-        let cols = Int(ceil(Double(resizedWidth) / Double(tileSize)))
-        let rows = Int(ceil(Double(resizedHeight) / Double(tileSize)))
+        let (rows, cols) = tileGrid(width: image.width, height: image.height, tileSize: tileSize,
+                                    longestEdge: longestEdge)
 
         let grid = resample(image, width: cols * tileSize, height: rows * tileSize)
         var tiles = [Float]()
@@ -417,6 +415,39 @@ public enum NFKMLXSmolVLMImageProcessor {
 
         let count = rows * cols + 1
         return (MLXArray(tiles).reshaped([count, 3, tileSize, tileSize]), rows, cols)
+    }
+
+    /// The rows and columns of tiles the reference processor splits a `width` × `height` picture into.
+    ///
+    /// @discussion The reference resizes twice and the grid follows its integer arithmetic:
+    /// - `resize` scales the longer side to `longestEdge` and truncates the other side, raising an odd
+    ///   result by one.
+    /// - `resize_for_vision_encoder` raises the longer side to a multiple of `tileSize`, truncates the
+    ///   other side at the resized picture's aspect ratio, and raises that to a multiple too.
+    ///
+    /// A 1999 × 1000 picture resizes to 2048 × 1024 and takes 2 rows of 4 tiles; rounding the short
+    /// side to 1025 would take 3.
+    static func tileGrid(width: Int, height: Int, tileSize: Int, longestEdge: Int) -> (rows: Int, cols: Int) {
+        func multiple(_ side: Int) -> Int { (side + tileSize - 1) / tileSize * tileSize }
+        func even(_ side: Int) -> Int { side % 2 == 0 ? side : side + 1 }
+        let aspect = Double(width) / Double(height)
+        var resizedWidth: Int, resizedHeight: Int
+        if width >= height {
+            resizedWidth = longestEdge
+            resizedHeight = Swift.max(1, even(Int(Double(resizedWidth) / aspect)))
+        } else {
+            resizedHeight = longestEdge
+            resizedWidth = Swift.max(1, even(Int(Double(resizedHeight) * aspect)))
+        }
+        let resizedAspect = Double(resizedWidth) / Double(resizedHeight)
+        if resizedWidth >= resizedHeight {
+            resizedWidth = multiple(resizedWidth)
+            resizedHeight = multiple(Int(Double(resizedWidth) / resizedAspect))
+        } else {
+            resizedHeight = multiple(resizedHeight)
+            resizedWidth = multiple(Int(Double(resizedHeight) * resizedAspect))
+        }
+        return (resizedHeight / tileSize, resizedWidth / tileSize)
     }
 
     /// Draws `image` into a `width × height` RGBA context.

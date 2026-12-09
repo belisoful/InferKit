@@ -11,6 +11,7 @@
 //
 
 import Foundation
+import CoreGraphics
 import MLX
 import MLXFFT
 
@@ -66,14 +67,29 @@ public enum NFKMLXPhi4MMAudioFeatures {
         (0 ..< length).map { Float(0.54 - 0.46 * cos(2 * Double.pi * Double($0) / Double(length - 1))) }
     }
 
-    /// The log-mel features `[frames, 80]` of 16 kHz mono samples. A trailing partial frame is dropped.
+    /// The log-mel features `[frames, 80]` of 16 kHz mono samples. A trailing partial frame is dropped,
+    /// and a clip shorter than one frame (400 samples) yields no frames.
     public static func logMel(_ samples: [Float]) -> MLXArray {
         magnitudes(samples, window: window, hop: hop, fftSize: fftSize, bins: fftSize / 2 + 1).logMel
     }
 
     /// The log-mel features `[frames, 80]` of mono samples at `sampleRate`, handling the rate the way the
     /// reference processor does.
+    ///
+    /// @discussion The reference decimates by a whole factor and reads the result as 16 kHz or 8 kHz, so a
+    /// rate that is not a whole multiple of either is read at the wrong speed: 44.1 kHz becomes 22.05 kHz
+    /// read as 16 kHz. A caller holding such a clip resamples it to 16 kHz first. A clip shorter than one
+    /// 25 ms frame is refused, where the reference fails on its empty frame list.
     public static func logMel(_ samples: [Float], sampleRate rate: Int) throws -> MLXArray {
+        let features = try unguardedLogMel(samples, sampleRate: rate)
+        guard features.dim(0) > 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "Phi-4-multimodal reads audio in 25 ms frames; the clip is shorter than one")
+        }
+        return features
+    }
+
+    private static func unguardedLogMel(_ samples: [Float], sampleRate rate: Int) throws -> MLXArray {
         if rate > 16000 {
             return logMel(resampledByDecimation(samples, factor: rate / 16000))
         }
@@ -87,11 +103,21 @@ public enum NFKMLXPhi4MMAudioFeatures {
         return magnitudes(eightKilohertz, window: 200, hop: 80, fftSize: 256, bins: 128).logMel
     }
 
+    /// The whole frames of `window` samples every `hop` that `samples` samples hold: none for a clip
+    /// shorter than one window.
+    static func frameCount(samples: Int, window: Int, hop: Int) -> Int {
+        samples >= window ? (samples - window) / hop + 1 : 0
+    }
+
     /// Frames, pre-emphasizes, windows, and transforms `samples`, keeping the first `bins` magnitudes and
     /// zero-filling up to the 16 kHz spectrum's 257 bins.
     private static func magnitudes(_ samples: [Float], window: Int, hop: Int, fftSize: Int, bins: Int)
         -> (spectrum: MLXArray, logMel: MLXArray) {
-        let frames = Swift.max((samples.count - window) / hop + 1, 0)
+        let frames = frameCount(samples: samples.count, window: window, hop: hop)
+        guard frames > 0 else {
+            let empty = MLXArray.zeros([0, Self.fftSize / 2 + 1])
+            return (empty, MLXArray.zeros([0, bands]))
+        }
         var emphasized = [Float](repeating: 0, count: frames * window)
         for frame in 0 ..< frames {
             let start = frame * hop
@@ -431,6 +457,21 @@ enum NFKMLXPILResample {
 
     private static func clipped(_ accumulated: Int, bits: Int) -> UInt8 {
         UInt8(Swift.max(0, Swift.min(255, accumulated >> bits)))
+    }
+
+    /// A picture's 8-bit RGB bytes resized to `toWidth` × `toHeight`, as a processor that converts to RGB
+    /// and then resizes prepares them.
+    ///
+    /// @discussion `image` is a `CGImage`, a `CVPixelBuffer`, or an `MTLTexture`. Its alpha is dropped and
+    /// its stored color kept, which is Pillow's `convert("RGB")`
+    /// (``NFKMLXImageBridge/droppingAlpha(_:)``), and the opaque bytes run through
+    /// ``resampled(_:width:height:toWidth:toHeight:filter:precision:channels:)``.
+    static func rgbResampled(from image: Any, toWidth: Int, toHeight: Int, filter: Filter,
+                             precision: Precision) throws -> [UInt8] {
+        let opaque = NFKMLXImageBridge.droppingAlpha(try NFKMLXImageBridge.cgImage(fromValue: image))
+        let source = try NFKMLXImageBridge.rgbBytes(from: opaque, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return resampled(source.bytes, width: source.width, height: source.height, toWidth: toWidth,
+                         toHeight: toHeight, filter: filter, precision: precision)
     }
 
     static func coefficients(from inSize: Int, to outSize: Int,

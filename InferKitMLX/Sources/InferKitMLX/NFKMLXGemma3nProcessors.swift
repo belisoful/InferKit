@@ -21,16 +21,18 @@ import MLXNN
 /// `do_normalize` false, so neither is applied: the pixels are scaled to `0...1` and nothing more.
 /// Feeding a `-1...1` or ImageNet-normalized frame produces a plausible picture and wrong features.
 ///
-/// The resize is CoreGraphics bilinear rather than the reference's PIL bilinear, so the pixel values
-/// differ slightly and an answer may not be token-identical to the reference's; the tower is at
-/// reference parity on the reference's own pixel values.
+/// The resize is the release processor's (`SiglipImageProcessorFast`, `resample` 2): torchvision's
+/// antialiased bilinear filter on the 8-bit pixels. An image with alpha has it dropped and its stored
+/// color kept, as the processor's `convert_to_rgb` converts it.
 public enum NFKMLXGemma3nImageProcessor {
+    /// The float32 reciprocal of 255 a byte is multiplied by, the release's `rescale_factor`.
+    static let rescale: Float = 1 / 255
+
     /// `image` is a `CGImage`, `CVPixelBuffer`, or `MTLTexture` — what `NFKInputImage` carries.
     public static func pixelValues(from image: Any, imageSize: Int = 768) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                               colorSpace: CGColorSpaceCreateDeviceRGB())
-        let batched = rgb.reshaped([1, rgb.shape[0], rgb.shape[1], rgb.shape[2]])
-        return NFKMLXResample.resizeBilinear(batched, height: imageSize, width: imageSize)
+        let bytes = try NFKMLXPILResample.rgbResampled(from: image, toWidth: imageSize, toHeight: imageSize,
+                                                       filter: .bilinear, precision: .torchvision)
+        return MLXArray(bytes.map { Float($0) * rescale }).reshaped([1, imageSize, imageSize, 3])
     }
 }
 
@@ -53,6 +55,9 @@ public struct NFKMLXGemma3nAudioFeatures: Sendable {
     public var maximumFrequency: Float
     public var preemphasis: Float
     public var melFloor: Float
+    /// The most samples read from a clip: 480,000, the release extractor's `max_length`, 30 seconds at
+    /// 16 kHz. Introduced in InferKit 0.4.0.
+    public var maximumSamples = 480_000
 
     public init(sampleRate: Int = 16_000, frameLength: Int = 512, hopLength: Int = 160,
                 fftLength: Int = 1024, bands: Int = 128, minimumFrequency: Float = 125,
@@ -68,13 +73,27 @@ public struct NFKMLXGemma3nAudioFeatures: Sendable {
         self.melFloor = melFloor
     }
 
+    /// The frames a waveform of `samples` samples yields: one for each whole hop that leaves
+    /// `frameLength + 1` samples, and none for a waveform shorter than that.
+    public func frameCount(samples: Int) -> Int {
+        let width = frameLength + 1
+        return samples >= width ? (samples - width) / hopLength + 1 : 0
+    }
+
     /// The log-mel spectrogram `[1, frames, bands]` for a mono waveform.
+    ///
+    /// @discussion A waveform past ``maximumSamples`` is cut to it, as the release's extractor truncates
+    /// (`max_length` 480,000 with `truncation`): the prompt reserves 188 soft tokens, which 30 seconds
+    /// fill. A waveform shorter than one frame yields no frames.
     public func callAsFunction(_ waveform: MLXArray) -> MLXArray {
-        let samples = waveform.reshaped([-1])
+        var samples = waveform.reshaped([-1])
+        if samples.shape[0] > maximumSamples {
+            samples = samples[0 ..< maximumSamples]
+        }
         // A frame is cut one sample longer than the window, because the pre-emphasis reads a
         // predecessor for each sample it keeps.
         let width = frameLength + 1
-        let count = (samples.shape[0] - width) / hopLength + 1
+        let count = frameCount(samples: samples.shape[0])
         guard count > 0 else { return MLXArray.zeros([1, 0, bands]) }
 
         var indices = [Int32]()

@@ -113,11 +113,12 @@ quarter of the floor.
   0.99999999999953, layer 0 0.99999999999904, tower output 0.99999999875, the 256 projected soft tokens
   0.99999999971; `gemma3_conditional_real` the processor's 276-id prompt reproduced exactly, every
   layer ≥ 0.99999995, **argmax 275/275** over the fused sequence, last-16 logits 0.99999999565, and the
-  greedy continuation token for token; on the real validation photograph through the CoreGraphics
-  processor the 4B answers "The main subject of the image is a **puppy**." `NFKMLXGemma3Backend`
+  greedy continuation token for token; on the real validation photograph, through the processor as it then
+  resized (CoreGraphics), the 4B answers "The main subject of the image is a **puppy**." `NFKMLXGemma3Backend`
   reads `NFKInputPrompt` / `NFKInputMessages` (+ `NFKInputImage` on the 4B: `CGImage`, `CVPixelBuffer`,
-  or texture through the image bridge, resized by CoreGraphics — the documented approximation of PIL
-  bilinear), honors temperature / top-p / max-tokens / seed, streams each token through a submitted
+  or texture through the image bridge, resized as the release's processor resizes it: torchvision's
+  antialiased bilinear on the 8-bit pixels, with alpha dropped and the stored color kept as
+  `convert_to_rgb` keeps it), honors temperature / top-p / max-tokens / seed, streams each token through a submitted
   job's `partialResult` and cancels between tokens; `NFKMLXGemmaLanguage.backend(directoryURL:)` routes
   a Gemma 3 config here. ObjC: `[NFKMLXGemma3 backendWithDirectoryURL:error:]`,
   `gemma3WithDirectoryURL:error:` + `answerForImage:question:error:` / `answerForQuestion:error:`.
@@ -265,12 +266,17 @@ quarter of the floor.
   normalization (`norm=None`, where every other filterbank in this package is Slaney-normalized —
   adding it shifts each band's log by a constant and scored −0.149), cuts frames one sample longer than
   the window so HTK's pre-emphasis has a predecessor for every sample it keeps, and runs the transform
-  at twice the window's length (`fft_overdrive`). Measured 0.999999999999857.
+  at twice the window's length (`fft_overdrive`). Measured 0.999999999999857. It reads the first
+  480,000 samples (30 seconds), as the release's extractor truncates at `max_length`, and a clip shorter
+  than one 513-sample frame yields no frames, which the backend refuses.
   `NFKMLXGemma3nBackend` reads `NFKInputPrompt` / `NFKInputMessages` (+ `NFKInputImage` and
   `NFKInputAudio`), honors temperature / top-p / max-tokens / seed, and streams through a submitted
-  job's `partialResult`. ObjC: `[NFKMLXGemma3n backendWithDirectoryURL:error:]`,
+  job's `partialResult`. `NFKInputAudio` that does not decode is refused. The turns follow the release
+  chat template (`NFKMLXGemma3n.chatText`): a system message opens the first turn followed by a blank
+  line, the picture and the clip come after it in the first user turn, and each turn's text is trimmed. ObjC: `[NFKMLXGemma3n backendWithDirectoryURL:error:]`,
   `gemma3nWithDirectoryURL:error:` + `answerForImage:question:error:` / `answerForQuestion:error:`.
-  The image processor resizes to 768×768 and scales to `0...1` and **nothing more** — the release's
+  The image processor resizes to 768×768 by torchvision's antialiased bilinear filter, as Gemma 3's
+  does, and scales to `0...1` and **nothing more** — the release's
   preprocessor file states an `image_mean` and an `image_std` and then sets `do_normalize` false, so a
   `-1...1` frame is a plausible-looking mistake. Weights: `unsloth/gemma-3n-E2B-it` (10 GB, an ungated
   mirror of the gated `google/`). E4B is measured too, at the precision it ships in: 35 layers,
@@ -799,7 +805,8 @@ quarter of the floor.
   periodic Hann window, the magnitude (not power) of a 512-point real FFT, a 128-band HTK triangular mel
   filterbank (`log10`-mel, `norm=None`, distinct from the Slaney bank the Whisper front end uses), and
   `log(mel + 1e-3)`. Reference parity against transformers' own `Gemma4AudioFeatureExtractor`
-  (`run_reference.py gemma4_mel`, cosine 0.9999999999928).
+  (`run_reference.py gemma4_mel`, cosine 0.9999999999928). It reads the first 480,000 samples
+  (30 seconds), the extractor's `max_length` with truncation.
 - `NFKMLXGemma4MultimodalEmbedder` / `NFKMLXGemma4Fusion` (`NFKMLXGemma4Fusion.swift`) — the **multimodal
   fusion**. The embedder projects a tower's soft tokens into the decoder's space (a scale-free RMS norm,
   then a bias-free linear to the text hidden size) at reference parity against
