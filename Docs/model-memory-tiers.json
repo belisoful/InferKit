@@ -2047,6 +2047,18 @@
       "24" : "staged 10926728524 refused",
       "32" : "resident 10926728524 fits"
     },
+    "triposg-scribble/default" : {
+      "8" : "streamed 2397571811 fits",
+      "16" : "streamed 5206186130 fits",
+      "24" : "resident 9410370308 fits",
+      "32" : "resident 9410370308 fits"
+    },
+    "triposg/default" : {
+      "8" : "streamed 2340336516 fits",
+      "16" : "streamed 5265294968 fits",
+      "24" : "resident 8831139236 fits",
+      "32" : "resident 8831139236 fits"
+    },
     "triposr/default" : {
       "8" : "resident 4149788950 refused",
       "16" : "resident 4149788950 fits",

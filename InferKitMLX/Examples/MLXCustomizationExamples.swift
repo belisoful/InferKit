@@ -1741,6 +1741,50 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(backend.supportedOutputKeys, [NFKOutputMesh, NFKOutputImage])
     }
 
+    // Docs/examples.md: Fine-tuning TripoSG on your own objects
+    func testExampleFineTuningTripoSG() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let adapters = FileManager.default.temporaryDirectory.appendingPathComponent("triposg-adapters-\(UUID().uuidString).safetensors")
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("triposg-\(UUID().uuidString).safetensors")
+        defer {
+            try? FileManager.default.removeItem(at: adapters)
+            try? FileManager.default.removeItem(at: tuned)
+        }
+
+        // A real run loads the release's transformer and encoder and pairs each object's image condition with its
+        // mesh's latent; a small random transformer and encoder, a tetrahedron, and a drawn condition stand in.
+        var geometry = NFKMLXTripoSGConfiguration()
+        geometry.width = 32
+        geometry.heads = 4
+        geometry.layers = 3
+        geometry.latentChannels = 8
+        geometry.conditionWidth = 16
+        geometry.frequencies = 3
+        geometry.autoencoderHeads = 2
+        geometry.encoderWidth = 16
+        geometry.encoderLayers = 1
+        geometry.tokens = 6
+        let positions: [Float] = [0, 0, 0, 0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5]
+        let indices: [UInt32] = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]
+        let mesh = try NFKMesh(positions: positions.withUnsafeBufferPointer { Data(buffer: $0) }, normals: nil, colors: nil,
+                               textureCoordinates: nil, indices: indices.withUnsafeBufferPointer { Data(buffer: $0) })
+        let encoder = NFKMLXTripoSGTraining.surfaceEncoder(configuration: geometry)
+        let example = NFKMLXTripoSGTrainingExample(
+            latent: encoder.latent(of: try NFKMLXTripoSGTraining.surface(of: mesh, count: 64)),
+            condition: NFKMLXTripoSGCondition(image: MLXRandom.normal([1, 5, 16])))
+        let transformer = try NFKMLXTripoSGTraining.network(weightsURL: nil, configuration: geometry)
+        let history = try NFKMLXTripoSGTraining.fineTune(transformer, examples: [example],
+                                                         trainable: .attentionLoRA(rank: 4, alpha: 4), steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXTripoSGTraining.saveAdapters(of: transformer, to: adapters)
+        try NFKMLXLoRA.merge(into: transformer)
+        try NFKMLXWeights.save(transformer, to: tuned)
+        let reloaded = try NFKMLXTripoSGTraining.network(weightsURL: tuned, configuration: geometry)
+        XCTAssertEqual(reloaded.configuration.width, 32)
+    }
+
     func testAFullyFrozenModelReportsThatNothingWouldTrain() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")

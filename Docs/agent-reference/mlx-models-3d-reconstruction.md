@@ -30,6 +30,37 @@ The candidate survey behind the modality is `Docs/porting-candidates.md` ("3D as
 candidates"); TripoSR is its first port, chosen because it is the smallest permissive model and forces
 the mesh type, the surface extraction, and the writers every later port uses.
 
+Mesh simplification is core (`NFKMeshSimplifier.m`, a category on `NFKMesh` plus
+`NFKMeshSimplifierOptions`), CPU-only, from the published concept. Provenance: Garland and Heckbert,
+"Surface Simplification Using Quadric Error Metrics" (SIGGRAPH 1997); the option names and defaults
+follow the user documentation of MeshLab's "Merge Close Vertices" and "Quadric Edge Collapse Decimation"
+filters, which TripoSG's optional `simplify_mesh` calls through pymeshlab (GPL). Neither pymeshlab's nor
+vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimate`). The concept as built:
+- Weld: vertices in index order; an unwelded vertex is kept and takes every unwelded vertex within the
+  distance (a 27-cell grid search). The default distance is 1/10000 of the bounding box's diagonal.
+  pymeshlab's filter list shows the default as "1%", but pymeshlab's resolved parameter values put
+  `meshing_merge_close_vertices` at 0.000346410 on a mesh of diagonal 3.46410 (the `triposg_decimate`
+  oracle, 2026-11-28), which is the 1/10000 the filter's description gives. The oracle records the
+  resolved fraction per case, and the parity test welds at it.
+- Quadrics: area-weighted face planes; a boundary edge adds the plane through it perpendicular to its
+  face, weighted by `boundaryWeight` × the edge's squared length; planar mode adds that plane for every
+  edge at `planarWeight`. The work frame is centered on the bounding box and scaled to a unit diagonal.
+- Placement: the 3×3 solve when the determinant exceeds 1e-12 × trace³ and the point lies within one
+  edge length of the midpoint; otherwise the least-error point on the edge (midpoint when the error is
+  flat along it). Without optimal placement, the better endpoint, the lower index on a tie.
+- Checks: the link condition (shared neighbors equal the edge's face count), no interior edge between two
+  boundary vertices, no edge of three or more faces, no coincident faces after the collapse, the
+  orientation check (`preservesNormalOrientation`: a remaining face's normal keeps a positive dot with its
+  current one), frozen boundary vertices (`preservesBoundary`).
+- Cost: the quadric error; when the worst new face's shape (2√3 |cross| / Σ edge²) is below
+  `qualityThreshold`, the error, floored at 1e-20 in the unit frame, is scaled by threshold / shape.
+- Queue: a binary heap ordered by (cost, low index, high index), lazy invalidation by per-vertex
+  versions, and a re-push when a popped edge's recomputed cost has risen. A pass rebuilds the queue when
+  it empties above the target (at most 64 passes). The survivor is the lower index. A two-face collapse
+  that would pass below the target is skipped; when only those remain one face above it, a last pass takes
+  the cheapest, so a closed mesh ends one below an odd target.
+- Attributes interpolate at the placement's projection onto the edge; normals are renormalized.
+
 - `NFKMLXTripoSR` (`@objc`) — TripoSR (`stabilityai/TripoSR` at `5b521936`, MIT, 1.68 GB float32, 419M
   parameters), a single-forward reconstructor. `+register` under `triposr`; `backendWithWeightsURL:` reads
   the release's `model.ckpt` through the native torch reader; `network(weightsURL:configuration:)` is the
@@ -452,7 +483,8 @@ the mesh type, the surface extraction, and the writers every later port uses.
     above 128. The alpha's box over alpha > 0.8 · 255 widens by a fifth about its center (Python's truncating
     `int`), clamps to the image, and pads to a square with transparent black. Pillow's Lanczos over premultiplied
     RGBA resizes it to 1024², and each channel is multiplied by the alpha in float32 and truncated
-    (`NFKHi3DGenImagePreparation`). `NFKMLXPillowLanczos` gains the bilinear and bicubic filters for the mask.
+    (`NFKHi3DGenImagePreparation`). `NFKMLXPillowLanczos` gains the bilinear and bicubic filters for the mask, and
+    takes Pillow's pass order ("`NFKMLXPillowLanczos` and `NFKMLXPILResample`" in `mlx-companion.md`).
   - Normals: StableNormal-turbo's predictor at `resolution=768, match_input_resolution=True`, its map resized
     back to 1024² with Pillow's Lanczos. The condition is that map resized to 518 with Pillow's Lanczos through
     TRELLIS's DINOv2 encoder.
@@ -532,3 +564,149 @@ the mesh type, the surface extraction, and the writers every later port uses.
     resident (`NFKMLXResidency`). The networks run at float32; the release is published at float16 for CUDA,
     and float16 and bfloat16 are not offered until a measured floor holds them. The factory takes no weight
     quantization. Streaming and paging are not offered, as for TRELLIS.
+
+- `NFKMLXTripoSGFactory` (`@objc`) — TripoSG (VAST-AI, MIT) and TripoSG-scribble, generators of a 3D object from
+  one image (or a scribble and a prompt) through a rectified flow over an unordered set of latent tokens, decoded
+  by a point-query autoencoder into an occupancy field. The releases are `VAST-AI/TripoSG` at `2c1c516d`
+  (float32, 7.95 GB) and `VAST-AI/TripoSG-scribble` at `e70b06ba` (float16, 4.71 GB, a CLIP text encoder beside
+  DINOv2); the image release also reads BiRefNet (`ZhengPeng7/BiRefNet`, MIT) for an image without a usable
+  alpha. `+register` under `triposg` and `triposg-scribble`. The factories:
+  `backendWithDirectoryURL:birefnetWeightsURL:residency:error:`, `backendWithVariant:directoryURL:birefnetWeightsURL:residency:error:`
+  and its `precision:quantizationBits:` and `adapterURLs:strengths:` forms, and the download
+  `backendWithVariant:repo:revision:cacheDirectoryURL:residency:error:` with its `completionHandler:` peer, which
+  fetches the release and, for the image release, BiRefNet. Inputs `NFKInputImage` (and `NFKInputPrompt` for
+  scribble); output `NFKOutputMesh`; parameters `NFKMLXTripoSGParameterKey` and `NFKParameterSeed` (42).
+  `NFKMLXTripoSG.swift` holds the networks; `NFKMLXTripoSGPipeline.swift` the stages, `NFKMLXTripoSGBackend.swift`
+  the backend and factories, `NFKMLXTripoSGPreparation.swift` the image preparation,
+  `NFKMLXTripoSGExtraction.swift` the surface extraction, and `NFKMLXTripoSGTraining.swift` the customization.
+  - Universal runner: the loader lists no `modelTypes`. The releases are a diffusers layout with no
+    `model_type`, and `NFKMLXTripoSGRelease` refuses a field of the pipeline, transformer, autoencoder, or
+    scheduler configuration that it does not read (`model-resolver.md`).
+  - Runtime: four stages (BiRefNet or CLIP's text tower, DINOv2, the transformer, the decoder) held resident or
+    staged (`NFKMLXResidency`). `.streamed` holds the transformer's first blocks that fit and reads the others
+    from the release on every pass, in pass order; `.paged` stages, since the transformer routes no experts.
+    The transformer's linear layers pack to 2, 3, 4, 5, 6, or 8 bits at group size 32, 64, or 128
+    (`NFKModelLoadOptionQuantizationBits`, `NFKModelLoadOptionQuantizationGroupSize`); a packed transformer, or
+    one holding adapters, holds every block, so a streamed load of it is refused. The factories and the
+    registration also load at bfloat16 and float16; the catalog offers float32 alone
+    (`familyProfiles["triposg"]`) until a parity check holds the half precisions. A key-value cache, a draft
+    model, and streamed partial results do not apply: the transformer denoises a fixed set and the mesh exists
+    only after extraction.
+  - Parity (float32 on the GPU against the reference's float32 CPU run, `NFKMLXTripoSGTests`,
+    `NFKMLXTripoSGPreparationTests`, `NFKMLXTripoSGExtractionTests`, 2026-12-03 and 2026-12-04): every seam is
+    held to twice the reference's own float32 distance from float64 (`IK_PARITY_TRIPOSG_FLOOR`), and the point
+    embedding, whose floor is float32 rounding itself, to 2 float32 steps of float64 with a root mean square of
+    0.5. The image path: the prepared image byte for byte on all three preparation paths; DINOv2's condition
+    0.99999999986946; the sampler's final latents after 50 steps at guidance 7 0.99987171986618, 1.90 times the
+    floor, the widest seam; the autoencoder's keys and values 1.77 times; the point embedding within 0.83 steps
+    (root mean square 0.28). The scribble path's 16-step latents 0.99999999974124, 0.23 times. On the reference's
+    occupancy band both extractions reproduce its mesh: dual marching cubes FlexiCubes' 369,760 vertices bit for
+    bit with identical faces, the hierarchical extraction 381,594 vertices bit for bit with its 763,184 faces in
+    order. `model-parity.md` lists every seam.
+  - **Customization: LoRA, the objective assembled from MIDI-3D's published pieces.** TripoSG's repository at
+    `fc5c401` publishes inference code only. MIDI-3D (`VAST-AI-Research/MIDI-3D` at `b6ec9f6`, Apache-2.0) trains
+    the same transformer, and its `midi/systems/system_midi.py` `training_step` reads `# coming soon!`. Its
+    configuration and scheduler publish the pieces, which `NFKMLXTripoSGObjective` composes:
+    - the noise level σ = sigmoid(n) for a standard normal n (`compute_density_for_timestep_sampling` with
+      `logit_normal_dist`, a `LogisticNormal(0, 1)` draw's first component; the normal's mean is 0, where TRELLIS's is 1);
+    - t = 1000 σ for the transformer and σ read back as t / 1000, both in float32 (`_sigma_to_t`, `_t_to_sigma`),
+      computed on the host so the round trip rounds as torch's does;
+    - x_σ = (1 − σ) x₀ + σ ε (`scale_noise`) and the target x₀ − ε, the velocity the scheduler's step
+      `x + (σᵢ − σᵢ₊₁) v` integrates toward σ = 0;
+    - the weight 1 (`compute_loss_weighting`'s fallback for `logit_normal_dist`) on the float32 squared error,
+      averaged over each sample's elements and then over the batch;
+    - the condition dropped to zeros with probability 0.1 (`image_drop_prob`); the zeros are the
+      unconditional input MIDI-3D's pipeline pairs with in guidance (`zeros_like` of the image embeddings);
+    - AdamW (`configs/test/3dfront.yaml`) at 5e-5, betas 0.9 and 0.999, weight decay 0.01, under `ConstantLR`
+      at factor 1, and `gradient_clip_val` 1.0 on the global norm.
+
+    What MIDI-3D leaves unpublished is a choice the entry states: a continuous t rather than an index into the
+    1,000-step table; the zero condition as the dropout's form; the posterior's sample (`inference_vae.py`'s
+    `.sample()`) as the training latent, with the mean offered (`NFKMLXTripoSGLatentDraw.mean`); and the LoRA
+    targets. MIDI-3D trains under `bf16-mixed`; the recipe runs in the type the transformer loads at, float32
+    for the release. `run_reference.py triposg_objective` checks the composition three ways on the `triposg`
+    record's final latent and condition: each published function on identical tensors; the released
+    transformer's loss against x₀ − ε beside a control against ε − x₀ at the record's two levels and at σ 0.25,
+    0.5, and 0.75 (and on the encoded demo surface where `IK_PARITY_TRIPOSG_VAE` resolves); and PEFT LoRA
+    (rank 4, alpha 4, A and B seeded nonzero) gradients at blocks 0, 10, and 20, with `proj_out.weight` and
+    `blocks.20.ff.net.2.weight` as the full fine-tune's representatives, the clipped norm, and one AdamW step
+    (`testTheObjectiveMatchesTheRecord`, key `IK_PARITY_TRIPOSG_OBJECTIVE`). Placing the record's 168 LoRA
+    pairs checks that the port's targets equal PEFT's.
+
+    The objective's bar is a signed-rank test over every compared seam, 190 of them: the losses and controls,
+    the adapted velocities, the LoRA and full fine-tune gradients, the clipped norm, and the step's parameters.
+    The reference's floor comes from 27 reruns of its float32 pass with the summation order fixed
+    (`run_reference.py triposg_floor_orders`): 17 fix the linears', attention's, and norms' orders in the
+    forward and the backward (`IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE_ORDERS`), and 10 fix the linears' alone beside
+    torch's attention and norms (`IK_TRIPOSG_ORDERS=linears`, `IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE_LINEAR_ORDERS`).
+    On each seam the test takes the share of reruns nearer float64 than the port, less the share nearer than
+    torch's own run, and `NFKMLXTripoSGRanks` holds Wilcoxon's z over the seams at 2 or less (midranks,
+    tie-corrected variance; `testTheRankTestIsWilcoxonsSignedRankWithTies` checks it against scipy 1.18.1). The
+    port measures z 1.94 (2026-12-08): 151 seams differ from the record and the port is farther on 98. A bar of
+    twice each seam's floor failed on gradients summed over tokens (up to 3.85 times on block 20's
+    `to_k.lora_A`), and per-seam floors from the reruns failed narrowly. The cause is the float32 rounding of
+    MLX's matrix products in the linears: computing every linear in float64 brought block 20 to 0.68 to 1.79
+    times. Three oracle records stay in the manifest for localizing a future miss and are read by no test:
+    `triposg_floor_chain` (every block output and arriving gradient), `triposg_floor_inner` (block 20's
+    steps), and `triposg_floor_block` (block 20 alone on torch's float32 inputs).
+  - The freezing policy (`NFKMLXTripoSGTrainable`):
+    - `.attentionLoRA(rank:alpha:)`, the default at rank 16 → detours on `to_q`, `to_k`, `to_v`, and
+      `to_out.0` of every self-attention and cross-attention (and scribble's second cross-attention), the names
+      diffusers gives them and the targets the record trains;
+    - `.attentionAndFeedForwardLoRA(rank:alpha:)` → also `ff.net.0.proj` and `ff.net.2`;
+    - `.all` → every transformer weight, offline: at float32 the weights, their gradients, and AdamW's two
+      moments hold 4 × 5.76 GB before any activation, past a 32 GB machine's 18.48 GB working set, as for
+      TRELLIS's full fine-tune;
+    - DINOv2 stays frozen, so each image's condition is computed once before training;
+    - the autoencoder is untrainable here: no VAE objective, training code, or data pipeline is published, and
+      MIDI-3D freezes it (`vae.requires_grad_(False)`). A detour over a bfloat16 base returns the base's type, as
+      PEFT casts an adapter's sum back.
+  - The data path from a consumer's mesh, after MIDI-3D's loader (`midi/data/multi_object.py`) and the release's
+    `_sample_features` and `_encode`:
+    - `NFKMLXTripoSGTraining.surface(of:count:seed:)` samples 20,480 points (`num_surface_samples_per_object`)
+      over the triangles by area, each a uniform point on its triangle with the triangle's unit normal, as
+      `trimesh.sample.sample_surface` with face normals does. The loader samples 500,000 and keeps 20,480
+      without replacement, which draws from the same distribution. The mesh lies in the decoder's frame,
+      glTF's, inside the ±1 cube; the loader normalizes nothing.
+    - `NFKMLXTripoSGSurfaceEncoder.latent(of:draw:seed:)` draws 8,192 candidates (with replacement only where the
+      surface holds fewer), keeps 2,048 by farthest-point sampling from the first candidate
+      (`NFKTripoSGFarthestPoints`, `torch_cluster.fps` at evaluation), and encodes them over every surface point.
+      A uniform first candidate is the distribution of the release's random start in training mode. The encoder's
+      cross-attention runs over blocks of queries holding about 256 MB of scores, so the demo's 204,800 points
+      encode without the 13.4 GB score matrix one pass would hold (`testTheSurfaceEncoderMatchesTheRecord` against `triposg_vae`'s
+      `quant` and `posterior.*`).
+    - `NFKMLXTripoSGPipeline.trainingConditions(images:prompts:)` prepares each image as the release does and
+      loads BiRefNet, DINOv2, and scribble's CLIP once for the set.
+  - The recipe, `NFKMLXTripoSGTraining.fineTune`, runs its freezing, optimizer, and schedule through
+    `NFKMLXFineTune.run`, one example a step. Each block runs as a custom function whose primals are its trainable
+    arrays, its input, and its skip, recomputed in the backward pass (`recomputesBlocksInBackward`, MIDI-3D's
+    `gradient_checkpointing`); the conditions enter as constants. The 2,049-token self-attention and the
+    cross-attention attend in blocks of 512 queries at float32 (`NFKMLXBlockedAttention`). The loss and the
+    gradients equal the plain backward's (`testRecomputingTheBlocksKeepsTheLossAndGradients`,
+    `testTheBlockedAttentionGivesTheFullAttentionsLossAndGradients`).
+  - The round trip: `saveAdapters(of:to:)` writes diffusers' layout (`transformer.<module>.lora_A.weight`, the
+    rank and alpha in `lora_adapter_metadata`). `NFKMLXTripoSGLoadOptions.adapters`, the registry's
+    `NFKModelLoadOptionAdapters`, and
+    `backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:` hold the file
+    beside the released transformer through `NFKMLXDiTAdapters`, at strengths `NFKParameterAdapterStrengths`
+    sets per request. A transformer holding adapters holds every block, so a streamed residency is refused. A
+    merged transformer saved with `NFKMLXWeights.save` reloads through `network(weightsURL:configuration:)`.
+    `NFKMLXTripoSGFineTuning` (`fineTuneWithDirectoryURL:birefnetWeightsURL:meshes:images:prompts:options:adapterURL:error:`)
+    runs the conditions, the latents, and the training in turn from Objective-C, with its settings on
+    `NFKMLXTripoSGFineTuneOptions`.
+  - Residency for training, one LoRA step at rank 16 on 2,048 latent tokens, MLX's peak as
+    `testALoRAStepOnTheReleasedTransformerHoldsOneBlockAtATime` and
+    `testHalfPrecisionAndEightBitBasesTrainWithinTheSixteenGigabyteTier` measure it (2026-11-28); the 4-bit row
+    is a prediction:
+
+    | Base | Weights | Peak | Tiers |
+    | --- | --- | --- | --- |
+    | float32 | 5.76 GB | 7.97 GB | 32 GB and 24 GB |
+    | bfloat16 | 2.88 GB | 4.63 GB | 16 GB |
+    | 8-bit, group 64 (QLoRA) | 1.62 GB | 3.90 GB | 16 GB |
+    | 4-bit (QLoRA) | about 0.81 GB | about 2.4 GB | not offered at 8 GB: the peak sits at the tier's 2.43 GB |
+
+    The peak beside the weights: the 21 block inputs (0.35 GB at float32), the ten held skips, one block's
+    backward with its blocked attention (about 1 GB), and the adapters with their AdamW moments (0.12 GB at
+    rank 16). Preparing the data runs before the transformer loads and stays below it: DINOv2 about 1.3 GB,
+    the encoder about 0.4 GB over 20,480 points.

@@ -2245,6 +2245,26 @@
 	XCTAssertEqualObjects(NFKMLXLTX2ParameterKey.sampler, @"NFKMLXLTX2ParameterSampler");
 }
 
+// Docs/examples.md: Fine-tuning TripoSG on your own objects. The fine-tune's settings, its entry, and the factory
+// that holds the adapter file it writes; a run reads the release, which the Swift parity tests cover.
+- (void)testTripoSGFineTuneReachesObjectiveC
+{
+	NFKMLXTripoSGFineTuneOptions *options = [[NFKMLXTripoSGFineTuneOptions alloc] init];
+	XCTAssertEqual(options.rank, 16);
+	XCTAssertEqualWithAccuracy(options.learningRate, 5e-5f, 1e-12);
+	XCTAssertEqualWithAccuracy(options.weightDecay, 0.01f, 1e-9);
+	XCTAssertEqual(options.surfacePoints, 20480);
+	XCTAssertEqual(options.latentDraw, NFKMLXTripoSGLatentDrawSample);
+	XCTAssertEqual(options.precision, NFKMLXTripoSGPrecisionFloat32);
+	options.precision = NFKMLXTripoSGPrecisionBfloat16;
+	options.quantizationBits = 8;
+	options.adaptsFeedForward = YES;
+	XCTAssertTrue([NFKMLXTripoSGFineTuning respondsToSelector:
+	               @selector(fineTuneWithDirectoryURL:birefnetWeightsURL:meshes:images:prompts:options:adapterURL:error:)]);
+	XCTAssertTrue([NFKMLXTripoSGFactory respondsToSelector:
+	               @selector(backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:)]);
+}
+
 // LTX-2.5's DFR recipe: the generator's switches, the detailing IC-LoRA's loaders, and the request keys.
 - (void)testLTX25DFRIsReachable
 {

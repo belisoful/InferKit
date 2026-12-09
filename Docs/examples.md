@@ -21,8 +21,8 @@ See also the [inference guide](inference-guide.md) for the concepts behind these
 - [Text → image and image → image](#text--image-and-image--image) — MLX Stable Diffusion
 - [Image → image](#image--image) — bring-your-own MLX, Core ML
 - [Image → image + mask](#image--image--mask) — matting
-- [Image → 3D object](#image--3d-object) — TripoSR, Stable Fast 3D, TRELLIS, Hi3DGen, `NFKMesh`, `NFKMeshMaterial`,
-  `NFKGaussianSplats`
+- [Image → 3D object](#image--3d-object) — TripoSR, Stable Fast 3D, TRELLIS, Hi3DGen, TripoSG, `NFKMesh`, `NFKMeshMaterial`,
+  `NFKMeshSimplifier`, `NFKGaussianSplats`
 - [Many tensors in and out](#many-tensors-in-and-out)
 - [Diffusion: upscale, depth, inpaint](#diffusion-upscale-depth-inpaint) — bring-your-own MLX diffusion
 - [Text → video](#text--video) — LTX-Video, LTX-2 (with its soundtrack), and Wan, staged
@@ -62,7 +62,7 @@ the following cells; each links to its example.
 | text + image | image | `NFKMLXBackend` (image-to-image) | [Image → image](#text--image-and-image--image) |
 | image | image | `NFKMLXModuleBackend`, `NFKMLXRealESRGAN` (upscale), `NFKMLXDepthAnything` (depth), `NFKMLXStableNormal` (normals), `NFKMLXNAFNet` (restore), `NFKCoreMLBackend` | [Image → image](#image--image) |
 | image (+ hint) | image + mask | `NFKMLXMattingBackend`, `NFKMLXU2Net` (bg removal), `NFKMLXSAM` (segment) | [Image → image + mask](#image--image--mask) |
-| image | mesh | `NFKMLXTripoSR` (one image to a 3D object), `NFKMLXStableFast3D` (one image to a textured 3D object), `NFKMLXTrellisFactory` (one image or a prompt to a mesh and Gaussians), `NFKMLXHi3DGenFactory` (one image to a normal map and a mesh) | [Image → 3D object](#image--3d-object) |
+| image | mesh | `NFKMLXTripoSR` (one image to a 3D object), `NFKMLXStableFast3D` (one image to a textured 3D object), `NFKMLXTrellisFactory` (one image or a prompt to a mesh and Gaussians), `NFKMLXHi3DGenFactory` (one image to a normal map and a mesh), `NFKMLXTripoSGFactory` (one image, or a scribble and a prompt, to a mesh) | [Image → 3D object](#image--3d-object) |
 | image + mask | image | `NFKMLXLaMa` (inpaint) | [LaMa inpainting](#lama-inpainting-mtimlxlama-a-shipped-mlx-model) |
 | image(s) | image(s) | `NFKMLXTensorBackend`, `NFKMLXRIFE` (frame interpolation), `NFKMLXRAFT` (optical flow) | [Many tensors](#many-tensors-in-and-out) |
 | image (+ mask) | image | `NFKMLXDiffusionBackend` (upscale, depth, inpaint) | [Diffusion](#diffusion-upscale-depth-inpaint) |
@@ -2528,6 +2528,66 @@ NFKInferenceResult *object = [hi3dgen runInferenceForRequest:[NFKInferenceReques
 
 The sampler runs the release app's settings: 50 structure steps and 6 latent steps, both at guidance 3.
 `NFKMLXTrellisParameterKey` overrides them, and `NFKParameterSeed` sets the noise (42).
+
+TripoSG (`NFKMLXTripoSGFactory`) samples an unordered set of latent tokens with a rectified-flow transformer
+conditioned on DINOv2's tokens of the image, and its autoencoder's decoder answers occupancy queries over the set.
+The result holds the surface as an `NFKMesh` under `NFKOutputMesh`, in glTF's frame. The directory factory reads
+the release (`VAST-AI/TripoSG`) and BiRefNet's `model.safetensors`, whose mask cuts out an image without a
+usable alpha; the download factory fetches both. TripoSG-scribble (`VAST-AI/TripoSG-scribble`) reads a scribble under
+`NFKInputImage` and a prompt under `NFKInputPrompt`, and no BiRefNet.
+
+```swift
+let tripoSG = try NFKMLXTripoSGFactory.backend(directoryURL: releaseDirectoryURL, birefnetWeightsURL: birefnetURL,
+                                               residency: .automatic)
+let surface = try tripoSG.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: photo],
+                                                                parameters: [NFKMLXTripoSGParameterKey.faces: 50_000]))
+try surface.mesh!.write(to: outputDirectory.appendingPathComponent("object.glb"))
+```
+
+<!-- objc-check: given NSURL *outputDirectory; NSURL *scribbleDirectoryURL; CGImageRef scribble = NULL; -->
+```objc
+id<NFKInferenceBackend> scribbler = [NFKMLXTripoSGFactory backendWithVariant:NFKMLXTripoSGVariantScribble
+                                                                directoryURL:scribbleDirectoryURL
+                                                          birefnetWeightsURL:nil
+                                                                   residency:NFKMLXResidencyAutomatic error:&error];
+NFKInferenceRequest *sketch = [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)scribble, NFKInputPrompt: @"a teapot" }];
+NFKInferenceResult *surface = [scribbler runInferenceForRequest:sketch error:&error];
+[surface.mesh writeToURL:[outputDirectory URLByAppendingPathComponent:@"object.glb"] error:&error];
+```
+
+The image release samples 50 steps at guidance 7 and extracts the surface by dual marching cubes over an octree
+of depth 9; scribble samples 16 steps without guidance and extracts by hierarchical marching cubes at depth 8.
+`NFKMLXTripoSGParameterKey` overrides each (`.steps`, `.guidance`, `.extraction`, `.octreeDepth`), `.faces`
+simplifies the mesh to that face count, and `NFKParameterSeed` sets the noise (42).
+
+### Simplifying a mesh (`NFKMeshSimplifier`)
+
+A generated mesh holds hundreds of thousands of faces. `meshBySimplifyingToFaceCount:options:error:`
+reduces it by quadric-error edge collapse (Garland and Heckbert): each vertex sums its faces' planes, the
+edge whose merged vertex strays least from them collapses first, and collapses continue until the face
+count reaches the target. The default options weld vertices within 1/10000 of the bounding box's
+diagonal first and follow the defaults MeshLab's decimation documents; `preservesNormalOrientation` rejects
+collapses that flip a face, and `preservesBoundary` keeps an open mesh's rim in place. Normals, colors,
+and texture coordinates interpolate along each collapsed edge, and the material carries over. The core
+simplifies on the CPU, so a consumer reduces a mesh without linking InferKitMLX.
+
+```swift
+let options = NFKMeshSimplifierOptions()
+options.preservesNormalOrientation = true
+let simplified = try mesh.simplified(toFaceCount: 200, options: options)
+let glb = simplified.glbData()
+```
+
+<!-- objc-check: given NFKMesh *mesh; -->
+```objc
+NFKMeshSimplifierOptions *options = [[NFKMeshSimplifierOptions alloc] init];
+options.preservesNormalOrientation = YES;
+NFKMesh *simplified = [mesh meshBySimplifyingToFaceCount:200 options:options error:&error];
+NSData *glb = simplified.GLBData;
+```
+
+A closed mesh's face count is even, so an odd target is reached one below it. A textured mesh sets
+`mergeDistanceFraction` to 0, because the weld joins the coincident vertices along a texture seam.
 
 ## Image → image + mask
 
@@ -5248,6 +5308,8 @@ let triposr = try NFKMLXTripoSR.backend(weightsURL: nil)                      //
 let stableFast3D = try NFKMLXStableFast3D.backend(weightsURL: nil, grid: .lattice(divisions: 8))  // "stable-fast-3d"; a textured mesh with an NFKMeshMaterial
 let hi3dgen = try NFKMLXHi3DGenFactory.backend(directoryURL: hi3dgenDir, normalDirectoryURL: yosoDir, encoderWeightsURL: dinov2URL,
                                                birefnetWeightsURL: birefnetURL, residency: .staged)  // "hi3dgen"; the mesh and the normal map it conditions on
+let tripoSG = try NFKMLXTripoSGFactory.backend(directoryURL: tripoSGDir, birefnetWeightsURL: birefnetURL,
+                                               residency: .staged)  // "triposg"; .backend(variant: .scribble, …) is "triposg-scribble"
 
 // Matting (plate → foreground image + alpha under NFKOutputMask)
 let cutout   = try NFKMLXU2Net.backend(variant: .full, weightsURL: nil)        // "u2net"
@@ -6845,6 +6907,64 @@ let tuned = try NFKMLXHi3DGenFactory.backend(directoryURL: releaseDirectory, nor
 Stable3DGen publishes no training code, so the objective and its defaults are TRELLIS's trainers'. The recipe
 recomputes each transformer block in the backward pass, as for TRELLIS, so a LoRA step on the released
 structure flow peaks within 7.8 GB and fits a 32 GB machine.
+
+### Fine-tuning TripoSG on your own objects
+
+TripoSG's transformer trains on device from your images and meshes. Each mesh's surface is sampled with its
+face normals and encoded by the release's autoencoder into the latent set the transformer learns to produce
+from the image. LoRA on the attention projections is the default, and the adapters are written as one file
+that a backend holds beside the released transformer.
+
+```swift
+let pipeline = try NFKMLXTripoSGPipeline(directoryURL: releaseDirectory, birefnetWeightsURL: birefnetURL,
+                                         options: NFKMLXTripoSGLoadOptions(residency: .staged))
+let conditions = try pipeline.trainingConditions(images: myObjects.map { ($0.rgba, $0.width, $0.height) })
+let encoder = try NFKMLXTripoSGTraining.surfaceEncoder(directoryURL: releaseDirectory)
+let examples = try zip(myObjects, conditions).map { object, condition in
+    NFKMLXTripoSGTrainingExample(latent: encoder.latent(of: try NFKMLXTripoSGTraining.surface(of: object.mesh)),
+                                 condition: condition)
+}
+let transformer = try NFKMLXTripoSGTraining.network(directoryURL: releaseDirectory)
+try NFKMLXTripoSGTraining.fineTune(transformer, examples: examples, steps: 500)
+try NFKMLXTripoSGTraining.saveAdapters(of: transformer, to: adapterURL)
+let tuned = try NFKMLXTripoSGFactory.backend(variant: .base, directoryURL: releaseDirectory, birefnetWeightsURL: birefnetURL,
+                                             residency: .automatic, adapterURLs: [adapterURL], strengths: [1])
+```
+
+From Objective-C, one call runs the same sequence: the conditions, the latents, and the training, each stage
+released before the next loads.
+
+<!-- objc-check: given NSURL *birefnetURL; NSArray<NFKMesh *> *meshes; NSArray *images; NSURL *adapterURL; -->
+```objc
+NFKMLXTripoSGFineTuneOptions *options = [[NFKMLXTripoSGFineTuneOptions alloc] init];
+options.steps = 500;
+NSArray<NSNumber *> *losses = [NFKMLXTripoSGFineTuning fineTuneWithDirectoryURL:releaseDirectory
+                                                             birefnetWeightsURL:birefnetURL
+                                                                         meshes:meshes
+                                                                         images:images
+                                                                        prompts:nil
+                                                                        options:options
+                                                                     adapterURL:adapterURL
+                                                                          error:&error];
+id<NFKInferenceBackend> tuned = [NFKMLXTripoSGFactory backendWithVariant:NFKMLXTripoSGVariantBase
+                                                            directoryURL:releaseDirectory
+                                                      birefnetWeightsURL:birefnetURL
+                                                               residency:NFKMLXResidencyAutomatic
+                                                             adapterURLs:@[ adapterURL ]
+                                                               strengths:@[ @1 ]
+                                                                   error:&error];
+```
+
+MIDI-3D, which extends TripoSG to scenes, publishes its training pieces but not its training step, so the
+objective is assembled from those pieces: noise levels drawn as the sigmoid of a standard normal, the
+velocity target x₀ − ε, an unweighted squared error, the condition dropped to zeros one step in ten, AdamW
+at 5e-5 with weight decay 0.01 at a constant rate, and the gradient clipped to norm 1. The meshes lie in the
+decoder's frame, glTF's, inside the ±1 cube. The recipe recomputes each transformer block in the backward
+pass, so a step holds one block's activations at a time. A float32 transformer is the default and holds the
+reference's arithmetic; for a 16 GB machine the transformer loads at bfloat16
+(`network(directoryURL:precision: .bfloat16)`) or packed to 8 bits (`quantizationBits: 8`), and the adapters
+train over it. A backend that holds adapters holds every transformer block, so it is held or staged, never
+streamed.
 
 ## Dynamic backend discovery (optional engines)
 

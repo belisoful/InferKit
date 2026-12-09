@@ -304,6 +304,11 @@ extension NFKMLXLoadPlan {
         "modernbert": .float32, "nllb": .float32, "pixtral": .float32, "qwen3-vl": .float32, "smollm2": .float32,
         "smolvlm": .float32, "trocr": .float32, "trellis": .float32, "hi3dgen": .float32, "stablenormal": .float32,
         "deepseek-v4": .bfloat16, "madlad": .bfloat16, "sa2va": .bfloat16,
+        // Every stage loads at float32, scribble's float16 release widened, one stage at a time in the order
+        // the pipeline runs them: BiRefNet's file at the root, DINOv2, CLIP's text tower, the transformer, and
+        // the autoencoder.
+        "triposg": NFKMLXLoadPlan(precision: .float32,
+                                  stages: [[""], ["image_encoder_dinov2"], ["text_encoder"], ["transformer"], ["vae"]]),
         // The decoder loads as stored and the image and speech towers at float32, from the same shards.
         "phi-4-multimodal": .unknown,
         "flux": staged(textEncoders(clip: .stored, t5: .float32), denoiser: [:], controlNet: nil, vae: .stored),

@@ -166,9 +166,9 @@ struct NFKHi3DGenCorners {
     }
 }
 
-/// Marching cubes at level 0 over the SDF of a corner set, a point the set lacks reading 1 (outside), with
-/// the topology and triangles scikit-image's `measure.marching_cubes` (Lewiner et al. 2003) gives with
-/// `gradient_direction='ascent'`, in its order.
+/// Marching cubes at level 0 over a grid of values, with the topology and triangles scikit-image's
+/// `measure.marching_cubes` (Lewiner et al. 2003) gives, in its order. A corner set reads as the grid whose
+/// points the set lacks hold 1 (outside).
 ///
 /// Corner `c` of a cube sits at (c & 1, (c >> 1) & 1, (c >> 2) & 1); a corner is inside where its value is
 /// at most 0, and a value of exactly 0 counts as −ε (double precision). The case is the inside pattern
@@ -186,7 +186,7 @@ enum NFKHi3DGenMarchingCubes {
     struct Surface {
         /// Three floats a vertex, in grid units.
         var vertices: [Float]
-        /// Three vertex indices a triangle, wound with its normal toward the inside.
+        /// Three vertex indices a triangle, wound as the extraction's `Winding` names.
         var triangles: [UInt32]
     }
 
@@ -311,38 +311,55 @@ enum NFKHi3DGenMarchingCubes {
         }
     }
 
-    /// The surface of `corners`' SDF (the first attribute) at level 0, in grid units.
+    /// How a surface's triangles wind, named as scikit-image's `gradient_direction`: `ascent` points each
+    /// triangle's normal (right-hand rule) toward lower values, and `descent`, the reference's default,
+    /// reverses every triangle of `ascent`.
+    enum Winding {
+        case ascent
+        case descent
+    }
+
+    /// The surface of `corners`' SDF (the first attribute) at level 0, in grid units, wound `ascent`.
     static func surface(of corners: NFKHi3DGenCorners) -> Surface {
-        let r = corners.resolution, side = r + 1
         let width = NFKHi3DGenCorners.attributeCount
+        let attributes = corners.attributes, cells = corners.cells, starts = corners.planeStarts
+        return surface(resolution: corners.resolution) { x, values in
+            for cell in values.indices {
+                values[cell] = 1
+            }
+            for point in starts[x] ..< starts[x + 1] {
+                values[Int(cells[point])] = attributes[point * width]
+            }
+        }
+    }
+
+    /// The surface at level 0 of a grid with `resolution` cubes along each axis, in grid units. The grid
+    /// arrives one x plane at a time: `loadPlane(x, values)` writes every value of plane `x` (0 through
+    /// `resolution`), the point (x, y, z) at `values[y · (resolution + 1) + z]`. Each plane is loaded once,
+    /// in ascending order, so the caller holds no more of the grid than it chooses to.
+    static func surface(resolution r: Int, winding: Winding = .ascent,
+                        loadPlane: (_ x: Int, _ values: inout [Float]) -> Void) -> Surface {
         var vertices = [Float](), triangles = [UInt32]()
         guard r > 0 else { return Surface(vertices: vertices, triangles: triangles) }
+        let side = r + 1
         let epsilon = Double.ulpOfOne
-        let attributes = corners.attributes, cells = corners.cells, starts = corners.planeStarts
 
-        // The points of planes x (near) and x + 1 (far) by cell, and the vertices of their edges: two per
-        // cell along y and z in each plane, one per cell along x between them.
-        var near = [Int32](repeating: -1, count: side * side), far = near
+        // The values of planes x (near) and x + 1 (far), and the vertices of their edges: two per cell
+        // along y and z in each plane, one per cell along x between them.
+        var near = [Float](repeating: 1, count: side * side), far = near
         var nearEdges = [Int32](repeating: -1, count: side * side * 2), farEdges = nearEdges
         var nearEdgeSlots = [Int](), farEdgeSlots = [Int]()
         var crossEdges = [Int32](repeating: -1, count: side * side), crossEdgeSlots = [Int]()
-        var marked = [Bool](repeating: false, count: r * r)
-        var candidates = [Int]()
+        // Cells where plane x or x + 1 holds a value at or below 0.
+        var low = [Bool](repeating: false, count: side * side)
         var v = [Double](repeating: 0, count: 8)
 
-        func place(_ map: inout [Int32], plane: Int, _ value: (Int) -> Int32) {
-            for point in starts[plane] ..< starts[plane + 1] {
-                map[Int(cells[point])] = value(point)
-            }
-        }
-        place(&near, plane: 0) { Int32($0) }
-        place(&far, plane: 1) { Int32($0) }
-
+        loadPlane(0, &near)
+        loadPlane(1, &far)
         for x in 0 ..< r {
             if x > 0 {
                 swap(&near, &far)
-                place(&far, plane: x - 1) { _ in -1 }
-                place(&far, plane: x + 1) { Int32($0) }
+                loadPlane(x + 1, &far)
                 swap(&nearEdges, &farEdges)
                 swap(&nearEdgeSlots, &farEdgeSlots)
                 for slot in farEdgeSlots {
@@ -354,87 +371,82 @@ enum NFKHi3DGenMarchingCubes {
                 }
                 crossEdgeSlots.removeAll(keepingCapacity: true)
             }
-
-            // Surface cubes have an inside corner, and only points of the set can be inside.
-            for plane in x ... x + 1 {
-                for point in starts[plane] ..< starts[plane + 1] where attributes[point * width] <= 0 {
-                    let cell = Int(cells[point])
-                    let (y, z) = (cell / side, cell % side)
-                    for (cy, cz) in [(y - 1, z - 1), (y - 1, z), (y, z - 1), (y, z)]
-                    where cy >= 0 && cz >= 0 && cy < r && cz < r && !marked[cy * r + cz] {
-                        marked[cy * r + cz] = true
-                        candidates.append(cy * r + cz)
-                    }
-                }
+            for cell in 0 ..< side * side {
+                low[cell] = near[cell] <= 0 || far[cell] <= 0
             }
-            candidates.sort()
 
-            for cube in candidates {
-                marked[cube] = false
-                let (y, z) = (cube / r, cube % r)
-                for corner in 0 ..< 8 {
-                    let cell = (y + ((corner >> 1) & 1)) * side + z + ((corner >> 2) & 1)
-                    let point = corner & 1 == 0 ? near[cell] : far[cell]
-                    let value = point >= 0 ? attributes[Int(point) * width] : 1
-                    v[corner] = value == 0 ? -epsilon : Double(value)
-                }
-                let (mask, edgeList) = cubeTriangles(v)
-                if mask == 255 || edgeList.isEmpty {
-                    continue
-                }
-                var center: UInt32?
-                for e in edgeList {
-                    if e == 12 {
-                        if center == nil {
-                            // The corners weighted by the reciprocal of their distance from the level.
-                            var total = 0.0, local = (0.0, 0.0, 0.0)
-                            for corner in 0 ..< 8 {
-                                let weight = 1 / abs(v[corner])
-                                total += weight
-                                local.0 += corner & 1 == 1 ? weight : 0
-                                local.1 += (corner >> 1) & 1 == 1 ? weight : 0
-                                local.2 += (corner >> 2) & 1 == 1 ? weight : 0
+            // Surface cubes have a corner at or below 0; cubes run in ascending y, then z.
+            for y in 0 ..< r {
+                for z in 0 ..< r {
+                    let first = y * side + z
+                    guard low[first] || low[first + 1] || low[first + side] || low[first + side + 1] else { continue }
+                    for corner in 0 ..< 8 {
+                        let cell = (y + ((corner >> 1) & 1)) * side + z + ((corner >> 2) & 1)
+                        let value = corner & 1 == 0 ? near[cell] : far[cell]
+                        v[corner] = value == 0 ? -epsilon : Double(value)
+                    }
+                    let (mask, edgeList) = cubeTriangles(v)
+                    if mask == 255 || edgeList.isEmpty {
+                        continue
+                    }
+                    var center: UInt32?
+                    for e in edgeList {
+                        if e == 12 {
+                            if center == nil {
+                                // The corners weighted by the reciprocal of their distance from the level.
+                                var total = 0.0, local = (0.0, 0.0, 0.0)
+                                for corner in 0 ..< 8 {
+                                    let weight = 1 / abs(v[corner])
+                                    total += weight
+                                    local.0 += corner & 1 == 1 ? weight : 0
+                                    local.1 += (corner >> 1) & 1 == 1 ? weight : 0
+                                    local.2 += (corner >> 2) & 1 == 1 ? weight : 0
+                                }
+                                center = UInt32(vertices.count / 3)
+                                vertices += [Float(Double(x) + local.0 / total), Float(Double(y) + local.1 / total),
+                                             Float(Double(z) + local.2 / total)]
                             }
-                            center = UInt32(vertices.count / 3)
-                            vertices += [Float(Double(x) + local.0 / total), Float(Double(y) + local.1 / total),
-                                         Float(Double(z) + local.2 / total)]
+                            triangles.append(center!)
+                            continue
                         }
-                        triangles.append(center!)
-                        continue
+                        let (a, b) = edges[Int(e)]
+                        let axis = (a ^ b).trailingZeroBitCount
+                        let lower = (x + (a & 1), y + ((a >> 1) & 1), z + ((a >> 2) & 1))
+                        let cell = lower.1 * side + lower.2
+                        let cached: Int32
+                        if axis == 0 {
+                            cached = crossEdges[cell]
+                        } else {
+                            cached = a & 1 == 0 ? nearEdges[cell * 2 + axis - 1] : farEdges[cell * 2 + axis - 1]
+                        }
+                        if cached >= 0 {
+                            triangles.append(UInt32(cached))
+                            continue
+                        }
+                        let index = Int32(vertices.count / 3)
+                        let t = v[a] / (v[a] - v[b])
+                        vertices += [axis == 0 ? Float(Double(lower.0) + t) : Float(lower.0),
+                                     axis == 1 ? Float(Double(lower.1) + t) : Float(lower.1),
+                                     axis == 2 ? Float(Double(lower.2) + t) : Float(lower.2)]
+                        if axis == 0 {
+                            crossEdges[cell] = index
+                            crossEdgeSlots.append(cell)
+                        } else if a & 1 == 0 {
+                            nearEdges[cell * 2 + axis - 1] = index
+                            nearEdgeSlots.append(cell * 2 + axis - 1)
+                        } else {
+                            farEdges[cell * 2 + axis - 1] = index
+                            farEdgeSlots.append(cell * 2 + axis - 1)
+                        }
+                        triangles.append(UInt32(index))
                     }
-                    let (a, b) = edges[Int(e)]
-                    let axis = (a ^ b).trailingZeroBitCount
-                    let lower = (x + (a & 1), y + ((a >> 1) & 1), z + ((a >> 2) & 1))
-                    let cell = lower.1 * side + lower.2
-                    let cached: Int32
-                    if axis == 0 {
-                        cached = crossEdges[cell]
-                    } else {
-                        cached = a & 1 == 0 ? nearEdges[cell * 2 + axis - 1] : farEdges[cell * 2 + axis - 1]
-                    }
-                    if cached >= 0 {
-                        triangles.append(UInt32(cached))
-                        continue
-                    }
-                    let index = Int32(vertices.count / 3)
-                    let t = v[a] / (v[a] - v[b])
-                    vertices += [axis == 0 ? Float(Double(lower.0) + t) : Float(lower.0),
-                                 axis == 1 ? Float(Double(lower.1) + t) : Float(lower.1),
-                                 axis == 2 ? Float(Double(lower.2) + t) : Float(lower.2)]
-                    if axis == 0 {
-                        crossEdges[cell] = index
-                        crossEdgeSlots.append(cell)
-                    } else if a & 1 == 0 {
-                        nearEdges[cell * 2 + axis - 1] = index
-                        nearEdgeSlots.append(cell * 2 + axis - 1)
-                    } else {
-                        farEdges[cell * 2 + axis - 1] = index
-                        farEdgeSlots.append(cell * 2 + axis - 1)
-                    }
-                    triangles.append(UInt32(index))
                 }
             }
-            candidates.removeAll(keepingCapacity: true)
+        }
+        if winding == .descent {
+            for face in 0 ..< triangles.count / 3 {
+                triangles.swapAt(face * 3, face * 3 + 2)
+            }
         }
         return Surface(vertices: vertices, triangles: triangles)
     }

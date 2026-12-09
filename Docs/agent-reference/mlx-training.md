@@ -168,9 +168,10 @@ inputs, and chained at 4.97 GB. Its gradients match MLX's within 1e-5 relative, 
 (`NFKMLXBlockedAttentionTests`).
 
 `NFKMLXBlockedAttention.isTraining`, a task-local, routes `NFKReferenceRounding.flashAttention`'s float32
-path, and TRELLIS's dense attention, through it for an attention longer than two blocks; an inference on
-another task keeps MLX's attention. The recipes that set it for their run: Wan, Wan Animate, LTX-2, LTX-Video,
-FLUX 3 Image Klein, TRELLIS (both flows), and Stable Audio. A backward's peak above its inputs, measured at each release's geometry:
+path, and TRELLIS's and TripoSG's dense attention, through it for an attention longer than two blocks; an
+inference on another task keeps MLX's attention. The recipes that set it for their run: Wan, Wan Animate, Wan
+Dancer, Wan S2V, Self-Forcing, SkyReels V3 Avatar, LTX-2, LTX-Video, FLUX 3 Image Klein, TRELLIS (both flows,
+and Hi3DGen's through them), Stable Audio, and TripoSG. A backward's peak above its inputs, measured at each release's geometry:
 
 | Geometry | One score matrix | MLX | Blocked |
 |---|---|---|---|
@@ -178,6 +179,17 @@ FLUX 3 Image Klein, TRELLIS (both flows), and Stable Audio. A backward's peak ab
 | TRELLIS structure flow, 16 × 64, 4,096 | 1.07 GB | 3.27 GB | 1.47 GB |
 | LTX-2 video, 32 × 128, 6,144 | 4.83 GB | not run | 3.01 GB |
 | Wan Animate 14B, 40 × 128, 9,360 | 14.02 GB | not run | 4.97 GB |
+
+**The key gradient sums over 64-query chunks (2026-12-03).** A block's share of the key gradient,
+`scoreGradientᵀ · queries`, adds the block's 512 queries in one float32 matrix product, and the key gradient is a
+sum of terms that largely cancel. Formed that way, TripoSG's cross-attention key gradient (block 20, the "cond"
+LoRA step) landed 2.2 times as far from the float64 result as torch's, and its self-attention key gradient 1.28
+times; the query and value gradients and the output sat within the floor. A float64 probability matrix left the
+miss unchanged (1.39, 2.11), and a float64 key product closed it (0.33, 0.19), which placed it in that product's
+sum. `keyProduct` sums 64 queries per matrix product and adds the chunks in order: 0.40 and 0.28 times torch's
+gap (`NFKMLXTripoSGTrainingTests.testTheAttentionBackwardMatchesItsFloor`, record
+`IK_PARITY_TRIPOSG_FLOOR_ATTENTION`). The row term Σ dP · P is formed from the recomputed probabilities, which
+keeps it consistent with them, and stays as it is.
 
 **The schedule is the reference's too.** `NFKMLXTrainer.train(…learningRateSchedule:)` multiplies every
 group's base rate by an `NFKMLXLearningRateSchedule` before each step and restores the rates when the

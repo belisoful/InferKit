@@ -32,6 +32,26 @@ enum NFKMLXBlockedAttention {
         isTraining && queries.dtype == .float32 && queries.dim(-2) > 2 * queryBlock && mask?.dtype != .bool
     }
 
+    /// The queries each partial product of the key gradient sums over.
+    static let keyProductChunk = 64
+
+    /// The key gradient's share from one query block, `scoreGradientᵀ · queries` `[B, H, M, D]`, summed over
+    /// ``keyProductChunk`` queries at a time and the chunks added in order.
+    ///
+    /// One matrix product over the block's 512 queries adds its terms in order into float32, and the key
+    /// gradient, a sum of terms that largely cancel, carries that rounding: TripoSG's cross-attention key gradient
+    /// lands 2.2 times as far from float64 as torch's. Summed over 64-query chunks it lands at 0.28 times.
+    static func keyProduct(_ scoreGradient: MLXArray, _ queries: MLXArray) -> MLXArray {
+        let count = queries.dim(-2)
+        var sum: MLXArray?
+        for start in stride(from: 0, to: count, by: keyProductChunk) {
+            let chunk = start ..< min(start + keyProductChunk, count)
+            let part = matmul(scoreGradient[.ellipsis, chunk, 0...].swappedAxes(-1, -2), queries[.ellipsis, chunk, 0...])
+            sum = sum.map { $0 + part } ?? part
+        }
+        return sum ?? MLXArray.zeros([queries.dim(0), queries.dim(1), scoreGradient.dim(-1), queries.dim(-1)], dtype: .float32)
+    }
+
     /// `queries` `[B, H, N, D]`, `keys` and `values` `[B, H, M, D]` → `[B, H, N, D]`, softmax attention at
     /// `scale` in blocks of `queryBlock` queries. `mask`, additive and broadcast against `[B, H, N, M]`,
     /// enters as a constant: it takes no gradient.
@@ -79,7 +99,7 @@ enum NFKMLXBlockedAttention {
                     let rowTerm = (probabilityGradient * probabilities).sum(axis: -1, keepDims: true)
                     let scoreGradient = probabilities * (probabilityGradient - rowTerm) * scale
                     queryGradients.append(matmul(scoreGradient, wideKeys).asType(q.dtype))
-                    keyGradient = keyGradient + matmul(scoreGradient.swappedAxes(-1, -2), blockQueries)
+                    keyGradient = keyGradient + keyProduct(scoreGradient, blockQueries)
                     valueGradient = valueGradient + matmul(probabilities.swappedAxes(-1, -2), blockUpstream)
                 }
                 return [blocks.count == 1 ? queryGradients[0] : concatenated(queryGradients, axis: -2),

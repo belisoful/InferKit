@@ -300,6 +300,11 @@ struct NFKMLXLoadProfile {
                                       defaultPrecision: NFKModelPrecisionFloat32, quantizes: true)],
         "hi3dgen": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D], precisions: [NFKModelPrecisionFloat32],
                                       defaultPrecision: NFKModelPrecisionFloat32)],
+        // The transformer streams the blocks it cannot hold, or packs its linear layers to 2 to 8 bits; the
+        // half precisions are not offered until a parity check holds them.
+        "triposg": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D], precisions: [NFKModelPrecisionFloat32],
+                                      defaultPrecision: NFKModelPrecisionFloat32, quantizes: true,
+                                      streamedStages: ["transformer"])],
         "stablenormal": [NFKMLXLoadProfile(tasks: [NFKModelTaskNormalEstimation], precisions: [NFKModelPrecisionFloat32],
                                            defaultPrecision: NFKModelPrecisionFloat32)],
         // The transformer streams its blocks, and T5-XXL (`text_encoder_2`, beside CLIP-L in the first stage) the

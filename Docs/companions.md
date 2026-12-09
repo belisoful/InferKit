@@ -449,6 +449,17 @@ models.
   TRELLIS's two stages run on the normal map with Hi3DGen's normal-conditioned flows. Marching cubes over
   the mesh decoder's 256³ signed distances extracts the surface. The backend returns an `NFKMesh` with a
   color per vertex under `NFKOutputMesh` and the 1024² normal map under `NFKOutputImage`.
+- **`NFKMLXTripoSGFactory`** — TripoSG (`triposg`) and TripoSG-scribble (`triposg-scribble`), generators of a
+  3D object from one image, or from a scribble and a prompt, through a rectified flow over an unordered set of
+  latent tokens (2,048 for the image release, 512 for scribble). A 21-block transformer samples the set
+  conditioned on DINOv2's tokens of the image, and for scribble on CLIP's tokens of the prompt as well. The
+  image release cuts out an image without a usable alpha with BiRefNet. The autoencoder's decoder answers
+  occupancy queries by cross-attention over the set; dual marching cubes over an octree refinement extracts
+  the surface (hierarchical marching cubes for scribble), and `NFKMLXTripoSGParameterKey.faces` simplifies
+  the mesh by quadric edge collapse. The backend returns an `NFKMesh` under `NFKOutputMesh`. The stages load
+  together or one at a time, and the transformer streams the blocks it cannot hold (`NFKMLXResidency`).
+  `NFKMLXTripoSGTraining` fine-tunes the transformer with LoRA, and a backend holds the trained adapters beside
+  the released weights.
 - **`NFKMLXU2Net`** — a real single-forward background remover: the U²-Net nested-U saliency network
   in MLXNN, run through the matting backend (plate → foreground + alpha cutout). Full `u2net` + light `u2netp`.
 - **`NFKMLXBiRefNet`** — high-resolution background removal (MIT): a Swin-v1-L backbone, a neck that

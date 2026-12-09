@@ -73,6 +73,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `updateInstructions:tools:` changes the instructions, the tools, or both in an open session: a
   `contextUpdate` on Gemini Live and a `session.update` on the OpenAI and xAI conversation styles.
 
+#### Mesh simplification
+
+- `-[NFKMesh meshBySimplifyingToFaceCount:options:error:]` (Swift `simplified(toFaceCount:options:)`)
+  reduces a mesh to a face count by quadric-error edge collapse (Garland and Heckbert, 1997), on the CPU
+  in the core. `NFKMeshSimplifierOptions` holds the weld distance (a fraction of the bounding box's
+  diagonal, 0.0001 by default), boundary preservation and weight, the face-flip check, optimal placement,
+  the shape threshold (0.3), and planar simplification, with the defaults MeshLab's decimation documents.
+  Normals, colors, and texture coordinates interpolate along each collapsed edge; the material carries over.
+- `-[NFKMesh meshByMergingVerticesWithinDistance:]` (Swift `mergingVertices(within:)`) welds vertices within
+  a distance and drops the faces that lose a corner.
+
 #### OpenCode's routes for GPT-6.2, Claude Fable 5.2, Gemini 4, and the decision models
 
 - `NFKRemoteProvider.openCodeZen` routes `gpt-6.2-astra`, `gpt-6.2-sol`, `muse-ember-1.0`, and
@@ -638,6 +649,36 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   run (`recomputesBlocksInBackward`). At the release's geometry a recomputed block adds 1.258 GB to a LoRA
   step, where a plain one adds 15.825 GB. The training forward runs the two passes block by block, so no
   block's keys and values outlive it.
+
+#### The blocked attention's key gradient sums in 64-query chunks
+
+- `NFKMLXBlockedAttention` forms each query block's key gradient over 64 queries per matrix product and adds
+  the chunks in order. The key gradient lands closer to its float64 value: TripoSG's cross-attention key
+  gradient moves from 2.2 times torch's distance to 0.28 times. The recipes that train through it (Wan, Wan
+  Animate, Wan Dancer, Wan S2V, Self-Forcing, SkyReels V3 Avatar, LTX-2, LTX-Video, FLUX 3 Image Klein,
+  TRELLIS, Hi3DGen, Stable Audio, TripoSG) round their key gradients this way.
+
+#### TripoSG generates a 3D object's surface from an image or a scribble
+
+- `NFKMLXTripoSGFactory` builds TripoSG (`triposg`, conditioned on DINOv2 ViT-L/14) and TripoSG-scribble
+  (`triposg-scribble`, a scribble and a prompt, CLIP's text tower beside DINOv2). A 21-block rectified-flow
+  transformer with long skips samples a set of latent tokens, and the autoencoder's decoder gives an occupancy
+  field. The backend returns an `NFKMesh` under `NFKOutputMesh`, extracted by dual marching cubes over an
+  octree (TripoSG) or hierarchical marching cubes (scribble) and simplified to a face count when one is set. An
+  image without a valid alpha is cut out by BiRefNet. The stages load together, one at a time, or with the
+  transformer streamed, and the transformer quantizes.
+- `NFKMLXTripoSGTraining` fine-tunes the transformer (LoRA or full) on an objective assembled from MIDI-3D's
+  published pieces, from meshes and images on device, and recomputes each block in the backward pass. A LoRA
+  step on the released transformer peaks at 7.97 GB, 4.63 GB over a bfloat16 base, and 3.90 GB over an 8-bit one.
+  Adapters save in diffusers' layout and are held beside the transformer through the factory or the
+  catalog's `NFKModelLoadOptionAdapters`. `NFKMLXTripoSGFineTuning` runs the whole path from Objective-C.
+
+#### Pillow's resize takes Pillow's pass order
+
+- `NFKMLXPillowLanczos` resamples the height first when the height shrinks and
+  2 · (outWidth − width) > outHeight − height, and the width first otherwise, as Pillow does. An axis whose
+  size does not change takes no pass. Every backend that resizes as Pillow does reads the same bytes as its
+  reference in both cases; before, each resize took the width first.
 
 ### InferKitAppleSwift (companion)
 

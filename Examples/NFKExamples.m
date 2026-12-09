@@ -227,6 +227,43 @@
 	XCTAssertTrue(supported);
 }
 
+#pragma mark Simplifying a mesh (Docs/examples.md: Image → 3D object — Simplifying a mesh)
+
+/*! A 21 × 21 vertex height field, 800 faces, standing in for a generated object. */
+static NFKMesh *ExampleSheetMesh(void)
+{
+	NSMutableData *positions = [NSMutableData data];
+	NSMutableData *indices = [NSMutableData data];
+	for (uint32_t j = 0; j < 21; j++) {
+		for (uint32_t i = 0; i < 21; i++) {
+			float x = i / 10.0f - 1;
+			float y = j / 10.0f - 1;
+			float point[3] = { x, y, 0.2f * sinf(2 * x) * cosf(3 * y) };
+			[positions appendBytes:point length:sizeof point];
+			if (i < 20 && j < 20) {
+				uint32_t a = j * 21 + i;
+				uint32_t square[6] = { a, a + 1, a + 22, a, a + 22, a + 21 };
+				[indices appendBytes:square length:sizeof square];
+			}
+		}
+	}
+	return [NFKMesh meshWithPositions:positions indices:indices error:NULL];
+}
+
+- (void)testExampleSimplifyingAMesh
+{
+	NFKMesh *mesh = ExampleSheetMesh();
+	NSError *error = nil;
+
+	NFKMeshSimplifierOptions *options = [[NFKMeshSimplifierOptions alloc] init];
+	options.preservesNormalOrientation = YES;
+	NFKMesh *simplified = [mesh meshBySimplifyingToFaceCount:200 options:options error:&error];
+	NSData *glb = simplified.GLBData;
+
+	XCTAssertEqual(simplified.faceCount, (NSUInteger)200, @"%@", error);
+	XCTAssertGreaterThan(glb.length, (NSUInteger)0);
+}
+
 #pragma mark MLMultiArray bridge (Docs/examples.md: Subsystems — Tensor conversion)
 
 - (void)testExampleMLMultiArrayBridge

@@ -80885,6 +80885,904 @@
       ]
     },
     {
+      "adapterBases" : [
+        "VAST-AI/TripoSG"
+      ],
+      "displayName" : "TripoSG",
+      "engine" : "mlx",
+      "family" : "triposg",
+      "id" : "triposg",
+      "inputModalities" : [
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "The object. An image whose alpha marks at least 1% of its pixels transparent and 1% opaque is composited on white and cropped to the alpha's box; any other image is cut out by BiRefNet first. The crop is padded to a square with a margin of a tenth of its longer side.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "MIT",
+        "name" : "MIT License",
+        "note" : "DINOv2 ViT-L/14 is Meta's, under Apache-2.0; BiRefNet (ZhengPeng7/BiRefNet) is under MIT.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/VAST-AI/TripoSG"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "image_encoder_dinov2" : "float32",
+          "model" : "float32",
+          "transformer" : "float32",
+          "vae" : "float32"
+        }
+      },
+      "options" : [
+        {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The rectified flow's sampling steps.",
+          "key" : "tripoSGSteps",
+          "kind" : "integer",
+          "maximum" : 100,
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Steps"
+        },
+        {
+          "default" : 7,
+          "help" : "The classifier-free guidance strength against the zero condition. At 1 or less the sampler runs without guidance.",
+          "key" : "tripoSGGuidance",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Dual marching cubes over an octree",
+              "value" : "dualMarchingCubes"
+            },
+            {
+              "title" : "Hierarchical marching cubes",
+              "value" : "hierarchicalMarchingCubes"
+            }
+          ],
+          "default" : "dualMarchingCubes",
+          "help" : "How the decoder's occupancy field becomes a surface.",
+          "key" : "tripoSGExtraction",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Extraction"
+        },
+        {
+          "default" : 9,
+          "help" : "The extraction's depth: the finest grid has 2^depth cells a side. Memory and time grow with its cube.",
+          "key" : "tripoSGOctreeDepth",
+          "kind" : "integer",
+          "maximum" : 10,
+          "minimum" : 5,
+          "stage" : "request",
+          "title" : "Octree depth"
+        },
+        {
+          "default" : 0,
+          "help" : "The face count the mesh is simplified to by quadric edge collapse. 0 keeps the extracted mesh.",
+          "key" : "tripoSGFaces",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Faces"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 8831139236,
+                "residentBytes" : 8831139236
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 5758224640,
+                "residentBytes" : 5758224640
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 5758224640,
+                "residentBytes" : 5758224640
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1531431168,
+                "residentBytes" : 1531431168
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "mesh"
+      ],
+      "outputs" : [
+        {
+          "help" : "The object's surface as a triangle mesh without colors, in glTF's frame (y up), within a cube of half-side 1.005.",
+          "key" : "mesh",
+          "required" : true,
+          "title" : "Mesh",
+          "valueType" : "mesh"
+        }
+      ],
+      "registryName" : "triposg",
+      "requirements" : {
+        "minimumMemoryBytes" : 11827284631,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A generator of a 3D object's surface from one image, through a rectified flow over a set of latent tokens.",
+      "tasks" : [
+        "image-to-3d"
+      ],
+      "variants" : [
+        {
+          "displayName" : "TripoSG",
+          "downloadBytes" : 8390964805,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 444386812,
+                  "checkpoint" : 444386812,
+                  "float32" : 884791968
+                },
+                "id" : "model",
+                "title" : "root"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 608737280,
+                  "checkpoint" : 1217474560,
+                  "float32" : 1217474560
+                },
+                "id" : "image_encoder_dinov2",
+                "title" : "image_encoder_dinov2"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 2879112320,
+                  "checkpoint" : 5758224640,
+                  "float32" : 5758224640
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 142672896,
+                  "checkpoint" : 285345792,
+                  "float32" : 285345792
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 2811446272,
+                  "checkpoint" : 5622892544,
+                  "float32" : 5622892544
+                },
+                "layerCount" : 21,
+                "quantizableElements" : 1438908416,
+                "title" : "transformer"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 485324034,
+                  "checkpoint" : 970648068,
+                  "float32" : 970648068
+                },
+                "id" : "vae",
+                "title" : "vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 11827284631,
+          "parameterCount" : 2207287102,
+          "peakBytes" : 5758224640,
+          "precision" : "float32",
+          "registryName" : "triposg",
+          "residentBytes" : 5758224640,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 525,
+                "optional" : false,
+                "path" : "model_index.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 158,
+                "optional" : false,
+                "path" : "scheduler/scheduler_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 436,
+                "optional" : false,
+                "path" : "feature_extractor_dinov2/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 191,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 5758280104,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "9192b5923f7b605b394192809aa2ceb73bf0f4009674d8e3b999b45bb97d4bf2"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 335,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 970685468,
+                "optional" : true,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "a2e667c24927a5a35e5f19fcb4c75890e9399aa966b6db8131d7df733a750c8b"
+              },
+              {
+                "optional" : true,
+                "path" : "vae/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1104,
+                "optional" : false,
+                "path" : "image_encoder_dinov2/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 1217522888,
+                "optional" : true,
+                "path" : "image_encoder_dinov2/model.safetensors",
+                "role" : "weights",
+                "sha256" : "399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23"
+              },
+              {
+                "optional" : true,
+                "path" : "image_encoder_dinov2/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 444473596,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "repository" : "ZhengPeng7/BiRefNet",
+                "role" : "weights",
+                "sha256" : "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "VAST-AI/TripoSG",
+            "requiresConversion" : false,
+            "revision" : "2c1c516d22d58db486a058d98d31bb6177344e06"
+          }
+        }
+      ]
+    },
+    {
+      "adapterBases" : [
+        "VAST-AI/TripoSG-scribble"
+      ],
+      "displayName" : "TripoSG scribble",
+      "engine" : "mlx",
+      "family" : "triposg",
+      "id" : "triposg-scribble",
+      "inputModalities" : [
+        "image",
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "The scribble: a sketch of the object, read as RGB with its alpha dropped.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Scribble",
+          "valueType" : "image"
+        },
+        {
+          "help" : "The object the scribble shows.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "MIT",
+        "name" : "MIT License",
+        "note" : "DINOv2 ViT-L/14 is Meta's, under Apache-2.0.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/VAST-AI/TripoSG-scribble"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "image_encoder_dinov2" : "float32",
+          "text_encoder" : "float32",
+          "transformer" : "float32",
+          "vae" : "float32"
+        }
+      },
+      "options" : [
+        {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 16,
+          "help" : "The rectified flow's sampling steps.",
+          "key" : "tripoSGSteps",
+          "kind" : "integer",
+          "maximum" : 100,
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Steps"
+        },
+        {
+          "default" : 0,
+          "help" : "The classifier-free guidance strength against the zero condition. At 1 or less the sampler runs without guidance.",
+          "key" : "tripoSGGuidance",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Dual marching cubes over an octree",
+              "value" : "dualMarchingCubes"
+            },
+            {
+              "title" : "Hierarchical marching cubes",
+              "value" : "hierarchicalMarchingCubes"
+            }
+          ],
+          "default" : "hierarchicalMarchingCubes",
+          "help" : "How the decoder's occupancy field becomes a surface.",
+          "key" : "tripoSGExtraction",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Extraction"
+        },
+        {
+          "default" : 8,
+          "help" : "The extraction's depth: the finest grid has 2^depth cells a side. Memory and time grow with its cube.",
+          "key" : "tripoSGOctreeDepth",
+          "kind" : "integer",
+          "maximum" : 10,
+          "minimum" : 5,
+          "stage" : "request",
+          "title" : "Octree depth"
+        },
+        {
+          "default" : 0,
+          "help" : "The face count the mesh is simplified to by quadric edge collapse. 0 keeps the extracted mesh.",
+          "key" : "tripoSGFaces",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Faces"
+        },
+        {
+          "default" : 1,
+          "help" : "The scale of the text cross-attention.",
+          "key" : "tripoSGPromptConfidence",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Prompt confidence"
+        },
+        {
+          "default" : 0.40000000000000002,
+          "help" : "The scale of the image cross-attention.",
+          "key" : "tripoSGScribbleConfidence",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Scribble confidence"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 9410370308,
+                "residentBytes" : 9410370308
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 6727646464,
+                "residentBytes" : 6727646464
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 6727646464,
+                "residentBytes" : 6727646464
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1789328640,
+                "residentBytes" : 1789328640
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1369046272,
+                "residentBytes" : 1369046272
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1217474560,
+                "residentBytes" : 1217474560
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "mesh"
+      ],
+      "outputs" : [
+        {
+          "help" : "The object's surface as a triangle mesh without colors, in glTF's frame (y up), within a cube of half-side 1.005.",
+          "key" : "mesh",
+          "required" : true,
+          "title" : "Mesh",
+          "valueType" : "mesh"
+        }
+      ],
+      "registryName" : "triposg-scribble",
+      "requirements" : {
+        "minimumMemoryBytes" : 12967780895,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A generator of a 3D object's surface from a scribble and a prompt, through a rectified flow over a set of latent tokens.",
+      "tasks" : [
+        "image-to-3d"
+      ],
+      "variants" : [
+        {
+          "displayName" : "TripoSG scribble",
+          "downloadBytes" : 4706957983,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 608737280,
+                  "checkpoint" : 608737280,
+                  "float32" : 1217474560
+                },
+                "id" : "image_encoder_dinov2",
+                "title" : "image_encoder_dinov2"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 247300608,
+                  "checkpoint" : 247300608,
+                  "float32" : 494601216
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 3363823232,
+                  "checkpoint" : 3363823232,
+                  "float32" : 6727646464
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 165754368,
+                  "checkpoint" : 165754368,
+                  "float32" : 331508736
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 3296157184,
+                  "checkpoint" : 3296157184,
+                  "float32" : 6592314368
+                },
+                "layerCount" : 21,
+                "quantizableElements" : 1681129472,
+                "title" : "transformer"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 485324034,
+                  "checkpoint" : 485324034,
+                  "float32" : 970648068
+                },
+                "id" : "vae",
+                "title" : "vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 12967780895,
+          "parameterCount" : 2352592577,
+          "peakBytes" : 6727646464,
+          "precision" : "float16",
+          "registryName" : "triposg-scribble",
+          "residentBytes" : 6727646464,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 674,
+                "optional" : false,
+                "path" : "model_index.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 158,
+                "optional" : false,
+                "path" : "scheduler/scheduler_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 436,
+                "optional" : false,
+                "path" : "feature_extractor_dinov2/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 256,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 3363897912,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "e5bd5765da5fa2f4790e8d299cda346df480e0370244dc64b0d91f5c0d35ae99"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 336,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 485361378,
+                "optional" : true,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "b11438a228ffdf13fcbc798c5197170f027eadf353138139cf6c1fa7f655e7e0"
+              },
+              {
+                "optional" : true,
+                "path" : "vae/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1086,
+                "optional" : false,
+                "path" : "image_encoder_dinov2/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 608785376,
+                "optional" : true,
+                "path" : "image_encoder_dinov2/model.safetensors",
+                "role" : "weights",
+                "sha256" : "aa0b83921a3339259fb1ef684ce63c9d09b5a45f9998e0789a0ad4cba318b07b"
+              },
+              {
+                "optional" : true,
+                "path" : "image_encoder_dinov2/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 574,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 247323896,
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights",
+                "sha256" : "549d39f40a16f8ef48ed56da60cd25a467bd2c70866f4d49196829881b13b7b2"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1059962,
+                "optional" : false,
+                "path" : "tokenizer/vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 524619,
+                "optional" : false,
+                "path" : "tokenizer/merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 735,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 585,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "role" : "tokenizer"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "VAST-AI/TripoSG-scribble",
+            "requiresConversion" : false,
+            "revision" : "e70b06bad2dece5b6a359aa8cd12f538cabd7095"
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "TripoSR",
       "engine" : "mlx",
       "family" : "triposr",

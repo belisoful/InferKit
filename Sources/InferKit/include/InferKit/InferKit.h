@@ -30,6 +30,7 @@
 #import <InferKit/NFKMesh.h>
 #import <InferKit/NFKGaussianSplats.h>
 #import <InferKit/NFKMeshMaterial.h>
+#import <InferKit/NFKMeshSimplifier.h>
 #import <InferKit/NFKInferenceRequest.h>
 #import <InferKit/NFKInferenceResult.h>
 #import <InferKit/NFKInferenceJob.h>

@@ -62,7 +62,9 @@ roughness, and metalness), written as GLB with the textures embedded. ``NFKMLXTr
 object from one image or a prompt as a vertex-colored `NFKMesh` and an `NFKGaussianSplats` under
 `NFKOutputGaussianSplats`, written as GLB and a splatting PLY. ``NFKMLXHi3DGenFactory`` estimates an
 image's normal map with StableNormal-turbo and generates a vertex-colored `NFKMesh` from it with TRELLIS's
-stages, returning the normal map under `NFKOutputImage` beside the mesh.
+stages, returning the normal map under `NFKOutputImage` beside the mesh. ``NFKMLXTripoSGFactory`` generates an
+object's surface from one image, or from a scribble and a prompt, as an `NFKMesh` through a rectified flow over
+a set of latent tokens and an occupancy decoder.
 
 | Model | Name | Task |
 | --- | --- | --- |
@@ -71,6 +73,7 @@ stages, returning the normal map under `NFKOutputImage` beside the mesh.
 | ``NFKMLXTrellisFactory`` | `trellis-image-large` | image-to-3D generation (vertex-colored mesh and 3D Gaussians) |
 | ``NFKMLXTrellisFactory`` | `trellis-text-base`, `trellis-text-large`, `trellis-text-xlarge` | text-to-3D generation (vertex-colored mesh and 3D Gaussians) |
 | ``NFKMLXHi3DGenFactory`` | `hi3dgen` | image-to-3D generation through a normal map (vertex-colored mesh) |
+| ``NFKMLXTripoSGFactory`` | `triposg`, `triposg-scribble` | image-to-3D generation from one image, or from a scribble and a prompt (mesh) |
 
 ### Image → map
 

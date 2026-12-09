@@ -1718,7 +1718,66 @@ enum NFKMLXCatalogImage {
          trellis(.textBase, "TRELLIS text (base)", summary: "A generator of a 3D object, as a vertex-colored mesh and Gaussians, from a prompt; 768-wide flows."),
          trellis(.textLarge, "TRELLIS text (large)", summary: "A generator of a 3D object, as a vertex-colored mesh and Gaussians, from a prompt; 1024-wide flows."),
          trellis(.textXLarge, "TRELLIS text (xlarge)", summary: "A generator of a 3D object, as a vertex-colored mesh and Gaussians, from a prompt; 1280-wide flows."),
-         hi3dgen]
+         hi3dgen,
+         tripoSG(.base, "TripoSG", summary: "A generator of a 3D object's surface from one image, through a rectified flow over a set of latent tokens."),
+         tripoSG(.scribble, "TripoSG scribble", summary: "A generator of a 3D object's surface from a scribble and a prompt, through a rectified flow over a set of latent tokens.")]
+    }
+
+    /// A TripoSG release: its transformer, autoencoder, and DINOv2 encoder, CLIP's text tower for scribble,
+    /// and BiRefNet for the image release.
+    static func tripoSG(_ variant: NFKMLXTripoSGVariant, _ displayName: String, summary: String) -> NFKMLXCatalogEntry {
+        let spec = NFKMLXTripoSGFactory.specification(variant)
+        let sampling = variant == .base ? NFKMLXTripoSGSampling.base : NFKMLXTripoSGSampling.scribble
+        let extraction = variant == .base
+            ? (method: NFKMLXTripoSGParameterKey.extractionDualMarchingCubes, octreeDepth: 9)
+            : (method: NFKMLXTripoSGParameterKey.extractionHierarchicalMarchingCubes, octreeDepth: 8)
+        var files = componentFiles(NFKMLXTripoSGFactory.components(variant))
+        let inputs: [NFKModelPort]
+        let note: String
+        var parameters: [NFKModelOption] = [
+            seedOption(42),
+            .option(NFKMLXTripoSGParameterKey.steps, kind: NFKModelOptionKindInteger, title: "Steps",
+                    help: "The rectified flow's sampling steps.", defaultValue: sampling.steps, minimum: 1, maximum: 100),
+            .option(NFKMLXTripoSGParameterKey.guidance, kind: NFKModelOptionKindNumber, title: "Guidance",
+                    help: "The classifier-free guidance strength against the zero condition. At 1 or less the sampler runs without guidance.",
+                    defaultValue: Double(sampling.guidance), minimum: 0),
+            .option(NFKMLXTripoSGParameterKey.extraction, kind: NFKModelOptionKindChoice, title: "Extraction",
+                    help: "How the decoder's occupancy field becomes a surface.", defaultValue: extraction.method,
+                    choices: [(NFKMLXTripoSGParameterKey.extractionDualMarchingCubes, "Dual marching cubes over an octree"),
+                              (NFKMLXTripoSGParameterKey.extractionHierarchicalMarchingCubes, "Hierarchical marching cubes")]),
+            .option(NFKMLXTripoSGParameterKey.octreeDepth, kind: NFKModelOptionKindInteger, title: "Octree depth",
+                    help: "The extraction's depth: the finest grid has 2^depth cells a side. Memory and time grow with its cube.",
+                    defaultValue: extraction.octreeDepth, minimum: 5, maximum: 10),
+            .option(NFKMLXTripoSGParameterKey.faces, kind: NFKModelOptionKindInteger, title: "Faces",
+                    help: "The face count the mesh is simplified to by quadric edge collapse. 0 keeps the extracted mesh.",
+                    defaultValue: 0, minimum: 0),
+        ]
+        if variant == .base {
+            files.append(.file("model.safetensors", role: NFKModelFileRoleWeights, repository: NFKMLXTripoSGFactory.birefnetRepo))
+            inputs = [imageInput("The object. An image whose alpha marks at least 1% of its pixels transparent and 1% opaque is composited on white and cropped to the alpha's box; any other image is cut out by BiRefNet first. The crop is padded to a square with a margin of a tenth of its longer side.")]
+            note = "DINOv2 ViT-L/14 is Meta's, under Apache-2.0; BiRefNet (ZhengPeng7/BiRefNet) is under MIT."
+        } else {
+            inputs = [imageInput("The scribble: a sketch of the object, read as RGB with its alpha dropped.", title: "Scribble"),
+                      .input(NFKInputPrompt, required: true, title: "Prompt", help: "The object the scribble shows.")]
+            note = "DINOv2 ViT-L/14 is Meta's, under Apache-2.0."
+            parameters += [
+                .option(NFKMLXTripoSGParameterKey.promptConfidence, kind: NFKModelOptionKindNumber, title: "Prompt confidence",
+                        help: "The scale of the text cross-attention.", defaultValue: 1, minimum: 0),
+                .option(NFKMLXTripoSGParameterKey.scribbleConfidence, kind: NFKModelOptionKindNumber, title: "Scribble confidence",
+                        help: "The scale of the image cross-attention.", defaultValue: 0.4, minimum: 0),
+            ]
+        }
+        var entry = model(spec.name, displayName, family: "triposg", summary: summary,
+                          tasks: [NFKModelTaskImageTo3D],
+                          inputs: inputs,
+                          outputs: [.output(NFKOutputMesh, required: true, title: "Mesh",
+                                            help: "The object's surface as a triangle mesh without colors, in glTF's frame (y up), within a cube of half-side 1.005.")],
+                          parameters: parameters,
+                          license: .mit(url: "https://huggingface.co/\(spec.repo)", note: note),
+                          source: .hub(spec.repo, revision: spec.revision, layout: NFKModelSourceLayoutDirectory, files: files),
+                          residencies: streamedStageResidencies)
+        entry.takesAdapters(trainedOn: [spec.repo])
+        return entry
     }
 
     /// Hi3DGen: its own flows and decoders, StableNormal-turbo, DINOv2, and BiRefNet.

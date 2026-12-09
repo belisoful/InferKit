@@ -6430,6 +6430,66 @@
       "note": "Hi3DGen (Stable-X/trellis-normal-v0-1, MIT), float16 checkpoints the port reads at float32: TRELLIS's structure decoder and mesh decoder and two flows conditioned on a normal map. The release carries no structure encoder and no Gaussian decoder. Its normal maps come from YOSO_NORMAL, its condition from DINOV2_VITL14_REG4, and its cut-out from BIREFNET. The parity record comes from `run_reference.py hi3dgen --plate subject --size 512 --checkpoint unused` under the `hi3dgen` oracle environment, which reads IK_HI3DGEN_SRC, IK_STABLENORMAL_SRC, and IK_DINOV2_SRC. The floor record comes from `hi3dgen_floor_normal` with the same arguments: StableNormal-turbo's step rerun in float64 on the parity record's inputs."
     },
     {
+      "key": "TRIPOSG",
+      "repo": "VAST-AI/TripoSG",
+      "revision": "2c1c516d22d58db486a058d98d31bb6177344e06",
+      "directory": "../InferKit/TripoSG",
+      "files": [
+        "README.md",
+        "feature_extractor_dinov2/preprocessor_config.json",
+        "image_encoder_dinov2/config.json",
+        "image_encoder_dinov2/model.safetensors",
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model.safetensors",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_TRIPOSG": "",
+        "IK_PARITY_TRIPOSG": "triposg/triposg-reference.safetensors",
+        "IK_PARITY_TRIPOSG_MC": "triposg/triposg-mc.safetensors",
+        "IK_PARITY_TRIPOSG_VAE": "triposg/triposg-vae.safetensors",
+        "IK_PARITY_TRIPOSG_FLOOR": "triposg/triposg-floor.safetensors",
+        "IK_PARITY_TRIPOSG_FLOOR_DIT": "triposg/triposg-floor-dit.safetensors",
+        "IK_PARITY_TRIPOSG_FLOOR_SAMPLING": "triposg/triposg-floor-sampling.safetensors",
+        "IK_PARITY_TRIPOSG_DECIMATE": "triposg/triposg-decimate.safetensors"
+      },
+      "note": "TripoSG (VAST-AI/TripoSG, MIT), float32: DINOv2 ViT-L/14 (Meta, Apache-2.0) for the condition, the 21-block rectified-flow transformer, and the autoencoder, whose encoder makes the training latents and whose decoder the port reads. Its cut-out comes from BIREFNET where the reference runs RMBG-1.4. The parity record comes from `run_reference.py triposg --plate subject --size 512 --checkpoint <this directory>` under the `triposg` oracle environment, which reads IK_TRIPOSG_SRC; `triposg_mc`, `triposg_vae`, and `triposg_decimate` read the same directory. The floor records come from `triposg_floor`, `triposg_floor_dit`, and `triposg_floor_sampling` with the same arguments: the release's code rerun in float64 on the parity records' inputs."
+    },
+    {
+      "key": "TRIPOSG_SCRIBBLE",
+      "repo": "VAST-AI/TripoSG-scribble",
+      "revision": "e70b06bad2dece5b6a359aa8cd12f538cabd7095",
+      "directory": "../InferKit/TripoSG-scribble",
+      "files": [
+        "README.md",
+        "feature_extractor_dinov2/preprocessor_config.json",
+        "image_encoder_dinov2/config.json",
+        "image_encoder_dinov2/model.safetensors",
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "text_encoder/config.json",
+        "text_encoder/model.safetensors",
+        "tokenizer/merges.txt",
+        "tokenizer/special_tokens_map.json",
+        "tokenizer/tokenizer_config.json",
+        "tokenizer/vocab.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model.safetensors",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_TRIPOSG_SCRIBBLE": "",
+        "IK_PARITY_TRIPOSG_SCRIBBLE": "triposg/triposg-scribble-reference.safetensors",
+        "IK_PARITY_TRIPOSG_SCRIBBLE_FLOOR": "triposg/triposg-scribble-floor.safetensors",
+        "IK_PARITY_TRIPOSG_SCRIBBLE_FLOOR_SAMPLING": "triposg/triposg-scribble-floor-sampling.safetensors"
+      },
+      "note": "TripoSG-scribble (VAST-AI/TripoSG-scribble, MIT), float16 weights the port reads at float32: the CLIP text tower and tokenizer for the prompt, DINOv2 ViT-L/14 (Meta, Apache-2.0) for the scribble, the transformer with its second cross-attention, and the autoencoder's decoder. The parity record comes from `run_reference.py triposg_scribble --plate subject --size 512 --checkpoint <this directory>` under the `triposg` oracle environment. The floor records come from `triposg_floor_scribble` and `triposg_floor_scribble_sampling` with the same arguments."
+    },
+    {
       "key": "YOSO_NORMAL",
       "repo": "Stable-X/yoso-normal-v1-8-1",
       "revision": "4dd7d000d76febb68254ebe27251c2cb79dc1c2a",
@@ -7143,6 +7203,30 @@
       "modes": [
         "hi3dgen",
         "hi3dgen_floor_normal"
+      ]
+    },
+    "triposg": {
+      "interpreter": "~/.inferkit-validation/triposgvenv/bin/python3",
+      "why": "TripoSG (IK_TRIPOSG_SRC, VAST-AI-Research/TripoSG at fc5c401) and MIDI-3D's published training pieces (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at b6ec9f6) run on the hi3dgen environment's torch 2.14.1 and diffusers 0.31.0 plus einops, trimesh, omegaconf, jaxtyping, typeguard, peft (the objective's LoRA), pytorch-lightning, torch_cluster (the VAE's fps), and pymeshlab (GPL, called as a black box by the decimation mode only). Tools/reference-parity/triposg_shims replaces what the reference needs CUDA or a non-commercial component for: diso (CUDA-only, CC BY-NC 4.0) stops the flash extraction at DiffDMC's input, triposg_cpu keeps the hard-coded .cuda() and device='cuda' placements on the CPU and runs the flash extraction's mask dilation over slabs (exact, without the 13.9 GB im2col buffer this arm64 torch builds at 505³), and triposg_rmbg runs the vendored HF BiRefNet (IK_VAL_BIREFNET) where the reference runs RMBG-1.4.",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/triposgvenv && ~/.inferkit-validation/triposgvenv/bin/pip install -r <(~/.inferkit-validation/hi3dgenvenv/bin/pip freeze) typeguard==4.6.1 peft==0.22.0 pytorch-lightning==2.6.6 pymeshlab==2025.7.post1 && FORCE_CUDA=0 ~/.inferkit-validation/triposgvenv/bin/pip install --no-build-isolation torch_cluster==1.6.3",
+      "modes": [
+        "triposg",
+        "triposg_mc",
+        "triposg_scribble",
+        "triposg_vae",
+        "triposg_objective",
+        "triposg_floor",
+        "triposg_floor_dit",
+        "triposg_floor_sampling",
+        "triposg_floor_scribble",
+        "triposg_floor_scribble_sampling",
+        "triposg_floor_objective",
+        "triposg_floor_attention",
+        "triposg_floor_chain",
+        "triposg_floor_inner",
+        "triposg_floor_block",
+        "triposg_floor_orders",
+        "triposg_decimate"
       ]
     },
     "ltxtrain": {
@@ -8108,6 +8192,57 @@
       "record": "trellis/trellis-objectives.safetensors",
       "environment": "trellis",
       "command": "trellis_objectives --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/validation/TRELLIS-image-large\""
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_OBJECTIVE",
+      "record": "triposg/triposg-objective.safetensors",
+      "environment": "triposg",
+      "command": "triposg_objective --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\""
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE",
+      "record": "triposg/triposg-floor-objective.safetensors",
+      "environment": "triposg",
+      "command": "triposg_floor_objective --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\""
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_ATTENTION",
+      "record": "triposg/triposg-floor-attention.safetensors",
+      "environment": "triposg",
+      "command": "triposg_floor_attention --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\""
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_CHAIN",
+      "record": "triposg/triposg-floor-chain.safetensors",
+      "environment": "triposg",
+      "command": "triposg_floor_chain --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\"",
+      "note": "Diagnostic, read by no test: every block output and arriving gradient of the objective's \"cond\" case, float32 and float64, for localizing a miss (mlx-models-3d-reconstruction.md)."
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_INNER",
+      "record": "triposg/triposg-floor-inner.safetensors",
+      "environment": "triposg",
+      "command": "triposg_floor_inner --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\"",
+      "note": "Diagnostic, read by no test: block 20's steps in the objective's \"cond\" case, float32 and float64, for localizing a miss (mlx-models-3d-reconstruction.md)."
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_BLOCK",
+      "record": "triposg/triposg-floor-block.safetensors",
+      "environment": "triposg",
+      "command": "triposg_floor_block --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\"",
+      "note": "Diagnostic, read by no test: block 20 alone on torch's float32 inputs, float32 and float64, for localizing a miss (mlx-models-3d-reconstruction.md)."
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE_ORDERS",
+      "record": "triposg/triposg-floor-objective-orders.safetensors",
+      "environment": "triposg",
+      "command": "triposg_floor_orders --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\""
+    },
+    {
+      "key": "IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE_LINEAR_ORDERS",
+      "record": "triposg/triposg-floor-objective-linear-orders.safetensors",
+      "environment": "triposg",
+      "command": "IK_TRIPOSG_ORDERS=linears triposg_floor_orders --plate subject --size 512 --checkpoint \"/Volumes/InferKit Models/InferKit/TripoSG\""
     },
     {
       "key": "IK_PARITY_GTCRN_LOSS",

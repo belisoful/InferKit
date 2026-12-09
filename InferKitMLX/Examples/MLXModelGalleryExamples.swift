@@ -163,6 +163,28 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(hi3dgen.supportedOutputKeys, [NFKOutputMesh, NFKOutputImage])
     }
 
+    // MARK: 3D through a latent set (release directories)
+
+    // TripoSG loads released networks only; the validation store supplies them. A staged build reads the
+    // releases' configurations and weight headers and loads each network for its turn in a run.
+    func testTripoSGReleases() throws {
+        try requireMLXRuntime()
+        guard let release = validationPath("IK_VAL_TRIPOSG"), let birefnet = validationPath("IK_VAL_BIREFNET"),
+              let scribbleRelease = validationPath("IK_VAL_TRIPOSG_SCRIBBLE") else {
+            throw XCTSkip("set IK_VAL_TRIPOSG, IK_VAL_BIREFNET, and IK_VAL_TRIPOSG_SCRIBBLE")
+        }
+        let tripoSG = try NFKMLXTripoSGFactory.backend(directoryURL: URL(fileURLWithPath: release),
+                                                       birefnetWeightsURL: URL(fileURLWithPath: birefnet), residency: .staged)
+        XCTAssertEqual(tripoSG.backendIdentifier, "triposg")
+        XCTAssertEqual(tripoSG.supportedInputKeys, [NFKInputImage])
+        XCTAssertEqual(tripoSG.supportedOutputKeys, [NFKOutputMesh])
+
+        let scribble = try NFKMLXTripoSGFactory.backend(variant: .scribble, directoryURL: URL(fileURLWithPath: scribbleRelease),
+                                                        birefnetWeightsURL: nil, residency: .staged)
+        XCTAssertEqual(scribble.backendIdentifier, "triposg-scribble")
+        XCTAssertEqual(scribble.supportedInputKeys, [NFKInputImage, NFKInputPrompt])
+    }
+
     // MARK: Depth (image → grayscale depth)
 
     func testDepthModels() throws {

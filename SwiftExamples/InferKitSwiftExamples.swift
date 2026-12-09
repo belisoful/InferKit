@@ -90,6 +90,36 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertTrue(supported)
     }
 
+    // MARK: Simplifying a mesh (Docs/examples.md: Image → 3D object — Simplifying a mesh)
+
+    func testExampleSimplifyingAMesh() throws {
+        // A 21 × 21 vertex height field, 800 faces, standing in for a generated object.
+        var points: [Float] = []
+        var triangles: [UInt32] = []
+        for j in 0..<21 {
+            for i in 0..<21 {
+                let x: Float = Float(i) / 10 - 1
+                let y: Float = Float(j) / 10 - 1
+                let z: Float = 0.2 * sin(2 * x) * cos(3 * y)
+                points += [x, y, z]
+                if i < 20 && j < 20 {
+                    let a = UInt32(j * 21 + i)
+                    let square: [UInt32] = [a, a + 1, a + 22, a, a + 22, a + 21]
+                    triangles += square
+                }
+            }
+        }
+        let mesh = try NFKMesh(positions: points.withUnsafeBytes { Data($0) }, indices: triangles.withUnsafeBytes { Data($0) })
+
+        let options = NFKMeshSimplifierOptions()
+        options.preservesNormalOrientation = true
+        let simplified = try mesh.simplified(toFaceCount: 200, options: options)
+        let glb = simplified.glbData()
+
+        XCTAssertEqual(simplified.faceCount, 200)
+        XCTAssertFalse(glb.isEmpty)
+    }
+
     // MARK: MLMultiArray bridge (Docs/examples.md: Subsystems — Tensor conversion)
 
     func testExampleMLMultiArrayBridge() throws {

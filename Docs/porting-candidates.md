@@ -534,7 +534,7 @@ networks, and TRELLIS.2 loads TRELLIS's sparse-structure decoder unchanged.
 | **TRELLIS image-large** — **SHIPPED** (`NFKMLXTrellisFactory`, 2026-11-11, at reference parity, mesh and Gaussians) | Microsoft | 3.3 GB repo; 2.66 GB for the mesh path, plus DINOv2 ViT-L/14 with registers (1.22 GB, Apache-2.0) | MIT | Stage 1: a 24-block flow transformer over a dense 16³ latent, decoded by a Conv3d VAE to a 64³ occupancy grid. Stage 2: a 24-block flow transformer over the occupied voxels with sparse-convolution input and output blocks. Decoders: sparse Swin transformers to a mesh (FlexiCubes), to 3D Gaussians, and to a radiance field. 25 Euler steps a stage | `25e0d31f` |
 | **TRELLIS text** (base, large, xlarge) — **SHIPPED** (with the image release, 2026-11-11) | Microsoft | 0.70, 2.28, 4.13 GB | MIT | The image model's networks conditioned on the shipped CLIP ViT-L text encoder | `f8e8cf00`, `4aad9f4a`, `e0b00432` |
 | **TRELLIS.2-4B** | Microsoft | 16.24 GB repo; 9.8 GB for the 512³ path, plus DINOv3 ViT-L/16 (1.21 GB; gated=manual, DINOv3 License) | MIT | Three 1.3B flow transformers (30 blocks, width 1536, rotary position): sparse structure, shape, and texture conditioned on shape. Sparse ConvNeXt VAE decoders emit a dual-grid mesh and per-voxel PBR attributes. Loads TRELLIS's sparse-structure decoder. 12 steps a stage. The release's background remover is RMBG-2.0 (CC-BY-NC); the shipped BiRefNet replaces it | `af44b45f` |
-| **TripoSG** | VAST | 7.95 GB (5.76 GB transformer, 0.97 GB VAE, 1.22 GB DINOv2 ViT-L) | MIT | A 21-layer, width-2048 rectified-flow transformer over 2048 vector-set latents of 64 channels. The VAE decoder answers signed-distance queries by cross-attention and marching cubes extracts the surface. Geometry only. `diffusers` layout | `2c1c516d` |
+| **TripoSG** — **SHIPPED** (`NFKMLXTripoSGFactory`, 2026-12-03, at reference parity, with TripoSG-scribble) | VAST | 7.95 GB (5.76 GB transformer, 0.97 GB VAE, 1.22 GB DINOv2 ViT-L) | MIT | A 21-layer, width-2048 rectified-flow transformer over 2048 vector-set latents of 64 channels. The VAE decoder answers signed-distance queries by cross-attention and marching cubes extracts the surface. Geometry only. `diffusers` layout | `2c1c516d` |
 
 ### Priority 2 — potential
 
@@ -632,7 +632,8 @@ entry either derives the objective from the paper or rules the path out in writi
    with Gaussian and mesh outputs.
 4. **TRELLIS.2-4B**, once DINOv3 access is granted. The strongest open model at the survey date, and the
    base of Pixal3D.
-5. **TripoSG.** The vector-set representation, which Step1X-3D, MIDI-3D, and Hunyuan3D share.
+5. **TripoSG.** Shipped: `NFKMLXTripoSGFactory`, with TripoSG-scribble, the core's mesh simplification, and
+   the vector-set representation Step1X-3D, MIDI-3D, and Hunyuan3D share.
 
 ## Novel but license-blocked
 

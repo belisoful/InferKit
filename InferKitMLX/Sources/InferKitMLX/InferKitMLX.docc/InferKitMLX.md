@@ -158,6 +158,24 @@ The figures have three limits:
 - ``NFKMLXTrellisGaussianDecoder``
 - ``NFKMLXHi3DGenFactory``
 - ``NFKMLXHi3DGenBackend``
+- ``NFKMLXTripoSGFactory``
+- ``NFKMLXTripoSGBackend``
+- ``NFKMLXTripoSGVariant``
+- ``NFKMLXTripoSGParameterKey``
+- ``NFKMLXTripoSGPipeline``
+- ``NFKMLXTripoSGLoadOptions``
+- ``NFKMLXTripoSGPrecision``
+- ``NFKMLXTripoSGExtraction``
+- ``NFKMLXTripoSGConfiguration``
+- ``NFKMLXTripoSGSampling``
+- ``NFKMLXTripoSGCondition``
+- ``NFKMLXTripoSGTransformer``
+- ``NFKMLXTripoSGAutoencoder``
+- ``NFKMLXTripoSGEncoder``
+- ``NFKMLXTripoSGDecoder``
+- ``NFKMLXDinov2``
+- ``NFKMLXDinov2Model``
+- ``NFKMLXDinov2Configuration``
 
 ### Image → map (depth & segmentation)
 
@@ -900,6 +918,15 @@ The figures have three limits:
 - ``NFKMLXTrellisLatentExample``
 - ``NFKMLXTrellisStructureEncoder``
 - ``NFKMLXHi3DGenPipeline``
+- ``NFKMLXTripoSGTraining``
+- ``NFKMLXTripoSGObjective``
+- ``NFKMLXTripoSGTrainable``
+- ``NFKMLXTripoSGTrainingExample``
+- ``NFKMLXTripoSGSurfaceEncoder``
+- ``NFKMLXTripoSGLatentDraw``
+- ``NFKMLXTripoSGAdapter``
+- ``NFKMLXTripoSGFineTuning``
+- ``NFKMLXTripoSGFineTuneOptions``
 
 ### Chat templates
 

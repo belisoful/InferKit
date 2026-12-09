@@ -73,18 +73,18 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 68 |
+| `ships` | 69 |
 | `trainable`, no recipe yet | 42 |
 | `offline` | 39 |
 | `uncertain` | 0 |
 | `untrainable` | 19 |
 | Shared infrastructure, no objective of its own | 1 |
-| Total rows | 169 |
+| Total rows | 170 |
 
 A row that rules on two parts or sizes of one model, such as `trainable (T3) / offline (HiFT)` or
 `ships at 2B and 4B, offline at 27B`, counts under its first outcome.
 
-The model entries become 169 rows because a few entries take one ruling for several symbols: the
+The model entries become 170 rows because a few entries take one ruling for several symbols: the
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
@@ -124,6 +124,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXStableFast3D` | untrainable | — | public | The repository at ff21fc4 carries inference code only; the paper's multi-stage objective (rendering, material, and illumination losses through a differentiable rasterizer) has no published training script to measure against. `network(weightsURL:configuration:)` is public for an offline recipe. |
 | `NFKMLXTrellisTraining` | ships | LoRA | public | The release's `FlowMatchingCFGTrainer` and `SparseFlowMatchingCFGTrainer` objectives on both flows; the structure stage trains from images and meshes (the release's structure encoder, `ss_enc_conv3d_16l8_fp16`); the latent stage from structured latents the release's offline toolkit encodes from 150 rendered views. Both recipes recompute each transformer block in the backward pass (`recomputesBlocksInBackward`), so a LoRA step at rank 16 on the released structure flow peaks within 7.8 GB on a 32 GB machine and one on the released latent flow over 17,111 voxels within 5.7 GB; the loss and gradients equal the plain backward's. `.all` is the reference's full fine-tune. |
 | `NFKMLXHi3DGenPipeline` | ships | LoRA | public | Reuses `NFKMLXTrellisTraining`: Stable3DGen at c29f668 carries inference code only, so the objective is TRELLIS's trainers' rectified flow, measured in TRELLIS's objectives record. The structure latents come from TRELLIS-image-large's structure encoder, since the release's structure and mesh decoders are byte-identical to TRELLIS's; the condition comes from `condition(rgba:width:height:)`. The latent flow trains from latents the release's offline toolkit encodes, as for TRELLIS. Each block is recomputed in the backward pass, as for TRELLIS: a LoRA step at rank 16 on the released structure flow peaks within 7.8 GB on a 32 GB machine, and one on the released latent flow over the record's 24,672 voxels within 9.4 GB. `testAStructureFlowFineTunedOnAnImagesConditionReloadsThroughThePipeline` trains the released structure flow one LoRA step on an image's condition, merges, saves, and reloads it through `NFKMLXHi3DGenPipeline(flows:)` with the velocity identical. The customization example (`testExampleFineTuningHi3DGen`) trains the released flow on a mesh's latent, saves it, and builds a backend from it through the fine-tuned-flows factory. `.all` is the full fine-tune. |
+| `NFKMLXTripoSGTraining` | ships | LoRA | public | The objective is assembled: MIDI-3D at b6ec9f6 publishes its training pieces, and its `training_step` reads `# coming soon!`. The pieces are MIDI-3D's own: σ = sigmoid of a standard normal, t = 1000 σ, x_σ = (1 − σ) x₀ + σ ε, the target x₀ − ε that the scheduler's step implies, weight 1, the condition dropped to zeros with probability 0.1, AdamW at 5e-5 with weight decay 0.01 at a constant rate, and the gradient norm clipped to 1. `run_reference.py triposg_objective` scores them through MIDI-3D's functions, with two more checks: the released transformer's loss against the reversed target ε − x₀ as a control, and PEFT LoRA gradients and one AdamW step through the released transformer. LoRA trains `to_q`, `to_k`, `to_v`, and `to_out.0` of every attention, the record's PEFT targets, since MIDI-3D publishes no LoRA configuration; `.attentionAndFeedForwardLoRA` adds `ff.net.0.proj` and `ff.net.2`. `.all` is the full fine-tune, offline: the float32 weights, gradients, and AdamW's two moments hold 4 × 5.76 GB before any activation. The autoencoder is untrainable here: no VAE training code, loss, or data pipeline is published, and MIDI-3D freezes it (`vae.requires_grad_(False)`); its encoder makes the latents. DINOv2 stays frozen, so each image's condition is computed once before training. The data path samples a mesh's surface with face normals (`surface(of:count:seed:)`, MIDI-3D's 20,480 points) and encodes it (`NFKMLXTripoSGSurfaceEncoder`). Adapters save in diffusers' layout and reload held beside the released transformer through `NFKMLXTripoSGLoadOptions.adapters` and `backendWithVariant:directoryURL:birefnetWeightsURL:residency:adapterURLs:strengths:error:`; `NFKMLXTripoSGFineTuning` runs the whole path from Objective-C. Each block is recomputed in the backward pass. A LoRA step on the released transformer peaks at 7.97 GB at float32 (24 and 32 GB tiers), 4.63 GB over a bfloat16 base, and 3.90 GB over an 8-bit one (16 GB tier), as the released tests measure them. |
 | `NFKMLXResNetBackbone` | n/a | — | internal | A shared backbone with no objective of its own. |
 
 ## Detection and pose

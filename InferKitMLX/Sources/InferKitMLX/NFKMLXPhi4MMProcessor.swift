@@ -293,9 +293,9 @@ public enum NFKMLXPhi4MMImageProcessor {
     }
 }
 
-/// PIL's 8-bit resample, exactly: a horizontal pass into an 8-bit intermediate, then a vertical pass,
-/// each accumulating fixed-point weights and rounding once. The filter's support widens with the scale
-/// when shrinking, which is PIL's antialiasing.
+/// PIL's 8-bit resample, exactly: one pass an axis into an 8-bit intermediate, each accumulating fixed-point
+/// weights and rounding once, in Pillow's pass order (`NFKMLXPillowLanczos.resamplesHeightFirst`). The
+/// filter's support widens with the scale when shrinking, which is PIL's antialiasing.
 enum NFKMLXPILResample {
     /// PIL's `BILINEAR` (a triangle, support 1), `BICUBIC` (Keys' cubic with a = −0.5, support 2), or
     /// `LANCZOS` (a sinc windowed by a sinc three times as wide, support 3).
@@ -351,33 +351,47 @@ enum NFKMLXPILResample {
 
     private static let precisionBits = 32 - 8 - 2
 
-    /// Resamples the width first, then the height, skipping an axis whose size does not change, as PIL
-    /// and torchvision's 8-bit resize both do. `channels` interleaved bands a pixel, three or four; PIL
-    /// resamples an RGBA image's premultiplied form (`RGBa`), alpha with the same filter as the colors.
+    /// Resamples both axes, skipping an axis whose size does not change. `.pil` takes Pillow's pass order
+    /// (`NFKMLXPillowLanczos.resamplesHeightFirst`); `.torchvision` resamples the width first. `channels`
+    /// interleaved bands a pixel, three or four; PIL resamples an RGBA image's premultiplied form (`RGBa`),
+    /// alpha with the same filter as the colors.
     static func resampled(_ pixels: [UInt8], width: Int, height: Int, toWidth: Int, toHeight: Int,
                           filter: Filter = .bilinear, precision: Precision = .pil, channels: Int = 3) -> [UInt8] {
-        var image = pixels
+        let heightFirst = precision == .pil
+            && NFKMLXPillowLanczos.resamplesHeightFirst(width: width, height: height, outWidth: toWidth, outHeight: toHeight)
+        var image = pixels, currentHeight = height
+        if heightFirst {
+            image = vertical(image, columns: width, rows: height, toRows: toHeight, filter: filter, precision: precision,
+                             channels: channels)
+            currentHeight = toHeight
+        }
         if toWidth != width {
-            image = pass(image, rows: height, columns: width, toColumns: toWidth, filter: filter, precision: precision,
+            image = pass(image, rows: currentHeight, columns: width, toColumns: toWidth, filter: filter, precision: precision,
                          channels: channels)
         }
-        guard toHeight != height else { return image }
-        let columns = toWidth
-        var transposed = [UInt8](repeating: 0, count: columns * height * channels)
-        for row in 0 ..< height {
+        guard !heightFirst, toHeight != height else { return image }
+        return vertical(image, columns: toWidth, rows: height, toRows: toHeight, filter: filter, precision: precision,
+                        channels: channels)
+    }
+
+    /// One vertical pass, through the horizontal one on the transposed image.
+    private static func vertical(_ image: [UInt8], columns: Int, rows: Int, toRows: Int, filter: Filter, precision: Precision,
+                                 channels: Int) -> [UInt8] {
+        var transposed = [UInt8](repeating: 0, count: columns * rows * channels)
+        for row in 0 ..< rows {
             for column in 0 ..< columns {
                 for channel in 0 ..< channels {
-                    transposed[(column * height + row) * channels + channel] = image[(row * columns + column) * channels + channel]
+                    transposed[(column * rows + row) * channels + channel] = image[(row * columns + column) * channels + channel]
                 }
             }
         }
-        let scaled = pass(transposed, rows: columns, columns: height, toColumns: toHeight, filter: filter,
+        let scaled = pass(transposed, rows: columns, columns: rows, toColumns: toRows, filter: filter,
                           precision: precision, channels: channels)
-        var result = [UInt8](repeating: 0, count: columns * toHeight * channels)
+        var result = [UInt8](repeating: 0, count: columns * toRows * channels)
         for column in 0 ..< columns {
-            for row in 0 ..< toHeight {
+            for row in 0 ..< toRows {
                 for channel in 0 ..< channels {
-                    result[(row * columns + column) * channels + channel] = scaled[(column * toHeight + row) * channels + channel]
+                    result[(row * columns + column) * channels + channel] = scaled[(column * toRows + row) * channels + channel]
                 }
             }
         }

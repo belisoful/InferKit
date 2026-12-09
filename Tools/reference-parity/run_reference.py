@@ -33,6 +33,7 @@ Requires: torch, safetensors, transformers.
 
 import argparse
 import collections.abc
+import itertools
 import json
 import math
 import os
@@ -33193,6 +33194,2430 @@ def run_hi3dgen_floor_normal(image, checkpoint):
 CHECKPOINT_MODELS["hi3dgen_floor_normal"] = run_hi3dgen_floor_normal
 
 
+TRIPOSG_SEED = 42
+TRIPOSG_STEPS = 50
+TRIPOSG_GUIDANCE = 7.0
+TRIPOSG_BOUNDS = (-1.005, -1.005, -1.005, 1.005, 1.005, 1.005)
+TRIPOSG_SCRIBBLE_PLATE = "assets/example_scribble_data/cat_with_wings.png"
+TRIPOSG_SCRIBBLE_PROMPT = "a cat with wings"
+TRIPOSG_SCRIBBLE_STEPS = 16
+TRIPOSG_SCRIBBLE_CONFIDENCE = 0.4
+TRIPOSG_PROMPT_CONFIDENCE = 1.0
+# The tokens of each seam the "chain" floor part records: the timestep token and the first 255 latent tokens.
+TRIPOSG_CHAIN_TOKENS = 256
+TRIPOSG_VAE_SURFACE = "assets/example_data_point/surface_point_demo.npy"
+TRIPOSG_DECIMATE_TARGETS = (5000, 50000, 200000)
+TRIPOSG_METRIC_SAMPLES = 1000000
+
+
+def _triposg_reference():
+    """The TripoSG reference (IK_TRIPOSG_SRC, VAST-AI-Research/TripoSG at fc5c401) made importable on the CPU.
+
+    `triposg_shims/`, beside this script, holds what the reference needs CUDA or a non-commercial component
+    for: `diso` stops where DiffDMC would run (CUDA-only, CC BY-NC 4.0), `triposg_cpu` keeps the hard-coded
+    `.cuda()` and `device='cuda'` placements on the CPU and runs the flash extraction's mask dilation over
+    slabs (bit for bit the whole-grid convolution, without its 13.9 GB column buffer at 505³), and
+    `triposg_rmbg` runs BiRefNet where the reference runs RMBG-1.4. The VAE's `fps` is torch_cluster's, which
+    the pinned `autoencoder_kl_triposg.py` leaves commented out. `entry(name)` loads `scripts/<name>.py`, the
+    reference's own entry point, which adds the scripts directory (`image_process`, `briarmbg`) to the path
+    itself."""
+    import importlib.util
+    import types
+    here = os.path.dirname(os.path.abspath(__file__))
+    source = _trellis_setting("IK_TRIPOSG_SRC")
+    for path in (source, os.path.join(here, "triposg_shims")):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    import triposg_cpu
+    from torch_cluster import fps
+    from triposg import inference_utils
+    from triposg.models.autoencoders import autoencoder_kl_triposg
+
+    triposg_cpu.install(inference_utils)
+    autoencoder_kl_triposg.fps = fps
+
+    def entry(name):
+        module_name = f"triposg_entry_{name}"
+        if module_name not in sys.modules:
+            spec = importlib.util.spec_from_file_location(module_name, os.path.join(source, "scripts", f"{name}.py"))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
+            spec.loader.exec_module(module)
+        return sys.modules[module_name]
+
+    return types.SimpleNamespace(source=source, utils=inference_utils, autoencoder=autoencoder_kl_triposg,
+                                 proxy=triposg_cpu.Proxy, entry=entry)
+
+
+def _triposg_put(extra):
+    """`put(name, value)`: a detached copy of a tensor, array, or number under `name`."""
+    def put(name, value):
+        if isinstance(value, np.ndarray):
+            value = torch.from_numpy(np.ascontiguousarray(value))
+        elif not isinstance(value, torch.Tensor):
+            value = torch.tensor(value)
+        extra[name] = value.detach().clone()
+    return put
+
+
+def _triposg_finish(extra):
+    globals()["_extra"] = {name: value.contiguous() for name, value in extra.items()}
+
+
+def _triposg_sparse(grid, queried):
+    """The queried entries of a dense grid: their indices [M, 3] as int32 in ascending linear order, and
+    their values."""
+    return torch.nonzero(queried).int(), grid[queried]
+
+
+def _triposg_birefnet():
+    """The vendored HF BiRefNet on IK_VAL_BIREFNET at float32, as Hi3DGen's oracle loads it."""
+    from safetensors.torch import load_file
+    refsrc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "refsrc")
+    if refsrc not in sys.path:
+        sys.path.insert(0, refsrc)
+    from birefnet_hf.birefnet import BiRefNet
+    birefnet = BiRefNet(bb_pretrained=False)
+    birefnet.float()
+    birefnet.eval()
+    birefnet.load_state_dict({k: v.float() for k, v in load_file(_trellis_setting("IK_VAL_BIREFNET")).items()},
+                             strict=True)
+    return birefnet
+
+
+def _triposg_plates(image):
+    """The three preparation inputs, as uint8 arrays:
+      - "prep": the subject plate with the TRELLIS oracle's elliptical alpha, RGBA, the pipeline's input;
+      - "prep_mask": the same plate opaque, RGB, which takes the mask-net path;
+      - "prep_large": the RGBA plate resized bilinearly to 2400 × 1800, which takes the 2000-pixel cap."""
+    import cv2
+    height, width = image.shape[:2]
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32)
+    inside = (((y - height / 2) / (height * 0.3)) ** 2 + ((x - width / 2) / (width * 0.22)) ** 2) <= 1.0
+    rgba = (np.concatenate([image, inside.astype(np.float32)[..., None]], axis=-1) * 255.0).astype(np.uint8)
+    large = cv2.resize(rgba, (2400, 1800), interpolation=cv2.INTER_LINEAR)
+    return {"prep": rgba, "prep_mask": np.ascontiguousarray(rgba[..., :3]), "prep_large": large}
+
+
+def _triposg_record_preparation(reference, image_process, rmbg, put, stage):
+    """Records `load_image`'s steps by wrapping the names `image_process` calls, each wrapper calling the
+    reference's own function. Under `stage["prefix"]`: the 2000-pixel cap's INTER_AREA resize (`resized`), the
+    valid-alpha path's crop box `[x, y, w, h]` (`box`), and the padding and padded image (`pad`, `padded`).
+    Without a prefix, since only the opaque input takes the mask path: its 1024² input (`mask.resized_1024`),
+    BiRefNet's logit and probability (`mask.logit`, `mask.net`), the probability resized back (`mask.back`),
+    Otsu's input, threshold, and output (`mask.minmax_u8`, `mask.otsu_t`, `mask.otsu`), the component count and
+    the cleaned mask (`mask.components`, `mask.cleaned`), and the crop box (`mask.box`). The torchvision resize
+    the reference builds at 384 is never read. skimage 0.26's `remove_small_objects(min_size=200)` removes
+    components of at most 200 pixels."""
+    import cv2
+    from torchvision import transforms
+    proxy = reference.proxy
+    functional = image_process.F
+
+    def name(seam):
+        # The mask path runs on the opaque input alone, and its seams carry no prefix.
+        return seam if seam.startswith("mask.") else stage["prefix"] + seam
+
+    class Resize:
+        def __init__(self, size, **kwargs):
+            self.inner = transforms.Resize(size, **kwargs)
+            self.order = stage["resizes"]
+            stage["resizes"] += 1
+
+        def __call__(self, tensor):
+            out = self.inner(tensor)
+            seam = {1: "mask.resized_1024", 2: "mask.back"}.get(self.order)
+            if seam is not None:
+                put(name(seam), out)
+            return out
+
+    def threshold(src, thresh, maxval, kind):
+        value, out = cv2.threshold(src, thresh, maxval, kind)
+        if kind & cv2.THRESH_OTSU:
+            put(name("mask.minmax_u8"), src)
+            put(name("mask.otsu_t"), torch.tensor([value], dtype=torch.float64))
+            put(name("mask.otsu"), out)
+        return value, out
+
+    def resize(src, dsize, *args, **kwargs):
+        out = cv2.resize(src, dsize, *args, **kwargs)
+        put(name("resized"), out)
+        return out
+
+    label, remove_small_objects, find_bounding_box = (image_process.label, image_process.remove_small_objects,
+                                                      image_process.find_bounding_box)
+
+    def recorded_label(mask, *args, **kwargs):
+        labels = label(mask, *args, **kwargs)
+        put(name("mask.components"), torch.tensor([int(labels.max())]))
+        return labels
+
+    def recorded_remove(labels, *args, **kwargs):
+        cleaned = remove_small_objects(labels, *args, **kwargs)
+        put(name("mask.cleaned"), (cleaned > 0).astype(np.uint8))
+        return cleaned
+
+    def recorded_box(gray):
+        box = find_bounding_box(gray)
+        put(name("mask.box"), torch.tensor([int(v) for v in box]))
+        return box
+
+    def where(condition, *args):
+        result = np.where(condition, *args)
+        if not args and len(result) == 2 and result[0].size > 0:
+            rows, cols = result
+            put(name("box"), torch.tensor([int(cols.min()), int(rows.min()), int(cols.max() - cols.min() + 1),
+                                           int(rows.max() - rows.min() + 1)]))
+        return result
+
+    def pad(tensor, pad, mode="constant", value=None):
+        put(name("pad"), torch.tensor(list(pad)))
+        out = functional.pad(tensor, pad=pad, mode=mode, value=value)
+        put(name("padded"), out)
+        return out
+
+    def on_mask(pixels, logit, probability):
+        put(name("mask.logit"), logit)
+        put(name("mask.net"), probability)
+
+    rmbg.on_mask = on_mask
+    image_process.transforms = proxy(transforms, Resize=Resize)
+    image_process.cv2 = proxy(cv2, threshold=threshold, resize=resize)
+    image_process.label = recorded_label
+    image_process.remove_small_objects = recorded_remove
+    image_process.find_bounding_box = recorded_box
+    image_process.np = proxy(np, where=where)
+    image_process.F = proxy(functional, pad=pad)
+
+
+def _triposg_record_dino(model, put, prefix, cond_name):
+    """Records DINOv2's input pixels, interpolated position table, embeddings, layers 0, 11, and 23, and its
+    `last_hidden_state` (the condition, under `cond_name`)."""
+    model.register_forward_pre_hook(lambda module, args: put(f"{prefix}pixel_values", args[0]))
+    embeddings = model.embeddings
+    interpolate = embeddings.interpolate_pos_encoding
+
+    def recorded_interpolate(*args, **kwargs):
+        table = interpolate(*args, **kwargs)
+        put(f"{prefix}pos", table)
+        return table
+
+    embeddings.interpolate_pos_encoding = recorded_interpolate
+    embeddings.register_forward_hook(lambda module, inputs, output: put(f"{prefix}embeddings", output))
+    for index in (0, 11, 23):
+        model.encoder.layer[index].register_forward_hook(
+            lambda module, inputs, output, index=index: put(f"{prefix}layer{index}",
+                                                            output[0] if isinstance(output, tuple) else output))
+    model.register_forward_hook(lambda module, inputs, output: put(cond_name, output.last_hidden_state))
+
+
+def _triposg_record_blocks(transformer, put, prefix):
+    """Hooks on one transformer call's inner seams: the timestep token, `proj_in`, blocks 0, 9, 10, 11, and 20,
+    block 11's long skip after `skip_linear` and `skip_norm`, and `norm_out` (before the timestep token is
+    dropped). Returns the handles."""
+    def hook(seam, pick=lambda output: output):
+        return lambda module, inputs, output: put(f"{prefix}{seam}", pick(output))
+
+    handles = [transformer.time_proj.register_forward_hook(hook("temb", lambda output: output.unsqueeze(1))),
+               transformer.proj_in.register_forward_hook(hook("proj_in")),
+               transformer.blocks[11].skip_norm.register_forward_hook(hook("block11.skip")),
+               transformer.norm_out.register_forward_hook(hook("norm_out"))]
+    for index in (0, 9, 10, 11, 20):
+        handles.append(transformer.blocks[index].register_forward_hook(hook(f"block{index}")))
+    return handles
+
+
+def _triposg_record_sampler(pipe, put, keep, conditions, seams_prefix="call0."):
+    """Records the sampler: the initial noise (`noise`), for the transformer calls in `keep` their input,
+    timestep, and output (`callK.{x, t, out}`), call 0's inner seams under `seams_prefix`, and for the same
+    steps the guided velocity and the latents after the scheduler step (`callK.{guided, latents_after}`).
+    `conditions` names the record entries call 0's conditions go to, once: `cond` (`encoder_hidden_states`)
+    and `cond2` (`encoder_hidden_states_2`), each recorded when named and given. Returns the state holding
+    the last call and step, which `_triposg_finish_sampler` records under the last call's index."""
+    state = {"calls": 0, "steps": 0, "last_call": None, "last_step": None}
+    transformer, scheduler = pipe.transformer, pipe.scheduler
+    prepare = pipe.prepare_latents
+
+    def prepare_latents(*args, **kwargs):
+        latents = prepare(*args, **kwargs)
+        put("noise", latents)
+        return latents
+
+    handles = _triposg_record_blocks(transformer, put, seams_prefix)
+    forward = transformer.forward
+
+    def recorded_forward(hidden_states, timestep, encoder_hidden_states=None, encoder_hidden_states_2=None, **kwargs):
+        out = forward(hidden_states, timestep, encoder_hidden_states=encoder_hidden_states,
+                      encoder_hidden_states_2=encoder_hidden_states_2, **kwargs)
+        if state["calls"] == 0:
+            for handle in handles:
+                handle.remove()
+        if state["calls"] == 0:
+            for field, value in (("cond", encoder_hidden_states), ("cond2", encoder_hidden_states_2)):
+                if field in conditions and value is not None:
+                    put(conditions[field], value)
+        fields = {"x": hidden_states, "t": timestep, "out": out[0] if isinstance(out, tuple) else out.sample}
+        if state["calls"] in keep:
+            for key, value in fields.items():
+                put(f"call{state['calls']}.{key}", value)
+        state["last_call"] = fields
+        state["calls"] += 1
+        return out
+
+    step = scheduler.step
+
+    def recorded_step(model_output, timestep, sample, *args, **kwargs):
+        result = step(model_output, timestep, sample, *args, **kwargs)
+        latents = result[0] if isinstance(result, tuple) else result.prev_sample
+        if state["steps"] in keep:
+            put(f"call{state['steps']}.guided", model_output)
+            put(f"call{state['steps']}.latents_after", latents)
+        state["last_step"] = {"guided": model_output, "latents_after": latents}
+        state["steps"] += 1
+        return result
+
+    pipe.prepare_latents = prepare_latents
+    transformer.forward = recorded_forward
+    scheduler.step = recorded_step
+    return state
+
+
+def _triposg_finish_sampler(pipe, state, put):
+    """Records the last call under its own index (`callK.*`, K = calls − 1), the call count (`calls`), and the
+    schedule (`timesteps`, `sigmas`)."""
+    last = state["calls"] - 1
+    for key, value in {**state["last_call"], **state["last_step"]}.items():
+        put(f"call{last}.{key}", value)
+    put("calls", torch.tensor([state["calls"]]))
+    put("timesteps", pipe.scheduler.timesteps)
+    put("sigmas", pipe.scheduler.sigmas)
+    state.clear()
+
+
+def _triposg_probe_points():
+    """The fixed decoder query set: 4096 seeded points uniform in the bounds, then 4096 seeded points of the
+    flash extraction's 64³ level-0 grid (indices in ascending linear order, recorded beside them)."""
+    generator = torch.Generator().manual_seed(11)
+    box = torch.rand(4096, 3, generator=generator) * 2.01 - 1.005
+    axis = torch.from_numpy(np.linspace(-1.005, 1.005, 64, dtype=np.float32))
+    index = torch.randperm(64 ** 3, generator=generator)[:4096].sort().values
+    grid = torch.stack([axis[index // 4096], axis[(index // 64) % 64], axis[index % 64]], dim=1)
+    return torch.cat([box, grid]), index.int()
+
+
+def _triposg_probe(vae, latents, put, prefix):
+    """One decode of the fixed query set, recording the latent projection (`post_quant`), the 16 blocks'
+    output (`kv`), the cross block's key and value projections (`cross_k`, `cross_v`), the queries' frequency
+    embedding, and the logits."""
+    points, index = _triposg_probe_points()
+    put(f"{prefix}probe.points", points)
+    put(f"{prefix}probe.grid_index", index)
+    decoder = vae.decoder
+    handles = [vae.post_quant.register_forward_hook(lambda m, i, o: put(f"{prefix}post_quant", o)),
+               decoder.blocks[-2].register_forward_hook(lambda m, i, o: put(f"{prefix}kv", o)),
+               decoder.blocks[-1].attn2.to_k.register_forward_hook(lambda m, i, o: put(f"{prefix}cross_k", o)),
+               decoder.blocks[-1].attn2.to_v.register_forward_hook(lambda m, i, o: put(f"{prefix}cross_v", o)),
+               vae.embedder.register_forward_hook(lambda m, i, o: put(f"{prefix}probe.embed", o[0]))]
+    if hasattr(decoder.blocks[-1], "flash_processor"):
+        decoder.set_topk(False)
+    with torch.no_grad():
+        logits = vae.decode(latents, points[None]).sample
+    for handle in handles:
+        handle.remove()
+    put(f"{prefix}probe.logits", logits[0])
+
+
+def _triposg_reuse_latent_blocks(decoder):
+    """Computes the decoder's 16 latent blocks once per distinct latent input rather than on every
+    `vae.decode` call, as the flash extraction makes it do (32 calls at level 0, one per 10,000 points
+    after). CPU torch is deterministic, so the reused features are the features a recomputation gives. The
+    first reuse of each input checks that: it decodes the chunk both ways, and on any difference it prints
+    it and stops reusing."""
+    forward = decoder.forward
+    cache = []
+
+    def cached_forward(sample, queries, kv_cache=None):
+        if kv_cache is not None:
+            return forward(sample, queries, kv_cache)
+        for entry in cache:
+            if entry["sample"].shape == sample.shape and torch.equal(entry["sample"], sample):
+                entry["reuses"] += 1
+                logits, features = forward(sample, queries, entry["features"])
+                if not entry["checked"]:
+                    fresh, fresh_features = forward(sample, queries, None)
+                    entry["checked"] = True
+                    same = torch.equal(fresh, logits) and torch.equal(fresh_features, entry["features"])
+                    print(f"triposg: reused latent blocks {'equal' if same else 'DIFFER FROM'} a recomputation "
+                          f"for latents {tuple(sample.shape)}")
+                    if not same:
+                        decoder.forward = forward
+                        return fresh, fresh_features
+                return logits, features
+        logits, features = forward(sample, queries, None)
+        cache.append({"sample": sample, "features": features, "checked": False, "reuses": 0})
+        return logits, features
+
+    decoder.forward = cached_forward
+
+    def restore():
+        reuses = sum(entry["reuses"] for entry in cache)
+        decoder.forward = forward
+        cache.clear()
+        return reuses
+
+    return restore
+
+
+def _triposg_flexicubes():
+    """NVIDIA FlexiCubes (Apache-2.0), the copy TRELLIS vendors at 815e075 under IK_TRELLIS_SRC's
+    `trellis/representations/mesh/flexicubes/`, imported as a package of its own so that `trellis` and its
+    dependencies stay unloaded. Its one kaolin import, `check_tensor`, is stood in by a function that accepts
+    every tensor, as `trellis_shims/kaolin` does."""
+    import importlib
+    import types
+    name = "triposg_flexicubes"
+    if name not in sys.modules:
+        try:
+            import kaolin.utils.testing  # noqa: F401
+        except ImportError:
+            testing = types.ModuleType("kaolin.utils.testing")
+            testing.check_tensor = lambda *args, **kwargs: True
+            utils = types.ModuleType("kaolin.utils")
+            utils.testing = testing
+            kaolin = types.ModuleType("kaolin")
+            kaolin.utils = utils
+            sys.modules.update({"kaolin": kaolin, "kaolin.utils": utils, "kaolin.utils.testing": testing})
+        package = types.ModuleType(name)
+        package.__path__ = [os.path.join(_trellis_setting("IK_TRELLIS_SRC"), "trellis", "representations", "mesh",
+                                         "flexicubes")]
+        sys.modules[name] = package
+    return importlib.import_module(f"{name}.flexicubes")
+
+
+def _triposg_dmc_standin(sdf, points, cubes, put):
+    """NVIDIA FlexiCubes at uniform weights over the final grid's fully queried cubes: the stand-in for the dual
+    marching cubes diso would run (CUDA-only, CC BY-NC 4.0), and the oracle of the port's dual marching cubes.
+      - The cubes (`cubes`, lowest corners [C, 3] in ascending linear order, recorded as `dmc_standin.cubes`)
+        are those whose eight corners were all queried. Corner i sits at (x + (i & 1), y + ((i >> 1) & 1),
+        z + ((i >> 2) & 1)), FlexiCubes' own corner order.
+      - FlexiCubes' vertices are the queried points (`points`, ascending) at their grid coordinates, and its
+        scalar field is the sdf DiffDMC receives, −logit / 32. β, α, and γ are absent (uniform weights) and
+        `training` is False, so each dual vertex is the mean of its edges' crossings.
+      - NVIDIA's `_get_case_id` indexes a dense table of every cube of the grid. Here it reads each ambiguous
+        cube's neighbor through a sparse lookup over the surface cubes, and a neighbor outside them reads as
+        unambiguous, as an unlisted cube reads in the dense table.
+    Recorded: `dmc_standin.grid_verts` (grid units), `dmc_standin.faces` (FlexiCubes' order and winding, which
+    the port keeps; the release reverses diso's faces), `dmc_standin.verts` (the release's vertex scale
+    v / 2^depth · size + min in float64, then float32; the last grid has 63 · 2^(depth − 6) cells, so 2^depth
+    is 2 to the cell count's bit length), and `final_standin.{vertices, faces}` after the entry point's
+    `trimesh.Trimesh(vertices, faces)` processing of that mesh."""
+    import trimesh
+    flexicubes = _triposg_flexicubes()
+    put("dmc_standin.cubes", cubes.int())
+    side = sdf.shape[0]
+    cells = side - 1
+    points = points.long()
+    cubes = cubes.long()
+    linear = (points[:, 0] * side + points[:, 1]) * side + points[:, 2]
+    cube_idx = torch.empty((cubes.shape[0], 8), dtype=torch.long)
+    for corner in range(8):
+        x, y, z = cubes[:, 0] + (corner & 1), cubes[:, 1] + ((corner >> 1) & 1), cubes[:, 2] + ((corner >> 2) & 1)
+        target = (x * side + y) * side + z
+        row = torch.searchsorted(linear, target)
+        if not torch.equal(linear[row], target):
+            raise RuntimeError("a fully queried cube's corner is not among the queried points")
+        cube_idx[:, corner] = row
+    scalar = sdf[points[:, 0], points[:, 1], points[:, 2]].float()
+    extractor = flexicubes.FlexiCubes(device="cpu")
+
+    def sparse_case_id(occ_fx8, surf_cubes, res):
+        case_ids = (occ_fx8[surf_cubes] * extractor.cube_corners_idx.unsqueeze(0)).sum(-1)
+        problem = extractor.check_table[case_ids]
+        to_check = problem[:, 0] == 1
+        located, config = cubes[surf_cubes][to_check], problem[to_check]
+        if located.shape[0] == 0:
+            return case_ids
+
+        def key(coordinates):
+            return (coordinates[:, 0] * cells + coordinates[:, 1]) * cells + coordinates[:, 2]
+
+        known = key(located)
+        adjacent = located + config[:, 1:4]
+        within = ((adjacent >= 0) & (adjacent < cells)).all(dim=1)
+        target = key(adjacent.clamp(0, cells - 1))
+        position = torch.searchsorted(known, target).clamp(max=known.shape[0] - 1)
+        invert = within & (known[position] == target)
+        index = torch.arange(case_ids.shape[0])[to_check][invert]
+        case_ids.index_put_((index,), config[invert][:, -1])
+        return case_ids
+
+    extractor._get_case_id = sparse_case_id
+    with torch.no_grad():
+        vertices, faces, _, _ = extractor(points.float(), scalar, cube_idx, cells, training=False)
+    del cube_idx
+    vertices = vertices.float().numpy()
+    faces = np.ascontiguousarray(faces.numpy())
+    put("dmc_standin.grid_verts", vertices)
+    put("dmc_standin.faces", faces.astype(np.int32))
+    bbox_min = np.array(TRIPOSG_BOUNDS[0:3])
+    bbox_size = np.array(TRIPOSG_BOUNDS[3:6]) - bbox_min
+    scaled = (vertices / (2 ** cells.bit_length()) * bbox_size + bbox_min).astype(np.float32)
+    put("dmc_standin.verts", scaled)
+    _triposg_put_mesh(put, "final_standin.", trimesh.Trimesh(scaled, faces))
+
+
+def _triposg_record_flash(reference, put):
+    """Records the flash extraction's octree: the dense level-0 logits [64, 64, 64] (`level0.logits`); for each
+    level the sign-change mask `extract_near_surface_volume_fn` returns (`levelK.near_surface`, indices); for
+    levels 1–3 (127³, 253³, 505³) the queried points (`levelK.points`, int32 indices in ascending linear
+    order) and their logits; at 505³, where DiffDMC would run, `_triposg_dmc_standin`'s mesh; and the band:
+      - `band.cubes` [C, 3]: the minimum corners of the cubes whose 8 corners were all queried and whose
+        corners are not all on one side (inside is logit > 0);
+      - `band.corners` [C, 8]: their corner logits, corner c at offset ((c >> 2) & 1, (c >> 1) & 1, c & 1);
+      - `band.queried_cubes`, the count of fully queried cubes, and `band.partial_crossings`, the count of
+        partly queried cubes whose queried corners lie on both sides.
+    DiffDMC receives `sdf = -logits / 32` (`octree_resolution` is 32 after the level loop, `dmc.sdf_divisor`)
+    with NaN where nothing was queried; the logits recorded are `-32 · sdf`, exact."""
+    import diso
+    utils = reference.utils
+    near_surface = utils.extract_near_surface_volume_fn
+    level = {"index": 0}
+
+    def recorded_near_surface(grid, alpha):
+        index = level["index"]
+        if index == 0:
+            put("level0.logits", grid)
+        else:
+            points, values = _triposg_sparse(grid, grid != -10000.0)
+            put(f"level{index}.points", points)
+            put(f"level{index}.logits", values)
+        mask = near_surface(grid, alpha)
+        put(f"level{index}.near_surface", torch.nonzero(mask).int())
+        level["index"] += 1
+        return mask
+
+    def on_input(sdf, *args, **kwargs):
+        logits = -sdf * 32
+        queried = torch.isfinite(sdf)
+        points, values = _triposg_sparse(logits, queried)
+        put(f"level{level['index']}.points", points)
+        put(f"level{level['index']}.logits", values)
+        put("dmc.sdf_divisor", torch.tensor([32.0]))
+        del values
+        inside = logits > 0
+        outside = queried & ~inside
+        cells = sdf.shape[0] - 1
+        offsets = [((c >> 2) & 1, (c >> 1) & 1, c & 1) for c in range(8)]
+
+        def corner(mask, offset):
+            dx, dy, dz = offset
+            return mask[dx:dx + cells, dy:dy + cells, dz:dz + cells]
+
+        all_queried = torch.ones((cells,) * 3, dtype=torch.bool)
+        inside_count = torch.zeros((cells,) * 3, dtype=torch.uint8)
+        outside_count = torch.zeros((cells,) * 3, dtype=torch.uint8)
+        for offset in offsets:
+            all_queried &= corner(queried, offset)
+            inside_count += corner(inside, offset)
+            outside_count += corner(outside, offset)
+        both = (inside_count > 0) & (outside_count > 0)
+        del inside_count, outside_count, inside, outside
+        crossing = all_queried & both
+        put("band.queried_cubes", torch.tensor([int(all_queried.sum())]))
+        put("band.partial_crossings", torch.tensor([int((both & ~all_queried).sum())]))
+        del both
+        queried_cubes = torch.nonzero(all_queried)
+        del all_queried
+        cubes = torch.nonzero(crossing)
+        del crossing
+        put("band.cubes", cubes.int())
+        put("band.corners", torch.stack([logits[cubes[:, 0] + dx, cubes[:, 1] + dy, cubes[:, 2] + dz]
+                                         for dx, dy, dz in offsets], dim=1))
+        print(f"triposg flash: {int(queried.sum())} points queried at {cells + 1}³, {cubes.shape[0]} surface cubes")
+        del logits, queried, cubes
+        _triposg_dmc_standin(sdf, points, queried_cubes, put)
+        print(f"triposg flash: FlexiCubes stand-in over {queried_cubes.shape[0]} fully queried cubes")
+
+    utils.extract_near_surface_volume_fn = recorded_near_surface
+    diso.on_input = on_input
+
+
+def _triposg_record_hierarchical(reference, put, prefix, release=None):
+    """Wraps `hierarchical_extract_geometry` to record, under `prefix`:
+      - `grid256` (the dense decode's logits rounded to float16, as the reference casts them, stored as float32)
+        and `grid256.raw` (its float32 logits), on the 2^dense_octree_depth grid;
+      - for each refinement, `band.coords` (the fp16 band's grid indices, int16) and `band.count`, the queried
+        children `expanded.points` (int16 indices at the finer grid, in the reference's order), and
+        `expanded.logits` (float16 values, stored as float32) and `expanded.logits_raw` (float32);
+      - skimage's `marching_cubes` output (`skimage.verts`, `.faces`, `.normals`, `.values`) and the scaled
+        vertices (`verts_scaled`).
+    `release`, when given, runs before the extraction starts. Returns the wrapper, to install in the module
+    that calls it."""
+    utils = reference.utils
+    band, expand, measure = utils.find_candidates_band, utils.expand_edge_region_fast, utils.measure
+
+    def recorded_band(grid, threshold, n_limits=-1):
+        coords = band(grid, threshold, n_limits)
+        put(f"{prefix}band.coords", coords.to(torch.int16))
+        put(f"{prefix}band.count", torch.tensor([coords.shape[0]]))
+        print(f"triposg hierarchical: {coords.shape[0]} band voxels")
+        return coords
+
+    def recorded_expand(edge_coords, grid_size):
+        expanded = expand(edge_coords, grid_size)
+        put(f"{prefix}expanded.points", expanded)
+        print(f"triposg hierarchical: {expanded.shape[0]} refinement queries")
+        return expanded
+
+    def marching_cubes(volume, level=None, **kwargs):
+        verts, faces, normals, values = measure.marching_cubes(volume, level, **kwargs)
+        for seam, value in (("verts", verts), ("faces", faces), ("normals", normals), ("values", values)):
+            put(f"{prefix}skimage.{seam}", value)
+        return verts, faces, normals, values
+
+    utils.find_candidates_band = recorded_band
+    utils.expand_edge_region_fast = recorded_expand
+    utils.measure = reference.proxy(measure, marching_cubes=marching_cubes)
+    hierarchical = utils.hierarchical_extract_geometry
+
+    def recorded_hierarchical(geometric_func, device, **kwargs):
+        if release is not None:
+            release()
+        side = 2 ** kwargs.get("dense_octree_depth", 8)
+        calls = {"count": 0}
+
+        def recorded_func(points):
+            logits = geometric_func(points)
+            raw = logits[0, :, 0]
+            if calls["count"] == 0:
+                put(f"{prefix}grid256.raw", raw.reshape(side, side, side))
+                put(f"{prefix}grid256", raw.to(torch.float16).float().reshape(side, side, side))
+            else:
+                put(f"{prefix}expanded.logits_raw", raw)
+                put(f"{prefix}expanded.logits", raw.to(torch.float16).float())
+            calls["count"] += 1
+            return logits
+
+        output = hierarchical(recorded_func, device, **kwargs)
+        vertices, faces = output[0]
+        put(f"{prefix}verts_scaled", vertices)
+        put(f"{prefix}faces_scaled", faces.astype(np.int32))
+        return output
+
+    return recorded_hierarchical
+
+
+def _triposg_put_mesh(put, prefix, mesh):
+    put(f"{prefix}vertices", np.asarray(mesh.vertices, dtype=np.float32))
+    put(f"{prefix}faces", np.asarray(mesh.faces, dtype=np.int32))
+    print(f"triposg {prefix}: {len(mesh.vertices)} vertices, {len(mesh.faces)} faces")
+
+
+def run_triposg(image, checkpoint):
+    """TripoSG image to 3D through the reference's entry point, `scripts/inference_triposg.py`'s `run_triposg`
+    (seed 42, 50 steps, guidance 7, no decimation), on the CPU at float32 with the release in `checkpoint`
+    (IK_VAL_TRIPOSG), seam by seam, up to the input of the final surface step.
+
+    The pipeline input is the subject plate with the TRELLIS oracle's elliptical alpha, written as an RGBA PNG
+    so `load_image`'s valid-alpha path runs. `prepare_image` also runs on the plate opaque (`prep_mask.`,
+    the mask-net path) and on the RGBA plate at 2400 × 1800 (`prep_large.`, the 2000-pixel INTER_AREA cap).
+    The mask net is BiRefNet (IK_VAL_BIREFNET) where the reference runs RMBG-1.4 (`triposg_shims/triposg_rmbg`):
+    BiRefNet receives the reference's 1024² resize as RMBG-1.4's normalization leaves it, with 0.5 added back
+    and ImageNet normalization applied, and the probability it returns enters the reference's code at the point
+    RMBG-1.4's does. The seed-42 noise is drawn by the CPU
+    generator the entry point makes on the CPU pipeline. The extraction is the default flash path; diso's
+    DiffDMC, its last step, is CUDA-only and CC BY-NC 4.0, and its shim stops the run at its input.
+
+    The record holds:
+      - preparation, per input prefix (`prep.`, `prep_mask.`, `prep_large.`): `input`, `valid` (1 when the
+        alpha path ran), and `image` (the uint8 image the pipeline receives), and the steps
+        `_triposg_record_preparation` names, the mask path's as `mask.*`;
+      - `dino.pixel_values`, `dino.pos`, `dino.embeddings`, `dino.layer{0,11,23}`, and `cond` [1, 257, 1024];
+      - `noise`, `timesteps` [50], `sigmas` [51], `calls`, and `cond2` [2, 257, 1024] (the guidance pair of
+        conditions, zeros first, as every call reads it); for calls 0, 1, 2, and the last (49),
+        `callK.{x, t, out, guided, latents_after}`; call 0's
+        `call0.{temb, proj_in, block0, block9, block10, block11.skip, block11, block20, norm_out}`;
+        `latents_final` [1, 2048, 64];
+      - the decoder on the fixed query set (`_triposg_probe`): `post_quant`, `kv`, `cross_k`, `cross_v`, and
+        `probe.{points, grid_index, embed, logits}`;
+      - the flash octree and the FlexiCubes stand-in (`_triposg_record_flash`).
+    The models are released as each stage ends. The output is `latents_final`. IK_TRIPOSG_STEPS overrides the
+    step count for a diagnostic run, whose record is not the parity record."""
+    import gc
+    import tempfile
+    from PIL import Image
+
+    reference = _triposg_reference()
+    import diso
+    import triposg_rmbg
+    entry = reference.entry("inference_triposg")
+    image_process = sys.modules["image_process"]
+    from triposg.pipelines import pipeline_triposg
+    extra = {}
+    put = _triposg_put(extra)
+    steps = int(os.environ.get("IK_TRIPOSG_STEPS", TRIPOSG_STEPS))
+    put("steps", torch.tensor([steps]))
+
+    rmbg = triposg_rmbg.BiRefNetRMBG(_triposg_birefnet())
+    stage = {"prefix": "prep.", "resizes": 0}
+    _triposg_record_preparation(reference, image_process, rmbg, put, stage)
+    prepare = entry.prepare_image
+
+    def recorded_prepare(path, bg_color, rmbg_net=None):
+        stage["resizes"] = 0
+        calls = rmbg.calls
+        prepared = prepare(path, bg_color, rmbg_net)
+        put(stage["prefix"] + "valid", torch.tensor([int(rmbg.calls == calls)]))
+        put(stage["prefix"] + "image", np.array(prepared))
+        return prepared
+
+    entry.prepare_image = recorded_prepare
+    directory = tempfile.mkdtemp(prefix="triposg-oracle-")
+    paths = {}
+    for name, pixels in _triposg_plates(image).items():
+        paths[name] = os.path.join(directory, f"{name}.png")
+        Image.fromarray(pixels).save(paths[name])
+        put(f"{name}.input", pixels)
+    with torch.no_grad():
+        for name in ("prep_mask", "prep_large"):
+            stage["prefix"] = f"{name}."
+            recorded_prepare(paths[name], np.array([1.0, 1.0, 1.0]), rmbg)
+    rmbg.birefnet = None
+    gc.collect()
+    stage["prefix"] = "prep."
+
+    pipe = pipeline_triposg.TripoSGPipeline.from_pretrained(checkpoint).to("cpu")
+    pipe.set_progress_bar_config(disable=True)
+    _triposg_record_dino(pipe.image_encoder_dinov2, put, "dino.", "cond")
+    encode = pipe.encode_image
+
+    def encode_image(*args, **kwargs):
+        embeds = encode(*args, **kwargs)
+        pipe.image_encoder_dinov2 = None
+        gc.collect()
+        return embeds
+
+    pipe.encode_image = encode_image
+    state = _triposg_record_sampler(pipe, put, keep={0, 1, 2}, conditions={"cond": "cond2"})
+    flash = pipeline_triposg.flash_extract_geometry
+    restore = {}
+
+    def recorded_flash(latents, vae, **kwargs):
+        put("latents_final", latents)
+        _triposg_finish_sampler(pipe, state, put)
+        pipe.transformer = None
+        gc.collect()
+        _triposg_probe(vae, latents, put, "")
+        restore["blocks"] = _triposg_reuse_latent_blocks(vae.decoder)
+        return flash(latents, vae, **kwargs)
+
+    pipeline_triposg.flash_extract_geometry = recorded_flash
+    _triposg_record_flash(reference, put)
+    try:
+        entry.run_triposg(pipe, image_input=paths["prep"], rmbg_net=rmbg, seed=TRIPOSG_SEED,
+                          num_inference_steps=steps, guidance_scale=TRIPOSG_GUIDANCE, faces=-1)
+        raise RuntimeError("the reference reached its mesh without calling DiffDMC")
+    except diso.DisoInput:
+        print(f"triposg: stopped at DiffDMC's input; {restore['blocks']()} decodes reused the latent blocks")
+    _triposg_finish(extra)
+    return extra["latents_final"].clone()
+
+
+CHECKPOINT_MODELS["triposg"] = run_triposg
+
+
+def run_triposg_mc(image, checkpoint):
+    """TripoSG's hierarchical extraction end to end on the `triposg` record's final latents
+    (IK_PARITY_TRIPOSG), the path the pipeline takes with `use_flash_decoder=False` at its own depths (dense
+    8, hierarchical 9): `vae.decode` on the dense float16 256³ grid, the float16 band, the refinement to 512³,
+    skimage's Lewiner marching cubes, and the trimesh `Trimesh(vertices.astype(float32), faces)` cleanup the
+    entry point's `run_triposg` applies. Only the VAE (`checkpoint`'s `vae/`) loads. The arithmetic is the
+    reference's CPU arithmetic, its hard-coded float16 grid included.
+
+    The record holds `latents`, the seams `_triposg_record_hierarchical` names, and the final mesh
+    (`final.vertices`, `final.faces`). The output is the final vertices."""
+    import trimesh
+    from safetensors.torch import load_file
+    reference = _triposg_reference()
+    from triposg.models.autoencoders import TripoSGVAEModel
+    latents = load_file(_trellis_setting("IK_PARITY_TRIPOSG"))["latents_final"]
+    extra = {}
+    put = _triposg_put(extra)
+    put("latents", latents)
+    vae = TripoSGVAEModel.from_pretrained(checkpoint, subfolder="vae").float().eval()
+    extract = _triposg_record_hierarchical(reference, put, "")
+    with torch.no_grad():
+        output = extract(lambda x: vae.decode(latents, sampled_points=x).sample, torch.device("cpu"),
+                         bounds=TRIPOSG_BOUNDS, dense_octree_depth=8, hierarchical_octree_depth=9)
+    del vae
+    vertices, faces = output[0]
+    mesh = trimesh.Trimesh(vertices.astype(np.float32), np.ascontiguousarray(faces))
+    _triposg_put_mesh(put, "final.", mesh)
+    _triposg_finish(extra)
+    return extra["final.vertices"].clone()
+
+
+CHECKPOINT_MODELS["triposg_mc"] = run_triposg_mc
+
+
+def run_triposg_scribble(image, checkpoint):
+    """TripoSG-scribble through the reference's entry point, `scripts/inference_triposg_scribble.py`'s
+    `run_triposg_scribble`, on the release in `checkpoint` (IK_VAL_TRIPOSG_SCRIBBLE, float16 weights loaded at
+    float32) on the CPU: the repository's `assets/example_scribble_data/cat_with_wings.png` with the README's
+    prompt "a cat with wings", seed 42, 16 steps, guidance 0 (no CFG, batch 1), prompt confidence 1.0 and the
+    script's scribble confidence 0.4 (the README's example passes 0.3), 512 latent tokens, and the script's
+    hierarchical extraction at depth 8 (one dense float16 256³ grid, then Lewiner marching cubes).
+
+    The record holds `input` (the plate as RGB uint8), `tokens` [77], `clip.last_hidden_state` [1, 77, 768],
+    DINOv2's seams under `dino.` and `cond_image` [1, 257, 1024], the sampler as `run_triposg` records it
+    (calls 0, 1, and the last, 15; call 0's text and image conditions as `call0.cond` and `call0.cond2`), the
+    confidences, `latents_final` [1, 512, 64], the decoder on the fixed query set (`_triposg_probe`), the
+    extraction's seams (`_triposg_record_hierarchical`), and the final mesh. The output is
+    `latents_final`."""
+    import gc
+    from PIL import Image
+    reference = _triposg_reference()
+    entry = reference.entry("inference_triposg_scribble")
+    from triposg.pipelines import pipeline_triposg_scribble
+    extra = {}
+    put = _triposg_put(extra)
+    plate = os.path.join(reference.source, TRIPOSG_SCRIBBLE_PLATE)
+    put("input", np.array(Image.open(plate).convert("RGB")))
+    put("confidence.prompt", torch.tensor([TRIPOSG_PROMPT_CONFIDENCE]))
+    put("confidence.scribble", torch.tensor([TRIPOSG_SCRIBBLE_CONFIDENCE]))
+
+    pipe = pipeline_triposg_scribble.TripoSGScribblePipeline.from_pretrained(checkpoint, torch_dtype=torch.float32)
+    pipe.to("cpu")
+    pipe.set_progress_bar_config(disable=True)
+    pipe.text_encoder.register_forward_pre_hook(lambda module, args: put("tokens", args[0][0].int()))
+    pipe.text_encoder.register_forward_hook(lambda module, inputs, output: put("clip.last_hidden_state",
+                                                                              output.last_hidden_state))
+    _triposg_record_dino(pipe.image_encoder_dinov2, put, "dino.", "cond_image")
+    state = _triposg_record_sampler(pipe, put, keep={0, 1}, conditions={"cond": "call0.cond", "cond2": "call0.cond2"})
+
+    def release():
+        latents = state["last_step"]["latents_after"]
+        put("latents_final", latents)
+        _triposg_finish_sampler(pipe, state, put)
+        pipe.transformer = None
+        pipe.text_encoder = None
+        pipe.image_encoder_dinov2 = None
+        gc.collect()
+        _triposg_probe(pipe.vae, latents, put, "")
+
+    pipeline_triposg_scribble.hierarchical_extract_geometry = _triposg_record_hierarchical(
+        reference, put, "", release)
+    mesh = entry.run_triposg_scribble(pipe, image_input=plate, prompt=TRIPOSG_SCRIBBLE_PROMPT, seed=TRIPOSG_SEED,
+                                      num_inference_steps=TRIPOSG_SCRIBBLE_STEPS,
+                                      scribble_confidence=TRIPOSG_SCRIBBLE_CONFIDENCE,
+                                      prompt_confidence=TRIPOSG_PROMPT_CONFIDENCE)
+    _triposg_put_mesh(put, "final.", mesh)
+    _triposg_finish(extra)
+    return extra["latents_final"].clone()
+
+
+CHECKPOINT_MODELS["triposg_scribble"] = run_triposg_scribble
+
+
+def run_triposg_vae(image, checkpoint):
+    """The TripoSG VAE's encode of the reference's demo surface (`assets/example_data_point/surface_point_demo.npy`
+    from IK_TRIPOSG_SRC), through `scripts/inference_vae.py`'s `load_surface` (204,800 points with their
+    normals) and `TripoSGVAEModel.encode` on the release in `checkpoint`, on the CPU at float32. Both random
+    draws are seeded, where the reference's are not: `load_surface`'s `default_rng()` and the encoder's
+    `default_rng(seed)` take seed 0 (the encode is called with `seed=0`), and the posterior sample draws from
+    a CPU generator seeded 0. The queries come from torch_cluster's `fps` at eval (`random_start=False`).
+
+    The record holds the inputs under `vae.`: `surface` [1, 204800, 6], `idx_204800`, `idx_8192`, `fps_2048`
+    (indices into the 8192 chosen), `fps_random_start`, `x_q` [1, 2048, 54], and `x_kv` [1, 204800, 54]; the
+    encoder's seams `enc.block0`, `enc.block8`, `enc.norm_out`, and `quant` [1, 2048, 128]; the posterior
+    `posterior.{mean, logvar, eps, sample}`; and `vae.decode.logits` of the sample on the fixed query set
+    (`probe.points`). The output is the posterior mean."""
+    reference = _triposg_reference()
+    entry = reference.entry("inference_vae")
+    from triposg.models.autoencoders import TripoSGVAEModel
+    proxy = reference.proxy
+    extra = {}
+    put = _triposg_put(extra)
+
+    class RecordedGenerator:
+        def __init__(self, generator, seam):
+            self.generator, self.seam = generator, seam
+
+        def choice(self, *args, **kwargs):
+            chosen = self.generator.choice(*args, **kwargs)
+            put(self.seam, chosen.astype(np.int64))
+            return chosen
+
+    def seeded(seam):
+        return lambda seed=None: RecordedGenerator(np.random.default_rng(0 if seed is None else seed), seam)
+
+    entry.np = proxy(np, random=proxy(np.random, default_rng=seeded("vae.idx_204800")))
+    reference.autoencoder.np = proxy(np, random=proxy(np.random, default_rng=seeded("vae.idx_8192")))
+    fps = reference.autoencoder.fps
+
+    def recorded_fps(src, batch=None, ratio=0.5, random_start=True, **kwargs):
+        chosen = fps(src, batch, ratio=ratio, random_start=random_start, **kwargs)
+        put("vae.fps_2048", chosen)
+        put("vae.fps_random_start", torch.tensor([int(random_start)]))
+        return chosen
+
+    reference.autoencoder.fps = recorded_fps
+    vae = TripoSGVAEModel.from_pretrained(checkpoint, subfolder="vae").float().eval()
+    encoder = vae.encoder
+
+    def inputs(module, args):
+        put("vae.x_q", args[0])
+        put("vae.x_kv", args[1])
+
+    encoder.register_forward_pre_hook(inputs)
+    encoder.blocks[0].register_forward_hook(lambda m, i, o: put("enc.block0", o))
+    encoder.blocks[8].register_forward_hook(lambda m, i, o: put("enc.block8", o))
+    encoder.register_forward_hook(lambda m, i, o: put("enc.norm_out", o))
+    vae.quant.register_forward_hook(lambda m, i, o: put("quant", o))
+
+    surface = entry.load_surface(os.path.join(reference.source, TRIPOSG_VAE_SURFACE), num_pc=204800)
+    put("vae.surface", surface)
+    with torch.no_grad():
+        posterior = vae.encode(surface, seed=0).latent_dist
+        eps = torch.randn(posterior.mean.shape, generator=torch.Generator().manual_seed(0))
+        sample = posterior.sample(generator=torch.Generator().manual_seed(0))
+        if not torch.equal(sample, posterior.mean + posterior.std * eps):
+            raise RuntimeError("the posterior sample is not mean + std · eps for the recorded eps")
+        points, _ = _triposg_probe_points()
+        logits = vae.decode(sample, points[None]).sample
+    for seam, value in (("mean", posterior.mean), ("logvar", posterior.logvar), ("eps", eps), ("sample", sample)):
+        put(f"posterior.{seam}", value)
+    put("probe.points", points)
+    put("vae.decode.logits", logits[0])
+    _triposg_finish(extra)
+    return extra["posterior.mean"].clone()
+
+
+CHECKPOINT_MODELS["triposg_vae"] = run_triposg_vae
+
+
+def _triposg_optional_record(key):
+    """The record a key names, or None when the key or its file is missing."""
+    from safetensors.torch import load_file
+    try:
+        path = _trellis_setting(key)
+    except KeyError:
+        return None
+    return load_file(path) if path and os.path.exists(path) else None
+
+
+def _triposg_midi_scheduler():
+    """MIDI-3D's `midi/schedulers/scheduling_rectified_flow.py` (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at
+    b6ec9f6), loaded by path. Its `compute_density_for_timestep_sampling`, `compute_loss_weighting`, and
+    `RectifiedFlowScheduler` are the published pieces of MIDI's training."""
+    import importlib.util
+    path = os.path.join(_trellis_setting("IK_MIDI3D_SRC"), "midi", "schedulers", "scheduling_rectified_flow.py")
+    spec = importlib.util.spec_from_file_location("midi_scheduling_rectified_flow", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_triposg_objective(image, checkpoint):
+    """TripoSG's assembled training objective on identical tensors. MIDI-3D's `training_step` is unpublished
+    ("coming soon!"), so the composition is ours, and every published piece is MIDI's own code:
+      - the timestep density `compute_density_for_timestep_sampling("logit_normal_dist", 2)` under
+        `torch.manual_seed(0)` (sigmoid of a standard normal), with σ = u and t = 1000 · σ;
+      - the noising `RectifiedFlowScheduler.scale_noise(x0, eps, t)` and the weight
+        `compute_loss_weighting("logit_normal_dist", σ)` (ones);
+      - the target x0 − eps that the scheduler's step implies, and the loss
+        mean(weight · (v − target)²) per sample;
+      - condition dropout as the zero condition, the inference pipeline's unconditional input;
+      - AdamW at lr 5e-5, betas (0.9, 0.999), weight decay 0.01, after clipping the gradient norm to 1.0.
+    x0 is the `triposg` record's final latent (IK_PARITY_TRIPOSG) with its own condition, so the shape and the
+    condition belong together. Two cases share it: "cond" (u[0], condition kept) and "drop" (u[1], condition
+    zeroed), each with its own seeded eps.
+
+    The released-weight check of the target's sign: for both cases, and on case "cond" at σ 0.25, 0.5, and
+    0.75, the released DiT's loss against x0 − eps beside the control loss against eps − x0; when
+    IK_PARITY_TRIPOSG_VAE resolves, also the encoded demo surface (its posterior mean) at σ 0.5 with the
+    condition dropped.
+
+    The gradient: PEFT LoRA (r 4, alpha 4) on every `to_q`, `to_k`, `to_v`, and `to_out.0`, with A and B both
+    seeded nonzero (all recorded under `lora_init.`), and `proj_out.weight` and `blocks.20.ff.net.2.weight`
+    trainable as the full fine-tune's representatives. The transformer runs in training mode with gradient
+    checkpointing, as MIDI's configuration sets. "drop" runs backward first; then "cond" runs backward,
+    clips, and takes one AdamW step over the LoRA parameters. Recorded: each case's `eps`, `x_t`, `v`,
+    `target`, `loss`; the gradients of blocks 0, 10, and 20's LoRA parameters and of the two full parameters
+    (`grad.<case>.<name>`); the clipped total norm; and blocks 0, 10, and 20's LoRA parameters after the step
+    (`lora_after_step.<name>`). The output is case "cond"'s loss with LoRA."""
+    import gc
+    from safetensors.torch import load_file
+    from peft import LoraConfig
+    _triposg_reference()
+    from triposg.models.transformers import TripoSGDiTModel
+    midi = _triposg_midi_scheduler()
+    record = load_file(_trellis_setting("IK_PARITY_TRIPOSG"))
+    x0, cond = record["latents_final"], record["cond"]
+    del record
+    extra = {}
+    put = _triposg_put(extra)
+    scheduler = midi.RectifiedFlowScheduler.from_pretrained(checkpoint, subfolder="scheduler")
+    transformer = TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+    transformer.requires_grad_(False)
+
+    torch.manual_seed(0)
+    u = midi.compute_density_for_timestep_sampling("logit_normal_dist", 2)
+    t = scheduler._sigma_to_t(u)
+    sigma = scheduler._t_to_sigma(t)
+    weight = midi.compute_loss_weighting("logit_normal_dist", sigma)
+    for seam, value in (("u", u), ("t", t), ("sigma", sigma), ("weight", weight)):
+        put(f"objective.{seam}", value)
+    put("objective.x0", x0)
+
+    def loss_of(v, target, w):
+        return torch.mean((w.float() * (v.float() - target.float()) ** 2).reshape(target.shape[0], -1), 1).mean()
+
+    def noised(sample, eps, timestep):
+        return scheduler.scale_noise(sample, eps, timestep)
+
+    def predict(x_t, timestep, condition):
+        return transformer(x_t, timestep, encoder_hidden_states=condition, return_dict=False)[0]
+
+    cases = []
+    for index, (case, drop) in enumerate((("cond", False), ("drop", True))):
+        eps = torch.randn(x0.shape, generator=torch.Generator().manual_seed(100 + index))
+        timestep = t[index:index + 1]
+        x_t = noised(x0, eps, timestep)
+        condition = torch.zeros_like(cond) if drop else cond
+        cases.append((case, eps, timestep, x_t, condition, weight[index:index + 1]))
+        for seam, value in (("eps", eps), ("x_t", x_t), ("drop", torch.tensor([int(drop)])), ("target", x0 - eps)):
+            put(f"objective.{case}.{seam}", value)
+
+    with torch.no_grad():
+        for case, eps, timestep, x_t, condition, w in cases:
+            v = predict(x_t, timestep, condition)
+            put(f"objective.{case}.v_released", v)
+            put(f"objective.{case}.loss_released", loss_of(v, x0 - eps, w).reshape(1))
+            put(f"objective.{case}.loss_control_released", loss_of(v, eps - x0, w).reshape(1))
+        fixed = torch.tensor([0.25, 0.5, 0.75])
+        losses, controls = [], []
+        for index, value in enumerate(fixed):
+            eps = torch.randn(x0.shape, generator=torch.Generator().manual_seed(200 + index))
+            timestep = scheduler._sigma_to_t(value.reshape(1))
+            v = predict(noised(x0, eps, timestep), timestep, cond)
+            put(f"objective.sign.eps{index}", eps)
+            losses.append(loss_of(v, x0 - eps, torch.ones(1)))
+            controls.append(loss_of(v, eps - x0, torch.ones(1)))
+        put("objective.sign.sigma", fixed)
+        put("objective.sign.loss", torch.stack(losses))
+        put("objective.sign.loss_control", torch.stack(controls))
+        print(f"triposg objective sign: loss {[f'{x:.4f}' for x in losses]} against control "
+              f"{[f'{x:.4f}' for x in controls]}")
+        encoded = _triposg_optional_record("IK_PARITY_TRIPOSG_VAE")
+        if encoded is None:
+            print("triposg objective: IK_PARITY_TRIPOSG_VAE does not resolve; the encoded-surface check is skipped")
+        else:
+            shape = encoded["posterior.mean"]
+            del encoded
+            eps = torch.randn(shape.shape, generator=torch.Generator().manual_seed(300))
+            timestep = scheduler._sigma_to_t(torch.tensor([0.5]))
+            x_t = noised(shape, eps, timestep)
+            v = predict(x_t, timestep, torch.zeros_like(cond))
+            for seam, value in (("x0", shape), ("eps", eps), ("x_t", x_t), ("v", v),
+                                ("loss", loss_of(v, shape - eps, torch.ones(1)).reshape(1)),
+                                ("loss_control", loss_of(v, eps - shape, torch.ones(1)).reshape(1))):
+                put(f"objective.vae.{seam}", value)
+
+    transformer.add_adapter(LoraConfig(r=4, lora_alpha=4, init_lora_weights=True,
+                                       target_modules=["to_q", "to_k", "to_v", "to_out.0"]))
+    generator = torch.Generator().manual_seed(5)
+    lora = [(name, parameter) for name, parameter in sorted(transformer.named_parameters()) if ".lora_" in name]
+    with torch.no_grad():
+        for name, parameter in lora:
+            parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.02)
+            put(f"lora_init.{name}", parameter)
+    full = {name: parameter for name, parameter in transformer.named_parameters()
+            if name in ("proj_out.weight", "blocks.20.ff.net.2.weight")}
+    for parameter in full.values():
+        parameter.requires_grad_(True)
+    watched = [(name, parameter) for name, parameter in lora
+               if name.startswith(("blocks.0.", "blocks.10.", "blocks.20."))] + sorted(full.items())
+    transformer.train()
+    transformer.enable_gradient_checkpointing()
+    optimizer = torch.optim.AdamW([parameter for _, parameter in lora], lr=5e-5, betas=(0.9, 0.999),
+                                  weight_decay=0.01)
+    by_name = {case[0]: case for case in cases}
+    for case in ("drop", "cond"):
+        _, eps, timestep, x_t, condition, w = by_name[case]
+        optimizer.zero_grad(set_to_none=True)
+        for parameter in full.values():
+            parameter.grad = None
+        v = predict(x_t, timestep, condition)
+        loss = loss_of(v, x0 - eps, w)
+        loss.backward()
+        put(f"objective.{case}.v", v)
+        put(f"objective.{case}.loss", loss.reshape(1))
+        for name, parameter in watched:
+            put(f"grad.{case}.{name}", parameter.grad)
+        del v
+        gc.collect()
+    total = torch.nn.utils.clip_grad_norm_([parameter for _, parameter in lora], 1.0)
+    put("objective.clip.total_norm", total.reshape(1))
+    optimizer.step()
+    for name, parameter in watched:
+        if ".lora_" in name:
+            put(f"lora_after_step.{name}", parameter)
+    print(f"triposg objective: loss cond {float(extra['objective.cond.loss']):.6f}, "
+          f"drop {float(extra['objective.drop.loss']):.6f}, clipped norm {float(total):.6f}")
+    _triposg_finish(extra)
+    return extra["objective.cond.loss"].clone()
+
+
+CHECKPOINT_MODELS["triposg_objective"] = run_triposg_objective
+
+
+def _triposg_float64():
+    """Float64 forms of the steps the reference computes in float32 regardless of its input: diffusers'
+    `FP32LayerNorm` and `RMSNorm` variance, the timestep sinusoid, and transformers' DINOv2 position-table
+    interpolation. Each applies only to float64 input, so float32 runs keep the reference's own path."""
+    if globals().get("_TRIPOSG_FLOAT64"):
+        return
+    globals()["_TRIPOSG_FLOAT64"] = True
+    import torch.nn.functional as F
+    from diffusers.models import embeddings as diffusers_embeddings
+    from diffusers.models import normalization
+    from transformers.models.dinov2 import modeling_dinov2
+
+    layer_norm = normalization.FP32LayerNorm.forward
+
+    def fp32_layer_norm(self, inputs):
+        if inputs.dtype != torch.float64:
+            return layer_norm(self, inputs)
+        return F.layer_norm(inputs, self.normalized_shape, self.weight, self.bias, self.eps)
+
+    rms_norm = normalization.RMSNorm.forward
+
+    def float64_rms_norm(self, hidden_states):
+        if hidden_states.dtype != torch.float64:
+            return rms_norm(self, hidden_states)
+        hidden_states = hidden_states * torch.rsqrt(hidden_states.pow(2).mean(-1, keepdim=True) + self.eps)
+        return hidden_states if self.weight is None else hidden_states * self.weight
+
+    timestep_embedding = diffusers_embeddings.get_timestep_embedding
+
+    def float64_timestep_embedding(timesteps, embedding_dim, flip_sin_to_cos=False, downscale_freq_shift=1,
+                                   scale=1, max_period=10000):
+        if timesteps.dtype != torch.float64:
+            return timestep_embedding(timesteps, embedding_dim, flip_sin_to_cos, downscale_freq_shift, scale,
+                                      max_period)
+        half = embedding_dim // 2
+        exponent = -math.log(max_period) * torch.arange(half, dtype=torch.float64) / (half - downscale_freq_shift)
+        emb = scale * (timesteps[:, None] * torch.exp(exponent)[None, :])
+        emb = torch.cat([torch.sin(emb), torch.cos(emb)], dim=-1)
+        if flip_sin_to_cos:
+            emb = torch.cat([emb[:, half:], emb[:, :half]], dim=-1)
+        if embedding_dim % 2 == 1:
+            emb = F.pad(emb, (0, 1, 0, 0))
+        return emb
+
+    interpolate = modeling_dinov2.Dinov2Embeddings.interpolate_pos_encoding
+
+    def float64_interpolate(self, embeddings, height, width):
+        table = self.position_embeddings
+        positions = table.shape[1] - 1
+        if table.dtype != torch.float64 or (embeddings.shape[1] - 1 == positions and height == width):
+            return interpolate(self, embeddings, height, width)
+        side = int(positions ** 0.5)
+        patch = table[:, 1:].reshape(1, side, side, -1).permute(0, 3, 1, 2)
+        patch = F.interpolate(patch, size=(height // self.patch_size, width // self.patch_size), mode="bicubic",
+                              align_corners=False)
+        return torch.cat((table[:, :1], patch.permute(0, 2, 3, 1).reshape(1, -1, table.shape[-1])), dim=1)
+
+    normalization.FP32LayerNorm.forward = fp32_layer_norm
+    normalization.RMSNorm.forward = float64_rms_norm
+    diffusers_embeddings.get_timestep_embedding = float64_timestep_embedding
+    modeling_dinov2.Dinov2Embeddings.interpolate_pos_encoding = float64_interpolate
+
+
+def _triposg_floor(checkpoint, part):
+    """The reference's own float32-against-float64 spread at the seams the TripoSG tests compare: its code
+    rerun in float64 (`_triposg_float64`, the networks widened by `_trellis_widen`) on the inputs a float32
+    record holds. Each seam's float64 result is recorded as its float32 rounding under the record's name and
+    the float32 residual under `<name>.residual`, and its floor (`_trellis_separation` of the float32 record
+    against the float64 result) is printed. A part fits one run's time and memory:
+      - "main" (IK_PARITY_TRIPOSG): DINOv2 from `dino.pixel_values` (`dino.pos`, `dino.embeddings`,
+        `dino.layer{0,11,23}`, `cond`); the decoder from `latents_final` on the fixed query set
+        (`post_quant`, `kv`, `cross_k`, `cross_v`, `probe.embed`, `probe.logits`) and on the level-0 grid
+        (`level0.logits`); and, when IK_PARITY_TRIPOSG_VAE resolves, the encoder from its recorded `vae.x_q`
+        and `vae.x_kv` (`enc.*`, `quant`) and the decode of `posterior.sample` (`vae.decode.logits`);
+      - "dit" (IK_PARITY_TRIPOSG): the transformer's recorded calls (`callK.out`, from `callK.x`, `callK.t`,
+        and `cond2`) and call 0's inner seams;
+      - "sampling" (IK_PARITY_TRIPOSG): the 50-step guided chain from `noise`, first in float32
+        (checked against `latents_final`, kept as `latents_final.steps32`), then in float64 (`latents_final`,
+        every step's latents as `latents_final.steps`);
+      - "scribble" (IK_PARITY_TRIPOSG_SCRIBBLE, `checkpoint` the scribble release): the CLIP text tower from
+        `tokens`, DINOv2 from `dino.pixel_values`, the transformer's recorded calls with call 0's conditions
+        (`call0.cond`, `call0.cond2`) and the record's confidences, and the decoder seams on the fixed query
+        set from `latents_final`;
+      - "scribble_sampling" (IK_PARITY_TRIPOSG_SCRIBBLE, `checkpoint` the scribble release): the 16-step chain
+        without guidance from `noise`, on call 0's conditions at the record's confidences, recorded as
+        "sampling" records the guided chain;
+      - "objective" (IK_PARITY_TRIPOSG_OBJECTIVE, with IK_PARITY_TRIPOSG's `cond`): `run_triposg_objective`
+        from its recorded inputs (`objective.x0`, `objective.t`, the weights, each case's `eps`, the sign and
+        encoded-surface draws, and `lora_init.*`): the noised latents (1 − t / 1000) x0 + (t / 1000) eps, the
+        released transformer's velocities and losses, the LoRA backward of "drop" and then "cond" with
+        gradient checkpointing and each case's velocity under the adapters (`objective.<case>.v`), the clipped
+        norm of "cond"'s LoRA gradients, and one AdamW step.
+      - "attention" (IK_PARITY_TRIPOSG_OBJECTIVE, with IK_PARITY_TRIPOSG's `cond`): case "cond"'s LoRA backward
+        rerun in float32 as the objective record ran it, each watched gradient's largest difference from the
+        record printed, with block 20's self- and cross-attention captured at `scaled_dot_product_attention`:
+        its inputs and the gradient arriving at its output (`attention.<attn>.input.{q,k,v,d_out}`), torch's
+        output and gradients (`attention.<attn>.reference.{out,d_q,d_k,d_v}`), and the float64 attention and
+        its backward on those same inputs (`attention.<attn>.{out,d_q,d_k,d_v}`), the floor of the attention
+        backward alone.
+      - "chain" (IK_PARITY_TRIPOSG_OBJECTIVE, with IK_PARITY_TRIPOSG's `cond`): case "cond"'s LoRA forward and
+        backward, once in float32 as the objective record ran it (each watched gradient's largest difference
+        from the record printed) and once in float64 from the float64 noised latents. Each block's output and
+        `norm_out`'s, and the gradient arriving at each (`chain.block<i>`, `chain.block<i>.grad`,
+        `chain.norm_out`, `chain.norm_out.grad`), are recorded with each token axis cut to the first
+        `TRIPOSG_CHAIN_TOKENS` tokens: the float32 values under `<seam>.reference` and the float64 values as
+        above. Each seam's floor over the whole tensor is printed beside the recorded one.
+      - "inner" (as "chain"): the same two passes, recording the last block's steps as "chain" records the
+        blocks (`inner.block20.<step>` and `.grad`): `skip_norm`, `norm1` to `norm3`, each attention's output
+        and its `to_q`, `to_k`, and `to_v` projections with their LoRA down-projections (`.lora_A`), the
+        inputs and output of each attention's `scaled_dot_product_attention` (`attn<i>.sdpa.{q,k,v,out}`), and
+        the feed-forward's projection, its GELU, and its output (`ff.proj`, `ff.act`, `ff`).
+      - "block" (as "chain"): the last block alone on the inputs torch's float32 pass gave it. The float32 pass
+        keeps the block's input, its long skip, and the gradient arriving at its output
+        (`block.input.{hidden,skip,d_out}`); the block then runs once in float32 and once in float64 on those
+        inputs under the record's adapters, each run printing the float32 run's largest difference from the
+        record's watched gradients. Recorded as above, the float32 values under `<seam>.reference`: its output
+        (`block.out`), the gradients of its input and skip (`block.hidden.grad`, `block.skip.grad`), and of each
+        trained parameter (`block.grad.<parameter>`), whole. These floors hold the block's own arithmetic.
+    A tensor of at most 8 elements prints its largest relative error, and an array that is zero in both the
+    record and the float64 result prints 0. The float64 decodes take the query points 8192 at a time; each point's logit is independent of its chunk."""
+    import gc
+    import re
+    from safetensors.torch import load_file
+    _triposg_reference()
+    from triposg.models.autoencoders import TripoSGVAEModel
+    from triposg.models.transformers import TripoSGDiTModel
+    scribble = part in ("scribble", "scribble_sampling")
+    key = {"objective": "IK_PARITY_TRIPOSG_OBJECTIVE", "attention": "IK_PARITY_TRIPOSG_OBJECTIVE",
+           "chain": "IK_PARITY_TRIPOSG_OBJECTIVE", "inner": "IK_PARITY_TRIPOSG_OBJECTIVE",
+           "block": "IK_PARITY_TRIPOSG_OBJECTIVE"}.get(
+        part, "IK_PARITY_TRIPOSG_SCRIBBLE" if scribble else "IK_PARITY_TRIPOSG")
+    decoder_reads = ("post_quant", "kv", "cross_k", "cross_v", "probe.")
+    reads = {"main": ("dino.", "cond", "latents_final", "level0.logits") + decoder_reads,
+             "dit": ("call", "cond2"), "sampling": ("noise", "timesteps", "sigmas", "cond", "latents_final"),
+             "scribble": ("clip.", "tokens", "dino.", "cond_image", "confidence.", "call", "latents_final")
+             + decoder_reads,
+             "scribble_sampling": ("noise", "timesteps", "sigmas", "call0.cond", "confidence.", "latents_final"),
+             "objective": ("objective.", "lora_init.", "grad.", "lora_after_step."),
+             "attention": ("objective.", "lora_init.", "grad.cond."),
+             "chain": ("objective.", "lora_init.", "grad.cond."),
+             "inner": ("objective.", "lora_init.", "grad.cond."),
+             "block": ("objective.", "lora_init.", "grad.cond.")}[part]
+    record = {k: v.double() if v.is_floating_point() else v for k, v in load_file(_trellis_setting(key)).items()
+              if k.startswith(reads)}
+    extra = {}
+    floors = {}
+
+    def put(seam, value, recorded=None):
+        exact = value.detach().double()
+        extra[seam] = exact.float()
+        extra[seam + ".residual"] = (exact - exact.float().double()).float()
+        reference = (recorded if recorded is not None else record)[seam].double()
+        if exact.numel() <= 8:
+            floors[seam] = ((reference.reshape(-1) - exact.reshape(-1)).abs() / exact.reshape(-1).abs()).max().item()
+            print(f"triposg floor {seam}: largest relative error {floors[seam]:.4e}")
+        elif not exact.any() and not reference.any():
+            floors[seam] = 0.0
+            print(f"triposg floor {seam}: zero in the record and the float64 result")
+        else:
+            floors[seam] = _trellis_separation(reference, exact)
+            print(f"triposg floor {seam}: {floors[seam]:.4e}")
+
+    def hooked(module, seam, pick=lambda output: output):
+        return module.register_forward_hook(lambda m, i, o: put(seam, pick(o)))
+
+    def scribble_scales():
+        return {"cross_attention_scale": float(record["confidence.prompt"]),
+                "cross_attention_2_scale": float(record["confidence.scribble"])}
+
+    def chain(transformer, precision):
+        latents = record["noise"].to(precision)
+        timesteps, sigmas = record["timesteps"].to(precision), record["sigmas"].to(precision)
+        if scribble:
+            text, image = record["call0.cond"].to(precision), record["call0.cond2"].to(precision)
+        else:
+            cond = record["cond"].to(precision)
+            condition = torch.cat([torch.zeros_like(cond), cond])
+        steps = []
+        with torch.no_grad():
+            for index in range(timesteps.shape[0]):
+                if scribble:
+                    guided = transformer(latents, timesteps[index].expand(1), encoder_hidden_states=text,
+                                         encoder_hidden_states_2=image, attention_kwargs=scribble_scales(),
+                                         return_dict=False)[0]
+                else:
+                    velocity = transformer(torch.cat([latents] * 2), timesteps[index].expand(2),
+                                           encoder_hidden_states=condition, return_dict=False)[0]
+                    unconditional, conditional = velocity.chunk(2)
+                    guided = unconditional + TRIPOSG_GUIDANCE * (conditional - unconditional)
+                latents = (latents.to(precision) + (sigmas[index] - sigmas[index + 1]) * guided).to(guided.dtype)
+                steps.append(latents[0])
+        return latents, torch.stack(steps)
+
+    def dino_seams(model):
+        _triposg_float64()
+        model = _trellis_widen(model)
+        handles = [hooked(model.embeddings, "dino.embeddings")]
+        for index in (0, 11, 23):
+            handles.append(hooked(model.encoder.layer[index], f"dino.layer{index}",
+                                  lambda output: output[0] if isinstance(output, tuple) else output))
+        interpolate = model.embeddings.interpolate_pos_encoding
+
+        def recorded_interpolate(*args, **kwargs):
+            table = interpolate(*args, **kwargs)
+            put("dino.pos", table)
+            return table
+
+        model.embeddings.interpolate_pos_encoding = recorded_interpolate
+        with torch.no_grad():
+            hidden = model(record["dino.pixel_values"]).last_hidden_state
+        for handle in handles:
+            handle.remove()
+        return hidden
+
+    def decoder_seams(vae, latents, prefix, grid=False):
+        decoder = vae.decoder
+        handles = [hooked(vae.post_quant, f"{prefix}post_quant"), hooked(decoder.blocks[-2], f"{prefix}kv"),
+                   hooked(decoder.blocks[-1].attn2.to_k, f"{prefix}cross_k"),
+                   hooked(decoder.blocks[-1].attn2.to_v, f"{prefix}cross_v"),
+                   hooked(vae.embedder, f"{prefix}probe.embed", lambda output: output[0])]
+        with torch.no_grad():
+            put(f"{prefix}probe.logits", vae.decode(latents, record[f"{prefix}probe.points"][None],
+                                                    num_chunks=8192).sample[0])
+            for handle in handles:
+                handle.remove()
+            if grid:
+                axis = torch.from_numpy(np.linspace(-1.005, 1.005, 64, dtype=np.float32)).double()
+                points = torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), dim=-1).reshape(1, -1, 3)
+                put("level0.logits", vae.decode(latents, points, num_chunks=8192).sample.reshape(64, 64, 64))
+
+    def transformer_seams(transformer, first, second=None, prefix_inner="call0."):
+        handles = []
+        for seam, module, pick in (("temb", transformer.time_proj, lambda output: output.unsqueeze(1)),
+                                   ("proj_in", transformer.proj_in, None),
+                                   ("block11.skip", transformer.blocks[11].skip_norm, None),
+                                   ("norm_out", transformer.norm_out, None)):
+            handles.append(hooked(module, prefix_inner + seam, pick or (lambda output: output)))
+        for index in (0, 9, 10, 11, 20):
+            handles.append(hooked(transformer.blocks[index], f"{prefix_inner}block{index}"))
+        attention_kwargs = scribble_scales() if scribble else None
+        with torch.no_grad():
+            calls = sorted((name[:-2] for name in record if re.fullmatch(r"call\d+\.x", name)),
+                           key=lambda call: int(call[4:]))
+            for call in calls:
+                prefix = f"{call}."
+                out = transformer(record[prefix + "x"], record[prefix + "t"], encoder_hidden_states=first,
+                                  encoder_hidden_states_2=second, attention_kwargs=attention_kwargs,
+                                  return_dict=False)[0]
+                if call == "call0":
+                    for handle in handles:
+                        handle.remove()
+                put(prefix + "out", out)
+
+    if part == "main":
+        from transformers import Dinov2Model
+        put("cond", dino_seams(Dinov2Model.from_pretrained(os.path.join(checkpoint, "image_encoder_dinov2"))))
+        gc.collect()
+        vae = _trellis_widen(TripoSGVAEModel.from_pretrained(checkpoint, subfolder="vae").eval())
+        decoder_seams(vae, record["latents_final"], "", grid=True)
+        encoded = _triposg_optional_record("IK_PARITY_TRIPOSG_VAE")
+        if encoded is None:
+            print("triposg floor: IK_PARITY_TRIPOSG_VAE does not resolve; the encoder seams are skipped")
+        else:
+            encoded = {k: v.double() if v.is_floating_point() else v for k, v in encoded.items()}
+            encoder = vae.encoder
+            handles = [encoder.blocks[0].register_forward_hook(lambda m, i, o: put("enc.block0", o, encoded)),
+                       encoder.blocks[8].register_forward_hook(lambda m, i, o: put("enc.block8", o, encoded))]
+            with torch.no_grad():
+                hidden = encoder(encoded["vae.x_q"], encoded["vae.x_kv"])
+                put("enc.norm_out", hidden, encoded)
+                put("quant", vae.quant(hidden), encoded)
+                points = encoded["probe.points"][None]
+                put("vae.decode.logits", vae.decode(encoded["posterior.sample"], points,
+                                                    num_chunks=8192).sample[0], encoded)
+            for handle in handles:
+                handle.remove()
+    elif part == "dit":
+        _triposg_float64()
+        transformer = _trellis_widen(TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").eval())
+        transformer_seams(transformer, record["cond2"])
+    elif part in ("sampling", "scribble_sampling"):
+        transformer = TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+        samples, steps = chain(transformer, torch.float32)
+        verdict = "reproduces" if torch.equal(samples, record["latents_final"].float()) else "does not reproduce"
+        print(f"triposg floor latents_final: the float32 chain {verdict} the record")
+        extra["latents_final.steps32"] = steps.float()
+        _triposg_float64()
+        transformer = _trellis_widen(transformer)
+        samples, steps = chain(transformer, torch.float64)
+        put("latents_final", samples)
+        exact = steps.double()
+        extra["latents_final.steps"] = exact.float()
+        extra["latents_final.steps.residual"] = (exact - exact.float().double()).float()
+    elif part == "objective":
+        from peft import LoraConfig
+        _triposg_float64()
+        cond = load_file(_trellis_setting("IK_PARITY_TRIPOSG"))["cond"].double()
+        transformer = _trellis_widen(TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").eval())
+        transformer.requires_grad_(False)
+        x0, t, weight = record["objective.x0"], record["objective.t"], record["objective.weight"]
+
+        def loss_of(v, target, w):
+            return torch.mean((w * (v - target) ** 2).reshape(target.shape[0], -1), 1).mean()
+
+        def noised(sample, eps, timestep):
+            sigma = (timestep / 1000).reshape(-1, *([1] * (sample.dim() - 1)))
+            return (1.0 - sigma) * sample + sigma * eps
+
+        def predict(x_t, timestep, condition):
+            return transformer(x_t, timestep, encoder_hidden_states=condition, return_dict=False)[0]
+
+        cases = {}
+        for index, case in enumerate(("cond", "drop")):
+            eps, timestep = record[f"objective.{case}.eps"], t[index:index + 1]
+            x_t = noised(x0, eps, timestep)
+            put(f"objective.{case}.x_t", x_t)
+            cases[case] = (eps, timestep, x_t, torch.zeros_like(cond) if case == "drop" else cond,
+                           weight[index:index + 1])
+        with torch.no_grad():
+            for case, (eps, timestep, x_t, condition, w) in cases.items():
+                v = predict(x_t, timestep, condition)
+                put(f"objective.{case}.v_released", v)
+                put(f"objective.{case}.loss_released", loss_of(v, x0 - eps, w).reshape(1))
+                put(f"objective.{case}.loss_control_released", loss_of(v, eps - x0, w).reshape(1))
+            losses, controls = [], []
+            for index, level in enumerate(record["objective.sign.sigma"]):
+                eps, timestep = record[f"objective.sign.eps{index}"], (level * 1000).reshape(1)
+                v = predict(noised(x0, eps, timestep), timestep, cond)
+                losses.append(loss_of(v, x0 - eps, torch.ones(1, dtype=torch.float64)))
+                controls.append(loss_of(v, eps - x0, torch.ones(1, dtype=torch.float64)))
+            put("objective.sign.loss", torch.stack(losses))
+            put("objective.sign.loss_control", torch.stack(controls))
+            if "objective.vae.x0" in record:
+                shape, eps = record["objective.vae.x0"], record["objective.vae.eps"]
+                timestep = torch.tensor([500.0], dtype=torch.float64)
+                x_t = noised(shape, eps, timestep)
+                v = predict(x_t, timestep, torch.zeros_like(cond))
+                ones = torch.ones(1, dtype=torch.float64)
+                for seam, value in (("x_t", x_t), ("v", v), ("loss", loss_of(v, shape - eps, ones).reshape(1)),
+                                    ("loss_control", loss_of(v, eps - shape, ones).reshape(1))):
+                    put(f"objective.vae.{seam}", value)
+
+        transformer.add_adapter(LoraConfig(r=4, lora_alpha=4, init_lora_weights=True,
+                                           target_modules=["to_q", "to_k", "to_v", "to_out.0"]))
+        lora = [(name, parameter) for name, parameter in sorted(transformer.named_parameters()) if ".lora_" in name]
+        assert len(lora) == sum(1 for name in record if name.startswith("lora_init.")), "the record's LoRA set"
+        with torch.no_grad():
+            for name, parameter in lora:
+                parameter.data = record[f"lora_init.{name}"].clone()
+        full = {name: parameter for name, parameter in transformer.named_parameters()
+                if name in ("proj_out.weight", "blocks.20.ff.net.2.weight")}
+        for parameter in full.values():
+            parameter.requires_grad_(True)
+        watched = [(name, parameter) for name, parameter in lora
+                   if name.startswith(("blocks.0.", "blocks.10.", "blocks.20."))] + sorted(full.items())
+        transformer.train()
+        transformer.enable_gradient_checkpointing()
+        optimizer = torch.optim.AdamW([parameter for _, parameter in lora], lr=5e-5, betas=(0.9, 0.999),
+                                      weight_decay=0.01)
+        for case in ("drop", "cond"):
+            eps, timestep, x_t, condition, w = cases[case]
+            optimizer.zero_grad(set_to_none=True)
+            for parameter in full.values():
+                parameter.grad = None
+            v = predict(x_t, timestep, condition)
+            loss = loss_of(v, x0 - eps, w)
+            loss.backward()
+            put(f"objective.{case}.v", v.detach())
+            put(f"objective.{case}.loss", loss.detach().reshape(1))
+            for name, parameter in watched:
+                put(f"grad.{case}.{name}", parameter.grad)
+            del v
+            gc.collect()
+        total = torch.nn.utils.clip_grad_norm_([parameter for _, parameter in lora], 1.0)
+        put("objective.clip.total_norm", total.reshape(1))
+        optimizer.step()
+        for name, parameter in watched:
+            if ".lora_" in name:
+                put(f"lora_after_step.{name}", parameter)
+    elif part == "scribble":
+        from transformers import CLIPTextModelWithProjection, Dinov2Model
+        _triposg_float64()
+        clip = _trellis_widen(CLIPTextModelWithProjection.from_pretrained(os.path.join(checkpoint, "text_encoder"),
+                                                                          torch_dtype=torch.float32).eval())
+        previous = torch.get_default_dtype()
+        # transformers fills CLIP's causal mask with the float64 minimum in the default dtype.
+        torch.set_default_dtype(torch.float64)
+        try:
+            with torch.no_grad():
+                put("clip.last_hidden_state", clip(record["tokens"][None].long()).last_hidden_state)
+        finally:
+            torch.set_default_dtype(previous)
+        del clip
+        dino = Dinov2Model.from_pretrained(os.path.join(checkpoint, "image_encoder_dinov2"), torch_dtype=torch.float32)
+        put("cond_image", dino_seams(dino))
+        del dino
+        gc.collect()
+        transformer = _trellis_widen(TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer",
+                                                                     torch_dtype=torch.float32).eval())
+        transformer_seams(transformer, record["call0.cond"], record.get("call0.cond2"))
+        del transformer
+        gc.collect()
+        vae = _trellis_widen(TripoSGVAEModel.from_pretrained(checkpoint, subfolder="vae",
+                                                             torch_dtype=torch.float32).eval())
+        decoder_seams(vae, record["latents_final"], "")
+    elif part == "attention":
+        from peft import LoraConfig
+        cond = load_file(_trellis_setting("IK_PARITY_TRIPOSG"))["cond"].float()
+        transformer = TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+        transformer.requires_grad_(False)
+        transformer.add_adapter(LoraConfig(r=4, lora_alpha=4, init_lora_weights=True,
+                                           target_modules=["to_q", "to_k", "to_v", "to_out.0"]))
+        lora = [(name, parameter) for name, parameter in sorted(transformer.named_parameters()) if ".lora_" in name]
+        with torch.no_grad():
+            for name, parameter in lora:
+                parameter.data = record[f"lora_init.{name}"].float().clone()
+        full = {name: parameter for name, parameter in transformer.named_parameters()
+                if name in ("proj_out.weight", "blocks.20.ff.net.2.weight")}
+        for parameter in full.values():
+            parameter.requires_grad_(True)
+        transformer.train()
+        transformer.enable_gradient_checkpointing()
+        captured, active = {}, [None]
+        functional = torch.nn.functional
+        sdpa = functional.scaled_dot_product_attention
+
+        def capturing(query, key, value, *args, **kwargs):
+            out = sdpa(query, key, value, *args, **kwargs)
+            prefix = f"attention.{active[0]}"
+            if active[0] is None or not torch.is_grad_enabled() or f"{prefix}.q" in captured:
+                return out
+            for seam, tensor in (("q", query), ("k", key), ("v", value), ("out", out)):
+                captured[f"{prefix}.{seam}"] = tensor.detach().contiguous().clone()
+                tensor.register_hook(lambda g, seam=seam: captured.__setitem__(
+                    f"{prefix}.d_{seam}", g.detach().contiguous().clone()))
+            return out
+
+        hooks = []
+        for name in ("attn1", "attn2"):
+            module = getattr(transformer.blocks[20], name)
+            hooks.append(module.register_forward_pre_hook(lambda m, i, name=name: active.__setitem__(0, name)))
+            hooks.append(module.register_forward_hook(lambda m, i, o: active.__setitem__(0, None)))
+        functional.scaled_dot_product_attention = capturing
+        try:
+            x0, eps, w = record["objective.x0"].float(), record["objective.cond.eps"].float(), record["objective.weight"][:1].float()
+            v = transformer(record["objective.cond.x_t"].float(), record["objective.t"][:1].float(),
+                            encoder_hidden_states=cond, return_dict=False)[0]
+            torch.mean((w * (v - (x0 - eps)) ** 2).reshape(1, -1), 1).mean().backward()
+        finally:
+            functional.scaled_dot_product_attention = sdpa
+            for hook in hooks:
+                hook.remove()
+        named = dict(transformer.named_parameters())
+        for seam in sorted(k for k in record if k.startswith("grad.cond.")):
+            difference = (named[seam[len("grad.cond."):]].grad.double() - record[seam]).abs().max().item()
+            print(f"triposg attention rerun {seam}: largest difference from the record {difference:.3e}")
+        for name in ("attn1", "attn2"):
+            prefix = f"attention.{name}"
+            inputs = {seam: captured[f"{prefix}.{seam}"].double() for seam in ("q", "k", "v", "d_out")}
+            for seam, value in inputs.items():
+                extra[f"{prefix}.input.{seam}"] = value.float()
+            wide = [inputs[seam].clone().requires_grad_(True) for seam in ("q", "k", "v")]
+            out = sdpa(*wide)
+            out.backward(inputs["d_out"])
+            recorded = {f"{prefix}.{seam}": captured[f"{prefix}.{seam}"] for seam in ("out", "d_q", "d_k", "d_v")}
+            for seam, value in (("out", out), ("d_q", wide[0].grad), ("d_k", wide[1].grad), ("d_v", wide[2].grad)):
+                extra[f"{prefix}.reference.{seam}"] = recorded[f"{prefix}.{seam}"].float()
+                put(f"{prefix}.{seam}", value, recorded=recorded)
+    elif part in ("chain", "inner", "block"):
+        from peft import LoraConfig
+        cond = load_file(_trellis_setting("IK_PARITY_TRIPOSG"))["cond"]
+        layers = 21
+
+        def chain_modules(transformer):
+            return [(f"block{index}", block) for index, block in enumerate(transformer.blocks)] + [
+                ("norm_out", transformer.norm_out)]
+
+        def inner_modules(transformer):
+            block = transformer.blocks[layers - 1]
+            named = [("skip_norm", block.skip_norm), ("norm1", block.norm1), ("norm2", block.norm2),
+                     ("norm3", block.norm3), ("attn1", block.attn1), ("attn2", block.attn2),
+                     ("ff.proj", block.ff.net[0].proj), ("ff.act", block.ff.net[0]), ("ff", block.ff)]
+            for attn, projections in (("attn1", ("to_q", "to_k", "to_v")), ("attn2", ("to_q", "to_k", "to_v"))):
+                for projection in projections:
+                    module = getattr(getattr(block, attn), projection)
+                    named += [(f"{attn}.{projection}", module), (f"{attn}.{projection}.lora_A", module.lora_A["default"])]
+            return [(f"block{layers - 1}.{name}", module) for name, module in named]
+
+        sequence = record["objective.x0"].shape[1] + 1
+
+        def head(tensor):
+            for axis, length in enumerate(tensor.shape):
+                if length == sequence:
+                    tensor = tensor.narrow(axis, 0, TRIPOSG_CHAIN_TOKENS)
+            return tensor.contiguous()
+
+        def adapted(precision):
+            transformer = TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer")
+            if precision == torch.float64:
+                _triposg_float64()
+                transformer = _trellis_widen(transformer)
+            else:
+                transformer = transformer.float()
+            transformer.eval().requires_grad_(False)
+            assert len(transformer.blocks) == layers, "the release's block count"
+            transformer.add_adapter(LoraConfig(r=4, lora_alpha=4, init_lora_weights=True,
+                                               target_modules=["to_q", "to_k", "to_v", "to_out.0"]))
+            with torch.no_grad():
+                for name, parameter in transformer.named_parameters():
+                    if ".lora_" in name:
+                        parameter.data = record[f"lora_init.{name}"].to(precision).clone()
+            for name, parameter in transformer.named_parameters():
+                if name in ("proj_out.weight", "blocks.20.ff.net.2.weight"):
+                    parameter.requires_grad_(True)
+            transformer.train()
+            transformer.enable_gradient_checkpointing()
+            return transformer
+
+        def chained(precision):
+            transformer = adapted(precision)
+            captured = {}
+
+            def keep(seam, tensor):
+                if seam in captured:
+                    return
+                captured[seam] = tensor.detach().clone()
+                tensor.register_hook(lambda g: captured.__setitem__(f"{seam}.grad", g.detach().clone()))
+
+            def capture(seam):
+                def hook(module, inputs, output):
+                    if torch.is_grad_enabled():
+                        keep(seam, output)
+                return hook
+
+            modules = {"chain": chain_modules, "inner": inner_modules}.get(part, lambda transformer: [])
+            handles = [module.register_forward_hook(capture(seam)) for seam, module in modules(transformer)]
+            if part == "block":
+                def entering(module, args, kwargs):
+                    if torch.is_grad_enabled() and "block.input.hidden" not in captured:
+                        captured["block.input.hidden"] = args[0].detach().clone()
+                        captured["block.input.skip"] = (args[5] if len(args) > 5 else kwargs["skip"]).detach().clone()
+
+                last = transformer.blocks[layers - 1]
+                handles += [last.register_forward_pre_hook(entering, with_kwargs=True),
+                            last.register_forward_hook(capture("block.output"))]
+            functional = torch.nn.functional
+            sdpa = functional.scaled_dot_product_attention
+            if part == "inner":
+                active = [None]
+
+                def capturing(query, key, value, *args, **kwargs):
+                    out = sdpa(query, key, value, *args, **kwargs)
+                    if active[0] is not None and torch.is_grad_enabled():
+                        for seam, tensor in (("q", query), ("k", key), ("v", value), ("out", out)):
+                            keep(f"block{layers - 1}.{active[0]}.sdpa.{seam}", tensor)
+                    return out
+
+                for name in ("attn1", "attn2"):
+                    module = getattr(transformer.blocks[layers - 1], name)
+                    handles.append(module.register_forward_pre_hook(lambda m, i, name=name: active.__setitem__(0, name)))
+                    handles.append(module.register_forward_hook(lambda m, i, o: active.__setitem__(0, None)))
+                functional.scaled_dot_product_attention = capturing
+            x0, eps = record["objective.x0"].to(precision), record["objective.cond.eps"].to(precision)
+            t, w = record["objective.t"][:1].to(precision), record["objective.weight"][:1].to(precision)
+            if precision == torch.float64:
+                sigma = (t / 1000).reshape(-1, *([1] * (x0.dim() - 1)))
+                x_t = (1.0 - sigma) * x0 + sigma * eps
+            else:
+                x_t = record["objective.cond.x_t"].float()
+            try:
+                v = transformer(x_t, t, encoder_hidden_states=cond.to(precision), return_dict=False)[0]
+                torch.mean((w * (v - (x0 - eps)) ** 2).reshape(1, -1), 1).mean().backward()
+            finally:
+                functional.scaled_dot_product_attention = sdpa
+                for handle in handles:
+                    handle.remove()
+            if precision == torch.float32:
+                named = dict(transformer.named_parameters())
+                for seam in sorted(k for k in record if k.startswith("grad.cond.")):
+                    difference = (named[seam[len("grad.cond."):]].grad.double() - record[seam]).abs().max().item()
+                    print(f"triposg {part} rerun {seam}: largest difference from the record {difference:.3e}")
+                del named
+            del transformer, v
+            gc.collect()
+            return captured
+
+        def alone(precision, inputs):
+            transformer = adapted(precision)
+            block = transformer.blocks[layers - 1]
+            hidden = inputs["hidden"].detach().to(precision).requires_grad_(True)
+            skip = inputs["skip"].detach().to(precision).requires_grad_(True)
+            out = block(hidden, encoder_hidden_states=cond.to(precision), skip=skip)
+            out.backward(inputs["d_out"].to(precision))
+            results = {"out": out.detach(), "hidden.grad": hidden.grad.detach().clone(),
+                       "skip.grad": skip.grad.detach().clone()}
+            for name, parameter in block.named_parameters():
+                if parameter.requires_grad:
+                    results[f"grad.{name}"] = parameter.grad.detach().clone()
+            del transformer, block, out
+            gc.collect()
+            return results
+
+        if part == "block":
+            captured = chained(torch.float32)
+            inputs = {"hidden": captured["block.input.hidden"], "skip": captured["block.input.skip"],
+                      "d_out": captured["block.output.grad"]}
+            for name, value in inputs.items():
+                extra[f"block.input.{name}"] = value.float()
+            single = alone(torch.float32, inputs)
+            difference = (single["out"].double() - captured["block.output"].double()).abs().max().item()
+            print(f"triposg block alone out: largest difference from the full pass {difference:.3e}")
+            for name in sorted(single):
+                seam = f"grad.cond.blocks.{layers - 1}.{name[len('grad.'):]}"
+                if name.startswith("grad.") and seam in record:
+                    difference = (single[name].double() - record[seam]).abs().max().item()
+                    print(f"triposg block alone {seam}: largest difference from the record {difference:.3e}")
+            del captured
+            wide = alone(torch.float64, inputs)
+            assert sorted(single) == sorted(wide), "the two runs returned different seams"
+            for name in sorted(single):
+                label = f"block.{name}"
+                extra[f"{label}.reference"] = single[name].float()
+                put(label, wide[name], recorded={label: single[name]})
+                print(f"triposg block {label}: magnitude {wide[name].abs().mean().item():.4e}, "
+                      f"shape {list(single[name].shape)}")
+        else:
+            single = chained(torch.float32)
+            wide = chained(torch.float64)
+            assert sorted(single) == sorted(wide), "the two passes captured different seams"
+            for name in sorted(single):
+                label = f"{part}.{name}"
+                first = head(single[name])
+                extra[f"{label}.reference"] = first.float()
+                put(label, head(wide[name]), recorded={label: first})
+                print(f"triposg {part} {label}: whole-tensor floor {_trellis_separation(single[name], wide[name]):.4e}, "
+                      f"magnitude {wide[name].abs().mean().item():.4e}, shape {list(single[name].shape)}")
+    else:
+        raise ValueError(f"unknown TripoSG floor part {part}")
+    extra["floors"] = torch.tensor([floors[name] for name in sorted(floors)], dtype=torch.float64).float()
+    print("triposg floor order: " + ", ".join(sorted(floors)))
+    _triposg_finish(extra)
+    return next(iter(extra.values())).clone()
+
+
+def run_triposg_floor(image, checkpoint):
+    """`_triposg_floor`'s main part: DINOv2, the decoder and its query seams, and the encoder. `image` unused."""
+    return _triposg_floor(checkpoint, "main")
+
+
+def run_triposg_floor_dit(image, checkpoint):
+    """`_triposg_floor`'s transformer calls. `image` unused."""
+    return _triposg_floor(checkpoint, "dit")
+
+
+def run_triposg_floor_sampling(image, checkpoint):
+    """`_triposg_floor`'s 50-step guided chain. `image` unused."""
+    return _triposg_floor(checkpoint, "sampling")
+
+
+def run_triposg_floor_scribble(image, checkpoint):
+    """`_triposg_floor`'s scribble seams; `checkpoint` is the scribble release. `image` unused."""
+    return _triposg_floor(checkpoint, "scribble")
+
+
+def run_triposg_floor_scribble_sampling(image, checkpoint):
+    """`_triposg_floor`'s scribble chain; `checkpoint` is the scribble release. `image` unused."""
+    return _triposg_floor(checkpoint, "scribble_sampling")
+
+
+CHECKPOINT_MODELS["triposg_floor"] = run_triposg_floor
+CHECKPOINT_MODELS["triposg_floor_dit"] = run_triposg_floor_dit
+CHECKPOINT_MODELS["triposg_floor_sampling"] = run_triposg_floor_sampling
+CHECKPOINT_MODELS["triposg_floor_scribble"] = run_triposg_floor_scribble
+CHECKPOINT_MODELS["triposg_floor_scribble_sampling"] = run_triposg_floor_scribble_sampling
+
+
+def run_triposg_floor_objective(image, checkpoint):
+    """`_triposg_floor`'s training objective; `checkpoint` is the image release. `image` unused."""
+    return _triposg_floor(checkpoint, "objective")
+
+
+CHECKPOINT_MODELS["triposg_floor_objective"] = run_triposg_floor_objective
+
+
+def run_triposg_floor_attention(image, checkpoint):
+    """`_triposg_floor`'s attention backward; `checkpoint` is the image release. `image` unused."""
+    return _triposg_floor(checkpoint, "attention")
+
+
+CHECKPOINT_MODELS["triposg_floor_attention"] = run_triposg_floor_attention
+
+
+def run_triposg_floor_chain(image, checkpoint):
+    """`_triposg_floor`'s block-by-block chain of the objective's backward; `checkpoint` is the image release.
+    `image` unused."""
+    return _triposg_floor(checkpoint, "chain")
+
+
+CHECKPOINT_MODELS["triposg_floor_chain"] = run_triposg_floor_chain
+
+
+def run_triposg_floor_inner(image, checkpoint):
+    """`_triposg_floor`'s steps inside the objective's last block; `checkpoint` is the image release. `image`
+    unused."""
+    return _triposg_floor(checkpoint, "inner")
+
+
+CHECKPOINT_MODELS["triposg_floor_inner"] = run_triposg_floor_inner
+
+
+def run_triposg_floor_block(image, checkpoint):
+    """`_triposg_floor`'s last block alone on the inputs of the objective's float32 pass; `checkpoint` is the
+    image release. `image` unused."""
+    return _triposg_floor(checkpoint, "block")
+
+
+CHECKPOINT_MODELS["triposg_floor_block"] = run_triposg_floor_block
+
+
+# The training objective's order floor reruns `_SUMMATION_RERUNS` with each rerun's (products, moments) orders.
+# The transformer has no convolution: reruns that differ only in their convolution order run once, under the
+# first name, and a convolution-only rerun is torch's own. The products reach every `nn.Linear` and the
+# attention's products, the moments every layer norm, every RMS norm, and the softmax's sum, in the forward and
+# backward passes alike. Each spec is (products, moments, ordered attention and norms).
+_TRIPOSG_TRAINING_RERUNS = []
+for _name, (_products, _moments, _) in _SUMMATION_RERUNS:
+    if (_products, _moments) not in [(None, None)] + [spec[:2] for _, spec in _TRIPOSG_TRAINING_RERUNS]:
+        _TRIPOSG_TRAINING_RERUNS.append((_name, (_products, _moments, True)))
+del _name, _products, _moments
+
+# The linear reruns (`IK_TRIPOSG_ORDERS=linears`) set each linear order on every `nn.Linear` alone and keep
+# torch's attention and norms, whose kernels carry most of the record's own distance from float64.
+_TRIPOSG_LINEAR_RERUNS = [(f"linears.{order}", (order, None, False)) for order in _LINEAR_ORDER]
+
+
+# The orders `_compiled_product` sums: a row's running sums (`sequential`, `split2`–`split8`) or its pairwise tree.
+_COMPILED_ORDERS = ("sequential", "split2", "split4", "split8", "pairwise")
+
+_ORDERED_PRODUCT_SOURCE = r"""
+#include <dispatch/dispatch.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define BLOCK 64
+
+static void running(const float *input, const float *columns, float *total, float *part, long outputs,
+                    const long *bounds, long parts) {
+    for (long p = 0; p < parts; p++) {
+        memset(part, 0, sizeof(float) * outputs);
+        for (long k = bounds[p]; k < bounds[p + 1]; k++) {
+            const float a = input[k], *weights = columns + k * outputs;
+            for (long j = 0; j < outputs; j++) {
+                float product = a * weights[j];
+                part[j] = part[j] + product;
+            }
+        }
+        if (p == 0) {
+            memcpy(total, part, sizeof(float) * outputs);
+        } else {
+            for (long j = 0; j < outputs; j++) {
+                total[j] = total[j] + part[j];
+            }
+        }
+    }
+}
+
+static void pairwise(const float *input, const float *columns, float *total, float *terms, long inner,
+                     long outputs) {
+    for (long j0 = 0; j0 < outputs; j0 += BLOCK) {
+        long width = outputs - j0 < BLOCK ? outputs - j0 : BLOCK;
+        for (long k = 0; k < inner; k++) {
+            for (long j = 0; j < width; j++) {
+                terms[k * BLOCK + j] = input[k] * columns[k * outputs + j0 + j];
+            }
+        }
+        long count = inner;
+        while (count > 1) {
+            if (count % 2) {
+                memset(terms + count * BLOCK, 0, sizeof(float) * BLOCK);
+                count += 1;
+            }
+            for (long i = 0; i < count / 2; i++) {
+                for (long j = 0; j < width; j++) {
+                    terms[i * BLOCK + j] = terms[2 * i * BLOCK + j] + terms[(2 * i + 1) * BLOCK + j];
+                }
+            }
+            count /= 2;
+        }
+        memcpy(total + j0, terms, sizeof(float) * width);
+    }
+}
+
+void ordered_product(const float *rows, const float *columns, float *out, long count, long inner, long outputs,
+                     const long *bounds, long parts) {
+    dispatch_apply((size_t)count, DISPATCH_APPLY_AUTO, ^(size_t row) {
+        const float *input = rows + row * inner;
+        float *total = out + row * outputs;
+        if (parts == 0) {
+            float *terms = malloc(sizeof(float) * BLOCK * (inner + 1));
+            pairwise(input, columns, total, terms, inner, outputs);
+            free(terms);
+        } else {
+            float *part = malloc(sizeof(float) * outputs);
+            running(input, columns, total, part, outputs, bounds, parts);
+            free(part);
+        }
+    });
+}
+"""
+
+_ORDERED_PRODUCT_LIBRARY = []
+
+
+def _ordered_product_library():
+    """`_ORDERED_PRODUCT_SOURCE` built once per process with `cc`. Contraction is off, so each product rounds to
+    float32 before its sum, as torch's float32 `mul` and `add` round. The loop runs one row per Grand Central
+    Dispatch block; each row's sums are independent of the others."""
+    if not _ORDERED_PRODUCT_LIBRARY:
+        import ctypes
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="ordered-product-") as directory:
+            source, binary = os.path.join(directory, "ordered.c"), os.path.join(directory, "ordered.dylib")
+            with open(source, "w") as handle:
+                handle.write(_ORDERED_PRODUCT_SOURCE)
+            subprocess.run(["cc", "-O3", "-ffp-contract=off", "-shared", "-fPIC", "-o", binary, source], check=True)
+            library = ctypes.CDLL(binary)
+        library.ordered_product.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_long] * 3 + [ctypes.c_void_p,
+                                                                                            ctypes.c_long]
+        _ORDERED_PRODUCT_LIBRARY.append(library)
+    return _ORDERED_PRODUCT_LIBRARY[0]
+
+
+def _compiled_product(x, weight, order):
+    """`_ordered_product` for an order of `_COMPILED_ORDERS`, bit for bit, through `_ordered_product_library`."""
+    rows = x.reshape(-1, x.shape[-1]).float().contiguous()
+    columns = weight.float().T.contiguous()
+    parts = 0 if order == "pairwise" else 1 if order == "sequential" else int(order[len("split"):])
+    bounds = torch.linspace(0, rows.shape[1], max(parts, 1) + 1).round().long()
+    total = torch.empty(rows.shape[0], columns.shape[1])
+    _ordered_product_library().ordered_product(rows.data_ptr(), columns.data_ptr(), total.data_ptr(),
+                                               rows.shape[0], rows.shape[1], columns.shape[1], bounds.data_ptr(),
+                                               parts)
+    return total.reshape(x.shape[:-1] + (weight.shape[0],))
+
+
+def _check_compiled_product():
+    """Raises unless `_compiled_product` equals `_ordered_product`, sign bits included, in every order of
+    `_COMPILED_ORDERS` on small cases: random terms, subnormal products, a batch axis, inner and output counts off
+    the dispatch block, and negative zeros."""
+    generator = torch.Generator().manual_seed(0)
+
+    def terms(*shape, scale=1.0):
+        return torch.randn(*shape, generator=generator) * scale
+
+    cases = [(terms(64, 256), terms(256, 256)), (terms(64, 256, scale=1e-20), terms(256, 256, scale=1e-19)),
+             (terms(2, 32, 256), terms(256, 256)), (terms(64, 259), terms(251, 259)), (terms(64, 7), terms(256, 7)),
+             (-torch.zeros(64, 5), terms(256, 5))]
+    for x, weight in cases:
+        for order in _COMPILED_ORDERS:
+            expected, compiled = _ordered_product(x, weight, order), _compiled_product(x, weight, order)
+            if not (torch.equal(expected, compiled) and torch.equal(expected.signbit(), compiled.signbit())):
+                raise RuntimeError(f"_compiled_product differs from _ordered_product in {order} on "
+                                   f"{tuple(x.shape)} · {tuple(weight.shape)}ᵀ")
+
+
+def _training_product(x, weight, order):
+    """`x · weightᵀ` summed in the linear order `order`: `_compiled_product` for an order of `_COMPILED_ORDERS`,
+    `_ordered_product` for the tile orders and `float64`."""
+    if order in _COMPILED_ORDERS:
+        return _compiled_product(x, weight, order)
+    return _ordered_product(x, weight, order)
+
+
+class _OrderedLinear(torch.autograd.Function):
+    """A float32 `nn.Linear` whose three products sum in the linear order `order` (`_training_product`): the
+    output over the input features, the input's gradient over the output features, and the weight's gradient
+    over the tokens. The bias adds after the product: in float32, or in float64 before one rounding for
+    `float64`. The bias's gradient is torch's sum over the tokens."""
+
+    @staticmethod
+    def forward(ctx, x, weight, bias, order):
+        ctx.save_for_backward(x, weight)
+        ctx.order, ctx.biased = order, bias is not None
+        total = _training_product(x, weight, order)
+        if bias is not None:
+            total = total + bias.to(total.dtype)
+        return total.to(x.dtype)
+
+    @staticmethod
+    def backward(ctx, grad):
+        x, weight = ctx.saved_tensors
+        d_x = d_weight = d_bias = None
+        if ctx.needs_input_grad[0]:
+            d_x = _training_product(grad, weight.T, ctx.order).to(grad.dtype)
+        if ctx.needs_input_grad[1]:
+            rows, inputs = grad.reshape(-1, grad.shape[-1]), x.reshape(-1, x.shape[-1])
+            d_weight = _training_product(rows.T, inputs.T, ctx.order).to(weight.dtype)
+        if ctx.biased and ctx.needs_input_grad[2]:
+            d_bias = grad.reshape(-1, grad.shape[-1]).sum(0)
+        return d_x, d_weight, d_bias, None
+
+
+def _row_sum(terms, order):
+    """The float32 sum of `terms` over its last axis in the moment order `order`, `None` for torch's `sum`; a
+    float64 sum rounds once."""
+    if order is None:
+        return terms.sum(-1)
+    return _moment_sum(terms, order).float()
+
+
+def _ordered_mm(a, b, order):
+    """`a @ b` for a [..., M, K] and b [..., K, N], summed over K in the linear order `order` and rounded to
+    float32: torch's float32 matmul for `None`, `_compiled_product` per leading index for an order of
+    `_COMPILED_ORDERS`, `_ordered_matmul` otherwise."""
+    if order is None:
+        return a @ b
+    if order not in _COMPILED_ORDERS:
+        return _ordered_matmul(a, b, order).float()
+    total = a.new_empty(a.shape[:-1] + (b.shape[-1],))
+    for at in itertools.product(*[range(n) for n in a.shape[:-2]]):
+        total[at] = _compiled_product(a[at], b[at].T, order)
+    return total
+
+
+class _OrderedFlashAttention(torch.autograd.Function):
+    """Float32 scaled-dot-product attention, unmasked, as torch's CPU flash kernel computes it: keys in blocks of
+    512 with an online softmax, the backward recomputing each block's weights from the log-sum-exp. `QKᵀ`, `P·V`,
+    and the backward's four products sum in the linear order `products`; the softmax's sum over the keys and the
+    backward's `rowsum(dO · O)` in the moment order `moments`. `None` takes torch's matmul or `sum`."""
+
+    @staticmethod
+    def forward(ctx, query, key, value, products, moments):
+        scale = query.shape[-1] ** -0.5
+        keys = key.transpose(-1, -2)
+        peak = total = accumulated = None
+        for start in range(0, key.shape[-2], 512):
+            scores = _ordered_mm(query, keys[..., start:start + 512].contiguous(), products) * scale
+            block_peak = scores.amax(-1, keepdim=True)
+            new_peak = block_peak if peak is None else torch.maximum(peak, block_peak)
+            weights = torch.exp(scores - new_peak)
+            block_total = _row_sum(weights, moments)[..., None]
+            block_products = _ordered_mm(weights, value[..., start:start + 512, :].contiguous(), products)
+            if peak is None:
+                total, accumulated = block_total, block_products
+            else:
+                correction = torch.exp(peak - new_peak)
+                total = total * correction + block_total
+                accumulated = accumulated * correction + block_products
+            peak = new_peak
+        out = accumulated / total
+        ctx.save_for_backward(query, key, value, out, peak + torch.log(total))
+        ctx.products, ctx.moments = products, moments
+        return out
+
+    @staticmethod
+    def backward(ctx, grad):
+        query, key, value, out, lse = ctx.saved_tensors
+        products, moments = ctx.products, ctx.moments
+        scale = query.shape[-1] ** -0.5
+        grad = grad.contiguous()
+        weights_sum = _row_sum(grad * out, moments)[..., None]
+        d_key, d_value = torch.empty_like(key), torch.empty_like(value)
+        d_query = None
+        for start in range(0, key.shape[-2], 512):
+            keys, values = key[..., start:start + 512, :].contiguous(), value[..., start:start + 512, :].contiguous()
+            weights = torch.exp(_ordered_mm(query, keys.transpose(-1, -2).contiguous(), products) * scale - lse)
+            d_value[..., start:start + 512, :] = _ordered_mm(weights.transpose(-1, -2).contiguous(), grad, products)
+            d_weights = _ordered_mm(grad, values.transpose(-1, -2).contiguous(), products)
+            d_scores = weights * (d_weights - weights_sum)
+            part = _ordered_mm(d_scores, keys, products) * scale
+            d_query = part if d_query is None else d_query + part
+            d_key[..., start:start + 512, :] = _ordered_mm(d_scores.transpose(-1, -2).contiguous(), query,
+                                                           products) * scale
+        return d_query, d_key, d_value, None, None
+
+
+class _OrderedLayerNorm(torch.autograd.Function):
+    """A float32 layer norm over the last axis with its moments summed two-pass in the moment order `order` and
+    formed as torch's CPU kernel forms them: `rstd = 1 / sqrt(var + eps)`, `y = (x · rstd + (−rstd · mean)) · γ
+    + β`. The backward is torch's CPU kernel's: `ds = Σ dy·γ·x`, `db = Σ dy·γ` summed in `order`, then
+    `dx = rstd·dy·γ + b·x + c` with `b = (db·mean − ds)·rstd³/N` and `c = −b·mean − db·rstd/N`. A float64
+    order forms the moments and the backward's sums in float64."""
+
+    @staticmethod
+    def forward(ctx, x, weight, bias, eps, order):
+        count = x.shape[-1]
+        mean = _moment_sum(x, order) / count
+        centered = x.to(mean.dtype) - mean[..., None]
+        variance = (_moment_sum(centered * centered, order) / count).float()
+        mean = mean.float()[..., None]
+        rstd = 1 / torch.sqrt(variance + eps)[..., None]
+        y = x * rstd + (-rstd * mean)
+        if weight is not None:
+            y = y * weight
+        if bias is not None:
+            y = y + bias
+        ctx.save_for_backward(x, weight, mean, rstd)
+        ctx.order = order
+        return y
+
+    @staticmethod
+    def backward(ctx, grad):
+        x, weight, mean, rstd = ctx.saved_tensors
+        order, count = ctx.order, x.shape[-1]
+        if any(ctx.needs_input_grad[1:]):
+            raise NotImplementedError("the ordered layer norm differentiates its input only")
+        scaled = grad if weight is None else grad * weight
+        if order == "float64":
+            ds = (scaled.double() * x.double()).sum(-1, keepdim=True).float()
+            db = scaled.double().sum(-1, keepdim=True).float()
+        else:
+            ds = _moment_sum(scaled * x, order)[..., None].float()
+            db = _moment_sum(scaled, order)[..., None].float()
+        b = (db * mean - ds) * rstd * rstd * rstd / count
+        c = -b * mean - db * rstd / count
+        return rstd * scaled + b * x + c, None, None, None, None
+
+
+class _OrderedRMSNorm(torch.autograd.Function):
+    """diffusers' float32 `RMSNorm`, `h · rsqrt(mean(h²) + eps) · w`, with the mean's sum and the backward's
+    `Σ dy·w·h` in the moment order `order` (the squares in float64 for `float64`), every other step as autograd
+    forms it: `rsqrt`'s gradient `−0.5 · g · r³`, the mean's `g / N`, and `pow`'s `g · (2 · h)`."""
+
+    @staticmethod
+    def forward(ctx, h, weight, eps, order):
+        count = h.shape[-1]
+        squares = h.double().pow(2) if order == "float64" else h.pow(2)
+        variance = (_moment_sum(squares, order) / count).float()[..., None]
+        r = torch.rsqrt(variance + eps)
+        y = h * r
+        if weight is not None:
+            y = y * weight
+        ctx.save_for_backward(h, weight, r)
+        ctx.order = order
+        return y
+
+    @staticmethod
+    def backward(ctx, grad):
+        h, weight, r = ctx.saved_tensors
+        order, count = ctx.order, h.shape[-1]
+        if ctx.needs_input_grad[1]:
+            raise NotImplementedError("the ordered RMS norm differentiates its input only")
+        g = grad if weight is None else grad * weight
+        direct = g * r
+        if order == "float64":
+            g_r = (g.double() * h.double()).sum(-1, keepdim=True).float()
+        else:
+            g_r = _moment_sum(g * h, order)[..., None].float()
+        g_variance = -0.5 * g_r * r.pow(3)
+        g_square = g_variance.expand_as(h) / count
+        return direct + g_square * (2 * h), None, None, None
+
+
+def _set_training_orders(model, spec):
+    """Sets `model`'s every `nn.Linear` to `_OrderedLinear` in the products order, every `nn.LayerNorm` to
+    `_OrderedLayerNorm` and every diffusers `RMSNorm` to `_OrderedRMSNorm` in the moments order, and
+    `F.scaled_dot_product_attention` to `_OrderedFlashAttention` in both, for the rerun `spec` (products,
+    moments, whole); `None` for either order leaves torch's own, `whole` false sets the linears alone, and `spec`
+    `None` restores every class's own `forward` and torch's attention."""
+    import torch.nn.functional as F
+    from diffusers.models.normalization import RMSNorm
+    products, moments, whole = spec or (None, None, False)
+    for module in model.modules():
+        module.__dict__.pop("forward", None)
+        if products is not None and isinstance(module, torch.nn.Linear):
+            module.forward = (lambda linear: lambda x: _OrderedLinear.apply(x, linear.weight, linear.bias,
+                                                                            products))(module)
+        if not whole:
+            continue
+        if moments is not None and isinstance(module, torch.nn.LayerNorm):
+            module.forward = (lambda norm: lambda x: _OrderedLayerNorm.apply(
+                x.float(), None if norm.weight is None else norm.weight.float(),
+                None if norm.bias is None else norm.bias.float(), norm.eps, moments).to(x.dtype))(module)
+        if moments is not None and isinstance(module, RMSNorm):
+            module.forward = (lambda norm: lambda h: _OrderedRMSNorm.apply(h, norm.weight, norm.eps,
+                                                                           moments))(module)
+    if not _TORCH_ATTENTION:
+        _TORCH_ATTENTION.append(F.scaled_dot_product_attention)
+    if not whole or (products is None and moments is None):
+        F.scaled_dot_product_attention = _TORCH_ATTENTION[0]
+        return
+
+    def attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False):
+        if (attn_mask is not None or dropout_p or is_causal or scale is not None or enable_gqa
+                or query.dtype != torch.float32):
+            raise ValueError("the ordered training attention covers an unmasked float32 attention only")
+        return _OrderedFlashAttention.apply(query, key, value, products, moments)
+    F.scaled_dot_product_attention = attention
+
+
+_TORCH_ATTENTION = []
+
+
+def run_triposg_floor_orders(image, checkpoint):
+    """The training objective's end-to-end order floor (IK_PARITY_TRIPOSG_OBJECTIVE, with IK_PARITY_TRIPOSG's
+    `cond`; `checkpoint` is the image release, `image` unused). `run_triposg_objective`'s float32 passes rerun
+    on the record's inputs and seeded adapters, recording every seam the objective test compares that the
+    transformer reaches: the released velocities and losses, the sign and encoded-surface losses, each case's
+    velocity, loss, and watched gradients under the adapters, the clipped norm, and the LoRA parameters after
+    the step. The first rerun is torch's own and must reproduce the record exactly. Each rerun of
+    `IK_TRIPOSG_ORDERS` (comma-separated names, every rerun of `_TRIPOSG_TRAINING_RERUNS` by default, `linears`
+    for every rerun of `_TRIPOSG_LINEAR_RERUNS`) then runs with its orders set by `_set_training_orders`, in the
+    forward and backward passes, and records each seam as `<seam>.order.<name>`. The attention runs through
+    `_OrderedFlashAttention` in every rerun of `_TRIPOSG_TRAINING_RERUNS` that names an order, a model of torch's CPU flash kernel: at torch's own orders it is 3.5e-7 from the kernel and 8.6e-7
+    from float64 in relative norm, where the kernel is 9.3e-7, on a 700-token two-head case. Where
+    IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE resolves, each rerun's distance from float64 prints as a multiple of the
+    record's: `_trellis_separation` for a tensor, the largest relative error for at most 8 elements."""
+    import gc
+    from safetensors.torch import load_file
+    from peft import LoraConfig
+    _triposg_reference()
+    from triposg.models.transformers import TripoSGDiTModel
+    midi = _triposg_midi_scheduler()
+    record = load_file(_trellis_setting("IK_PARITY_TRIPOSG_OBJECTIVE"))
+    cond = load_file(_trellis_setting("IK_PARITY_TRIPOSG"))["cond"]
+    floors = _triposg_optional_record("IK_PARITY_TRIPOSG_FLOOR_OBJECTIVE")
+    known = dict(_TRIPOSG_TRAINING_RERUNS + _TRIPOSG_LINEAR_RERUNS)
+    sets = {"linears": [name for name, _ in _TRIPOSG_LINEAR_RERUNS]}
+    names = [expanded for name in os.environ.get("IK_TRIPOSG_ORDERS", ",".join(dict(_TRIPOSG_TRAINING_RERUNS)))
+             .split(",") if name for expanded in sets.get(name, [name])]
+    unknown = sorted(set(names) - set(known))
+    if unknown:
+        raise ValueError(f"IK_TRIPOSG_ORDERS names reruns the order floor lacks: {unknown}")
+    _check_compiled_product()
+    scheduler = midi.RectifiedFlowScheduler.from_pretrained(checkpoint, subfolder="scheduler")
+    transformer = TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+    transformer.requires_grad_(False)
+    transformer.add_adapter(LoraConfig(r=4, lora_alpha=4, init_lora_weights=True,
+                                       target_modules=["to_q", "to_k", "to_v", "to_out.0"]))
+    lora = [(name, parameter) for name, parameter in sorted(transformer.named_parameters()) if ".lora_" in name]
+    assert len(lora) == sum(1 for name in record if name.startswith("lora_init.")), "the record's LoRA set"
+    full = {name: parameter for name, parameter in transformer.named_parameters()
+            if name in ("proj_out.weight", "blocks.20.ff.net.2.weight")}
+    for parameter in full.values():
+        parameter.requires_grad_(True)
+    watched = [(name, parameter) for name, parameter in lora
+               if name.startswith(("blocks.0.", "blocks.10.", "blocks.20."))] + sorted(full.items())
+    transformer.enable_gradient_checkpointing()
+    x0, t, weight = record["objective.x0"], record["objective.t"], record["objective.weight"]
+
+    def loss_of(v, target, w):
+        return torch.mean((w.float() * (v.float() - target.float()) ** 2).reshape(target.shape[0], -1), 1).mean()
+
+    def predict(x_t, timestep, condition):
+        return transformer(x_t, timestep, encoder_hidden_states=condition, return_dict=False)[0]
+
+    def condition_of(case):
+        return torch.zeros_like(cond) if case == "drop" else cond
+
+    def objective():
+        seams = {}
+
+        def put(name, value):
+            seams[name] = value.detach().float().clone()
+
+        transformer.disable_adapters()
+        transformer.eval()
+        with torch.no_grad():
+            for index, case in enumerate(("cond", "drop")):
+                eps, w = record[f"objective.{case}.eps"], weight[index:index + 1]
+                v = predict(record[f"objective.{case}.x_t"], t[index:index + 1], condition_of(case))
+                put(f"objective.{case}.v_released", v)
+                put(f"objective.{case}.loss_released", loss_of(v, x0 - eps, w).reshape(1))
+                put(f"objective.{case}.loss_control_released", loss_of(v, eps - x0, w).reshape(1))
+            losses, controls = [], []
+            for index, level in enumerate(record["objective.sign.sigma"]):
+                eps = record[f"objective.sign.eps{index}"]
+                timestep = scheduler._sigma_to_t(level.reshape(1))
+                v = predict(scheduler.scale_noise(x0, eps, timestep), timestep, cond)
+                losses.append(loss_of(v, x0 - eps, torch.ones(1)))
+                controls.append(loss_of(v, eps - x0, torch.ones(1)))
+            put("objective.sign.loss", torch.stack(losses))
+            put("objective.sign.loss_control", torch.stack(controls))
+            if "objective.vae.x0" in record:
+                shape, eps = record["objective.vae.x0"], record["objective.vae.eps"]
+                timestep = scheduler._sigma_to_t(torch.tensor([0.5]))
+                v = predict(record["objective.vae.x_t"], timestep, torch.zeros_like(cond))
+                put("objective.vae.v", v)
+                put("objective.vae.loss", loss_of(v, shape - eps, torch.ones(1)).reshape(1))
+                put("objective.vae.loss_control", loss_of(v, eps - shape, torch.ones(1)).reshape(1))
+
+        transformer.enable_adapters()
+        with torch.no_grad():
+            for name, parameter in lora:
+                parameter.copy_(record[f"lora_init.{name}"])
+        transformer.train()
+        optimizer = torch.optim.AdamW([parameter for _, parameter in lora], lr=5e-5, betas=(0.9, 0.999),
+                                      weight_decay=0.01)
+        for case in ("drop", "cond"):
+            index = ("cond", "drop").index(case)
+            eps, w = record[f"objective.{case}.eps"], weight[index:index + 1]
+            optimizer.zero_grad(set_to_none=True)
+            for parameter in full.values():
+                parameter.grad = None
+            v = predict(record[f"objective.{case}.x_t"], t[index:index + 1], condition_of(case))
+            loss = loss_of(v, x0 - eps, w)
+            loss.backward()
+            put(f"objective.{case}.v", v)
+            put(f"objective.{case}.loss", loss.reshape(1))
+            for name, parameter in watched:
+                put(f"grad.{case}.{name}", parameter.grad)
+            del v
+            gc.collect()
+        total = torch.nn.utils.clip_grad_norm_([parameter for _, parameter in lora], 1.0)
+        put("objective.clip.total_norm", total.reshape(1))
+        optimizer.step()
+        for name, parameter in watched:
+            if ".lora_" in name:
+                put(f"lora_after_step.{name}", parameter)
+        return seams
+
+    def ratio(seam, rerun):
+        exact = floors[seam].double() + floors[seam + ".residual"].double()
+        reference = record[seam].double()
+        if exact.numel() <= 8:
+            def relative(value):
+                return ((value.reshape(-1) - exact.reshape(-1)).abs() / exact.reshape(-1).abs()).max().item()
+            return relative(rerun.double()), relative(reference)
+        return _trellis_separation(rerun, exact), _trellis_separation(reference, exact)
+
+    own = objective()
+    differing = [(seam, (value.double() - record[seam].double()).abs().max().item())
+                 for seam, value in own.items() if not torch.equal(value, record[seam].float())]
+    for seam, gap in differing:
+        print(f"triposg orders: torch's own rerun of {seam} differs from the record by up to {gap:.4e}")
+    if differing:
+        raise RuntimeError("torch's own rerun does not reproduce the objective record; no order floor")
+    print(f"triposg orders: torch's own rerun reproduces all {len(own)} seams of the record")
+    extra = {}
+    for name in names:
+        _set_training_orders(transformer, known[name])
+        try:
+            seams = objective()
+        finally:
+            _set_training_orders(transformer, None)
+        for seam, value in seams.items():
+            extra[f"{seam}.order.{name}"] = value
+            if floors is not None and seam in floors:
+                gap, reference = ratio(seam, value)
+                print(f"triposg orders {name} {seam}: {gap:.4e} from float64, the record {reference:.4e}, "
+                      f"{gap / max(reference, 1e-300):.3f}x")
+        del seams
+        gc.collect()
+    _triposg_finish(extra)
+    return next(iter(extra.values())).clone()
+
+
+CHECKPOINT_MODELS["triposg_floor_orders"] = run_triposg_floor_orders
+
+
+def _triposg_mesh_distances(source, target, seed):
+    """Distances between two meshes from dense area-weighted surface samples (`TRIPOSG_METRIC_SAMPLES` each,
+    trimesh's `sample_surface`, seeds `seed` and `seed + 1`), each sample's distance being to the nearest sample
+    of the other mesh (scipy's cKDTree): [symmetric Hausdorff (the larger one-sided maximum), Chamfer (the sum
+    of the two one-sided means), squared Chamfer (the sum of the two one-sided mean squares), the one-sided
+    maximum and mean source → target, and the same target → source]."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    a = trimesh.sample.sample_surface(source, TRIPOSG_METRIC_SAMPLES, seed=seed)[0]
+    b = trimesh.sample.sample_surface(target, TRIPOSG_METRIC_SAMPLES, seed=seed + 1)[0]
+    forward = cKDTree(b).query(a, workers=-1)[0]
+    backward = cKDTree(a).query(b, workers=-1)[0]
+    return torch.tensor([max(forward.max(), backward.max()), forward.mean() + backward.mean(),
+                         (forward ** 2).mean() + (backward ** 2).mean(), forward.max(), forward.mean(),
+                         backward.max(), backward.mean()], dtype=torch.float64)
+
+
+def _triposg_decimate_case(entry, put, prefix, mesh, targets, metadata):
+    """One decimation case: the mesh `simplify_mesh` receives, the counts after pymeshlab's
+    `meshing_merge_close_vertices` alone at its default threshold, and per target pymeshlab's own output from a
+    fresh MeshSet running the merge and then `meshing_decimation_quadric_edge_collapse(targetfacenum)`, as
+    `simplify_mesh` does before its trimesh conversion. That conversion's result is kept under
+    `target{j}.trimesh.`, and the distance metrics under `target{j}.metrics`."""
+    put(f"{prefix}.input.vertices", np.asarray(mesh.vertices, dtype=np.float64))
+    put(f"{prefix}.input.faces", np.asarray(mesh.faces, dtype=np.int32))
+    put(f"{prefix}.input.bounds", np.asarray(mesh.bounds, dtype=np.float64))
+    welded = entry.mesh_to_pymesh(mesh.vertices, mesh.faces)
+    threshold = welded.filter_parameter_values("meshing_merge_close_vertices")["threshold"]
+    diagonal = welded.current_mesh().bounding_box().diagonal()
+    welded.meshing_merge_close_vertices()
+    put(f"{prefix}.welded.counts", torch.tensor([welded.current_mesh().vertex_number(),
+                                                 welded.current_mesh().face_number()]))
+    metadata[f"{prefix}.welded.threshold"] = repr(float(threshold))
+    metadata[f"{prefix}.welded.threshold_over_diagonal"] = repr(float(threshold) / diagonal)
+    put(f"{prefix}.targets", torch.tensor(targets))
+    put(f"{prefix}.noise.metrics", _triposg_mesh_distances(mesh, mesh, 10))
+    for index, count in enumerate(targets):
+        name = f"{prefix}.target{index}"
+        meshes = entry.mesh_to_pymesh(mesh.vertices, mesh.faces)
+        meshes.meshing_merge_close_vertices()
+        meshes.meshing_decimation_quadric_edge_collapse(targetfacenum=count)
+        put(f"{name}.vertices", np.asarray(meshes.current_mesh().vertex_matrix(), dtype=np.float64))
+        put(f"{name}.faces", np.asarray(meshes.current_mesh().face_matrix(), dtype=np.int32))
+        simplified = entry.simplify_mesh(mesh, count)
+        put(f"{name}.trimesh.vertices", np.asarray(simplified.vertices, dtype=np.float64))
+        put(f"{name}.trimesh.faces", np.asarray(simplified.faces, dtype=np.int32))
+        put(f"{name}.bounds", np.asarray(simplified.bounds, dtype=np.float64))
+        metrics = _triposg_mesh_distances(mesh, simplified, 0)
+        put(f"{name}.metrics", metrics)
+        print(f"triposg decimate {prefix} {count}: {meshes.current_mesh().face_number()} faces, "
+              f"Hausdorff {float(metrics[0]):.6f}, Chamfer {float(metrics[1]):.6f}")
+
+
+def run_triposg_decimate(image, checkpoint):
+    """The reference's optional decimation, `scripts/inference_triposg.py`'s `simplify_mesh` (pymeshlab's
+    `meshing_merge_close_vertices`, then `meshing_decimation_quadric_edge_collapse(targetfacenum)`), on two
+    cases, each written by `_triposg_decimate_case` under `case{c}.`:
+      - case0: the `triposg_mc` record's final mesh (IK_PARITY_TRIPOSG_MC), the trimesh-processed mesh the
+        entry point hands `simplify_mesh`, at F/2, 50000, 10000, and 2000 faces, less any at or above F;
+      - case1: an icosphere subdivided 4 times (5120 faces) with seeded radial noise of 1 % of its radius, made
+        through the same `trimesh.Trimesh(vertices.astype(float32), faces)` processing, at 2560, 1000, and 200
+        faces.
+    pymeshlab is GPL and is called as a black box; InferKit's simplifier is written from the Garland–Heckbert
+    concept and held to these records. Vertex positions are kept in float64, as pymeshlab computes them. The
+    safetensors metadata names each case's resolved default merge threshold, absolute and over the bounding
+    box diagonal. The output is case0's first target's vertices. `image` and `checkpoint` unused."""
+    import trimesh
+    from safetensors.torch import load_file
+    reference = _triposg_reference()
+    entry = reference.entry("inference_triposg")
+    record = load_file(_trellis_setting("IK_PARITY_TRIPOSG_MC"))
+    produced = trimesh.Trimesh(record["final.vertices"].numpy(), record["final.faces"].numpy(), process=False)
+    del record
+    extra = {}
+    put = _triposg_put(extra)
+    metadata = {}
+    faces = len(produced.faces)
+    targets = [count for count in (faces // 2, 50000, 10000, 2000) if count < faces]
+    _triposg_decimate_case(entry, put, "case0", produced, targets, metadata)
+
+    sphere = trimesh.creation.icosphere(subdivisions=4)
+    generator = np.random.default_rng(3)
+    noisy = sphere.vertices * (1.0 + 0.01 * generator.standard_normal((len(sphere.vertices), 1)))
+    synthetic = trimesh.Trimesh(noisy.astype(np.float32), np.ascontiguousarray(sphere.faces))
+    _triposg_decimate_case(entry, put, "case1", synthetic, [2560, 1000, 200], metadata)
+
+    _triposg_finish(extra)
+    globals()["_keep_dtype"] = {name for name, value in extra.items() if value.dtype == torch.float64}
+    globals()["_metadata"] = metadata
+    return extra["case0.target0.vertices"].float().clone()
+
+
+CHECKPOINT_MODELS["triposg_decimate"] = run_triposg_decimate
+
+
 def _ltx2_diffusion_decoder_tiny(**over):
     from diffusers import LTX2VideoDiffusionDecoderModel
 
@@ -34370,10 +36795,12 @@ def main():
     else:
         result = MODELS[args.model](image)
     record = {"input_image": torch.from_numpy(image).contiguous(), "output": result.float()}
+    # A mode lists in `_keep_dtype` the extras its test reads at their own precision (float64 positions).
+    keep = globals().get("_keep_dtype", set())
     for name, value in {**globals().get("_extra", {}), **_DIT_PROBES}.items():
         # Integer extras stay integer: class labels are indices, and casting them to float would make
         # the Swift side guess at the conversion back.
-        record[name] = value.float() if value.is_floating_point() else value
+        record[name] = value.float() if value.is_floating_point() and name not in keep else value
     # A block floor is compared element for element with its seam, so one of another shape is left out,
     # as is a verified one whose block's half output is not the seam.
     for name in [n for n in record if n.endswith(".floor")]:
@@ -34387,7 +36814,7 @@ def main():
         if half is not None and not torch.equal(half.float(), seam.float()):
             print(f"no {name}: the hooked module's half output is not the recorded seam")
             del record[name]
-    save_file(record, args.output, metadata={"torch": torch.__version__})
+    save_file(record, args.output, metadata={**globals().get("_metadata", {}), "torch": torch.__version__})
     print(f"wrote {args.output} (torch {torch.__version__}): input {tuple(image.shape)}, "
           f"reference output {tuple(result.shape)}")
 
