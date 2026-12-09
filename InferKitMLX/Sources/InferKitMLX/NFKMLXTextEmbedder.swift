@@ -312,7 +312,7 @@ public final class NFKMLXTextEmbeddingBackend: NSObject, NFKInferenceBackend {
     /// The text to embed: the prompt, or a message sequence joined by newlines. Shares the language
     /// backend's reader so the two agree on how a request carries text.
     private static func text(from request: NFKInferenceRequest) -> String? {
-        NFKMLXLanguageBackend.prompt(from: request)
+        try? NFKMLXLanguageBackend.prompt(from: request)
     }
 
     /// `embedding` truncated to the request's `NFKParameterEmbeddingDimensions` and normalized again, as a

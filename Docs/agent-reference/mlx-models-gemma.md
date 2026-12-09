@@ -542,7 +542,9 @@ quarter of the floor.
   reader cannot produce Gemma's byte-fallback BPE), which gained `decode` and `id(forToken:)`; a raw
   prompt encodes after `<bos>`, and a message list builds Gemma's `<start_of_turn>role\n…<end_of_turn>`
   turns from the special-token IDS rather than encoding the markers as text. Generation is greedy at
-  temperature 0, else temperature-sampled, stopping on `<eos>`/`<end_of_turn>`. Measured end to end
+  temperature 0, else temperature-sampled. A raw prompt and a conversation stop on one set: `<eos>`,
+  `<end_of_turn>`, Gemma 4's `<turn|>` and `<|tool_response>`, and every id the generation config lists
+  (Gemma 4's lists 1, 106, and 50), as the reference's `generate` stops whatever the prompt. Measured end to end
   on the released E2B (`testGemmaBackendGeneratesText`): "The capital of France is" → " Paris." The net
   itself is already at parity layer by layer, so the backend test exercises the tokenizer and the
   generation loop it adds. The networks and tokenizer cross the async job boundary through an

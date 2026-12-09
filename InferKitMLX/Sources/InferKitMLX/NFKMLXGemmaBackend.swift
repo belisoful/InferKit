@@ -66,16 +66,16 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     private let beginOfSequence: Int?
     private let startOfTurn: Int?
     private let endOfTurn: Int?
+    /// What ends a run, for a raw prompt and a conversation alike: `<eos>`, Gemma 3's `<end_of_turn>`,
+    /// Gemma 4's `<turn|>`, the `<|tool_response>` a model writes when it waits on a call, and every id
+    /// the generation config lists. The reference's `generate` ends on the generation config's ids
+    /// whatever the prompt, and for Gemma 4 those are `<eos>`, `<turn|>`, and `<|tool_response>`.
     private let stopTokens: Set<Int>
     /// The release's chat template, which a tool request and a Gemma 4 conversation render through.
     private let chatTemplate: String?
     /// Whether the tokenizer carries Gemma 4's turn markers, which a conversation without a template
     /// is built from.
     private let carriesTurnMarkers: Bool
-    /// What ends a turn the template opened: the hand-built turn's stops, Gemma 4's `<turn|>`, the
-    /// `<|tool_response>` a model writes when it waits on a call, and every id the generation config
-    /// lists.
-    private let templateStopTokens: Set<Int>
     private let describedModules: [Module]
     private let releaseDirectoryURL: URL?
     /// One cached generation at a time: a run moves a conversation's cache through the shared decoder.
@@ -149,13 +149,10 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         beginOfSequence = tokenizer.id(forToken: "<bos>")
         startOfTurn = tokenizer.id(forToken: "<start_of_turn>")
         endOfTurn = tokenizer.id(forToken: "<end_of_turn>")
-        stopTokens = Set([tokenizer.id(forToken: "<eos>"), tokenizer.id(forToken: "<end_of_turn>")]
-            .compactMap { $0 })
+        let turnEnds = ["<eos>", "<end_of_turn>", "<turn|>", "<|tool_response>"].compactMap { tokenizer.id(forToken: $0) }
+        stopTokens = Set(turnEnds).union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
         chatTemplate = releaseDirectoryURL.flatMap(NFKMLXLanguage.chatTemplate(inDirectory:))
         carriesTurnMarkers = tokenizer.id(forToken: "<|turn>") != nil && tokenizer.id(forToken: "<turn|>") != nil
-        templateStopTokens = stopTokens
-            .union([tokenizer.id(forToken: "<turn|>"), tokenizer.id(forToken: "<|tool_response>")].compactMap { $0 })
-            .union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
         defaultDraftTokens = assistant != nil ? Self.assistedDraftTokens
             : draft != nil ? NFKMLXGenerationOptions().draftTokens : 0
         super.init()
@@ -379,7 +376,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
 
         if let (promptTokens, format) = try toolPrompt(for: request) {
             let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
-                                                               seed: seed, stops: templateStopTokens, draftTokens: draftTokens,
+                                                               seed: seed, stops: stopTokens, draftTokens: draftTokens,
                                                                request: request)
             let (reasoning, answer, reasoningTokens) = split(produced, thinks: true)
             var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning,
@@ -396,7 +393,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         let conversation = rendersConversation(request)
         let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                            seed: seed,
-                                                           stops: conversation ? templateStopTokens : stopTokens,
+                                                           stops: stopTokens,
                                                            draftTokens: draftTokens, request: request)
         let (reasoning, answer, reasoningTokens) = split(produced, thinks: conversation)
         var outputs: [String: Any] = [

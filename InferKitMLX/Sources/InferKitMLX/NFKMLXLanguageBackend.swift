@@ -44,9 +44,10 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     @objc public static let cacheQuantizationPerChannelKeys = "NFKMLXParameterCacheQuantizationPerChannelKeys"
     /// The most prompt tokens to run per prefill pass, as an `NSNumber`. See ``NFKMLXGenerationOptions/prefillChunkSize``.
     @objc public static let prefillChunkSize = "NFKMLXParameterPrefillChunkSize"
-    /// The chat template, as an `NSString`: `"chatml"` applies the ChatML template, a string carrying
-    /// Jinja delimiters (`{%`/`{{`) is rendered as the release's own `chat_template`, and anything else
-    /// flattens the messages. See ``NFKMLXGenerationOptions/chatTemplate``.
+    /// The chat template, as an `NSString`: `"chatml"` applies the ChatML template, `"none"` flattens
+    /// the messages, and a string carrying Jinja delimiters (`{%`/`{{`) renders as a `chat_template`
+    /// with the release's own `bos_token` and `eos_token`. Any other value is refused. See
+    /// ``NFKMLXGenerationOptions/chatTemplate``.
     @objc public static let chatTemplate = "NFKMLXParameterChatTemplate"
     /// How many tokens a draft model proposes per verification round, as an `NSNumber`; 0 turns
     /// speculative decoding off for the request even when the backend holds a draft. See
@@ -118,6 +119,45 @@ public enum NFKMLXChatTemplate: Sendable {
     /// reproduces the model's expected input rather than approximating it with `.chatML`. The
     /// associated values are the release's markers, for templates that reference `bos_token`/`eos_token`.
     case jinja(template: String, bosToken: String = "", eosToken: String = "")
+
+    /// The template with each marker it leaves empty taken from `markers`. transformers renders every
+    /// template with the tokenizer's own special tokens, and a template such as Llama 3's or Mistral's
+    /// writes its begin marker and its turn ends through them.
+    func completed(with markers: NFKMLXChatMarkers) -> NFKMLXChatTemplate {
+        guard case .jinja(let template, let bosToken, let eosToken) = self else { return self }
+        return .jinja(template: template, bosToken: bosToken.isEmpty ? markers.bosToken : bosToken,
+                      eosToken: eosToken.isEmpty ? markers.eosToken : eosToken)
+    }
+}
+
+/// The begin and end markers a release's tokenizer names, which a chat template reads as `bos_token`
+/// and `eos_token`.
+struct NFKMLXChatMarkers: Equatable, Sendable {
+    var bosToken = ""
+    var eosToken = ""
+
+    init(bosToken: String = "", eosToken: String = "") {
+        self.bosToken = bosToken
+        self.eosToken = eosToken
+    }
+
+    /// The markers `tokenizer_config.json` in `directoryURL` names; empty where it names none.
+    init(directoryURL: URL?) {
+        guard let url = directoryURL?.appendingPathComponent("tokenizer_config.json"),
+              let data = try? Data(contentsOf: url),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        func marker(_ key: String) -> String {
+            (json[key] as? String) ?? ((json[key] as? [String: Any])?["content"] as? String) ?? ""
+        }
+        bosToken = marker("bos_token")
+        eosToken = marker("eos_token")
+    }
+
+    /// The markers a template already carries; nil for a template that is not Jinja.
+    init?(template: NFKMLXChatTemplate?) {
+        guard case .jinja(_, let bosToken, let eosToken)? = template else { return nil }
+        self.init(bosToken: bosToken, eosToken: eosToken)
+    }
 }
 
 /// The sampling a release's `generation_config.json` sets, read as transformers' `GenerationConfig` reads
@@ -237,8 +277,10 @@ public struct NFKMLXGenerationOptions: Sendable {
     /// without one — the roles and turn markers it learned are absent, and it answers a different
     /// question than it was asked. `.chatML` applies the `<|im_start|>role … <|im_end|>` template the
     /// Qwen and Llama instruct families use, with the release's own special tokens; it is off by
-    /// default because a base model wants the plain text, and a raw `NFKInputPrompt` is always used
-    /// verbatim whatever this says.
+    /// default because a base model wants the plain text, and a raw `NFKInputPrompt` is read as
+    /// written whatever this says. A raw prompt and a flattened message list follow the begin marker
+    /// the release's tokenizer writes before a sequence (Mistral's `<s>`), as its own tokenizer call
+    /// returns them; a prompt that already begins with the marker keeps its one.
     public var chatTemplate: NFKMLXChatTemplate = .none
     /// Whether a message request renders through the release's own chat template when ``chatTemplate`` is
     /// `.none` and the request names none. Defaults to true; false flattens the messages as `.none` does.
@@ -599,6 +641,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     private let releaseURL: URL?
     /// The release's own template, which a message request renders through when it chooses none.
     private let releaseTemplate: NFKMLXChatTemplate?
+    /// The release's begin and end markers, which a template a request or the options supply renders with.
+    private let releaseMarkers: NFKMLXChatMarkers
     /// The ids the release's `generation_config.json` ends generation on.
     private let releaseStops: Set<Int>
     /// The sampling the release's `generation_config.json` sets, or nil where it decodes greedily.
@@ -609,7 +653,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     init(net: NFKMLXLanguageNet, tokenizer: NFKTokenizer?, identifier: String,
          options: NFKMLXGenerationOptions = NFKMLXGenerationOptions(),
          draft: NFKMLXLanguageNet? = nil, eagleDraft: NFKMLXEagle3Draft? = nil, releaseURL: URL? = nil,
-         releaseTemplate: NFKMLXChatTemplate? = nil, adapterStrengths: [Float] = []) {
+         releaseTemplate: NFKMLXChatTemplate? = nil, releaseMarkers: NFKMLXChatMarkers? = nil,
+         adapterStrengths: [Float] = []) {
         self.adapterStrengths = adapterStrengths
         self.lifecycle = NFKMLXLifecycle(NFKLMHolder(net, tokenizer, draft: draft, eagleDraft: eagleDraft))
         self.hasTokenizer = tokenizer != nil
@@ -628,6 +673,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         self.defaults = defaults
         self.releaseURL = releaseURL
         self.releaseTemplate = releaseTemplate ?? releaseURL.flatMap(NFKMLXLanguage.releaseChatTemplate(inDirectory:))
+        self.releaseMarkers = releaseMarkers ?? NFKMLXChatMarkers(template: releaseTemplate)
+            ?? NFKMLXChatMarkers(directoryURL: releaseURL)
         self.releaseStops = NFKMLXToolCalling.generationConfigStops(directoryURL: releaseURL)
         self.releaseSampling = NFKMLXReleaseSampling(directoryURL: releaseURL)
         self.releaseSpecialTokens = releaseURL.map(NFKMLXLanguage.specialTokenIDs(inDirectory:)) ?? [:]
@@ -1032,7 +1079,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
                                               holder: holder, onToken: onToken)
         let reply = decode(produced)
 
-        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat,
+        let opensChain = NFKMLXPartialReply.opensChain(tokens, format: reasoningFormat, decode: decode)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat, opensChain: opensChain,
                                                                      produced: produced, decode: decode)
 
         var outputs: [String: Any] = callsTools
@@ -1078,6 +1126,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             options.seed = value.uint64Value
         }
+        _ = try Self.requestedChatTemplate(in: request)
         Self.applyMLXParameters(from: request, to: &options)
         if let schema = request.parameter(forKey: NFKParameterJSONSchema) {
             guard let dictionary = schema as? [String: Any] else {
@@ -1086,12 +1135,13 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
             options.jsonSchema = try NFKMLXJSONSchema(json: dictionary)
         }
         // An instruct release answers the turns it was trained on, so a message list takes the release's
-        // template unless the request or the caller chose one; a raw prompt is read verbatim either way.
+        // template unless the request or the caller chose one; a raw prompt is read as written either way.
         if case .none = options.chatTemplate, options.usesReleaseChatTemplate, request.messages != nil, let releaseTemplate,
            request.parameter(forKey: NFKMLXGenerationParameterKey.chatTemplate) == nil {
             options.chatTemplate = releaseTemplate
         }
         options.chatTemplate = NFKMLXToolCalling.template(options.chatTemplate, for: request, releaseDirectoryURL: releaseURL)
+            .completed(with: releaseMarkers)
         if request.parameter(forKey: NFKMLXGenerationParameterKey.chatTemplate) == nil {
             options.chatTemplate = NFKMLXToolCalling.mistralToolTemplate(replacing: options.chatTemplate, for: request,
                                                                          specialTokens: releaseSpecialTokens)
@@ -1104,11 +1154,22 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
 
         let variables = try Self.templateVariables(for: request, template: options.chatTemplate)
         let toolCallFormat = Self.toolCallFormat(for: options)
-        guard let text = Self.prompt(from: request, template: options.chatTemplate, variables: variables,
-                                     source: identifier, toolCallFormat: toolCallFormat) else {
+        guard let text = try Self.prompt(from: request, template: options.chatTemplate, variables: variables,
+                                         source: identifier, toolCallFormat: toolCallFormat) else {
             throw NFKMLXError.unsupportedInput
         }
+        guard Self.rendersTurns(request, template: options.chatTemplate) else {
+            return (options, NFKMLXLanguage.plainPromptTokens(text, tokenizer: tokenizer), toolCallFormat)
+        }
         return (options, tokenizer.encode(text).map(\.intValue), toolCallFormat)
+    }
+
+    /// Whether a request's prompt is a message list rendered through a chat template, which writes its
+    /// own begin marker; a raw prompt and a flattened message list are plain text.
+    static func rendersTurns(_ request: NFKInferenceRequest, template: NFKMLXChatTemplate) -> Bool {
+        guard request.messages != nil else { return false }
+        if case .none = template { return false }
+        return true
     }
 
     /// The token callback a job's run generates with: it reports each token to `job` with the reply so
@@ -1350,13 +1411,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
             options.cacheQuantization = .init(bits: bits.intValue, groupSize: groupSize,
                                               keyAxis: perChannel ? .sequence : .headDimension)
         }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.chatTemplate) as? String {
-            // A string carrying Jinja delimiters is the release's own template; render it faithfully.
-            if value.contains("{%") || value.contains("{{") {
-                options.chatTemplate = .jinja(template: value)
-            } else {
-                options.chatTemplate = value.lowercased() == "chatml" ? .chatML : .none
-            }
+        if let template = try? requestedChatTemplate(in: request) {
+            options.chatTemplate = template
         }
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
             options.draftTokens = value.intValue
@@ -1389,6 +1445,28 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         }
     }
 
+    /// The template a request names under ``NFKMLXGenerationParameterKey/chatTemplate``: a string
+    /// carrying Jinja delimiters is a `chat_template`, `chatml` is the ChatML template, and `none`
+    /// flattens the messages. Nil for a request without the key.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for any other value. A misspelled name would
+    ///   otherwise flatten the messages, which prompts an instruct release outside its format.
+    static func requestedChatTemplate(in request: NFKInferenceRequest) throws -> NFKMLXChatTemplate? {
+        guard let value = request.parameter(forKey: NFKMLXGenerationParameterKey.chatTemplate) else { return nil }
+        let text = value as? String ?? ""
+        if text.contains("{%") || text.contains("{{") {
+            return .jinja(template: text)
+        }
+        switch text.lowercased() {
+        case "chatml": return .chatML
+        case "none": return NFKMLXChatTemplate.none
+        default:
+            throw NFKMLXError.unsupportedConfiguration(
+                "NFKMLXParameterChatTemplate is a Jinja chat template, \"chatml\", or \"none\"; "
+                + "\"\(text)\" names no template")
+        }
+    }
+
     /// Overrides `options` with the context length and cache settings a request carries under the
     /// catalog's load-option keys, which a catalog build fills from its load options. The
     /// ``NFKMLXGenerationParameterKey`` keys, read after these, win where a request carries both.
@@ -1408,11 +1486,14 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     /// asked for, with the request's tools and its tool conversation in the shape templates read. A
     /// request without one has its `NFKInputPrompt` used verbatim. `source` names the backend whose
     /// assistant turns get their reasoning back.
+    ///
+    /// - Throws: the renderer's error for a Jinja template that does not render over the messages. The
+    ///   ChatML form is one family's format, so no other template falls back to it.
     static func prompt(from request: NFKInferenceRequest,
                        template: NFKMLXChatTemplate = .none,
                        variables: [String: Any] = [:],
                        source: String = "",
-                       toolCallFormat: NFKMLXToolCallFormat? = nil) -> String? {
+                       toolCallFormat: NFKMLXToolCallFormat? = nil) throws -> String? {
         guard let original = request.messages else { return request.prompt }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: source)
         switch template {
@@ -1421,13 +1502,11 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         case .chatML:
             return chatMLPrompt(from: messages)
         case .jinja(let templateSource, let bosToken, let eosToken):
-            // A render failure must not abort generation; fall back to the ChatML approximation.
-            return (try? NFKMLXChatTemplateRenderer.render(templateSource, messages: messages,
-                                                           addGenerationPrompt: true,
-                                                           bosToken: bosToken, eosToken: eosToken,
-                                                           tools: NFKMLXToolCalling.templateTools(for: request),
-                                                           variables: variables))
-                ?? chatMLPrompt(from: messages)
+            return try NFKMLXChatTemplateRenderer.render(templateSource, messages: messages,
+                                                         addGenerationPrompt: true,
+                                                         bosToken: bosToken, eosToken: eosToken,
+                                                         tools: NFKMLXToolCalling.templateTools(for: request),
+                                                         variables: variables)
         }
     }
 
@@ -2248,15 +2327,32 @@ public final class NFKMLXLanguage: NSObject {
     /// template such as Llama 3's writes through `bos_token`; nil where the release ships none.
     static func releaseChatTemplate(inDirectory directoryURL: URL) -> NFKMLXChatTemplate? {
         guard let template = NFKMLXReleaseChatTemplate(inDirectory: directoryURL) else { return nil }
-        var markers = (bos: "", eos: "")
-        if let data = try? Data(contentsOf: directoryURL.appendingPathComponent("tokenizer_config.json")),
-           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            func marker(_ key: String) -> String {
-                (json[key] as? String) ?? ((json[key] as? [String: Any])?["content"] as? String) ?? ""
-            }
-            markers = (marker("bos_token"), marker("eos_token"))
-        }
-        return .jinja(template: template, bosToken: markers.bos, eosToken: markers.eos)
+        return NFKMLXChatTemplate.jinja(template: template).completed(with: NFKMLXChatMarkers(directoryURL: directoryURL))
+    }
+
+    /// The ids of a prompt no chat template renders: the text's ids after the begin marker the
+    /// release's tokenizer writes before a sequence (`tokenizer.bosTokenId`), as transformers' tokenizer
+    /// call returns them. A text that already begins with the marker keeps its one.
+    static func plainPromptTokens(_ text: String, tokenizer: NFKTokenizer) -> [Int] {
+        let ids = tokenizer.encode(text).map(\.intValue)
+        let begin = tokenizer.bosTokenId
+        guard begin >= 0, ids.first != begin else { return ids }
+        return [begin] + ids
+    }
+
+    /// The id a `tokenizer.json`'s post-processor writes before a single sequence, or nil where it
+    /// writes none: the leading special token of a `TemplateProcessing`'s `single` form (`<s> $A`),
+    /// alone or inside a `Sequence`.
+    static func sequenceOpeningToken(tokenizerJSON: [String: Any]?) -> Int? {
+        guard let processor = tokenizerJSON?["post_processor"] as? [String: Any] else { return nil }
+        let steps = processor["type"] as? String == "Sequence"
+            ? (processor["processors"] as? [[String: Any]]) ?? [] : [processor]
+        guard let template = steps.first(where: { $0["type"] as? String == "TemplateProcessing" }),
+              let single = template["single"] as? [[String: Any]],
+              let name = (single.first?["SpecialToken"] as? [String: Any])?["id"] as? String,
+              let entry = (template["special_tokens"] as? [String: Any])?[name] as? [String: Any],
+              let ids = entry["ids"] as? [NSNumber] else { return nil }
+        return ids.first?.intValue
     }
 
     /// The network and tokenizer a release directory describes.
@@ -2446,7 +2542,10 @@ public final class NFKMLXLanguage: NSObject {
     /// byte-level vocabulary is encoded under its own named pre-tokenization; another pattern encodes
     /// the same text to different, valid-looking ids. The special tokens live in `tokenizer_config.json`
     /// and `tokenizer.json`'s `added_tokens` rather than `vocab.json`, so a chat template's or an
-    /// embedder's markers resolve rather than encoding as ordinary text.
+    /// embedder's markers resolve rather than encoding as ordinary text. A byte-level tokenizer reports
+    /// as `bosTokenId` the id its post-processor writes before a sequence
+    /// (``sequenceOpeningToken(tokenizerJSON:)``), and -1 where it writes none, so
+    /// ``plainPromptTokens(_:tokenizer:)`` opens a raw prompt as the release's tokenizer does.
     ///
     /// - Throws: `NFKMLXError.unsupportedConfiguration` naming the part of the tokenizer this reader
     ///   does not reproduce, or the files it found missing.
@@ -2472,6 +2571,7 @@ public final class NFKMLXLanguage: NSObject {
         if composes { spec["normalizer"] = "nfc" }
         var manifest: [String: Any] = ["tokenizer": spec]
         if let endToken { manifest["eosTokenId"] = endToken }
+        if let begin = sequenceOpeningToken(tokenizerJSON: tokenizerJSON) { manifest["bosTokenId"] = begin }
         // A release that ships only tokenizer.json (gpt-oss), or a vocab.json without the matching
         // merges.txt (Granite Speech), has its vocabulary and merges extracted from tokenizer.json into
         // the vocab.json / merges.txt pair the core reader takes.

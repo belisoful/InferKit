@@ -606,7 +606,8 @@ extension NFKMLXCatalogLanguage {
 
     fileprivate static func chatTemplateOption() -> NFKModelOption {
         .option(NFKMLXGenerationParameterKey.chatTemplate, kind: NFKModelOptionKindText, title: "Chat template",
-                help: "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.")
+                help: "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or "
+                    + "\"none\" for the joined messages. Any other value is refused.")
     }
 
     fileprivate static func prefillChunkOption() -> NFKModelOption {
@@ -919,7 +920,8 @@ extension NFKMLXCatalogLanguage {
                                      files: releaseFiles(required: NFKMLXNemotronH.requiredFiles,
                                                          optional: NFKMLXNemotronH.optionalFiles,
                                                          weights: NFKMLXNemotronH.weightFiles))],
-            license: license(repository), readsReasoning: false, outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
+            license: license(repository), readsReasoning: false,
+            outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
             parameters: toolDecoderOptions() + [conversationKeyOption()], residencies: streamedResidencies)
         entry.modelTypes = ["nemotron_h"]
         entry.takesAdapters(trainedOn: [repository])
@@ -936,7 +938,8 @@ extension NFKMLXCatalogLanguage {
                                      files: releaseFiles(required: NFKMLXNemotronH.requiredFiles,
                                                          optional: NFKMLXNemotronH.optionalFiles,
                                                          weights: NFKMLXNemotronH.weightFiles))],
-            license: license(repository), readsReasoning: false, outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
+            license: license(repository), readsReasoning: false,
+            outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
             parameters: toolDecoderOptions() + [conversationKeyOption()], residencies: streamedResidencies)
         entry.modelTypes = ["nemotron_h"]
         entry.takesAdapters(trainedOn: [repository])

@@ -426,9 +426,8 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             options.seed = value.uint64Value
         }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.chatTemplate)
-            as? String {
-            options.chatTemplate = .jinja(template: value)
+        if let template = try NFKMLXLanguageBackend.requestedChatTemplate(in: request) {
+            options.chatTemplate = template
         }
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
            let format = NFKMLXToolCallFormat.named(value) {
@@ -455,12 +454,13 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         }
 
         options.chatTemplate = NFKMLXToolCalling.template(options.chatTemplate, for: request, releaseDirectoryURL: releaseDirectoryURL)
+            .completed(with: NFKMLXChatMarkers(directoryURL: releaseDirectoryURL))
         if let stops = NFKMLXToolCalling.toolStops(for: request, chosen: [], endOfSequence: holder.tokenizer.eosTokenId,
                                                    releaseDirectoryURL: releaseDirectoryURL) {
             options.stopTokens = options.stopTokens.union(stops)
         }
         let toolCallFormat = NFKMLXLanguageBackend.toolCallFormat(for: options)
-        guard let text = NFKMLXLanguageBackend.prompt(from: request,
+        guard let text = try NFKMLXLanguageBackend.prompt(from: request,
                                                       template: options.chatTemplate,
                                                       source: identifier,
                                                       toolCallFormat: toolCallFormat) else {

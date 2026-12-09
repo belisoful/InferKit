@@ -120,4 +120,33 @@ final class NFKMLXChronosTests: XCTestCase {
         XCTAssertEqual(rows[0].count, 32)
         XCTAssertEqual(chronos.quantileLevels.count, 9)
     }
+
+    func testAMissingObservationIsLeftOutOfTheNormalization() throws {
+        try requireMLXRuntime()
+        let nan = Float.nan
+        let series = MLXArray([1, nan, 3, 5, 7, nan, nan, nan, nan, nan] as [Float], [2, 5])
+        let (loc, scale, observed) = NFKMLXChronosNet.instanceNormalization(series)
+        eval(loc, scale, observed)
+        let observedMean: Float = 4
+        let observedDeviation = sqrtf(((1 - 4) * (1 - 4) + (3 - 4) * (3 - 4) + (5 - 4) * (5 - 4)
+                                       + (7 - 4) * (7 - 4)) / 4)
+        XCTAssertEqual(loc.asArray(Float.self)[0], observedMean, accuracy: 1e-5)
+        XCTAssertEqual(scale.asArray(Float.self)[0], observedDeviation, accuracy: 1e-5)
+        XCTAssertEqual(loc.asArray(Float.self)[1], 0, "a series with no observation centers on 0")
+        XCTAssertEqual(scale.asArray(Float.self)[1], 1, "a series with no observation scales by 1")
+        XCTAssertEqual(observed.asArray(Bool.self), [true, false, true, true, true, false, false, false, false, false])
+    }
+
+    func testAMissingObservationLeavesTheForecastFinite() throws {
+        try requireMLXRuntime()
+        NFKMLXRandom.seed(11)
+        let net = NFKMLXChronosNet(.tiny)
+        var context = (0 ..< 40).map { sinf(Float($0) * 0.3) }
+        context[7] = .nan
+        context[23] = .nan
+        let forecast = net(MLXArray(context, [1, context.count]))
+        eval(forecast)
+        XCTAssertTrue(forecast.asArray(Float.self).allSatisfy { $0.isFinite },
+                      "a NaN observation is masked, so it reaches no forecast value")
+    }
 }

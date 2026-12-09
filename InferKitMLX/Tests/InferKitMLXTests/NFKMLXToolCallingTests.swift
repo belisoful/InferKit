@@ -367,7 +367,7 @@ final class NFKMLXToolCallingTests: XCTestCase {
                                                                       ["role": "tool", "tool_call_id": "c1", "content": "cold"]]],
                                           parameters: [NFKParameterTools: [["name": "get_weather", "description": "Weather.",
                                                                             "parameters": ["type": "object"]]]])
-        let prompt = try XCTUnwrap(NFKMLXLanguageBackend.prompt(from: request, template: .jinja(template: template),
+        let prompt = try XCTUnwrap(try NFKMLXLanguageBackend.prompt(from: request, template: .jinja(template: template),
                                                                 source: "qwen", toolCallFormat: .hermes))
         XCTAssertEqual(prompt, #"<tools>{"type": "function", "function": {"name": "get_weather", "description": "Weather.", "parameters": {"type": "object"}}}</tools>"#
                        + "<|user|>Oslo?<|assistant|><call get_weather>days=2;city=Oslo;<|tool|>cold[get_weather]<|assistant|>")

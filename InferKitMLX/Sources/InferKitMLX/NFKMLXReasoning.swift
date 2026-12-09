@@ -109,11 +109,13 @@ public final class NFKMLXReasoningFormat: NSObject, @unchecked Sendable {
     /// reasoning and the answer is empty. Text with no chain at all is the answer, and `reasoning`
     /// is empty. The opening marker is optional on the way in: a template that pre-closes the block
     /// leaves the model nothing to open, and a prompt that already opened one leaves the model
-    /// writing the chain straight away.
-    func split(_ text: String) -> (reasoning: String, answer: String) {
+    /// writing the chain straight away. `opensChain` states the second case: the prompt ended by
+    /// opening the chain, so text that never closes it is reasoning.
+    func split(_ text: String, opensChain: Bool = false) -> (reasoning: String, answer: String) {
         guard let end = text.range(of: closing) else {
             guard let start = text.range(of: opening) else {
-                return ("", withoutAnswerPrefix(text))
+                return opensChain ? (text.trimmingCharacters(in: .whitespacesAndNewlines), "")
+                    : ("", withoutAnswerPrefix(text))
             }
             return (String(text[start.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines), "")
         }
@@ -212,11 +214,14 @@ enum NFKMLXUsage {
     /// @discussion A reasoning model's chain is not its answer, so it comes back under its own key
     /// and the answer holds what the model concluded. Without a format there is nothing to split:
     /// the reply stands as it was generated, and the chain's share is unknown rather than zero,
-    /// since the backend cannot say whether the text holds a chain at all.
-    static func split(_ reply: String, format: NFKMLXReasoningFormat?, produced: [Int],
+    /// since the backend cannot say whether the text holds a chain at all. `opensChain` states that
+    /// the prompt ended by opening the chain (``NFKMLXPartialReply/opensChain(_:format:decode:)``), so
+    /// a reply the token limit cut before the closing marker is reasoning, as its partial results
+    /// reported it.
+    static func split(_ reply: String, format: NFKMLXReasoningFormat?, opensChain: Bool = false, produced: [Int],
                       decode: ([Int]) -> String) -> (reasoning: String, answer: String, reasoningTokens: Int?) {
         guard let format else { return ("", reply, nil) }
-        let (reasoning, answer) = format.split(reply)
+        let (reasoning, answer) = format.split(reply, opensChain: opensChain)
         let chainEnd: Int
         if let end = reply.range(of: format.closing) {
             chainEnd = reply.distance(from: reply.startIndex, to: end.upperBound)

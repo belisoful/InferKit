@@ -690,8 +690,8 @@ final class MLXExamples: XCTestCase {
         // As a generation option, so the backend renders it before generating.
         var options = NFKMLXGenerationOptions()
         options.chatTemplate = .jinja(template: template)
-        XCTAssertEqual(NFKMLXLanguageBackend.prompt(from: NFKInferenceRequest(inputs: [NFKInputMessages: messages]),
-                                                    template: options.chatTemplate), prompt)
+        XCTAssertEqual(try NFKMLXLanguageBackend.prompt(from: NFKInferenceRequest(inputs: [NFKInputMessages: messages]),
+                                                        template: options.chatTemplate), prompt)
     }
 
     // Docs/examples.md: A release too large for the machine is refused before it is materialized.

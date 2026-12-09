@@ -222,7 +222,7 @@ final class NFKMLXLanguageModelTests: XCTestCase {
 
     // The ChatML template renders roles and turn markers and opens an assistant turn, which is the
     // format an instruct release is trained on. The default flattens contents, unchanged.
-    func testChatMLTemplateRendersRolesAndTurnMarkers() {
+    func testChatMLTemplateRendersRolesAndTurnMarkers() throws {
         let messages: [[AnyHashable: Any]] = [
             ["role": "system", "content": "You are terse."],
             ["role": "user", "content": "Hi"],
@@ -230,7 +230,7 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         XCTAssertEqual(NFKMLXLanguageBackend.chatMLPrompt(from: messages),
                        "<|im_start|>system\nYou are terse.<|im_end|>\n"
                        + "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n")
-        XCTAssertEqual(NFKMLXLanguageBackend.prompt(from:
+        XCTAssertEqual(try NFKMLXLanguageBackend.prompt(from:
             NFKInferenceRequest(inputs: [NFKInputMessages: messages]), template: .none),
                        "You are terse.\nHi")
     }
@@ -1117,21 +1117,21 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         return copy
     }
 
-    func testTheBackendFlattensAMessageList() {
+    func testTheBackendFlattensAMessageList() throws {
         let request = NFKInferenceRequest(inputs: [NFKInputMessages: [
             ["role": "system", "content": "be brief"],
             ["role": "user", "content": "hello"],
         ]])
-        XCTAssertEqual(NFKMLXLanguageBackend.prompt(from: request), "be brief\nhello")
+        XCTAssertEqual(try NFKMLXLanguageBackend.prompt(from: request), "be brief\nhello")
     }
 
-    func testAMessageListWinsOverTheRawPromptARequestAlsoCarries() {
+    func testAMessageListWinsOverTheRawPromptARequestAlsoCarries() throws {
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hello",
                                                    NFKInputMessages: [["role": "user", "content": "hello"]]])
-        XCTAssertEqual(NFKMLXLanguageBackend.prompt(from: request, template: .chatML),
+        XCTAssertEqual(try NFKMLXLanguageBackend.prompt(from: request, template: .chatML),
                        "<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n")
-        XCTAssertEqual(NFKMLXLanguageBackend.prompt(from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"]),
-                                                    template: .chatML), "hello")
+        XCTAssertEqual(try NFKMLXLanguageBackend.prompt(from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"]),
+                                                        template: .chatML), "hello")
     }
 
     // MARK: A bounded cache

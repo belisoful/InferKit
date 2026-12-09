@@ -1725,8 +1725,10 @@ attention and feed-forward.
   weight — the Mamba/SigLIP2 lesson). The tokenizer is Nemotron's byte-level BPE (Split + ByteLevel
   pre-tokenizer, the core's `nemotron` pattern, `ignore_merges`), read from the release's `tokenizer.json` through the shared release-tokenizer reader
   (`NFKMLXLanguage.releaseTokenizer`), token-exact against the `tokenizers` fast library (end-of-sequence
-  id 12); the release sets `add_bos_token` false, so the backend prepends none, matching the reference's
-  raw-id generation. `NFKMLXNemotronH.backend(directoryURL:)` (`@objc nemotronBackendWithDirectoryURL:error:`)
+  id 12). The release sets `add_bos_token` false, but its `tokenizer.json` post-processor still writes `<s>`
+  (id 1) before a sequence, so a raw prompt follows `<s>` as transformers' tokenizer call returns it
+  (measured under transformers 5.16.1). The token-level parity feeds the oracle's ids and does not pass
+  through this path. `NFKMLXNemotronH.backend(directoryURL:)` (`@objc nemotronBackendWithDirectoryURL:error:`)
   builds a prefill-only text-generation backend that stops at the end-of-sequence marker. **Customization
   ships**: `NFKMLXNemotronH.fineTune` adapts the attention query and value projections with LoRA (the
   blocks Nemotron gives attention, a sparse subset of the layer array reached through `NFKMLXLoRA`'s
@@ -1909,11 +1911,10 @@ attention and feed-forward.
   template renders tools (Qwen3-VL; see `mlx-models-vision-language.md`, "Vision chat and
   conversations"). A tool request on a backend whose options name
   no template renders the release's own `chat_template`, because the directory factory leaves the
-  template unset and a plain chat stays flattened. The backends that build their turns by hand
-  (Gemma 4, Nemotron-H) render the release template for a tool request only, stopping on the
-  generation config's ids, and on Gemma 4's `<turn|>` and `<|tool_response>`. Their plain chats are
-  unchanged, so their measured outputs stand. Granite 4.0-H renders every message list through the
-  release template, since its instruct releases answer nothing given the joined text. Phi-4-multimodal
+  template unset and a plain chat stays flattened. Gemma 4 builds its turns by hand and renders the
+  release template for a tool request only. Nemotron-H and Granite 4.0-H render every message list
+  through the release template: both Nemotron releases ship one and their instruct turns are what the
+  model answers, and Granite's instruct releases answer nothing given the joined text. Phi-4-multimodal
   prepares a tool request in its template's own terms (`NFKMLXPhi4MMPrompt.toolMessages`; its entry in
   `mlx-models-vision-language.md`). Gemma 3, Gemma 3n, and Mamba ship no tool format the toolkit reads.
 
@@ -1959,3 +1960,34 @@ attention and feed-forward.
   `NFKToolLoop` runs. Released-weight loops: `NFKMLXToolCallingLiveTests` on Qwen3-1.7B, Qwen3.5-2B,
   gpt-oss-20b, Phi-4-multimodal, and Mistral Small 3 (quantized to 4 bits at load, since its 47 GB of
   bfloat16 weights exceed this machine's 32 GB).
+
+  **Prompt and reply rules (2026-12-08).** The model-I/O audit's language findings, each with a
+  weight-free test in `NFKMLXLanguagePromptTests`:
+  - A template a request or the options supply renders with the release's `bos_token` and
+    `eos_token` (`NFKMLXChatMarkers`, read from `tokenizer_config.json`, or from a GGUF's token ids).
+    transformers renders every template with the tokenizer's own markers; Llama 3's and Mistral's
+    templates write their begin marker and turn ends through them. The language, decoder, and
+    DeepSeek backends take the path.
+  - A Jinja template that does not render over the messages fails the request. The ChatML fallback is
+    gone: it prompted every family in Qwen's format.
+  - `NFKMLXParameterChatTemplate` takes a Jinja template, `chatml`, or `none`. Any other value is
+    refused; a misspelled name used to flatten the messages.
+  - A raw prompt, and a message list joined for a release without a template, follow the begin
+    marker the release's tokenizer writes before a sequence (`NFKMLXLanguage.plainPromptTokens`). A
+    byte-level release reports it from its post-processor's `TemplateProcessing` `single`
+    (`sequenceOpeningToken`), and a GGUF from `tokenizer.ggml.add_bos_token`. Measured raw
+    "Hello world" under transformers 5.16.1: Nemotron Nano 2, Mistral-Small, and Codestral-Mamba
+    open with `<s>`; Gemma 3, EmbeddingGemma, and TranslateGemma with `<bos>`; Gemma 4, Qwen3,
+    Qwen3.5, gpt-oss, and Granite with nothing.
+  - A reply to a prompt that ended by opening the chain (`<think>`) is reasoning until the closing
+    marker. A reply the token limit cut before `</think>` used to come back as the answer.
+  - Nemotron-H renders a plain chat through the release template and splits the chain out under
+    `NFKOutputReasoning`; its catalog rows list that output.
+  - Codestral-Mamba writes a message list in mistral-common's v3 instruct format, since the release
+    ships no Jinja template: `[INST]` user `[/INST]`, an assistant turn followed by `</s>`, the system
+    text before the last user turn, and neighboring turns of one role merged by a blank line. A tool
+    message is refused.
+  - A GGUF's `rope_freqs.weight` (llama.cpp's evaluation of Llama 3.1 and 3.2's `llama3` scaling) is
+    applied as a per-pair period table: `longrope` with equal short and long tables and an attention
+    factor of 1. A table of the wrong length, and a `rope.scaling.type` other than `none` and
+    `linear`, are refused.

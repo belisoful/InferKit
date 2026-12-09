@@ -8,9 +8,10 @@
 //  between requests. A drafted run re-runs the growing sequence each round.
 //
 //  The tokenizer is Nemotron's byte-level BPE, read from the release's `tokenizer.json` through the
-//  shared release-tokenizer reader. The release sets `add_bos_token` false, so a raw prompt is encoded
-//  with no begin-of-sequence marker prepended (which matches the oracle's raw-id generation);
-//  generation stops at the end-of-sequence marker.
+//  shared release-tokenizer reader. Its post-processor writes `<s>` before a sequence, so a raw prompt
+//  follows that marker, as the release's own tokenizer call returns it. A message list renders through
+//  the release's chat template, which writes no begin marker. Generation stops at the end-of-sequence
+//  marker and at every id the generation config lists.
 //
 
 import Foundation
@@ -41,12 +42,12 @@ final class NFKNemotronBackendHolder: @unchecked Sendable {
 public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKNemotronBackendHolder
     private let identifier: String
+    /// What ends a run: the end-of-sequence id and every id the generation config lists.
     private let stopTokens: Set<Int>
-    /// The release's chat template, which a tool request renders through.
+    /// The release's chat template, which a message list renders through.
     private let chatTemplate: String?
-    /// What ends a turn the template opened: the end-of-sequence id and every id the generation
-    /// config lists.
-    private let templateStopTokens: Set<Int>
+    /// The release's begin and end markers, which its chat template reads as `bos_token` and `eos_token`.
+    private let chatMarkers: NFKMLXChatMarkers
     private let describedModules: [Module]
     private let releaseDirectoryURL: URL?
     /// The sampling the release's generation config sets: step 3 of ``NFKMLXGenerationOptions``' sampling order.
@@ -83,9 +84,10 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
         self.describedModules = modules
         self.releaseDirectoryURL = releaseDirectoryURL
         releaseSampling = NFKMLXReleaseSampling(directoryURL: releaseDirectoryURL)
-        stopTokens = tokenizer.eosTokenId >= 0 ? Set([tokenizer.eosTokenId]) : []
+        let endOfSequence: Set<Int> = tokenizer.eosTokenId >= 0 ? [tokenizer.eosTokenId] : []
+        stopTokens = endOfSequence.union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
         chatTemplate = releaseDirectoryURL.flatMap(NFKMLXLanguage.chatTemplate(inDirectory:))
-        templateStopTokens = stopTokens.union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
+        chatMarkers = NFKMLXChatMarkers(directoryURL: releaseDirectoryURL)
         super.init()
     }
 
@@ -127,9 +129,11 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputPrompt, NFKInputMessages] }
 
-    /// The result keys the backend writes: the reply, the tool calls and the assistant turn of a tool
-    /// request, and the usage. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { NFKMLXToolCalling.outputKeys.union([NFKOutputUsage, NFKOutputFinishReason]) }
+    /// The result keys the backend writes: the reply, the tool calls and the assistant turn, the
+    /// reasoning a templated chat shows, and the usage. Introduced in InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> {
+        NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason])
+    }
 
     /// The strengths the held adapters were loaded at, in load order; empty for a model that holds none.
     var adapterStrengths: [Float] = []
@@ -157,62 +161,63 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
             draftTokens = value.intValue
         }
 
-        if let (promptTokens, format) = try toolPrompt(for: request) {
-            let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
-                                                               seed: seed, stops: templateStopTokens, draftTokens: draftTokens,
-                                                               request: request)
-            var outputs = NFKMLXToolCalling.outputs(answer: holder.tokenizer.decode(produced.map { NSNumber(value: $0) }),
-                                                    reasoning: "", request: request, format: format, source: identifier)
-            outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
-            outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
-                                                          outputTokens: produced.count, reasoningTokens: nil)
-            return NFKInferenceResult(outputs: outputs)
-        }
-        let promptTokens = try tokens(for: request)
+        let (promptTokens, format, reasoningFormat) = try prompt(for: request)
         let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                            seed: seed, stops: stopTokens, draftTokens: draftTokens,
                                                            request: request)
-        return NFKInferenceResult(outputs: [
-            NFKOutputText: holder.tokenizer.decode(produced.map { NSNumber(value: $0) }),
-            NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
-                                                outputTokens: produced.count, reasoningTokens: nil),
-            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit),
-        ])
-    }
-
-    /// The prompt as token ids: the encoded text, with no begin-of-sequence marker (the release sets
-    /// `add_bos_token` false). A message list is joined into plain text (the base decoder carries no
-    /// chat template).
-    private func tokens(for request: NFKInferenceRequest) throws -> [Int] {
-        if request.messages == nil, let prompt = request.prompt {
-            return holder.tokenizer.encode(prompt).map(\.intValue)
+        let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0.map { NSNumber(value: $0) }) }
+        let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
+                                                                     opensChain: opensChain, produced: produced, decode: decode)
+        var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request, format: format,
+                                                source: identifier)
+        if !reasoning.isEmpty {
+            outputs[NFKOutputReasoning] = reasoning
         }
-        guard let messages = request.messages else { throw NFKMLXError.unsupportedInput }
-        let joined = messages.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
-        return holder.tokenizer.encode(joined).map(\.intValue)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+        outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
+                                                      outputTokens: produced.count, reasoningTokens: reasoningTokens)
+        return NFKInferenceResult(outputs: outputs)
     }
 
-    /// The input tokens a run of the request costs: a tool request's prompt rendered through the
-    /// release's template, or the joined prompt, tokenized as a run tokenizes it. Runs no model.
-    /// Introduced in InferKit 0.4.0.
+    /// The input tokens a run of the request costs: its prompt rendered or joined, and tokenized as a
+    /// run tokenizes it. Runs no model. Introduced in InferKit 0.4.0.
     @objc(tokenCountForRequest:error:)
     public func tokenCount(for request: NFKInferenceRequest) throws -> NSNumber {
-        if let (promptTokens, _) = try toolPrompt(for: request) {
-            return NSNumber(value: promptTokens.count)
-        }
-        return NSNumber(value: try tokens(for: request).count)
+        NSNumber(value: try prompt(for: request).tokens.count)
     }
 
-    /// A tool request's prompt as token ids and the syntax its calls are read in, or nil for a request
-    /// that offers no tools. A tool request renders the release's own template, which is what the
-    /// model's tool format was trained on; a plain chat keeps the joined prompt. A reasoning effort is
-    /// refused here, since the backend has no way to apply it.
-    private func toolPrompt(for request: NFKInferenceRequest) throws -> ([Int], NFKMLXToolCallFormat?)? {
+    /// A run's prompt as token ids, the syntax its calls are read in, and the markers its reasoning is
+    /// split at.
+    ///
+    /// @discussion
+    /// - A raw prompt → its ids after the begin marker the release's tokenizer writes before a sequence
+    ///   (``NFKMLXLanguage/plainPromptTokens(_:tokenizer:)``).
+    /// - A message list on a release with a chat template → the template's rendering, with the
+    ///   request's tools. Both releases ship one, and it opens the assistant turn with `<think>`, so
+    ///   the chain is split out of the reply.
+    /// - A message list on a release without one → the contents joined, read as a raw prompt.
+    ///
+    /// A reasoning effort is refused, since the template reads none: it switches thinking on `/think`
+    /// and `/no_think` in a message's text.
+    func prompt(for request: NFKInferenceRequest) throws
+        -> (tokens: [Int], format: NFKMLXToolCallFormat?, reasoning: NFKMLXReasoningFormat?) {
         try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
-        guard let (text, format) = try NFKMLXToolCalling.toolPrompt(for: request, template: chatTemplate, source: identifier) else {
-            return nil
+        if request.messages == nil, let prompt = request.prompt {
+            return (NFKMLXLanguage.plainPromptTokens(prompt, tokenizer: holder.tokenizer), nil, nil)
         }
-        return (holder.tokenizer.encode(text).map(\.intValue), format)
+        guard let original = request.messages else { throw NFKMLXError.unsupportedInput }
+        guard let chatTemplate else {
+            let joined = original.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
+            return (NFKMLXLanguage.plainPromptTokens(joined, tokenizer: holder.tokenizer), nil, nil)
+        }
+        let format = NFKMLXToolCalling.format(for: request, template: chatTemplate)
+        let messages = NFKMLXToolCalling.templateMessages(original, format: format, source: identifier)
+        let text = try NFKMLXChatTemplateRenderer.render(chatTemplate, messages: messages,
+                                                         bosToken: chatMarkers.bosToken, eosToken: chatMarkers.eosToken,
+                                                         tools: NFKMLXToolCalling.templateTools(for: request))
+        return (holder.tokenizer.encode(text).map(\.intValue), format,
+                NFKMLXReasoningFormat.detected(inChatTemplate: chatTemplate))
     }
 
     /// Generation. With a draft and `draftTokens` above 0, each round of proposals re-runs the growing

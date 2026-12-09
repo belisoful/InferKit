@@ -264,22 +264,46 @@ public final class NFKMLXChronosNet: Module {
         _decoder.wrappedValue = NFKChronosDecoder(config)
     }
 
-    /// `context [B, L]` → quantile forecast `[B, quantiles, predictionLength]`.
+    /// The reference's `InstanceNorm`: the mean and standard deviation of each series over its observed
+    /// (non-NaN) values, with a series that has none standardized by 0 and 1, and a zero deviation
+    /// replaced by 1e-5. Returns the location, the scale, and the observed-value mask.
+    static func instanceNormalization(_ series: MLXArray) -> (loc: MLXArray, scale: MLXArray, observed: MLXArray) {
+        let observed = logicalNot(isNaN(series))
+        var loc: MLXArray
+        var scale: MLXArray
+        if observed.all().item(Bool.self) {
+            loc = series.mean(axis: -1, keepDims: true)
+            scale = sqrt(((series - loc) * (series - loc)).mean(axis: -1, keepDims: true))
+        } else {
+            let zero = MLXArray(Float(0))
+            let count = observed.asType(.float32).sum(axis: -1, keepDims: true)
+            let present = count .> zero
+            let denominator = MLX.where(present, count, MLXArray(Float(1)))
+            loc = MLX.where(observed, series, zero).sum(axis: -1, keepDims: true) / denominator
+            let deviation = MLX.where(observed, series - loc, zero)
+            scale = sqrt((deviation * deviation).sum(axis: -1, keepDims: true) / denominator)
+            loc = MLX.where(present, loc, zero)
+            scale = MLX.where(present, scale, MLXArray(Float(1)))
+        }
+        scale = MLX.where(scale .== MLXArray(Float(0)), MLXArray(Float(1e-5)), scale)
+        return (loc, scale, observed)
+    }
+
+    /// `context [B, L]` → quantile forecast `[B, quantiles, predictionLength]`. A NaN in `context` marks a
+    /// missing observation: it is left out of the normalization and masked from the encoder, as the
+    /// reference does.
     public func callAsFunction(_ context: MLXArray) -> MLXArray {
         let b = context.dim(0)
         var series = context
         if series.dim(1) > config.contextLength { series = series[0..., (series.dim(1) - config.contextLength)...] }
 
-        // Instance normalization (standardize each series over time).
-        let loc = series.mean(axis: -1, keepDims: true)
-        var scale = sqrt(((series - loc) * (series - loc)).mean(axis: -1, keepDims: true))
-        scale = MLX.where(scale .== MLXArray(Float(0)), MLXArray(Float(1e-5)), scale)
+        let (loc, scale, observedSeries) = Self.instanceNormalization(series)
         var scaled = (series - loc) / scale
 
-        // Patchify (front-pad to a multiple of the patch size; a padded position has mask 0).
+        // Patchify (front-pad to a multiple of the patch size; a padded or missing position has mask 0).
         let patch = config.inputPatchSize
         let remainder = scaled.dim(1) % patch
-        var mask = MLXArray.ones([b, scaled.dim(1)])
+        var mask = observedSeries.asType(.float32)
         if remainder != 0 {
             let pad = patch - remainder
             scaled = MLX.padded(scaled, widths: [IntOrPair(0), IntOrPair((pad, 0))], mode: .constant)
@@ -350,7 +374,8 @@ public final class NFKMLXChronos: NSObject {
     @objc public var quantileLevels: [NSNumber] { config.quantiles.map { NSNumber(value: $0) } }
 
     /// Forecasts `horizon` steps beyond `context`, returning one row per quantile level (each `horizon`
-    /// long). `horizon` is capped at the model's trained prediction length (64).
+    /// long). `horizon` is capped at the model's trained prediction length (64), so a longer request
+    /// returns 64 steps. A NaN in `context` marks a missing observation.
     public func forecast(context: [Float], horizon: Int) -> [[Float]] {
         let steps = min(max(horizon, 1), config.predictionLength)
         let x = context.withUnsafeBufferPointer { MLXArray($0, [1, context.count]) }

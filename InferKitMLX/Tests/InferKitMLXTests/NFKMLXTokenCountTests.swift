@@ -116,7 +116,8 @@ final class NFKMLXTokenCountTests: XCTestCase {
                        "a release without a template joins the chat")
         XCTAssertEqual(try granite.tokenCount(for: withTools).intValue, try runInputTokens(granite, withTools),
                        "a tool request renders through the release's template")
-        XCTAssertEqual(try nemotron.tokenCount(for: plain).intValue, try runInputTokens(nemotron, plain), "a plain chat is joined")
+        XCTAssertEqual(try nemotron.tokenCount(for: plain).intValue, try runInputTokens(nemotron, plain),
+                       "a plain chat renders through the release's template")
         XCTAssertEqual(try nemotron.tokenCount(for: withTools).intValue, try runInputTokens(nemotron, withTools),
                        "a tool request renders through the release's template")
     }

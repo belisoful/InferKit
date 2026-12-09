@@ -25,6 +25,11 @@ import MLXOptimizers
 /// `decoding.beams` above 1 runs a beam search that ends a hypothesis on either, scored as transformers'
 /// `generate` scores one.
 ///
+/// A translation produces at most 256 tokens by default. The release's `generation_config.json` sets no
+/// length, and its model card reads a 2K-token input and decodes 200 new tokens. A longer translation
+/// stops at the cap; a request raises it through `NFKParameterMaxTokens`, or a caller through
+/// ``defaultDecoding``.
+///
 /// Introduced in InferKit 0.4.0.
 public final class NFKMLXTranslateGemmaTranslator: NFKMLXTranslator {
     public let model: NFKMLXGemma3Model

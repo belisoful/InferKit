@@ -76,7 +76,8 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKDecoderBackendHolder
     private let identifier: String
     private let chatTemplate: String?
-    private let beginOfSequence: Int?
+    /// The release's begin and end markers, which its chat template reads as `bos_token` and `eos_token`.
+    private let chatMarkers: NFKMLXChatMarkers
     private let stopTokens: Set<Int>
     private let describedModules: [Module]
     private let releaseDirectoryURL: URL?
@@ -129,7 +130,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         self.releaseDirectoryURL = releaseDirectoryURL
         releaseSampling = NFKMLXReleaseSampling(directoryURL: releaseDirectoryURL)
         self.chatTemplate = chatTemplate
-        beginOfSequence = tokenizer.bosTokenId >= 0 ? tokenizer.bosTokenId : nil
+        chatMarkers = NFKMLXChatMarkers(directoryURL: releaseDirectoryURL)
         self.stopTokens = stopTokens
         super.init()
         if cached != nil, let releaseDirectoryURL {
@@ -294,8 +295,9 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
                 }
             }
         }
+        let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
         let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
-                                                                     produced: produced, decode: decode)
+                                                                     opensChain: opensChain, produced: produced, decode: decode)
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
                                                 format: format, source: identifier)
         if !reasoning.isEmpty {
@@ -362,27 +364,29 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         guard let chatTemplate, let original = request.messages else { return nil }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: identifier)
         let rendered = try NFKMLXChatTemplateRenderer.render(chatTemplate, messages: messages, addGenerationPrompt: false,
+                                                             bosToken: chatMarkers.bosToken, eosToken: chatMarkers.eosToken,
                                                              tools: NFKMLXToolCalling.templateTools(for: request),
                                                              variables: variables)
         return holder.tokenizer.encode(rendered).map(\.intValue)
     }
 
     /// The prompt as token ids. A message list renders through the chat template, which places its own
-    /// markers. A request without one has its raw prompt follow the begin-of-sequence marker where the
-    /// tokenizer defines one.
+    /// markers. A raw prompt, and a message list joined for a release without a template, follow the
+    /// begin marker the release's tokenizer writes before a sequence
+    /// (``NFKMLXLanguage/plainPromptTokens(_:tokenizer:)``).
     private func tokens(for request: NFKInferenceRequest, toolCallFormat: NFKMLXToolCallFormat?,
                         variables: [String: Any]) throws -> [Int] {
-        let prefix = beginOfSequence.map { [$0] } ?? []
         if request.messages == nil, let prompt = request.prompt {
-            return prefix + holder.tokenizer.encode(prompt).map(\.intValue)
+            return NFKMLXLanguage.plainPromptTokens(prompt, tokenizer: holder.tokenizer)
         }
         guard let original = request.messages else { throw NFKMLXError.unsupportedInput }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: identifier)
         guard let chatTemplate else {
             let joined = messages.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
-            return prefix + holder.tokenizer.encode(joined).map(\.intValue)
+            return NFKMLXLanguage.plainPromptTokens(joined, tokenizer: holder.tokenizer)
         }
         let rendered = try NFKMLXChatTemplateRenderer.render(chatTemplate, messages: messages,
+                                                             bosToken: chatMarkers.bosToken, eosToken: chatMarkers.eosToken,
                                                              tools: NFKMLXToolCalling.templateTools(for: request),
                                                              variables: variables)
         return holder.tokenizer.encode(rendered).map(\.intValue)

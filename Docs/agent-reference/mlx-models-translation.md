@@ -205,7 +205,9 @@ and the contract they answer. The contract itself lives in the core (`NFKParamet
   decoding is greedy (`temperature 0`) to `<end_of_turn>` / `<eos>` by default, and `beamCount` above 1
   runs `NFKMLXGemma3Model.beamSearch(tokens:decoding:)` with both as end tokens, so each step keeps three
   candidates per beam as the release's two-id generation config makes transformers keep;
-  `NFKParameterMaxTokens` caps it. Loads at `.float32` (parity) or `.checkpoint` (the release's bfloat16,
+  `NFKParameterMaxTokens` caps it. The default cap is 256 tokens: the release's generation config sets
+  no length, and its model card reads a 2K-token input and decodes 200 new tokens, so a longer
+  translation stops at 256 unless the request raises the cap. Loads at `.float32` (parity) or `.checkpoint` (the release's bfloat16,
   which the registry uses); the download factory pulls the shard index and its shards. Registered as
   `translategemma`. At reference parity on `google/translategemma-4b-it`: the rendered template's ids
   exact against `apply_chat_template`, logits at the last 16 prompt positions cosine 1.0000001 with

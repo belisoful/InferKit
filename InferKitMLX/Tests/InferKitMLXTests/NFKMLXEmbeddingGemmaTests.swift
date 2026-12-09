@@ -103,6 +103,17 @@ final class NFKMLXEmbeddingGemmaTests: XCTestCase {
         XCTAssertEqual(embedding.count, embedder.embeddingDimensions)
     }
 
+    func testALongInputIsTruncatedTo2048TokensKeepingBothMarkers() {
+        let configuration = NFKMLXEmbeddingGemmaConfiguration()
+        let ids = configuration.inputIds(for: Array(repeating: 7, count: 3000))
+        XCTAssertEqual(ids.count, 2048, "the release truncates at max_length 2048")
+        XCTAssertEqual(ids.first, 2, "the beginning-of-sequence marker stays")
+        XCTAssertEqual(ids.last, 1, "the end-of-sequence marker stays")
+        XCTAssertEqual(configuration.inputIds(for: [5, 6]), [2, 5, 6, 1], "a short input is wrapped unchanged")
+        let unbounded = NFKMLXEmbeddingGemmaConfiguration(maximumLength: nil)
+        XCTAssertEqual(unbounded.inputIds(for: Array(repeating: 7, count: 3000)).count, 3002)
+    }
+
     func testThePromptHelpersMatchTheTrainedFormat() {
         XCTAssertEqual(NFKMLXEmbeddingGemma.query("hello"), "task: search result | query: hello")
         XCTAssertEqual(NFKMLXEmbeddingGemma.document("hello"), "title: none | text: hello")

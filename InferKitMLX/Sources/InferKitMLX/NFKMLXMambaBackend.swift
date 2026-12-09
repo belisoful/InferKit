@@ -8,8 +8,8 @@
 //  between requests.
 //
 //  The tokenizer is the Mistral byte-fallback BPE (`NFKMLXMistralTokenizer`), read from the release's
-//  own `tokenizer.json`. A raw prompt is encoded after the begin-of-sequence marker `<s>`; generation
-//  stops at `</s>`.
+//  own `tokenizer.json`. A raw prompt is encoded after the begin-of-sequence marker `<s>`, and a message
+//  list is written in the release's instruct format; generation stops at `</s>`.
 //
 
 import Foundation
@@ -39,6 +39,9 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKMambaBackendHolder
     private let identifier: String
     private let beginOfSequence: Int?
+    /// The `[INST]` and `[/INST]` control ids that wrap a user turn; nil for a tokenizer without them.
+    private let instructionMarkers: (begin: Int, end: Int)?
+    private let endOfSequence: Int?
     private let stopTokens: Set<Int>
     private let describedModules: [Module]
     private let releaseDirectoryURL: URL?
@@ -69,7 +72,13 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
         self.releaseDirectoryURL = releaseDirectoryURL
         releaseSampling = NFKMLXReleaseSampling(directoryURL: releaseDirectoryURL)
         beginOfSequence = tokenizer.id(forToken: "<s>")
-        stopTokens = Set([tokenizer.id(forToken: "</s>")].compactMap { $0 })
+        endOfSequence = tokenizer.id(forToken: "</s>")
+        if let begin = tokenizer.id(forToken: "[INST]"), let end = tokenizer.id(forToken: "[/INST]") {
+            instructionMarkers = (begin, end)
+        } else {
+            instructionMarkers = nil
+        }
+        stopTokens = Set([endOfSequence].compactMap { $0 })
         super.init()
     }
 
@@ -140,9 +149,10 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
         ])
     }
 
-    /// The prompt as token ids: the begin-of-sequence marker, then the encoded text. Codestral-Mamba is
-    /// a base completion model with no chat template, so a message list is joined into plain text.
-    private func tokens(for request: NFKInferenceRequest) throws -> [Int] {
+    /// The prompt as token ids: the begin-of-sequence marker, then a raw prompt's encoded text or a
+    /// message list's turns (``instructTokens(for:markers:)``). A tokenizer without the `[INST]` control
+    /// tokens belongs to a base model, whose message list is joined into plain text.
+    func tokens(for request: NFKInferenceRequest) throws -> [Int] {
         var ids = [Int]()
         if let bos = beginOfSequence { ids.append(bos) }
         if request.messages == nil, let prompt = request.prompt {
@@ -150,8 +160,62 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
             return ids
         }
         guard let messages = request.messages else { throw NFKMLXError.unsupportedInput }
+        if let instructionMarkers {
+            return ids + (try instructTokens(for: messages, markers: instructionMarkers))
+        }
         let joined = messages.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
         ids += holder.tokenizer.encode(joined)
+        return ids
+    }
+
+    /// A message list in Codestral-Mamba's instruct format, without the leading `<s>`.
+    ///
+    /// @discussion The release ships no Jinja template. Its chat mode is mistral-inference's, which
+    /// tokenizes with mistral-common's version 3 instruct tokenizer (`tokenizer.model.v3`), and this
+    /// writes the same ids for text turns:
+    /// - a user turn → `[INST]`, the content's ids, `[/INST]`.
+    /// - an assistant turn → the content's ids, `</s>`.
+    /// - system messages → joined by a blank line and placed before the last user turn's content,
+    ///   a blank line between.
+    /// - neighboring turns of one role → one turn, joined by a blank line.
+    ///
+    /// Each content is encoded on its own, so it opens with the `▁` SentencePiece writes.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a role other than system, user, and assistant.
+    private func instructTokens(for messages: [[AnyHashable: Any]], markers: (begin: Int, end: Int)) throws -> [Int] {
+        var system = [String]()
+        var turns = [(role: String, content: String)]()
+        for message in messages {
+            let role = message["role"] as? String ?? "user"
+            let content = message["content"] as? String ?? ""
+            switch role {
+            case "system":
+                if !content.isEmpty { system.append(content) }
+            case "user", "assistant":
+                if let last = turns.last, last.role == role {
+                    turns[turns.count - 1].content = last.content + "\n\n" + content
+                } else {
+                    turns.append((role, content))
+                }
+            default:
+                throw NFKMLXError.unsupportedConfiguration(
+                    "\(identifier) reads system, user, and assistant messages, not a \(role) message")
+            }
+        }
+        let lastUser = turns.lastIndex { $0.role == "user" }
+        var ids = [Int]()
+        for (index, turn) in turns.enumerated() {
+            if turn.role == "assistant" {
+                ids += holder.tokenizer.encode(turn.content)
+                if let endOfSequence { ids.append(endOfSequence) }
+                continue
+            }
+            let leadsWithSystem = index == lastUser && !system.isEmpty
+            let content = leadsWithSystem ? system.joined(separator: "\n\n") + "\n\n" + turn.content : turn.content
+            ids.append(markers.begin)
+            ids += holder.tokenizer.encode(content)
+            ids.append(markers.end)
+        }
         return ids
     }
 

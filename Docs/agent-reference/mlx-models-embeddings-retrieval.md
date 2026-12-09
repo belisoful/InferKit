@@ -176,6 +176,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   an input shorter than the window (the common case) the mask is inert and every layer is full attention.
   The sentence-transformers head is mean pooling over every token → Dense 768→3072 → Dense 3072→768
   (both no-bias, Identity activation) → L2, with Matryoshka truncation before the final normalize.
+  The encoder reads at most 2048 tokens, `<bos>` and `<eos>` included, as the release's
+  sentence-transformers configuration truncates (`NFKMLXEmbeddingGemmaConfiguration.maximumLength`).
   The Dense projections live in `2_Dense/`/`3_Dense/` subdirectories keyed `linear.weight`, which
   `NFKMLXReleaseWeights.files` does not read, so the loader takes them separately; the backbone's keys are
   the base-model checkpoint's (no `model.` prefix). Reference parity on the first numeric run against
@@ -575,7 +577,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   a **time-series forecaster** (a distinct modality that lives here as a standalone object, the way the
   reranker does). A patched T5 encoder-decoder reads a numeric context window and emits a quantile
   forecast. Flow (`ChronosBoltModelForForecasting`): standardize the series (InstanceNorm: subtract the
-  mean, divide by the standard deviation), patchify into non-overlapping 16-sample patches with an
+  mean, divide by the standard deviation, both over the observed values; a NaN is a missing observation,
+  a series with none observed standardizes by 0 and 1, and a zero deviation becomes 1e-5), patchify into non-overlapping 16-sample patches with an
   observed-mask, embed each `[patch, mask]` through the `input_patch_embedding` ResidualBlock, append a
   learned REG token, run the T5 **encoder**, then a T5 **decoder over a single `decoder_start` token**
   that cross-attends to the encoder output, and map that one vector through `output_patch_embedding` to

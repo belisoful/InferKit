@@ -30,7 +30,8 @@ extension NFKMLXLanguage {
         let gguf = try NFKMLXGGUF.gguf(contentsOf: ggufURL)
         let (net, tokenizer) = try loadedGGUF(gguf)
         return NFKMLXLanguageBackend(net: net, tokenizer: tokenizer, identifier: modelName,
-                                     options: options, releaseURL: ggufURL, releaseTemplate: ggufChatTemplate(gguf))
+                                     options: options, releaseURL: ggufURL, releaseTemplate: ggufChatTemplate(gguf),
+                                     releaseMarkers: ggufChatMarkers(gguf))
     }
 
     /// The Objective-C entry: builds a backend from a GGUF file. Generation options are set per request
@@ -60,7 +61,11 @@ extension NFKMLXLanguage {
     /// `qwen3.embedding_length`). Two structural facts are read from the tensors rather than the
     /// metadata, which carries no flag for either: a model is tied when it ships no `output.weight`
     /// (it reuses the token embedding as the logit head), and it normalizes queries and keys when it
-    /// ships `blk.0.attn_q_norm.weight` (Qwen3 does, Qwen2 and Llama do not).
+    /// ships `blk.0.attn_q_norm.weight` (Qwen3 does, Qwen2 and Llama do not). The rotary scaling is
+    /// read from both places a converter writes it (``ropeScaling(fromGGUF:architecture:pairs:)``).
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for an architecture outside that set, a file
+    ///   without its geometry, or a rotary scaling this does not reproduce.
     public static func configuration(fromGGUF gguf: NFKMLXGGUF) throws -> NFKMLXLanguageConfiguration {
         guard let architecture = gguf.metadataString(forKey: "general.architecture") else {
             throw NFKMLXError.unsupportedConfiguration("the GGUF names no general.architecture")
@@ -100,7 +105,50 @@ extension NFKMLXLanguage {
         configuration.normalizesQueryAndKey = names.contains("blk.0.attn_q_norm.weight")
         let contextLength = gguf.metadataInteger(forKey: "\(architecture).context_length", defaultValue: 0)
         configuration.maximumPositions = contextLength > 0 ? contextLength : nil
+        configuration.ropeScaling = try ropeScaling(fromGGUF: gguf, architecture: architecture,
+                                                    pairs: configuration.headDimensions / 2)
         return configuration
+    }
+
+    /// The tensor a converter writes a release's per-pair rotary factors into.
+    static let rotaryFactorsTensor = "rope_freqs.weight"
+
+    /// The rotary scaling a GGUF states, or nil where it states none.
+    ///
+    /// @discussion A converter writes the scaling in one of two places. Llama 3.1 and 3.2 declare
+    /// `rope_type: llama3`, which llama.cpp's converter evaluates into one factor per rotary pair and
+    /// stores as the tensor `rope_freqs.weight`; the runtime divides each pair's frequency by its
+    /// factor. Those factors become a per-pair period table, the same table for every sequence length
+    /// and with no attention factor. A `linear` scaling is the metadata's
+    /// `<architecture>.rope.scaling.factor`.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a factor tensor whose length is not the
+    ///   pair count, and for a `<architecture>.rope.scaling.type` other than `none` and `linear`. A
+    ///   decoder loaded under a rotary it was not trained with runs and is wrong.
+    static func ropeScaling(fromGGUF gguf: NFKMLXGGUF, architecture: String, pairs: Int) throws -> NFKMLXRoPEScaling? {
+        let type = gguf.metadataString(forKey: "\(architecture).rope.scaling.type")?.lowercased() ?? "none"
+        guard type == "none" || type == "linear" else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the GGUF scales its rotary as '\(type)'; this reads 'linear' and the per-pair factors of "
+                + "\(rotaryFactorsTensor)")
+        }
+        let linear = type == "linear"
+            ? gguf.metadataFloat(forKey: "\(architecture).rope.scaling.factor", defaultValue: 1) : 1
+        guard linear > 0 else {
+            throw NFKMLXError.unsupportedConfiguration("the GGUF's rotary scaling factor must be positive")
+        }
+        guard gguf.info(forTensor: rotaryFactorsTensor) != nil else {
+            return linear == 1 ? nil : NFKMLXRoPEScaling(kind: .linear, factor: linear)
+        }
+        let factors = try gguf.array(forTensor: rotaryFactorsTensor)?.asType(.float32).asArray(Float.self) ?? []
+        guard factors.count == pairs, factors.allSatisfy({ $0 > 0 }) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(rotaryFactorsTensor) holds \(factors.count) factors where the decoder rotates \(pairs) pairs")
+        }
+        var scaling = NFKMLXRoPEScaling(kind: .longrope, factor: 1, declaredAttentionFactor: 1)
+        scaling.shortFactor = factors.map { $0 * linear }
+        scaling.longFactor = scaling.shortFactor
+        return scaling
     }
 
     /// Loads a GGUF's tensors into the network, remapping the llama.cpp names onto the module's keys.
@@ -190,13 +238,19 @@ extension NFKMLXLanguage {
     /// where it carries none.
     static func ggufChatTemplate(_ gguf: NFKMLXGGUF) -> NFKMLXChatTemplate? {
         guard let template = gguf.metadataString(forKey: "tokenizer.chat_template") else { return nil }
+        return NFKMLXChatTemplate.jinja(template: template).completed(with: ggufChatMarkers(gguf))
+    }
+
+    /// The begin and end markers the file's token ids name, which a chat template reads as `bos_token`
+    /// and `eos_token`.
+    static func ggufChatMarkers(_ gguf: NFKMLXGGUF) -> NFKMLXChatMarkers {
         let tokens = gguf.metadataStringArray(forKey: "tokenizer.ggml.tokens") ?? []
         func marker(_ key: String) -> String {
             let id = gguf.metadataInteger(forKey: key, defaultValue: -1)
             return tokens.indices.contains(id) ? tokens[id] : ""
         }
-        return .jinja(template: template, bosToken: marker("tokenizer.ggml.bos_token_id"),
-                      eosToken: marker("tokenizer.ggml.eos_token_id"))
+        return NFKMLXChatMarkers(bosToken: marker("tokenizer.ggml.bos_token_id"),
+                                 eosToken: marker("tokenizer.ggml.eos_token_id"))
     }
 
     /// Rebuilds the tokenizer a GGUF embeds, for the core byte-level BPE reader.
@@ -206,7 +260,8 @@ extension NFKMLXLanguage {
     /// written to the `vocab.json`/`merges.txt` the core reader takes, the same route the ModernBERT
     /// tokenizer uses. The pre-tokenization is the one `tokenizer.ggml.pre` names
     /// (``ggufPretokenizations``), because a merge cannot cross a pre-token boundary. A name outside that
-    /// table builds no tokenizer.
+    /// table builds no tokenizer. A file whose `tokenizer.ggml.add_bos_token` is true reports its begin
+    /// marker as `bosTokenId`, so a raw prompt follows it (``plainPromptTokens(_:tokenizer:)``).
     static func ggufTokenizer(_ gguf: NFKMLXGGUF) -> NFKTokenizer? {
         guard let tokens = gguf.metadataStringArray(forKey: "tokenizer.ggml.tokens"),
               let merges = gguf.metadataStringArray(forKey: "tokenizer.ggml.merges") else { return nil }
@@ -243,6 +298,10 @@ extension NFKMLXLanguage {
         var manifest: [String: Any] = ["tokenizer": spec]
         let eos = gguf.metadataInteger(forKey: "tokenizer.ggml.eos_token_id", defaultValue: -1)
         if eos >= 0 { manifest["eosTokenId"] = eos }
+        let bos = gguf.metadataInteger(forKey: "tokenizer.ggml.bos_token_id", defaultValue: -1)
+        if bos >= 0, gguf.metadataBool(forKey: "tokenizer.ggml.add_bos_token", defaultValue: false) {
+            manifest["bosTokenId"] = bos
+        }
         return try? NFKTokenizer(forManifest: manifest, directory: scratch)
     }
 }

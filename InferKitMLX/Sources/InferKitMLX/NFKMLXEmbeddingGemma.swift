@@ -151,11 +151,27 @@ public struct NFKMLXEmbeddingGemmaConfiguration: Sendable {
     /// The Matryoshka width to truncate the embedding to before the final normalization, or nil for the
     /// full width. EmbeddingGemma is trained so 512, 256, and 128 are usable truncations of its 768.
     public var dimensions: Int?
+    /// The most tokens the encoder reads, the prepended and appended markers included, or nil for no
+    /// limit. The release's sentence-transformers configuration truncates at 2048: a longer text keeps
+    /// its first tokens and both markers.
+    public var maximumLength: Int?
 
-    public init(prependedToken: Int? = 2, appendedToken: Int? = 1, dimensions: Int? = nil) {
+    public init(prependedToken: Int? = 2, appendedToken: Int? = 1, dimensions: Int? = nil,
+                maximumLength: Int? = 2048) {
         self.prependedToken = prependedToken
         self.appendedToken = appendedToken
         self.dimensions = dimensions
+        self.maximumLength = maximumLength
+    }
+
+    /// The ids the encoder reads for `tokens`: the text truncated to the length budget, then wrapped in
+    /// the markers.
+    func inputIds(for tokens: [Int]) -> [Int] {
+        let markers = (prependedToken == nil ? 0 : 1) + (appendedToken == nil ? 0 : 1)
+        var ids = maximumLength.map { Array(tokens.prefix(max(0, $0 - markers))) } ?? tokens
+        if let prependedToken { ids.insert(prependedToken, at: 0) }
+        if let appendedToken { ids.append(appendedToken) }
+        return ids
     }
 }
 
@@ -181,9 +197,7 @@ final class NFKMLXEmbeddingGemmaEmbedder: NFKTextEmbedding {
     var embeddingDimensions: Int { configuration.dimensions ?? dense3.dim(0) }
 
     func embed(tokens: [Int]) -> MLXArray {
-        var ids = tokens
-        if let prepended = configuration.prependedToken { ids.insert(prepended, at: 0) }
-        if let appended = configuration.appendedToken { ids.append(appended) }
+        let ids = configuration.inputIds(for: tokens)
         let input = MLXArray(ids.map { Int32($0) }).reshaped([1, ids.count])
         let hidden = net(input)                          // [1, length, hidden]
 
