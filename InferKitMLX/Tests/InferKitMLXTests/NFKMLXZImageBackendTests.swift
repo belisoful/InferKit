@@ -70,4 +70,24 @@ final class NFKMLXZImageBackendTests: XCTestCase {
         let backend = try tinyGenerator().inferenceBackend()
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [:])))
     }
+
+    // The base release's scheduler states a shift of 6 and Turbo's 3; each card samples differently.
+    func testEachReleaseSamplesAtItsPublishedSettings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        func sampling(shift: Double) throws -> (steps: Int, guidance: Float) {
+            let url = directory.appendingPathComponent("scheduler_config_\(shift).json")
+            try JSONSerialization.data(withJSONObject: ["_class_name": "FlowMatchEulerDiscreteScheduler",
+                                                        "num_train_timesteps": 1000, "use_dynamic_shifting": false,
+                                                        "shift": shift]).write(to: url)
+            return try NFKMLXZImageRelease.sampling(fromHuggingFace: url)
+        }
+        let turbo = try sampling(shift: 3)
+        XCTAssertEqual(turbo.steps, 9)
+        XCTAssertEqual(turbo.guidance, 0)
+        let base = try sampling(shift: 6)
+        XCTAssertEqual(base.steps, 50)
+        XCTAssertEqual(base.guidance, 4)
+    }
 }

@@ -114,8 +114,10 @@ public final class NFKMLXFluxTextEncoder {
 /// The release layout is the diffusers one: `transformer/`, `vae/`, `text_encoder/` (CLIP-L),
 /// `text_encoder_2/` (T5-XXL), `tokenizer/` (CLIP byte-level BPE), and `tokenizer_2/` (the T5
 /// SentencePiece model). FLUX.1 [schnell] is the four-step distilled variant with no guidance embedding;
-/// FLUX.1 [dev] is guidance-distilled and read the same way, its schedule set by the caller. The T5
-/// sequence follows the transformer: 512 tokens where it embeds guidance ([dev]), 256 where it does not.
+/// FLUX.1 [dev] is guidance-distilled and read the same way. A release whose transformer embeds guidance
+/// is [dev]: it runs the dynamic-shift schedule over 28 steps, the reference pipeline's default, with a
+/// 512-token T5 sequence. A release whose transformer does not is [schnell]: the static-shift schedule
+/// over 4 steps, with 256 tokens.
 @objc(NFKMLXFlux)
 public final class NFKMLXFlux: NSObject {
 
@@ -126,8 +128,30 @@ public final class NFKMLXFlux: NSObject {
     private let textEncoderStage: NFKMLXStage<NFKMLXFluxTextEncoder>
     private let pipelineStage: NFKMLXStage<NFKMLXFluxPipeline>
 
-    /// The default number of denoising steps. schnell is distilled to four.
+    /// The default number of denoising steps: 4 for [schnell], which is distilled to four, and 28 for
+    /// [dev]. A factory sets it from the release.
     @objc public var steps: Int = 4
+
+    /// The reference pipeline's default step count for a release: 28 where the transformer embeds
+    /// guidance ([dev]), 4 where it does not ([schnell]).
+    static func releaseSteps(embedsGuidance: Bool) -> Int { embedsGuidance ? 28 : 4 }
+
+    /// The release's own schedule: the dynamic shift where the transformer embeds guidance ([dev]),
+    /// the static shift where it does not ([schnell]).
+    static func releaseSchedule(embedsGuidance: Bool) -> NFKMLXFlowMatchConfiguration {
+        embedsGuidance ? .flux : .fluxSchnell
+    }
+
+    /// The latent grid a pixel size runs at. Each side is floored to a multiple of 16, as the reference
+    /// pipeline floors it: the autoencoder downsamples by 8 and the transformer packs 2×2.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a side under 16 pixels.
+    static func latentSize(width: Int, height: Int) throws -> (height: Int, width: Int) {
+        guard width >= 16, height >= 16 else {
+            throw NFKMLXError.unsupportedConfiguration("an image's sides are at least 16 pixels, not \(width) × \(height)")
+        }
+        return (2 * (height / 16), 2 * (width / 16))
+    }
     /// The guidance scale a guidance-distilled release ([dev]) reads; schnell ignores it.
     @objc public var guidance: Float = 3.5
 
@@ -182,17 +206,18 @@ public final class NFKMLXFlux: NSObject {
     var isHoldingTextEncoder: Bool { staging.exclusively { textEncoderStage.isHeld } }
     var isHoldingPipeline: Bool { staging.exclusively { pipelineStage.isHeld } }
 
-    /// Assembles the whole model from a downloaded diffusers FLUX release directory with the four-step
-    /// schnell schedule, holding it as ``NFKMLXResidency/automatic`` decides.
+    /// Assembles the whole model from a downloaded diffusers FLUX release directory with the release's
+    /// own schedule and step count ([schnell]: static shift, 4 steps; [dev]: dynamic shift, 28 steps),
+    /// holding it as ``NFKMLXResidency/automatic`` decides.
     @objc(fluxWithDirectoryURL:error:)
     public static func flux(directoryURL: URL) throws -> NFKMLXFlux {
-        try flux(directoryURL: directoryURL, schedule: .fluxSchnell, residency: .automatic)
+        try flux(directoryURL: directoryURL, schedule: nil, residency: .automatic, adapters: [])
     }
 
     /// ``flux(directoryURL:)`` holding the release as `residency` says. Introduced in InferKit 0.4.0.
     @objc(fluxWithDirectoryURL:residency:error:)
     public static func flux(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXFlux {
-        try flux(directoryURL: directoryURL, schedule: .fluxSchnell, residency: residency)
+        try flux(directoryURL: directoryURL, schedule: nil, residency: residency, adapters: [])
     }
 
     /// ``flux(directoryURL:residency:)`` with T5-XXL at bfloat16 where `bfloat16TextEncoder` is set, and at
@@ -224,7 +249,8 @@ public final class NFKMLXFlux: NSObject {
                                             components: releaseComponents)
     }
 
-    /// Downloads a diffusers FLUX.1 release and assembles the model with the four-step schnell schedule.
+    /// Downloads a diffusers FLUX.1 release and assembles the model with the release's own schedule and
+    /// step count.
     ///
     /// @discussion The download is the transformer, the autoencoder, CLIP-L, T5-XXL, and both
     /// tokenizers, about 34 GB for `black-forest-labs/FLUX.1-schnell`. A file already in the cache is
@@ -273,6 +299,7 @@ public final class NFKMLXFlux: NSObject {
 
     /// Assembles the whole model from a downloaded diffusers FLUX release directory. `schedule` is
     /// `.fluxSchnell` for the four-step distillation or `.flux` for the [dev] dynamic-shift schedule.
+    /// ``steps`` starts at the release's own count whatever the schedule.
     ///
     /// @discussion The text encoders run once per image and the transformer on every step, so the two
     /// stages never need to be loaded together. A resident release holds both and loads them here; a
@@ -292,27 +319,29 @@ public final class NFKMLXFlux: NSObject {
     /// half the memory. ``holdsStagesResident`` reports the placement. Introduced in InferKit 0.4.0.
     public static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration,
                             residency: NFKMLXResidency = .automatic, bfloat16TextEncoder: Bool = false) throws -> NFKMLXFlux {
-        try flux(directoryURL: directoryURL, schedule: schedule, residency: residency, adapters: [],
+        try flux(directoryURL: directoryURL, schedule: .some(schedule), residency: residency, adapters: [],
                  textEncoderType: bfloat16TextEncoder ? .bfloat16 : .float32)
     }
 
     /// ``flux(directoryURL:schedule:residency:bfloat16TextEncoder:)`` with T5-XXL's weights at `textEncoderType`
     /// and `adapters` held beside the transformer at their strengths, read by ``NFKMLXFluxAdapters``. A staged release holds them again each time it loads the transformer, so a
     /// misfit surfaces at the first image; a resident one at construction. The plan counts the adapters' detours
-    /// beside the transformer, and a streamed block's detours stay resident while its weights stream.
-    static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration, residency: NFKMLXResidency,
+    /// beside the transformer, and a streamed block's detours stay resident while its weights stream. A nil
+    /// `schedule` is the release's own (``releaseSchedule(embedsGuidance:)``).
+    static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration?, residency: NFKMLXResidency,
                      adapters: [(url: URL, strength: Float)], textEncoderType: DType = .float32) throws -> NFKMLXFlux {
         try flux(directoryURL: directoryURL, schedule: schedule, residency: residency, adapters: adapters,
                  textEncoderType: textEncoderType, budget: NFKMLXResidencyBudget.current())
     }
 
     /// ``flux(directoryURL:schedule:residency:adapters:textEncoderType:)`` planned against `budget` bytes.
-    static func flux(directoryURL: URL, schedule: NFKMLXFlowMatchConfiguration, residency: NFKMLXResidency,
+    static func flux(directoryURL: URL, schedule requested: NFKMLXFlowMatchConfiguration?, residency: NFKMLXResidency,
                      adapters: [(url: URL, strength: Float)], textEncoderType: DType = .float32,
                      budget: Int) throws -> NFKMLXFlux {
         let transformerDirectory = directoryURL.appendingPathComponent("transformer")
         let configuration = try NFKMLXFluxTransformerNet.configuration(
             fromHuggingFace: transformerDirectory.appendingPathComponent("config.json"))
+        let schedule = requested ?? releaseSchedule(embedsGuidance: configuration.guidanceEmbeds)
         let vaeURL = directoryURL.appendingPathComponent("vae/diffusion_pytorch_model.safetensors")
         let adapterBytes = adapters.isEmpty ? 0
             : NFKMLXDiTAdapters.heldBytes(adapters, dtype: try storedFloatingType(inDirectory: transformerDirectory))
@@ -343,6 +372,7 @@ public final class NFKMLXFlux: NSObject {
         flux.streamedTextEncoderLayerCount = placement.streamedTextEncoderBlocks.count
         flux.streamedTextEncoderBytesPerPass = placement.streamedTextEncoderBytesPerPass
         flux.encodesInFloat32 = textEncoderType == .float32
+        flux.steps = releaseSteps(embedsGuidance: configuration.guidanceEmbeds)
         if placement.plan.holdsStagesResident {
             try flux.loadResident()
         }
@@ -410,15 +440,19 @@ public final class NFKMLXFlux: NSObject {
         return (encoded[0], encoded[1])
     }
 
-    /// Generates an image for `prompt`. `width` and `height` are the pixel dimensions (multiples of 16; the
-    /// VAE downsamples by 8 and the transformer packs 2×2). Returns the image as `[1, H, W, 3]`.
+    /// Generates an image for `prompt`. `width` and `height` are the pixel dimensions, each floored to a
+    /// multiple of 16 as the reference pipeline floors it (the VAE downsamples by 8 and the transformer
+    /// packs 2×2). Returns the image as `[1, H, W, 3]`.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a side under 16 pixels.
     public func image(forPrompt prompt: String, width: Int = 1024, height: Int = 1024,
                       seed: UInt64 = 0) throws -> MLXArray {
-        try staging.exclusively {
+        let latent = try Self.latentSize(width: width, height: height)
+        return try staging.exclusively {
             let (embeds, pooled) = try encode(prompt: prompt)
             return try staging.with(pipelineStage) { pipeline in
-                let image = pipeline.generate(promptEmbeds: embeds, pooled: pooled, latentHeight: height / 8,
-                                              latentWidth: width / 8, steps: steps, guidance: guidance, seed: seed)
+                let image = pipeline.generate(promptEmbeds: embeds, pooled: pooled, latentHeight: latent.height,
+                                              latentWidth: latent.width, steps: steps, guidance: guidance, seed: seed)
                 try pipeline.verifyStream()
                 return image
             }

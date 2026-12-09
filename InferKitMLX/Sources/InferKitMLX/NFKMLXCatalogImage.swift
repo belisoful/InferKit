@@ -92,7 +92,12 @@ enum NFKMLXCatalogImage {
             try NFKMLXFlux.backend(directoryURL: $0, schedule: .flux)
         }
         for release in flux2AdditionalReleases {
-            NFKMLXGenerationBackend.registerDirectoryModel(release.name) { try NFKMLXFlux2.backend(directoryURL: $0) }
+            NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
+                let flux = try NFKMLXFlux2.flux2(directoryURL: $0)
+                flux.steps = release.steps
+                flux.guidance = Float(release.guidance)
+                return flux.inferenceBackend()
+            }
         }
         for release in sd3AdditionalReleases {
             NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
@@ -488,10 +493,14 @@ enum NFKMLXCatalogImage {
               summary: "A latent-diffusion ×4 upscaler conditioned on the low-resolution image.",
               tasks: [NFKModelTaskUpscaling],
               inputs: [imageInput("The image to enlarge."),
+                       .input(NFKInputPrompt, title: "Prompt",
+                              help: "What the image shows. Read where the release directory's text encoder is loaded; empty by default."),
+                       .input(NFKInputNegativePrompt, title: "Negative prompt",
+                              help: "What to steer away from under classifier-free guidance. Read with the text encoder."),
                        .input(NFKInputMask, title: "Mask", help: "The diffusion contract's mask. The upscaler does not read it.")],
               outputs: [imageOutput("The image at four times the input's width and height.")],
-              parameters: diffusionOptions(steps: 20, guidance: 1,
-                                           guidanceHelp: "The guidance weight the denoiser receives. The upscaler conditions on the image alone."),
+              parameters: diffusionOptions(steps: NFKMLXSDUpscaler.releaseSteps, guidance: Double(NFKMLXSDUpscalerModel.releaseGuidanceScale),
+                                           guidanceHelp: "The classifier-free guidance weight. Above 1 the image guides against the negative prompt, with the text encoder loaded."),
               license: .license(nil, name: "CreativeML Open RAIL++-M License",
                                 url: "https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler/blob/main/LICENSE.md",
                                 note: "Use restrictions apply."),
@@ -831,7 +840,7 @@ enum NFKMLXCatalogImage {
         model(NFKMLXMarigold.modelName, "Marigold Depth v1.0", family: "marigold",
               summary: "A latent-diffusion estimator of relative depth fine-tuned from Stable Diffusion.",
               tasks: [NFKModelTaskDepthEstimation],
-              inputs: [imageInput("The image to estimate depth for."),
+              inputs: [imageInput("The image to estimate depth for. Its longer side is resized to 768 pixels for the estimate, and the depth returns at the input's size."),
                        .input(NFKInputMask, title: "Mask", help: "The diffusion contract's mask. Marigold does not read it.")],
               outputs: [imageOutput("The relative depth as a gray image.", title: "Depth")],
               parameters: diffusionOptions(steps: 10, guidance: 1,
@@ -1985,7 +1994,7 @@ enum NFKMLXCatalogImage {
                                                  url: "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5",
                                                  note: "Use restrictions apply. The adapter is under the CreativeML Open RAIL++-M License.")),
         StableDiffusionAdapter(name: "sdxl-lightning-4step-lora", displayName: "SDXL-Lightning 4-step",
-                               summary: "SDXL base 1.0 with ByteDance's four-step SDXL-Lightning adapter merged in, drawing 1024-pixel images in four steps.",
+                               summary: "SDXL base 1.0 with ByteDance's four-step SDXL-Lightning adapter merged in, drawing 1024-pixel images in four steps sampled with trailing DDIM.",
                                base: .sdxlBase, repository: "ByteDance/SDXL-Lightning",
                                weightsPath: "sdxl_lightning_4step_lora.safetensors", sampler: .ddimTrailing,
                                license: openRAILPlusPlus(url: "https://huggingface.co/ByteDance/SDXL-Lightning/blob/main/LICENSE.md",
@@ -2077,14 +2086,15 @@ enum NFKMLXCatalogImage {
                 details = ("Stable Diffusion 2.1 base", "A latent-diffusion generator of 512-pixel images from a prompt.",
                            openRAILPlusPlus(url: "https://huggingface.co/\(NFKMLXStableDiffusionRelease.stableDiffusion21BaseMirror)"))
             case .sdxlTurbo:
-                details = ("SDXL-Turbo", "A distilled latent-diffusion generator of 512-pixel images in one step.",
+                details = ("SDXL-Turbo",
+                           "A distilled latent-diffusion generator of 512-pixel images in one step. It samples with DDIM where the release names Euler ancestral, which leaves a little residual noise.",
                            stabilityCommunity)
             case .sdxlBase:
                 details = ("SDXL base 1.0", "A latent-diffusion generator of 1024-pixel images from a prompt.",
                            openRAILPlusPlus(url: "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md"))
             case .lcmDreamshaperV7:
                 details = ("LCM Dreamshaper v7",
-                           "A latent consistency model distilled from a Stable Diffusion 1.5 fine-tune, drawing 512-pixel images in four steps.",
+                           "A latent consistency model distilled from a Stable Diffusion 1.5 fine-tune, drawing 768-pixel images in four steps.",
                            .mit(url: "https://huggingface.co/SimianLuo/LCM_Dreamshaper_v7",
                                 note: "Distilled from Dreamshaper v7, a Stable Diffusion 1.5 fine-tune under the CreativeML Open RAIL-M License."))
             }
@@ -2192,7 +2202,8 @@ enum NFKMLXCatalogImage {
                                            gated: true, restrictsCommercialUse: true,
                                            note: "Gated: accept the terms on Hugging Face. Non-commercial research use only.")),
         GeneratorRelease(name: "sd3.5-large", repository: "stabilityai/stable-diffusion-3.5-large",
-                         displayName: "Stable Diffusion 3.5 Large", license: gatedStabilityCommunity),
+                         displayName: "Stable Diffusion 3.5 Large", license: gatedStabilityCommunity,
+                         guidance: 3.5),
         GeneratorRelease(name: sd35LargeTurboName, repository: "stabilityai/stable-diffusion-3.5-large-turbo",
                          displayName: "Stable Diffusion 3.5 Large Turbo", license: gatedStabilityCommunity,
                          steps: 4, guidance: 0,
@@ -2211,7 +2222,8 @@ enum NFKMLXCatalogImage {
 
     static var sd3Entries: [NFKMLXCatalogEntry] {
         let releases = [GeneratorRelease(name: NFKMLXSD3Generator.modelName, repository: NFKMLXSD3Generator.releaseRepo,
-                                         displayName: "Stable Diffusion 3.5 Medium", license: gatedStabilityCommunity)]
+                                         displayName: "Stable Diffusion 3.5 Medium", license: gatedStabilityCommunity,
+                                         steps: 40, guidance: 4.5)]
             + sd3AdditionalReleases
         return releases.map { release in
             var entry = model(release.name, release.displayName, family: "stable-diffusion-3",
@@ -2238,7 +2250,7 @@ enum NFKMLXCatalogImage {
                         summary: String)] = [
             (NFKMLXFlux.modelName, "black-forest-labs/FLUX.1-schnell", "FLUX.1 [schnell]", 4, gatedApache2,
              "A rectified-flow transformer distilled to draw an image from a prompt in four steps."),
-            (fluxDevName, "black-forest-labs/FLUX.1-dev", "FLUX.1 [dev]", 4, fluxDevNonCommercial,
+            (fluxDevName, "black-forest-labs/FLUX.1-dev", "FLUX.1 [dev]", 28, fluxDevNonCommercial,
              "A guidance-distilled rectified-flow transformer that draws an image from a prompt."),
         ]
         return releases.map { release in
@@ -2259,22 +2271,23 @@ enum NFKMLXCatalogImage {
     /// The FLUX.2 [klein] releases other than klein 4B, which `flux.2-klein-4b` builds.
     static let flux2AdditionalReleases: [GeneratorRelease] = [
         GeneratorRelease(name: "flux.2-klein-9b", repository: "black-forest-labs/FLUX.2-klein-9B",
-                         displayName: "FLUX.2 [klein] 9B", license: fluxNonCommercial),
+                         displayName: "FLUX.2 [klein] 9B", license: fluxNonCommercial, steps: 4, guidance: 1),
         GeneratorRelease(name: "flux.2-klein-base-4b", repository: "black-forest-labs/FLUX.2-klein-base-4B",
-                         displayName: "FLUX.2 [klein] base 4B", license: .apache2()),
+                         displayName: "FLUX.2 [klein] base 4B", license: .apache2(), steps: 50, guidance: 4),
         GeneratorRelease(name: "flux.2-klein-base-9b", repository: "black-forest-labs/FLUX.2-klein-base-9B",
-                         displayName: "FLUX.2 [klein] base 9B", license: fluxNonCommercial),
+                         displayName: "FLUX.2 [klein] base 9B", license: fluxNonCommercial, steps: 50, guidance: 4),
         GeneratorRelease(name: "flux.2-klein-9b-kv", repository: "black-forest-labs/FLUX.2-klein-9b-kv",
                          displayName: "FLUX.2 [klein] 9B KV",
                          license: .license(nil, name: "FLUX Non-Commercial License",
                                            url: "https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-kv/blob/main/LICENSE",
                                            gated: true, restrictsCommercialUse: true,
-                                           note: "Gated: accept the terms on Hugging Face. Non-commercial use only.")),
+                                           note: "Gated: accept the terms on Hugging Face. Non-commercial use only."),
+                         steps: 4, guidance: 1),
     ]
 
     static var flux2Entries: [NFKMLXCatalogEntry] {
         let releases = [GeneratorRelease(name: NFKMLXFlux2.modelName, repository: "black-forest-labs/FLUX.2-klein-4B",
-                                         displayName: "FLUX.2 [klein] 4B", license: .apache2())]
+                                         displayName: "FLUX.2 [klein] 4B", license: .apache2(), steps: 4, guidance: 1)]
             + flux2AdditionalReleases
         // An adapter fits every release of the size it was trained at, distilled or base.
         let size = { (repository: String) in repository.lowercased().contains("9b") ? "9b" : "4b" }
@@ -2286,12 +2299,12 @@ enum NFKMLXCatalogImage {
                                        .input(NFKInputNegativePrompt, title: "Negative prompt",
                                               help: "What to steer away from. A distilled release ignores it."),
                                        .input(NFKInputImages, title: "References",
-                                              help: "The images the generation is conditioned on, each resampled to a multiple of 16 on each side."),
+                                              help: "The images the generation is conditioned on. One larger than 1024 × 1024 in area is reduced to that area, and each is center-cropped to a multiple of 16 on each side. The first sets the output size when none is given."),
                                        .input(NFKInputImage, title: "Image to inpaint",
                                               help: "The image to repaint where the mask is white. It needs the mask."),
                                        .input(NFKInputMask, title: "Mask", help: "White repaints the region. It needs the image to inpaint.")],
                               outputs: [generatedImageOutput],
-                              parameters: generatorOptions(side: 1024, multiple: 16, steps: 28, guidance: 4,
+                              parameters: generatorOptions(side: 1024, multiple: 16, steps: release.steps, guidance: release.guidance,
                                                            guidanceHelp: "The guidance weight a base release reads. A distilled release ignores it.")
                                   + [strengthOption(0.8, help: "How much of the image to inpaint the sampler regenerates. Read by inpainting only."),
                                      .option(NFKMLXFlux2ParameterKey.cachesReferences, kind: NFKModelOptionKindBoolean,
@@ -2435,19 +2448,21 @@ enum NFKMLXCatalogImage {
     static let zImageBaseName = "z-image-base"
 
     static var zImageEntries: [NFKMLXCatalogEntry] {
-        let releases: [(name: String, repository: String, displayName: String, summary: String)] = [
+        let releases: [(name: String, repository: String, displayName: String, summary: String, steps: Int,
+                        guidance: Double)] = [
             (NFKMLXZImageGenerator.modelName, NFKMLXZImageGenerator.releaseRepo, "Z-Image-Turbo",
-             "A distilled single-stream diffusion transformer that draws an image from a prompt in nine steps."),
+             "A distilled single-stream diffusion transformer that draws an image from a prompt in nine steps.", 9, 0),
             (zImageBaseName, "Tongyi-MAI/Z-Image", "Z-Image",
-             "A single-stream diffusion transformer that draws an image from a prompt."),
+             "A single-stream diffusion transformer that draws an image from a prompt.", 50, 4),
         ]
         // Turbo is distilled from the base release, and an adapter trained on either fits both.
         return releases.map { release in
             var entry = model(release.name, release.displayName, family: "z-image", summary: release.summary,
                               tasks: [NFKModelTaskTextToImage],
                               inputs: [promptInput, negativePromptInput], outputs: [generatedImageOutput],
-                              parameters: generatorOptions(side: 1024, multiple: 16, steps: 9, guidance: 0,
-                                                           guidanceHelp: "The classifier-free guidance weight. Turbo runs at 0; the base release is sampled with guidance."),
+                              parameters: generatorOptions(side: 1024, multiple: 16, steps: release.steps,
+                                                           guidance: release.guidance,
+                                                           guidanceHelp: "The classifier-free guidance weight. Above 1 the image guides against the negative prompt. Turbo runs at 0."),
                               license: .license("Apache-2.0", name: "Apache License 2.0",
                                                 url: "https://huggingface.co/\(release.repository)"),
                               source: hubRelease(release.repository, components: NFKMLXZImageGenerator.releaseComponents),

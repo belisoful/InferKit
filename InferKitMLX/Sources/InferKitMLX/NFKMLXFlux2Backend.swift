@@ -42,14 +42,16 @@ extension NFKMLXFlux2 {
     /// RGB `CGImage` under `NFKOutputImage`. The release directory or repository selects the variant: klein
     /// 4B, klein 9B, their base releases, or klein 9B KV. Inputs:
     /// - `NFKInputImages` → the images the generation is conditioned on (an array of `CGImage` or
-    ///   `MTLTexture`, or one), each resampled to a multiple of 16 on each side.
+    ///   `MTLTexture`, or one), each prepared as the reference pipeline prepares it: reduced to an area
+    ///   of 1024² where larger, then center-cropped to a multiple of 16 on each side.
     /// - `NFKInputImage` with `NFKInputMask` → inpainting: the white part of the mask is repainted and the
     ///   output is the image's size rounded down to a multiple of 16. One without the other is refused.
     ///
-    /// Parameters: `NFKParameterWidth` and `NFKParameterHeight` (1024, multiples of 16; inpainting reads the
-    /// image's size), `NFKParameterSeed` (0), `NFKParameterStrength` (inpainting only, 0.8),
-    /// `NFKParameterSteps` and `NFKParameterGuidanceScale` (the model's ``steps`` and ``guidance``; a distilled
-    /// release ignores guidance and the negative prompt), and ``NFKMLXFlux2ParameterKey/cachesReferences``
+    /// Parameters: `NFKParameterWidth` and `NFKParameterHeight` (the first reference image's prepared
+    /// size, else 1024; multiples of 16; inpainting reads the image's size), `NFKParameterSeed` (0),
+    /// `NFKParameterStrength` (inpainting only, 0.8), `NFKParameterSteps` and `NFKParameterGuidanceScale`
+    /// (the model's ``steps`` and ``guidance``, which are the release's own: 4 and 1 for a distilled
+    /// release, 50 and 4 for a base one; a distilled release ignores guidance and the negative prompt), and ``NFKMLXFlux2ParameterKey/cachesReferences``
     /// (the model's ``cachesReferences``). A request's steps, guidance, and reference caching apply to that
     /// request only. Introduced in InferKit 0.4.0.
     @objc(inferenceBackend)
@@ -68,7 +70,7 @@ extension NFKMLXFlux2 {
                     "inpainting takes NFKInputImage and NFKInputMask together; references go under NFKInputImages")
             }
             let references = try NFKMLXGenerationBackend.images(request, NFKInputImages).map {
-                try Self.backendPixels($0)
+                try Self.referencePixels($0)
             }
             let (savedSteps, savedGuidance, savedCaching) = (steps, guidance, cachesReferences)
             defer { (steps, guidance, cachesReferences) = (savedSteps, savedGuidance, savedCaching) }
@@ -86,10 +88,10 @@ extension NFKMLXFlux2 {
                                        strength: parameter(NFKParameterStrength)?.doubleValue ?? 0.8, seed: seed,
                                        references: references)
                 }
-                return try image(forPrompt: prompt, negativePrompt: negative,
-                                 width: parameter(NFKParameterWidth)?.intValue ?? 1024,
-                                 height: parameter(NFKParameterHeight)?.intValue ?? 1024,
-                                 seed: seed, references: references)
+                let size = Self.outputSize(width: parameter(NFKParameterWidth)?.intValue,
+                                           height: parameter(NFKParameterHeight)?.intValue, references: references)
+                return try image(forPrompt: prompt, negativePrompt: negative, width: size.width,
+                                 height: size.height, seed: seed, references: references)
             }
             if job.status == .cancelled { return nil }
             let result = NFKMLXGenerationBackend.imageResult(try NFKMLXGenerationBackend.cgImage(pixels[0]))
@@ -99,12 +101,10 @@ extension NFKMLXFlux2 {
     }
 
     /// An image (a `CGImage` or an `MTLTexture`) as `[1, H, W, 3]` in `[0, 1]`, resampled bilinearly to
-    /// `height` × `width`, or to its own size rounded down to a multiple of 16 where those are nil.
-    private static func backendPixels(_ image: Any, height: Int? = nil, width: Int? = nil) throws -> MLXArray {
+    /// `height` × `width`.
+    private static func backendPixels(_ image: Any, height targetHeight: Int, width targetWidth: Int) throws -> MLXArray {
         let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
         let (sourceHeight, sourceWidth) = (rgb.dim(0), rgb.dim(1))
-        let targetHeight = height ?? sourceHeight / 16 * 16
-        let targetWidth = width ?? sourceWidth / 16 * 16
         let batched = rgb.reshaped([1, sourceHeight, sourceWidth, 3])
         guard targetHeight != sourceHeight || targetWidth != sourceWidth else {
             return batched

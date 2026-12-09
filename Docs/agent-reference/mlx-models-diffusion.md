@@ -15,6 +15,11 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   `encodingSeed` around `encode`, and an encode that draws a latent from an autoencoder's distribution
   takes its noise from `encodingNoise`: the run's seed advanced by 1 for the source image and by 2 for the
   masked image, from the same SplitMix64 stream as the initial noise.
+  Strength follows diffusers' `get_timesteps`: `int(steps · strength)` steps run, so the loop starts at
+  `steps − int(steps · strength)` (strength 0.8 over 50 steps starts at 10). An inpainting run at
+  strength 1 starts from noise alone, as the reference's does. The run executes inside
+  `NFKMLXErrorScope`, so an MLX error (an allocation the device refuses, a shape a model cannot take)
+  ends the loop and throws `NFKMLXError.runtimeFailure` instead of ending the process.
   `windowedContinuation(...)` produces output longer than the model's window, the `NFKMLXMusic3`
   mechanism lifted out for reuse: it tiles one axis into overlapping windows and keeps continuity
   Inside the sampler — each window's overlap is held to the previous window's finished latent,
@@ -88,7 +93,10 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   makes a block's first attention a cross-attention too, so its keys and values take the context's
   width; nothing in the checkpoint's key names says so, only the tensor shapes, and MLX adopts a
   checkpoint's shapes wholesale, so getting it wrong loads cleanly and fails later. The transformer's
-  input normalization uses epsilon 1e-6 where every resnet uses 1e-5. The autoencoder's downsampling
+  input normalization uses epsilon 1e-6 where every resnet uses 1e-5. Each up block's upsample takes
+  the next skip's size (diffusers' `forward_upsample_size`), so a latent the downsampling does not
+  divide (a 1000- or 520-pixel side, a catalog-valid 1008 or 528, a 1920 × 1080 source) runs at its
+  own size; a size the downsampling divides takes the plain ×2. The autoencoder's downsampling
   convolution pads asymmetrically (right and bottom only), where the UNet's pads evenly. The SD 1.5
   autoencoders also predate the diffusers attention rename, so `remapVAEKey` accepts
   `query`/`key`/`value`/`proj_attn` as well as `to_q`/`to_k`/`to_v`/`to_out.0`.
@@ -110,7 +118,9 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   nine-channel conditioning (noisy latent, then mask, then masked-image latent, in that order);
   `denoise` is the UNet (epsilon); `decode` is the VAE. The backend runs the DDIM loop and the per-step
   inpaint compositing. The masked-image latent is the plate with the hole blanked and then encoded, not
-  the plate's latent with the hole blanked; the encoder is not local, so the two differ. Both latents are
+  the plate's latent with the hole blanked; the encoder is not local, so the two differ. A mask of
+  another size than the plate is resized to it (bilinear) and thresholded at 0.5, as the reference's
+  mask processor binarizes it. Both latents are
   draws from the encoded distribution (`sampledLatent`), as diffusers' `_encode_vae_image` takes them;
   `NFKMLXTextToImage`'s image-to-image draws its source the same way. `+register`
   under `sd-inpaint`: a release directory builds through `backendWithDirectoryURL:error:`, a single
@@ -119,14 +129,17 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   configurations); the networks load at float32, and the release's CLIP text encoder encodes the empty
   prompt the UNet cross-attends to, as diffusers' pipeline encodes `""`, then is released. Pipeline and
   offline round-trip tested under xcodebuild; no reference-parity record yet. Two departures from
-  diffusers' `StableDiffusionInpaintPipeline` stand in the way of one: the backend composites the kept
-  region back at every step, where the reference's nine-channel path does not, and a source latent starts
-  the loop noised to the first step, where the reference at strength 1 starts from pure noise.
+  diffusers' `StableDiffusionInpaintPipeline` stood in the way of one; one remains: the backend
+  composites the kept region back at every step, where the reference's nine-channel path does not. At
+  strength 1 the loop starts from noise alone, as the reference's does.
   Default request (2026-12-05): at 1024² the UNet's 16,384-token self-attention has 40-wide heads, which
   MLX's fused kernel does not take, so the float32 fallback runs over blocks of query rows
   (`NFKReferenceRounding`). One step at 1024² peaks 11.39 GB above the weights.
 - `NFKMLXTextToImage` (`@objc`) — Stable Diffusion **text-to-image**, on `NFKMLXDiffusionBackend`, and
-  what `NFKMLXBackend` is built from. `encode` turns the prompt into a conditioning sequence, `denoise`
+  what `NFKMLXBackend` is built from. With a source image and a mask it inpaints through the plain
+  four-channel UNet, as diffusers' `StableDiffusionInpaintPipeline` does for a UNet without mask
+  channels: the mask is binarized at the image size, reduced to the latent grid (nearest), and the
+  backend holds the black region to the source latent at every step. `encode` turns the prompt into a conditioning sequence, `denoise`
   is the UNet with classifier-free guidance, `decode` is the autoencoder; the backend owns the loop.
   Above a guidance of 1 the conditional and unconditional predictions run as one batch of two, which
   makes guidance one forward pass rather than two, ordered unconditional first as the reference reads it
@@ -300,7 +313,8 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   record carries the draws (`noises`, a `randn_tensor` hook in the oracle) and the port takes them
   through `NFKLCMScheduler.noise`.
 - `NFKMLXSDTextToImageConfiguration.latentConsistency15` — LCM Dreamshaper v7, a whole latent
-  consistency model (release `.lcmDreamshaperV7`): SD 1.5 geometry plus `time_cond_proj_dim` 256
+  consistency model (release `.lcmDreamshaperV7`), drawing 768 pixels by default (the release UNet's
+  `sample_size` 96): SD 1.5 geometry plus `time_cond_proj_dim` 256
   (`NFKMLXSDUNetConfiguration.timeConditionProjectionDimensions`, `time_embedding.cond_proj`, a
   `Linear(256, 320, bias: false)` added to the time embedding's input;
   `NFKMLXSDUNet.guidanceEmbedding(scale:channels:)` forms the input). The pipeline's
@@ -338,12 +352,31 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   one, and the markers written out literally.
 - `NFKMLXMarigold` / `NFKMLXSDUpscaler` (`@objc`) — two image-conditioned latent-diffusion models on
   `NFKMLXDiffusionBackend`, over the same real networks. Marigold (`marigold-depth`, image → depth) is
-  Stable Diffusion 2 geometry and denoises a depth latent concatenated with the image latent; the ×4
+  Stable Diffusion 2 geometry and denoises a depth latent concatenated after the image latent; the ×4
   upscaler (`sd-x4-upscaler`, image → ×4 image) denoises a high-resolution latent conditioned on the
   low-resolution image itself, with a **noise level** joining the timestep through a class embedding
   (`noiseLevel`, the release's own default 20). The upscaler's autoencoder is one level shallower than
-  the others, which is where its ×4 comes from — narrowing a test configuration must keep the level
+  the others, which is where its ×4 comes from. Narrowing a test configuration must keep the level
   count or the model silently becomes a ×2. Output size and round-trip tested.
+  Both releases predict velocity (`prediction_type: v_prediction`), and both samplers read it.
+  Marigold follows diffusers' `MarigoldDepthPipeline` (0.31):
+  - the image's longer side is resized to 768 (`default_processing_resolution`; bilinear with
+    antialiasing, `NFKMLXLatentModel.antialiasedBilinear`), then padded on the bottom and right with
+    its edge to a multiple of 8;
+  - the image latent is the encoded mean (`retrieve_latents` in `argmax` mode);
+  - the UNet cross-attends to the empty prompt, `[BOS, EOS]` unpadded through the release's text
+    encoder, which `backendWithDirectoryURL:error:` encodes once and releases;
+  - the prediction decodes to the mean over the three channels, clipped to [−1, 1], mapped to [0, 1],
+    unpadded, and resized back to the input (bilinear).
+  The single-checkpoint factory has no text encoder and cross-attends to zeros. The upscaler follows
+  `StableDiffusionUpscalePipeline`: its schedule is scaled-linear over betas 0.0001 to 0.02 (the
+  release's `scheduler_config.json` and `low_res_scheduler` share it), the low-resolution image is
+  noised to `noiseLevel` before it conditions the UNet (encoding stream 1), and from a release
+  directory the text encoder conditions on `NFKInputPrompt` with classifier-free guidance at 9 against
+  `NFKInputNegativePrompt` (empty by default). The release pipeline runs 75 steps, the default here.
+  The reference batches the two guidance passes; this port runs them in turn and combines them through
+  `NFKReferenceRounding.guided`. The parity records cover the UNet forward only, so these sampling
+  facts carry no end-to-end figure.
   Customization: trainable at `LoRA`, with no recipe written yet. prs-eth/Marigold at 2bfbdea
   (`src/trainer/marigold_depth_trainer.py`) trains the whole UNet with a masked latent MSE on the
   v-target, the autoencoder and the empty-text embedding frozen and no teacher; Adam at 3e-5 under its

@@ -178,11 +178,13 @@ public struct NFKMLXSDTextToImageConfiguration: Sendable {
 
     /// A latent consistency model distilled from Stable Diffusion 1.5 (LCM Dreamshaper v7): the SD 1.5
     /// geometry plus a 256-wide guidance projection into the time embedding, sampled by the latent
-    /// consistency scheduler over four steps. It conditions on its guidance scale (8 by default) in
-    /// place of classifier-free guidance. Introduced in InferKit 0.4.0.
+    /// consistency scheduler over four steps at 768 pixels, the release's `sample_size` of 96. It
+    /// conditions on its guidance scale (8 by default) in place of classifier-free guidance.
+    /// Introduced in InferKit 0.4.0.
     public static let latentConsistency15: NFKMLXSDTextToImageConfiguration = {
         var c = NFKMLXSDTextToImageConfiguration.stableDiffusion15.withSampler(.lcm, guidanceScale: 8)
         c.unet.timeConditionProjectionDimensions = 256
+        c.sampleSize = 96
         return c
     }()
 
@@ -262,7 +264,8 @@ public struct NFKMLXSDReleaseFiles: Sendable {
 ///
 /// A request with no image input runs text-to-image; a request carrying a `CGImage` under
 /// `NFKInputImage` runs image-to-image, with `NFKParameterStrength` controlling how much of the source
-/// survives. `NFKInputPrompt`, `NFKInputNegativePrompt`, `NFKParameterSteps`,
+/// survives; a mask under `NFKInputMask` beside the image runs inpainting, regenerating the white region
+/// and keeping the black one. `NFKInputPrompt`, `NFKInputNegativePrompt`, `NFKParameterSteps`,
 /// `NFKParameterGuidanceScale`, `NFKParameterSeed`, and `NFKParameterWidth` / `NFKParameterHeight`
 /// shape the run. The result carries the generated image under `NFKOutputImage`.
 /// Run inference off the render thread.
@@ -603,7 +606,9 @@ final class NFKMLXSDTextToImageModel {
                 .union(configuration.sampler == .tcd ? [NFKMLXTextToImageParameterKey.trajectoryConsistencyEta] : [])
                 .union(adapterStrengths.isEmpty ? [] : [NFKParameterAdapterStrengths]),
             schedulerForRequest: { request in holder.model.scheduler(for: request) },
-            encode: { request, image, _ in try holder.model.encode(request: request, image: image) },
+            encode: { request, image, mask in
+                try holder.model.encode(request: request, image: image, mask: mask)
+            },
             denoise: { latent, timestep, context, guidance in
                 holder.model.denoise(latent, timestep, context, guidance)
             },
@@ -633,7 +638,11 @@ final class NFKMLXSDTextToImageModel {
 
     // The diffusion backend works with unbatched `[h, w, c]` latents, so the tensors it holds are 3-D;
     // the networks run batched, and the batch dimension is added and dropped at those calls.
-    func encode(request: NFKInferenceRequest, image: MLXArray?) throws -> NFKDiffusionContext {
+    //
+    // A mask beside a source image runs the reference's inpainting with a four-channel UNet: the mask
+    // rides the context at the latent's size, and the backend holds the kept region to the source at
+    // every step. A mask without an image has no source to keep and is not read.
+    func encode(request: NFKInferenceRequest, image: MLXArray?, mask: MLXArray? = nil) throws -> NFKDiffusionContext {
         let strengths = try adapterStrengths(for: request)
         let (conditional, unconditional) = NFKMLXAdapterRun.$strengths.withValue(strengths) {
             let conditional = embedding(of: request.prompt ?? "")
@@ -670,8 +679,12 @@ final class NFKMLXSDTextToImageModel {
         let source = pipeline.sampledLatent(of: batched, scale: scale, stream: 1)
         let (height, width, channels) = (source.shape[1], source.shape[2], source.shape[3])
         conditioning["timeIds"] = timeIds(height: height, width: width)
+        let latentMask = mask.map {
+            let plate = NFKMLXSDInpaintModel.plateMask($0, height: image.shape[0], width: image.shape[1])
+            return NFKMLXResample.resizeNearest(plate, height: height, width: width).reshaped([height, width, 1])
+        }
         return NFKDiffusionContext(conditioning: conditioning, width: width, height: height,
-                                   sourceLatent: source.reshaped([height, width, channels]))
+                                   sourceLatent: source.reshaped([height, width, channels]), mask: latentMask)
     }
 
     /// The latent grid a text-to-image request runs at: the release's own size, or a caller's pixel

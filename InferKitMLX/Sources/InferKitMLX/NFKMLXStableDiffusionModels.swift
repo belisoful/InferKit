@@ -683,6 +683,15 @@ final class NFKSDUpsample: Module {
     func callAsFunction(_ x: MLXArray) -> MLXArray {
         NFKMLXOrderedBlocks.convolved(conv, NFKSDDecodeStaging.evaluated(NFKMLXResample.upsampleNearest(x, scale: 2)))
     }
+
+    /// Upsamples to `size` rows and columns, the reference's `output_size`: the UNet passes the next
+    /// skip's size when a side of its input is not a multiple of its downsampling, where doubling
+    /// overshoots the skip by one.
+    func callAsFunction(_ x: MLXArray, size: (height: Int, width: Int)) -> MLXArray {
+        guard size.height != x.dim(1) * 2 || size.width != x.dim(2) * 2 else { return self(x) }
+        let resized = NFKMLXResample.resizeNearest(x, height: size.height, width: size.width)
+        return NFKMLXOrderedBlocks.convolved(conv, NFKSDDecodeStaging.evaluated(resized))
+    }
 }
 
 // MARK: UNet blocks
@@ -763,7 +772,11 @@ final class NFKSDUpBlock: Module {
             h = resnet(concatenated([h, skips.removeLast()], axis: 3), time: time)
             if index < attentions.count { h = attentions[index](h, context: context, ip: ip) }
         }
-        for upsampler in upsamplers { h = upsampler(h) }
+        // The shallower level's skips are what the next block concatenates to, so they size the upsample.
+        let next = skips.last.map { (height: $0.dim(1), width: $0.dim(2)) }
+        for upsampler in upsamplers {
+            h = next.map { upsampler(h, size: $0) } ?? upsampler(h)
+        }
         return h
     }
 }

@@ -75,7 +75,7 @@ final class NFKMLXFlux2BackendTests: XCTestCase {
         let direct = try flux.image(forPrompt: "a red fox", width: 48, height: 32, seed: 5)
         XCTAssertEqual(image.width, direct.dim(2))
         XCTAssertEqual(image.height, direct.dim(1))
-        XCTAssertEqual(flux.steps, 28, "the request's steps apply to that request only")
+        XCTAssertEqual(flux.steps, 50, "the request's steps apply to that request only")
         XCTAssertEqual(flux.guidance, 4)
     }
 
@@ -124,5 +124,36 @@ final class NFKMLXFlux2BackendTests: XCTestCase {
         try requireMLXRuntime()
         let backend = try tinyFlux().inferenceBackend()
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [:])))
+    }
+
+    func testEachReleaseSamplesAtItsPublishedSettings() {
+        XCTAssertEqual(NFKMLXFlux2.releaseSteps(isDistilled: true), 4)
+        XCTAssertEqual(NFKMLXFlux2.releaseGuidance(isDistilled: true), 1)
+        XCTAssertEqual(NFKMLXFlux2.releaseSteps(isDistilled: false), 50)
+        XCTAssertEqual(NFKMLXFlux2.releaseGuidance(isDistilled: false), 4)
+    }
+
+    // The reference reduces a reference above 1024² in area to that area, then center-crops each side
+    // down to a multiple of 16 without resampling again.
+    func testAReferenceIsReducedToTheAreaLimitThenCenterCropped() {
+        let large = NFKMLXFlux2.referenceGeometry(width: 2048, height: 1536)
+        XCTAssertEqual([large.resized.width, large.resized.height], [1182, 886])
+        XCTAssertEqual([large.cropped.width, large.cropped.height], [1168, 880])
+        let small = NFKMLXFlux2.referenceGeometry(width: 1000, height: 600)
+        XCTAssertEqual([small.resized.width, small.resized.height], [1000, 600])
+        XCTAssertEqual([small.cropped.width, small.cropped.height], [992, 592])
+    }
+
+    func testTheFirstReferenceSetsTheOutputSize() throws {
+        try requireMLXRuntime()
+        let wide = NFKMLXDiffusionBackendTests.solid(40, 24, 200, 40, 40)
+        let reference = try NFKMLXFlux2.referencePixels(wide)
+        XCTAssertEqual(reference.shape, [1, 16, 32, 3], "cropped to the centered 32 × 16")
+        let size = NFKMLXFlux2.outputSize(width: nil, height: nil, references: [reference])
+        XCTAssertEqual([size.width, size.height], [32, 16])
+        let unset = NFKMLXFlux2.outputSize(width: nil, height: nil, references: [])
+        XCTAssertEqual([unset.width, unset.height], [1024, 1024])
+        let requested = NFKMLXFlux2.outputSize(width: 64, height: 48, references: [reference])
+        XCTAssertEqual([requested.width, requested.height], [64, 48])
     }
 }

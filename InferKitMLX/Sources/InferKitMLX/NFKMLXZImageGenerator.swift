@@ -72,6 +72,17 @@ enum NFKMLXZImageRelease {
         schedule.rampEndsAtZero = true
         return schedule
     }
+
+    /// The scheduler shift Turbo's `scheduler/scheduler_config.json` states. The base release states 6.
+    static let turboShift: Float = 3
+
+    /// The steps and guidance the publisher samples a release at, told apart by the scheduler shift its
+    /// `scheduler/scheduler_config.json` states: Turbo's shift → its card's 9 steps at guidance 0; any
+    /// other shift → the base card's 50 steps at guidance 4.
+    static func sampling(fromHuggingFace url: URL) throws -> (steps: Int, guidance: Float) {
+        let shift = (try NFKMLXWanRelease.json(url)["shift"] as? NSNumber)?.floatValue
+        return shift == turboShift ? (9, 0) : (50, 4)
+    }
 }
 
 /// The text stage: the Qwen3 decoder read at its penultimate hidden state.
@@ -115,12 +126,12 @@ public final class NFKMLXZImageGenerator: NSObject {
     private let pipelineStage: NFKMLXStage<NFKMLXZImagePipeline>
     private let tokenizer: NFKTokenizer
 
-    /// The denoising steps. The default is Turbo's published setting, 9, of which the last lands on
-    /// sigma 0 and evaluates nothing. The base release runs at the reference pipeline's 50.
+    /// The denoising steps. A release directory sets its publisher's setting: Turbo's 9, of which the last
+    /// lands on sigma 0 and evaluates nothing, or the base release's 50.
     @objc public var steps: Int = 9
     /// The classifier-free guidance scale. Above 1 the image guides against the negative prompt, or an
-    /// empty one where none is given. The default is Turbo's published 0; the base release runs at the
-    /// reference pipeline's 5.
+    /// empty one where none is given. A release directory sets its publisher's setting: Turbo's 0, or the
+    /// base release's 4.
     @objc public var guidance: Float = 0
 
     /// The strengths the adapters held beside the transformer were loaded at, in load order; empty for a
@@ -231,8 +242,9 @@ public final class NFKMLXZImageGenerator: NSObject {
             fromHuggingFace: transformerDirectory.appendingPathComponent("config.json"))
         let vaeConfiguration = try NFKMLXStableDiffusionModels.vaeConfiguration(
             fromHuggingFace: vaeDirectory.appendingPathComponent("config.json"))
-        let schedule = try NFKMLXZImageRelease.schedule(
-            fromHuggingFace: directoryURL.appendingPathComponent("scheduler/scheduler_config.json"))
+        let schedulerURL = directoryURL.appendingPathComponent("scheduler/scheduler_config.json")
+        let schedule = try NFKMLXZImageRelease.schedule(fromHuggingFace: schedulerURL)
+        let sampling = try NFKMLXZImageRelease.sampling(fromHuggingFace: schedulerURL)
 
         let transformer = try NFKMLXZImageTransformerNet.footprint(directory: transformerDirectory, converting: .bfloat16)
         let (plan, streamed) = try self.plan(
@@ -266,6 +278,8 @@ public final class NFKMLXZImageGenerator: NSObject {
             generator.streamedBytesPerPass = streamed.reduce(0) { $0 + stored.layerBytes[$1] }
         }
         generator.adapterStrengths = adapters.map(\.strength)
+        generator.steps = sampling.steps
+        generator.guidance = sampling.guidance
         if plan.holdsStagesResident {
             try generator.loadResident()
         }

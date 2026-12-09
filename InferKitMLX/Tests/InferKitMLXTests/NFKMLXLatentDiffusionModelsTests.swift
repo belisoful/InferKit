@@ -75,8 +75,87 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         XCTAssertEqual(output.height, 64)
     }
 
-    static func marigold() -> NFKMLXMarigoldModel {
-        NFKMLXMarigoldModel(unet: tinyUNet(.marigold), vae: tinyVAE(.stableDiffusion), steps: 2)
+    func testMarigoldSamplesTheVelocityItsReleasePredicts() {
+        XCTAssertEqual(NFKMLXMarigoldModel.makeScheduler().predictionType, .vPrediction)
+    }
+
+    func testMarigoldResizesTheLongerSideThenPadsTheBottomWithItsEdge() throws {
+        try requireMLXRuntime()
+        let model = Self.marigold(processingResolution: 24)
+        let image = MLXRandom.uniform(low: 0, high: 1, [6, 12, 3], key: MLXRandom.key(3))
+        let (processed, padding) = try model.processed(image)
+        XCTAssertEqual(processed.shape, [1, 16, 24, 3], "12 × 24, padded to the autoencoder's stride of 8")
+        XCTAssertEqual(padding.bottom, 4)
+        XCTAssertEqual(padding.right, 0)
+        let edge = processed[0..., 11 ..< 12, 0..., 0...]
+        let pad = processed[0..., 12 ..< 16, 0..., 0...]
+        XCTAssertEqual((abs(pad - edge)).max().item(Float.self), 0, "the padding repeats the last row")
+        XCTAssertLessThanOrEqual(processed.max().item(Float.self), 1)
+        XCTAssertGreaterThanOrEqual(processed.min().item(Float.self), -1)
+    }
+
+    func testMarigoldDepthIsTheClippedChannelMeanOfTheDecode() throws {
+        try requireMLXRuntime()
+        let model = Self.marigold()
+        let latent = MLXRandom.normal([2, 3, 4], key: MLXRandom.key(5))
+        let decoded = model.pipeline.image(from: latent.reshaped([1, 2, 3, 4]), scale: model.scale)
+        let expected = (clip(decoded.mean(axis: 3), min: -1, max: 1) + 1) / 2
+        let depth = model.depth(latent, geometry: [Int32(decoded.dim(1)), Int32(decoded.dim(2)), 0, 0])
+        XCTAssertEqual(depth.shape, [decoded.dim(1), decoded.dim(2), 1])
+        XCTAssertEqual(abs(depth.squeezed() - expected.squeezed()).max().item(Float.self), 0, accuracy: 1e-6)
+
+        let cropped = model.depth(latent, geometry: [6, 10, 2, 1])
+        XCTAssertEqual(cropped.shape, [6, 10, 1], "the padding is removed and the map returns at the input size")
+    }
+
+    func testTheUpscalerSamplesTheReleaseVelocitySchedule() {
+        let scheduler = NFKMLXSDUpscalerModel.makeScheduler()
+        XCTAssertEqual(scheduler.predictionType, .vPrediction)
+        XCTAssertEqual(scheduler.alphaBar(at: 0), 1 - 0.0001, accuracy: 1e-7, "the schedule starts at beta 0.0001")
+        XCTAssertEqual(NFKMLXSDUpscaler.releaseSteps, 75, "the release pipeline's steps")
+        XCTAssertEqual(NFKMLXSDUpscalerModel.releaseGuidanceScale, 9)
+    }
+
+    func testTheUpscalerNoisesTheLowResolutionImageToItsNoiseLevel() throws {
+        try requireMLXRuntime()
+        let model = Self.upscaler()
+        let image = MLXRandom.uniform(low: 0, high: 1, [8, 8, 3], key: MLXRandom.key(9))
+        let context = try model.encode(request: NFKInferenceRequest(inputs: [:]), image: image)
+        let low = try XCTUnwrap(context.conditioning["low"])
+        let alphaBar = NFKMLXSDUpscalerModel.makeScheduler().alphaBar(at: model.noiseLevel)
+        let noise = NFKMLXDiffusionBackend.encodingNoise(height: 8, width: 8, channels: 3, stream: 1).reshaped([8, 8, 3])
+        let expected = (image * 2 - 1) * sqrtf(alphaBar) + noise * sqrtf(1 - alphaBar)
+        XCTAssertEqual(abs(low - expected).max().item(Float.self), 0, accuracy: 1e-6)
+        XCTAssertGreaterThan(abs(low - (image * 2 - 1)).max().item(Float.self), 0.01, "the image is noised")
+    }
+
+    func testTheUpscalerEncodesThePromptAndTheNegativePrompt() throws {
+        try requireMLXRuntime()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let vocabulary: [String: Int] = ["a</w>": 1, "b</w>": 2, "<|startoftext|>": 10, "<|endoftext|>": 11]
+        try JSONSerialization.data(withJSONObject: vocabulary).write(to: directory.appendingPathComponent("vocab.json"))
+        try "#version: 0.2\n".write(to: directory.appendingPathComponent("merges.txt"), atomically: true, encoding: .utf8)
+
+        let model = Self.upscaler()
+        model.textEncoder = NFKMLXSDTextEncoderNet(configuration: .tiny)
+        model.tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: directory)
+        let image = MLXArray.zeros([4, 4, 3])
+        let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a", NFKInputNegativePrompt: "b"])
+        let context = try model.encode(request: request, image: image)
+        let conditional = try XCTUnwrap(context.conditioning[NFKMLXSDUpscalerModel.contextKey])
+        let unconditional = try XCTUnwrap(context.conditioning[NFKMLXSDUpscalerModel.unconditionalContextKey])
+        XCTAssertGreaterThan(abs(conditional - unconditional).max().item(Float.self), 0)
+        let unguided = try model.encode(request: NFKInferenceRequest(inputs: [NFKInputPrompt: "a", NFKInputNegativePrompt: "a"]),
+                                        image: image)
+        XCTAssertNil(unguided.conditioning[NFKMLXSDUpscalerModel.unconditionalContextKey],
+                     "a negative prompt equal to the prompt guides nothing")
+    }
+
+    static func marigold(processingResolution: Int = 16) -> NFKMLXMarigoldModel {
+        NFKMLXMarigoldModel(unet: tinyUNet(.marigold), vae: tinyVAE(.stableDiffusion), steps: 2,
+                            processingResolution: processingResolution)
     }
 
     static func upscaler() -> NFKMLXSDUpscalerModel {

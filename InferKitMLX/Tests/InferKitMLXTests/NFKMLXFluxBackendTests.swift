@@ -80,4 +80,26 @@ final class NFKMLXFluxBackendTests: XCTestCase {
         let backend = try tinyFlux().inferenceBackend()
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [:])))
     }
+
+    // The reference floors each side to a multiple of 16: `2 · (side // 16)` latent cells.
+    func testASizeOffAMultipleOf16DrawsAtTheFlooredSize() throws {
+        try requireMLXRuntime()
+        let flux = try tinyFlux()
+        flux.steps = 1
+        let floored = try flux.image(forPrompt: "a red fox", width: 32, height: 16, seed: 5)
+        let offMultiple = try flux.image(forPrompt: "a red fox", width: 40, height: 30, seed: 5)
+        XCTAssertEqual(offMultiple.shape, floored.shape)
+        XCTAssertEqual(abs(offMultiple - floored).max().item(Float.self), 0)
+        XCTAssertThrowsError(try flux.image(forPrompt: "a red fox", width: 15, height: 32))
+    }
+
+    func testEachReleaseSamplesAtItsPublishedSettings() throws {
+        XCTAssertEqual(NFKMLXFlux.releaseSteps(embedsGuidance: true), 28, "[dev]")
+        XCTAssertEqual(NFKMLXFlux.releaseSteps(embedsGuidance: false), 4, "[schnell]")
+        XCTAssertTrue(NFKMLXFlux.releaseSchedule(embedsGuidance: true).useDynamicShifting, "[dev] shifts by resolution")
+        XCTAssertFalse(NFKMLXFlux.releaseSchedule(embedsGuidance: false).useDynamicShifting)
+        let size = try NFKMLXFlux.latentSize(width: 1000, height: 520)
+        XCTAssertEqual(size.width, 124)
+        XCTAssertEqual(size.height, 64)
+    }
 }

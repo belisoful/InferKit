@@ -192,4 +192,22 @@ final class NFKMLXStableDiffusionInpaintTests: XCTestCase {
         XCTAssertEqual(image.width, side)
         XCTAssertEqual(image.height, side)
     }
+
+    func testAMaskOfAnotherSizeIsFittedToTheImage() throws {
+        try requireMLXRuntime()
+        var configuration = tinyConfiguration()
+        configuration.steps = 1
+        let backend = NFKMLXStableDiffusionInpaint.makeModel(configuration).makeBackend()
+        let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(8, 8, 180, 90, 40),
+                                                   NFKInputMask: Self.leftHalfMask(4, 4)])
+        let output = try Self.cgImage(try backend.runInference(for: request).output(forKey: NFKOutputImage))
+        XCTAssertEqual(output.width, 8)
+        XCTAssertEqual(output.height, 8)
+
+        let fitted = NFKMLXSDInpaintModel.plateMask(MLXArray([Float(1), 0, 1, 0], [2, 2]), height: 4, width: 4)
+        XCTAssertEqual(fitted.shape, [1, 4, 4, 1])
+        XCTAssertEqual(fitted.reshaped([-1]).asArray(Float.self).filter { $0 != 0 && $0 != 1 }, [], "a binary mask")
+        XCTAssertEqual(fitted[0, 0, 0, 0].item(Float.self), 1)
+        XCTAssertEqual(fitted[0, 3, 3, 0].item(Float.self), 0)
+    }
 }

@@ -40,6 +40,13 @@ enum NFKMLXSD3Release {
         try NFKMLXSD3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint, converting: dtype,
                                                 streamed: streamed)
     }
+
+    /// The steps and guidance a release's card samples it at, where its transformer tells the release:
+    /// dual-attention layers (MMDiT-X) → SD3.5 Medium's 40 steps at 4.5; otherwise nil, the generator's
+    /// defaults.
+    static func sampling(_ configuration: NFKMLXSD3Configuration) -> (steps: Int, guidance: Float)? {
+        configuration.dualAttentionLayers.isEmpty ? nil : (40, 4.5)
+    }
 }
 
 /// A prompt as the three text towers read it.
@@ -118,11 +125,13 @@ public final class NFKMLXSD3Generator: NSObject {
     private let segmenter: NFKMLXSentencePieceSegmenter?
     private let t5Length: Int
 
-    /// The denoising steps, 28 by the reference's default. SD3.5 Large Turbo is distilled to 4.
+    /// The denoising steps, 28 by the reference's default. A release directory whose transformer has
+    /// dual-attention layers (SD3.5 Medium) sets its card's 40. SD3.5 Large Turbo is distilled to 4.
     @objc public var steps: Int = 28
     /// The classifier-free guidance scale, 7 by the reference's default. Above 1 the image guides
-    /// against the negative prompt, or against an empty one where none is given. SD3.5 Large Turbo
-    /// runs at 0.
+    /// against the negative prompt, or against an empty one where none is given. A release directory
+    /// whose transformer has dual-attention layers (SD3.5 Medium) sets its card's 4.5; SD3.5 Large runs
+    /// at 3.5 and SD3.5 Large Turbo at 0.
     @objc public var guidance: Float = 7
 
     /// The strengths the adapters held beside the transformer were loaded at, in load order; empty for a
@@ -143,6 +152,10 @@ public final class NFKMLXSD3Generator: NSObject {
     /// The bytes each transformer pass reads from the release for the streamed blocks; 0 where every
     /// block is held. A guided step runs both of its passes on one read. Introduced in InferKit 0.4.0.
     @objc public internal(set) var streamedBytesPerPass = 0
+
+    /// The pixels one transformer patch covers and the positional table's side in patches, which bound
+    /// the image size; nil for a generator that states no bound.
+    var positionGrid: (pixelsPerPatch: Int, maxSize: Int)?
 
     init(resident: Bool, tokenizerL: NFKMLXSDPromptTokenizer, tokenizerG: NFKMLXSDPromptTokenizer,
          segmenter: NFKMLXSentencePieceSegmenter?, t5Length: Int = NFKMLXSD3Generator.maximumSequenceLength,
@@ -280,6 +293,12 @@ public final class NFKMLXSD3Generator: NSObject {
                 return NFKMLXSD3Pipeline(transformer: transformer, vae: vae, schedule: schedule)
             })
         generator.encodesInFloat32 = t5InFloat32
+        if let sampling = NFKMLXSD3Release.sampling(configuration) {
+            generator.steps = sampling.steps
+            generator.guidance = sampling.guidance
+        }
+        generator.positionGrid = ((1 << (vaeConfiguration.blockChannels.count - 1)) * configuration.patchSize,
+                                  configuration.posEmbedMaxSize)
         generator.streamedLayerCount = streamed.count
         generator.streamedBytesPerPass = streamed.reduce(0) { $0 + transformer.layerBytes[$1] }
         generator.adapterStrengths = adapters.map(\.strength)
@@ -366,6 +385,10 @@ public final class NFKMLXSD3Generator: NSObject {
                       height: Int = 1024, seed: UInt64 = 0) throws -> MLXArray {
         guard width > 0, height > 0, width % 16 == 0, height % 16 == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an image's sides are positive multiples of 16")
+        }
+        if let grid = positionGrid {
+            try NFKMLXSD3TransformerNet.checkPositionGrid(width: width, height: height,
+                                                         pixelsPerPatch: grid.pixelsPerPatch, maxSize: grid.maxSize)
         }
         let guides = guidance > 1
         let prompts = [self.prompt(prompt)] + (guides ? [self.prompt(negativePrompt ?? "")] : [])

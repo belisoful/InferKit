@@ -282,12 +282,21 @@ public final class NFKMLXFlux2: NSObject {
     private let tokenizer: NFKTokenizer
     private let chatTemplate: String?
 
-    /// The default number of denoising steps.
-    @objc public var steps: Int = 28
-    /// The classifier-free guidance scale. It applies where the release is not step distilled and
-    /// the scale is above 1, which is the reference pipelines' own rule; a distilled release
-    /// generates without guidance whatever this is set to.
-    @objc public var guidance: Float = 4
+    /// The default number of denoising steps: the release's own, 4 for a step-distilled release and 50
+    /// for a base one (``releaseSteps(isDistilled:)``).
+    @objc public var steps: Int
+    /// The classifier-free guidance scale: 1 for a step-distilled release and 4 for a base one, as their
+    /// cards run them. It applies where the release is not step distilled and the scale is above 1, which
+    /// is the reference pipelines' own rule; a distilled release generates without guidance whatever this
+    /// is set to.
+    @objc public var guidance: Float
+
+    /// The steps a release's card runs it at: 4 where it is step distilled (klein 4B, klein 9B), and the
+    /// reference pipeline's 50 for a base release.
+    static func releaseSteps(isDistilled: Bool) -> Int { isDistilled ? 4 : 50 }
+
+    /// The guidance a release's card runs it at: 1 where it is step distilled, 4 for a base release.
+    static func releaseGuidance(isDistilled: Bool) -> Float { isDistilled ? 1 : 4 }
     /// Whether the release is step distilled (`is_distilled` in its `model_index.json`). A distilled
     /// release (FLUX.2 [klein] 4B) ignores ``guidance`` and a negative prompt; the base releases
     /// guide, against an empty negative prompt when none is given.
@@ -339,6 +348,8 @@ public final class NFKMLXFlux2: NSObject {
         self.chatTemplate = chatTemplate
         self.isDistilled = isDistilled
         self.encodesInFloat32 = encodesInFloat32
+        self.steps = Self.releaseSteps(isDistilled: isDistilled)
+        self.guidance = Self.releaseGuidance(isDistilled: isDistilled)
         super.init()
     }
 
@@ -758,14 +769,17 @@ public final class NFKMLXFlux2: NSObject {
     ///
     /// @discussion Each reference is a `CGImage` or an `MTLTexture`; Objective-C passes a
     /// `CGImageRef` as `(__bridge id)image`, since an array of a Core Foundation type is not an
-    /// Objective-C collection. Each is resampled to a multiple of 16 on each side, the size the
-    /// reference pipeline conditions at; the resampling is bilinear where diffusers' is Lanczos.
+    /// Objective-C collection. Each is prepared as the reference pipeline prepares it
+    /// (``referencePixels(_:)``). A `width` or `height` of 0 takes the first reference's prepared size,
+    /// which is the reference pipeline's default, or 1024 without a reference.
     @objc(imageForPrompt:negativePrompt:references:width:height:seed:error:)
     public func cgImage(forPrompt prompt: String, negativePrompt: String?, references: [Any],
                         width: Int, height: Int, seed: UInt64) throws -> CGImage {
-        let arrays = try references.map { try Self.pixels($0) }
-        let array = try image(forPrompt: prompt, negativePrompt: negativePrompt, width: width,
-                              height: height, seed: seed, references: arrays)
+        let arrays = try references.map { try Self.referencePixels($0) }
+        let size = Self.outputSize(width: width > 0 ? width : nil, height: height > 0 ? height : nil,
+                                   references: arrays)
+        let array = try image(forPrompt: prompt, negativePrompt: negativePrompt, width: size.width,
+                              height: size.height, seed: seed, references: arrays)
         return try NFKMLXImageBridge.cgImage(from: array[0], options: NFKMLXImageOptions())
     }
 
@@ -803,6 +817,59 @@ public final class NFKMLXFlux2: NSObject {
         let index = (try? Data(contentsOf: releaseDirectory.appendingPathComponent("model_index.json")))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         return (index?["is_distilled"] as? Bool) ?? false
+    }
+
+    /// The largest area a reference image conditions at; a larger one is reduced to it.
+    static let referenceAreaLimit = 1024 * 1024
+
+    /// The sizes the reference pipeline prepares a `width` × `height` reference at: `resized`, the image
+    /// reduced to ``referenceAreaLimit`` where its area is larger, and `cropped`, each resized side
+    /// floored to a multiple of 16.
+    static func referenceGeometry(width: Int, height: Int) -> (resized: (width: Int, height: Int),
+                                                             cropped: (width: Int, height: Int)) {
+        var resized = (width: width, height: height)
+        if width * height > referenceAreaLimit {
+            let scale = (Double(referenceAreaLimit) / Double(width * height)).squareRoot()
+            resized = (Int(Double(width) * scale), Int(Double(height) * scale))
+        }
+        return (resized, (resized.width / 16 * 16, resized.height / 16 * 16))
+    }
+
+    /// A reference image (a `CGImage` or an `MTLTexture`) as `[1, H, W, 3]` in `[0, 1]`, prepared as
+    /// `Flux2KleinPipeline` prepares it: reduced with PIL's Lanczos filter where its area is above
+    /// 1024², then center-cropped to a multiple of 16 on each side. An image under the limit is cropped
+    /// and never resampled.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for an image under 16 pixels on a side.
+    static func referencePixels(_ image: Any) throws -> MLXArray {
+        let (rgba, width, height) = try NFKMLXImageBridge.rgbaBytes(from: image,
+                                                                    colorSpace: CGColorSpaceCreateDeviceRGB())
+        let geometry = referenceGeometry(width: width, height: height)
+        guard geometry.cropped.width > 0, geometry.cropped.height > 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a reference image is at least 16 pixels on each side, not \(width) × \(height)")
+        }
+        var rgb = [UInt8](repeating: 0, count: width * height * 3)
+        for pixel in 0 ..< width * height {
+            rgb[pixel * 3] = rgba[pixel * 4]
+            rgb[pixel * 3 + 1] = rgba[pixel * 4 + 1]
+            rgb[pixel * 3 + 2] = rgba[pixel * 4 + 2]
+        }
+        let resized = geometry.resized
+        if resized.width != width || resized.height != height {
+            rgb = NFKMLXPILResample.resampled(rgb, width: width, height: height, toWidth: resized.width,
+                                              toHeight: resized.height, filter: .lanczos)
+        }
+        let pixels = MLXArray(rgb, [1, resized.height, resized.width, 3]).asType(.float32) / 255
+        let top = (resized.height - geometry.cropped.height) / 2
+        let left = (resized.width - geometry.cropped.width) / 2
+        return pixels[0..., top ..< top + geometry.cropped.height, left ..< left + geometry.cropped.width, 0...]
+    }
+
+    /// The output size of a request: each side as requested, else the first reference's prepared side,
+    /// else 1024, which is how the reference pipeline defaults `height` and `width`.
+    static func outputSize(width: Int?, height: Int?, references: [MLXArray]) -> (width: Int, height: Int) {
+        (width ?? references.first?.dim(2) ?? 1024, height ?? references.first?.dim(1) ?? 1024)
     }
 
     /// An image (a `CGImage` or an `MTLTexture`) as `[1, H, W, 3]` in `[0, 1]`, resampled bilinearly

@@ -135,7 +135,7 @@ final class NFKMLXCatalogImageVideoTests: XCTestCase {
         }
         let large = try XCTUnwrap(entry("sd3.5-large")).descriptor()
         XCTAssertEqual(large.option(withKey: NFKParameterSteps)?.defaultValue as? Int, 28)
-        XCTAssertEqual(large.option(withKey: NFKParameterGuidanceScale)?.defaultValue as? Double, 7)
+        XCTAssertEqual(large.option(withKey: NFKParameterGuidanceScale)?.defaultValue as? Double, 3.5)
         let turbo = try XCTUnwrap(entry(NFKMLXCatalogImage.sd35LargeTurboName)).descriptor()
         XCTAssertEqual(turbo.option(withKey: NFKParameterSteps)?.defaultValue as? Int, 4)
         XCTAssertEqual(turbo.option(withKey: NFKParameterGuidanceScale)?.defaultValue as? Double, 0)
@@ -305,5 +305,26 @@ final class NFKMLXCatalogImageVideoTests: XCTestCase {
         for name in expected {
             XCTAssertTrue(names.contains(name), name)
         }
+    }
+
+    func testTheGeneratorsDefaultToTheirReleasesSettings() throws {
+        let expected: [(name: String, steps: Int, guidance: Double)] = [
+            (NFKMLXCatalogImage.fluxDevName, 28, 3.5), (NFKMLXFlux.modelName, 4, 3.5),
+            (NFKMLXFlux2.modelName, 4, 1), ("flux.2-klein-9b", 4, 1), ("flux.2-klein-9b-kv", 4, 1),
+            ("flux.2-klein-base-4b", 50, 4), ("flux.2-klein-base-9b", 50, 4),
+            (NFKMLXZImageGenerator.modelName, 9, 0), (NFKMLXCatalogImage.zImageBaseName, 50, 4),
+            (NFKMLXSD3Generator.modelName, 40, 4.5), ("sd3-medium", 28, 7),
+            (NFKMLXSDUpscaler.modelName, 75, 9),
+        ]
+        for release in expected {
+            let descriptor = try XCTUnwrap(entry(release.name), release.name).descriptor()
+            XCTAssertEqual(descriptor.option(withKey: NFKParameterSteps)?.defaultValue as? Int, release.steps, release.name)
+            XCTAssertEqual(descriptor.option(withKey: NFKParameterGuidanceScale)?.defaultValue as? Double, release.guidance,
+                           release.name)
+        }
+        let lcm = try XCTUnwrap(entry("lcm-dreamshaper-v7")).descriptor()
+        XCTAssertEqual(lcm.option(withKey: NFKParameterWidth)?.defaultValue as? Int, 768)
+        let upscaler = try XCTUnwrap(entry(NFKMLXSDUpscaler.modelName)).descriptor()
+        XCTAssertTrue(upscaler.inputs.map(\.key).contains(NFKInputPrompt))
     }
 }

@@ -89,4 +89,27 @@ final class NFKMLXSD3BackendTests: XCTestCase {
         let backend = try tinyGenerator().inferenceBackend()
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [:])))
     }
+
+    // The reference's `cropped_pos_embed` refuses a patch grid larger than its table, by name.
+    func testAnImageLargerThanThePositionTableIsRefusedByName() throws {
+        XCTAssertNoThrow(try NFKMLXSD3TransformerNet.checkPositionGrid(width: 3072, height: 3072, pixelsPerPatch: 16,
+                                                                        maxSize: 192))
+        XCTAssertThrowsError(try NFKMLXSD3TransformerNet.checkPositionGrid(width: 3088, height: 1024, pixelsPerPatch: 16,
+                                                                            maxSize: 192)) { error in
+            XCTAssertTrue("\(error)".contains("pos_embed_max_size"), "\(error)")
+        }
+        try requireMLXRuntime()
+        let generator = try tinyGenerator()
+        generator.positionGrid = (pixelsPerPatch: 4, maxSize: NFKMLXSD3Configuration.tiny.posEmbedMaxSize)
+        XCTAssertThrowsError(try generator.image(forPrompt: "a red fox", width: 48, height: 16))
+    }
+
+    func testSD35MediumSamplesAtItsPublishedSettings() {
+        let medium = NFKMLXSD3Release.sampling(.sd35Medium)
+        XCTAssertEqual(medium?.steps, 40)
+        XCTAssertEqual(medium?.guidance, 4.5)
+        var single = NFKMLXSD3Configuration.sd35Medium
+        single.dualAttentionLayers = []
+        XCTAssertNil(NFKMLXSD3Release.sampling(single), "the generator's own defaults")
+    }
 }

@@ -483,6 +483,16 @@ public final class NFKMLXSD3TransformerNet: Module {
     }
 
     /// The geometry of a released SD3 / SD3.5 transformer, from its `transformer/config.json`.
+    /// Refuses an image whose patch grid is larger than the positional table, as the reference's
+    /// `cropped_pos_embed` does. `pixelsPerPatch` is the autoencoder's stride times the patch size.
+    static func checkPositionGrid(width: Int, height: Int, pixelsPerPatch: Int, maxSize: Int) throws {
+        for (side, pixels) in [("Height", height), ("Width", width)] where pixels / pixelsPerPatch > maxSize {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(side) (\(pixels / pixelsPerPatch)) cannot be greater than `pos_embed_max_size`: \(maxSize); "
+                + "this release draws at most \(maxSize * pixelsPerPatch) pixels on a side")
+        }
+    }
+
     public static func configuration(fromHuggingFace url: URL) throws -> NFKMLXSD3Configuration {
         let data = try Data(contentsOf: url)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

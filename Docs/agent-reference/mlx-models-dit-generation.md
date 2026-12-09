@@ -1259,7 +1259,17 @@ arithmetic as before.
   (`sd3.5-large-turbo`, `NFKMLXCatalogImage.sd3AdditionalReleases`) is what differs: 4 steps and a
   guidance of 0, which the registry sets on the generator; the scheduler's four-step sigmas over
   its own ramp under the static shift are 1, 0.8576, 0.6021, 0.0089
-  (`NFKMLXFlowMatchSchedulerTests`).
+  (`NFKMLXFlowMatchSchedulerTests`). The other releases' cards set their own defaults:
+  - SD3.5 Large → 28 steps at guidance 3.5 (catalog row and registration);
+  - SD3.5 Medium → 40 steps at 4.5. The generator's factory sets it for a release whose transformer
+    has dual-attention layers (MMDiT-X; `NFKMLXSD3Release.sampling`), since Medium is the only one;
+  - SD3 Medium → the generator's own 28 at 7.
+  The load-option path (`NFKMLXOptionRegistrations`) builds every SD3 release through the factory
+  without these registrations, so there SD3.5 Large and Large Turbo keep the generator's 28 at 7.
+  The image size is bounded by the positional table: a side whose patch count passes
+  `pos_embed_max_size` (192 → 3072 pixels for SD3 Medium, SD3.5 Large and Turbo; 384 → 6144 for SD3.5
+  Medium) is refused before the text towers load, with the reference's `cropped_pos_embed` wording
+  (`NFKMLXSD3TransformerNet.checkPositionGrid`).
   The transformer streams its blocks (`NFKMLXSD3TransformerNet.loadWeights(into:from:precision:converting:streamed:)`,
   `layerStream`). The generator plans its pipeline stage with the 38 blocks as the stage's layers, so
   SD3.5 Large streams where Metal recommends a working set below about 24.6 GB (16.3 GB of bf16
@@ -1612,6 +1622,12 @@ arithmetic as before.
   generated patch at the same row and column would carry the same rotary position. This is what the
   fourth rope axis is for; the first separates images and the fourth numbers text tokens.
 
+  A reference is prepared as `Flux2KleinPipeline` prepares it: one larger than 1024² in area is
+  reduced to that area with Lanczos (`int(side · scale)`, through `NFKMLXPILResample`), and each side is
+  then center-cropped down to a multiple of 16 without resampling again
+  (`NFKMLXFlux2.referenceGeometry`, `referencePixels`). With no requested size the output takes the
+  first reference's prepared size, else 1024 × 1024 (`outputSize(width:height:references:)`).
+
   Objective-C reaches image-to-image through `imageForPrompt:negativePrompt:references:width:height:seed:error:`,
   whose references are an `NSArray` of `CGImage` or `MTLTexture`, passed from Objective-C as
   `(__bridge id)image`. `[CGImage]` cannot be the Swift type: it compiles, and the generated header
@@ -1659,7 +1675,13 @@ arithmetic as before.
   `FLUX.2-klein-9b-kv` is a separately trained release whose tensors are the base 9B's to the name and
   shape. Nothing in its files says so: `model_index.json` names the plain `Flux2KleinPipeline`, so
   the facade cannot detect it and takes `cachesReferences` from the caller. The reference pipeline
-  has no guidance and defaults to 4 steps.
+  has no guidance and defaults to 4 steps, which the catalog registration sets. The load-option path
+  (`NFKMLXOptionRegistrations`) reads `is_distilled` alone, so there the KV release takes the base
+  defaults unless its `model_index.json` marks it distilled.
+
+  Defaults follow `is_distilled` in `model_index.json`: a distilled release (klein 4B, 9B) runs 4 steps
+  at guidance 1, a base release 50 at 4 (`releaseSteps(isDistilled:)`, `releaseGuidance(isDistilled:)`),
+  as each card states. The catalog rows and registrations carry the same pairs per release.
 
   The parity oracle draws its random weights at scale 0.4 rather than the harness's usual 0.05, and
   that choice is load-bearing. At 0.05 the modulation and the attention pattern barely move the
@@ -1886,7 +1908,11 @@ arithmetic as before.
   assembles the whole model from a diffusers release directory (`transformer/`, `vae/`, `text_encoder/`,
   `text_encoder_2/`, `tokenizer/`, `tokenizer_2/`) and `image(forPrompt:width:height:seed:)` runs the text
   encoding, the flow-match sampler, and the decode; `@objc` reaches it through `fluxWithDirectoryURL:` and
-  `imageForPrompt:width:height:seed:error:`. `NFKMLXFluxTextEncoder` is the text front end split out so it
+  `imageForPrompt:width:height:seed:error:`. A side off a multiple of 16 is floored to one, as the
+  reference's `2 · (side // 16)` latent cells do; a side under 16 is refused. A release that embeds
+  guidance ([dev]) defaults to 28 steps under the resolution-dependent shift, [schnell] to 4 under its
+  static shift (`releaseSteps(embedsGuidance:)`, `releaseSchedule(embedsGuidance:)`); a schedule passed
+  to the factory wins. `NFKMLXFluxTextEncoder` is the text front end split out so it
   loads without the 24 GB transformer: CLIP-L (`NFKMLXSDTextEncoderNet` at the SD1.5 geometry) for the
   pooled projection — the end-of-text token's hidden state after the final norm, no projection, read from
   the padded `tokens(for:contextLength:)` sequence, not the bare-prompt `encode` — and T5-XXL
@@ -2043,6 +2069,12 @@ glue had wrong before the oracle:
   norm); the right-padded, masked batch is cut to each prompt's tokens, so the unpadded encode is equal.
 - The text encoder ships as `Qwen3Model` in `model_index.json` but its shards carry `Qwen3ForCausalLM`'s
   `model.` keys and a tied head, so the ordinary language loader reads it.
+- Each release's card sets its defaults: Turbo 9 steps at guidance 0, the base release 50 at 4 (its
+  card gives 28 to 50 steps and guidance 3 to 5, and its example runs 50 at 4). The factory tells them
+  apart by the scheduler's shift, 3 for Turbo and 6 for the base (`NFKMLXZImageRelease.sampling`).
+- The guidance gate and the sigma endpoints match diffusers 0.36.0, the oracle's version: guidance runs
+  above a scale of 1, and the ramp ends at sigma 0. diffusers 0.40 and later guide above 0 and build the
+  ramp as `linspace(1, 1/N, N)`. The port stays on 0.36.0 until the oracle is re-pinned.
 - Z-Image-Turbo's transformer shards are float32 (24.6 GB). The generator loads them at bfloat16 through
   `NFKMLXReleaseWeights.arrays(inDirectory:converting:)`, which evaluates in ~256 MB groups; the planner
   weighs the stage from the shard headers at bfloat16 (`NFKMLXZImageTransformerNet.footprint(directory:converting:)`),

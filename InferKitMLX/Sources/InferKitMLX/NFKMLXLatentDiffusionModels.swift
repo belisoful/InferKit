@@ -10,6 +10,9 @@
 //  - The ×4 latent upscaler (`sd-x4-upscaler`): image → ×4 image. The UNet denoises a high-resolution
 //    latent conditioned on the low-resolution image, with a noise level joining the timestep.
 //
+//  Both releases predict the velocity, and both request paths follow the release's diffusers pipeline
+//  (`MarigoldDepthPipeline`, `StableDiffusionUpscalePipeline`).
+//
 
 import Foundation
 import InferKit
@@ -49,6 +52,44 @@ class NFKMLXLatentModel {
         let image = clip((pipeline.image(from: batched, scale: scale) + 1) / 2, min: 0, max: 1)
         return image.reshaped([image.shape[1], image.shape[2], image.shape[3]])
     }
+
+    static func isDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// Resamples `[1, H, W, C]` to `height` × `width` as `F.interpolate(mode: "bilinear",
+    /// antialias: true)` does: a triangle filter whose support widens with the reduction, so a
+    /// downscale averages the pixels it covers. An enlargement is plain bilinear interpolation.
+    static func antialiasedBilinear(_ x: MLXArray, height: Int, width: Int) -> MLXArray {
+        let (h, w, c) = (x.dim(1), x.dim(2), x.dim(3))
+        if h == height && w == width { return x }
+        let rows = matmul(triangleWeights(from: h, to: height), x.reshaped([h, w * c]))
+        let columns = matmul(rows.reshaped([height, w, c]).transposed(0, 2, 1),
+                             triangleWeights(from: w, to: width).T)
+        return columns.transposed(0, 2, 1).reshaped([1, height, width, c])
+    }
+
+    /// The `[outSize, inSize]` weights of torch's antialiased bilinear resize along one axis.
+    static func triangleWeights(from inSize: Int, to outSize: Int) -> MLXArray {
+        let scale = Double(inSize) / Double(outSize)
+        let support = max(scale, 1)
+        var weights = [Float](repeating: 0, count: outSize * inSize)
+        for out in 0 ..< outSize {
+            let center = scale * (Double(out) + 0.5)
+            let first = max(Int(center - support + 0.5), 0)
+            let last = min(Int(center + support + 0.5), inSize)
+            var row = [Double]()
+            for source in first ..< last {
+                row.append(max(0, 1 - abs((Double(source) - center + 0.5) / support)))
+            }
+            let total = row.reduce(0, +)
+            for (offset, weight) in row.enumerated() where total > 0 {
+                weights[out * inSize + first + offset] = Float(weight / total)
+            }
+        }
+        return MLXArray(weights, [outSize, inSize])
+    }
 }
 
 // MARK: Marigold depth
@@ -59,13 +100,44 @@ public final class NFKMLXMarigold: NSObject {
 
     @objc public static let modelName = "marigold-depth"
 
+    /// The release's `default_processing_resolution`: the longer side the image is resized to before it
+    /// is encoded. Introduced in InferKit 0.4.0.
+    @objc public static let processingResolution = 768
+
     static func makeModel(steps: Int = 10) -> NFKMLXMarigoldModel {
         NFKMLXMarigoldModel(steps: steps)
     }
 
+    /// Builds from a downloaded release directory: `unet/`, `vae/`, `text_encoder/`, and `tokenizer/`.
+    ///
+    /// @discussion The networks load at float32. The text encoder encodes the empty prompt Marigold
+    /// conditions on, unpadded as `MarigoldDepthPipeline` encodes it, and is released after. Run inference
+    /// off the render thread. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:error:)
+    public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
+        let files = try NFKMLXSDReleaseFiles(directoryURL: directoryURL)
+        let model = makeModel()
+        try model.pipeline.loadWeights(unetURL: files.unet, vaeURL: files.vae, precision: .float32)
+        model.pipeline.textContext = try emptyPromptContext(textEncoderURL: files.textEncoder,
+                                                            tokenizerURL: files.tokenizer)
+        return model.makeBackend()
+    }
+
+    /// The `[2, 1024]` embedding of the empty prompt: the start and end markers alone, through the
+    /// release's text encoder.
+    static func emptyPromptContext(textEncoderURL: URL, tokenizerURL: URL) throws -> MLXArray {
+        let encoder = try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion21, weightsURL: textEncoderURL)
+        let tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: tokenizerURL)
+        let hidden = encoder.encode([tokenizer.startTokenId, tokenizer.endTokenId]).hidden[0]
+        eval(hidden)
+        return hidden
+    }
+
     /// Builds a Marigold depth backend from a single checkpoint holding both networks. A nil
     /// `weightsURL` builds random weights (`isReady` is true). Image under `NFKInputImage` → a depth
-    /// map under `NFKOutputImage`. Run inference off the render thread.
+    /// map under `NFKOutputImage`. The checkpoint carries no text encoder, so the UNet cross-attends
+    /// to zeros; ``backend(directoryURL:)`` conditions on the empty prompt as the release does. Run
+    /// inference off the render thread.
     @objc(backendWithWeightsURL:error:)
     public static func backend(weightsURL: URL?) throws -> any NFKInferenceBackend {
         let model = makeModel()
@@ -110,16 +182,70 @@ public final class NFKMLXMarigold: NSObject {
                                completionHandler: completionHandler)
     }
 
-    /// Registers Marigold (`marigold-depth`) with `NFKMLXModelRegistry`.
+    /// Registers Marigold (`marigold-depth`) with `NFKMLXModelRegistry`: a release directory builds
+    /// through ``backend(directoryURL:)``, and a single checkpoint through ``backend(weightsURL:)``.
     @objc public static func register() {
-        NFKMLXModelRegistry.register(name: modelName) { weightsURL in try backend(weightsURL: weightsURL) }
+        NFKMLXModelRegistry.register(name: modelName) { weightsURL in
+            if let weightsURL, NFKMLXLatentModel.isDirectory(weightsURL) {
+                return try backend(directoryURL: weightsURL)
+            }
+            return try backend(weightsURL: weightsURL)
+        }
     }
 }
 
 final class NFKMLXMarigoldModel: NFKMLXLatentModel {
-    override init(unet: NFKMLXSDUNetConfiguration = .marigold,
-                  vae: NFKMLXSDVAEConfiguration = .stableDiffusion, steps: Int) {
+    /// The longer side the image is resized to before it is encoded.
+    let processingResolution: Int
+
+    init(unet: NFKMLXSDUNetConfiguration = .marigold, vae: NFKMLXSDVAEConfiguration = .stableDiffusion,
+         steps: Int, processingResolution: Int = NFKMLXMarigold.processingResolution) {
+        self.processingResolution = processingResolution
         super.init(unet: unet, vae: vae, steps: steps)
+    }
+
+    /// The context key carrying `[height, width, bottomPadding, rightPadding]`: the input's size, and
+    /// the rows and columns added to the resized image.
+    static let geometryKey = "geometry"
+
+    /// The image as `MarigoldImageProcessor.preprocess` prepares it, `[1, h, w, 3]` in `-1...1`: resized
+    /// so its longer side is ``processingResolution`` (bilinear, antialiased), then padded on the bottom
+    /// and right with its edge to a multiple of the autoencoder's stride.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedInput` when the aspect ratio leaves a side with no pixel.
+    func processed(_ image: MLXArray) throws -> (image: MLXArray, padding: (bottom: Int, right: Int)) {
+        let (height, width) = (image.dim(0), image.dim(1))
+        let longer = max(height, width)
+        let resizedHeight = height * processingResolution / longer
+        let resizedWidth = width * processingResolution / longer
+        guard resizedHeight > 0, resizedWidth > 0 else { throw NFKMLXError.unsupportedInput }
+        let batched = image.reshaped([1, height, width, image.dim(2)]) * 2 - 1
+        let resized = NFKMLXLatentModel.antialiasedBilinear(batched, height: resizedHeight, width: resizedWidth)
+        let stride = 1 << (pipeline.vae.configuration.blockChannels.count - 1)
+        let bottom = (stride - resizedHeight % stride) % stride
+        let right = (stride - resizedWidth % stride) % stride
+        guard bottom > 0 || right > 0 else { return (resized, (0, 0)) }
+        let widths = [IntOrPair(0), IntOrPair((0, bottom)), IntOrPair((0, right)), IntOrPair(0)]
+        return (padded(resized, widths: widths, mode: .edge), (bottom, right))
+    }
+
+    /// The depth map `[height, width, 1]` in `0...1` a final latent decodes to, as `decode_prediction`
+    /// and the pipeline's last steps form it: the decoded channels' mean, clipped, with the padding
+    /// removed and the result resized to the input's size (bilinear).
+    func depth(_ latent: MLXArray, geometry: [Int32]) -> MLXArray {
+        let batched = latent.reshaped([1, latent.dim(0), latent.dim(1), latent.dim(2)])
+        let decoded = pipeline.image(from: batched, scale: scale)
+        let mean = decoded.mean(axis: 3, keepDims: true)
+        let depth = (clip(mean, min: -1, max: 1) + 1) / 2
+        let (height, width) = (Int(geometry[0]), Int(geometry[1]))
+        let rows = depth.dim(1) - Int(geometry[2]), columns = depth.dim(2) - Int(geometry[3])
+        let cropped = depth[0..., 0 ..< rows, 0 ..< columns, 0...]
+        return NFKMLXResample.resizeBilinear(cropped, height: height, width: width).reshaped([height, width, 1])
+    }
+
+    /// The release's `scheduler_config.json`: Stable Diffusion's schedule over a velocity-predicting UNet.
+    static func makeScheduler() -> NFKDDIMScheduler {
+        NFKDDIMScheduler(predictionType: .vPrediction)
     }
 
     func makeBackend() -> NFKMLXDiffusionBackend {
@@ -129,13 +255,16 @@ final class NFKMLXMarigoldModel: NFKMLXLatentModel {
 
         return NFKMLXDiffusionBackend(
             identifier: NFKMLXMarigold.modelName, configuration: configuration,
-            scheduler: NFKDDIMScheduler(predictionType: .epsilon),
+            scheduler: Self.makeScheduler(),
             encode: { _, image, _ in
                 guard let image else { throw NFKMLXError.unsupportedInput }
                 let model = holder.model as! NFKMLXMarigoldModel
-                let latent = model.imageLatent(image)
+                let (processed, padding) = try model.processed(image)
+                let latent = model.pipeline.latent(of: processed, scale: model.scale)
                 let (h, w, c) = (latent.shape[1], latent.shape[2], latent.shape[3])
-                return NFKDiffusionContext(conditioning: ["image": latent.reshaped([h, w, c])],
+                let geometry = [image.dim(0), image.dim(1), padding.bottom, padding.right].map { Int32($0) }
+                return NFKDiffusionContext(conditioning: ["image": latent.reshaped([h, w, c]),
+                                                          NFKMLXMarigoldModel.geometryKey: MLXArray(geometry)],
                                            width: w, height: h)
             },
             denoise: { latent, timestep, context, _ in
@@ -144,13 +273,18 @@ final class NFKMLXMarigoldModel: NFKMLXLatentModel {
                 let batched = latent.reshaped([1, context.height, context.width,
                                                latent.shape[latent.ndim - 1]])
                 let conditioned = image.reshaped([1, context.height, context.width, image.shape[2]])
-                // Marigold conditions by concatenation: the depth latent then the image latent.
+                // The released UNet takes the image latent first, then the depth latent.
                 let prediction = model.pipeline.unet(
-                    concatenated([batched, conditioned], axis: 3),
+                    concatenated([conditioned, batched], axis: 3),
                     timestep: MLXArray([Int32(timestep.train)]), context: model.context)
                 return prediction.reshaped(latent.shape)
             },
-            decode: { latent in (holder.model as! NFKMLXMarigoldModel).decoded(latent) })
+            contextDecode: { latent, context in
+                let model = holder.model as! NFKMLXMarigoldModel
+                let geometry = context.conditioning[NFKMLXMarigoldModel.geometryKey]?.asArray(Int32.self)
+                    ?? [Int32(latent.dim(0)), Int32(latent.dim(1)), 0, 0]
+                return model.depth(latent, geometry: geometry)
+            })
     }
 }
 
@@ -162,13 +296,38 @@ public final class NFKMLXSDUpscaler: NSObject {
 
     @objc public static let modelName = "sd-x4-upscaler"
 
-    static func makeModel(steps: Int = 20, noiseLevel: Int = 20) -> NFKMLXSDUpscalerModel {
+    /// The denoising steps `StableDiffusionUpscalePipeline` defaults to.
+    static let releaseSteps = 75
+
+    static func makeModel(steps: Int = releaseSteps,
+                          noiseLevel: Int = NFKMLXSDUpscalerModel.releaseNoiseLevel) -> NFKMLXSDUpscalerModel {
         NFKMLXSDUpscalerModel(steps: steps, noiseLevel: noiseLevel)
+    }
+
+    /// Builds from a downloaded release directory: `unet/`, `vae/`, `text_encoder/`, and `tokenizer/`.
+    ///
+    /// @discussion The networks load at float32 and the backend keeps the text encoder: a request's
+    /// `NFKInputPrompt` and `NFKInputNegativePrompt` condition the UNet, with classifier-free guidance
+    /// above a `NFKParameterGuidanceScale` of 1 (9 by default, the release pipeline's), as
+    /// `StableDiffusionUpscalePipeline` runs. A request without a prompt conditions on the empty one.
+    /// `noiseLevel` is the class the UNet conditions on, 20 in the release pipeline. Run inference off
+    /// the render thread. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:noiseLevel:error:)
+    public static func backend(directoryURL: URL, noiseLevel: Int) throws -> any NFKInferenceBackend {
+        let files = try NFKMLXSDReleaseFiles(directoryURL: directoryURL)
+        let model = makeModel(noiseLevel: noiseLevel)
+        try model.pipeline.loadWeights(unetURL: files.unet, vaeURL: files.vae, precision: .float32)
+        model.textEncoder = try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion21,
+                                                        weightsURL: files.textEncoder)
+        model.tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: files.tokenizer)
+        return model.makeBackend()
     }
 
     /// Builds an SD ×4 latent-upscaler backend from a single checkpoint holding both networks. A nil
     /// `weightsURL` builds random weights (`isReady` is true). Image under `NFKInputImage` → a ×4
-    /// image. Run inference off the render thread.
+    /// image. The checkpoint carries no text encoder, so the UNet cross-attends to zeros and reads no
+    /// prompt; ``backend(directoryURL:noiseLevel:)`` conditions on the prompt as the release does. Run
+    /// inference off the render thread.
     @objc(backendWithWeightsURL:error:)
     public static func backend(weightsURL: URL?) throws -> any NFKInferenceBackend {
         let model = makeModel()
@@ -213,14 +372,35 @@ public final class NFKMLXSDUpscaler: NSObject {
                                completionHandler: completionHandler)
     }
 
-    /// Registers the ×4 latent upscaler (`sd-x4-upscaler`) with `NFKMLXModelRegistry`.
+    /// Registers the ×4 latent upscaler (`sd-x4-upscaler`) with `NFKMLXModelRegistry`: a release
+    /// directory builds through ``backend(directoryURL:noiseLevel:)`` at the release's noise level, and
+    /// a single checkpoint through ``backend(weightsURL:)``.
     @objc public static func register() {
-        NFKMLXModelRegistry.register(name: modelName) { weightsURL in try backend(weightsURL: weightsURL) }
+        NFKMLXModelRegistry.register(name: modelName) { weightsURL in
+            if let weightsURL, NFKMLXLatentModel.isDirectory(weightsURL) {
+                return try backend(directoryURL: weightsURL, noiseLevel: NFKMLXSDUpscalerModel.releaseNoiseLevel)
+            }
+            return try backend(weightsURL: weightsURL)
+        }
     }
 }
 
 final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
     let noiseLevel: Int
+
+    /// The release pipeline's `noise_level`.
+    static let releaseNoiseLevel = 20
+
+    /// The release pipeline's `guidance_scale`.
+    static let releaseGuidanceScale: Float = 9
+
+    /// The release's `scheduler_config.json` and `low_res_scheduler` share one scaled-linear schedule.
+    static let betaStart: Float = 0.0001
+    static let betaEnd: Float = 0.02
+
+    /// The release's text tower and vocabulary, for a model built from a release directory.
+    var textEncoder: NFKMLXSDTextEncoderNet?
+    var tokenizer: NFKMLXSDPromptTokenizer?
 
     /// The release's `vae/config.json` `sample_size`, which sizes diffusers' decode tiles.
     static let decodeTileSize = 256
@@ -245,35 +425,90 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
         super.init(unet: unet, vae: vae, steps: steps)
     }
 
+    static func makeScheduler() -> NFKDDIMScheduler {
+        NFKDDIMScheduler(betaStart: betaStart, betaEnd: betaEnd, predictionType: .vPrediction)
+    }
+
+    /// The low-resolution image `[1, h, w, 3]` in `-1...1` noised to ``noiseLevel``, as the pipeline's
+    /// `low_res_scheduler.add_noise` forms the conditioning the UNet is trained on. The noise is the
+    /// run's encoding stream 1.
+    func noised(_ low: MLXArray) -> MLXArray {
+        let alphaBar = Self.makeScheduler().alphaBar(at: noiseLevel)
+        let noise = NFKMLXDiffusionBackend.encodingNoise(height: low.dim(1), width: low.dim(2), channels: low.dim(3),
+                                                         stream: 1).reshaped(low.shape)
+        return low * sqrtf(alphaBar) + noise * sqrtf(1 - alphaBar)
+    }
+
+    /// The `[1, tokens, 1024]` embedding of a prompt through the release's text tower, or nil for a
+    /// model built without one. A model built without a tokenizer encodes the padding sequence.
+    func embedding(of prompt: String) -> MLXArray? {
+        guard let textEncoder else { return nil }
+        let length = textEncoder.configuration.contextLength
+        let tokens = tokenizer?.tokens(for: prompt, contextLength: length) ?? Array(repeating: 0, count: length)
+        return textEncoder.encode(tokens).hidden
+    }
+
+    static let contextKey = "context"
+    static let unconditionalContextKey = "uncontext"
+
+    func encode(request: NFKInferenceRequest, image: MLXArray?) throws -> NFKDiffusionContext {
+        guard let image else { throw NFKMLXError.unsupportedInput }
+        // The upscaler conditions on the low-resolution image itself, not on its latent, and denoises a
+        // latent four times its size.
+        let low = image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) * 2 - 1
+        var conditioning = ["low": noised(low)[0]]
+        let prompt = request.prompt ?? "", negativePrompt = request.negativePrompt ?? ""
+        if let conditional = embedding(of: prompt) {
+            conditioning[Self.contextKey] = conditional
+            // An unconditional context equal to the conditional one guides nothing, so one pass runs.
+            if negativePrompt != prompt, let unconditional = embedding(of: negativePrompt) {
+                conditioning[Self.unconditionalContextKey] = unconditional
+            }
+        }
+        return NFKDiffusionContext(conditioning: conditioning, width: image.shape[1], height: image.shape[0])
+    }
+
+    /// One pass of the UNet over the latent joined to the noised low-resolution image.
+    private func prediction(_ input: MLXArray, _ timestep: NFKDiffusionTimestep, context: MLXArray) -> MLXArray {
+        // The UNet runs at the input image's own size, so its maps reach pixel size.
+        NFKMLXOrderedBlocks.$stripsLargeMaps.withValue(true) {
+            pipeline.unet(input, timestep: MLXArray([Int32(timestep.train)]), context: context,
+                          classLabel: MLXArray([Int32(noiseLevel)]))
+        }
+    }
+
+    /// One denoising step. Above a guidance of 1, with a negative prompt that differs from the prompt,
+    /// the unconditional and conditional predictions combine as the pipeline combines them. They run
+    /// one after the other: the UNet's maps reach pixel size, and a batch of two doubles them.
+    func denoise(_ latent: MLXArray, _ timestep: NFKDiffusionTimestep, _ context: NFKDiffusionContext,
+                 _ guidanceScale: Float) -> MLXArray {
+        guard let low = context.conditioning["low"] else { return latent }
+        let batched = latent.reshaped([1, context.height, context.width, latent.shape[latent.ndim - 1]])
+        let conditioned = low.reshaped([1, context.height, context.width, low.shape[2]])
+        let input = concatenated([batched, conditioned], axis: 3)
+        let conditional = prediction(input, timestep, context: context.conditioning[Self.contextKey] ?? self.context)
+        guard guidanceScale > 1, let unconditionalContext = context.conditioning[Self.unconditionalContextKey] else {
+            return conditional.reshaped(latent.shape)
+        }
+        let unconditional = prediction(input, timestep, context: unconditionalContext)
+        eval(unconditional)
+        return NFKReferenceRounding.guided(unconditional, conditional, scale: guidanceScale).reshaped(latent.shape)
+    }
+
     func makeBackend() -> NFKMLXDiffusionBackend {
         let holder = NFKMLXLatentHolder(self)
-        var configuration = NFKDiffusionConfiguration(steps: steps)
+        var configuration = NFKDiffusionConfiguration(steps: steps, guidanceScale: Self.releaseGuidanceScale)
         configuration.latentChannels = pipeline.vae.configuration.latentChannels
 
         return NFKMLXDiffusionBackend(
             identifier: NFKMLXSDUpscaler.modelName, configuration: configuration,
-            scheduler: NFKDDIMScheduler(predictionType: .epsilon),
-            encode: { _, image, _ in
-                guard let image else { throw NFKMLXError.unsupportedInput }
-                // The upscaler conditions on the low-resolution image itself, not on its latent, and
-                // denoises a latent four times its size.
-                let low = image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) * 2 - 1
-                return NFKDiffusionContext(conditioning: ["low": low[0]],
-                                           width: image.shape[1], height: image.shape[0])
+            scheduler: Self.makeScheduler(),
+            encodedInputKeys: textEncoder == nil ? [] : [NFKInputPrompt, NFKInputNegativePrompt],
+            encode: { request, image, _ in
+                try (holder.model as! NFKMLXSDUpscalerModel).encode(request: request, image: image)
             },
-            denoise: { latent, timestep, context, _ in
-                let model = holder.model as! NFKMLXSDUpscalerModel
-                guard let low = context.conditioning["low"] else { return latent }
-                let batched = latent.reshaped([1, context.height, context.width,
-                                               latent.shape[latent.ndim - 1]])
-                let conditioned = low.reshaped([1, context.height, context.width, low.shape[2]])
-                // The UNet runs at the input image's own size, so its maps reach pixel size.
-                let prediction = NFKMLXOrderedBlocks.$stripsLargeMaps.withValue(true) {
-                    model.pipeline.unet(concatenated([batched, conditioned], axis: 3),
-                                        timestep: MLXArray([Int32(timestep.train)]), context: model.context,
-                                        classLabel: MLXArray([Int32(model.noiseLevel)]))
-                }
-                return prediction.reshaped(latent.shape)
+            denoise: { latent, timestep, context, guidance in
+                (holder.model as! NFKMLXSDUpscalerModel).denoise(latent, timestep, context, guidance)
             },
             decode: { latent in (holder.model as! NFKMLXSDUpscalerModel).upscaled(latent) })
     }

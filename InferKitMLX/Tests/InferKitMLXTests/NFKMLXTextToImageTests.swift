@@ -172,4 +172,40 @@ final class NFKMLXTextToImageTests: XCTestCase {
         XCTAssertEqual(image.width, 64)
         XCTAssertEqual(image.height, 64)
     }
+
+    // The UNet's downsampling does not divide 5 × 3 latent cells; each upsample takes its skip's size,
+    // as diffusers' `forward_upsample_size` does.
+    func testASizeTheUNetDoesNotDivideDrawsAtThatSize() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXTextToImage.backend(configuration: .tiny)
+        let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a lighthouse"],
+                                          parameters: [NFKParameterSteps: 1,
+                                                       NFKParameterWidth: 10, NFKParameterHeight: 6])
+        let image = try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputImage)) as! CGImage
+        XCTAssertEqual(image.width, 10)
+        XCTAssertEqual(image.height, 6)
+    }
+
+    // Black keeps the source everywhere, so the last step lands on the source latent whatever the strength.
+    func testABlackMaskKeepsTheSourceAtEveryStrength() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXTextToImage.backend(configuration: .tiny)
+        let source = NFKMLXDiffusionBackendTests.pixelsImage(
+            8, 8, (0 ..< 64).map { [UInt8($0 * 4), UInt8(255 - $0 * 4), 90, 255] })
+        let keep = NFKMLXDiffusionBackendTests.solid(8, 8, 0, 0, 0)
+        func run(strength: Double) throws -> [UInt8] {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a lighthouse", NFKInputImage: source,
+                                                       NFKInputMask: keep],
+                                              parameters: [NFKParameterSteps: 2, NFKParameterStrength: strength,
+                                                           NFKParameterSeed: 3])
+            let image = try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputImage)) as! CGImage
+            return [UInt8](image.dataProvider!.data! as Data)
+        }
+        XCTAssertEqual(try run(strength: 0.5), try run(strength: 1))
+    }
+
+    func testLatentConsistencyDrawsAtItsReleaseSize() {
+        let configuration = NFKMLXSDTextToImageConfiguration.latentConsistency15
+        XCTAssertEqual(configuration.sampleSize * configuration.latentStride, 768, "the release UNet's sample_size 96")
+    }
 }

@@ -15,9 +15,9 @@ public struct NFKDiffusionConfiguration: @unchecked Sendable {
     public var steps: Int
     /// Classifier-free guidance weight, handed to the denoise closure to apply.
     public var guidanceScale: Float
-    /// Image-to-image / inpaint source retention, in `0...1`. `1` starts from full noise; a lower
-    /// value skips the early (high-noise) steps so more of the source survives.
-    public var strength: Float
+    /// Image-to-image / inpaint source retention, in `0...1`. `1` runs every step; a lower value skips
+    /// the early (high-noise) steps so more of the source survives.
+    public var strength: Double
     /// The latent's channel count. A pixel-space reference model uses 3 or 4; a VAE-latent model uses 4.
     public var latentChannels: Int
     /// The channel count `NFKInputImage` is bridged into (3 for RGB, 4 to carry alpha).
@@ -44,7 +44,7 @@ public struct NFKDiffusionConfiguration: @unchecked Sendable {
 
     public init(steps: Int = 20,
                 guidanceScale: Float = 1,
-                strength: Float = 1,
+                strength: Double = 1,
                 latentChannels: Int = 3,
                 plateChannels: Int = 3,
                 seed: UInt64? = nil,
@@ -120,6 +120,10 @@ public struct NFKDiffusionContext {
 /// (with `NFKParameterStrength`); a source latent and a mask run inpainting, compositing the kept
 /// region back each step. The result carries the decoded image under `configuration.outputKey`.
 ///
+/// A run executes inside ``NFKMLXErrorScope``: an MLX error an `encode`, `denoise`, or `decode` closure
+/// raises, such as a shape the network does not take, fails the job with
+/// `NFKMLXError.runtimeFailure` and leaves the process running.
+///
 /// Because the closures are Swift over `MLXArray`, the backend is constructed from Swift (directly or
 /// through `NFKMLXModelRegistry`); an Objective-C consumer drives it through `NFKInferenceBackend`.
 @objc(NFKMLXDiffusionBackend)
@@ -131,6 +135,10 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
     public typealias Denoise = @Sendable (_ latent: MLXArray, _ timestep: NFKDiffusionTimestep, _ context: NFKDiffusionContext, _ guidanceScale: Float) -> MLXArray
     /// Maps the final latent to an image tensor `[H, W, C]` in `0...1` (identity, or a VAE decode).
     public typealias Decode = @Sendable (_ latent: MLXArray) -> MLXArray
+    /// Maps the final latent to an image tensor `[H, W, C]` in `0...1` with the run's context in hand,
+    /// for a model whose output depends on what `encode` recorded, such as the input's size.
+    /// Introduced in InferKit 0.4.0.
+    public typealias ContextDecode = @Sendable (_ latent: MLXArray, _ context: NFKDiffusionContext) -> MLXArray
 
     private let identifier: String
     private let ready: Bool
@@ -139,7 +147,7 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
     private let schedulerForRequest: ((NFKInferenceRequest) -> (any NFKDiffusionScheduler)?)?
     private let encode: Encode
     private let denoise: Denoise
-    private let decode: Decode
+    private let decode: ContextDecode
     private let encodedInputKeys: Set<String>
     private let encodedParameterKeys: Set<String>
 
@@ -158,6 +166,28 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
     ///   - encode: Maps the request and its bridged image and mask to the diffusion context.
     ///   - denoise: The model forward for one step.
     ///   - decode: Maps the final latent to an image tensor; the identity by default.
+    public convenience init(identifier: String = "mlx-diffusion",
+                            isReady: Bool = true,
+                            configuration: NFKDiffusionConfiguration = NFKDiffusionConfiguration(),
+                            scheduler: any NFKDiffusionScheduler = NFKDDIMScheduler(),
+                            encodedInputKeys: Set<String> = [],
+                            encodedParameterKeys: Set<String> = [],
+                            schedulerForRequest: ((NFKInferenceRequest) -> (any NFKDiffusionScheduler)?)? = nil,
+                            encode: @escaping Encode,
+                            denoise: @escaping Denoise,
+                            decode: @escaping Decode = { $0 }) {
+        self.init(identifier: identifier, isReady: isReady, configuration: configuration, scheduler: scheduler,
+                  encodedInputKeys: encodedInputKeys, encodedParameterKeys: encodedParameterKeys,
+                  schedulerForRequest: schedulerForRequest, encode: encode, denoise: denoise,
+                  contextDecode: { latent, _ in decode(latent) })
+    }
+
+    /// The initializer for a model whose decode reads the run's context. The other parameters are those
+    /// of ``init(identifier:isReady:configuration:scheduler:encodedInputKeys:encodedParameterKeys:schedulerForRequest:encode:denoise:decode:)``.
+    /// Introduced in InferKit 0.4.0.
+    ///
+    /// - Parameter contextDecode: Maps the final latent and the context `encode` returned to an image
+    ///   tensor.
     public init(identifier: String = "mlx-diffusion",
                 isReady: Bool = true,
                 configuration: NFKDiffusionConfiguration = NFKDiffusionConfiguration(),
@@ -167,7 +197,7 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
                 schedulerForRequest: ((NFKInferenceRequest) -> (any NFKDiffusionScheduler)?)? = nil,
                 encode: @escaping Encode,
                 denoise: @escaping Denoise,
-                decode: @escaping Decode = { $0 }) {
+                contextDecode decode: @escaping ContextDecode) {
         self.identifier = identifier
         self.ready = isReady
         self.configuration = configuration
@@ -243,11 +273,24 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
 
     private static func run(_ request: NFKInferenceRequest,
                             job: NFKInferenceJob,
-                            configuration base: NFKDiffusionConfiguration,
+                            configuration: NFKDiffusionConfiguration,
                             scheduler: any NFKDiffusionScheduler,
                             encode: Encode,
                             denoise: Denoise,
-                            decode: Decode) throws -> [String: Any] {
+                            decode: ContextDecode) throws -> [String: Any] {
+        try NFKMLXErrorScope.run {
+            try sample(request, job: job, configuration: configuration, scheduler: scheduler,
+                       encode: encode, denoise: denoise, decode: decode)
+        }
+    }
+
+    private static func sample(_ request: NFKInferenceRequest,
+                               job: NFKInferenceJob,
+                               configuration base: NFKDiffusionConfiguration,
+                               scheduler: any NFKDiffusionScheduler,
+                               encode: Encode,
+                               denoise: Denoise,
+                               decode: ContextDecode) throws -> [String: Any] {
         let configuration = resolved(base, from: request)
         let colorSpace = configuration.imageOptions.colorSpace
         let image = try request.input(forKey: NFKInputImage).map {
@@ -271,7 +314,12 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
         let startIndex: Int
         if let source = context.sourceLatent {
             startIndex = self.startIndex(forStrength: configuration.strength, count: schedule.count)
-            latent = scheduler.addNoise(clean: source, noise: noise, timestep: schedule[startIndex])
+            // An inpainting run at full strength starts from noise alone, as the reference's does; the
+            // first step's schedule point still carries a trace of the source.
+            let startsFromNoise = context.mask != nil && startIndex == 0
+            latent = startsFromNoise
+                ? scheduler.initialLatent(noise: noise, first: schedule[0])
+                : scheduler.addNoise(clean: source, noise: noise, timestep: schedule[startIndex])
         } else {
             startIndex = 0
             latent = scheduler.initialLatent(noise: context.initialLatent ?? noise, first: schedule[0])
@@ -290,13 +338,16 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
                 latent = mask * latent + (1 - mask) * known
             }
             eval(latent)
+            // A failed evaluation leaves the latent without values; the scope throws the failure.
+            if NFKMLXErrorScope.hasFailed { return [:] }
             let progress = Double(i - startIndex + 1) / Double(schedule.count - startIndex)
             job.reportProgress(progress, partialResult: preview(of: latent, step: i - startIndex,
                                                                 configuration: configuration))
         }
 
-        let decoded = decode(latent)
+        let decoded = decode(latent, context)
         eval(decoded)
+        if NFKMLXErrorScope.hasFailed { return [:] }
         return [configuration.outputKey: try makeOutput(from: decoded, configuration: configuration)]
     }
 
@@ -345,7 +396,7 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
             resolved.guidanceScale = guidance.floatValue
         }
         if let strength = request.parameter(forKey: NFKParameterStrength) as? NSNumber {
-            resolved.strength = strength.floatValue
+            resolved.strength = strength.doubleValue
         }
         if let seed = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             resolved.seed = seed.uint64Value
@@ -353,12 +404,12 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
         return resolved
     }
 
-    /// The first schedule index for an image-to-image `strength`. `1` runs every step from full noise;
-    /// a lower value skips the early high-noise steps so more of the source survives.
-    static func startIndex(forStrength strength: Float, count: Int) -> Int {
+    /// The first schedule index for an image-to-image `strength`: the reference's `get_timesteps`, which
+    /// keeps the last `floor(count · strength)` steps. `1` runs every step; `0` runs the last one.
+    static func startIndex(forStrength strength: Double, count: Int) -> Int {
         let clamped = min(max(strength, 0), 1)
-        let skipped = Int((1 - clamped) * Float(count))
-        return min(max(skipped, 0), max(count - 1, 0))
+        let kept = min(Int(Double(count) * clamped), count)
+        return min(count - kept, max(count - 1, 0))
     }
 
     /// The seed a run without one draws from.

@@ -58,6 +58,13 @@ final class NFKMLXDiffusionBackendTests: XCTestCase {
         XCTAssertEqual(NFKMLXDiffusionBackend.startIndex(forStrength: 0, count: 10), 9)
     }
 
+    // diffusers' `get_timesteps`: `int(steps · strength)` steps run, so the start is the remainder.
+    func testStrengthRunsTheReferencesCountOfSteps() {
+        XCTAssertEqual(NFKMLXDiffusionBackend.startIndex(forStrength: 0.8, count: 50), 10)
+        XCTAssertEqual(NFKMLXDiffusionBackend.startIndex(forStrength: 0.3, count: 10), 7)
+        XCTAssertEqual(NFKMLXDiffusionBackend.startIndex(forStrength: 0.6, count: 20), 8)
+    }
+
     // MARK: Contract (no MLX)
 
     func testBackendReportsTheSuppliedIdentityAndReadiness() {
@@ -132,6 +139,20 @@ final class NFKMLXDiffusionBackendTests: XCTestCase {
         XCTAssertEqual(pixels[0], pixels[1], "gray: R == G")
         XCTAssertEqual(pixels[1], pixels[2], "gray: G == B")
         XCTAssertEqual(Int(pixels[0]), 76, accuracy: 2, "0.299 luminance of pure red -> ~76")
+    }
+
+    func testAnMLXErrorDuringARunThrowsIt() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXDiffusionBackend(
+            configuration: NFKDiffusionConfiguration(steps: 2),
+            encode: { _, _, _ in NFKDiffusionContext(width: 2, height: 2) },
+            denoise: { latent, _, _, _ in latent + MLXArray.zeros([1 << 20, 1 << 20]).sum() })
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:]))) { error in
+            guard case NFKMLXError.runtimeFailure = error else {
+                return XCTFail("expected runtimeFailure, got \(error)")
+            }
+        }
+        XCTAssertFalse(NFKMLXErrorScope.hasFailed, "the failure belongs to the run that ended")
     }
 
     func testInpaintKeepsTheUnmaskedRegionAndFillsTheMasked() throws {

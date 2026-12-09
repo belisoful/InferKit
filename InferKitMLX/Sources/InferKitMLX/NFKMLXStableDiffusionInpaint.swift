@@ -174,7 +174,7 @@ final class NFKMLXSDInpaintModel {
         let (height, width) = (image.shape[0], image.shape[1])
         // The autoencoder is trained on `-1...1`, where the image bridge delivers `0...1`.
         let batched = image.reshaped([1, height, width, image.shape[2]]) * 2 - 1
-        let batchedMask = mask.reshaped([1, height, width, 1])
+        let batchedMask = Self.plateMask(mask, height: height, width: width)
 
         let source = pipeline.sampledLatent(of: batched, scale: scale, stream: 1)
         let latentHeight = source.shape[1], latentWidth = source.shape[2]
@@ -191,6 +191,16 @@ final class NFKMLXSDInpaintModel {
             conditioning: ["masked": masked, "maskLatent": maskLatent],
             width: latentWidth, height: latentHeight,
             sourceLatent: source.reshaped([latentHeight, latentWidth, channels]), mask: maskLatent)
+    }
+
+    /// The mask the reference's mask processor hands its pipeline, `[1, height, width, 1]`: a mask
+    /// `[h, w, 1]` of another size is resized to the plate, and every value becomes 0 below 0.5 and 1
+    /// from 0.5 up.
+    static func plateMask(_ mask: MLXArray, height: Int, width: Int) -> MLXArray {
+        let batched = mask.reshaped([1, mask.dim(0), mask.dim(1), 1])
+        let fits = mask.dim(0) == height && mask.dim(1) == width
+        let fitted = fits ? batched : NFKMLXResample.resizeBilinear(batched, height: height, width: width)
+        return (fitted .>= 0.5).asType(mask.dtype)
     }
 
     func denoise(_ latent: MLXArray, _ timestep: NFKDiffusionTimestep,
