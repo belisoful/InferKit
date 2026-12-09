@@ -38,6 +38,12 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
     ]
     private static let rendered = "<bos><|turn>system\nbe brief<turn|>\n<|turn>user\nhi<turn|>\n"
         + "<|turn>model\nyo<turn|>\n<|turn>user\nwhat<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
+    /// The same conversation with `enable_thinking` on, which both released templates render alike.
+    private static let renderedThinking = "<bos><|turn>system\n<|think|>\nbe brief<turn|>\n<|turn>user\nhi<turn|>\n"
+        + "<|turn>model\nyo<turn|>\n<|turn>user\nwhat<turn|>\n<|turn>model\n"
+    /// A lone user turn with `enable_thinking` on: the system turn holds the thinking marker alone.
+    private static let renderedThinkingWithoutASystemTurn =
+        "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\nhi<turn|>\n<|turn>model\n"
 
     private func temporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gemma-chat-\(UUID().uuidString)")
@@ -177,6 +183,101 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
         let request = messagesRequest()
         XCTAssertEqual(try backend.tokens(for: request), try tokenizer(Self.gemma4Markers).encode(Self.rendered))
         XCTAssertNotNil(try backend.runInference(for: request).output(forKey: NFKOutputText) as? String)
+    }
+
+    func testAReasoningEffortIsTheThinkingSwitchOfAGemma4Conversation() throws {
+        func request(_ effort: Any?) -> NFKInferenceRequest {
+            NFKInferenceRequest(inputs: [NFKInputMessages: Self.messages],
+                                parameters: effort.map { [NFKParameterReasoningEffort: $0] } ?? [:])
+        }
+        XCTAssertNil(try NFKMLXGemmaLanguage.thinking(for: request(nil)), "the template's default stands")
+        XCTAssertEqual(try NFKMLXGemmaLanguage.thinking(for: request(NFKReasoningEffortLight)), false)
+        XCTAssertEqual(try NFKMLXGemmaLanguage.thinking(for: request(NFKReasoningEffortModerate)), true)
+        XCTAssertEqual(try NFKMLXGemmaLanguage.thinking(for: request(NFKReasoningEffortDeep)), true)
+        XCTAssertThrowsError(try NFKMLXGemmaLanguage.thinking(for: request(3)), "an effort is a level name")
+
+        XCTAssertEqual(try NFKMLXGemmaLanguage.conversationText(Self.messages, template: nil, thinking: true),
+                       Self.renderedThinking)
+        XCTAssertEqual(try NFKMLXGemmaLanguage.conversationText([["role": "user", "content": "hi"]], template: nil,
+                                                                thinking: true),
+                       Self.renderedThinkingWithoutASystemTurn)
+        XCTAssertEqual(try NFKMLXGemmaLanguage.conversationText(Self.messages, template: nil, thinking: false),
+                       Self.rendered)
+        XCTAssertThrowsError(try NFKMLXGemmaLanguage.conversationText(Self.messages, template: "{{ bos_token }}", thinking: true),
+                             "a template without the switch cannot turn thinking on")
+        XCTAssertNoThrow(try NFKMLXGemmaLanguage.conversationText(Self.messages, template: "{{ bos_token }}", thinking: false))
+    }
+
+    // A decoder scripted to write a thinking channel and an answer: the effort opens the system turn with the
+    // thinking marker, and the channel comes back apart from the answer with its token count.
+    func testAGemma4ReplysThinkingChannelComesBackApartFromItsAnswer() throws {
+        try requireMLXRuntime()
+        let tokenizer = try tokenizer(Self.gemma4Markers)
+        var script = [Int]()
+        var promptCount = 0
+        let backend = NFKMLXGemmaBackend(logits: { input in
+            let next = script[min(max(input.dim(1) - promptCount, 0), script.count - 1)]
+            var row = [Float](repeating: 0, count: 200)
+            row[next] = 1
+            return broadcast(MLXArray(row).reshaped([1, 1, 200]), to: [1, input.dim(1), 200])
+        }, tokenizer: tokenizer, identifier: "gemma4")
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKParameterReasoningEffort))
+        XCTAssertTrue(backend.supportedOutputKeys.contains(NFKOutputReasoning))
+        XCTAssertFalse(try self.backend(Self.gemma3Markers).supportedParameterKeys.contains(NFKParameterReasoningEffort),
+                       "a tokenizer with <start_of_turn> turns has no thinking switch")
+
+        func run(_ effort: String?) throws -> (result: NFKInferenceResult, usage: [String: Any]) {
+            var parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 32]
+            parameters[NFKParameterReasoningEffort] = effort
+            let request = NFKInferenceRequest(inputs: [NFKInputMessages: Self.messages], parameters: parameters)
+            let prompt = try backend.tokens(for: request)
+            XCTAssertEqual(prompt, tokenizer.encode(effort == nil ? Self.rendered : Self.renderedThinking))
+            promptCount = prompt.count
+            let result = try backend.runInference(for: request)
+            return (result, try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Any]))
+        }
+
+        let channel = [154] + tokenizer.encode("thought\nmm") + [155]
+        script = channel + tokenizer.encode("yo") + [106]
+        let thought = try run(NFKReasoningEffortDeep)
+        XCTAssertEqual(thought.result.output(forKey: NFKOutputReasoning) as? String, "mm")
+        XCTAssertEqual(thought.result.output(forKey: NFKOutputText) as? String, "yo")
+        XCTAssertEqual((thought.usage[NFKUsageReasoningTokens] as? NSNumber)?.intValue, channel.count)
+        XCTAssertEqual((thought.usage[NFKUsageOutputTokens] as? NSNumber)?.intValue, script.count - 1)
+
+        script = tokenizer.encode("yo") + [106]
+        let plain = try run(nil)
+        XCTAssertNil(plain.result.output(forKey: NFKOutputReasoning), "a reply without a channel shows no thinking")
+        XCTAssertEqual(plain.result.output(forKey: NFKOutputText) as? String, "yo")
+        XCTAssertEqual((plain.usage[NFKUsageReasoningTokens] as? NSNumber)?.intValue, 0)
+
+        let raw = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
+                                      parameters: [NFKParameterReasoningEffort: NFKReasoningEffortDeep])
+        XCTAssertThrowsError(try backend.runInference(for: raw), "a raw prompt has no turn to carry the switch")
+    }
+
+    // Both released templates, the E-series one and the 12B, 26B-A4B, and 31B one, render thinking on as the
+    // turns built without a template do.
+    func testTheReleaseTemplatesReadTheThinkingSwitch() throws {
+        let environment = NFKMLXValidationConfig.environment
+        let templates = ["IK_VAL_MEDGEMMA2_E4B", "IK_VAL_GEMMA4_26B_CUT6", "IK_VAL_GEMMA4_12B_CUT6"]
+            .compactMap { environment[$0] }
+            .map { URL(fileURLWithPath: $0).appendingPathComponent("chat_template.jinja") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !templates.isEmpty else {
+            throw XCTSkip("set IK_VAL_MEDGEMMA2_E4B, IK_VAL_GEMMA4_26B_CUT6, or IK_VAL_GEMMA4_12B_CUT6 (a release with chat_template.jinja)")
+        }
+        for url in templates {
+            let template = try String(contentsOf: url, encoding: .utf8)
+            XCTAssertEqual(NFKMLXReasoningFormat.detected(inChatTemplate: template), .gemmaChannels, url.path)
+            XCTAssertEqual(try NFKMLXGemmaLanguage.conversationText(Self.messages, template: template, thinking: true),
+                           Self.renderedThinking, url.path)
+            XCTAssertEqual(try NFKMLXGemmaLanguage.conversationText([["role": "user", "content": "hi"]], template: template,
+                                                                    thinking: true),
+                           Self.renderedThinkingWithoutASystemTurn, url.path)
+            XCTAssertEqual(try NFKMLXGemmaLanguage.conversationText(Self.messages, template: template, thinking: false),
+                           try NFKMLXGemmaLanguage.conversationText(Self.messages, template: template), url.path)
+        }
     }
 
     func testAGemma3MessagesRequestKeepsItsStartOfTurnIds() throws {

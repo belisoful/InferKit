@@ -66,8 +66,21 @@ final class NFKMLXReasoningTests: XCTestCase {
         XCTAssertEqual(NFKMLXReasoningFormat.detected(
             inChatTemplate: "{{ '<|start|>assistant<|channel|>analysis<|message|>' }}"),
                        NFKMLXReasoningFormat.harmonyChannels)
+        XCTAssertEqual(NFKMLXReasoningFormat.detected(inChatTemplate: "{{- '<|channel>thought\\n<channel|>' -}}"),
+                       NFKMLXReasoningFormat.gemmaChannels)
         XCTAssertNil(NFKMLXReasoningFormat.detected(inChatTemplate: "{{ '<start_of_turn>model\\n' }}"),
                      "a release that shows no chain has no markers to read")
+    }
+
+    func testGemmaChannelsSplitTheThoughtFromTheAnswer() {
+        let gemma = NFKMLXReasoningFormat.gemmaChannels
+        let (reasoning, answer) = gemma.split("<|channel>thought\nTwo plus two.<channel|>Four.")
+        XCTAssertEqual(reasoning, "Two plus two.")
+        XCTAssertEqual(answer, "Four.")
+        XCTAssertEqual(gemma.split("Two plus two.\n<channel|>Four.").reasoning, "Two plus two.",
+                       "a generation prompt that opened the channel leaves the reply to close it")
+        XCTAssertEqual(gemma.split("Four.").answer, "Four.")
+        XCTAssertEqual(gemma.split("<|channel>thought\n<channel|>Four.").reasoning, "", "an empty channel shows no thinking")
     }
 
     func testARequestNamesAFormatByNameOrByItsMarkers() {

@@ -770,14 +770,15 @@ enum NFKMLXToolCalling {
     /// The prompt a tool request renders on a backend that builds its plain chats without the
     /// release's template: that template over the prepared conversation and the tools, with the
     /// syntax it shows. Nil when the request carries no tools or the release ships no template, so the
-    /// backend's own prompt stands.
+    /// backend's own prompt stands. `variables` are further bindings the template reads.
     static func toolPrompt(for request: NFKInferenceRequest, template: String?, source: String,
-                           bosToken: String = "", eosToken: String = "") throws -> (text: String, format: NFKMLXToolCallFormat?)? {
+                           bosToken: String = "", eosToken: String = "",
+                           variables: [String: Any] = [:]) throws -> (text: String, format: NFKMLXToolCallFormat?)? {
         guard carriesTools(request), let template, let messages = request.messages else { return nil }
         let format = format(for: request, template: template)
         let text = try NFKMLXChatTemplateRenderer.render(template, messages: templateMessages(messages, format: format, source: source),
                                                          bosToken: bosToken, eosToken: eosToken,
-                                                         tools: templateTools(for: request))
+                                                         tools: templateTools(for: request), variables: variables)
         return (text, format)
     }
 

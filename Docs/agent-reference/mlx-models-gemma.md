@@ -567,6 +567,29 @@ quarter of the floor.
   embedding alone is 4.7 GB at bf16; the release is planned against what the draft leaves. The streamed
   31B drafted by the E2B at 4 bits decodes its reference's 16 tokens in 6 passes, 10 of 23 proposals
   kept.
+  **Thinking (2026-12-08).** `NFKParameterReasoningEffort` is the release's thinking switch on both backends:
+  - no key → the template's default, off. Light → `enable_thinking` false. Any other level → true.
+  - On, the template opens a system turn with `<|think|>` (before the system message, or alone where the
+    conversation has none) and ends the generation prompt at `<|turn>model\n`, so the reply writes
+    `<|channel>thought\n`, its thinking, `<channel|>`, and the answer.
+  - Off, the 12B, 26B-A4B, and 31B template ends the generation prompt with the empty channel
+    `<|channel>thought\n<channel|>`; the E-series template (E2B, E4B, MedGemma 2 E4B; 18,569 bytes against
+    18,683) ends it at `<|turn>model\n`. The turns `conversationText` builds without a template write the
+    empty channel, so a template-less E-series directory renders the larger sizes' prompt.
+  - `NFKMLXReasoningFormat.gemmaChannels` splits the reply through `NFKMLXUsage.split`: the thinking under
+    `NFKOutputReasoning`, the answer under `NFKOutputText`, the channel's tokens in the usage. The
+    multimodal backend splits before it skips special tokens, since both markers are special
+    (`NFKMLXGemma4MultimodalBackend.reply(_:tokenizer:)`).
+  - A raw prompt and a `<start_of_turn>` tokenizer refuse an effort, and so does thinking on over a template
+    that reads no `enable_thinking`.
+  - A tool request passes the switch to the release's template. The assistant turn the backend writes
+    carries its thinking, which the template renders back (`reasoning_content`) for turns after the last
+    user turn, as the cards require for tool-call turns.
+  - The release's history rule holds without code: the template strips an earlier model turn's channel.
+  Both templates render the two weight-free fixtures identically under Python's jinja2 and the port's
+  renderer (`testTheReleaseTemplatesReadTheThinkingSwitch`). The released-weight measurement is
+  `testTheReleasedDecoderThinksAsTheReferenceDoes` (`run_reference.py gemma4_thinking_real`,
+  `IK_PARITY_GEMMA4_THINKING`, the gemma oracle, the E-series template named by `IK_GEMMA4_CHAT_TEMPLATE`).
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),
@@ -633,10 +656,19 @@ quarter of the floor.
   and `testTheGemma4TokenizersEncodeTheGlitchTokenWordsAsTheReference` holds it to the tokenizers library on
   ten such words per release, read from the store's `IK_VAL_GEMMA4`, `IK_VAL_GEMMA4_E4B`, and
   `IK_VAL_GEMMA4_12B` directories, which hold the new files.
-- Nothing remains in the Gemma 4 family. The four architectures, both towers' full forwards (the
-  optional vision standardization included), the input adapters, the fusion, and the
-  conditional-generation chain are all at reference parity on the released weights; the text decoders
-  generate through `NFKMLXGemmaBackend`.
+- **Open in the Gemma 4 family (2026-12-08, against the published cards and repositories).** The four
+  architectures, both towers' full forwards (the optional vision standardization included), the input
+  adapters, the fusion, and the conditional-generation chain are at reference parity on the released
+  weights, and the text decoders generate through `NFKMLXGemmaBackend`. Not yet ported or measured:
+  - The 12B's image and audio input. Its checkpoint carries `model.vision_embedder.*` (9 tensors),
+    `model.embed_vision.*`, and `model.embed_audio.*` beside the 666 decoder tensors, and
+    `gemmaMultimodalBackend` refuses the unified decoder.
+  - Video input, which the cards describe as frames on every size (`video_token_id` in every config).
+  - Image input on the 26B-A4B and the 31B, whose releases carry a vision tower: the multimodal backend
+    builds it from the config, and no parity run covers those sizes' towers.
+  - Tool calling on the multimodal backend.
+  - The `gemma4_assistant` releases (`google/gemma-4-*-it-assistant`, `Gemma4AssistantForCausalLM`).
+  - The vision and audio tower probes the customization ledger marks trainable.
   E4B is measured too, at the precision it ships in: its 16 GB of bf16 weights double past this
   machine's RAM at float32, so both sides run bf16 (`IK_GEMMA_DTYPE=bfloat16` for the oracle,
   `.checkpoint` here) — logit cosine 0.9998 with the same argmax at every position, and the strict

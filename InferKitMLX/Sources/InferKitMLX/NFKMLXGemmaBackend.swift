@@ -247,11 +247,15 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     }
 
     /// The request parameters the backend reads, with `NFKMLXGenerationParameterKey.draftTokens` where
-    /// a draft model proposes tokens and `NFKParameterAdapterStrengths` where the model holds adapters.
+    /// a draft model proposes tokens, `NFKParameterAdapterStrengths` where the model holds adapters, and
+    /// `NFKParameterReasoningEffort` where a conversation renders in Gemma 4's turn format.
     /// Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
                                  NFKParameterSeed, NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
+        if readsReasoningEffort {
+            keys.insert(NFKParameterReasoningEffort)
+        }
         if hasDraftModel {
             keys.insert(NFKMLXGenerationParameterKey.draftTokens)
         }
@@ -264,12 +268,22 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         return keys
     }
 
+    /// Whether a reasoning effort reaches the model: its conversations render in Gemma 4's turn format,
+    /// through a template that reads `enable_thinking` or, without a template, the turns built here.
+    private var readsReasoningEffort: Bool {
+        guard startOfTurn == nil || endOfTurn == nil else { return false }
+        return chatTemplate.map { $0.contains("enable_thinking") } ?? carriesTurnMarkers
+    }
+
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputPrompt, NFKInputMessages] }
 
-    /// The result keys the backend writes: the reply, the tool calls and the assistant turn of a tool
-    /// request, and the usage. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { NFKMLXToolCalling.outputKeys.union([NFKOutputUsage, NFKOutputFinishReason]) }
+    /// The result keys the backend writes: the reply, the thinking a Gemma 4 conversation showed before
+    /// it, the tool calls and the assistant turn of a tool request, and the usage. Introduced in
+    /// InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> {
+        NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason])
+    }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
@@ -298,24 +312,42 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                                seed: seed, stops: templateStopTokens, draftTokens: draftTokens,
                                                                request: request)
-            var outputs = NFKMLXToolCalling.outputs(answer: holder.tokenizer.decode(produced), reasoning: "",
+            let (reasoning, answer, reasoningTokens) = split(produced, thinks: true)
+            var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning,
                                                     request: request, format: format, source: identifier)
+            if !reasoning.isEmpty {
+                outputs[NFKOutputReasoning] = reasoning
+            }
             outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
             outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
-                                                          outputTokens: produced.count, reasoningTokens: nil)
+                                                          outputTokens: produced.count, reasoningTokens: reasoningTokens)
             return NFKInferenceResult(outputs: outputs)
         }
         let promptTokens = try tokens(for: request)
+        let conversation = rendersConversation(request)
         let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                            seed: seed,
-                                                           stops: rendersConversation(request) ? templateStopTokens : stopTokens,
+                                                           stops: conversation ? templateStopTokens : stopTokens,
                                                            draftTokens: draftTokens, request: request)
-        return NFKInferenceResult(outputs: [
-            NFKOutputText: holder.tokenizer.decode(produced),
+        let (reasoning, answer, reasoningTokens) = split(produced, thinks: conversation)
+        var outputs: [String: Any] = [
+            NFKOutputText: answer,
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
-                                                outputTokens: produced.count, reasoningTokens: nil),
+                                                outputTokens: produced.count, reasoningTokens: reasoningTokens),
             NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit),
-        ])
+        ]
+        if !reasoning.isEmpty {
+            outputs[NFKOutputReasoning] = reasoning
+        }
+        return NFKInferenceResult(outputs: outputs)
+    }
+
+    /// A reply as the thinking it showed, its answer, and the thinking's token count. A reply to a
+    /// Gemma 4 conversation (`thinks`) is split at its `<|channel>thought` … `<channel|>` channel; any
+    /// other reply is the answer whole, and its thinking share is unknown.
+    private func split(_ produced: [Int], thinks: Bool) -> (reasoning: String, answer: String, reasoningTokens: Int?) {
+        let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0) }
+        return NFKMLXUsage.split(decode(produced), format: thinks ? .gemmaChannels : nil, produced: produced, decode: decode)
     }
 
     /// The input tokens a run of the request costs: a tool request's prompt rendered through the
@@ -331,11 +363,14 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
 
     /// A tool request's prompt as token ids and the syntax its calls are read in, or nil for a request
     /// that offers no tools. A tool request renders the release's own template, which writes Gemma 4's
-    /// tool syntax. A reasoning effort is refused here, since the backend has no way to apply it.
+    /// tool syntax and reads the request's reasoning effort as its thinking switch.
     private func toolPrompt(for request: NFKInferenceRequest) throws -> ([Int], NFKMLXToolCallFormat?)? {
-        try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
+        guard let chatTemplate else { return nil }
+        let variables = try NFKMLXGemmaLanguage.thinkingVariables(try NFKMLXGemmaLanguage.thinking(for: request),
+                                                                  template: chatTemplate)
         guard let (text, format) = try NFKMLXToolCalling.toolPrompt(for: request, template: chatTemplate, source: identifier,
-                                                                   bosToken: "<bos>", eosToken: "<eos>") else {
+                                                                   bosToken: "<bos>", eosToken: "<eos>",
+                                                                   variables: variables) else {
             return nil
         }
         return (holder.tokenizer.encode(text), format)
@@ -351,11 +386,19 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// list on a tokenizer with `<start_of_turn>` is built into those turns, with the special markers
     /// taken as ids. Otherwise it renders as a Gemma 4 conversation through
     /// `NFKMLXGemmaLanguage.conversationText(_:template:mediaPrefix:)`, which needs the release's
-    /// chat template or the tokenizer's `<|turn>` markers.
+    /// chat template or the tokenizer's `<|turn>` markers, and which takes the request's reasoning
+    /// effort as the thinking switch. Any other prompt refuses an effort, which would reach the model
+    /// nowhere.
     func tokens(for request: NFKInferenceRequest) throws -> [Int] {
+        let thinking = try NFKMLXGemmaLanguage.thinking(for: request)
         if rendersConversation(request), let messages = request.messages {
             guard chatTemplate != nil || carriesTurnMarkers else { throw NFKMLXError.unsupportedInput }
-            return holder.tokenizer.encode(try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate))
+            return holder.tokenizer.encode(try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate,
+                                                                                    thinking: thinking))
+        }
+        guard thinking == nil else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a reasoning effort reaches \(identifier) through a Gemma 4 conversation under NFKInputMessages")
         }
         var ids = [Int]()
         if let bos = beginOfSequence { ids.append(bos) }
@@ -811,13 +854,44 @@ public extension NFKMLXGemmaLanguage {
     /// `<|turn>model\n<|channel>thought\n<channel|>`, which opens the reply with an empty thinking
     /// channel. A non-empty `mediaPrefix` opens the first user turn, where the release's processor places
     /// an image or a clip; messages with no user turn then throw.
+    ///
+    /// `thinking` is the template's `enable_thinking`, and nil leaves the template's default, off. On, the
+    /// template opens a system turn with `<|think|>` and ends the generation prompt at `<|turn>model\n`, so
+    /// the reply opens its own thinking channel. The E-series template ends the generation prompt there
+    /// with thinking off too; the text built here without a template writes the empty channel, as the
+    /// 12B, 26B-A4B, and 31B template does.
     internal static func conversationText(_ messages: [[String: Any]], template: String?,
-                                 mediaPrefix: String = "") throws -> String {
-        guard !mediaPrefix.isEmpty else { return try conversationText(messages, template: template, mediaPrefixes: [:]) }
+                                          mediaPrefix: String = "", thinking: Bool? = nil) throws -> String {
+        guard !mediaPrefix.isEmpty else {
+            return try conversationText(messages, template: template, mediaPrefixes: [:], thinking: thinking)
+        }
         guard let index = messages.firstIndex(where: { $0["role"] as? String == "user" }) else {
             throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
         }
-        return try conversationText(messages, template: template, mediaPrefixes: [index: mediaPrefix])
+        return try conversationText(messages, template: template, mediaPrefixes: [index: mediaPrefix], thinking: thinking)
+    }
+
+    /// Whether a request's reasoning effort turns Gemma 4's thinking on, or nil where it names none.
+    ///
+    /// @discussion The release has one switch, the `<|think|>` marker that opens the system turn.
+    /// `NFKReasoningEffortLight` leaves it off and every other level turns it on.
+    static func thinking(for request: NFKInferenceRequest) throws -> Bool? {
+        guard let effort = request.parameter(forKey: NFKParameterReasoningEffort) else { return nil }
+        guard let level = effort as? String, !level.isEmpty else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "NFKParameterReasoningEffort is a level name: light, moderate, or deep")
+        }
+        return level != NFKReasoningEffortLight
+    }
+
+    /// The bindings `template` reads for `thinking`. A template without the switch refuses thinking on,
+    /// which it would render as thinking off.
+    static func thinkingVariables(_ thinking: Bool?, template: String) throws -> [String: Any] {
+        guard let thinking else { return [:] }
+        guard !thinking || template.contains("enable_thinking") else {
+            throw NFKMLXError.unsupportedConfiguration("the release's chat template reads no thinking switch")
+        }
+        return ["enable_thinking": thinking]
     }
 
     /// ``conversationText(_:template:mediaPrefix:)`` with media per message: `mediaPrefixes[index]` opens the
@@ -825,7 +899,7 @@ public extension NFKMLXGemmaLanguage {
     /// part before or after the text; media for a message of another role throw.
     internal static func conversationText(_ messages: [[String: Any]], template: String?,
                                           mediaPrefixes: [Int: String],
-                                          mediaSuffixes: [Int: String] = [:]) throws -> String {
+                                          mediaSuffixes: [Int: String] = [:], thinking: Bool? = nil) throws -> String {
         var messages = messages
         for index in Set(mediaPrefixes.keys).union(mediaSuffixes.keys) {
             let prefix = mediaPrefixes[index] ?? "", suffix = mediaSuffixes[index] ?? ""
@@ -839,19 +913,26 @@ public extension NFKMLXGemmaLanguage {
             messages[index]["content"] = prefix + content + suffix
         }
         if let template {
-            return try NFKMLXChatTemplateRenderer.render(template, messages: messages, bosToken: "<bos>", eosToken: "<eos>")
+            return try NFKMLXChatTemplateRenderer.render(template, messages: messages, bosToken: "<bos>", eosToken: "<eos>",
+                                                         variables: try thinkingVariables(thinking, template: template))
         }
+        let thinks = thinking == true
         var text = "<bos>"
-        if let first = messages.first, let role = first["role"] as? String, role == "system" || role == "developer" {
-            text += "<|turn>system\n" + turnContent(first, ofModel: false) + "<turn|>\n"
-            messages.removeFirst()
+        let leadingRole = messages.first?["role"] as? String
+        let opensWithSystem = leadingRole == "system" || leadingRole == "developer"
+        if thinks || opensWithSystem {
+            text += "<|turn>system\n" + (thinks ? "<|think|>\n" : "")
+            if opensWithSystem {
+                text += turnContent(messages.removeFirst(), ofModel: false)
+            }
+            text += "<turn|>\n"
         }
         for message in messages where message["role"] as? String != "tool" {
             let role = message["role"] as? String ?? "user"
             let turn = role == "assistant" ? "model" : role
             text += "<|turn>\(turn)\n" + turnContent(message, ofModel: turn == "model") + "<turn|>\n"
         }
-        return text + "<|turn>model\n<|channel>thought\n<channel|>"
+        return text + "<|turn>model\n" + (thinks ? "" : "<|channel>thought\n<channel|>")
     }
 
     /// A message's text as the template writes it: trimmed, and for a model turn without the

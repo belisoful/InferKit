@@ -181,6 +181,81 @@ final class NFKMLXGemma4CacheTests: XCTestCase {
         XCTAssertGreaterThan(worstAgreement, 0.9999999999, "resuming adds nothing to a fresh run's error")
     }
 
+    // The E2B decoder at float32 with thinking on. The prompt a reasoning effort renders is the release
+    // template's, the logits follow transformers' through the thinking channel and into the answer, and the
+    // backend's reply splits into the thinking and the answer the release's response schema reads.
+    func testTheReleasedDecoderThinksAsTheReferenceDoes() throws {
+        try requireMLXRuntime()
+        let environment = NFKMLXValidationConfig.environment
+        guard let recordPath = environment["IK_PARITY_GEMMA4_THINKING"], let release = environment["IK_VAL_GEMMA4"] else {
+            throw XCTSkip("set IK_PARITY_GEMMA4_THINKING and IK_VAL_GEMMA4")
+        }
+        let record = try loadArrays(url: URL(fileURLWithPath: recordPath))
+        func ids(_ key: String) throws -> [Int] { try XCTUnwrap(record[key]).asArray(Int32.self).map(Int.init) }
+        func text(_ key: String) throws -> String {
+            String(decoding: try XCTUnwrap(record[key]).asArray(UInt8.self), as: UTF8.self)
+        }
+        let reference = try XCTUnwrap(record["output"])                      // [recorded steps, vocabulary]
+        let directory = URL(fileURLWithPath: release)
+        let tokenizer = try XCTUnwrap(NFKMLXGemmaTokenizer(directoryURL: directory))
+        let messages: [[String: Any]] = [
+            ["role": "system", "content": "Answer in one short sentence."],
+            ["role": "user", "content": "A train leaves at 9:40 and the trip takes 2 hours 35 minutes. When does it arrive?"],
+        ]
+        let prompt = try ids("tokens"), continuation = try ids("continuation"), steps = try ids("steps")
+        XCTAssertEqual(tokenizer.encode(try NFKMLXGemmaLanguage.conversationText(messages, template: try text("template"),
+                                                                                 thinking: true)),
+                       prompt, "the release's template with thinking on")
+        XCTAssertEqual(tokenizer.encode(try NFKMLXGemmaLanguage.conversationText(messages, template: nil, thinking: true)),
+                       prompt, "the turns built without a template")
+
+        let configuration = try NFKMLXGemmaLanguage.configuration(fromHuggingFace: directory.appendingPathComponent("config.json"))
+        let net = NFKMLXGemmaLanguage.makeNet(configuration)
+        try NFKMLXGemmaLanguage.loadWeights(into: net, fromDirectory: directory)
+        let cached = NFKMLXGemmaLanguage.cachedGeneration(net)
+
+        // Both runs are fed the reference's tokens, so one differing choice does not move the steps after it.
+        let cache = cached.makeCache()
+        var agreed = 0, worstCosine = 1.0
+        var logits = cached.prefill(prompt, cache: cache)
+        for (step, token) in continuation.enumerated() {
+            eval(logits)
+            if logits.argMax().item(Int.self) == token {
+                agreed += 1
+            }
+            if let recorded = steps.firstIndex(of: step) {
+                worstCosine = min(worstCosine, cosine(logits, reference[recorded]))
+            }
+            if step + 1 < continuation.count {
+                logits = cached.step(MLXArray(Int32(token)), cache: cache)
+            }
+        }
+        let closing = try XCTUnwrap(tokenizer.id(forToken: "<channel|>"))
+        let closed = try XCTUnwrap(continuation.firstIndex(of: closing), "the reference closed its thinking channel")
+        print("VALIDATION PARITY gemma4-e2b-thinking: \(prompt.count) prompt tokens, \(continuation.count) generated, "
+              + "the channel closed at \(closed), greedy tokens \(agreed)/\(continuation.count), worst logit cosine "
+              + "\(worstCosine) over \(steps.count) recorded steps")
+        XCTAssertEqual(agreed, continuation.count, "every greedy token")
+        // The released decoder's own logits measure 0.9999999999994 against the reference.
+        XCTAssertGreaterThan(worstCosine, 0.9999999999)
+
+        let backend = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma4", modules: [net],
+                                         releaseDirectoryURL: directory, cached: cached)
+        let result = try backend.runInference(for: NFKInferenceRequest(
+            inputs: [NFKInputMessages: messages],
+            parameters: [NFKParameterReasoningEffort: NFKReasoningEffortDeep, NFKParameterTemperature: 0,
+                         NFKParameterMaxTokens: continuation.count]))
+        XCTAssertEqual(result.output(forKey: NFKOutputReasoning) as? String,
+                       try text("thinking").trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertEqual(result.output(forKey: NFKOutputText) as? String,
+                       try text("content").trimmingCharacters(in: .whitespacesAndNewlines))
+        let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Any])
+        XCTAssertEqual((usage[NFKUsageReasoningTokens] as? NSNumber)?.intValue, closed + 1)
+        let ends = Set(["<turn|>", "<eos>", "<|tool_response>"].compactMap { tokenizer.id(forToken: $0) })
+        let produced = continuation.last.map(ends.contains) == true ? continuation.count - 1 : continuation.count
+        XCTAssertEqual((usage[NFKUsageOutputTokens] as? NSNumber)?.intValue, produced)
+    }
+
     // MARK: The backend
 
     private func tokenizer() throws -> NFKMLXGemmaTokenizer {

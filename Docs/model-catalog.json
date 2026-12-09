@@ -15079,6 +15079,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -15284,6 +15305,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -15336,7 +15364,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Gemma 4 12B IT, a dense Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "Gemma 4 12B IT, a dense Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation",
         "code-generation"
@@ -15590,6 +15618,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -15667,6 +15716,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -15719,7 +15775,7 @@
         "paged"
       ],
       "standIn" : false,
-      "summary" : "Gemma 4 26B-A4B IT, a mixture-of-experts Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "Gemma 4 26B-A4B IT, a mixture-of-experts Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation",
         "code-generation"
@@ -15967,6 +16023,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -16180,6 +16257,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -16232,7 +16316,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Gemma 4 31B IT, a dense Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "Gemma 4 31B IT, a dense Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation",
         "code-generation"
@@ -16484,6 +16568,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -16588,6 +16693,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -16640,7 +16752,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Gemma 4 E2B IT, a dense Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "Gemma 4 E2B IT, a dense Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation",
         "code-generation"
@@ -16895,6 +17007,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -17084,6 +17217,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -17136,7 +17276,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Gemma 4 E4B IT, a dense Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "Gemma 4 E4B IT, a dense Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation",
         "code-generation"
@@ -17348,6 +17488,27 @@
         {
           "choices" : [
             {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
+          "choices" : [
+            {
               "title" : "70",
               "value" : 70
             },
@@ -17385,6 +17546,13 @@
           "key" : "text",
           "required" : true,
           "title" : "Reply",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
           "valueType" : "text"
         },
         {
@@ -32270,6 +32438,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -32347,6 +32536,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -32375,7 +32571,7 @@
         "paged"
       ],
       "standIn" : false,
-      "summary" : "MedGemma 2 26B-A4B IT, a mixture-of-experts Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "MedGemma 2 26B-A4B IT, a mixture-of-experts Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation"
       ],
@@ -32622,6 +32818,27 @@
           "title" : "Conversation key"
         },
         {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -32811,6 +33028,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -32839,7 +33063,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "MedGemma 2 E4B IT, a dense Gemma 4 decoder that writes text and calls tools.",
+      "summary" : "MedGemma 2 E4B IT, a dense Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
       "tasks" : [
         "text-generation"
       ],

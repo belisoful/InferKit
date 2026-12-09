@@ -6801,6 +6801,7 @@
         "gemma4_vision_padded_real",
         "gemma4_conditional_budget_real",
         "gemma4_release_chat_real",
+        "gemma4_thinking_real",
         "gemma3",
         "gemma3_tiny",
         "gemma3_bidirectional_tiny",
@@ -8368,6 +8369,12 @@
       "record": "reference/gemma4-e2b-conversation.safetensors",
       "environment": "gemma",
       "command": "gemma4_conversation --checkpoint $IK_VAL_GEMMA4 (17 MB)"
+    },
+    {
+      "key": "IK_PARITY_GEMMA4_THINKING",
+      "record": "reference/gemma4-e2b-thinking.safetensors",
+      "environment": "gemma",
+      "command": "IK_GEMMA4_CHAT_TEMPLATE=$IK_VAL_MEDGEMMA2_E4B/chat_template.jinja gemma4_thinking_real --checkpoint $IK_VAL_GEMMA4 (the E-series template, which the E2B validation directory does not carry; 17 MB)"
     },
     {
       "key": "IK_PARITY_QWEN3_5_CONVERSATION",

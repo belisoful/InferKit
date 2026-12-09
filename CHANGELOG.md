@@ -386,6 +386,19 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
   layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
 
+#### Gemma 4 thinks before it answers when a request asks for it
+
+- `NFKMLXGemmaBackend` and the image and audio backend (`gemma4-multimodal`) read `NFKParameterReasoningEffort`
+  on a conversation. Moderate and deep turn the release's thinking on through its chat template's
+  `enable_thinking`, light turns it off, and a request without the key renders as before. Both backends
+  refused the key before. MedGemma 2 takes it through the same backends.
+- The reply's thinking channel comes back under `NFKOutputReasoning`, `NFKOutputText` holds the answer alone,
+  and `NFKOutputUsage` reports the channel's tokens. A tool request keeps the turn's thinking in
+  `NFKOutputAssistantMessage`, which the release's template renders back until the next user turn.
+- `NFKMLXReasoningFormat.gemmaChannels` is Gemma 4's `<|channel>thought` … `<channel|>` format, and
+  `NFKMLXReasoningFormat.detected(inChatTemplate:)` reads it from a Gemma 4 template.
+- The catalog's Gemma 4 and MedGemma 2 entries list the reasoning effort and the reasoning output.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of

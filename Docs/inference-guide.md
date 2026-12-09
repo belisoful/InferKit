@@ -345,13 +345,17 @@ and the `NFKMLXGenerationParameterKey` request keys in Objective-C, the same set
 - **`reasoningFormat`** names the markers a reasoning release wraps its chain in, so the chain comes
   back under `NFKOutputReasoning` and `NFKOutputText` holds the answer alone. Without it the markers
   come from the release's chat template, which is where they are written: `<think>` and `</think>` in
-  the Qwen3 family, the harmony channels in gpt-oss.
+  the Qwen3 family, the harmony channels in gpt-oss, and the `<|channel>thought` … `<channel|>` channel
+  in Gemma 4.
 
 `NFKParameterReasoningEffort` binds the reasoning variables the release's own template reads, so one
-core key reaches either family: Qwen3 tests an `enable_thinking` flag, which the lightest level turns
-off, and gpt-oss writes a `reasoning_effort` level into its system message. The template is the only
-thing that takes the level, so a request that names one without a Jinja template is refused, and a
-model that does not reason refuses it outright.
+core key reaches each family: Qwen3 and Gemma 4 test an `enable_thinking` flag, which the lightest
+level turns off, and gpt-oss writes a `reasoning_effort` level into its system message. The template is
+the only thing that takes the level, so a request that names one without a Jinja template is refused,
+and a model that does not reason refuses it outright. The Gemma 4 backends (`NFKMLXGemmaBackend` and
+`gemma4-multimodal`) take the level on a conversation: without one, or at the lightest, the release
+answers directly, and at any other level it thinks first and the thinking comes back under
+`NFKOutputReasoning`.
 
 Every run reports `NFKOutputUsage`: the prompt's tokens, what a retained prompt cache served, the
 reply's tokens, and the chain's share of them where a reasoning format applied. Measured on the

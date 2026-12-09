@@ -54,6 +54,10 @@ public final class NFKMLXReasoningFormat: NSObject, @unchecked Sendable {
         closing: "<|end|>",
         answerPrefix: "<|start|>assistant<|channel|>final<|message|>")
 
+    /// The thinking channel Gemma 4 writes: `<|channel>thought`, the chain, and `<channel|>`, with the
+    /// answer after it. Introduced in InferKit 0.4.0.
+    @objc public static let gemmaChannels = NFKMLXReasoningFormat(opening: "<|channel>thought", closing: "<channel|>")
+
     /// The format a release's chat template produces, or nil where the template shows no chain.
     ///
     /// @discussion The template is read rather than the model named, because the template is what
@@ -61,7 +65,7 @@ public final class NFKMLXReasoningFormat: NSObject, @unchecked Sendable {
     /// marker is enough: a template that opens the block names the format as surely as one that
     /// closes it.
     @objc public static func detected(inChatTemplate template: String) -> NFKMLXReasoningFormat? {
-        for format in [harmonyChannels, thinkTags]
+        for format in [harmonyChannels, thinkTags, gemmaChannels]
         where template.contains(format.opening) || template.contains(format.closing) {
             return format
         }

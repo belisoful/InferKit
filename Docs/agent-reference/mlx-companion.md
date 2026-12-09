@@ -119,7 +119,9 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     `reasoning_effort` = light/moderate/deep renamed to low/medium/high, another string as written)
     and lets the release's own Jinja decide. A template that reads neither renders unchanged, which
     is what an unused binding means in Jinja. `NFKMLXChatTemplateRenderer.render` gained a
-    `variables:` parameter for this. A request that names a level with no Jinja template is refused,
+    `variables:` parameter for this. Gemma 4 is the third format (`NFKMLXReasoningFormat.gemmaChannels`,
+    `<|channel>thought` … `<channel|>`), and its backends bind `enable_thinking` alone
+    (mlx-models-gemma.md, "Thinking"). A request that names a level with no Jinja template is refused,
     and the Gemma backends refuse it outright, since neither has anywhere to put it.
   - Usage: the runtime knows the prompt, the reply, and what a retained prompt cache served, so all
     three are always reported. `NFKMLXPromptCache.sharedPrefixLength` records what `align(to:)`

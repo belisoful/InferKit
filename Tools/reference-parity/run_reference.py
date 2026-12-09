@@ -7859,6 +7859,73 @@ def run_gemma4_conversation(image, checkpoint):
     return logits.float().contiguous()
 
 
+def run_gemma4_thinking_real(image, checkpoint):
+    """Gemma 4's thinking mode on a release's text decoder at float32: a system message and a question rendered
+    through the release's chat template with `enable_thinking=True`, the greedy reply through transformers'
+    cached generation to the model's own end of turn, and the reply as the release's response schema reads it.
+
+    `--checkpoint` is a released model DIRECTORY (E2B by default). `IK_GEMMA4_CHAT_TEMPLATE` names a
+    `chat_template.jinja` for a directory that carries none; the record keeps the template's bytes. The reply
+    runs to at most `IK_GEMMA4_THINKING_TOKENS` (512) tokens and has to close its thinking channel inside them.
+    The record carries the prompt ids, the continuation with its end token, the schema's `thinking` and
+    `content` as UTF-8 bytes, and `steps`, the generated positions whose raw logits are returned: the first 8
+    and the 8 from the channel's close on. `image` unused.
+    """
+    import re
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    limit = int(os.environ.get("IK_GEMMA4_THINKING_TOKENS", "512"))
+    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    template_path = os.environ.get("IK_GEMMA4_CHAT_TEMPLATE")
+    if template_path:
+        with open(template_path, encoding="utf-8") as handle:
+            tokenizer.chat_template = handle.read()
+    if not tokenizer.chat_template:
+        raise SystemExit("the release carries no chat template; set IK_GEMMA4_CHAT_TEMPLATE to a chat_template.jinja")
+    messages = [{"role": "system", "content": "Answer in one short sentence."},
+                {"role": "user", "content": "A train leaves at 9:40 and the trip takes 2 hours 35 minutes. "
+                                            "When does it arrive?"}]
+    text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, enable_thinking=True)
+    ids = tokenizer(text, return_tensors="pt", add_special_tokens=False).input_ids
+    model = AutoModelForCausalLM.from_pretrained(checkpoint, dtype=torch.float32).eval()
+    with torch.no_grad():
+        out = model.generate(ids, attention_mask=torch.ones_like(ids), max_new_tokens=limit, do_sample=False,
+                             use_cache=True, output_logits=True, return_dict_in_generate=True,
+                             pad_token_id=tokenizer.pad_token_id)
+    reply = out.sequences[0, ids.shape[1]:]
+    closes = (reply == tokenizer.convert_tokens_to_ids("<channel|>")).nonzero()
+    if closes.numel() == 0:
+        raise SystemExit(f"the reply did not close its thinking channel in {limit} tokens; raise IK_GEMMA4_THINKING_TOKENS")
+    closed = int(closes[0])
+    steps = sorted(set(range(min(8, len(reply)))) | {step for step in range(closed, closed + 8) if step < len(reply)})
+    response = tokenizer.decode(reply, skip_special_tokens=False)
+    # The schema's own expression, read as transformers' parse_response reads an `x-regex` node.
+    match = re.search(tokenizer.response_schema["x-regex"], response, flags=re.DOTALL)
+    thinking, content = match.group("thinking") or "", match.group("content") or ""
+    try:
+        parsed = tokenizer.parse_response(response)
+    except Exception as error:
+        parsed = None
+        print(f"  parse_response did not run ({error!r}); the schema's expression stands alone")
+    if parsed is not None and ((parsed.get("thinking") or "").strip() != thinking.strip()
+                               or (parsed.get("content") or "").strip() != content.strip()):
+        raise SystemExit(f"parse_response reads {parsed!r}, the schema's expression {thinking!r} and {content!r}")
+    if not thinking.strip() or not content.strip():
+        raise SystemExit(f"the reply carries no thinking or no answer: {response!r}")
+    print(f"  {ids.shape[1]} prompt tokens, {len(reply)} generated, channel closed at {closed}, steps {steps}\n"
+          f"  thinking: {thinking.strip()!r}\n  content: {content.strip()!r}")
+    globals()["_extra"] = {
+        "template": torch.tensor(list(tokenizer.chat_template.encode("utf-8")), dtype=torch.uint8),
+        "tokens": ids[0].to(torch.int32).contiguous(),
+        "continuation": reply.to(torch.int32).contiguous(),
+        "steps": torch.tensor(steps, dtype=torch.int32),
+        "thinking": torch.tensor(list(thinking.encode("utf-8")), dtype=torch.uint8),
+        "content": torch.tensor(list(content.encode("utf-8")), dtype=torch.uint8),
+    }
+    return torch.stack([out.logits[step][0] for step in steps]).float().contiguous()
+
+
 def run_gemma3n_vision_probe(image, checkpoint):
     """`gemma3n_vision_real`'s timm MobileNetV5 tower and the vision embedder at bf16 or on its float32
     floor (`IK_PROBE_DTYPE`, see `_probe_precision`), block by block, on its seeded random frame in 0…1,
@@ -35259,6 +35326,8 @@ CHECKPOINT_MODELS["qwen3_5_conversation"] = run_qwen3_5_conversation
 CHECKPOINT_MODELS["gemma3n_conversation"] = run_gemma3n_conversation
 
 CHECKPOINT_MODELS["gemma4_conversation"] = run_gemma4_conversation
+
+CHECKPOINT_MODELS["gemma4_thinking_real"] = run_gemma4_thinking_real
 
 CHECKPOINT_MODELS["nemotron_h_conversation"] = run_nemotron_h_conversation
 

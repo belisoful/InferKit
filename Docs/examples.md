@@ -7851,6 +7851,29 @@ let gemma = try NFKMLXGemmaLanguage.backend(directoryURL: releaseDirectory)   //
 // "The capital of France is" → " Paris." on the released E2B.
 ```
 
+Gemma 4 thinks before it answers when a conversation asks for it. `NFKParameterReasoningEffort` at
+moderate or deep turns the release's thinking on, and the thinking comes back under
+`NFKOutputReasoning`, apart from the answer under `NFKOutputText`. Without the key, or at light, the
+release answers directly. The image and audio backend reads the same key.
+
+<!-- objc-check: given id<NFKInferenceBackend> gemma = nil; -->
+```objc
+// Objective-C.
+NFKInferenceRequest *thinking = [NFKInferenceRequest requestWithInputs:@{
+    NFKInputMessages: @[ @{ @"role": @"user", @"content": @"A train leaves at 9:40 and takes 2 hours 35 minutes. When does it arrive?" } ]
+} parameters:@{ NFKParameterReasoningEffort: NFKReasoningEffortDeep }];
+NFKInferenceResult *thought = [gemma runInferenceForRequest:thinking error:&error];
+NSString *reasoning = [thought outputForKey:NFKOutputReasoning];   // the steps the model worked through
+NSString *arrival = [thought outputForKey:NFKOutputText];          // the answer alone
+```
+
+```swift
+let thought = try gemma.runInference(for: NFKInferenceRequest(
+    inputs: [NFKInputMessages: [["role": "user", "content": "A train leaves at 9:40 and takes 2 hours 35 minutes. When does it arrive?"]]],
+    parameters: [NFKParameterReasoningEffort: NFKReasoningEffortDeep]))
+let reasoning = thought.output(forKey: NFKOutputReasoning) as? String   // Swift
+```
+
 The 26B-A4B mixture takes a residency, and pages its routed experts as the language backend does:
 
 ```objc

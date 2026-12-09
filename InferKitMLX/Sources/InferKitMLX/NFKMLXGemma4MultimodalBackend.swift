@@ -105,8 +105,10 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     ///
     /// @discussion `imageTokens` holds each image's soft-token count in request order. A message states how many
     /// of the images it carries under its `NFKMessageMetadataKey` `imageCount`; where no message does, they all
-    /// open the first user turn. A raw prompt is the one user turn.
-    func promptText(_ request: NFKInferenceRequest, imageTokens: [Int], audioTokens: Int?) throws -> String {
+    /// open the first user turn. A raw prompt is the one user turn. `thinking` is the template's thinking
+    /// switch, as `NFKMLXGemmaLanguage.conversationText(_:template:mediaPrefix:thinking:)` takes it.
+    func promptText(_ request: NFKInferenceRequest, imageTokens: [Int], audioTokens: Int?,
+                    thinking: Bool? = nil) throws -> String {
         let messages: [[String: Any]]
         if let conversation = request.messages {
             messages = conversation
@@ -132,7 +134,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
             suffixes[first] = "<|audio>" + String(repeating: "<|audio|>", count: audioTokens) + "<audio|>"
         }
         return try NFKMLXGemmaLanguage.conversationText(messages, template: chatTemplate, mediaPrefixes: prefixes,
-                                                        mediaSuffixes: suffixes)
+                                                        mediaSuffixes: suffixes, thinking: thinking)
     }
 }
 
@@ -148,6 +150,7 @@ extension NFKMLXGemmaLanguage {
     /// The request parameters the multimodal backend reads.
     static let multimodalParameterKeys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
                                                         NFKParameterSeed, NFKParameterConversationKey,
+                                                        NFKParameterReasoningEffort,
                                                         NFKMLXGenerationParameterKey.imageTokenBudget]
 
     /// The samples an `NFKAudioAsset` or raw WAV bytes carry, resampled to 16 kHz, the rate the audio
@@ -168,9 +171,11 @@ extension NFKMLXGemmaLanguage {
     /// @discussion The backend reads `NFKInputPrompt` or `NFKInputMessages`, a `CGImage` or texture under
     /// `NFKInputImage` and more under `NFKInputImages`, and an `NFKAudioAsset` or WAV bytes under
     /// `NFKInputAudio`; an image or a clip needs a release that carries the matching tower. It returns the
-    /// reply under `NFKOutputText` and the token counts under `NFKOutputUsage`. Parameters:
+    /// reply under `NFKOutputText`, the thinking it showed under `NFKOutputReasoning`, and the token counts
+    /// under `NFKOutputUsage`. Parameters:
     /// `NFKParameterTemperature` (0, greedy), `NFKParameterMaxTokens` (unset, the room the context leaves),
-    /// `NFKParameterSeed`, and `NFKMLXGenerationParameterKey.imageTokenBudget`. The prompt, its soft tokens
+    /// `NFKParameterSeed`, `NFKParameterReasoningEffort` (unset or light, no thinking), and
+    /// `NFKMLXGenerationParameterKey.imageTokenBudget`. The prompt, its soft tokens
     /// spliced in, prefills the decoder's key-value cache, and each new token runs alone.
     static func multimodalBackend(_ model: NFKGemma4MultimodalModel, releaseDirectoryURL: URL? = nil) -> any NFKInferenceBackend {
         NFKMLXGemma4MultimodalBackend(model: model, releaseDirectoryURL: releaseDirectoryURL)
@@ -352,6 +357,8 @@ extension NFKMLXGemmaLanguage {
 /// as each message's `NFKMessageMetadataKey` `imageCount` states, or the first user turn where none states one;
 /// the clip follows the first user turn's text, where the model cards place audio. Each image takes up to the soft tokens
 /// `NFKMLXGenerationParameterKey.imageTokenBudget` sets, or the release's budget without it.
+/// `NFKParameterReasoningEffort` above light turns the release's thinking on, and the reply's thinking channel
+/// comes back under `NFKOutputReasoning`, apart from the answer.
 /// The prompt, its soft tokens spliced in, prefills the decoder's cache, and each new token runs alone. A request
 /// continues the conversation its `NFKParameterConversationKey` names, or, naming none, the kept conversation its
 /// prompt continues furthest, and prefills only what it adds. The images' and the clip's positions are kept under
@@ -398,10 +405,12 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     @objc public var supportedInputKeys: Set<String> { NFKMLXGemmaLanguage.multimodalInputKeys }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason] }
+    @objc public var supportedOutputKeys: Set<String> {
+        [NFKOutputText, NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason]
+    }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
+        let thinking = try NFKMLXGemmaLanguage.thinking(for: request)
         var sampling = NFKMLXStepSampling(release: model.releaseSampling)
         sampling.read(request)
         let maximumTokens = NFKMLXGenerationBackend.number(request, NFKParameterMaxTokens)?.intValue
@@ -414,7 +423,8 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             throw NFKMLXError.unsupportedInput
         }
         let audio = try waveform.map { try model.preparedAudio($0) }
-        let text = try model.promptText(request, imageTokens: images.map(\.count), audioTokens: audio?.soft.dim(0))
+        let text = try model.promptText(request, imageTokens: images.map(\.count), audioTokens: audio?.soft.dim(0),
+                                        thinking: thinking)
         let promptTokens = model.tokenizer.encode(text)
         let key = try model.conversationKey(promptTokens, images: images, audio: audio?.digest)
         let stops = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>")].compactMap { $0 })
@@ -427,12 +437,31 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             (produced, cached) = try generate(promptTokens, key: key, images: images, audio: audio?.soft, request: request,
                                               sampling: sampling, limit: limit, seed: seed, stops: stops)
         }
-        return NFKInferenceResult(outputs: [
-            NFKOutputText: model.tokenizer.decode(produced, skipSpecial: true),
+        let (reasoning, answer, reasoningTokens) = Self.reply(produced, tokenizer: model.tokenizer)
+        var outputs: [String: Any] = [
+            NFKOutputText: answer,
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cached,
-                                                outputTokens: produced.count, reasoningTokens: nil),
+                                                outputTokens: produced.count, reasoningTokens: reasoningTokens),
             NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit),
-        ])
+        ]
+        if !reasoning.isEmpty {
+            outputs[NFKOutputReasoning] = reasoning
+        }
+        return NFKInferenceResult(outputs: outputs)
+    }
+
+    /// A reply as the thinking it showed, its answer without the special tokens, and the thinking's token
+    /// count.
+    ///
+    /// @discussion The thinking channel's markers are special tokens, so the thinking is split off before
+    /// the answer's are skipped. An answer that follows a channel is trimmed, as the release's response
+    /// schema reads it.
+    static func reply(_ produced: [Int], tokenizer: NFKMLXGemmaTokenizer) -> (reasoning: String, answer: String, reasoningTokens: Int) {
+        let decode: ([Int]) -> String = { tokenizer.decode($0) }
+        let split = NFKMLXUsage.split(decode(produced), format: .gemmaChannels, produced: produced, decode: decode)
+        let thought = split.reasoningTokens ?? 0
+        let answer = tokenizer.decode(Array(produced[thought...]), skipSpecial: true)
+        return (split.reasoning, thought > 0 ? answer.trimmingCharacters(in: .whitespacesAndNewlines) : answer, thought)
     }
 
     /// Generation through the conversation `request` names or `key` continues: the cache resumes as far as the

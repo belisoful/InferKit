@@ -107,6 +107,41 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputUsage))
     }
 
+    // The effort opens the system turn with the thinking marker and leaves the generation prompt at the model's
+    // turn, and a reply's thinking channel comes back apart from its answer.
+    func testAReasoningEffortTurnsThinkingOnAndTheChannelComesBackApart() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let request = NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "what is it", NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)],
+            parameters: [NFKParameterMaxTokens: 3, NFKParameterReasoningEffort: NFKReasoningEffortDeep])
+        XCTAssertEqual(try model.promptText(request, imageTokens: [2], audioTokens: nil, thinking: true),
+                       "<bos><|turn>system\n<|think|>\n<turn|>\n<|turn>user\n<|image><|image|><|image|><image|>what is it<turn|>\n"
+                           + "<|turn>model\n")
+        XCTAssertTrue(try model.promptText(request, imageTokens: [2], audioTokens: nil).hasSuffix("<|turn>model\n<|channel>thought\n<channel|>"))
+
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(model)
+        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKParameterReasoningEffort) == true)
+        XCTAssertTrue(backend.supportedOutputKeys?.contains(NFKOutputReasoning) == true)
+        XCTAssertNotNil(try backend.runInference(for: request).output(forKey: NFKOutputText) as? String)
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "what is it"], parameters: [NFKParameterReasoningEffort: 2])), "an effort is a level name")
+
+        let tokenizer = model.tokenizer
+        let channel = [154] + tokenizer.encode("thought") + tokenizer.encode("mm") + [155]
+        let thought = NFKMLXGemma4MultimodalBackend.reply(channel + tokenizer.encode("yo"), tokenizer: tokenizer)
+        XCTAssertEqual(thought.reasoning, "mm")
+        XCTAssertEqual(thought.answer, "yo")
+        XCTAssertEqual(thought.reasoningTokens, channel.count)
+        let plain = NFKMLXGemma4MultimodalBackend.reply(tokenizer.encode("yo"), tokenizer: tokenizer)
+        XCTAssertEqual(plain.reasoning, "")
+        XCTAssertEqual(plain.answer, "yo")
+        XCTAssertEqual(plain.reasoningTokens, 0)
+        let unfinished = NFKMLXGemma4MultimodalBackend.reply([154] + tokenizer.encode("thoughtmm"), tokenizer: tokenizer)
+        XCTAssertEqual(unfinished.answer, "", "a reply cut off inside its channel has no answer")
+        XCTAssertEqual(unfinished.reasoning, "mm")
+    }
+
     // The soft-token count a prepared image states before the tower runs is the count the tower yields.
     func testAPreparedImageKnowsItsSoftTokenCountBeforeTheTower() throws {
         try requireMLXRuntime()
