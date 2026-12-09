@@ -660,6 +660,36 @@ quarter of the floor.
     `testTheGemma4TwelveBAnswersAVideoAsTheReferenceDoes` and `testTheGemma4ThirtyOneBAnswersAVideoAsTheReferenceDoes`.
     The tests start from the sampled frames, so the H.264 decode is outside the comparison;
     `testAVideoFileBecomesAReply` covers the file path.
+- **The MTP drafters (2026-12-08)** (`NFKMLXGemma4Assistant.swift`; `google/gemma-4-{E2B,E4B,12B,26B-A4B,31B}-it-assistant`,
+  `Gemma4AssistantForCausalLM` / `Gemma4UnifiedAssistantForCausalLM`), from `modeling_gemma4_assistant.py` and
+  `candidate_generator.py` `SinglePositionMultiTokenCandidateGenerator`:
+  - Reached through the existing draft factory: `backend(directoryURL:draftDirectoryURL:...)` (and its `@objc`
+    peer) builds the drafter when the draft directory's `model_type` is `gemma4_assistant` or
+    `gemma4_unified_assistant`, and refuses a drafter whose `backbone_hidden_size` or vocabulary differs from the
+    release's. `NFKMLXGenerationParameterKey.draftTokens` defaults to the drafter's `num_assistant_tokens` (6).
+  - A step: `pre_projection(cat(target.embed(token), hidden))`, four query-only layers (no `k_proj`/`v_proj`; every
+    layer is key-value shared, `num_kv_shared_layers` = 4) at the newest token's position, the final norm, then the
+    tied token table or, on the E2B and E4B, the centroid head (top 32 of 2048 centroids, 4096 tokens scored, the
+    rest filled with the least score − 1), and `post_projection` for the next step's hidden state. No logit soft cap.
+  - It reads the target's post-norm hidden state and the keys and values of the last non-shared layer of each kind
+    (E2B 13/14, E4B 22/23, 12B 46/47, 26B-A4B 28/29, 31B 58/59), which `assistedPass` returns from the same loop
+    the shared tail reads them in. The full layer sees every key given; the sliding layer the last
+    `sliding_window` + 1.
+  - Rounds follow the reference, quirks included: drafts are greedy even when sampling; the first round after
+    the prompt reads the hidden state at position 0 (`n_last_matches` is 0 after the prompt pass); a round's keys
+    and values are cut as the reference's caches return them (the full layer's to the sequence's length, which
+    after a partial rejection keeps the rejected draft at the newest position; the sliding layer's from
+    `window` − 1 before the last pass's new positions, uncut past the sequence). Sampled verification uses the
+    reference's ratio against the drafter's raw softmax (`verifyBySampling`), which is not exactly lossless;
+    greedy is exact.
+  - The target runs prefill-only, as the draft-model path does: each round's verifying pass reads the whole
+    sequence. A cached round needs the two layers' cache contents and a cache rollback the Gemma 4 cache does not
+    offer; that is the speed follow-up.
+  - Measurement: `run_reference.py gemma4_assistant_real` (E2B with its drafter, 32 greedy tokens, recording each
+    round's proposals and the second round's drafter call), record `IK_PARITY_GEMMA4_ASSISTANT`, test
+    `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`. The drafter is not a model of
+    its own: it has no registry name, catalog entry, or family judge, since it runs only beside its release. It is
+    not trainable here (the reference ships no training code).
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),
@@ -731,7 +761,6 @@ quarter of the floor.
   adapters, the fusion, and the conditional-generation chain are at reference parity on the released
   weights, and the text decoders generate through `NFKMLXGemmaBackend`. Not yet ported or measured:
   - Pictures on MedGemma 2 26B-A4B, which runs the 26B-A4B's path with no record of its own.
-  - The `gemma4_assistant` releases (`google/gemma-4-*-it-assistant`, `Gemma4AssistantForCausalLM`).
   - The vision and audio tower probes the customization ledger marks trainable.
   E4B is measured too, at the precision it ships in: its 16 GB of bf16 weights double past this
   machine's RAM at float32, so both sides run bf16 (`IK_GEMMA_DTYPE=bfloat16` for the oracle,

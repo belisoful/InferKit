@@ -1,0 +1,226 @@
+//
+//  NFKMLXGemma4AssistantTests.swift
+//  InferKitMLXTests
+//
+//  The Gemma 4 multi-token-prediction drafter: its configuration reader, its window and centroid head, the
+//  keys and values a round reads, greedy drafted generation equal to the target's own, and the released E2B
+//  drafter against transformers' assisted generation.
+//
+
+import XCTest
+import InferKit
+import MLX
+import MLXNN
+import MLXRandom
+@testable import InferKitMLX
+
+final class NFKMLXGemma4AssistantTests: XCTestCase {
+
+    private func requireMLXRuntime() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+    }
+
+    override func tearDown() {
+        NFKMLXGPU.clearCache()
+        super.tearDown()
+    }
+
+    /// The shared-key-value geometry at 128 tokens and a window of 4, far shorter than the prompts.
+    private var target: NFKMLXGemmaConfiguration {
+        var c = NFKMLXGemmaConfiguration.sharedKeyValueTiny
+        c.vocabularySize = 128
+        c.perLayerVocabularySize = 128
+        c.slidingWindow = 4
+        return c
+    }
+
+    private func drafter(orderedEmbeddings: Bool) -> NFKMLXGemma4AssistantNet {
+        let text = NFKMLXGemmaConfiguration(
+            hiddenSize: 32, layerCount: 2, intermediateSize: 48, vocabularySize: 128, headCount: 2,
+            keyValueHeadCount: 2, headDimensions: 16, globalHeadDimensions: 32, slidingWindow: 4,
+            perLayerInputSize: 0, sharedKeyValueLayers: 2, sharedLayerIntermediateSize: 48, finalLogitSoftcap: 0,
+            layerTypes: [.sliding, .full])
+        return NFKMLXGemma4AssistantNet(NFKMLXGemma4AssistantConfiguration(
+            text: text, backboneHiddenSize: 64, usesOrderedEmbeddings: orderedEmbeddings, centroidCount: 8,
+            centroidTopK: 2, proposals: 3))
+    }
+
+    func testTheSlidingLayersReadTheLastWindowAndOne() throws {
+        try requireMLXRuntime()
+        XCTAssertNil(NFKMLXGemma4AssistantNet.windowMask(keys: 5, window: 4))
+        let mask = try XCTUnwrap(NFKMLXGemma4AssistantNet.windowMask(keys: 8, window: 4)).reshaped([-1]).asArray(Float.self)
+        XCTAssertEqual(mask.map { $0 == 0 }, [false, false, false, true, true, true, true, true])
+    }
+
+    // After a verifying pass whose new positions start at 10, the full layer's keys run to the sequence's length
+    // and the sliding layer's start `window` − 1 positions before 10, as the reference's caches return them.
+    func testARoundReadsTheKeysAndValuesTheReferencesCachesReturn() throws {
+        try requireMLXRuntime()
+        let keys = MLXArray(Array(0 ..< Int32(16))).reshaped([1, 1, 16, 1]).asType(.float32)
+        let pass: [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)] = [.full: (keys, keys), .sliding: (keys, keys)]
+        let cut = NFKMLXGemma4AssistedDrafting.shared(pass, length: 13, firstNew: 10, window: 4)
+        XCTAssertEqual(try XCTUnwrap(cut[.full]).keys.reshaped([-1]).asArray(Float.self), (0 ..< 13).map(Float.init))
+        XCTAssertEqual(try XCTUnwrap(cut[.sliding]).keys.reshaped([-1]).asArray(Float.self), (7 ..< 16).map(Float.init),
+                       "past the sequence's length the cut keeps what the pass computed")
+        let prompt = NFKMLXGemma4AssistedDrafting.shared(pass, length: 9, firstNew: 0, window: 4)
+        XCTAssertEqual(try XCTUnwrap(prompt[.sliding]).keys.dim(2), 9)
+    }
+
+    func testTheCentroidHeadScoresTheBestCentroidsTokens() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(5)
+        let head = NFKGemma4CentroidHead(hidden: 4, centroidCount: 4, vocabularySize: 12, topK: 2)
+        head.tokenOrdering = MLXArray([Int32(11), 0, 5, 1, 2, 3, 4, 6, 7, 8, 9, 10]).reshaped([4, 3])
+        try head.update(parameters: ModuleParameters.unflattened([
+            "centroids.weight": MLXArray([Float(1), 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]).reshaped([4, 4])]),
+                        verify: .none)
+        let table = Embedding(embeddingCount: 12, dimensions: 4)
+        let hidden = MLXArray([Float(3), 0, 2, -1])
+        let logits = head(hidden, table: table, vocabularySize: 12).asArray(Float.self)
+        let selected = [11, 0, 5, 4, 6, 7]
+        let rows = table.weight.asArray(Float.self)
+        let expected = selected.map { token in (0 ..< 4).reduce(Float(0)) { $0 + rows[token * 4 + $1] * hidden.asArray(Float.self)[$1] } }
+        for (token, value) in zip(selected, expected) {
+            XCTAssertEqual(logits[token], value, accuracy: 1e-5)
+        }
+        let fill = expected.min()! - 1
+        for token in Set(0 ..< 12).subtracting(selected) {
+            XCTAssertEqual(logits[token], fill, accuracy: 1e-5)
+        }
+    }
+
+    // Each round's proposals are kept only where they are the target's argmax, so the drafted reply is the
+    // target's greedy reply whatever the drafter's weights, with either head.
+    func testGreedyDraftedGenerationIsTheTargetsGreedyReply() throws {
+        try requireMLXRuntime()
+        for ordered in [false, true] {
+            MLXRandom.seed(31)
+            let net = NFKMLXGemmaLanguage.makeNet(target)
+            let draft = drafter(orderedEmbeddings: ordered)
+            eval(net, draft)
+            let prompt = [2, 17, 23, 40, 9, 61, 5, 88, 12, 30]
+            var plain = prompt
+            for _ in 0 ..< 12 {
+                let input = MLXArray(plain.map(Int32.init)).reshaped([1, plain.count])
+                plain.append(net(input)[0, plain.count - 1].argMax().item(Int.self))
+            }
+            var report = NFKMLXSpeculativeReport()
+            var rounds = [[Int]]()
+            let produced = try NFKMLXGemma4AssistedDrafting.generate(
+                prompt: prompt,
+                assistant: NFKGemma4AssistedDraft(net: draft, target: { net.assistedPass($0) }, embed: { net.embed($0) }),
+                verify: {}, proposals: 3, sampling: NFKMLXStepSampling(release: nil), limit: 12, seed: nil, stops: [],
+                report: &report, onProposals: { rounds.append($0) })
+            XCTAssertEqual(produced, Array(plain[prompt.count...]), "ordered embeddings \(ordered)")
+            XCTAssertEqual(report.rounds, rounds.count)
+            XCTAssertTrue(rounds.allSatisfy { $0.count <= 3 })
+            XCTAssertEqual(report.proposed, rounds.map(\.count).reduce(0, +))
+        }
+    }
+
+    func testTheConfigurationReaderReadsADrafterRelease() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gemma4assistant-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let config: [String: Any] = [
+            "model_type": "gemma4_assistant", "backbone_hidden_size": 1536, "use_ordered_embeddings": true,
+            "num_centroids": 2048, "centroid_intermediate_top_k": 32,
+            "text_config": [
+                "model_type": "gemma4_text", "hidden_size": 256, "intermediate_size": 2048, "num_hidden_layers": 4,
+                "num_attention_heads": 4, "num_key_value_heads": 1, "head_dim": 256, "global_head_dim": 512,
+                "sliding_window": 512, "use_double_wide_mlp": false, "final_logit_softcapping": NSNull(),
+                "layer_types": ["sliding_attention", "sliding_attention", "sliding_attention", "full_attention"],
+                "rope_parameters": ["full_attention": ["partial_rotary_factor": 0.25, "rope_theta": 1_000_000.0],
+                                    "sliding_attention": ["rope_theta": 10_000.0]],
+            ] as [String: Any],
+        ]
+        try JSONSerialization.data(withJSONObject: config).write(to: directory.appendingPathComponent("config.json"))
+        try JSONSerialization.data(withJSONObject: ["num_assistant_tokens": 6])
+            .write(to: directory.appendingPathComponent("generation_config.json"))
+        XCTAssertTrue(NFKMLXGemmaLanguage.isAssistant(directoryURL: directory))
+        let c = try NFKMLXGemmaLanguage.assistantConfiguration(directoryURL: directory)
+        XCTAssertEqual(c.backboneHiddenSize, 1536)
+        XCTAssertTrue(c.usesOrderedEmbeddings)
+        XCTAssertEqual(c.proposals, 6)
+        XCTAssertEqual(c.text.layerTypes, [.sliding, .sliding, .sliding, .full])
+        XCTAssertEqual(c.text.firstSharedLayer, 0)
+        XCTAssertEqual(c.text.intermediateSize(atLayer: 0), 2048)
+        XCTAssertEqual(c.text.finalLogitSoftcap, 0)
+        XCTAssertEqual(c.text.headDimensions(for: .full), 512)
+    }
+
+    // The released E2B drafter (google/gemma-4-E2B-it-assistant) beside the E2B at float32, against transformers'
+    // assisted generation: the target's hidden state, keys, and values the second round reads, the drafter's first
+    // step on the reference's own inputs, each round's proposals, and the greedy reply.
+    func testTheReleasedDrafterProposesAsTheReferenceDoes() throws {
+        try requireMLXRuntime()
+        let environment = NFKMLXValidationConfig.environment
+        guard let recordPath = environment["IK_PARITY_GEMMA4_ASSISTANT"], let release = environment["IK_VAL_GEMMA4"],
+              let drafterPath = environment["IK_VAL_GEMMA4_E2B_ASSISTANT"] else {
+            throw XCTSkip("set IK_PARITY_GEMMA4_ASSISTANT, IK_VAL_GEMMA4, and IK_VAL_GEMMA4_E2B_ASSISTANT")
+        }
+        let record = try loadArrays(url: URL(fileURLWithPath: recordPath))
+        func ids(_ key: String) throws -> [Int] { try XCTUnwrap(record[key]).reshaped([-1]).asArray(Int32.self).map(Int.init) }
+        func cosine(_ a: MLXArray, _ b: MLXArray) -> Double {
+            let x = a.reshaped([-1]).asType(.float32), y = b.reshaped([-1]).asType(.float32)
+            return Double((x * y).sum().item(Float.self) / (sqrt((x * x).sum()) * sqrt((y * y).sum())).item(Float.self))
+        }
+        let prompt = try ids("tokens"), continuation = try ids("continuation")
+        let lengths = try ids("round_lengths"), matches = try ids("round_matches")
+        let recordedProposals = try XCTUnwrap(record["round_proposals"]).asType(.int32)
+        let rounds = (0 ..< recordedProposals.dim(0)).map { row in
+            recordedProposals[row].asArray(Int32.self).map(Int.init).filter { $0 >= 0 }
+        }
+
+        let draft = try NFKMLXGemmaLanguage.assistant(directoryURL: URL(fileURLWithPath: drafterPath))
+        let inputs = try XCTUnwrap(record["draft_inputs"]).reshaped([1, 1, -1])
+        let position = try ids("draft_position")[0]
+        func batched(_ key: String) throws -> MLXArray { try XCTUnwrap(record[key]).expandedDimensions(axis: 0) }
+        let (logits, hidden) = draft.step(inputs, position: position, shared: [
+            .full: (try batched("draft_full_keys"), try batched("draft_full_values")),
+            .sliding: (try batched("draft_sliding_keys"), try batched("draft_sliding_values"))])
+        let referenceLogits = try XCTUnwrap(record["draft_logits"])
+        let stepLogits = cosine(logits, referenceLogits), stepHidden = cosine(hidden, try XCTUnwrap(record["draft_hidden"]))
+        XCTAssertEqual(logits.argMax().item(Int.self), referenceLogits.argMax().item(Int.self))
+
+        let directory = URL(fileURLWithPath: release)
+        let net = NFKMLXGemmaLanguage.makeNet(
+            try NFKMLXGemmaLanguage.configuration(fromHuggingFace: directory.appendingPathComponent("config.json")))
+        try NFKMLXGemmaLanguage.loadWeights(into: net, fromDirectory: directory)
+        // The sequence the first round verified, and what the second round read from that pass.
+        let verified = prompt + [continuation[0]] + rounds[0]
+        let pass = net.assistedPass(MLXArray(verified.map(Int32.init)).reshaped([1, verified.count]))
+        let shared = NFKMLXGemma4AssistedDrafting.shared(pass.shared, length: lengths[1], firstNew: lengths[0] - 1,
+                                                         window: draft.configuration.text.slidingWindow)
+        let backbone = draft.configuration.backboneHiddenSize
+        let readHidden = cosine(pass.hidden[lengths[0] - 1 + matches[1]], inputs[0..., 0..., backbone...])
+        let readEmbedding = cosine(net.embed(MLXArray([Int32(verified[lengths[1] - 1])]).reshaped([1, 1])),
+                                   inputs[0..., 0..., ..<backbone])
+        let full = try XCTUnwrap(shared[.full]), sliding = try XCTUnwrap(shared[.sliding])
+        XCTAssertEqual(full.keys.shape, try batched("draft_full_keys").shape)
+        XCTAssertEqual(sliding.keys.shape, try batched("draft_sliding_keys").shape)
+        let readKeys = [cosine(full.keys, try batched("draft_full_keys")), cosine(full.values, try batched("draft_full_values")),
+                        cosine(sliding.keys, try batched("draft_sliding_keys")),
+                        cosine(sliding.values, try batched("draft_sliding_values"))].min() ?? 0
+
+        var report = NFKMLXSpeculativeReport()
+        var proposed = [[Int]]()
+        let produced = try NFKMLXGemma4AssistedDrafting.generate(
+            prompt: prompt, assistant: NFKGemma4AssistedDraft(net: draft, target: { net.assistedPass($0) },
+                                                              embed: { net.embed($0) }),
+            verify: {}, proposals: draft.configuration.proposals, sampling: NFKMLXStepSampling(release: nil),
+            limit: continuation.count, seed: nil, stops: [1, 106], report: &report, onProposals: { proposed.append($0) })
+        let agreeingRounds = zip(proposed, rounds).prefix { $0 == $1 }.count
+        print("VALIDATION PARITY gemma4-e2b-assistant: step logits \(stepLogits), step hidden \(stepHidden), "
+              + "read hidden \(readHidden), read embedding \(readEmbedding), read keys and values \(readKeys), "
+              + "rounds \(agreeingRounds)/\(rounds.count) proposing alike, accepted \(report.accepted)/\(report.proposed)")
+        XCTAssertGreaterThan(stepLogits, 0.9999, "the drafter's step on the reference's inputs")
+        XCTAssertGreaterThan(stepHidden, 0.9999, "the drafter's projected hidden state")
+        XCTAssertGreaterThan(readHidden, 0.9999, "the target's hidden state the round reads")
+        XCTAssertGreaterThan(readEmbedding, 0.9999, "the target's embedding of the newest token")
+        XCTAssertGreaterThan(readKeys, 0.9999, "the target's keys and values the round reads")
+        XCTAssertEqual(produced, Array(continuation.prefix { ![1, 106].contains($0) }), "the drafted reply is the greedy reply")
+        XCTAssertEqual(agreeingRounds, rounds.count, "every round proposes what the reference's does")
+    }
+}

@@ -29,12 +29,16 @@ final class NFKGemmaBackendHolder: @unchecked Sendable {
     let draft: ((MLXArray) -> MLXArray)?
     /// Generation through the decoder's cache; nil for a decoder built without one.
     let cached: NFKGemmaCachedGeneration?
+    /// A Gemma 4 drafter reading the decoder's passes; nil where none drafts.
+    let assistant: NFKGemma4AssistedDraft?
     init(logits: @escaping (MLXArray) -> MLXArray, tokenizer: NFKMLXGemmaTokenizer,
-         draft: ((MLXArray) -> MLXArray)? = nil, cached: NFKGemmaCachedGeneration? = nil) {
+         draft: ((MLXArray) -> MLXArray)? = nil, cached: NFKGemmaCachedGeneration? = nil,
+         assistant: NFKGemma4AssistedDraft? = nil) {
         self.logits = logits
         self.tokenizer = tokenizer
         self.draft = draft
         self.cached = cached
+        self.assistant = assistant
     }
 }
 
@@ -102,10 +106,10 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public var streamedBytesPerPass: Int { layerStream?.bytesPerPass ?? 0 }
 
-    /// Whether generation drafts with a smaller Gemma 4 release of the same vocabulary
-    /// (``NFKMLXGemmaLanguage/backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``).
+    /// Whether generation drafts, with a smaller Gemma 4 release of the same vocabulary or with the release's
+    /// drafter (``NFKMLXGemmaLanguage/backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``).
     /// Introduced in InferKit 0.4.0.
-    @objc public var hasDraftModel: Bool { holder.draft != nil }
+    @objc public var hasDraftModel: Bool { holder.draft != nil || holder.assistant != nil }
 
     /// What the last request that drafted did: its verifying passes and its kept proposals.
     /// Introduced in InferKit 0.4.0.
@@ -117,8 +121,9 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     init(logits: @escaping (MLXArray) -> MLXArray, tokenizer: NFKMLXGemmaTokenizer, identifier: String,
          expertStore: NFKMLXExpertStore? = nil, layerStream: NFKMLXLayerStream? = nil,
          draft: ((MLXArray) -> MLXArray)? = nil, modules: [Module] = [], releaseDirectoryURL: URL? = nil,
-         cached: NFKGemmaCachedGeneration? = nil) {
-        self.holder = NFKGemmaBackendHolder(logits: logits, tokenizer: tokenizer, draft: draft, cached: cached)
+         cached: NFKGemmaCachedGeneration? = nil, assistant: NFKGemma4AssistedDraft? = nil) {
+        self.holder = NFKGemmaBackendHolder(logits: logits, tokenizer: tokenizer, draft: draft, cached: cached,
+                                            assistant: assistant)
         self.identifier = identifier
         self.describedModules = modules
         self.releaseDirectoryURL = releaseDirectoryURL
@@ -319,7 +324,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             seed = value.uint64Value
         }
-        var draftTokens = hasDraftModel ? NFKMLXGenerationOptions().draftTokens : 0
+        var draftTokens = hasDraftModel
+            ? holder.assistant?.net.configuration.proposals ?? NFKMLXGenerationOptions().draftTokens : 0
         if hasDraftModel, let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
             draftTokens = value.intValue
         }
@@ -451,6 +457,13 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         var produced = [Int]()
         let limit = try NFKMLXContextRoom.bounded(maxTokens, promptTokens: promptTokens.count,
                                                   contextLength: contextLength, source: identifier)
+        if let assistant = holder.assistant, draftTokens > 0 {
+            var report = NFKMLXSpeculativeReport()
+            defer { lastSpeculativeReport = report }
+            return (try NFKMLXGemma4AssistedDrafting.generate(
+                prompt: promptTokens, assistant: assistant, verify: verifyStream, proposals: draftTokens,
+                sampling: sampling, limit: limit, seed: seed, stops: stops, report: &report), limit, 0)
+        }
         if let draft = holder.draft, draftTokens > 0 {
             return (try speculate(promptTokens, draft: draft, proposals: draftTokens, sampling: sampling,
                                   limit: limit, seed: seed, stops: stops), limit, 0)
@@ -686,6 +699,11 @@ public extension NFKMLXGemmaLanguage {
         guard let tokenizer = NFKMLXGemmaTokenizer(directoryURL: directoryURL) else {
             throw NFKMLXError.unsupportedConfiguration("the Gemma release has no readable tokenizer.json")
         }
+        if isAssistant(directoryURL: draftDirectoryURL) {
+            return try assistedBackend(directoryURL: directoryURL, assistantDirectoryURL: draftDirectoryURL,
+                                       precision: precision, residency: residency, draftBits: draftBits,
+                                       tokenizer: tokenizer, adapters: adapters)
+        }
         let draft = try textDecoder(directoryURL: draftDirectoryURL, precision: draftBits == nil ? precision : .checkpoint,
                                     residency: .resident, streams: false)
         if let draftBits {
@@ -712,6 +730,35 @@ public extension NFKMLXGemmaLanguage {
         return backend
     }
 
+    /// The release with its drafter (`gemma-4-*-it-assistant`) beside it, the drafter quantized to `draftBits`
+    /// where that is set.
+    private static func assistedBackend(directoryURL: URL, assistantDirectoryURL: URL, precision: NFKMLXWeightPrecision,
+                                        residency: NFKMLXResidency, draftBits: Int?, tokenizer: NFKMLXGemmaTokenizer,
+                                        adapters: [(url: URL, strength: Float)]) throws -> NFKMLXGemmaBackend {
+        let net = try assistant(directoryURL: assistantDirectoryURL, precision: draftBits == nil ? precision : .checkpoint)
+        if let draftBits {
+            try NFKMLXQuantization.quantize(module: net, bits: draftBits, includeEmbeddings: true)
+            eval(net)
+            NFKMLXGPU.clearCache()
+        }
+        let draftBytes = NFKMLXLanguage.heldBytes(of: net)
+        let budget = NFKMLXResidencyBudget.current()
+        let decoder = try textDecoder(directoryURL: directoryURL, precision: precision, residency: residency, streams: true,
+                                      budget: budget > 0 ? Swift.max(budget - draftBytes, 1) : 0, reserving: draftBytes)
+        let c = net.configuration
+        guard c.backboneHiddenSize == decoder.hiddenSize, c.text.vocabularySize == decoder.vocabularySize else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the drafter reads a \(c.backboneHiddenSize)-wide model of \(c.text.vocabularySize) tokens where the model is "
+                + "\(decoder.hiddenSize) wide with \(decoder.vocabularySize); a drafter pairs with the release it was trained beside")
+        }
+        let backend = NFKMLXGemmaBackend(logits: decoder.logits, tokenizer: tokenizer, identifier: modelName,
+                                         expertStore: decoder.expertStore, layerStream: decoder.layerStream,
+                                         modules: [decoder.module], releaseDirectoryURL: directoryURL, cached: decoder.cached,
+                                         assistant: NFKGemma4AssistedDraft(net: net, target: decoder.assisted, embed: decoder.embed))
+        backend.adapterStrengths = try holdAdapters(adapters, in: decoder.module, layerStream: decoder.layerStream)
+        return backend
+    }
+
     /// The Objective-C entry for a release with a smaller release drafting for it, the draft at 4 bits;
     /// see ``backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``. Introduced in
     /// InferKit 0.4.0.
@@ -728,18 +775,21 @@ public extension NFKMLXGemmaLanguage {
     internal static func textDecoder(directoryURL: URL, precision: NFKMLXWeightPrecision, residency: NFKMLXResidency,
                                      streams: Bool, budget: Int = NFKMLXResidencyBudget.current(), reserving reserved: Int = 0)
         throws -> (logits: (MLXArray) -> MLXArray, module: Module, layerStream: NFKMLXLayerStream?,
-                   expertStore: NFKMLXExpertStore?, vocabularySize: Int, cached: NFKGemmaCachedGeneration) {
+                   expertStore: NFKMLXExpertStore?, vocabularySize: Int, cached: NFKGemmaCachedGeneration,
+                   hiddenSize: Int, assisted: (MLXArray) -> NFKGemma4TargetPass, embed: (MLXArray) -> MLXArray) {
         let configURL = directoryURL.appendingPathComponent("config.json")
         if try isUnified(configURL) {
             let net = makeUnifiedNet(try unifiedConfiguration(fromHuggingFace: configURL))
             try loadUnifiedWeights(into: net, fromDirectory: directoryURL, precision: precision, residency: residency,
                                    streams: streams, budget: budget, reserving: reserved)
-            return ({ net($0) }, net, net.layerStream, nil, net.configuration.vocabularySize, cachedGeneration(net))
+            return ({ net($0) }, net, net.layerStream, nil, net.configuration.vocabularySize, cachedGeneration(net),
+                    net.configuration.hiddenSize, { net.assistedPass($0) }, { net.embed($0) })
         }
         let net = makeNet(try configuration(fromHuggingFace: configURL))
         try loadWeights(into: net, fromDirectory: directoryURL, precision: precision, residency: residency,
                         streams: streams, budget: budget, reserving: reserved)
-        return ({ net($0) }, net, net.layerStream, net.expertStore, net.configuration.vocabularySize, cachedGeneration(net))
+        return ({ net($0) }, net, net.layerStream, net.expertStore, net.configuration.vocabularySize, cachedGeneration(net),
+                net.configuration.hiddenSize, { net.assistedPass($0) }, { net.embed($0) })
     }
 
     /// Generation through the cache of the E-series, mixture, or 31B decoder.

@@ -6804,6 +6804,7 @@
         "gemma4_thinking_real",
         "gemma4_media_real",
         "gemma4_video_real",
+        "gemma4_assistant_real",
         "gemma3",
         "gemma3_tiny",
         "gemma3_bidirectional_tiny",
@@ -8407,6 +8408,12 @@
       "record": "records/gemma4_31b_cut6_video.safetensors",
       "environment": "gemma",
       "command": "IK_GEMMA4_PROCESSOR=$IK_VAL_GEMMA4_31B gemma4_video_real --checkpoint $IK_VAL_GEMMA4_31B_CUT6 (32 of 40 frames and a question through the 31B's vision tower and its six-layer cut at float32, about 20 GB)"
+    },
+    {
+      "key": "IK_PARITY_GEMMA4_ASSISTANT",
+      "record": "records/gemma4_e2b_assistant.safetensors",
+      "environment": "gemma",
+      "command": "IK_GEMMA4_ASSISTANT=$IK_VAL_GEMMA4_E2B_ASSISTANT gemma4_assistant_real --checkpoint $IK_VAL_GEMMA4 (the E2B with its drafter through assisted greedy generation at float32, 32 tokens, about 12 GB)"
     },
     {
       "key": "IK_PARITY_QWEN3_5_CONVERSATION",

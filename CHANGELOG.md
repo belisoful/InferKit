@@ -386,6 +386,13 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
   layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
 
+#### Gemma 4 drafts with its MTP drafters
+
+- `NFKMLXGemmaLanguage.backend(directoryURL:draftDirectoryURL:...)` takes a `gemma-4-*-it-assistant` release as
+  the draft: the multi-token-prediction drafter (`NFKMLXGemma4AssistantNet`) reads the release's hidden state and
+  two of its layers' keys and values, proposes `num_assistant_tokens` (6) tokens a round, and the release
+  verifies them in one pass. At temperature 0 the reply is the release's greedy reply.
+
 #### Gemma 4 answers about a video
 
 - `gemma4-multimodal` reads a video under `NFKInputVideo` on every size: `NFKParameterVideoFrameCount` evenly

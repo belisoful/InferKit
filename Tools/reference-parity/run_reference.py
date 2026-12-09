@@ -10505,6 +10505,86 @@ def run_gemma4_video_real(image, checkpoint):
     return output.logits[0, -16:].float().contiguous()
 
 
+def run_gemma4_assistant_real(image, checkpoint):
+    """A Gemma 4 release with its multi-token-prediction drafter at float32, through transformers' assisted
+    generation (`SinglePositionMultiTokenCandidateGenerator`): 6 greedy proposals a round, verified greedily.
+
+    `--checkpoint` is the target release directory; `IK_GEMMA4_ASSISTANT` is the drafter's
+    (`gemma-4-*-it-assistant`). The prompt is one user turn in Gemma 4's turn markers, so a directory without a
+    chat template serves. Records the prompt ids, the 32-token greedy continuation, each round's sequence length,
+    accepted-through index (`n_last_matches`), and proposals (padded with -1), and the first drafter call of the
+    second round, the first that follows a verification: its `inputs_embeds`, position, the full and sliding keys
+    and values it reads, its logits, and its projected hidden state. `image` unused.
+    """
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers.generation import candidate_generator as generators
+
+    assistant_path = os.environ["IK_GEMMA4_ASSISTANT"]
+    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    text = "<bos><|turn>user\nWrite a short poem about the sea.<turn|>\n<|turn>model\n"
+    ids = tokenizer(text, return_tensors="pt", add_special_tokens=False).input_ids
+    model = AutoModelForCausalLM.from_pretrained(checkpoint, dtype=torch.float32).eval()
+    assistant = AutoModelForCausalLM.from_pretrained(assistant_path, dtype=torch.float32).eval()
+
+    rounds = []
+    first_call = {}
+    original = generators.SinglePositionMultiTokenCandidateGenerator.get_candidates
+    forward = assistant.forward
+
+    def recording_forward(*args, **kwargs):
+        output = forward(*args, **kwargs)
+        # The first drafting round reads the prompt pass; the second is the first to follow a verification.
+        if len(rounds) == 1 and not first_call:
+            kv = kwargs["shared_kv_states"]
+            first_call.update({
+                "draft_inputs": kwargs["inputs_embeds"][0].float().contiguous(),
+                "draft_position": kwargs["position_ids"][0].to(torch.int32).contiguous(),
+                "draft_full_keys": kv["full_attention"][0][0].float().contiguous(),
+                "draft_full_values": kv["full_attention"][1][0].float().contiguous(),
+                "draft_sliding_keys": kv["sliding_attention"][0][0].float().contiguous(),
+                "draft_sliding_values": kv["sliding_attention"][1][0].float().contiguous(),
+                "draft_logits": output.logits[0, 0].float().contiguous(),
+                "draft_hidden": output.last_hidden_state[0, 0].float().contiguous(),
+            })
+        return output
+
+    def recording(self, input_ids, model_kwargs, model_outputs, is_first_iteration, n_last_matches, **kwargs):
+        candidates, logits = original(self, input_ids, model_kwargs, model_outputs, is_first_iteration,
+                                      n_last_matches, **kwargs)
+        if not is_first_iteration:
+            drafted = candidates[0, input_ids.shape[1]:].tolist()
+            rounds.append((input_ids.shape[1], int(n_last_matches), drafted))
+        return candidates, logits
+
+    assistant.forward = recording_forward
+    generators.SinglePositionMultiTokenCandidateGenerator.get_candidates = recording
+    try:
+        with torch.no_grad():
+            generated = model.generate(ids, assistant_model=assistant, max_new_tokens=32, do_sample=False)
+            plain = model.generate(ids, max_new_tokens=32, do_sample=False)
+    finally:
+        generators.SinglePositionMultiTokenCandidateGenerator.get_candidates = original
+    continuation = generated[0, ids.shape[1]:]
+    if not torch.equal(continuation, plain[0, ids.shape[1]:]):
+        raise SystemExit("assisted greedy generation departed from plain greedy generation")
+    width = max(len(r[2]) for r in rounds)
+    proposals = torch.full((len(rounds), width), -1, dtype=torch.int32)
+    for index, (_, _, drafted) in enumerate(rounds):
+        proposals[index, :len(drafted)] = torch.tensor(drafted, dtype=torch.int32)
+    print(f"  {ids.shape[1]} prompt tokens, {len(rounds)} rounds, lengths {[r[0] for r in rounds]}, "
+          f"accepted-through {[r[1] for r in rounds]}, continuation {continuation.tolist()}")
+    first_call.update({
+        "tokens": ids[0].to(torch.int32).contiguous(),
+        "continuation": continuation.to(torch.int32).contiguous(),
+        "round_lengths": torch.tensor([r[0] for r in rounds], dtype=torch.int32),
+        "round_matches": torch.tensor([r[1] for r in rounds], dtype=torch.int32),
+        "round_proposals": proposals.contiguous(),
+    })
+    globals()["_extra"] = first_call
+    return first_call["draft_logits"]
+
+
 def run_gemma4_audio_real(image, checkpoint):
     """The Gemma 4 audio path on the RELEASED weights: the audio Conformer and its multimodal embedder,
     loaded selectively from the tri-modal checkpoint. Random mel features are fed to both sides, so the
@@ -35474,6 +35554,7 @@ CHECKPOINT_MODELS["gemma4_conversation"] = run_gemma4_conversation
 CHECKPOINT_MODELS["gemma4_thinking_real"] = run_gemma4_thinking_real
 CHECKPOINT_MODELS["gemma4_media_real"] = run_gemma4_media_real
 CHECKPOINT_MODELS["gemma4_video_real"] = run_gemma4_video_real
+CHECKPOINT_MODELS["gemma4_assistant_real"] = run_gemma4_assistant_real
 
 CHECKPOINT_MODELS["nemotron_h_conversation"] = run_nemotron_h_conversation
 

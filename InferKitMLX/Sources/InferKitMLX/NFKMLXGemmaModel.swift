@@ -781,9 +781,20 @@ public final class NFKMLXGemmaNet: Module {
                        cache: cache, blocks: blocks)[0..., 0]
     }
 
+    /// The pass a drafter reads (``NFKMLXGemma4AssistantNet``): the post-norm hidden state and the logits at every
+    /// position of `tokens` `[1, length]`, and the keys and values of the last layer of each kind that computes
+    /// its own.
+    func assistedPass(_ tokens: MLXArray) -> NFKGemma4TargetPass {
+        var trace = [MLXArray]()
+        var shared = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
+        let logits = forward(embed(tokens), tokens: tokens, trace: &trace, keeping: { shared = $0 })
+        return NFKGemma4TargetPass(hidden: trace[trace.count - 1][0], logits: logits[0], shared: shared)
+    }
+
     private func forward(_ embeddings: MLXArray, tokens: MLXArray, trace: inout [MLXArray],
                          lastPositionOnly: Bool = false, cache: NFKMLXGemma3Cache? = nil,
-                         blocks: [Int]? = nil) -> MLXArray {
+                         blocks: [Int]? = nil,
+                         keeping: (([NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]) -> Void)? = nil) -> MLXArray {
         let c = configuration
         let length = tokens.shape[1]
 
@@ -815,6 +826,7 @@ public final class NFKMLXGemmaNet: Module {
             }
         }
         cache?.advance(by: length)
+        keeping?(latest)
         hidden = norm(hidden)
         // The reference records its LAST hidden state after the final normalization, so the trace
         // matches its convention rather than ending on the raw last-layer output.
