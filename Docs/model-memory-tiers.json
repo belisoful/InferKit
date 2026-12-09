@@ -788,16 +788,16 @@
       "32" : "resident 16815827220 fits"
     },
     "medgemma-2-26b-a4b-it/medgemma-2-26b-a4b-it" : {
-      "8" : "paged 19695229240 refused",
-      "16" : "paged 19695229240 refused",
-      "24" : "paged 19695229240 refused",
-      "32" : "paged 19695229240 refused"
+      "8" : "paged 14823545144 refused",
+      "16" : "paged 14823545144 refused",
+      "24" : "paged 14823545144 refused",
+      "32" : "paged 16654288924 fits"
     },
     "medgemma-2-e4b-it/medgemma-2-e4b-it" : {
-      "8" : "streamed 24653991688 refused",
-      "16" : "streamed 24653991688 refused",
-      "24" : "streamed 24653991688 refused",
-      "32" : "streamed 18368269338 fits"
+      "8" : "streamed 18413915912 refused",
+      "16" : "streamed 18413915912 refused",
+      "24" : "streamed 10210997126 fits",
+      "32" : "streamed 18413915912 fits"
     },
     "metricgan-plus/voicebank" : {
       "8" : "resident 60014821 fits",

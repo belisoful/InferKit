@@ -163,11 +163,11 @@ extension NFKMLXCatalogMeasurements {
         "madlad400-3b-mt/madlad400-3b-mt": NFKMLXLoadOverhead(bytes: 1328545792, basis: .measured, loadBytes: 1049624576, requestBytes: 1328545792, weights: .stored),
         "madlad400-7b-mt/madlad400-7b-mt": NFKMLXLoadOverhead(bytes: 2232418304, basis: .measured, loadBytes: 2232418304, requestBytes: 1160773632, weights: .stored),
         "marigold-depth/default": NFKMLXLoadOverhead(bytes: 11655970816, basis: .measured, loadBytes: 0, requestBytes: 11655970816, weights: .initial),
-        "medgemma-2-26b-a4b-it/medgemma-2-26b-a4b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
+        "medgemma-2-26b-a4b-it/medgemma-2-26b-a4b-it": NFKMLXLoadOverhead(bytes: 2951741440, basis: .measured, loadBytes: 182452224, requestBytes: 2951741440, weights: .stored),
     ]
 
     private static let loadOverheads5: [String: NFKMLXLoadOverhead] = [
-        "medgemma-2-e4b-it/medgemma-2-e4b-it": NFKMLXLoadOverhead(bytes: 7823425536, basis: .family, source: "gemma-4-31b-it/gemma-4-31b-it"),
+        "medgemma-2-e4b-it/medgemma-2-e4b-it": NFKMLXLoadOverhead(bytes: 1583349760, basis: .measured, loadBytes: 1048576, requestBytes: 1583349760, weights: .stored),
         "metricgan-plus/voicebank": NFKMLXLoadOverhead(bytes: 52428800, basis: .measured, loadBytes: 0, requestBytes: 52428800, weights: .initial),
         "mimi/mimi": NFKMLXLoadOverhead(bytes: 2491416576, basis: .measured, loadBytes: 0, requestBytes: 2491416576, weights: .initial),
         "minimax-music3/music3": NFKMLXLoadOverhead(bytes: 349175808, basis: .measured, loadBytes: 0, requestBytes: 349175808, weights: .stored),

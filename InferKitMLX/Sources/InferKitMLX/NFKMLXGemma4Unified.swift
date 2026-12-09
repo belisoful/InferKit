@@ -161,8 +161,9 @@ public extension NFKMLXGemmaLanguage {
     /// multimodal release) into a configuration.
     ///
     /// @discussion The unified decoder is a different architecture from the E-series, so its own model
-    /// type is required. The full-attention layers run a wider head (`global_head_dim`) and the
-    /// proportional rotary; the sliding layers run their own head width and a plain rotary.
+    /// type is required. The full-attention layers run a wider head (`global_head_dim`, or the width a
+    /// `per_layer_config` states) and the proportional rotary; the sliding layers run their own head width and
+    /// a plain rotary.
     static func unifiedConfiguration(fromHuggingFace url: URL) throws -> NFKMLXGemmaConfiguration {
         let data = try Data(contentsOf: url)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -190,6 +191,9 @@ public extension NFKMLXGemmaLanguage {
         }
         let hidden = integer("hidden_size", 3840)
         let heads = integer("num_attention_heads", 16)
+        let (globalHeadDimensions, globalKeyValueHeadCount) = try fullAttentionGeometry(
+            text, headDimensions: integer("global_head_dim", 512),
+            keyValueHeadCount: (text["num_global_key_value_heads"] as? NSNumber)?.intValue)
         return NFKMLXGemmaConfiguration(
             hiddenSize: hidden,
             layerCount: integer("num_hidden_layers", 48),
@@ -198,10 +202,10 @@ public extension NFKMLXGemmaLanguage {
             rmsEpsilon: real("rms_norm_eps", 1e-6),
             headCount: heads,
             keyValueHeadCount: integer("num_key_value_heads", heads),
-            globalKeyValueHeadCount: (text["num_global_key_value_heads"] as? NSNumber)?.intValue,
+            globalKeyValueHeadCount: globalKeyValueHeadCount,
             attentionKeyEqualsValue: (text["attention_k_eq_v"] as? NSNumber)?.boolValue ?? false,
             headDimensions: integer("head_dim", hidden / max(heads, 1)),
-            globalHeadDimensions: integer("global_head_dim", 512),
+            globalHeadDimensions: globalHeadDimensions,
             slidingWindow: integer("sliding_window", 1024),
             ropeTheta: theta, globalRopeTheta: globalTheta, globalPartialRotaryFactor: globalFactor,
             perLayerInputSize: 0,

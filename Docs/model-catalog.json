@@ -31375,7 +31375,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 111047170360,
+                "peakBytes" : 106175486264,
                 "residentBytes" : 103223744824
               },
               "title" : "Resident",
@@ -31383,7 +31383,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 23990196536,
+                "peakBytes" : 19118512440,
                 "residentBytes" : 16166771000
               },
               "title" : "Paged",
@@ -31451,7 +31451,7 @@
       ],
       "registryName" : "medgemma-2-26b-a4b-it",
       "requirements" : {
-        "minimumMemoryBytes" : 33276663332,
+        "minimumMemoryBytes" : 27545270278,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -31475,7 +31475,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 7823425536,
+            "loadOverheadBytes" : 2951741440,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -31494,9 +31494,9 @@
             ],
             "vocabularySize" : 262144
           },
-          "minimumMemoryBytes" : 33276663332,
+          "minimumMemoryBytes" : 27545270278,
           "parameterCount" : 25805936206,
-          "peakBytes" : 111047170360,
+          "peakBytes" : 106175486264,
           "precision" : "bfloat16",
           "registryName" : "medgemma-2-26b-a4b-it",
           "residentBytes" : 103223744824,
@@ -31723,7 +31723,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "Resident",
@@ -31731,7 +31731,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 24653991688,
+                "peakBytes" : 18413915912,
                 "residentBytes" : 16830566152
               },
               "title" : "Streamed",
@@ -31750,7 +31750,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 23815740372,
+                "peakBytes" : 17575664596,
                 "residentBytes" : 15992314836
               },
               "title" : "As published",
@@ -31758,7 +31758,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "Float32",
@@ -31777,7 +31777,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 60300771124,
+                "peakBytes" : 54060695348,
                 "residentBytes" : 52477345588
               },
               "title" : "Gemma 4 E2B IT",
@@ -31795,7 +31795,7 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "None",
@@ -31803,7 +31803,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "8-bit",
@@ -31811,7 +31811,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "6-bit",
@@ -31819,7 +31819,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "5-bit",
@@ -31827,7 +31827,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "4-bit",
@@ -31835,7 +31835,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "3-bit",
@@ -31843,7 +31843,7 @@
             },
             {
               "memory" : {
-                "peakBytes" : 39808055208,
+                "peakBytes" : 33567979432,
                 "residentBytes" : 31984629672
               },
               "title" : "2-bit",
@@ -31911,7 +31911,7 @@
       ],
       "registryName" : "medgemma-2-e4b-it",
       "requirements" : {
-        "minimumMemoryBytes" : 51885908829,
+        "minimumMemoryBytes" : 44544643210,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -31935,7 +31935,7 @@
           "isDefault" : true,
           "memoryFacts" : {
             "basis" : "measured",
-            "loadOverheadBytes" : 7823425536,
+            "loadOverheadBytes" : 1583349760,
             "stages" : [
               {
                 "bytesByPrecision" : {
@@ -31960,9 +31960,9 @@
             ],
             "vocabularySize" : 262144
           },
-          "minimumMemoryBytes" : 51885908829,
+          "minimumMemoryBytes" : 44544643210,
           "parameterCount" : 7996157418,
-          "peakBytes" : 39808055208,
+          "peakBytes" : 33567979432,
           "precision" : "bfloat16",
           "registryName" : "medgemma-2-e4b-it",
           "residentBytes" : 31984629672,

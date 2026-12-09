@@ -157,6 +157,10 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   MedGemma 2 26B-A4B release states it. It read only the head width there and refused that release.
 - `NFKMLXGemma4MultimodalBackend` places a clip after the text of the first user turn, where the Gemma 4 and
   MedGemma 2 cards place audio. It placed the clip before the text.
+- The unified decoder's reader (`NFKMLXGemmaLanguage.unifiedConfiguration(fromHuggingFace:)`) reads the
+  full-attention head width and key-value head count from `per_layer_config` as the E-series reader does.
+- The MedGemma 2 E4B's and 26B-A4B's load overheads are measured, 1.58 GB and 2.95 GB, where both read the
+  `gemma4` family's 7.82 GB. The E4B now streams on a 24 GB Mac and the 26B-A4B pages on a 32 GB one.
 
 #### Gemma 4 reads several pictures at a chosen token budget, and its vision tower masks padding
 

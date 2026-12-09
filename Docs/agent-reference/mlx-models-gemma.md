@@ -657,7 +657,11 @@ quarter of the floor.
   so a volume goes as several pictures under `NFKInputImages` with
   `NFKMLXGenerationParameterKey.imageTokenBudget` at 70 or 140. The catalog lists `medgemma-2-e4b-it`,
   `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of `gemma4-multimodal`, at the measured
-  commits (394ee9f0, 7b3cfd24); their load overheads are the `gemma4` family's until one is measured.
+  commits (394ee9f0, 7b3cfd24). Their load overheads are measured on a 4,033-token request: the E4B's
+  1,583,349,760 bytes, and the 26B-A4B's 2,951,741,440, paged, since its default placement does not fit the
+  measuring Mac. The E4B streams on a 24 GB Mac and the 26B-A4B pages on a 32 GB one. The
+  `gemma4-multimodal` variant needs 26.4 GiB at its smallest options, which no 32 GB Mac holds, and keeps
+  the `gemma4` family's figure.
   The E4B is at reference parity on its released weights at float32 against the release's own processor,
   chat template, and `Gemma4ForConditionalGeneration` (`gemma4_release_chat_real`,
   `IK_PARITY_MEDGEMMA2_E4B_CHAT`, `testMedGemma2E4BAnswersAPictureAndAClipAsTheReleaseDoes`): a 1536 × 1632
