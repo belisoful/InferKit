@@ -994,9 +994,9 @@ extension NFKMLXCatalogAudio {
         model(NFKMLXFastSpeech2.voiceModelName, displayName: "FastSpeech2 Conformer LJSpeech", family: "fastspeech2",
               summary: "ESPnet's conformer FastSpeech2 and its paired HiFi-GAN, an English single-speaker voice at 22.05 kHz.",
               tasks: [NFKModelTaskSpeechSynthesis],
-              inputs: speechInputs(prompt: "The English text to speak. A G2P checkpoint saved as g2p.safetensors in the release directory phonemizes it; the release does not include one, and the registry build fails without it."),
+              inputs: speechInputs(prompt: "The release's ARPAbet phoneme symbols separated by spaces, such as HH AH0 L OW1. With an NFKMLXNeuralG2P checkpoint saved as g2p.safetensors in the release directory, English text, which the checkpoint phonemizes; the release includes none."),
               outputs: [synthesizedSpeech("A mono WAV file at 22.05 kHz.")],
-              license: .apache2(note: "The registry also reads a G2P checkpoint saved as g2p.safetensors beside the release, which the release does not include."),
+              license: .apache2(note: "The release includes no phonemizer; its reference tokenizer uses the separate g2p_en package. A G2P checkpoint saved as g2p.safetensors beside the release is the caller's own."),
               release: "ljspeech",
               source: .hub(NFKMLXFastSpeech2.voiceReleaseRepo,
                            files: files(required: ["config.json", "vocab.json"], weights: ["pytorch_model.bin"])))

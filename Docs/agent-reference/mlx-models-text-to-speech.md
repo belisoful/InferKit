@@ -170,9 +170,18 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `sequenceIdentifiers(for:)`, which appends the vocabulary's `<sos/eos>` when the vocabulary holds it; a
   hand-chained vocabulary without it adds nothing. The parity test feeds the net its ids directly and is
   unchanged. Test: `NFKMLXVoiceBackendTests.testASpokenSequenceEndsWithTheEndOfSequenceId`.
-  The registry's `fastspeech2-voice` build reads a G2P checkpoint as `g2p.safetensors` in the release
-  directory, which the release does not include, so a catalog download alone does not build; the
-  catalog's prompt help says so.
+  **A release directory alone builds (2026-12-08).** The release (`espnet/fastspeech2_conformer_with_hifigan`
+  at `7c7b76cc`: `config.json`, `vocab.json`, `pytorch_model.bin`, the tokenizer configs) holds no
+  phonemizer; its `FastSpeech2ConformerTokenizer` calls the separate `g2p_en` package and reads only
+  `vocab.json` from the release, and the acoustic model reads phoneme ids alone. No `NFKMLXNeuralG2P`
+  checkpoint is published. `NFKMLXFastSpeech2.voiceBackend(directoryURL:)` (`@objc voiceBackendWithDirectoryURL:error:`),
+  which `register()` builds through, phonemizes text through `g2p.safetensors` when the directory holds
+  one; otherwise `NFKMLXVoiceSymbols` reads the prompt as the vocabulary's symbols separated by white
+  space (the special `<…>` entries excluded) and fails any other prompt with a message naming
+  `g2p.safetensors` and `voiceBackendWithDirectoryURL:phonemizer:`. The registry used to require the file,
+  so a catalog download alone did not build. Tests:
+  `NFKMLXVoiceBackendTests.testAReleaseWithoutAG2PCheckpointSpeaksItsPhonemeSymbols`,
+  `testAReleaseWithAG2PCheckpointPhonemizesText`.
 - `NFKMLXKokoro` / `NFKMLXKokoroNet` (`@objc`) — **Kokoro-82M**, a StyleTTS2 / iSTFTNet text-to-speech
   voice (hexgrad, Apache-2.0), a second TTS beside FastSpeech2 and the most popular on-device one. The
   pipeline: a **PL-BERT (Albert)** phoneme encoder (12 parameter-shared layers over a factorized 128-wide

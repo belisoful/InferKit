@@ -132,6 +132,57 @@ final class NFKMLXVoiceBackendTests: XCTestCase {
                                                                                parameters: [:])))
     }
 
+    // The release holds no phonemizer: a directory of its files alone reads the prompt as the vocabulary's
+    // phoneme symbols and refuses text, naming the G2P checkpoint it would need.
+    func testAReleaseWithoutAG2PCheckpointSpeaksItsPhonemeSymbols() throws {
+        try requireMLXRuntime()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("voice-release-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let voice = smallVoice()
+        let backend = try NFKMLXFastSpeech2.releaseBackend(voice, directoryURL: directory)
+
+        let spoken = try audio(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: " HH AH0\nL OW1 "],
+                                                                              parameters: [:])))
+        let read = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: try XCTUnwrap(spoken.fileURL))))
+        XCTAssertEqual(read.samples.count, voice.speak(phonemes: ["HH", "AH0", "L", "OW1"]).count)
+
+        for prompt in ["hello", "HH AH0 <unk>"] {
+            XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: prompt],
+                                                                                   parameters: [:]))) { error in
+                let message = (error as NSError).localizedDescription
+                XCTAssertTrue(message.contains("g2p.safetensors"), message)
+                XCTAssertTrue(message.contains("voiceBackendWithDirectoryURL:phonemizer:"), message)
+            }
+        }
+    }
+
+    // A G2P checkpoint beside the release phonemizes text.
+    func testAReleaseWithAG2PCheckpointPhonemizesText() throws {
+        try requireMLXRuntime()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("voice-release-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        MLXRandom.seed(43)
+        let trained = NFKMLXNeuralG2P()
+        try NFKMLXWeights.save(trained.model, to: directory.appendingPathComponent("g2p.safetensors"))
+        let voice = smallVoice()
+        let names = ["<unk>", "HH", "AH0", "L", "OW1"]
+        let symbols = trained.phonemes(for: "hello").map { id -> String in
+            guard let index = Int(id), index < names.count else { return id }
+            return names[index]
+        }
+        XCTAssertFalse(symbols.isEmpty)
+        guard !symbols.isEmpty else {
+            return
+        }
+
+        let backend = try NFKMLXFastSpeech2.releaseBackend(voice, directoryURL: directory)
+        let spoken = try audio(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"], parameters: [:])))
+        let read = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: try XCTUnwrap(spoken.fileURL))))
+        XCTAssertEqual(read.samples.count, voice.speak(phonemes: symbols).count)
+    }
+
     func testTheRegistryRefusesAMissingVoiceDirectory() throws {
         NFKMLXFastSpeech2.register()
         XCTAssertThrowsError(try NFKMLXModelRegistry.backend(named: NFKMLXFastSpeech2.voiceModelName, weightsURL: nil))
