@@ -22,6 +22,38 @@ final class NFKMLXGraniteSpeechTests: XCTestCase {
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
     }
 
+    // MARK: Prompt and reply length
+
+    func testTheSystemTurnCarriesTodaysDateAsTheTemplateWritesIt() throws {
+        let date = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 5, hour: 12)))
+        XCTAssertEqual(NFKMLXGraniteSpeechBackend.systemPrompt(on: date),
+                       "Knowledge Cutoff Date: April 2024.\nToday's Date: March 05, 2026.\n"
+                           + "You are Granite, developed by IBM. You are a helpful AI assistant.")
+    }
+
+    // The prompt rendered back to text through a character-per-id encoder is the chat template's output:
+    // every turn closes with `<|end_of_text|>` and a newline, and `<|audio|>` repeats once per audio position.
+    func testThePromptIsTheChatTemplatesRendering() {
+        let specials = [-1: "<|start_of_role|>", -2: "<|end_of_role|>", -3: "<|end_of_text|>", -4: "<|audio|>"]
+        let tokens = NFKMLXGraniteSpeechBackend.promptTokens(
+            system: "SYS", instruction: "INSTR", audioCount: 2, audioToken: -4, startOfRole: -1, endOfRole: -2,
+            endOfText: -3, encode: { $0.unicodeScalars.map { Int($0.value) } })
+        let rendered = tokens.map { specials[$0] ?? String(UnicodeScalar(UInt8($0))) }.joined()
+        XCTAssertEqual(rendered, "<|start_of_role|>system<|end_of_role|>SYS<|end_of_text|>\n"
+                           + "<|start_of_role|>user<|end_of_role|><|audio|><|audio|>INSTR<|end_of_text|>\n"
+                           + "<|start_of_role|>assistant<|end_of_role|>")
+    }
+
+    func testAReplyRunsToTheCardsTwoHundredTokensAndReportsWhyItStopped() {
+        XCTAssertEqual(NFKMLXGraniteSpeechBackend.tokenLimit(for: NFKInferenceRequest(inputs: [:], parameters: [:])), 200)
+        let named = NFKInferenceRequest(inputs: [:], parameters: [NFKParameterMaxTokens: 7])
+        XCTAssertEqual(NFKMLXGraniteSpeechBackend.tokenLimit(for: named), 7)
+        let stopped = NFKMLXGraniteSpeechBackend.outputs(text: "hi", promptTokens: 30, cached: 0, produced: 6, limit: 7)
+        XCTAssertEqual(stopped[NFKOutputFinishReason] as? String, NFKFinishReasonStop)
+        let cut = NFKMLXGraniteSpeechBackend.outputs(text: "hi", promptTokens: 30, cached: 0, produced: 7, limit: 7)
+        XCTAssertEqual(cut[NFKOutputFinishReason] as? String, NFKFinishReasonLength)
+    }
+
     private func cosine(_ mine: MLXArray, _ reference: MLXArray) -> Float {
         eval(mine)
         let a = mine.reshaped([-1]).asArray(Float.self), b = reference.reshaped([-1]).asArray(Float.self)

@@ -468,10 +468,20 @@ public final class NFKMLXVoice {
         return phonemes.map { vocabulary[$0] ?? unknown }
     }
 
+    /// The symbol the release's tokenizer closes every sequence with.
+    static let endOfSequenceSymbol = "<sos/eos>"
+
+    /// The ids the acoustic model reads for a phoneme sequence: the vocabulary's ids, closed by
+    /// `<sos/eos>` as the reference tokenizer closes them. A vocabulary without the symbol adds nothing.
+    func sequenceIdentifiers(for phonemes: [String]) -> [Int] {
+        identifiers(for: phonemes) + (vocabulary[Self.endOfSequenceSymbol].map { [$0] } ?? [])
+    }
+
     /// Phoneme symbols (the release's ARPAbet-with-stress set) → mono samples in `-1...1` at
-    /// ``sampleRate``.
+    /// ``sampleRate``. The sequence is closed by the vocabulary's `<sos/eos>`, which the acoustic model
+    /// was trained to read after the last phoneme.
     public func speak(phonemes: [String]) -> [Float] {
-        let ids = identifiers(for: phonemes)
+        let ids = sequenceIdentifiers(for: phonemes)
         let (mel, _, _, _, _) = acoustic.generate(
             MLXArray(ids.map { Int32($0) }).reshaped([1, ids.count]))
         let wave = vocoder.waveform(mel)
@@ -485,7 +495,7 @@ public final class NFKMLXVoice {
         let holder = NFKMLXVoiceHolder(self)
         return NFKMLXSpeechBackend(
             identifier: "fastspeech2-voice",
-            configuration: NFKMLXSpeechConfiguration(sampleRate: Self.sampleRate)) { text, _ in
+            configuration: NFKMLXSpeechConfiguration(sampleRate: Self.sampleRate, hasFixedRate: true)) { text, _ in
             let samples = holder.voice.speak(phonemes: phonemize(text))
             return samples.withUnsafeBufferPointer { MLXArray($0, [samples.count]) }
         }

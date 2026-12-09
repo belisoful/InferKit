@@ -5,7 +5,8 @@
 //  A speech-to-text backend for Canary-1B-v2. Raw audio becomes the FastConformer's normalized log-mel
 //  features (the Parakeet front end, reused), the encoder turns them into frames, and the Transformer
 //  decoder generates the transcription from a task prompt built out of control tokens. Greedy,
-//  re-decoding the growing sequence each step (the clip is short).
+//  re-decoding the growing sequence each step. A recording of 40 seconds or more is read in overlapping
+//  chunks whose transcripts are merged, as NeMo reads one file.
 //
 //  The prompt is Canary's ASR turn: `<|startofcontext|><|startoftranscript|><|emo:undefined|>
 //  <|src|><|tgt|><|pnc|><|noitn|><|notimestamp|><|nodiarize|>`. A source language equal to the target
@@ -71,8 +72,8 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
                 guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
                 let matched = NFKMLXAudioRate.matched(samples, from: rate, to: holder.net.configuration.sampleRate)
                 let prompt = holder.tokenizer.transcriptionPrompt(source: source, target: target, punctuation: true)
-                let ids = holder.net.recognize(matched, prompt: prompt)
-                let text = holder.tokenizer.text(for: ids)
+                let hours = holder.net.recognizeRecording(matched, prompt: prompt)
+                let text = hours.map { holder.tokenizer.text(for: $0) }.joined(separator: " ")
                 job.finish(with: NFKInferenceResult(outputs: [NFKOutputText: text]))
             } catch {
                 job.finish(withError: error as NSError)

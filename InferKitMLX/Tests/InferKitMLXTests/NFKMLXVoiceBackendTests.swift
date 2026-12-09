@@ -82,6 +82,20 @@ final class NFKMLXVoiceBackendTests: XCTestCase {
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [:])))
     }
 
+    func testASpokenSequenceEndsWithTheEndOfSequenceId() throws {
+        try requireMLXRuntime()
+        let base = smallVoice()
+        let closed = NFKMLXVoice(acoustic: base.acoustic, vocoder: base.vocoder,
+                                 vocabulary: ["<unk>": 0, "HH": 1, "AH0": 2, "L": 3, "OW1": 4, "<sos/eos>": 77])
+        let spelled = NFKMLXVoice(acoustic: base.acoustic, vocoder: base.vocoder,
+                                  vocabulary: ["<unk>": 0, "HH": 1, "AH0": 2, "L": 3, "OW1": 4, "END": 77])
+        let hello = ["HH", "AH0", "L", "OW1"]
+        XCTAssertEqual(closed.sequenceIdentifiers(for: hello), [1, 2, 3, 4, 77])
+        XCTAssertEqual(base.sequenceIdentifiers(for: hello), [1, 2, 3, 4], "a vocabulary without the symbol adds nothing")
+        XCTAssertEqual(closed.speak(phonemes: hello), spelled.speak(phonemes: hello + ["END"]),
+                       "the acoustic model reads the phonemes and then id 77")
+    }
+
     func testAG2PCheckpointLoadsThroughTheObjectiveCFactoryAndNamesTheVoicesSymbols() throws {
         try requireMLXRuntime()
         MLXRandom.seed(43)

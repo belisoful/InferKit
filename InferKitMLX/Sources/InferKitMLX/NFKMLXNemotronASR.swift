@@ -213,10 +213,17 @@ final class NFKNemotronASRFrontEnd {
 
 // MARK: - Subsampling
 
+/// Whether the chunk a stream is encoding is its last, so the causal convolutions close the time axis
+/// with the clip's back padding.
+enum NFKNemotronASRStreamEnd {
+    @TaskLocal static var isFinalChunk = false
+}
+
 /// A stride-2 causal convolution over the `(time, mel)` plane: two frames and two bins of zeros at the
 /// front and one of each at the back. In a stream the time axis instead reads the one input frame the
 /// chunk before ended with, two zero frames on the first chunk, and no frame at the back; with chunks of
-/// the release's geometry that is the clip's padding.
+/// the release's geometry that is the clip's padding. A stream's last chunk takes the frame at the back,
+/// which is where the clip's padding closes the recording.
 final class NFKNemotronASRCausalConv2d: Module {
     @ParameterInfo(key: "weight") var weight: MLXArray
     @ParameterInfo(key: "bias") var bias: MLXArray
@@ -238,8 +245,11 @@ final class NFKNemotronASRCausalConv2d: Module {
         var h = MLX.padded(x, widths: [IntOrPair(0), IntOrPair(0), IntOrPair((front, back)), IntOrPair(0)], mode: .constant)
         if NFKMLXStreamCarry.current != nil {
             let (joined, previous) = NFKMLXStreamCarry.history(h, keep: kernel - stride, axis: 1, owner: self)
-            h = previous > 0 ? joined
-                : MLX.padded(joined, widths: [IntOrPair(0), IntOrPair((front, 0)), IntOrPair(0), IntOrPair(0)], mode: .constant)
+            let closing = NFKNemotronASRStreamEnd.isFinalChunk ? back : 0
+            let opening = previous > 0 ? 0 : front
+            h = opening + closing == 0 ? joined
+                : MLX.padded(joined, widths: [IntOrPair(0), IntOrPair((opening, closing)), IntOrPair(0), IntOrPair(0)],
+                             mode: .constant)
         } else {
             h = MLX.padded(h, widths: [IntOrPair(0), IntOrPair((front, back)), IntOrPair(0), IntOrPair(0)], mode: .constant)
         }
@@ -958,6 +968,18 @@ public final class NFKMLXNemotronASR: NSObject {
 
 // MARK: - Backend
 
+/// The request-parameter keys a Nemotron ASR live stream reads beyond the shared ones.
+///
+/// Introduced in InferKit 0.4.0.
+@objc(NFKMLXNemotronASRParameterKey)
+public final class NFKMLXNemotronASRParameterKey: NSObject {
+    /// Whether a live unit ends the audio (`NSNumber` boolean). The stream transcribes the frames its last
+    /// whole chunk left, up to about 1.1 seconds of audio that would otherwise wait for a chunk the source
+    /// never completes, and the next unit starts a new transcription. The unit carries the last samples
+    /// under `NFKInputAudio`, or no audio. Introduced in InferKit 0.4.0.
+    @objc public static let endOfStream = "NFKMLXParameterEndOfStream"
+}
+
 private final class NFKNemotronASRHolder: @unchecked Sendable {
     let net: NFKMLXNemotronASRNet
     let tokenizer: NFKMLXNemotronASRTokenizer
@@ -971,6 +993,7 @@ private final class NFKNemotronASRHolder: @unchecked Sendable {
 /// when a clip is at another rate) → the transcript under `NFKOutputText` and one `NFKAudioSegment` per
 /// token under `NFKOutputSegments`, timed at its 80 ms encoder frame. A request sets the lookahead under
 /// ``NFKMLXGenerationParameterKey/lookaheadFrames``. Its live stream transcribes a source chunk by chunk.
+/// A unit that sets ``NFKMLXNemotronASRParameterKey/endOfStream`` transcribes what the last chunk left.
 @objc(NFKMLXNemotronASRBackend)
 public final class NFKMLXNemotronASRBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKNemotronASRHolder
@@ -1055,6 +1078,13 @@ public final class NFKMLXNemotronASRBackend: NSObject, NFKInferenceBackend {
     /// token under `NFKOutputSegments`, timed from the stream's start. The tokens are final. The lookahead
     /// is the stream's parameter ``NFKMLXGenerationParameterKey/lookaheadFrames``. A unit at another rate
     /// or channel count fails with `kNFKError_InferenceUnsupported`. Introduced in InferKit 0.4.0.
+    ///
+    /// @discussion A chunk is up to 1.12 seconds, so the audio after the last whole chunk waits for
+    /// samples that never arrive once the source ends. A unit whose parameters set
+    /// ``NFKMLXNemotronASRParameterKey/endOfStream`` ends the audio: its samples, if it carries any, join
+    /// the stream, the remaining frames run as one short chunk, and its result holds their tokens. The
+    /// stream's tokens are then the clip forward's over the same samples. The next unit starts a new
+    /// transcription.
     @objc(openLiveStreamWithParameters:error:)
     public func openLiveStream(parameters: [String: Any]?) throws -> any NFKLiveStream {
         let net = holder.net
@@ -1063,15 +1093,24 @@ public final class NFKMLXNemotronASRBackend: NSObject, NFKInferenceBackend {
         let lookahead = try Self.lookahead(parameters, configuration: configuration)
         var state = NFKNemotronASRStreamState(configuration, lookahead: lookahead)
         return NFKBlockLiveStream(parameters: parameters, unitHandler: { unit, errorPointer in
-            switch NFKMLXLiveAudio.monoSamples(unit, sampleRate: configuration.sampleRate) {
-            case .failure(let error):
-                errorPointer?.pointee = error
-                return nil
-            case .success(let samples):
-                let atStart = !state.hasEmitted
-                let tokens = Self.stream(samples, net: net, state: state)
-                return Self.result(tokens, tokenizer: tokenizer, configuration: configuration, atStart: atStart)
+            let ends = (unit.parameter(forKey: NFKMLXNemotronASRParameterKey.endOfStream) as? NSNumber)?.boolValue ?? false
+            var samples: [Float] = []
+            if !ends || unit.input(forKey: NFKInputAudio) != nil {
+                switch NFKMLXLiveAudio.monoSamples(unit, sampleRate: configuration.sampleRate) {
+                case .failure(let error):
+                    errorPointer?.pointee = error
+                    return nil
+                case .success(let unitSamples):
+                    samples = unitSamples
+                }
             }
+            let atStart = !state.hasEmitted
+            var tokens = Self.stream(samples, net: net, state: state)
+            if ends {
+                tokens += Self.finish(net: net, state: state)
+                state = NFKNemotronASRStreamState(configuration, lookahead: lookahead)
+            }
+            return Self.result(tokens, tokenizer: tokenizer, configuration: configuration, atStart: atStart)
         }, resetHandler: { state = NFKNemotronASRStreamState(configuration, lookahead: lookahead) },
            closeHandler: { state = NFKNemotronASRStreamState(configuration, lookahead: lookahead) })
     }
@@ -1090,6 +1129,41 @@ public final class NFKMLXNemotronASRBackend: NSObject, NFKInferenceBackend {
             state.hasEmitted = true
         }
         return tokens
+    }
+
+    /// Transcribes what the stream's last whole chunk left and returns the tokens it emitted: the frames
+    /// the end of the audio completes, as one short chunk whose convolutions close the time axis as the
+    /// clip's padding does. With ``stream(_:net:state:)`` before it, the stream's tokens are the clip
+    /// forward's over the same samples.
+    static func finish(net: NFKMLXNemotronASRNet, state: NFKNemotronASRStreamState) -> [NFKMLXNemotronASRNet.Token] {
+        var tokens: [NFKMLXNemotronASRNet.Token] = []
+        for encoded in finishEncoding(net: net, state: state) {
+            tokens += net.decode(encoded: encoded, state: state.decoding)
+        }
+        if !tokens.isEmpty {
+            state.hasEmitted = true
+        }
+        return tokens
+    }
+
+    /// The encoder frames of what the stream's last whole chunk left, chunk by chunk: the whole chunks the
+    /// end of the audio completes, then the frames after them as one short chunk.
+    static func finishEncoding(net: NFKMLXNemotronASRNet, state: NFKNemotronASRStreamState) -> [MLXArray] {
+        state.finishFrames(frontEnd: net.frontEnd)
+        var frames: [MLXArray] = []
+        while let chunk = state.takeChunk() {
+            let encoded = state.carry.streaming { net.encoder(chunk, lookahead: nil) }
+            state.carry.evaluate([encoded])
+            frames.append(encoded)
+        }
+        if let chunk = state.takeRemainder() {
+            let encoded = NFKNemotronASRStreamEnd.$isFinalChunk.withValue(true) {
+                state.carry.streaming { net.encoder(chunk, lookahead: nil) }
+            }
+            state.carry.evaluate([encoded])
+            frames.append(encoded)
+        }
+        return frames
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
@@ -1162,6 +1236,44 @@ final class NFKNemotronASRStreamState {
             signal.removeFirst(keepFrom - firstSample)
             firstSample = keepFrom
         }
+    }
+
+    /// Computes the frames the end of the audio completes: every frame centered inside the samples, with
+    /// zeros past the last one, up to the `⌊samples / hop⌋` frames a clip of the same samples has.
+    func finishFrames(frontEnd: NFKNemotronASRFrontEnd) {
+        let size = configuration.fftSize, hop = configuration.hopSamples, half = size / 2
+        let total = firstSample + signal.count
+        let count = total / hop - framesComputed
+        guard count > 0 else {
+            return
+        }
+        var rows = [Float](repeating: 0, count: count * size)
+        for frame in 0 ..< count {
+            let center = (framesComputed + frame) * hop
+            for offset in 0 ..< size {
+                let index = center - half + offset
+                if index >= firstSample && index < total {
+                    rows[frame * size + offset] = signal[index - firstSample]
+                }
+            }
+        }
+        framesComputed += count
+        pending.append(frontEnd.logMel(frames: MLXArray(rows, [count, size])))
+        pendingCount += count
+    }
+
+    /// The frames waiting for a whole chunk `[1, frames, mels]`, taken as the stream's last chunk, or nil
+    /// when none wait.
+    func takeRemainder() -> MLXArray? {
+        guard pendingCount > 0 else {
+            return nil
+        }
+        let chunk = concatenated(pending, axis: 0)
+        let count = pendingCount
+        pending = []
+        pendingCount = 0
+        chunksTaken += 1
+        return chunk.reshaped([1, count, configuration.mels])
     }
 
     /// The next whole chunk of log-mel frames `[1, frames, mels]`, or nil while one is still filling.

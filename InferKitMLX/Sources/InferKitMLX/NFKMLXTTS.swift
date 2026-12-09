@@ -120,9 +120,11 @@ public final class NFKMLXTTS: @unchecked Sendable {
         return waveform.reshaped([waveform.shape[1]])
     }
 
-    /// A speech backend that renders text to a WAV file at `sampleRate`.
+    /// A speech backend that renders text to a WAV file. `sampleRate` is the rate the vocoder generates
+    /// at; a request that names another rate under `NFKParameterSampleRate` receives the speech resampled.
     public func makeSpeechBackend(sampleRate: Int = 22050) -> NFKMLXSpeechBackend {
-        NFKMLXSpeechBackend(identifier: "tts", configuration: NFKMLXSpeechConfiguration(sampleRate: sampleRate)) { text, _ in
+        let configuration = NFKMLXSpeechConfiguration(sampleRate: sampleRate, hasFixedRate: true)
+        return NFKMLXSpeechBackend(identifier: "tts", configuration: configuration) { text, _ in
             self.synthesize(text)
         }
     }

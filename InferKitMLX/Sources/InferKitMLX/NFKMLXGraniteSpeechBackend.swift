@@ -127,8 +127,29 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
 
     /// Granite's role markers, fixed in its tokenizer.
     private let startOfRole = 49152, endOfRole = 49153
-    private let systemPrompt = "Knowledge Cutoff Date: April 2024.\nYou are Granite, developed by IBM. "
-        + "You are a helpful AI assistant."
+
+    /// The system turn the release's chat template writes when a conversation supplies none: the knowledge
+    /// cutoff, the date as `strftime("%B %d, %Y")` prints it in local time, and the model's identity.
+    static func systemPrompt(on date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "MMMM dd, yyyy"
+        return "Knowledge Cutoff Date: April 2024.\nToday's Date: \(formatter.string(from: date)).\n"
+            + "You are Granite, developed by IBM. You are a helpful AI assistant."
+    }
+
+    /// One transcription turn as the release's chat template renders it: a system turn, a user turn of the
+    /// clip's audio positions and the instruction, each closed by `<|end_of_text|>` and a newline, and the
+    /// opening of the assistant's turn.
+    static func promptTokens(system: String, instruction: String, audioCount: Int, audioToken: Int,
+                             startOfRole: Int, endOfRole: Int, endOfText: Int, encode: (String) -> [Int]) -> [Int] {
+        let turnEnd = [endOfText] + encode("\n")
+        var tokens = [startOfRole] + encode("system") + [endOfRole] + encode(system) + turnEnd
+        tokens += [startOfRole] + encode("user") + [endOfRole]
+        tokens += Array(repeating: audioToken, count: audioCount) + encode(instruction) + turnEnd
+        tokens += [startOfRole] + encode("assistant") + [endOfRole]
+        return tokens
+    }
     private let defaultInstruction = "can you transcribe the speech into a written format?"
 
     /// One generation at a time: a run moves a conversation's cache through the shared decoder.
@@ -176,7 +197,25 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedParameterKeys: Set<String> { [NFKParameterMaxTokens, NFKParameterConversationKey] }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage] }
+    @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason] }
+
+    /// The tokens a reply runs to when a request names no `NFKParameterMaxTokens`: the release card's
+    /// example generates up to 200.
+    static let defaultMaximumTokens = 200
+
+    /// The most tokens `request` lets the decoder write.
+    static func tokenLimit(for request: NFKInferenceRequest) -> Int {
+        let requested = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
+        return max(requested ?? defaultMaximumTokens, 0)
+    }
+
+    /// A run's outputs: the text, the usage, and whether the reply ended its turn or reached `limit`.
+    static func outputs(text: String, promptTokens: Int, cached: Int, produced: Int, limit: Int) -> [String: Any] {
+        [NFKOutputText: text,
+         NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens, cachedTokens: cached,
+                                             outputTokens: produced, reasoningTokens: nil),
+         NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced, limit: limit)]
+    }
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
@@ -195,10 +234,9 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
         let holder = self.holder
         let audioToken = self.audioToken, stopToken = self.stopToken
         let startOfRole = self.startOfRole, endOfRole = self.endOfRole
-        let systemPrompt = self.systemPrompt
+        let systemPrompt = Self.systemPrompt(on: Date())
         let instruction = request.prompt ?? defaultInstruction
-        var maximumTokens = 200
-        if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber { maximumTokens = value.intValue }
+        let limit = Self.tokenLimit(for: request)
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
@@ -208,20 +246,16 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
                 let audio = holder.net.audioEmbeddings(features)
                 let audioCount = audio.dim(1)
 
-                func encode(_ text: String) -> [Int] { holder.tokenizer.encode(text).map(\.intValue) }
-                var tokens = [startOfRole] + encode("system") + [endOfRole] + encode(systemPrompt) + [stopToken]
-                tokens += [startOfRole] + encode("user") + [endOfRole]
-                tokens += Array(repeating: audioToken, count: audioCount) + encode(instruction) + [stopToken]
-                tokens += [startOfRole] + encode("assistant") + [endOfRole]
+                let tokens = Self.promptTokens(
+                    system: systemPrompt, instruction: instruction, audioCount: audioCount, audioToken: audioToken,
+                    startOfRole: startOfRole, endOfRole: endOfRole, endOfText: stopToken,
+                    encode: { holder.tokenizer.encode($0).map(\.intValue) })
 
                 let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                                           request: request, limit: max(maximumTokens, 0), stop: stopToken)
+                                                           request: request, limit: limit, stop: stopToken)
                 let text = holder.tokenizer.decode(produced.map { NSNumber(value: $0) })
-                job.finish(with: NFKInferenceResult(outputs: [
-                    NFKOutputText: text,
-                    NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: tokens.count, cachedTokens: cached,
-                                                        outputTokens: produced.count, reasoningTokens: nil),
-                ]))
+                job.finish(with: NFKInferenceResult(outputs: Self.outputs(
+                    text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit)))
             } catch {
                 job.finish(withError: error as NSError)
             }

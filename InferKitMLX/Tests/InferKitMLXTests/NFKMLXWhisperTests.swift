@@ -135,6 +135,91 @@ final class NFKMLXWhisperTests: XCTestCase {
         XCTAssertEqual(result.text, net.transcribe(mel).map(String.init).joined(separator: " "))
     }
 
+    // MARK: Direct factories
+
+    /// A vocabulary of 50 ids laid out as a release's: text below `<|endoftext|>` at 30,
+    /// `<|startoftranscript|>` at 31, five language tokens (32...36), `<|translate|>` and `<|transcribe|>`
+    /// at 37 and 38, `<|notimestamps|>` at 42, and the timestamps from 43.
+    private func multilingualConfiguration() -> NFKMLXWhisperConfiguration {
+        var configuration = tinyConfiguration()
+        configuration.endToken = 30
+        configuration.suppressFrom = 31
+        configuration.promptTokens = [31, 32, 38, 42]
+        configuration.timestampBegin = 43
+        configuration.maxInitialTimestampIndex = 3
+        return configuration
+    }
+
+    func testEveryDirectFactoryBuildsAWholeRecordingBackend() throws {
+        try requireMLXRuntime()
+        let built: [any NFKInferenceBackend] = [
+            try NFKMLXWhisper.backend(weightsURL: nil),
+            try NFKMLXWhisper.backend(weightsURL: nil, tokenizer: nil, timestamps: true),
+            try NFKMLXWhisper.backend(variant: .base, weightsURL: nil, precision: .checkpoint),
+            try XCTUnwrap(NFKMLXWhisperProvider.makeInferenceBackend()),
+        ]
+        let whole: Set<String> = [NFKMLXGenerationParameterKey.timestamps, NFKParameterSourceLanguage,
+                                  NFKMLXGenerationParameterKey.speechTask]
+        for backend in built {
+            let whisper = try XCTUnwrap(backend as? NFKMLXWhisperBackend)
+            XCTAssertTrue(whisper.transcribesWholeRecording, whisper.backendIdentifier)
+            XCTAssertEqual(whisper.supportedParameterKeys, whole)
+            XCTAssertEqual(whisper.supportedOutputKeys, [NFKOutputText, NFKOutputSegments, NFKOutputLanguage])
+        }
+    }
+
+    func testADirectBuildTranscribesPastThirtySecondsInTheLanguageItDetects() throws {
+        try requireMLXRuntime()
+        // Most random toy nets repeat `<|notimestamps|>`, which the transcript drops; this seed writes text
+        // in both windows and detects a language other than the configuration's English and Spanish.
+        MLXRandom.seed(7)
+        let backend = try NFKMLXWhisper.backend(configuration: multilingualConfiguration(), weightsURL: nil, tokenizer: nil,
+                                                timestamps: false, precision: .checkpoint, identifier: "whisper-test")
+        let wave = NFKMLXWaveFile.data(samples: (0 ..< 40 * 16000).map { 0.1 * sinf(Float($0) * 0.05) }, sampleRate: 16000)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
+        let ids: ([Int]) -> String = { $0.map(String.init).joined(separator: " ") }
+        let words: ([Int]) -> String = { ids($0.filter { $0 < 43 }) }
+        let whole = backend.net.transcribeRecording(clip.samples, timestamps: false, decodeText: ids)
+        XCTAssertFalse(whole.tokens.isEmpty)
+        XCTAssertNotEqual(whole.language, 32)
+        XCTAssertEqual(result.text, words(whole.tokens), "the reference's whole-file decode, window after window")
+        let detected = try XCTUnwrap(whole.language)
+        XCTAssertTrue(backend.net.languageTokens.contains(detected))
+        XCTAssertEqual(result.output(forKey: NFKOutputLanguage) as? String, NFKMLXWhisper.languageCodes[detected - 32],
+                       "the language is the one the model detects, not the configuration's")
+        XCTAssertNil(result.output(forKey: NFKOutputFinishReason), "nothing of a whole recording is cut")
+
+        let named = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave],
+                                                                       parameters: [NFKParameterSourceLanguage: "es"]))
+        let spanish = backend.net.transcribeRecording(clip.samples, timestamps: false, language: 35, decodeText: ids)
+        XCTAssertEqual(named.text, words(spanish.tokens), "a request names the language")
+        XCTAssertEqual(named.output(forKey: NFKOutputLanguage) as? String, "es")
+    }
+
+    func testASingleWindowReportsWhetherItReachedItsTokenLimit() throws {
+        try requireMLXRuntime()
+        let wave = NFKMLXWaveFile.data(samples: [Float](repeating: 0.1, count: 1600), sampleRate: 16000)
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave])
+        let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
+        let mel = NFKMLXMel.logMel(NFKMLXWhisperBackend.thirtySeconds(clip.samples, sampleRate: 16000), sampleRate: 16000, nMels: 80)
+
+        let net = NFKMLXWhisper.makeNet(tinyConfiguration())
+        let sampled = net.transcribe(mel).count
+        let plain = try NFKMLXWhisperBackend(net: net, tokenizer: nil).runInference(for: request)
+        XCTAssertEqual(plain.output(forKey: NFKOutputFinishReason) as? String,
+                       sampled < net.configuration.maxTokens ? NFKFinishReasonStop : NFKFinishReasonLength)
+
+        // With the end of text inside the masked range the decode can only end at its limit.
+        var endless = tinyConfiguration()
+        endless.endToken = 49
+        endless.suppressFrom = 49
+        let cut = try NFKMLXWhisperBackend(net: NFKMLXWhisper.makeNet(endless), tokenizer: nil).runInference(for: request)
+        XCTAssertEqual(cut.output(forKey: NFKOutputFinishReason) as? String, NFKFinishReasonLength)
+        XCTAssertEqual(cut.text?.split(separator: " ").count, endless.maxTokens)
+    }
+
     // MARK: The Hugging Face layout
 
     /// A transformers export is the same model under different keys, so renaming a checkpoint into

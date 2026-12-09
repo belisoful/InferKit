@@ -36,6 +36,15 @@ public final class NFKMLXChatterboxTTS {
     public static let encoderConditionSeconds = 6
     /// How much of the prompt conditions S3Gen (`DEC_COND_LEN`, at 24 kHz).
     public static let decoderConditionSeconds = 10
+    /// The text embedding's width in the multilingual release (`T3Config.multilingual`).
+    static let multilingualTextVocabulary = 2454
+
+    /// Whether the directory held the multilingual release: its T3 reads the multilingual vocabulary, so
+    /// the text takes the multilingual path and a language tag. The reference decides it the same way,
+    /// by the text embedding's width. Introduced in InferKit 0.4.0.
+    public var isMultilingual: Bool {
+        t3.configuration.textVocabulary == NFKMLXChatterboxTTS.multilingualTextVocabulary
+    }
 
     /// Loads `ve.safetensors` and, preferring the MULTILINGUAL file of each pair when the release
     /// carries it, `grapheme_mtl_merged_expanded_v1.json` over `tokenizer.json`,
@@ -188,6 +197,12 @@ extension NFKMLXChatterbox {
     /// with `NFKParameterTemperature`, `NFKParameterGuidanceScale`, and `NFKParameterSeed`, for that
     /// request only. A request that carries a WAV clip under `NFKInputVoiceReference`, an `NFKAudioAsset`
     /// or its data, speaks in the clip's voice instead.
+    ///
+    /// A directory that holds the multilingual release builds the multilingual model. Its requests name
+    /// the text's language under ``NFKMLXChatterboxParameterKey/language``, English when absent, and the
+    /// text takes the reference's multilingual path: lowercased, NFKD-normalized, rewritten for its
+    /// language, and tagged. The English release reads English text as written and refuses another
+    /// language.
     public static func speechBackend(directoryURL: URL, voiceURL: URL? = nil,
                                      exaggeration: Float = 0.5) throws -> NFKMLXSpeechBackend {
         let tts = try NFKMLXChatterboxTTS(directoryURL: directoryURL)
@@ -202,13 +217,16 @@ extension NFKMLXChatterbox {
                                                        exaggeration: exaggeration)
         }
         let holder = NFKChatterboxHolder(tts, conditionals: conditionals, exaggeration: exaggeration)
+        let multilingual = tts.isMultilingual
         return NFKMLXSpeechBackend(identifier: "chatterbox",
-                                   configuration: NFKMLXSpeechConfiguration(sampleRate: tts.sampleRate),
-                                   parameterKeys: requestParameterKeys, inputKeys: [NFKInputVoiceReference]) { text, _, request in
-            MLXArray(holder.tts.synthesize(text: text,
-                                           conditionals: NFKMLXChatterbox.conditionals(try holder.conditionals(for: request),
-                                                                                       for: request),
-                                           t3Options: NFKMLXChatterbox.samplingOptions(for: request)))
+                                   configuration: NFKMLXSpeechConfiguration(sampleRate: tts.sampleRate, hasFixedRate: true),
+                                   parameterKeys: requestParameterKeys(multilingual: multilingual),
+                                   inputKeys: [NFKInputVoiceReference]) { text, _, request in
+            let language = try NFKMLXChatterbox.language(for: request, multilingual: multilingual)
+            let voice = NFKMLXChatterbox.conditionals(try holder.conditionals(for: request), for: request)
+            return MLXArray(holder.tts.synthesize(text: text, conditionals: voice,
+                                                  t3Options: NFKMLXChatterbox.samplingOptions(for: request),
+                                                  language: language))
         }
     }
 

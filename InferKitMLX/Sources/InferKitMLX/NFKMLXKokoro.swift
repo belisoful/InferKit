@@ -1011,13 +1011,82 @@ extension NFKMLXKokoroNet {
     /// Synthesizes a waveform from a phoneme string and a voicepack. The phonemes are mapped to ids by
     /// `vocab` (per Unicode scalar, as the reference iterates), wrapped in the boundary token 0, and the
     /// style is the voicepack row for the phoneme count.
+    ///
+    /// @discussion The model reads at most ``NFKMLXKokoro/phonemeLimit(positions:)`` phonemes at once: its
+    /// position table holds that many and the two boundary tokens. A longer string is spoken in the
+    /// pieces ``NFKMLXKokoro/phonemeChunks(_:limit:)`` cuts, each with the style row of its own length,
+    /// and the pieces' waveforms are joined in order.
     public func synthesize(phonemes: String, voice: MLXArray, vocab: [String: Int]) -> MLXArray {
+        let limit = NFKMLXKokoro.phonemeLimit(positions: config.maxPositions)
+        let pieces = NFKMLXKokoro.phonemeChunks(phonemes, limit: limit)
+        guard pieces.count > 1 else {
+            return synthesize(piece: pieces.first ?? phonemes, voice: voice, vocab: vocab)
+        }
+        return concatenated(pieces.map { synthesize(piece: $0, voice: voice, vocab: vocab) }, axis: 0)
+    }
+
+    /// One pass over a phoneme string the position table holds.
+    private func synthesize(piece phonemes: String, voice: MLXArray, vocab: [String: Int]) -> MLXArray {
         let tokens = phonemes.unicodeScalars.compactMap { vocab[String($0)] }
         let ids = [0] + tokens + [0]
         let idArray = MLXArray(ids.map { Int32($0) }).reshaped([1, ids.count])
         let index = min(max(phonemes.unicodeScalars.count - 1, 0), voice.dim(0) - 1)
         let refS = voice[index]                                           // [1, 256]
         return synthesize(ids: idArray, refS: refS)
+    }
+}
+
+extension NFKMLXKokoro {
+    /// The phonemes one pass reads: the position table less the two boundary tokens, 510 in the release.
+    static func phonemeLimit(positions: Int) -> Int { max(positions - 2, 1) }
+
+    /// The marks a long phoneme string is cut after, in the reference pipeline's order of preference:
+    /// the end of a sentence, then a clause, then a phrase.
+    static let chunkBreaks: [Set<Unicode.Scalar>] = [["!", ".", "?", "…"], [":", ";"], [",", "—"]]
+
+    /// The marks that stay with the break before them.
+    static let chunkBumps: Set<Unicode.Scalar> = [")", "”"]
+
+    /// A phoneme string in pieces of at most `limit` Unicode scalars, each trimmed of surrounding spaces.
+    ///
+    /// @discussion The reference model refuses a string past its position table, and its pipeline cuts
+    /// English text before that point (`KPipeline.waterfall_last`). The cut falls after the last sentence
+    /// mark within the limit, else the last clause mark, else the last phrase mark, else at the last space,
+    /// else at the limit. A closing bracket or quote directly after the mark stays with it.
+    static func phonemeChunks(_ phonemes: String, limit: Int) -> [String] {
+        var rest = Array(phonemes.unicodeScalars)
+        var pieces: [String] = []
+        func append(_ scalars: ArraySlice<Unicode.Scalar>) {
+            var view = String.UnicodeScalarView()
+            view.append(contentsOf: scalars)
+            let piece = String(view).trimmingCharacters(in: .whitespaces)
+            if !piece.isEmpty {
+                pieces.append(piece)
+            }
+        }
+        while rest.count > limit {
+            let cut = chunkEnd(rest, limit: limit)
+            append(rest[..<cut])
+            rest = Array(rest[cut...].drop { $0 == " " })
+        }
+        append(rest[...])
+        return pieces
+    }
+
+    /// Where the first piece of `scalars` ends, at most `limit` scalars in.
+    private static func chunkEnd(_ scalars: [Unicode.Scalar], limit: Int) -> Int {
+        let window = scalars[..<limit]
+        for marks in chunkBreaks {
+            guard let mark = window.lastIndex(where: { marks.contains($0) }) else {
+                continue
+            }
+            let bumped = mark + 1 < limit && chunkBumps.contains(scalars[mark + 1])
+            return mark + (bumped ? 2 : 1)
+        }
+        if let space = window.lastIndex(of: " "), space > 0 {
+            return space
+        }
+        return limit
     }
 }
 
@@ -1099,6 +1168,9 @@ extension NFKMLXKokoro {
         return try loadVoice(url: url)
     }
 
+    /// The rate Kokoro generates at. A request that names another rate receives the speech resampled.
+    static let speechConfiguration = NFKMLXSpeechConfiguration(sampleRate: 24000, hasFixedRate: true)
+
     /// Builds a text-to-speech backend from a Kokoro release directory. The backend reads a **phoneme**
     /// string under `NFKInputPrompt` (Kokoro's front end, misaki, is separate) and returns a 24 kHz
     /// waveform. `voiceName` names the voicepack under `voices/` it speaks in (e.g. `af_heart`); a request
@@ -1111,7 +1183,7 @@ extension NFKMLXKokoro {
         try loadWeights(into: net, from: directoryURL.appendingPathComponent("kokoro-v1_0.pth"))
         let holder = try NFKKokoroHolder(net, vocab: try loadVocab(directoryURL: directoryURL),
                                          directoryURL: directoryURL, defaultVoice: voiceName)
-        return NFKMLXSpeechBackend(identifier: "kokoro", configuration: NFKMLXSpeechConfiguration(sampleRate: 24000),
+        return NFKMLXSpeechBackend(identifier: "kokoro", configuration: speechConfiguration,
                                    parameterKeys: [NFKParameterVoice]) { phonemes, _, request in
             holder.net.synthesize(phonemes: phonemes, voice: try holder.voice(for: request), vocab: holder.vocab)
         }

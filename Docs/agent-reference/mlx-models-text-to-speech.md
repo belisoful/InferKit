@@ -111,6 +111,17 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   sentence enders include the CJK marks, so a line already closed by one of them takes no second Latin
   full stop. Without it, ja and zh each gained one trailing token.
   Language ids: `NFKMLXChatterbox.supportedLanguages`, the 23 the reference lists.
+  **The backend reads the language (2026-12-08).** `NFKMLXChatterbox.speechBackend(directoryURL:…)` builds the
+  multilingual model when the directory holds its files (`NFKMLXChatterboxTTS.isMultilingual`, the T3 text
+  embedding at 2454, which is how the reference tells them apart) and then reads
+  `NFKMLXChatterboxParameterKey.language` (`NFKMLXParameterChatterboxLanguage`), English when absent, and
+  passes it to `synthesize(text:conditionals:t3Options:language:)`, so the text takes the multilingual path
+  and its `[xx]` tag. The English release declares no language key and refuses any language but `en`.
+  The catalog's `chatterbox` entry lists the English files only, so its options carry no language. Not
+  ported from the multilingual reference: the installed package's `repetition_penalty` of 2.0 (upstream
+  1.2), its alignment-stream analyzer, and upstream's trim of the last token's audio. Tests:
+  `NFKMLXChatterboxParameterKeyTests.testTheLanguageKeyTagsTheTextOfAMultilingualBuild`,
+  `testALanguageTagOpensTheMultilingualText`.
 - `NFKMLXPhonemizer` (protocol) + two paths for the TTS text→phoneme front-end. `NFKMLXEspeakPhonemizer`
   (macOS only) shells out to a **system-installed** espeak-ng — InferKit does not bundle it (GPLv3);
   `Tools/espeak/install.sh` installs it and the phonemizer uses it only when present (`isInstalled`).
@@ -153,6 +164,15 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Whisper (real weights, at parity) transcribe it — with the universal vocoder Whisper hears
   "(indistinct)", with the paired one **" hello, world."** — which closes the loop TTS → audio → ASR
   entirely inside this package on released weights.
+  **The sequence ends with `<sos/eos>` (2026-12-08).** The release's transformers tokenizer
+  (`FastSpeech2ConformerTokenizer._tokenize`) drops spaces and appends its eos token, id 77, after the last
+  phoneme, and the acoustic model was trained on sequences closed that way. `NFKMLXVoice.speak` reads
+  `sequenceIdentifiers(for:)`, which appends the vocabulary's `<sos/eos>` when the vocabulary holds it; a
+  hand-chained vocabulary without it adds nothing. The parity test feeds the net its ids directly and is
+  unchanged. Test: `NFKMLXVoiceBackendTests.testASpokenSequenceEndsWithTheEndOfSequenceId`.
+  The registry's `fastspeech2-voice` build reads a G2P checkpoint as `g2p.safetensors` in the release
+  directory, which the release does not include, so a catalog download alone does not build; the
+  catalog's prompt help says so.
 - `NFKMLXKokoro` / `NFKMLXKokoroNet` (`@objc`) — **Kokoro-82M**, a StyleTTS2 / iSTFTNet text-to-speech
   voice (hexgrad, Apache-2.0), a second TTS beside FastSpeech2 and the most popular on-device one. The
   pipeline: a **PL-BERT (Albert)** phoneme encoder (12 parameter-shared layers over a factorized 128-wide
@@ -201,3 +221,20 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   355,479,286 bytes. The validation store's `IK_VAL_KOKORO/voices` holds all 54.
   `testKokoroSpeaksTheVoiceARequestNames` checks exactly that naming the default voice changes nothing
   and another voice speaks differently.
+- **Kokoro past 510 phonemes (2026-12-08).** The position table holds 512 ids, so `KModel.forward` refuses a
+  string past 510 phonemes and the two boundary tokens. `synthesize(phonemes:voice:vocab:)` cuts a longer
+  string with `NFKMLXKokoro.phonemeChunks(_:limit:)`, the character-level reading of `KPipeline.waterfall_last`:
+  after the last of `! . ? …` within the limit, else `: ;`, else `, —`, a `)` or `”` right after the mark
+  kept with it; else at the last space; else at the limit. Each piece speaks with the voicepack row of its own
+  length and the waveforms join in order. The reference pipeline splits English text by its tokens and
+  truncates other languages to 510 (kokoro 0.7.16); chunking every language is this port's choice, since the
+  backend reads phonemes and knows no language. Strings within 510 run as before, so the parity records are
+  unchanged. Tests: `NFKMLXKokoroChunkingTests`.
+- **The requested sample rate is a resample (2026-12-08).** `NFKMLXSpeechConfiguration.hasFixedRate` marks a
+  model that generates at its own rate: Kokoro and Chatterbox at 24 kHz, the FastSpeech2 voice and
+  `NFKMLXTTS` at their vocoder's rate. A request's `NFKParameterSampleRate` used to relabel the WAV
+  header over the same samples, which changed the speed and pitch; the backend now generates at the
+  model's rate and resamples with `NFKMLXAudioRate.matched` (the polyphase resampler). A closure backend
+  without the flag still generates at the requested rate. Tests:
+  `NFKMLXSpeechBackendTests.testAFixedRateModelIsResampledToTheRequestedRate`,
+  `testTheShippedVoicesDeclareTheirNativeRate`, `NFKMLXTTSTests.testTheSpeechBackendResamplesItsSpeechToARequestedRate`.

@@ -103,4 +103,35 @@ final class NFKMLXSpeechBackendTests: XCTestCase {
         let headerRate = UInt32(bytes[24]) | (UInt32(bytes[25]) << 8) | (UInt32(bytes[26]) << 16) | (UInt32(bytes[27]) << 24)
         XCTAssertEqual(headerRate, 16000, "and to the WAV header")
     }
+
+    func testAFixedRateModelIsResampledToTheRequestedRate() throws {
+        try requireMLXRuntime()
+        let tone = (0 ..< 24000).map { 0.4 * sinf(Float($0) * 0.05) }          // one second at 24 kHz
+        nonisolated(unsafe) var capturedRate = 0
+        let configuration = NFKMLXSpeechConfiguration(sampleRate: 24000, hasFixedRate: true)
+        let backend = NFKMLXSpeechBackend(configuration: configuration) { _, sampleRate in
+            capturedRate = sampleRate
+            return MLXArray(tone)
+        }
+        let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"], parameters: [NFKParameterSampleRate: 48000])
+        let asset = try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertEqual(capturedRate, 24000, "the model generates at its own rate")
+        XCTAssertEqual(asset.sampleRate, 48000)
+        XCTAssertEqual(asset.durationSeconds, 1, accuracy: 0.001, "the speech keeps its length, so its pitch and speed")
+        let written = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url)))
+        let expected = NFKMLXAudioRate.matched(tone, from: 24000, to: 48000)
+        XCTAssertEqual(written.sampleRate, 48000)
+        XCTAssertEqual(written.samples.count, expected.count)
+        let worst = zip(written.samples, expected).map { abs($0 - $1) }.max() ?? 1
+        XCTAssertLessThanOrEqual(worst, 1.0 / 32767 + 1e-6, "the generated waveform, resampled")
+    }
+
+    func testTheShippedVoicesDeclareTheirNativeRate() {
+        XCTAssertTrue(NFKMLXKokoro.speechConfiguration.hasFixedRate)
+        XCTAssertEqual(NFKMLXKokoro.speechConfiguration.sampleRate, 24000)
+        XCTAssertFalse(NFKMLXSpeechConfiguration().hasFixedRate, "a closure generates at the rate it is handed unless it says otherwise")
+    }
 }

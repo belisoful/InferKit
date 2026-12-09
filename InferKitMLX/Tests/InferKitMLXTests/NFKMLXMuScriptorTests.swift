@@ -381,6 +381,16 @@ final class NFKMLXMuScriptorTests: XCTestCase {
         XCTAssertGreaterThan(sequence.standardMIDIFileData().count, 22)
     }
 
+    // MARK: Chunks
+
+    func testEveryChunkIsPaddedToTheSegmentLength() {
+        let samples: [Float] = (1 ... 10).map(Float.init)
+        XCTAssertEqual(NFKMLXMuScriptorNet.chunks(samples, segment: 4),
+                       [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 0, 0]])
+        XCTAssertEqual(NFKMLXMuScriptorNet.chunks(Array(samples.prefix(8)), segment: 4), [[1, 2, 3, 4], [5, 6, 7, 8]])
+        XCTAssertEqual(NFKMLXMuScriptorNet.chunks([], segment: 3), [[0, 0, 0]])
+    }
+
     // MARK: Backend
 
     func testTheBackendReturnsAMIDISequence() throws {

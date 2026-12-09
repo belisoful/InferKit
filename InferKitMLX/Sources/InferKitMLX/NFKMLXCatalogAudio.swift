@@ -274,7 +274,7 @@ extension NFKMLXCatalogAudio {
         model(NFKMLXCanary.modelName, displayName: "Canary-1B-v2", family: "canary",
               summary: "NVIDIA's multitask speech model, which transcribes speech and translates it between English and 24 European languages.",
               tasks: [NFKModelTaskTranscription, NFKModelTaskTranslation],
-              inputs: [audioInput("A WAV recording of speech. The backend resamples it to 16 kHz.")],
+              inputs: [audioInput("A WAV recording of speech. The backend resamples it to 16 kHz. A recording of 40 seconds or more is read in chunks of 30 to 40 seconds that overlap by one second, and their transcripts are merged.")],
               outputs: [.output(NFKOutputText, required: true, title: "Text", help: "The transcript or the translation.")],
               parameters: [.option(NFKParameterSourceLanguage, kind: NFKModelOptionKindChoice, title: "Language",
                                    help: "The language spoken in the recording.", defaultValue: "en",
@@ -305,6 +305,12 @@ extension NFKMLXCatalogAudio {
         .output(NFKOutputUsage, required: true, title: "Usage", help: "The prompt and reply token counts.")
     }
 
+    /// Why an audio-text reply stopped.
+    static var audioTextFinishReason: NFKModelPort {
+        .output(NFKOutputFinishReason, title: "Finish reason",
+                help: "Why the reply stopped: stop at the end of its turn, or length at its token limit.")
+    }
+
     /// The conversation an audio-text request continues, whose cache a later request about the same clip reuses.
     static var audioTextConversationKey: NFKModelOption {
         .option(NFKParameterConversationKey, kind: NFKModelOptionKindText, title: "Conversation key",
@@ -318,8 +324,9 @@ extension NFKMLXCatalogAudio {
               inputs: [audioInput("A WAV recording of speech. The backend reads its first 30 seconds at 16 kHz."),
                        .input(NFKInputPrompt, title: "Language",
                               help: "The language code of the speech, such as en. English when absent.")],
-              outputs: [.output(NFKOutputText, required: true, title: "Transcript", help: "The transcript."), audioTextUsage],
-              parameters: [maximumTokens, audioTextConversationKey],
+              outputs: [.output(NFKOutputText, required: true, title: "Transcript", help: "The transcript."), audioTextUsage,
+                        audioTextFinishReason],
+              parameters: [maximumTokens(NFKMLXVoxtralBackend.defaultMaximumTokens), audioTextConversationKey],
               license: .apache2(),
               release: "2507",
               source: .hub("mistralai/Voxtral-Mini-3B-2507",
@@ -335,8 +342,8 @@ extension NFKMLXCatalogAudio {
                        .input(NFKInputPrompt, title: "Instruction",
                               help: "The instruction the model follows. A request to transcribe the speech when absent.")],
               outputs: [.output(NFKOutputText, required: true, title: "Text", help: "The model's answer, a transcript by default."),
-                        audioTextUsage],
-              parameters: [maximumTokens, audioTextConversationKey],
+                        audioTextUsage, audioTextFinishReason],
+              parameters: [maximumTokens(NFKMLXGraniteSpeechBackend.defaultMaximumTokens), audioTextConversationKey],
               license: .apache2(),
               release: "3.3-2b",
               source: .hub("ibm-granite/granite-speech-3.3-2b",
@@ -987,7 +994,7 @@ extension NFKMLXCatalogAudio {
         model(NFKMLXFastSpeech2.voiceModelName, displayName: "FastSpeech2 Conformer LJSpeech", family: "fastspeech2",
               summary: "ESPnet's conformer FastSpeech2 and its paired HiFi-GAN, an English single-speaker voice at 22.05 kHz.",
               tasks: [NFKModelTaskSpeechSynthesis],
-              inputs: speechInputs(prompt: "The English text to speak. The G2P checkpoint in the directory phonemizes it."),
+              inputs: speechInputs(prompt: "The English text to speak. A G2P checkpoint saved as g2p.safetensors in the release directory phonemizes it; the release does not include one, and the registry build fails without it."),
               outputs: [synthesizedSpeech("A mono WAV file at 22.05 kHz.")],
               license: .apache2(note: "The registry also reads a G2P checkpoint saved as g2p.safetensors beside the release, which the release does not include."),
               release: "ljspeech",
@@ -1000,7 +1007,7 @@ extension NFKMLXCatalogAudio {
         return model(kokoroName, displayName: "Kokoro-82M", family: "kokoro",
                      summary: "A small StyleTTS 2 and iSTFTNet voice that speaks a phoneme string at 24 kHz.",
                      tasks: [NFKModelTaskSpeechSynthesis],
-                     inputs: speechInputs(prompt: "The phonemes to speak, in the misaki phoneme alphabet Kokoro reads."),
+                     inputs: speechInputs(prompt: "The phonemes to speak, in the misaki phoneme alphabet Kokoro reads. The model reads 510 phonemes at once; a longer string is spoken in pieces cut after its last sentence, clause, or phrase mark within the limit."),
                      outputs: [synthesizedSpeech("A mono WAV file in the chosen voice.")],
                      parameters: [
                         .option(NFKParameterVoice, kind: NFKModelOptionKindChoice, title: "Voice",
@@ -1168,10 +1175,11 @@ extension NFKMLXCatalogAudio {
         .output(NFKOutputAudio, required: true, title: "Audio", help: help)
     }
 
-    /// The sample rate a speech backend tags its WAV file with. The model generates at its own rate.
+    /// The sample rate of a speech backend's WAV file. The model generates at its own rate, and the backend
+    /// resamples to another.
     fileprivate static var generatedSampleRate: NFKModelOption {
         .option(NFKParameterSampleRate, kind: NFKModelOptionKindInteger, title: "Sample rate",
-                help: "The sample rate the WAV file is written at, in hertz. The model generates at 24000 Hz, so another rate changes the pitch and the speed.",
+                help: "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
                 defaultValue: NFKMLXSpeechConfiguration().sampleRate, minimum: 1, step: 1)
     }
 
@@ -1181,9 +1189,10 @@ extension NFKMLXCatalogAudio {
         Double(value.description) ?? Double(value)
     }
 
-    fileprivate static var maximumTokens: NFKModelOption {
+    fileprivate static func maximumTokens(_ defaultValue: Int) -> NFKModelOption {
         .option(NFKParameterMaxTokens, kind: NFKModelOptionKindInteger, title: "Maximum tokens",
-                help: "The most tokens the decoder writes.", defaultValue: 200, minimum: 1, step: 1)
+                help: "The most tokens the decoder writes. A reply that reaches it reports the finish reason length.",
+                defaultValue: defaultValue, minimum: 1, step: 1)
     }
 
     fileprivate static func onsetThreshold(_ defaultValue: Double) -> NFKModelOption {

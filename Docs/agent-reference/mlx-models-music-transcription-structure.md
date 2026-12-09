@@ -264,6 +264,11 @@ already carries under `NFKOutputSegments`.
     the clip fills, and the conditioner's length mask counts `samples / hop`, so that final frame is
     zeroed before the transformer sees it. Keeping it measured 0.9955 at the conditioner while the
     logits still read 0.99998 — the band where a real bug looks like float noise.
+  - **Every chunk is five seconds** (2026-12-08). The reference's `transcription_model.py` zero-pads the
+    last chunk to the full segment (`F.pad`) before the conditioner reads it, and keeps the events the
+    model writes in the padding. `NFKMLXMuScriptorNet.chunks(_:segment:)` does the same; the port used to
+    feed the short remainder, so the last chunk's mel and its length mask differed. Test:
+    `NFKMLXMuScriptorTests.testEveryChunkIsPaddedToTheSegmentLength`.
   - The mel window and filterbank are checkpoint buffers, so they load rather than being re-derived,
     the way Basic Pitch's constant-Q kernels do. The released files also store the embedding and the
     head as the first entry of a module list (`emb.0.*`, `linears.0.*`), which

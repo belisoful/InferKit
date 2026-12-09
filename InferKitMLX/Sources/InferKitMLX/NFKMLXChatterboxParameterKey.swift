@@ -20,6 +20,16 @@ public final class NFKMLXChatterboxParameterKey: NSObject {
     /// `exaggeration`, whose default is 0.5. It overrides the backend's build-time value for one request.
     /// Introduced in InferKit 0.4.0.
     @objc public static let exaggeration = "NFKMLXParameterChatterboxExaggeration"
+
+    /// The language of the text, as an `NSString`: one of ``NFKMLXChatterbox/supportedLanguages``, the
+    /// reference's `language_id`. A backend built from the multilingual release reads it, English when
+    /// absent. The English release speaks English and refuses another language.
+    ///
+    /// @discussion Chinese is spelled in Cangjie codes where the release directory holds
+    /// `Cangjie5_TC.json`, and Korean in Jamo. Japanese kanji, Chinese word boundaries, Hebrew diacritics,
+    /// and Russian stress marks reach the model as written, which is the reference's path without its
+    /// optional text packages. Introduced in InferKit 0.4.0.
+    @objc public static let language = "NFKMLXParameterChatterboxLanguage"
 }
 
 extension NFKMLXChatterbox {
@@ -29,6 +39,32 @@ extension NFKMLXChatterbox {
         NFKMLXChatterboxParameterKey.exaggeration, NFKParameterTemperature, NFKParameterGuidanceScale,
         NFKParameterSeed,
     ]
+
+    /// The request parameters a build reads: ``requestParameterKeys``, and the language on a multilingual
+    /// build.
+    static func requestParameterKeys(multilingual: Bool) -> Set<String> {
+        multilingual ? requestParameterKeys.union([NFKMLXChatterboxParameterKey.language]) : requestParameterKeys
+    }
+
+    /// The language tag a request's text takes: the request's ``NFKMLXChatterboxParameterKey/language``,
+    /// English when absent, on a multilingual build, and none on the English release, whose text path
+    /// carries no tag. Throws for a value outside ``supportedLanguages`` and for another language than
+    /// English on the English release.
+    static func language(for request: NFKInferenceRequest, multilingual: Bool) throws -> String? {
+        let key = NFKMLXChatterboxParameterKey.language
+        guard let value = request.parameter(forKey: key) else {
+            return multilingual ? "en" : nil
+        }
+        guard let code = (value as? String)?.lowercased(), supportedLanguages.contains(code) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(key) is one of Chatterbox's languages: \(supportedLanguages.joined(separator: ", "))")
+        }
+        guard multilingual || code == "en" else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the English Chatterbox release speaks English; \(code) needs the multilingual release's files")
+        }
+        return multilingual ? code : nil
+    }
 
     /// `base` with the request's exaggeration, where the request sets one.
     static func conditionals(_ base: NFKMLXChatterboxConditionals,

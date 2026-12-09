@@ -81,7 +81,25 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedParameterKeys: Set<String> { [NFKParameterMaxTokens, NFKParameterConversationKey] }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage] }
+    @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason] }
+
+    /// The tokens a transcription writes at most when a request names no `NFKParameterMaxTokens`: the
+    /// release card's transcription example generates up to 500.
+    static let defaultMaximumTokens = 500
+
+    /// The most tokens `request` lets the decoder write.
+    static func tokenLimit(for request: NFKInferenceRequest) -> Int {
+        let requested = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
+        return max(requested ?? defaultMaximumTokens, 0)
+    }
+
+    /// A run's outputs: the text, the usage, and whether the reply ended its turn or reached `limit`.
+    static func outputs(text: String, promptTokens: Int, cached: Int, produced: Int, limit: Int) -> [String: Any] {
+        [NFKOutputText: text,
+         NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens, cachedTokens: cached,
+                                             outputTokens: produced, reasoningTokens: nil),
+         NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced, limit: limit)]
+    }
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
@@ -100,8 +118,7 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
         let holder = self.holder
         let stopToken = self.stopToken, windowSamples = self.windowSamples
         let language = (request.prompt?.isEmpty == false) ? request.prompt! : "en"
-        var maximumTokens = 200
-        if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber { maximumTokens = value.intValue }
+        let limit = Self.tokenLimit(for: request)
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
@@ -121,13 +138,10 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
                 tokens += [special("[TRANSCRIBE]")]
 
                 let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                                           request: request, limit: max(maximumTokens, 0), stop: stopToken)
+                                                           request: request, limit: limit, stop: stopToken)
                 let text = tokenizer.decode(produced.map { NSNumber(value: $0) })
-                job.finish(with: NFKInferenceResult(outputs: [
-                    NFKOutputText: text,
-                    NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: tokens.count, cachedTokens: cached,
-                                                        outputTokens: produced.count, reasoningTokens: nil),
-                ]))
+                job.finish(with: NFKInferenceResult(outputs: Self.outputs(
+                    text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit)))
             } catch {
                 job.finish(withError: error as NSError)
             }

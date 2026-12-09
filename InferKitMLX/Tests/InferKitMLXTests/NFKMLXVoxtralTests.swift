@@ -42,6 +42,23 @@ final class NFKMLXVoxtralTests: XCTestCase {
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
     }
 
+    // MARK: Reply length
+
+    func testATranscriptionRunsToTheCardsFiveHundredTokensUnlessARequestNamesALimit() {
+        XCTAssertEqual(NFKMLXVoxtralBackend.tokenLimit(for: NFKInferenceRequest(inputs: [:], parameters: [:])), 500)
+        let named = NFKInferenceRequest(inputs: [:], parameters: [NFKParameterMaxTokens: 12])
+        XCTAssertEqual(NFKMLXVoxtralBackend.tokenLimit(for: named), 12)
+    }
+
+    func testAReplyReportsWhetherItEndedItsTurnOrReachedItsLimit() {
+        let stopped = NFKMLXVoxtralBackend.outputs(text: "hi", promptTokens: 40, cached: 0, produced: 9, limit: 500)
+        XCTAssertEqual(stopped[NFKOutputFinishReason] as? String, NFKFinishReasonStop)
+        XCTAssertEqual(stopped[NFKOutputText] as? String, "hi")
+        XCTAssertNotNil(stopped[NFKOutputUsage])
+        let cut = NFKMLXVoxtralBackend.outputs(text: "hi", promptTokens: 40, cached: 0, produced: 500, limit: 500)
+        XCTAssertEqual(cut[NFKOutputFinishReason] as? String, NFKFinishReasonLength)
+    }
+
     private func cosine(_ mine: MLXArray, _ reference: MLXArray) -> Float {
         eval(mine)
         let a = mine.reshaped([-1]).asArray(Float.self), b = reference.reshaped([-1]).asArray(Float.self)

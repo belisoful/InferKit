@@ -13,10 +13,17 @@ public struct NFKMLXSpeechConfiguration: @unchecked Sendable {
     public var sampleRate: Int
     /// The directory the WAV file is written to. Defaults to the temporary directory.
     public var outputDirectory: URL
+    /// Whether the closure generates at ``sampleRate`` whatever rate it is handed, as a model with one
+    /// native rate does. The backend then hands the closure ``sampleRate`` and resamples its waveform to
+    /// the rate a request names under `NFKParameterSampleRate`. False, the closure generates at the rate
+    /// it is handed. Introduced in InferKit 0.4.0.
+    public var hasFixedRate: Bool
 
-    public init(sampleRate: Int = 24000, outputDirectory: URL = FileManager.default.temporaryDirectory) {
+    public init(sampleRate: Int = 24000, outputDirectory: URL = FileManager.default.temporaryDirectory,
+                hasFixedRate: Bool = false) {
         self.sampleRate = sampleRate
         self.outputDirectory = outputDirectory
+        self.hasFixedRate = hasFixedRate
     }
 }
 
@@ -32,7 +39,9 @@ public struct NFKMLXSpeechConfiguration: @unchecked Sendable {
 @objc(NFKMLXSpeechBackend)
 public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
 
-    /// Maps input text to a mono waveform `[N]` in `-1...1`, generated at the given sample rate.
+    /// Maps input text to a mono waveform `[N]` in `-1...1`, generated at the given sample rate. A closure
+    /// over a model with one native rate sets ``NFKMLXSpeechConfiguration/hasFixedRate``, and the backend
+    /// resamples its waveform to the rate a request names.
     public typealias Synthesize = @Sendable (_ text: String, _ sampleRate: Int) -> MLXArray
 
     /// Maps input text to a mono waveform as ``Synthesize`` does, reading the request's own parameters.
@@ -173,14 +182,14 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
         let text = self.text(from: request)
         guard !text.isEmpty else { throw NFKMLXError.unsupportedInput }
 
-        // A request may override the configured rate; the closure generates at that rate so the pitch
-        // stays correct (tagging samples with a different rate would only shift them).
         let requested = (request.parameter(forKey: NFKParameterSampleRate) as? NSNumber)?.intValue
         let sampleRate = max(requested ?? configuration.sampleRate, 1)
+        let generatedRate = configuration.hasFixedRate ? configuration.sampleRate : sampleRate
 
-        let waveform = try synthesize(text, sampleRate, request)
+        let waveform = try synthesize(text, generatedRate, request)
         eval(waveform)
-        let samples = waveform.asType(Float.self).asArray(Float.self)
+        let generated = waveform.asType(Float.self).asArray(Float.self)
+        let samples = NFKMLXAudioRate.matched(generated, from: generatedRate, to: sampleRate)
 
         let url = configuration.outputDirectory.appendingPathComponent("mlx-speech-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: samples, sampleRate: sampleRate, to: url)

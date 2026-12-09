@@ -68,7 +68,16 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   build through it. It turns `emitsTimestamps` on and sets `maxTokens` to `nTextCtx / 2` (224), the
   reference's `sample_len`; the configurations keep their 64, which the parity tests build with. A
   request's `NFKMLXGenerationParameterKey.timestamps` overrides `emitsTimestamps`.
-  **Long-form** (`transcribesWholeRecording`, on in catalog builds; `NFKMLXWhisperNet.transcribeRecording`)
+  **Direct factories** (2026-12-08): `backendWithWeightsURL:`, its tokenizer and timestamps peers, the
+  variant, precision, and download factories, and `NFKMLXWhisperProvider` all build through
+  `NFKMLXWhisper.backend(configuration:weightsURL:tokenizer:timestamps:precision:identifier:)`, which turns
+  `transcribesWholeRecording` on. They used to run one window under the configuration's English prompt:
+  the first 30 s, 64 tokens, no detection. An `NFKMLXWhisperBackend` built straight from a net keeps that
+  single window and writes `NFKOutputFinishReason` (`length` when the decode sampled `maxTokens` ids).
+  Tests: `NFKMLXWhisperTests.testEveryDirectFactoryBuildsAWholeRecordingBackend`,
+  `testADirectBuildTranscribesPastThirtySecondsInTheLanguageItDetects`,
+  `testASingleWindowReportsWhetherItReachedItsTokenLimit`.
+  **Long-form** (`transcribesWholeRecording`, on in every factory and catalog build; `NFKMLXWhisperNet.transcribeRecording`)
   follows openai-whisper's `transcribe` at `temperature=0.0` (no fallback, so no compression-ratio test)
   with `condition_on_previous_text`: the log-mel is computed once over the recording plus 30 s of zeros
   (its max-8 floor is the whole file's), each window is `mel[seek : seek + min(3000, content - seek)]`
@@ -201,6 +210,18 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     values. 70 is a whole number of chunks at R ∈ {0, 1, 6, 13}, so the window holds exactly the keys the
     mask shows and the stream needs no mask. The configuration refuses a lookahead that does not divide
     the left context.
+  - **The end of the audio** (2026-12-08). A whole chunk is up to 1.12 s, so the frames after the last
+    one waited for samples a finished source never sends. A live unit that sets
+    `NFKMLXNemotronASRParameterKey.endOfStream` (`NFKMLXParameterEndOfStream`) ends the audio, with or
+    without samples of its own: `finishFrames` computes the clip's remaining `⌊samples / 160⌋` frames with
+    zeros past the end, any whole chunks run, and the rest runs as one short chunk under
+    `NFKNemotronASRStreamEnd.isFinalChunk` (a `@TaskLocal`), where each stride-2 subsampler convolution
+    adds the back frame the clip pads with. The stream's tokens then equal the clip forward's, and the next
+    unit starts a new transcription. NeMo's buffered streaming feeds the partial chunk short and transformers
+    refuses one; following the clip forward is this port's choice. Tests:
+    `NFKMLXNemotronASRTests.testAStreamThatEndsItsAudioAnswersAsTheWholeClip` (every lookahead, encoder
+    frames within 1e-4 of the clip's, tokens equal) and
+    `testAnEndOfStreamUnitTranscribesTheTailAndStartsANewTranscription`.
   - **The mask is integer arithmetic.** `MLXArray(Int32) / Int32` divides as floats, which made every
     chunk of more than one frame see the wrong keys (a 0.045 gap on random weights);
     `floorDivide` fixed it.
@@ -411,6 +432,18 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   or language about the same clip prefills only what it adds. The towers run on every request, since the clip's
   token count comes from them. On the tiny Granite Speech net, a prefill split inside the audio and three steps
   give the whole sequence's logits within 1e-4, and a conversation answers as a run that keeps nothing.
+  **Reply length and the prompt (2026-12-08).** A request without `NFKParameterMaxTokens` runs to the
+  release card's limit: 500 tokens for Voxtral (its transcription example's `max_new_tokens`, up from 200)
+  and 200 for Granite Speech. Both write `NFKOutputFinishReason` through `NFKMLXContextRoom.finishReason`:
+  `length` when the reply reached its limit, else `stop`. Granite Speech's prompt is the chat template's
+  rendering with no system turn supplied: the system turn carries `Today's Date: <%B %d, %Y>` in local time
+  after the knowledge cutoff, and every turn closes with `<|end_of_text|>` and a newline
+  (`NFKMLXGraniteSpeechBackend.systemPrompt(on:)`, `promptTokens(…)`). The old prompt had neither.
+  The Voxtral backend reads the first 30 s of a clip, one encoder window; the release reads longer audio
+  in further 30 s windows, which the port does not yet do. The catalog's audio input states the limit. Tests: `NFKMLXVoxtralTests.testATranscriptionRunsToTheCardsFiveHundredTokensUnlessARequestNamesALimit`,
+  `testAReplyReportsWhetherItEndedItsTurnOrReachedItsLimit`, and
+  `NFKMLXGraniteSpeechTests.testTheSystemTurnCarriesTodaysDateAsTheTemplateWritesIt`,
+  `testThePromptIsTheChatTemplatesRendering`, `testAReplyRunsToTheCardsTwoHundredTokensAndReportsWhyItStopped`.
 - `NFKMLXCanary` / `NFKMLXCanaryNet` / `NFKMLXCanaryBackend` (`@objc`) — **Canary-1B-v2** (NVIDIA NeMo
   `EncDecMultiTaskModel`, CC-BY-4.0), a multitask speech model that transcribes and translates, built
   from the FastConformer encoder already at parity and a new attention encoder-decoder. The acoustic
@@ -448,7 +481,23 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   codes in `NFKMLXCanary.supportedLanguages`, from the model card; the release tokenizer holds a token
   for every ISO 639-1 code, so it cannot say which the model reads. A translation needs English on one
   side, and a request outside these is refused. The backend transcribes the validation clip to "The
-  quick brown fox jumps over the lazy dog." **Customization is trainable at LoRA, with no recipe
+  quick brown fox jumps over the lazy dog."
+  **Long recordings (2026-12-08)** follow NeMo's `EncDecMultiTaskModel.transcribe` with its default dynamic
+  chunking (`NFKMLXCanaryNet.recognizeRecording`, `NFKMLXCanaryChunking`). Under 40 s is one pass. From
+  40 s, `_find_optimal_chunk_size` picks the whole number of seconds from 30 to 40 that leaves the last
+  chunk longest (the shortest such), `_chunk_waveform` cuts chunks one second apart in overlap, each chunk
+  decodes under the same prompt, and `merge_parallel_chunks` joins the ids through
+  `lcs_alignment_merge_buffer` (`delay` = 100 / subsampling = 12 frames, the first 60% of that many ids
+  of each chunk aligned against the last `2 · delay` ids before it, `max_steps_per_timestep` 2,
+  `min_lcs_length` 1, `parallel_chunking`). `longest_common_subsequence_merge` is ported as written,
+  including its unbounded column read in the partial-merge trace back, which the port reads as no run. A
+  recording over 3600 s is read in hours without overlap and the hours' texts are joined with a space. The
+  last chunk runs at its own length, where NeMo pads it to the chunk's length and masks the padding. The
+  512-token cap per pass stays: NeMo's per-chunk cap is `min(1024, encoder frames + 50)`, at most 551 for
+  a 40 s chunk. Measured: the merge matches NeMo's own functions (nemo-toolkit in the `nemo` env) on 400
+  random overlapping transcripts, 40 of them in `NFKMLXCanaryChunkingTests.testChunkTranscriptsMergeAsTheReferenceMergesThem`,
+  and the chunk sizes and ranges match at eight lengths. `testALongRecordingDecodesEachChunkAndMergesTheirIds`
+  runs a 45 s recording through the tiny net. **Customization is trainable at LoRA, with no recipe
   written yet.** NeMo publishes `transf_loss` with a prompt loss mask, and a 1B encoder-decoder trains
   on `(audio, transcript)` pairs the way the shipped Whisper recipe does. The release directory holds
   `tokenizer.json` and either the `canary-1b-v2.nemo` archive the repository serves, read in place through

@@ -325,6 +325,218 @@ public final class NFKMLXCanaryNet: Module {
     public func recognize(_ samples: [Float], prompt: [Int]) -> [Int] {
         decode(encoded: encode(features: frontEnd.features(samples)), prompt: prompt)
     }
+
+    /// A whole recording (16 kHz mono) → the token ids of each hour of it, as NeMo's `transcribe` reads one
+    /// file.
+    ///
+    /// @discussion A recording under 40 seconds is one pass, ``recognize(_:prompt:)``. A longer one is cut
+    /// into chunks of 30 to 40 seconds that overlap by one second (``NFKMLXCanaryChunking/chunks(totalSamples:sampleRate:)``),
+    /// each chunk is decoded under the same prompt, and the chunks' ids are joined where their overlaps
+    /// agree (``NFKMLXCanaryChunking/merged(_:subsamplingFactor:)``). A recording over an hour is read in
+    /// hours without overlap, and each hour answers its own ids. The last chunk runs at its own length,
+    /// where the reference pads it to the chunk's and masks the padding. Introduced in InferKit 0.4.0.
+    public func recognizeRecording(_ samples: [Float], prompt: [Int]) -> [[Int]] {
+        let rate = configuration.sampleRate
+        return NFKMLXCanaryChunking.windows(totalSamples: samples.count, sampleRate: rate).map { window in
+            let chunks = NFKMLXCanaryChunking.chunks(totalSamples: window.count, sampleRate: rate)
+            let hypotheses = chunks.map { chunk -> [Int] in
+                let start = window.lowerBound + chunk.lowerBound
+                return recognize(Array(samples[start ..< start + chunk.count]), prompt: prompt)
+            }
+            return NFKMLXCanaryChunking.merged(hypotheses, subsamplingFactor: configuration.subsamplingFactor)
+        }
+    }
+}
+
+// MARK: - Long recordings
+
+/// How NeMo's `EncDecMultiTaskModel.transcribe` reads a recording longer than the model's window: the
+/// chunk plan (`_find_optimal_chunk_size`, `_chunk_waveform`) and the merge of the chunks' token ids
+/// (`merge_parallel_chunks` over `lcs_alignment_merge_buffer`).
+enum NFKMLXCanaryChunking {
+    /// The shortest and longest chunk, the overlap between chunks, and the longest recording read at
+    /// once, in seconds.
+    static let minimumChunkSeconds = 30
+    static let maximumChunkSeconds = 40
+    static let overlapSeconds = 1
+    static let windowSeconds = 3600
+
+    /// The hours a recording is read in, without overlap.
+    static func windows(totalSamples: Int, sampleRate: Int) -> [Range<Int>] {
+        let window = windowSeconds * sampleRate
+        guard totalSamples > window else {
+            return [0 ..< totalSamples]
+        }
+        return stride(from: 0, to: totalSamples, by: window).map { $0 ..< min($0 + window, totalSamples) }
+    }
+
+    /// The chunk length for a recording of `totalSamples`: the recording itself under the longest chunk,
+    /// else the whole number of seconds from the shortest to the longest chunk that leaves the last chunk
+    /// longest, the shortest such where several do.
+    static func chunkSize(totalSamples: Int, sampleRate: Int) -> Int {
+        guard totalSamples >= maximumChunkSeconds * sampleRate else {
+            return totalSamples
+        }
+        var best = minimumChunkSeconds * sampleRate
+        var bestLast = 0
+        for seconds in minimumChunkSeconds ... maximumChunkSeconds {
+            let size = seconds * sampleRate
+            let step = size - overlapSeconds * sampleRate
+            guard step > 0, size <= totalSamples else {
+                continue
+            }
+            let count = (totalSamples + step - 1) / step
+            let last = totalSamples - step * (count - 1)
+            if last > bestLast {
+                bestLast = last
+                best = size
+            }
+        }
+        return best
+    }
+
+    /// The sample ranges of a recording's chunks: one range under 40 seconds, else chunks of
+    /// ``chunkSize(totalSamples:sampleRate:)`` that each start one second before the chunk before ends.
+    static func chunks(totalSamples: Int, sampleRate: Int) -> [Range<Int>] {
+        let size = chunkSize(totalSamples: totalSamples, sampleRate: sampleRate)
+        guard size < totalSamples else {
+            return [0 ..< totalSamples]
+        }
+        let overlap = overlapSeconds * sampleRate
+        var ranges: [Range<Int>] = []
+        var start = 0
+        while start + overlap < totalSamples {
+            ranges.append(start ..< min(start + size, totalSamples))
+            start += size - overlap
+        }
+        return ranges
+    }
+
+    /// The chunks' token ids as one sequence. The encoder frames one second of overlap spans (`delay`) set
+    /// the search: the first 60% of that many ids of each chunk are aligned against the last two `delay`s
+    /// of ids before it, the ids up to the end of the common run are kept, and the chunk continues from
+    /// the run's end.
+    static func merged(_ hypotheses: [[Int]], subsamplingFactor: Int) -> [Int] {
+        guard var merged = hypotheses.first else {
+            return []
+        }
+        let delay = 100 / subsamplingFactor
+        let head = delay * 6 / 10
+        for data in hypotheses.dropFirst() {
+            merged = aligned(buffer: merged, data: Array(data.prefix(head)), delay: delay)
+            merged += data.dropFirst(head)
+        }
+        return merged
+    }
+
+    /// `lcs_alignment_merge_buffer` with `max_steps_per_timestep` 2, `min_lcs_length` 1, and
+    /// `parallel_chunking`: `buffer` up to the end of its common run with `data`, then `data` after the run.
+    static func aligned(buffer: [Int], data: [Int], delay: Int) -> [Int] {
+        guard delay >= 1, !buffer.isEmpty else {
+            return buffer + data
+        }
+        let slice = Array(buffer.suffix(2 * delay))
+        let (i, j, length) = commonRun(slice, data)
+        guard length >= 1 else {
+            return buffer + data
+        }
+        let end = min(buffer.count - slice.count + i + length, buffer.count)
+        return Array(buffer[..<end]) + data.dropFirst(j + length)
+    }
+
+    /// `longest_common_subsequence_merge`: where the longest common run of `x`'s end and `y`'s start
+    /// begins in each, and how many ids of `y` it covers.
+    ///
+    /// @discussion A run that reaches the end of `x` is a complete merge, traced back to its start. Any
+    /// other is a partial one: the leftmost longest run in `y` is found from the end of `x`, extended down
+    /// the diagonal with one skipped id allowed per row, and traced back counting the skips. A partial run
+    /// of one id merges nothing.
+    static func commonRun(_ x: [Int], _ y: [Int]) -> (i: Int, j: Int, length: Int) {
+        let m = x.count, n = y.count
+        var suffix = [[Int]](repeating: [Int](repeating: 0, count: n + 1), count: m + 1)
+        var result = 0
+        var end = (i: 0, j: 0)
+        for i in 0 ... m {
+            for j in 0 ... n where i > 0 && j > 0 && x[i - 1] == y[j - 1] {
+                suffix[i][j] = suffix[i - 1][j - 1] + 1
+                if result <= suffix[i][j] {
+                    result = suffix[i][j]
+                    end = (i, j)
+                }
+            }
+        }
+        guard end.i != m else {
+            return completeRun(suffix, end: end, length: result)
+        }
+        return partialRun(suffix, rows: m, columns: n)
+    }
+
+    /// The start of a run that reaches the end of the earlier ids.
+    private static func completeRun(_ suffix: [[Int]], end: (i: Int, j: Int), length result: Int) -> (i: Int, j: Int, length: Int) {
+        var (i, j) = end
+        var length = result
+        while length >= 0 && i > 0 && j > 0 {
+            let continues = suffix[i - 1][j - 1] > 0
+            length -= 1
+            i -= 1
+            j -= 1
+            if !continues {
+                break
+            }
+        }
+        return (i, j, result)
+    }
+
+    /// The start and length of a run that stops short of the end of the earlier ids.
+    private static func partialRun(_ suffix: [[Int]], rows m: Int, columns n: Int) -> (i: Int, j: Int, length: Int) {
+        // The reference indexes its table without a bound; a column past the table reads as no run.
+        func run(_ i: Int, _ j: Int) -> Int { j <= n ? suffix[i][j] : 0 }
+        var longest = 0
+        var leftmost = n
+        var iPartial = m
+        var jPartial = -1
+        for i in stride(from: m, through: 0, by: -1) {
+            for j in 0 ... n where suffix[i][j] > longest && j <= leftmost {
+                longest = suffix[i][j]
+                leftmost = j
+                iPartial = i
+                jPartial = j
+            }
+        }
+        guard longest > 1 else {
+            return (iPartial, 0, 0)
+        }
+        var column = jPartial + 1
+        var expansion = 0
+        var skipped = 0
+        for i in stride(from: iPartial + 1, through: m, by: 1) {
+            var skips = 0
+            for j in column ... column + skipped where j <= n {
+                if suffix[i][j] == 0 {
+                    skips = 1
+                } else {
+                    expansion = 1 + skipped + skips
+                }
+            }
+            skipped += skips
+            column += 1
+        }
+        skipped = 0
+        jPartial += expansion
+        var count = 0
+        while iPartial > 0 && jPartial > 0 {
+            if run(iPartial, jPartial) == 0 {
+                jPartial -= 1
+                skipped += 1
+            }
+            if jPartial > 0 {
+                count += 1
+                iPartial -= 1
+                jPartial -= 1
+            }
+        }
+        return (max(0, iPartial), max(0, jPartial), count + skipped)
+    }
 }
 
 // MARK: - Loading

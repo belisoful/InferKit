@@ -453,20 +453,29 @@ public final class NFKMLXMuScriptorNet: Module {
         return tokens
     }
 
+    /// The chunks a clip at the model's rate is transcribed in: `segment` samples each, the last one padded
+    /// with silence to the full length, as the reference pads every chunk before its conditioner reads it.
+    static func chunks(_ samples: [Float], segment: Int) -> [[Float]] {
+        let count = max(1, (samples.count + segment - 1) / segment)
+        return (0 ..< count).map { index in
+            let start = min(index * segment, samples.count)
+            let clip = samples[start ..< min(start + segment, samples.count)]
+            return Array(clip) + [Float](repeating: 0, count: segment - clip.count)
+        }
+    }
+
     /// Transcribes a clip chunk by chunk, forcing each chunk's tie section from what the previous one
     /// left sounding.
     public func transcribe(_ samples: [Float], sampleRate: Int,
                            instrument: Int? = nil, dataset: Int? = nil) -> NFKMIDISequence {
         let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: configuration.sampleRate)
-        let segment = configuration.segmentSamples
-        let chunkCount = max(1, (matched.count + segment - 1) / segment)
+        let clips = Self.chunks(matched, segment: configuration.segmentSamples)
+        let chunkCount = clips.count
 
         let tracker = NFKMuScriptorNoteTracker(vocabulary: vocabulary, frameRate: configuration.frameRate)
         var chunks = [(boundary: NFKMuScriptorChunkBoundary, tokens: [Int])]()
 
-        for index in 0 ..< chunkCount {
-            let start = index * segment
-            let clip = Array(matched[start ..< min(start + segment, matched.count)])
+        for (index, clip) in clips.enumerated() {
             let seek = Double(index) * configuration.segmentSeconds
             let next = index + 1 < chunkCount ? Double(index + 1) * configuration.segmentSeconds : nil
             let boundary = NFKMuScriptorChunkBoundary(seekSeconds: seek, nextSeekSeconds: next)

@@ -95,6 +95,27 @@ final class NFKMLXTTSTests: XCTestCase {
         XCTAssertNotNil(NFKMLXWaveFile.read(try Data(contentsOf: url)), "a playable WAV from text")
     }
 
+    func testTheSpeechBackendResamplesItsSpeechToARequestedRate() throws {
+        try requireMLXRuntime()
+        let g2p = NFKMLXNeuralG2P(configuration: g2pConfiguration(), phonemeSymbols: symbols)
+        let tts = NFKMLXTTS(phonemizer: g2p, acoustic: acousticConfiguration(), vocoder: vocoderConfiguration(), symbols: symbols)
+        let backend = tts.makeSpeechBackend(sampleRate: 22050)
+        func clip(_ parameters: [String: Any]) throws -> (samples: [Float], sampleRate: Int) {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi there"], parameters: parameters)
+            let asset = try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+            let url = try XCTUnwrap(asset.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            return try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url)))
+        }
+        let native = try clip([:])
+        let doubled = try clip([NFKParameterSampleRate: 44100])
+        XCTAssertEqual(native.sampleRate, 22050)
+        XCTAssertEqual(doubled.sampleRate, 44100)
+        XCTAssertGreaterThan(native.samples.count, 0)
+        XCTAssertEqual(Double(doubled.samples.count), 2 * Double(native.samples.count), accuracy: 2,
+                       "the speech lasts as long at either rate")
+    }
+
     func testVocoderCheckpointRoundTripReproducesTheWaveform() throws {
         try requireMLXRuntime()
         let trained = NFKMLXHiFiGAN.makeNet(vocoderConfiguration())

@@ -16,9 +16,9 @@ import MLXNN
 //
 // The module structure and names follow OpenAI Whisper (`encoder`/`decoder`, `blocks.N`,
 // `attn`/`cross_attn`, `mlp.0`/`mlp.2`), so a converted checkpoint loads with the conv-weight
-// transpose. The mel filterbank is HTK-triangular (the reference uses librosa/Slaney) and audio is
-// assumed already 16 kHz — both sweep items. Detokenization uses a supplied `NFKTokenizer`, or returns
-// raw token ids.
+// transpose. The mel filterbank is librosa's Slaney scale, as the reference's precomputed filters are, and
+// the backend resamples a clip to 16 kHz. Detokenization uses a supplied `NFKTokenizer`, or returns raw
+// token ids.
 
 /// Whisper dimensions. Defaults are the `tiny` model.
 public struct NFKMLXWhisperConfiguration: Sendable {
@@ -993,11 +993,16 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
     /// Whether a run transcribes the whole recording, window after window as the reference's `transcribe`
     /// does. Off, a run transcribes the first 30 seconds.
     ///
-    /// @discussion Off by default, which keeps the single-window decode `whisper.decode` performs. A
-    /// catalog build turns it on. Each window decodes up to `nTextCtx / 2` tokens, the reference's
-    /// `sample_len`; the non-speech symbols are masked only on a backend built with a tokenizer. The
-    /// recording is resampled to 16 kHz, segments carry seconds from the start of the file, and each
-    /// window is conditioned on the text before it. Introduced in InferKit 0.4.0.
+    /// @discussion Every factory and every catalog build turns it on. The model's language is detected
+    /// unless the request names one under `NFKParameterSourceLanguage`, and each window decodes up to
+    /// `nTextCtx / 2` tokens, the reference's `sample_len`; the non-speech symbols are masked only on a
+    /// backend built with a tokenizer. The recording is resampled to 16 kHz, segments carry seconds from
+    /// the start of the file, and each window is conditioned on the text before it.
+    ///
+    /// Off, a run is one `whisper.decode` window under the configuration's own prompt: the first 30
+    /// seconds, up to the configuration's `maxTokens`, with `NFKOutputFinishReason` reporting
+    /// `NFKFinishReasonLength` when the decode reached that limit before the end of text. Introduced in
+    /// InferKit 0.4.0.
     @objc public var transcribesWholeRecording: Bool = false
 
     /// The strengths the held adapters were loaded at, in load order; empty for a model that holds none.
@@ -1018,10 +1023,12 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio] }
 
-    /// The result keys the backend writes: the transcript, and the timed spans when ``emitsTimestamps`` is
-    /// set. Introduced in InferKit 0.4.0.
+    /// The result keys the backend writes: the transcript, the timed spans when ``emitsTimestamps`` is
+    /// set, and the language of a whole recording or the finish reason of a single window. Introduced in
+    /// InferKit 0.4.0.
     @objc public var supportedOutputKeys: Set<String> {
-        transcribesWholeRecording ? [NFKOutputText, NFKOutputSegments, NFKOutputLanguage] : [NFKOutputText, NFKOutputSegments]
+        transcribesWholeRecording ? [NFKOutputText, NFKOutputSegments, NFKOutputLanguage]
+                                  : [NFKOutputText, NFKOutputSegments, NFKOutputFinishReason]
     }
 
     @objc(runInferenceForRequest:error:)
@@ -1083,7 +1090,9 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
         let prepared = Self.thirtySeconds(samples, sampleRate: sampleRate)
         let mel = NFKMLXMel.logMel(prepared, sampleRate: Self.modelRate, nMels: net.configuration.nMels)
         guard timestamps else {
-            return NFKInferenceResult(outputs: [NFKOutputText: transcript(net.transcribe(mel))])
+            let tokens = net.transcribe(mel)
+            return NFKInferenceResult(outputs: [NFKOutputText: transcript(tokens),
+                                                NFKOutputFinishReason: windowFinishReason(sampled: tokens.count)])
         }
         let (spans, tokens) = net.transcribeWithTimestamps(mel)
         // The timestamp ids are markers, not words, so the transcript is the text between them.
@@ -1093,7 +1102,14 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
                             label: transcript($0.tokens), confidence: 1)
         }
         return NFKInferenceResult(outputs: [NFKOutputText: transcript(words),
-                                            NFKOutputSegments: segments])
+                                            NFKOutputSegments: segments,
+                                            NFKOutputFinishReason: windowFinishReason(sampled: tokens.count)])
+    }
+
+    /// Why a single-window decode that sampled `sampled` ids stopped. The decode stops short of
+    /// `maxTokens` only on the end of text.
+    private func windowFinishReason(sampled: Int) -> String {
+        sampled >= net.configuration.maxTokens ? NFKFinishReasonLength : NFKFinishReasonStop
     }
 
     /// The whole recording's transcript and, with timestamps, its segments in file time. A segment the
@@ -1176,6 +1192,12 @@ public final class NFKMLXWhisper: NSObject {
     /// required. A nil `weightsURL` builds random weights (`isReady` is true). Reads audio under
     /// `NFKInputAudio`, returns text under `NFKOutputText`. Run inference
     /// off the render thread.
+    ///
+    /// @discussion Every factory builds a backend that transcribes the whole recording as the reference's
+    /// `transcribe` does (``NFKMLXWhisperBackend/transcribesWholeRecording``): the language is detected
+    /// unless the request names one under `NFKParameterSourceLanguage`,
+    /// ``NFKMLXGenerationParameterKey/speechTask`` chooses transcription or translation, and the detected
+    /// language comes back under `NFKOutputLanguage`.
     @objc(backendWithWeightsURL:error:)
     public static func backend(weightsURL: URL?) throws -> any NFKInferenceBackend {
         try backend(weightsURL: weightsURL, tokenizer: nil)
@@ -1263,7 +1285,16 @@ public final class NFKMLXWhisper: NSObject {
     static func backend(variant: NFKMLXWhisperVariant, weightsURL: URL?, tokenizer: NFKTokenizer?,
                         timestamps: Bool, precision: NFKMLXWeightPrecision,
                         identifier: String) throws -> any NFKInferenceBackend {
-        var configuration = self.configuration(for: variant)
+        try backend(configuration: configuration(for: variant), weightsURL: weightsURL, tokenizer: tokenizer,
+                    timestamps: timestamps, precision: precision, identifier: identifier)
+    }
+
+    /// Builds a backend of `configuration` as every public factory builds a released size: the whole
+    /// recording, the language detected, the non-speech symbols masked where a tokenizer names them.
+    static func backend(configuration base: NFKMLXWhisperConfiguration, weightsURL: URL?, tokenizer: NFKTokenizer?,
+                        timestamps: Bool, precision: NFKMLXWeightPrecision,
+                        identifier: String) throws -> NFKMLXWhisperBackend {
+        var configuration = base
         if let tokenizer {
             configuration.suppressTokens = NFKMLXWhisperSuppression.nonSpeechTokens(using: tokenizer)
         }
@@ -1274,6 +1305,7 @@ public final class NFKMLXWhisper: NSObject {
         let holder = NFKMLXWhisperHolder(net)
         let backend = NFKMLXWhisperBackend(net: holder.net, tokenizer: tokenizer, identifier: identifier)
         backend.emitsTimestamps = timestamps
+        backend.transcribesWholeRecording = true
         return backend
     }
 

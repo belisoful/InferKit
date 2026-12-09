@@ -40,6 +40,50 @@ final class NFKMLXChatterboxParameterKeyTests: XCTestCase {
         XCTAssertEqual(plain.t3.exaggeration, 0.5)
     }
 
+    func testTheLanguageKeyTagsTheTextOfAMultilingualBuild() throws {
+        func request(_ language: Any?) -> NFKInferenceRequest {
+            NFKInferenceRequest(inputs: [NFKInputPrompt: "bonjour"],
+                                parameters: language.map { [NFKMLXChatterboxParameterKey.language: $0] } ?? [:])
+        }
+        XCTAssertEqual(try NFKMLXChatterbox.language(for: request("FR"), multilingual: true), "fr")
+        XCTAssertEqual(try NFKMLXChatterbox.language(for: request(nil), multilingual: true), "en",
+                       "the multilingual model reads a tag on every text")
+        XCTAssertThrowsError(try NFKMLXChatterbox.language(for: request("xx"), multilingual: true))
+        XCTAssertThrowsError(try NFKMLXChatterbox.language(for: request(7), multilingual: true))
+
+        XCTAssertNil(try NFKMLXChatterbox.language(for: request(nil), multilingual: false),
+                     "the English release reads its text untagged")
+        XCTAssertNil(try NFKMLXChatterbox.language(for: request("en"), multilingual: false))
+        XCTAssertThrowsError(try NFKMLXChatterbox.language(for: request("fr"), multilingual: false)) { error in
+            XCTAssertTrue("\(error)".contains("multilingual"), "\(error)")
+        }
+
+        let key = NFKMLXChatterboxParameterKey.language
+        XCTAssertTrue(NFKMLXChatterbox.requestParameterKeys(multilingual: true).contains(key))
+        XCTAssertEqual(NFKMLXChatterbox.requestParameterKeys(multilingual: false), NFKMLXChatterbox.requestParameterKeys)
+    }
+
+    /// The tag a request's language selects opens the multilingual text, after the start token.
+    func testALanguageTagOpensTheMultilingualText() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("chatterbox-text-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let vocabulary = ["[STOP]": 0, "[UNK]": 1, "[SPACE]": 2, "a": 3, "b": 4, "[fr]": 5, "[en]": 6, "[START]": 7]
+        let added = ["[STOP]", "[UNK]", "[SPACE]", "[fr]", "[en]", "[START]"].map { ["content": $0, "id": vocabulary[$0] ?? 1] }
+        let root: [String: Any] = ["model": ["vocab": vocabulary, "merges": [String](), "unk_token": "[UNK]"],
+                                   "added_tokens": added]
+        let url = directory.appendingPathComponent("grapheme_mtl_merged_expanded_v1.json")
+        try JSONSerialization.data(withJSONObject: root).write(to: url)
+        let tokenizer = try NFKMLXChatterboxTextTokenizer(url: url)
+
+        let french = try NFKMLXChatterbox.language(
+            for: NFKInferenceRequest(inputs: [NFKInputPrompt: "AB a"], parameters: [NFKMLXChatterboxParameterKey.language: "fr"]),
+            multilingual: true)
+        XCTAssertEqual(tokenizer.encodeForSynthesis("AB a", language: french), [7, 5, 3, 4, 2, 3, 0],
+                       "start, [fr], the lowercased text, stop")
+        XCTAssertEqual(tokenizer.encodeForSynthesis("ab a"), [7, 3, 4, 2, 3, 0], "the English path carries no tag")
+    }
+
     func testTheCoreSamplingKeysReachT3() {
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"],
                                           parameters: [NFKParameterTemperature: 0, NFKParameterGuidanceScale: 0.3,

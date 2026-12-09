@@ -142,6 +142,78 @@ final class NFKMLXNemotronASRTests: XCTestCase {
         }
     }
 
+    /// A stream whose audio ends partway through a chunk, streamed in uneven units and then finished, against
+    /// the clip forward over the same samples: the same encoder frames and the same tokens.
+    func testAStreamThatEndsItsAudioAnswersAsTheWholeClip() throws {
+        try requireMLXRuntime()
+        let net = tinyNet()
+        let configuration = net.configuration
+        let samples = NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 16000 * 2 + 1517, sampleRate: 16000)
+        for lookahead in configuration.lookaheads {
+            let state = NFKNemotronASRStreamState(configuration, lookahead: lookahead)
+            var encoded: [MLXArray] = []
+            var tokens: [NFKMLXNemotronASRNet.Token] = []
+            for unit in NFKMLXSpeechEnhancerLiveStreamTests.units(samples, lengths: [160, 1000, 7, 2400, 333, 4000]) {
+                state.append(unit, frontEnd: net.frontEnd)
+                while let chunk = state.takeChunk() {
+                    let frames = state.carry.streaming { net.encoder(chunk, lookahead: nil) }
+                    state.carry.evaluate([frames])
+                    encoded.append(frames)
+                    tokens += net.decode(encoded: frames, state: state.decoding)
+                }
+            }
+            let streamedFrames = encoded.reduce(0) { $0 + $1.dim(1) }
+            let tail = NFKMLXNemotronASRBackend.finishEncoding(net: net, state: state)
+            for frames in tail {
+                tokens += net.decode(encoded: frames, state: state.decoding)
+            }
+
+            let features = net.frontEnd.features(samples)
+            let clip = net.encode(features: features, lookahead: lookahead)
+            let whole = concatenated(encoded + tail, axis: 1)
+            XCTAssertEqual(whole.dim(1), clip.dim(1), "lookahead \(lookahead): every frame of the clip is encoded")
+            XCTAssertGreaterThan(clip.dim(1), streamedFrames, "lookahead \(lookahead): the clip ends partway through a chunk")
+            let gap = maxGap(whole, clip)
+            let scale = abs(clip).max().item(Float.self)
+            print("VALIDATION nemotron-asr stream end lookahead \(lookahead): \(whole.dim(1)) frames, "
+                  + "\(streamedFrames) before the end, gap \(gap) of \(scale)")
+            XCTAssertLessThanOrEqual(gap, 1e-4 * max(scale, 1), "lookahead \(lookahead): the tail is the masked clip's")
+            XCTAssertEqual(tokens, net.recognize(samples, lookahead: lookahead),
+                           "lookahead \(lookahead): the finished stream decodes the clip's tokens")
+        }
+    }
+
+    func testAnEndOfStreamUnitTranscribesTheTailAndStartsANewTranscription() throws {
+        try requireMLXRuntime()
+        let net = tinyNet()
+        let pieces = (0 ..< net.configuration.vocabulary).map { "\u{2581}t\($0)" }
+        let backend = NFKMLXNemotronASRBackend(net: net, tokenizer: NFKMLXNemotronASRTokenizer(pieces: pieces, specialIds: [net.configuration.blank]),
+                                               identifier: "nemotron-live-test")
+        let wave = NFKMLXWaveFile.data(samples: NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 16000 + 1517, sampleRate: 16000),
+                                       sampleRate: 16000)
+        let samples = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
+        let parameters: [String: Any] = [NFKMLXGenerationParameterKey.lookaheadFrames: 1]
+        let clip = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave], parameters: parameters))
+
+        let stream = try backend.openLiveStream(parameters: parameters)
+        let end = NFKInferenceRequest(inputs: [:], parameters: [NFKMLXNemotronASRParameterKey.endOfStream: true])
+        for round in 0 ..< 2 {
+            var text = ""
+            var segments: [NFKAudioSegment] = []
+            for unit in NFKMLXSpeechEnhancerLiveStreamTests.units(samples, lengths: [1600]) {
+                let result = try stream.result(for: NFKMLXSpeechEnhancerLiveStreamTests.request(unit, sampleRate: 16000))
+                text += try XCTUnwrap(result.text)
+                segments += try XCTUnwrap(result.segments)
+            }
+            let last = try stream.result(for: end)
+            text += try XCTUnwrap(last.text)
+            segments += try XCTUnwrap(last.segments)
+            XCTAssertEqual(text, clip.text, "round \(round): the stream's transcript is the whole clip's")
+            XCTAssertEqual(segments.map(\.startSeconds), try XCTUnwrap(clip.segments).map(\.startSeconds),
+                           "round \(round): each token at the clip's time")
+        }
+    }
+
     func testTheBackendsStreamReturnsTextAndRefusesAnotherRate() throws {
         try requireMLXRuntime()
         let net = tinyNet()
