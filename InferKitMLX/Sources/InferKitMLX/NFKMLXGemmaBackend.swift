@@ -38,6 +38,22 @@ final class NFKGemmaBackendHolder: @unchecked Sendable {
     }
 }
 
+/// What a tool request renders with: the declarations it offers, the syntax its calls are read in, and the
+/// model name an assistant turn's record carries.
+struct NFKGemmaToolRendering {
+    let declarations: [[String: Any]]?
+    let format: NFKMLXToolCallFormat?
+    let source: String
+
+    /// The rendering a request asks for, or nil for a request that neither offers tools nor carries an exchange.
+    init?(request: NFKInferenceRequest, template: String?, source: String) {
+        guard NFKMLXToolCalling.carriesTools(request) else { return nil }
+        declarations = NFKMLXToolCalling.templateTools(for: request)
+        format = NFKMLXToolCalling.format(for: request, template: template)
+        self.source = source
+    }
+}
+
 /// A text-generation backend over a Gemma 4 decoder.
 @objc(NFKMLXGemmaBackend)
 public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
@@ -897,9 +913,15 @@ public extension NFKMLXGemmaLanguage {
     /// ``conversationText(_:template:mediaPrefix:)`` with media per message: `mediaPrefixes[index]` opens the
     /// user turn at `index` and `mediaSuffixes[index]` closes it, as the release's template writes a content
     /// part before or after the text; media for a message of another role throw.
+    ///
+    /// A request that offers tools or carries a tool exchange (`tools`) renders through the release's template,
+    /// which writes the declarations into the system turn and the exchange in Gemma 4's tool syntax; its
+    /// messages are prepared as ``NFKMLXToolCalling/templateMessages(_:format:source:)`` prepares them, after
+    /// the media are placed. Without a template such a request throws.
     internal static func conversationText(_ messages: [[String: Any]], template: String?,
                                           mediaPrefixes: [Int: String],
-                                          mediaSuffixes: [Int: String] = [:], thinking: Bool? = nil) throws -> String {
+                                          mediaSuffixes: [Int: String] = [:], thinking: Bool? = nil,
+                                          tools: NFKGemmaToolRendering? = nil) throws -> String {
         var messages = messages
         for index in Set(mediaPrefixes.keys).union(mediaSuffixes.keys) {
             let prefix = mediaPrefixes[index] ?? "", suffix = mediaSuffixes[index] ?? ""
@@ -911,6 +933,15 @@ public extension NFKMLXGemmaLanguage {
             }
             let content = ((messages[index]["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             messages[index]["content"] = prefix + content + suffix
+        }
+        if let tools {
+            guard let template else {
+                throw NFKMLXError.unsupportedConfiguration("tools reach Gemma 4 through the release's chat template")
+            }
+            return try NFKMLXChatTemplateRenderer.render(
+                template, messages: NFKMLXToolCalling.templateMessages(messages, format: tools.format, source: tools.source),
+                bosToken: "<bos>", eosToken: "<eos>", tools: tools.declarations,
+                variables: try thinkingVariables(thinking, template: template))
         }
         if let template {
             return try NFKMLXChatTemplateRenderer.render(template, messages: messages, bosToken: "<bos>", eosToken: "<eos>",

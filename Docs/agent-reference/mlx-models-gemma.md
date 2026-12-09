@@ -590,6 +590,14 @@ quarter of the floor.
   renderer (`testTheReleaseTemplatesReadTheThinkingSwitch`). The released-weight measurement is
   `testTheReleasedDecoderThinksAsTheReferenceDoes` (`run_reference.py gemma4_thinking_real`,
   `IK_PARITY_GEMMA4_THINKING`, the gemma oracle, the E-series template named by `IK_GEMMA4_CHAT_TEMPLATE`).
+- **Tools on the multimodal backend (2026-12-08).** `gemma4-multimodal` renders a tool request through the
+  release's template the way `NFKMLXGemmaBackend` does (`NFKGemmaToolRendering`, shared by both
+  `conversationText` paths): the media are placed in the messages first, then
+  `NFKMLXToolCalling.templateMessages` prepares the exchange and the template writes the declarations. The
+  reply to a tool request keeps its special tokens (`reply(_:tokenizer:keepsSpecialTokens:)`), since
+  `<|tool_call>` and `<tool_call|>` are special and the `.gemma` call reader needs them; `<|tool_response>`
+  joins the stops. `testToolsRenderThroughTheReleaseTemplateBesideTheMedia` pins that the rendering with no
+  media equals `NFKMLXToolCalling.toolPrompt`'s, and that an image opens the user turn inside it.
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),
@@ -666,7 +674,6 @@ quarter of the floor.
   - Video input, which the cards describe as frames on every size (`video_token_id` in every config).
   - Image input on the 26B-A4B and the 31B, whose releases carry a vision tower: the multimodal backend
     builds it from the config, and no parity run covers those sizes' towers.
-  - Tool calling on the multimodal backend.
   - The `gemma4_assistant` releases (`google/gemma-4-*-it-assistant`, `Gemma4AssistantForCausalLM`).
   - The vision and audio tower probes the customization ledger marks trainable.
   E4B is measured too, at the precision it ships in: its 16 GB of bf16 weights double past this

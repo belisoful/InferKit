@@ -83,7 +83,7 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
         try assertKeys(of: NFKMLXGemmaLanguage.gemmaMultimodalModelName,
                        inputs: NFKMLXGemmaLanguage.multimodalInputKeys,
                        parameters: NFKMLXGemmaLanguage.multimodalParameterKeys,
-                       outputs: [NFKOutputText, NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason])
+                       outputs: NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason]))
     }
 
     func testTheTimesFMEntryDeclaresTheForecastKeys() throws {

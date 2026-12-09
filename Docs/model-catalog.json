@@ -17479,6 +17479,62 @@
           "title" : "Seed"
         },
         {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
           "help" : "A name for the conversation, whose prompt cache a later request of the same name continues from.",
           "key" : "conversationKey",
           "kind" : "text",
@@ -17538,6 +17594,7 @@
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -17547,6 +17604,20 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
         },
         {
           "help" : "The reasoning the model shows before its answer.",
@@ -17583,7 +17654,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "A Gemma 4 decoder with the vision and audio towers its release carries, answering about an image or a recording.",
+      "summary" : "A Gemma 4 decoder with the vision and audio towers its release carries, answering about an image or a recording and calling tools.",
       "tasks" : [
         "text-generation",
         "vision-question-answering",

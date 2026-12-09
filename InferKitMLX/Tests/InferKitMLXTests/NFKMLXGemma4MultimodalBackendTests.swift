@@ -142,6 +142,50 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertEqual(unfinished.reasoning, "mm")
     }
 
+    // A request that offers tools renders them through the release's template as the text backend does, the
+    // image still opening its turn; a reply to it keeps the special tokens Gemma 4's call markers are.
+    func testToolsRenderThroughTheReleaseTemplateBesideTheMedia() throws {
+        try requireMLXRuntime()
+        let environment = NFKMLXValidationConfig.environment
+        guard let template = ["IK_VAL_MEDGEMMA2_E4B", "IK_VAL_GEMMA4_26B_CUT6", "IK_VAL_GEMMA4_12B_CUT6"]
+            .compactMap({ environment[$0] })
+            .compactMap({ try? String(contentsOf: URL(fileURLWithPath: $0).appendingPathComponent("chat_template.jinja"),
+                                      encoding: .utf8) })
+            .first else {
+            throw XCTSkip("set IK_VAL_MEDGEMMA2_E4B, IK_VAL_GEMMA4_26B_CUT6, or IK_VAL_GEMMA4_12B_CUT6 (a release with chat_template.jinja)")
+        }
+        let base = try model()
+        let model = NFKGemma4MultimodalModel(
+            decoder: base.decoder, vision: nil, audio: nil,
+            imageProcessor: NFKMLXGemma4ImageProcessor(patchSize: 4, poolingKernelSize: 1, maxSoftTokens: 8),
+            tokenizer: base.tokenizer, imageTokenId: Self.imageToken, audioTokenId: 101, chatTemplate: template)
+        let tools: [[String: Any]] = [["name": "get_weather", "description": "Current weather.",
+                                       "parameters": ["type": "object",
+                                                      "properties": ["city": ["type": "string"]]] as [String: Any]]]
+        let messages: [[String: Any]] = [["role": "user", "content": "weather in paris"]]
+        let request = NFKInferenceRequest(inputs: [NFKInputMessages: messages], parameters: [NFKParameterTools: tools])
+        let reference = try XCTUnwrap(try NFKMLXToolCalling.toolPrompt(for: request, template: template, source: "gemma4",
+                                                                        bosToken: "<bos>", eosToken: "<eos>"))
+        XCTAssertEqual(reference.format, .gemma)
+        XCTAssertTrue(reference.text.contains("<|tool>"), "the declarations are in the system turn")
+        XCTAssertEqual(try model.promptText(request, imageTokens: [], audioTokens: nil), reference.text)
+        let withImage = try model.promptText(request, imageTokens: [1], audioTokens: nil)
+        XCTAssertEqual(withImage, reference.text.replacingOccurrences(
+            of: "<|turn>user\nweather", with: "<|turn>user\n<|image><|image|><image|>weather"))
+
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(model)
+        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKParameterTools) == true)
+        XCTAssertTrue(backend.supportedOutputKeys?.contains(NFKOutputToolCalls) == true)
+        let untemplated = NFKMLXGemmaLanguage.multimodalBackend(base)
+        XCTAssertThrowsError(try untemplated.runInference(for: request), "tools need the release's template")
+
+        let tokenizer = base.tokenizer
+        let marked = [150] + tokenizer.encode("yo")
+        XCTAssertEqual(NFKMLXGemma4MultimodalBackend.reply(marked, tokenizer: tokenizer, keepsSpecialTokens: true).answer,
+                       "<|image>yo")
+        XCTAssertEqual(NFKMLXGemma4MultimodalBackend.reply(marked, tokenizer: tokenizer).answer, "yo")
+    }
+
     // The soft-token count a prepared image states before the tower runs is the count the tower yields.
     func testAPreparedImageKnowsItsSoftTokenCountBeforeTheTower() throws {
         try requireMLXRuntime()

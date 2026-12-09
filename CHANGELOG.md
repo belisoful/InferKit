@@ -386,6 +386,14 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
   layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
 
+#### The Gemma 4 image and audio backend calls tools
+
+- `gemma4-multimodal` reads `NFKParameterTools` and `NFKMLXGenerationParameterKey.toolCallFormat`, as
+  `NFKMLXGemmaBackend` does. The release's chat template writes the declarations and the tool exchange, the
+  pictures still open their turn, and a call comes back under `NFKOutputToolCalls` with the turn under
+  `NFKOutputAssistantMessage`. A release without a chat template refuses a tool request.
+- The catalog's `gemma4-multimodal` entry lists the tool options and outputs.
+
 #### Gemma 4 thinks before it answers when a request asks for it
 
 - `NFKMLXGemmaBackend` and the image and audio backend (`gemma4-multimodal`) read `NFKParameterReasoningEffort`
