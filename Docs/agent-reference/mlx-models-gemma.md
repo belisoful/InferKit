@@ -660,6 +660,14 @@ quarter of the floor.
     `testTheGemma4TwelveBAnswersAVideoAsTheReferenceDoes` and `testTheGemma4ThirtyOneBAnswersAVideoAsTheReferenceDoes`.
     The tests start from the sampled frames, so the H.264 decode is outside the comparison;
     `testAVideoFileBecomesAReply` covers the file path.
+- **Picture and recording probes (2026-12-08)** (`NFKMLXGemma4Probe.swift`): the shared `NFKMLXEmbeddingProbe`
+  over the mean of a picture's or a recording's soft tokens (the decoder-width rows the decoder reads),
+  L2-normalized. `imageEmbeddings(for:)` and `audioEmbeddings(for:)` cache a training set;
+  `imageProbeBackend` and `audioProbeBackend` (and their `…ProbeURL:labels:error:` Objective-C forms) answer
+  `NFKInputImage` and `NFKInputAudio` with `NFKOutputClassifications`. The synchronous
+  `gemmaMultimodalBackend` factories return `NFKMLXGemma4MultimodalBackend`, so a caller reaches these without
+  a cast. The probe builds the whole multimodal backend, decoder included, since the towers load with it.
+  Tests: `NFKMLXGemma4MultimodalBackendTests.testAPictureProbe…` and `testARecordingProbe…`.
 - **The MTP drafters (2026-12-08)** (`NFKMLXGemma4Assistant.swift`; `google/gemma-4-{E2B,E4B,12B,26B-A4B,31B}-it-assistant`,
   `Gemma4AssistantForCausalLM` / `Gemma4UnifiedAssistantForCausalLM`), from `modeling_gemma4_assistant.py` and
   `candidate_generator.py` `SinglePositionMultiTokenCandidateGenerator`:
@@ -761,7 +769,6 @@ quarter of the floor.
   adapters, the fusion, and the conditional-generation chain are at reference parity on the released
   weights, and the text decoders generate through `NFKMLXGemmaBackend`. Not yet ported or measured:
   - Pictures on MedGemma 2 26B-A4B, which runs the 26B-A4B's path with no record of its own.
-  - The vision and audio tower probes the customization ledger marks trainable.
   E4B is measured too, at the precision it ships in: its 16 GB of bf16 weights double past this
   machine's RAM at float32, so both sides run bf16 (`IK_GEMMA_DTYPE=bfloat16` for the oracle,
   `.checkpoint` here) — logit cosine 0.9998 with the same argmax at every position, and the strict

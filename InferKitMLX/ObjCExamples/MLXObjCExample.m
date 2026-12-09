@@ -796,6 +796,13 @@
 	XCTAssertEqualObjects(budgeted.parameters[NFKMLXGenerationParameterKey.imageTokenBudget], @560);
 	XCTAssertTrue([NFKMLXGemmaLanguage respondsToSelector:@selector(gemmaMultimodalBackendWithDirectoryURL:residency:error:)]);
 
+	// A probe a Swift caller trained over Gemma 4's pooled soft tokens classifies pictures or recordings:
+	//   NFKMLXGemma4MultimodalBackend *gemma4 = [NFKMLXGemmaLanguage gemmaMultimodalBackendWithDirectoryURL:dir error:&error];
+	//   id<NFKInferenceBackend> sounds = [gemma4 audioProbeBackendWithProbeURL:probeURL labels:@[ @"speech", @"music" ] error:&error];
+	XCTAssertTrue([NFKMLXGemma4MultimodalBackend instancesRespondToSelector:@selector(imageProbeBackendWithProbeURL:labels:error:)]);
+	XCTAssertTrue([NFKMLXGemma4MultimodalBackend instancesRespondToSelector:@selector(audioProbeBackendWithProbeURL:labels:error:)]);
+	XCTAssertTrue([NFKMLXGemma4MultimodalBackend instancesRespondToSelector:@selector(embeddingDimensions)]);
+
 	// Gemma 3n is tri-modal and a separate architecture, so it has its own factory. The object form
 	// answers about a picture; the backend takes NFKInputImage or NFKInputAudio beside the text:
 	//   NFKMLXGemma3n *gemma = [NFKMLXGemma3n gemma3nWithDirectoryURL:dir error:&error];

@@ -135,23 +135,26 @@ private final class NFKEmbeddingProbeHolder: @unchecked Sendable {
 }
 
 /*!
- @abstract A consumer's own image classifier over a frozen embedding.
- @discussion Reads `NFKInputImage` and returns every class under `NFKOutputClassifications`, most
- confident first, with softmax confidences. `NFKMLXCLIP` and `NFKMLXSigLIP2` build it around their
- image encoders. Introduced in InferKit 0.4.0.
+ @abstract A consumer's own classifier over a frozen embedding.
+ @discussion Reads one input, `NFKInputImage` or the key its embedder names (`NFKInputAudio` for a recording),
+ and returns every class under `NFKOutputClassifications`, most confident first, with softmax confidences.
+ `NFKMLXCLIP`, `NFKMLXSigLIP2`, and `NFKMLXGemma4MultimodalBackend` build it around their encoders.
+ Introduced in InferKit 0.4.0.
  */
 @objc(NFKMLXEmbeddingProbeBackend)
 public final class NFKMLXEmbeddingProbeBackend: NSObject, NFKInferenceBackend {
 
     private let holder: NFKEmbeddingProbeHolder
     private let identifier: String
+    private let inputKey: String
 
-    /// - Parameter embed: turns an `NFKInputImage` value into one embedding of `probe.embedDimensions`
+    /// - Parameter embed: turns the value under `inputKey` into one embedding of `probe.embedDimensions`
     ///   elements.
-    init(probe: NFKMLXEmbeddingProbe, identifier: String, labels: [String]?,
+    init(probe: NFKMLXEmbeddingProbe, identifier: String, labels: [String]?, inputKey: String = NFKInputImage,
          embed: @escaping (Any) throws -> MLXArray) {
         holder = NFKEmbeddingProbeHolder(probe: probe, labels: labels, embed: embed)
         self.identifier = identifier
+        self.inputKey = inputKey
         super.init()
     }
 
@@ -162,14 +165,14 @@ public final class NFKMLXEmbeddingProbeBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedParameterKeys: Set<String> { [] }
 
     /// The request inputs the backend reads.
-    @objc public var supportedInputKeys: Set<String> { [NFKInputImage] }
+    @objc public var supportedInputKeys: Set<String> { [inputKey] }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputClassifications] }
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let value = request.input(forKey: NFKInputImage) else {
+        guard let value = request.input(forKey: inputKey) else {
             throw NFKMLXError.unsupportedInput
         }
         let embedding = try holder.embed(value)

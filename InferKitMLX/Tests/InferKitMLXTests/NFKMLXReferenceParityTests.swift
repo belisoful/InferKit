@@ -10924,9 +10924,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let referenceLogits = try XCTUnwrap(arrays["output"])
         let pictures = try (0 ..< 2).map { try picture(fromRGB: try XCTUnwrap(arrays["picture.\($0)"])) }
 
-        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+        let backend = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
             directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .automatic)
-            as? NFKMLXGemma4MultimodalBackend)
         let model = backend.model
         let prepared = try pictures.map { try model.preparedImage($0, softTokenBudget: 560) }
         XCTAssertEqual(prepared.map(\.count), referenceCounts)
@@ -11014,9 +11013,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let waveform = try XCTUnwrap(arrays["waveform"]).asArray(Float.self)
         let clip = waveFile(pcm: try XCTUnwrap(arrays["pcm"]).asArray(Int32.self))
 
-        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+        let backend = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
             directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .automatic)
-            as? NFKMLXGemma4MultimodalBackend)
         let model = backend.model
         let prepared = try XCTUnwrap(try model.preparedImage(image))
         XCTAssertEqual([prepared.count], referenceCount, "the release's budget sets the picture's soft tokens")
@@ -11121,9 +11119,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let clip = NFKGemma4Clip(frames: try indices.map { try picture(fromRGB: frames[$0]) }, indices: indices,
                                  framesPerSecond: 4)
 
-        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+        let backend = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
             directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .resident)
-            as? NFKMLXGemma4MultimodalBackend)
         let model = backend.model
         let video = try model.preparedVideo(clip)
         XCTAssertEqual(Set(video.frames.map(\.count)), Set(referenceCount), "every frame takes the 70 budget's soft tokens")
@@ -11201,9 +11198,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let image = try picture(fromRGB: try XCTUnwrap(arrays["picture"]))
         let waveform = arrays["waveform"]?.asArray(Float.self)
 
-        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+        let backend = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
             directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .resident)
-            as? NFKMLXGemma4MultimodalBackend)
         let model = backend.model
         let prepared = try model.preparedImage(image)
         XCTAssertEqual([prepared.count], referenceCount, "the release's budget sets the picture's soft tokens")

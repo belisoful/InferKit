@@ -514,7 +514,9 @@ counts below are the ledger's, over its 169 rows.
   rather than modified CLIP weights.
 - `NFKMLXEmbeddingProbe` / `NFKMLXEmbeddingProbeBackend` — the probe itself, shared by every image
   embedder: `NFKMLXCLIPProbe` and `NFKMLXCLIPProbeBackend` are CLIP's names for it, and SigLIP 2 trains
-  it over its pooled image embedding (`NFKMLXSigLIP2Probe.swift`). `init(weightsURL:)` reads the width
+  it over its pooled image embedding (`NFKMLXSigLIP2Probe.swift`), and Gemma 4 over the mean of a picture's
+  or a recording's soft tokens (`NFKMLXGemma4Probe.swift`, which reads `NFKInputAudio` for a recording).
+  `init(weightsURL:)` reads the width
   and class count from a saved file, which is what lets an Objective-C app install a Swift-trained probe
   (`NFKMLXSigLIP2 probeBackendWithProbeURL:labels:error:`). A model whose unloaded tower is built with
   zero placeholders embeds every input identically, so a weight-free probe test first asserts that its

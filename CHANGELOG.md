@@ -386,6 +386,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
   layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
 
+#### Gemma 4 classifies pictures and recordings with a trained probe
+
+- `NFKMLXGemma4MultimodalBackend` encodes pictures and recordings for `NFKMLXEmbeddingProbe`
+  (`imageEmbeddings(for:)`, `audioEmbeddings(for:)`, `embeddingDimensions`) and wraps a trained or saved probe
+  as a backend (`imageProbeBackend`, `audioProbeBackend`, and `imageProbeBackendWithProbeURL:labels:error:` /
+  `audioProbeBackendWithProbeURL:labels:error:` from Objective-C).
+- `NFKMLXEmbeddingProbeBackend` reads the input its embedder names, `NFKInputAudio` for a recording probe.
+- The synchronous `gemmaMultimodalBackend…` factories return `NFKMLXGemma4MultimodalBackend`.
+
 #### Gemma 4 drafts with its MTP drafters
 
 - `NFKMLXGemmaLanguage.backend(directoryURL:draftDirectoryURL:...)` takes a `gemma-4-*-it-assistant` release as

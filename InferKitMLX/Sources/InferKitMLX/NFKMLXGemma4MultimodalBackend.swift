@@ -191,7 +191,11 @@ extension NFKMLXGemmaLanguage {
     /// The samples an `NFKAudioAsset` or raw WAV bytes carry, resampled to 16 kHz, the rate the audio
     /// tower is trained at.
     static func waveform(_ request: NFKInferenceRequest) -> [Float]? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
+        request.input(forKey: NFKInputAudio).flatMap(waveform(of:))
+    }
+
+    /// The samples of an `NFKAudioAsset` or WAV bytes at 16 kHz.
+    static func waveform(of value: Any) -> [Float]? {
         var clip: (samples: [Float], sampleRate: Int)?
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
             clip = NFKMLXWaveFile.read(data)
@@ -212,7 +216,7 @@ extension NFKMLXGemmaLanguage {
     /// `NFKParameterSeed`, `NFKParameterReasoningEffort` (unset or light, no thinking), and
     /// `NFKMLXGenerationParameterKey.imageTokenBudget`. The prompt, its soft tokens
     /// spliced in, prefills the decoder's key-value cache, and each new token runs alone.
-    static func multimodalBackend(_ model: NFKGemma4MultimodalModel, releaseDirectoryURL: URL? = nil) -> any NFKInferenceBackend {
+    static func multimodalBackend(_ model: NFKGemma4MultimodalModel, releaseDirectoryURL: URL? = nil) -> NFKMLXGemma4MultimodalBackend {
         NFKMLXGemma4MultimodalBackend(model: model, releaseDirectoryURL: releaseDirectoryURL)
     }
 
@@ -273,7 +277,7 @@ extension NFKMLXGemmaLanguage {
     /// template where it ships one. The towers and the decoder load at float32. Run
     /// inference off the render thread. Introduced in InferKit 0.4.0.
     @objc(gemmaMultimodalBackendWithDirectoryURL:residency:error:)
-    public static func gemmaMultimodalBackend(directoryURL: URL, residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+    public static func gemmaMultimodalBackend(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXGemma4MultimodalBackend {
         try gemmaMultimodalBackend(directoryURL: directoryURL, precision: .float32, residency: residency)
     }
 
@@ -287,7 +291,7 @@ extension NFKMLXGemmaLanguage {
     /// InferKit 0.4.0.
     @objc(gemmaMultimodalBackendWithDirectoryURL:precision:residency:error:)
     public static func gemmaMultimodalBackend(directoryURL: URL, precision: NFKMLXWeightPrecision,
-                                              residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+                                              residency: NFKMLXResidency) throws -> NFKMLXGemma4MultimodalBackend {
         let configURL = directoryURL.appendingPathComponent("config.json")
         guard let json = try JSONSerialization.jsonObject(with: Data(contentsOf: configURL)) as? [String: Any] else {
             throw NFKMLXError.unsupportedConfiguration("config.json is not a JSON object")
@@ -347,7 +351,7 @@ extension NFKMLXGemmaLanguage {
     /// describes (`model.embed_audio`).
     private static func unifiedMultimodalBackend(directoryURL: URL, json: [String: Any], tokenizer: NFKMLXGemmaTokenizer,
                                                  precision: NFKMLXWeightPrecision,
-                                                 residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+                                                 residency: NFKMLXResidency) throws -> NFKMLXGemma4MultimodalBackend {
         let decoder = makeUnifiedNet(try unifiedConfiguration(fromHuggingFace: directoryURL.appendingPathComponent("config.json")))
         let hidden = decoder.configuration.hiddenSize
         func integer(_ object: [String: Any], _ key: String) -> Int? { (object[key] as? NSNumber)?.intValue }
@@ -395,7 +399,7 @@ extension NFKMLXGemmaLanguage {
     /// ``gemmaMultimodalBackend(directoryURL:residency:)`` under ``NFKMLXResidency/automatic``.
     /// Introduced in InferKit 0.4.0.
     @objc(gemmaMultimodalBackendWithDirectoryURL:error:)
-    public static func gemmaMultimodalBackend(directoryURL: URL) throws -> any NFKInferenceBackend {
+    public static func gemmaMultimodalBackend(directoryURL: URL) throws -> NFKMLXGemma4MultimodalBackend {
         try gemmaMultimodalBackend(directoryURL: directoryURL, residency: .automatic)
     }
 
@@ -406,7 +410,7 @@ extension NFKMLXGemmaLanguage {
     /// blocks on the network; call it off the render thread. Introduced in InferKit 0.4.0.
     @objc(gemmaMultimodalBackendWithRepo:revision:cacheDirectoryURL:residency:error:)
     public static func gemmaMultimodalBackend(repo: String, revision: String?, cacheDirectoryURL: URL?,
-                                              residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+                                              residency: NFKMLXResidency) throws -> NFKMLXGemma4MultimodalBackend {
         try NFKMLXBuildHolds.keeping {
             try gemmaMultimodalBackend(directoryURL: try NFKMLXReleaseDownload.directory(
                 repo: repo, revision: downloadRevision(repo: repo, revision: revision), cacheDirectoryURL: cacheDirectoryURL,

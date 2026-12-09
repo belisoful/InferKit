@@ -5655,6 +5655,21 @@ try NFKMLXWeights.save(probe, to: savedProbe)
 let classifier = try siglip.probeBackend(probeURL: savedProbe, labels: ["cat", "dog", "neither"])
 ```
 
+Gemma 4 trains the same probe over the mean of a picture's soft tokens, or a recording's on a release that
+carries the audio tower. The backend encodes the examples and reloads a saved probe; Objective-C reaches it
+through `imageProbeBackendWithProbeURL:labels:error:` and `audioProbeBackendWithProbeURL:labels:error:`:
+
+```swift
+let gemma = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL: gemma4Release)
+let cached = try gemma.audioEmbeddings(for: myRecordings)              // 16 kHz waveforms, run once
+
+let probe = NFKMLXEmbeddingProbe(embedDimensions: gemma.embeddingDimensions, classCount: 2)
+try NFKMLXEmbeddingProbe.train(probe, embeddings: cached, labels: myLabels, steps: 300)
+try NFKMLXWeights.save(probe, to: savedProbe)
+
+let classifier = try gemma.audioProbeBackend(probeURL: savedProbe, labels: ["speech", "music"])
+```
+
 ### Adapting speech recognition to your own domain
 
 Whisper has no small head to retrain, so this is the recipe LoRA exists for. Only the decoder's query and

@@ -11,6 +11,7 @@ import XCTest
 import CoreGraphics
 import InferKit
 import MLX
+import MLXOptimizers
 import MLXRandom
 @testable import InferKitMLX
 
@@ -48,8 +49,9 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         return try XCTUnwrap(NFKMLXGemmaTokenizer(tokenizerJSON: url))
     }
 
-    /// The tiny decoder and a vision tower whose pooling is 1, so an 8×8 image is four soft tokens.
-    private func model() throws -> NFKGemma4MultimodalModel {
+    /// The tiny decoder and a vision tower whose pooling is 1, so an 8×8 image is four soft tokens; with `audio`,
+    /// an audio tower over the release's 128 mel bins.
+    private func model(audio: Bool = false) throws -> NFKGemma4MultimodalModel {
         MLXRandom.seed(59)
         let vision = NFKMLXGemmaLanguage.makeVisionNet(
             NFKMLXGemma4VisionConfiguration(hiddenSize: 32, layerCount: 1, headCount: 4, keyValueHeadCount: 4,
@@ -61,9 +63,14 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
                                      globalHeadDimensions: 8, slidingWindow: 16, perLayerInputSize: 8,
                                      sharedKeyValueLayers: 0, finalLogitSoftcap: 0,
                                      layerTypes: [.sliding, .sliding], perLayerVocabularySize: 200))
+        let audioTower = audio ? NFKMLXGemmaLanguage.makeAudioNet(
+            NFKMLXGemma4AudioConfiguration(hiddenSize: 16, layerCount: 1, headCount: 2, convKernelSize: 3, chunkSize: 4,
+                                           contextLeft: 3, contextRight: 0, rmsEpsilon: 1e-6,
+                                           subsampleChannels: [128, 8], outputProjDims: 24)) : nil
         return NFKGemma4MultimodalModel(
             decoder: decoder, vision: (vision, NFKMLXGemma4MultimodalEmbedder(multimodalHidden: 32, textHidden: 16)),
-            audio: nil, imageProcessor: NFKMLXGemma4ImageProcessor(patchSize: 4, poolingKernelSize: 1, maxSoftTokens: 8),
+            audio: audioTower.map { ($0, NFKMLXGemma4MultimodalEmbedder(multimodalHidden: 24, textHidden: 16)) },
+            imageProcessor: NFKMLXGemma4ImageProcessor(patchSize: 4, poolingKernelSize: 1, maxSoftTokens: 8),
             tokenizer: try tokenizer(), imageTokenId: Self.imageToken, audioTokenId: 101, videoTokenId: Self.videoToken)
     }
 
@@ -100,7 +107,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertEqual(backend.backendIdentifier, NFKMLXGemmaLanguage.gemmaMultimodalModelName)
         XCTAssertEqual(backend.supportedInputKeys,
                        [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo])
-        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.imageTokenBudget) == true)
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKMLXGenerationParameterKey.imageTokenBudget))
         let request = NFKInferenceRequest(
             inputs: [NFKInputPrompt: "what is it", NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)],
             parameters: [NFKParameterMaxTokens: 3])
@@ -123,8 +130,8 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertTrue(try model.promptText(request, imageTokens: [2], audioTokens: nil).hasSuffix("<|turn>model\n<|channel>thought\n<channel|>"))
 
         let backend = NFKMLXGemmaLanguage.multimodalBackend(model)
-        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKParameterReasoningEffort) == true)
-        XCTAssertTrue(backend.supportedOutputKeys?.contains(NFKOutputReasoning) == true)
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKParameterReasoningEffort))
+        XCTAssertTrue(backend.supportedOutputKeys.contains(NFKOutputReasoning))
         XCTAssertNotNil(try backend.runInference(for: request).output(forKey: NFKOutputText) as? String)
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(
             inputs: [NFKInputPrompt: "what is it"], parameters: [NFKParameterReasoningEffort: 2])), "an effort is a level name")
@@ -176,8 +183,8 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
             of: "<|turn>user\nweather", with: "<|turn>user\n<|image><|image|><image|>weather"))
 
         let backend = NFKMLXGemmaLanguage.multimodalBackend(model)
-        XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKParameterTools) == true)
-        XCTAssertTrue(backend.supportedOutputKeys?.contains(NFKOutputToolCalls) == true)
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKParameterTools))
+        XCTAssertTrue(backend.supportedOutputKeys.contains(NFKOutputToolCalls))
         let untemplated = NFKMLXGemmaLanguage.multimodalBackend(base)
         XCTAssertThrowsError(try untemplated.runInference(for: request), "tools need the release's template")
 
@@ -444,5 +451,68 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
             parameters: [NFKParameterMaxTokens: 2, NFKParameterVideoFrameCount: 4]))
         let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
         XCTAssertGreaterThan(usage[NFKUsageInputTokens] ?? 0, 4 * 4, "four frames of placeholders")
+    }
+
+    // The probe reads each input's soft tokens averaged and normalized, so pictures that differ embed apart.
+    func testAPictureProbeTrainsOverThePooledSoftTokensAndAnswersThroughABackend() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
+        let images = (0 ..< 6).map { NFKMLXCLIPProbeTests.patterned(32, seed: $0, vertical: $0 % 2 == 0) }
+        let cached = try backend.imageEmbeddings(for: images)
+        XCTAssertEqual(cached.shape, [6, backend.embeddingDimensions])
+        for norm in sqrt((cached * cached).sum(axis: -1)).asArray(Float.self) {
+            XCTAssertEqual(norm, 1, accuracy: 1e-5)
+        }
+        XCTAssertGreaterThan(abs(cached[0] - cached[1]).max().item(Float.self), 1e-4, "two pictures embed apart")
+
+        let probe = NFKMLXEmbeddingProbe(embedDimensions: backend.embeddingDimensions, classCount: 2)
+        let labels = MLXArray((0 ..< 6).map { Int32($0 % 2) })
+        let history = try NFKMLXEmbeddingProbe.train(probe, embeddings: cached, labels: labels,
+                                                     optimizer: AdamW(learningRate: 5e-2), steps: 100)
+        XCTAssertLessThan(history.last!, history.first!)
+
+        let classifier = try backend.imageProbeBackend(probe: probe, labels: ["vertical", "horizontal"])
+        XCTAssertEqual(classifier.supportedInputKeys, [NFKInputImage])
+        let ranked = try XCTUnwrap(try classifier.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: images[0]]))
+            .classifications)
+        let expected = softmax(probe(cached[0 ..< 1]), axis: -1).asArray(Float.self)
+        XCTAssertEqual(ranked.first { $0.classIndex == 0 }?.confidence ?? -1, Double(expected[0]), accuracy: 1e-5)
+        XCTAssertThrowsError(try backend.imageProbeBackend(
+            probe: NFKMLXEmbeddingProbe(embedDimensions: backend.embeddingDimensions + 1, classCount: 2)))
+    }
+
+    func testARecordingProbeSavedAndReloadedAnswersThroughTheBackendsFactory() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model(audio: true))
+        let tones = [220, 330, 440, 660].map { frequency in
+            (0 ..< 8_000).map { Float(0.3 * sin(2 * Double.pi * Double(frequency) * Double($0) / 16_000)) }
+        }
+        let cached = try backend.audioEmbeddings(for: tones)
+        XCTAssertEqual(cached.shape, [4, backend.embeddingDimensions])
+        XCTAssertGreaterThan(abs(cached[0] - cached[3]).max().item(Float.self), 1e-4, "two recordings embed apart")
+        let probe = NFKMLXEmbeddingProbe(embedDimensions: backend.embeddingDimensions, classCount: 2)
+        try NFKMLXEmbeddingProbe.train(probe, embeddings: cached, labels: MLXArray([Int32(0), 0, 1, 1]),
+                                       optimizer: AdamW(learningRate: 5e-2), steps: 50)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gemma4-probe-\(UUID().uuidString).safetensors")
+        let wave = FileManager.default.temporaryDirectory.appendingPathComponent("gemma4-probe-\(UUID().uuidString).wav")
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: wave)
+        }
+        try NFKMLXWeights.save(probe, to: url)
+        try NFKMLXWaveFile.write(samples: tones[2], sampleRate: 16_000, to: wave)
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: NFKAudioAsset(fileURL: wave, durationSeconds: 0.5,
+                                                                                sampleRate: 16_000, channelCount: 1)])
+        let reloaded = try backend.audioProbeBackend(probeURL: url, labels: ["low", "high"])
+        XCTAssertEqual(reloaded.supportedInputKeys, [NFKInputAudio])
+        let actual = try XCTUnwrap(try reloaded.runInference(for: request).classifications)
+        let expected = try XCTUnwrap(try backend.audioProbeBackend(probe: probe).runInference(for: request).classifications)
+        XCTAssertEqual(actual.map(\.classIndex), expected.map(\.classIndex))
+        for (a, e) in zip(actual, expected) {
+            XCTAssertEqual(a.confidence, e.confidence, accuracy: 1e-6)
+        }
+        XCTAssertThrowsError(try backend.audioProbeBackend(probe: probe).runInference(
+            for: NFKInferenceRequest(inputs: [NFKInputAudio: Data([1, 2, 3])])), "bytes that are no WAV file")
     }
 }
