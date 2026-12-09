@@ -22,6 +22,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
     }
 
     private static let imageToken = 100
+    private static let videoToken = 156
 
     /// A Gemma tokenizer over the lowercase letters and Gemma 4's turn, channel, and media markers.
     private func tokenizer() throws -> NFKMLXGemmaTokenizer {
@@ -31,7 +32,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         let added: [String: Int] = ["<pad>": 0, "<eos>": 1, "<bos>": 2, "<|turn>": 105, "<turn|>": 106,
                                     "<|image|>": Self.imageToken, "<|audio|>": 101, "<|image>": 150,
                                     "<image|>": 151, "<|audio>": 152, "<audio|>": 153, "<|channel>": 154,
-                                    "<channel|>": 155]
+                                    "<channel|>": 155, "<|video|>": Self.videoToken]
         var vocabulary = added
         vocabulary["<unk>"] = 3
         vocabulary["\u{2581}"] = 4
@@ -63,7 +64,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         return NFKGemma4MultimodalModel(
             decoder: decoder, vision: (vision, NFKMLXGemma4MultimodalEmbedder(multimodalHidden: 32, textHidden: 16)),
             audio: nil, imageProcessor: NFKMLXGemma4ImageProcessor(patchSize: 4, poolingKernelSize: 1, maxSoftTokens: 8),
-            tokenizer: try tokenizer(), imageTokenId: Self.imageToken, audioTokenId: 101)
+            tokenizer: try tokenizer(), imageTokenId: Self.imageToken, audioTokenId: 101, videoTokenId: Self.videoToken)
     }
 
     func testAnImageTakesOnePlaceholderPerRealSoftToken() throws {
@@ -97,7 +98,8 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         try requireMLXRuntime()
         let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
         XCTAssertEqual(backend.backendIdentifier, NFKMLXGemmaLanguage.gemmaMultimodalModelName)
-        XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio])
+        XCTAssertEqual(backend.supportedInputKeys,
+                       [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo])
         XCTAssertTrue(backend.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.imageTokenBudget) == true)
         let request = NFKInferenceRequest(
             inputs: [NFKInputPrompt: "what is it", NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)],
@@ -379,5 +381,68 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(
             inputs: [NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)], parameters: [:])))
+    }
+
+    func testAVideoSamplesTheReleasedProcessorsFrames() {
+        XCTAssertEqual(NFKMLXGemma4Video.frameIndices(total: 40, count: 32),
+                       [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18,
+                        20, 21, 22, 23, 25, 26, 27, 28, 30, 31, 32, 33, 35, 36, 37, 38])
+        XCTAssertEqual(NFKMLXGemma4Video.frameIndices(total: 32, count: 32), Array(0 ..< 32))
+        XCTAssertEqual(NFKMLXGemma4Video.frameIndices(total: 3, count: 32), [0, 1, 2], "a short video gives every frame")
+        XCTAssertEqual(NFKMLXGemma4Video.frameIndices(total: 3999, count: 32).count, 32)
+    }
+
+    func testAFramesTimestampIsFlooredToTheSecond() {
+        XCTAssertEqual(NFKMLXGemma4Video.timestamp(frame: 0, framesPerSecond: 4), "00:00")
+        XCTAssertEqual(NFKMLXGemma4Video.timestamp(frame: 7, framesPerSecond: 4), "00:01")
+        XCTAssertEqual(NFKMLXGemma4Video.timestamp(frame: 95, framesPerSecond: nil), "00:03", "24 frames a second by default")
+        XCTAssertEqual(NFKMLXGemma4Video.timestamp(frame: 3_659, framesPerSecond: 1), "60:59")
+    }
+
+    func testAVideoFramesBytesAreDividedBy255() throws {
+        try requireMLXRuntime()
+        var processor = NFKMLXGemma4ImageProcessor(patchSize: 4, poolingKernelSize: 1, maxSoftTokens: 4)
+        let image = NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)
+        let multiplied = processor.process(image).pixelValues
+        processor.dividesBytes = true
+        let divided = processor.process(image).pixelValues
+        let bytes = (multiplied * 255).round()
+        XCTAssertEqual(abs(divided - bytes / 255).max().item(Float.self), 0)
+        XCTAssertEqual(abs(multiplied - bytes * NFKMLXGemma4ImageProcessor.rescale).max().item(Float.self), 0)
+    }
+
+    func testAVideosFramesFollowTheFirstUserTurnsImagesBehindTheirTimestamps() throws {
+        try requireMLXRuntime()
+        let model = try model()
+        let plate = NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)
+        let video = try model.preparedVideo(NFKGemma4Clip(frames: [plate, plate], indices: [0, 30], framesPerSecond: nil))
+        XCTAssertEqual(video.timestamps, ["00:00", "00:01"])
+        let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "what is it"], parameters: [:])
+        let text = try model.promptText(request, imageTokens: [4], audioTokens: nil, video: video)
+        let frame = "<|image>" + String(repeating: "<|video|>", count: video.frames[0].count) + "<image|>"
+        let image = "<|image>" + String(repeating: "<|image|>", count: 4) + "<image|>"
+        XCTAssertTrue(text.hasPrefix("<bos><|turn>user\n" + image + "00:00 " + frame + " 00:01 " + frame + "what is it"), text)
+        let tokens = model.tokenizer.encode(text)
+        XCTAssertEqual(tokens.filter { $0 == Self.videoToken }.count, 2 * video.frames[0].count)
+        XCTAssertNil(model.chain.mediaBlocks(of: tokens), "the tiny decoder attends causally")
+    }
+
+    func testAVideoFileBecomesAReply() throws {
+        try requireMLXRuntime()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gemma4video-\(UUID().uuidString).mp4")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let frames = (0 ..< 10).map { _ in NFKMLXFluxControlNetBackendTests.plate(width: 64, height: 64) }
+        try NFKMLXVideoFile.write(frames, framesPerSecond: 5, to: url)
+        let clip = try NFKMLXGemma4Video.frames(of: url) { NFKMLXGemma4Video.frameIndices(total: $0, count: 4) }
+        XCTAssertEqual(clip.indices, [0, 2, 5, 7])
+        XCTAssertEqual(clip.frames.count, 4)
+        XCTAssertEqual(clip.framesPerSecond ?? 0, 5, accuracy: 0.01)
+
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
+        let result = try backend.runInference(for: NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "what is it", NFKInputVideo: NFKVideoAsset(fileURL: url)],
+            parameters: [NFKParameterMaxTokens: 2, NFKParameterVideoFrameCount: 4]))
+        let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+        XCTAssertGreaterThan(usage[NFKUsageInputTokens] ?? 0, 4 * 4, "four frames of placeholders")
     }
 }

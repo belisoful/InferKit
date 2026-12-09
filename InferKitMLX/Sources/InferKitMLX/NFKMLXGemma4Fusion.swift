@@ -142,6 +142,7 @@ public final class NFKMLXGemma4ConditionalGeneration {
     private let featureExtractor: NFKMLXGemma4AudioFeatureExtractor
     private let imageTokenId: Int
     private let audioTokenId: Int
+    private let videoTokenId: Int?
     private let padTokenId: Int
     private let stopTokens: Set<Int>
 
@@ -160,11 +161,12 @@ public final class NFKMLXGemma4ConditionalGeneration {
                   padTokenId: padTokenId, stopTokens: stopTokens)
     }
 
-    /// A chain over any Gemma 4 decoder and media path, the 12B unified release's included.
+    /// A chain over any Gemma 4 decoder and media path, the 12B unified release's included. `videoTokenId` is the
+    /// placeholder a video's frames take, or nil where the chain reads no video.
     init(splicing decoder: any NFKGemma4SplicingDecoder, vision: NFKGemma4VisionPath?, audio: NFKGemma4AudioPath?,
          imageProcessor: NFKMLXGemma4ImageProcessor = NFKMLXGemma4ImageProcessor(),
          featureExtractor: NFKMLXGemma4AudioFeatureExtractor = NFKMLXGemma4AudioFeatureExtractor(),
-         imageTokenId: Int, audioTokenId: Int, padTokenId: Int, stopTokens: Set<Int> = []) {
+         imageTokenId: Int, audioTokenId: Int, videoTokenId: Int? = nil, padTokenId: Int, stopTokens: Set<Int> = []) {
         self.decoder = decoder
         self.vision = vision
         self.audio = audio
@@ -172,6 +174,7 @@ public final class NFKMLXGemma4ConditionalGeneration {
         self.featureExtractor = featureExtractor
         self.imageTokenId = imageTokenId
         self.audioTokenId = audioTokenId
+        self.videoTokenId = videoTokenId
         self.padTokenId = padTokenId
         self.stopTokens = stopTokens
     }
@@ -181,8 +184,16 @@ public final class NFKMLXGemma4ConditionalGeneration {
     /// this is the seam the generation loop reuses each step.
     public func fusedEmbeddings(tokens: [Int], visionSoftTokens: MLXArray?,
                                 audioSoftTokens: MLXArray?) -> (embeddings: MLXArray, tokens: MLXArray) {
+        fusedEmbeddings(tokens: tokens, visionSoftTokens: visionSoftTokens, audioSoftTokens: audioSoftTokens,
+                        videoSoftTokens: nil)
+    }
+
+    /// ``fusedEmbeddings(tokens:visionSoftTokens:audioSoftTokens:)`` with a video's frames' soft tokens, in frame
+    /// order, spliced at the video placeholders.
+    func fusedEmbeddings(tokens: [Int], visionSoftTokens: MLXArray?, audioSoftTokens: MLXArray?,
+                         videoSoftTokens: MLXArray?) -> (embeddings: MLXArray, tokens: MLXArray) {
         // A placeholder is embedded as the pad token; the soft token replaces it afterward.
-        let padded = tokens.map { ($0 == imageTokenId || $0 == audioTokenId) ? padTokenId : $0 }
+        let padded = tokens.map { ($0 == imageTokenId || $0 == audioTokenId || $0 == videoTokenId) ? padTokenId : $0 }
         let ids = MLXArray(padded.map(Int32.init)).reshaped([1, padded.count])
         var embeddings = decoder.embed(ids)
         if let visionSoftTokens {
@@ -192,6 +203,10 @@ public final class NFKMLXGemma4ConditionalGeneration {
         if let audioSoftTokens {
             embeddings = NFKMLXGemma4Fusion.fuse(textEmbeddings: embeddings, softTokens: audioSoftTokens,
                                                  isPlaceholder: tokens.map { $0 == audioTokenId })
+        }
+        if let videoSoftTokens {
+            embeddings = NFKMLXGemma4Fusion.fuse(textEmbeddings: embeddings, softTokens: videoSoftTokens,
+                                                 isPlaceholder: tokens.map { $0 == videoTokenId })
         }
         return (embeddings, ids)
     }
@@ -213,6 +228,21 @@ public final class NFKMLXGemma4ConditionalGeneration {
     /// outside ``NFKMLXGemma4ImageProcessor/supportedSoftTokenBudgets`` throws.
     func preparedImage(_ image: CGImage, softTokenBudget: Int? = nil) throws -> NFKGemma4PreparedImage? {
         prepared(image, by: try imageProcessor.budgeted(softTokenBudget))
+    }
+
+    /// A video's frames as the vision path reads them, each at ``NFKMLXGemma4Video/softTokenBudget`` soft tokens
+    /// with its bytes divided by 255, and their timestamps; nil when no vision path is configured.
+    func preparedVideo(_ clip: NFKGemma4Clip) throws -> NFKGemma4PreparedVideo? {
+        var processor = try imageProcessor.budgeted(NFKMLXGemma4Video.softTokenBudget)
+        processor.dividesBytes = true
+        var frames = [NFKGemma4PreparedImage]()
+        for frame in clip.frames {
+            guard let prepared = prepared(frame, by: processor) else { return nil }
+            frames.append(prepared)
+        }
+        return NFKGemma4PreparedVideo(
+            frames: frames,
+            timestamps: clip.indices.map { NFKMLXGemma4Video.timestamp(frame: $0, framesPerSecond: clip.framesPerSecond) })
     }
 
     private func prepared(_ image: CGImage, by processor: NFKMLXGemma4ImageProcessor) -> NFKGemma4PreparedImage? {
@@ -298,14 +328,14 @@ public final class NFKMLXGemma4ConditionalGeneration {
     /// The towers and embedders the chain holds, which a description of the model counts.
     var towerModules: [Module] { (vision?.modules ?? []) + (audio?.modules ?? []) }
 
-    /// The placeholder ids an image's and a clip's soft tokens take in a prompt.
-    var placeholderIds: (image: Int, audio: Int) { (imageTokenId, audioTokenId) }
+    /// The placeholder ids a picture's, a recording's, and a video's frames' soft tokens take in a prompt.
+    var placeholderIds: (image: Int, audio: Int, video: Int?) { (imageTokenId, audioTokenId, videoTokenId) }
 
-    /// Each position's picture among `tokens`, or nil where the decoder attends causally over pictures or none
-    /// appears (``NFKMLXGemmaCachedPass/blocks(of:media:)``).
+    /// Each position's picture or frame among `tokens`, or nil where the decoder attends causally over pictures or
+    /// none appears (``NFKMLXGemmaCachedPass/blocks(of:media:)``).
     func mediaBlocks(of tokens: [Int]) -> [Int]? {
         guard decoder.configuration.mediaAttention != .causal else { return nil }
-        return NFKMLXGemmaCachedPass.blocks(of: tokens, media: [imageTokenId])
+        return NFKMLXGemmaCachedPass.blocks(of: tokens, media: Set([imageTokenId] + [videoTokenId].compactMap { $0 }))
     }
 
     /// Greedy generation from an image and/or audio and a placeholder-carrying prompt, through the decoder's

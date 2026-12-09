@@ -10440,6 +10440,71 @@ def run_gemma4_media_real(image, checkpoint):
     return output.logits[0, -16:].float().contiguous()
 
 
+def run_gemma4_video_real(image, checkpoint):
+    """A video and a question through a Gemma 4 release's processor and chat template and the FULL
+    conditional-generation model at float32: 32 frames sampled from 40 as the released video processor samples
+    them, each patched at the video budget of 70 with its bytes divided by 255, the vision path per frame, each
+    frame's timestamped run of `<|video|>` placeholders, the decoder over the fused sequence under the release's
+    picture attention, and the greedy continuation.
+
+    `--checkpoint` is a release directory or a cut of one; `IK_GEMMA4_PROCESSOR` names the directory whose
+    processor_config.json builds the processor where the checkpoint ships none. The video is 40 seeded uint8
+    384 x 384 frames at a stated 4 frames a second, a size the 70 budget leaves unresized (64 soft tokens a frame).
+    Records the 40 frames, the sampled indices, the token ids, the reference's attention blocks, the frames'
+    patches and positions, the soft tokens per frame, the projected frame soft tokens, the post-norm last hidden
+    state at every position, the logits at the last 16 positions, and 8 greedy tokens.
+    """
+    import json
+    import os
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoProcessor, AutoTokenizer
+    from transformers.video_utils import VideoMetadata
+
+    processor = AutoProcessor.from_pretrained(os.environ.get("IK_GEMMA4_PROCESSOR", checkpoint))
+    processor.tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    template = open(os.path.join(checkpoint, "chat_template.jinja")).read()
+    config = json.load(open(os.path.join(checkpoint, "config.json")))
+    generator = np.random.default_rng(23)
+    frames = generator.integers(0, 256, size=(40, 384, 384, 3), dtype=np.uint8)
+    messages = [{"role": "user", "content": [{"type": "video"}, {"type": "text", "text": "Describe this video."}]}]
+    text = processor.apply_chat_template(messages, chat_template=template, tokenize=False, add_generation_prompt=True,
+                                         enable_thinking=False)
+    metadata = VideoMetadata(total_num_frames=40, fps=4.0, width=384, height=384, duration=10.0)
+    inputs = processor(text=[text], videos=[torch.from_numpy(frames).permute(0, 3, 1, 2)],
+                       video_metadata=[metadata], return_tensors="pt")
+    model = AutoModelForImageTextToText.from_pretrained(checkpoint, dtype=torch.float32).eval()
+    with torch.no_grad():
+        output = model(**inputs, output_hidden_states=True)
+        features = model.model.get_video_features(inputs["pixel_values_videos"],
+                                                  inputs["video_position_ids"]).pooler_output
+        generated = model.generate(**inputs, max_new_tokens=8, do_sample=False)
+    continuation = generated[0, inputs["input_ids"].shape[1]:]
+    types = inputs["mm_token_type_ids"][0]
+    is_vision = (types == 1) | (types == 2)
+    starts = is_vision & ~torch.cat([torch.tensor([False]), is_vision[:-1]])
+    blocks = torch.where(is_vision, torch.cumsum(starts.int(), 0) - 1, torch.full_like(types, -1))
+    soft = torch.cat(list(features), 0)
+    video_token = config.get("video_token_id", 258884)
+    per_frame = int((inputs["input_ids"][0] == video_token).sum()) // inputs["pixel_values_videos"].shape[1]
+    indices = (torch.arange(0, 40, 40 / 32).int()).to(torch.int32)
+    print(f"  {inputs['input_ids'].shape[1]} tokens, {inputs['pixel_values_videos'].shape[1]} frames of {per_frame} soft tokens, "
+          f"patches {tuple(inputs['pixel_values_videos'].shape)}, attention {config['text_config'].get('use_bidirectional_attention')}, "
+          f"continuation {continuation.tolist()}")
+    globals()["_extra"] = {
+        "frames": torch.from_numpy(frames).contiguous(),
+        "indices": indices.contiguous(),
+        "tokens": inputs["input_ids"][0].to(torch.int32).contiguous(),
+        "blocks": blocks.to(torch.int32).contiguous(),
+        "pixel_values": inputs["pixel_values_videos"][0].float().contiguous(),
+        "position_ids": inputs["video_position_ids"][0].to(torch.int32).contiguous(),
+        "soft_token_counts": torch.tensor([per_frame], dtype=torch.int32),
+        "video_soft_tokens": soft.float().contiguous(),
+        "hidden": output.hidden_states[-1][0].float().contiguous(),
+        "continuation": continuation.to(torch.int32).contiguous(),
+    }
+    return output.logits[0, -16:].float().contiguous()
+
+
 def run_gemma4_audio_real(image, checkpoint):
     """The Gemma 4 audio path on the RELEASED weights: the audio Conformer and its multimodal embedder,
     loaded selectively from the tri-modal checkpoint. Random mel features are fed to both sides, so the
@@ -35408,6 +35473,7 @@ CHECKPOINT_MODELS["gemma4_conversation"] = run_gemma4_conversation
 
 CHECKPOINT_MODELS["gemma4_thinking_real"] = run_gemma4_thinking_real
 CHECKPOINT_MODELS["gemma4_media_real"] = run_gemma4_media_real
+CHECKPOINT_MODELS["gemma4_video_real"] = run_gemma4_video_real
 
 CHECKPOINT_MODELS["nemotron_h_conversation"] = run_nemotron_h_conversation
 

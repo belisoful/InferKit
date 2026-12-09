@@ -11083,6 +11083,101 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         try measureGemma4Media(record: "IK_PARITY_GEMMA4_31B_MEDIA", release: "IK_VAL_GEMMA4_31B_CUT6", name: "gemma4-31b-media")
     }
 
+    // The 12B on its six-layer cut at float32, against Gemma4UnifiedForConditionalGeneration: 32 of 40 frames
+    // through the block embedder, each frame's timestamped run of placeholders, and the decoder attending over
+    // each frame in both directions.
+    func testTheGemma4TwelveBAnswersAVideoAsTheReferenceDoes() throws {
+        try measureGemma4Video(record: "IK_PARITY_GEMMA4_12B_VIDEO", release: "IK_VAL_GEMMA4_12B_CUT6", name: "gemma4-12b-video")
+    }
+
+    // The 31B on its six-layer cut at float32, against Gemma4ForConditionalGeneration: 32 of 40 frames through
+    // the vision tower.
+    func testTheGemma4ThirtyOneBAnswersAVideoAsTheReferenceDoes() throws {
+        try measureGemma4Video(record: "IK_PARITY_GEMMA4_31B_VIDEO", release: "IK_VAL_GEMMA4_31B_CUT6", name: "gemma4-31b-video")
+    }
+
+    /// A `gemma4_video_real` record against the multimodal backend over `release`: the sampled indices, each
+    /// frame's patches and positions, the frames' soft tokens, the rendered and expanded prompt, the frames'
+    /// attention blocks, the final hidden state at every position, the logits at the last 16, and the backend's
+    /// greedy reply.
+    private func measureGemma4Video(record: String, release: String, name: String) throws {
+        try requireMLXRuntime()
+        guard let path = config[record], let directory = config[release] else {
+            throw XCTSkip("set \(record) and \(release)")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        func doubles(_ array: MLXArray) -> [Double] { array.reshaped([-1]).asArray(Float.self).map(Double.init) }
+        let frames = try XCTUnwrap(arrays["frames"])
+        let indices = try XCTUnwrap(arrays["indices"]).asArray(Int32.self).map(Int.init)
+        let referenceTokens = try XCTUnwrap(arrays["tokens"]).asArray(Int32.self).map(Int.init)
+        let referenceBlocks = try XCTUnwrap(arrays["blocks"]).asArray(Int32.self).map(Int.init)
+        let referencePixels = try XCTUnwrap(arrays["pixel_values"])
+        let referencePositions = try XCTUnwrap(arrays["position_ids"]).asArray(Int32.self)
+        let referenceCount = try XCTUnwrap(arrays["soft_token_counts"]).asArray(Int32.self).map(Int.init)
+        let referenceSoft = try XCTUnwrap(arrays["video_soft_tokens"])
+        let continuation = try XCTUnwrap(arrays["continuation"]).asArray(Int32.self).map(Int.init)
+        XCTAssertEqual(NFKMLXGemma4Video.frameIndices(total: frames.dim(0), count: NFKMLXGemma4Video.defaultFrameCount),
+                       indices, "the released processor's sampling")
+        let clip = NFKGemma4Clip(frames: try indices.map { try picture(fromRGB: frames[$0]) }, indices: indices,
+                                 framesPerSecond: 4)
+
+        let backend = try XCTUnwrap(try NFKMLXGemmaLanguage.gemmaMultimodalBackend(
+            directoryURL: URL(fileURLWithPath: directory), precision: .float32, residency: .resident)
+            as? NFKMLXGemma4MultimodalBackend)
+        let model = backend.model
+        let video = try model.preparedVideo(clip)
+        XCTAssertEqual(Set(video.frames.map(\.count)), Set(referenceCount), "every frame takes the 70 budget's soft tokens")
+        let pixels = stacked(video.frames.map(\.pixels))
+        XCTAssertEqual(abs(pixels - referencePixels).max().item(Float.self), 0, "the frames' patches, bytes divided by 255")
+        XCTAssertEqual(stacked(video.frames.map(\.positions)).asType(.int32).asArray(Int32.self), referencePositions)
+        let soft = concatenated(try video.frames.map { try XCTUnwrap(model.chain.visionSoftTokens(prepared: $0)) }, axis: 0)
+        let softSimilarity = cosine(doubles(soft), doubles(referenceSoft))
+
+        let request = NFKInferenceRequest(inputs: [NFKInputMessages: [["role": "user", "content": "Describe this video."]]],
+                                          parameters: [NFKParameterMaxTokens: continuation.count, NFKParameterTemperature: 0,
+                                                       NFKMLXGenerationParameterKey.reusesPromptCache: false])
+        let tokens = model.tokenizer.encode(try model.promptText(request, imageTokens: [], audioTokens: nil, video: video))
+        XCTAssertEqual(tokens, referenceTokens, "the template renders and the processor expands the frames as ours does")
+        let blocks = model.chain.mediaBlocks(of: tokens)
+        if model.decoder.configuration.mediaAttention != .causal {
+            XCTAssertEqual(blocks, referenceBlocks, "each frame is one attention block")
+        }
+        let (embeddings, ids) = model.chain.fusedEmbeddings(tokens: tokens, visionSoftTokens: nil, audioSoftTokens: nil,
+                                                            videoSoftTokens: soft)
+        let figures = try gemma4PassFigures(model: model, embeddings: embeddings, ids: ids, blocks: blocks, arrays: arrays)
+        print("VALIDATION PARITY \(name): frame soft tokens \(softSimilarity), worst hidden row \(figures.worstRow), "
+              + "logit cosine \(figures.logits), argmax \(figures.agreeing)/\(figures.compared), \(tokens.count) tokens, "
+              + "attention \(model.decoder.configuration.mediaAttention)")
+        XCTAssertGreaterThan(softSimilarity, 0.9999, "the frames' soft tokens match the reference")
+        XCTAssertGreaterThan(figures.worstRow, 0.9999, "every position's final hidden state matches the reference")
+        XCTAssertGreaterThan(figures.logits, 0.9999, "the fused sequence's logits match the reference")
+        XCTAssertEqual(figures.agreeing, figures.compared)
+
+        let result = try backend.respond(to: request, clip: clip)
+        let stops: Set<Int> = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>")].compactMap { $0 })
+        let expected = Array(continuation.prefix { !stops.contains($0) })
+        XCTAssertEqual(result.output(forKey: NFKOutputText) as? String, model.tokenizer.decode(expected, skipSpecial: true),
+                       "the backend's greedy reply, through the cache, is the reference's")
+    }
+
+    /// The final hidden state at every position against the record's `hidden` (the worst row's cosine), and the
+    /// logits at the record's last positions against its `output` (their cosine and agreeing argmaxes).
+    private func gemma4PassFigures(model: NFKGemma4MultimodalModel, embeddings: MLXArray, ids: MLXArray, blocks: [Int]?,
+                                   arrays: [String: MLXArray]) throws
+        -> (worstRow: Double, logits: Double, agreeing: Int, compared: Int) {
+        func doubles(_ array: MLXArray) -> [Double] { array.reshaped([-1]).asArray(Float.self).map(Double.init) }
+        let referenceHidden = try XCTUnwrap(arrays["hidden"])
+        let referenceLogits = try XCTUnwrap(arrays["output"])
+        let length = ids.dim(1)
+        let (hidden, logits) = model.decoder.normalized(fromEmbeddings: embeddings, tokens: ids, blocks: blocks)
+        let rows = hidden.reshaped([length, -1])
+        let last = logits.reshaped([length, -1])[(length - referenceLogits.dim(0))...]
+        eval(rows, last)
+        let worstRow = (0 ..< length).map { cosine(doubles(rows[$0]), doubles(referenceHidden[$0])) }.min() ?? 0
+        let ours = last.argMax(axis: -1).asArray(Int32.self), theirs = referenceLogits.argMax(axis: -1).asArray(Int32.self)
+        return (worstRow, cosine(doubles(last), doubles(referenceLogits)), zip(ours, theirs).filter { $0 == $1 }.count, ours.count)
+    }
+
     /// A `gemma4_media_real` record against the multimodal backend over `release`: the picture's patches and
     /// positions, its projected soft tokens, a clip's frames and soft tokens where the record carries one, the
     /// rendered and expanded prompt, the picture's attention blocks, the final hidden state at every position, the

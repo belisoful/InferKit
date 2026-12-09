@@ -293,7 +293,7 @@ public enum NFKMLXVideoFile {
         }
     }
 
-    private static func image(from buffer: CVPixelBuffer) -> CGImage? {
+    static func image(from buffer: CVPixelBuffer) -> CGImage? {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }

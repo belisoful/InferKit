@@ -17379,7 +17379,8 @@
         "messages",
         "image",
         "images",
-        "audio"
+        "audio",
+        "video"
       ],
       "inputs" : [
         {
@@ -17411,11 +17412,18 @@
           "valueType" : "images"
         },
         {
-          "help" : "A recording the reply is about, for a release with an audio tower.",
+          "help" : "A recording the reply is about, for a release that reads audio.",
           "key" : "audio",
           "required" : false,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "A video the reply is about, read as evenly spaced frames.",
+          "key" : "video",
+          "required" : false,
+          "title" : "Video",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -17590,6 +17598,16 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Image tokens"
+        },
+        {
+          "default" : 32,
+          "help" : "How many evenly spaced frames of a video the model reads, each as 70 soft tokens.",
+          "key" : "videoFrameCount",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Video frames"
         }
       ],
       "outputModalities" : [
@@ -17654,7 +17672,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "A Gemma 4 decoder with the vision and audio paths its release carries, answering about an image or a recording and calling tools.",
+      "summary" : "A Gemma 4 decoder with the vision and audio paths its release carries, answering about an image, a video, or a recording and calling tools.",
       "tasks" : [
         "text-generation",
         "vision-question-answering",

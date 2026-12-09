@@ -386,6 +386,12 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   when they plan it, so a load with adapters streams the blocks the detours leave no room for. A quantized
   layer of a streamed block refuses an adapter; none of the three streams a quantized transformer.
 
+#### Gemma 4 answers about a video
+
+- `gemma4-multimodal` reads a video under `NFKInputVideo` on every size: `NFKParameterVideoFrameCount` evenly
+  spaced frames (32 by default, as the releases sample), each through the release's vision path at 70 soft
+  tokens, behind its `MM:SS` timestamp in the first user turn (`NFKMLXGemma4Video`).
+
 #### Gemma 4 12B, 26B-A4B, and 31B answer about pictures, and the 12B about recordings
 
 - `gemma4-multimodal` builds over the 12B unified release, which `gemmaMultimodalBackend` refused before. Its

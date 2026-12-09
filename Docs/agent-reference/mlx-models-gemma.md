@@ -639,6 +639,27 @@ quarter of the floor.
     soft tokens, the final hidden state at every position, the last 16 logits, and the backend's greedy reply.
     The 12B cut's `tokenizer.json` differs from the full release's in its `model` section (the release changed
     after the cut); both sides read the cut's. MedGemma 2 26B-A4B runs the 26B-A4B's path unmeasured.
+- **Video (2026-12-08)** (`NFKMLXGemma4Video.swift`), from `video_processing_gemma4.py`,
+  `video_processing_gemma4_unified.py`, `processing_gemma4*.py` `replace_video_token`, and `video_utils.py`:
+  - Sampling: `torch.arange(0, total, total / num_frames).int()` with `num_frames` 32 on every release
+    (`floor(i · total / 32)`; a step of `total / 32` is exact in binary, so the integer form matches). The
+    reference refuses a video shorter than 32 frames; the port reads every frame of one.
+    `NFKParameterVideoFrameCount` overrides the count. The file is read twice: a pass without decoding counts
+    the frames, a decoding pass keeps the selected ones (`NFKMLXGemma4Video.frames(of:select:)`).
+  - Each frame is a picture at `max_soft_tokens` 70 through the release's vision path, the 12B's block embedder
+    included. The one numeric difference from a picture: the video processor normalizes with mean 0 and std 1,
+    which the fused backend turns into `x / 255`, where the image processor multiplies by `1/255`; 126 of the
+    256 byte values differ by one ulp (`NFKMLXGemma4ImageProcessor.dividesBytes`).
+  - Prompt: each frame is `MM:SS <|image>` + one `<|video|>` (258884) per soft token + `<image|>`, frames joined
+    by one space, placed in the first user turn after its pictures. A timestamp is `index / fps` floored
+    (`int(s // 60):02d:int(s % 60):02d`); fps is the video's (the reference reads torchcodec's
+    `average_fps`, the port AVFoundation's `nominalFrameRate`), 24 where it states none.
+  - Each frame's run is one attention block under `use_bidirectional_attention: "vision"`, as a picture's is.
+  - Measurement: `run_reference.py gemma4_video_real` (40 seeded 384 × 384 frames at a stated 4 fps, which a
+    70 budget leaves unresized), records `IK_PARITY_GEMMA4_{12B,31B}_VIDEO`, tests
+    `testTheGemma4TwelveBAnswersAVideoAsTheReferenceDoes` and `testTheGemma4ThirtyOneBAnswersAVideoAsTheReferenceDoes`.
+    The tests start from the sampled frames, so the H.264 decode is outside the comparison;
+    `testAVideoFileBecomesAReply` covers the file path.
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),
@@ -709,7 +730,6 @@ quarter of the floor.
   architectures, both towers' full forwards (the optional vision standardization included), the input
   adapters, the fusion, and the conditional-generation chain are at reference parity on the released
   weights, and the text decoders generate through `NFKMLXGemmaBackend`. Not yet ported or measured:
-  - Video input, which the cards describe as frames on every size (`video_token_id` in every config).
   - Pictures on MedGemma 2 26B-A4B, which runs the 26B-A4B's path with no record of its own.
   - The `gemma4_assistant` releases (`google/gemma-4-*-it-assistant`, `Gemma4AssistantForCausalLM`).
   - The vision and audio tower probes the customization ledger marks trainable.

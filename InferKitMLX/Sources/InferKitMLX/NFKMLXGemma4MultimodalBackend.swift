@@ -2,7 +2,7 @@
 //  NFKMLXGemma4MultimodalBackend.swift
 //  InferKitMLX
 //
-//  Text generation from a Gemma 4 release with a picture or a clip in the prompt: the release's vision
+//  Text generation from a Gemma 4 release with a picture, a video, or a recording in the prompt: the release's vision
 //  and audio paths (the towers, or the 12B's block and frame embedders), their embedders, and the
 //  decoder, joined through `NFKMLXGemma4ConditionalGeneration`.
 //
@@ -31,19 +31,20 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     convenience init(decoder: NFKMLXGemmaNet, vision: (tower: NFKMLXGemma4VisionNet, embedder: NFKMLXGemma4MultimodalEmbedder)?,
                      audio: (tower: NFKMLXGemma4AudioNet, embedder: NFKMLXGemma4MultimodalEmbedder)?,
                      imageProcessor: NFKMLXGemma4ImageProcessor, tokenizer: NFKMLXGemmaTokenizer,
-                     imageTokenId: Int, audioTokenId: Int, chatTemplate: String? = nil, contextLength: Int? = nil,
-                     releaseSampling: NFKMLXReleaseSampling? = nil) {
+                     imageTokenId: Int, audioTokenId: Int, videoTokenId: Int? = nil, chatTemplate: String? = nil,
+                     contextLength: Int? = nil, releaseSampling: NFKMLXReleaseSampling? = nil) {
         self.init(splicing: decoder, visionPath: vision.map { .tower($0.tower, $0.embedder) },
                   audioPath: audio.map { .tower($0.tower, $0.embedder) }, imageProcessor: imageProcessor,
-                  tokenizer: tokenizer, imageTokenId: imageTokenId, audioTokenId: audioTokenId,
+                  tokenizer: tokenizer, imageTokenId: imageTokenId, audioTokenId: audioTokenId, videoTokenId: videoTokenId,
                   chatTemplate: chatTemplate, contextLength: contextLength, releaseSampling: releaseSampling)
     }
 
-    /// A model over any Gemma 4 decoder and media path, the 12B unified release's included.
+    /// A model over any Gemma 4 decoder and media path, the 12B unified release's included. `videoTokenId` is the
+    /// placeholder a video's frames take, or nil where the model reads no video.
     init(splicing decoder: any NFKGemma4SplicingDecoder, visionPath: NFKGemma4VisionPath?, audioPath: NFKGemma4AudioPath?,
          imageProcessor: NFKMLXGemma4ImageProcessor, tokenizer: NFKMLXGemmaTokenizer,
-         imageTokenId: Int, audioTokenId: Int, chatTemplate: String? = nil, contextLength: Int? = nil,
-         releaseSampling: NFKMLXReleaseSampling? = nil) {
+         imageTokenId: Int, audioTokenId: Int, videoTokenId: Int? = nil, chatTemplate: String? = nil,
+         contextLength: Int? = nil, releaseSampling: NFKMLXReleaseSampling? = nil) {
         self.decoder = decoder
         self.tokenizer = tokenizer
         self.chatTemplate = chatTemplate
@@ -51,7 +52,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         self.releaseSampling = releaseSampling
         chain = NFKMLXGemma4ConditionalGeneration(
             splicing: decoder, vision: visionPath, audio: audioPath, imageProcessor: imageProcessor,
-            imageTokenId: imageTokenId, audioTokenId: audioTokenId,
+            imageTokenId: imageTokenId, audioTokenId: audioTokenId, videoTokenId: videoTokenId,
             padTokenId: tokenizer.id(forToken: "<pad>") ?? 0)
     }
 
@@ -84,7 +85,15 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         return prepared
     }
 
-    /// A clip's soft tokens and the digest of its features.
+    /// A video's sampled frames prepared for the vision path.
+    func preparedVideo(_ clip: NFKGemma4Clip) throws -> NFKGemma4PreparedVideo {
+        guard chain.placeholderIds.video != nil, let prepared = try chain.preparedVideo(clip) else {
+            throw NFKMLXError.unsupportedConfiguration("the release reads no video")
+        }
+        return prepared
+    }
+
+    /// A recording's soft tokens and the digest of its features.
     func preparedAudio(_ waveform: [Float]) throws -> (soft: MLXArray, digest: UInt64) {
         guard let prepared = chain.preparedAudio(waveform) else {
             throw NFKMLXError.unsupportedConfiguration("the release reads no recordings")
@@ -94,12 +103,17 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
 
     /// The key a conversation keeps `tokens` under: the ids, with each image's and the clip's placeholder
     /// positions keyed by their digests, in prompt order.
-    func conversationKey(_ tokens: [Int], images: [NFKGemma4PreparedImage], audio: UInt64?) throws -> [Int] {
+    func conversationKey(_ tokens: [Int], images: [NFKGemma4PreparedImage], audio: UInt64?,
+                         video: NFKGemma4PreparedVideo? = nil) throws -> [Int] {
         var key = tokens
         if !images.isEmpty {
             let token = chain.placeholderIds.image
             key = try NFKMLXVisionChat.mediaKey(inputIds: key, isMedia: { $0 == token },
                                                 media: images.map { ($0.digest, $0.count) })
+        }
+        if let video, let token = chain.placeholderIds.video {
+            key = try NFKMLXVisionChat.mediaKey(inputIds: key, isMedia: { $0 == token },
+                                                media: video.frames.map { ($0.digest, $0.count) })
         }
         if let audio {
             let token = chain.placeholderIds.audio
@@ -110,8 +124,10 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     }
 
     /// The prompt with each image's expansion, `<|image>`, one `<|image|>` per soft token, and `<image|>`, at
-    /// the start of the user turn it belongs to, and the clip's, `<|audio>`, one `<|audio|>` per soft token, and
-    /// `<audio|>`, after the text of the first user turn, where the model cards place audio.
+    /// the start of the user turn it belongs to; a video's frames after the first user turn's images, each as its
+    /// timestamp, `<|image>`, one `<|video|>` per soft token, and `<image|>`, spaced apart; and the recording's
+    /// `<|audio>`, one `<|audio|>` per soft token, and `<audio|>`, after the text of the first user turn, where the
+    /// model cards place audio.
     ///
     /// @discussion `imageTokens` holds each image's soft-token count in request order. A message states how many
     /// of the images it carries under its `NFKMessageMetadataKey` `imageCount`; where no message does, they all
@@ -119,7 +135,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     /// switch, as `NFKMLXGemmaLanguage.conversationText(_:template:mediaPrefix:thinking:)` takes it. A request that
     /// offers tools renders them through the release's template.
     func promptText(_ request: NFKInferenceRequest, imageTokens: [Int], audioTokens: Int?,
-                    thinking: Bool? = nil) throws -> String {
+                    video: NFKGemma4PreparedVideo? = nil, thinking: Bool? = nil) throws -> String {
         let messages: [[String: Any]]
         if let conversation = request.messages {
             messages = conversation
@@ -138,10 +154,14 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
             next += count
         }
         var suffixes = [Int: String]()
-        if let audioTokens {
-            guard let first = messages.firstIndex(where: { $0["role"] as? String == "user" }) else {
-                throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
-            }
+        let firstUser = messages.firstIndex { $0["role"] as? String == "user" }
+        if video != nil || audioTokens != nil, firstUser == nil {
+            throw NFKMLXError.unsupportedConfiguration("the messages carry no user turn to place the media in")
+        }
+        if let video, let first = firstUser {
+            prefixes[first, default: ""] += video.expansion
+        }
+        if let audioTokens, let first = firstUser {
             suffixes[first] = "<|audio>" + String(repeating: "<|audio|>", count: audioTokens) + "<audio|>"
         }
         return try NFKMLXGemmaLanguage.conversationText(
@@ -158,14 +178,15 @@ extension NFKMLXGemmaLanguage {
 
     /// The request inputs the multimodal backend reads.
     static let multimodalInputKeys: Set<String> = [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
-                                                    NFKInputAudio]
+                                                    NFKInputAudio, NFKInputVideo]
 
     /// The request parameters the multimodal backend reads.
     static let multimodalParameterKeys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
                                                         NFKParameterSeed, NFKParameterConversationKey,
                                                         NFKParameterReasoningEffort, NFKParameterTools,
                                                         NFKMLXGenerationParameterKey.toolCallFormat,
-                                                        NFKMLXGenerationParameterKey.imageTokenBudget]
+                                                        NFKMLXGenerationParameterKey.imageTokenBudget,
+                                                        NFKParameterVideoFrameCount]
 
     /// The samples an `NFKAudioAsset` or raw WAV bytes carry, resampled to 16 kHz, the rate the audio
     /// tower is trained at.
@@ -314,6 +335,7 @@ extension NFKMLXGemmaLanguage {
             decoder: decoder, vision: vision, audio: audio, imageProcessor: imageProcessor, tokenizer: tokenizer,
             imageTokenId: (json["image_token_id"] as? NSNumber)?.intValue ?? tokenizer.id(forToken: "<|image|>") ?? 258_880,
             audioTokenId: (json["audio_token_id"] as? NSNumber)?.intValue ?? tokenizer.id(forToken: "<|audio|>") ?? 258_881,
+            videoTokenId: (json["video_token_id"] as? NSNumber)?.intValue ?? tokenizer.id(forToken: "<|video|>"),
             chatTemplate: NFKMLXLanguage.chatTemplate(inDirectory: directoryURL),
             contextLength: ((json["text_config"] as? [String: Any])?["max_position_embeddings"] as? NSNumber)?.intValue,
             releaseSampling: NFKMLXReleaseSampling(directoryURL: directoryURL))
@@ -363,6 +385,7 @@ extension NFKMLXGemmaLanguage {
             splicing: decoder, visionPath: vision, audioPath: audio, imageProcessor: imageProcessor, tokenizer: tokenizer,
             imageTokenId: integer(json, "image_token_id") ?? tokenizer.id(forToken: "<|image|>") ?? 258_880,
             audioTokenId: integer(json, "audio_token_id") ?? tokenizer.id(forToken: "<|audio|>") ?? 258_881,
+            videoTokenId: integer(json, "video_token_id") ?? tokenizer.id(forToken: "<|video|>"),
             chatTemplate: NFKMLXLanguage.chatTemplate(inDirectory: directoryURL),
             contextLength: ((json["text_config"] as? [String: Any]).flatMap { integer($0, "max_position_embeddings") }),
             releaseSampling: NFKMLXReleaseSampling(directoryURL: directoryURL))
@@ -412,7 +435,7 @@ extension NFKMLXGemmaLanguage {
     }
 }
 
-/// Text generation from a Gemma 4 release with a picture or a clip in the prompt.
+/// Text generation from a Gemma 4 release with a picture, a video, or a recording in the prompt.
 ///
 /// @discussion The backend reads `NFKInputPrompt` or `NFKInputMessages`, a `CGImage` or texture under
 /// `NFKInputImage`, more
@@ -429,7 +452,9 @@ extension NFKMLXGemmaLanguage {
 /// prompt continues furthest, and prefills only what it adds. The images' and the clip's positions are kept under
 /// digests of their pixels and features, so a follow-up about the same pictures does not run the vision tower
 /// again (a clip's tower runs, since its soft-token count comes from it), and one with other media continues
-/// nothing past the first position where they differ. Introduced in InferKit 0.4.0.
+/// nothing past the first position where they differ. A video under `NFKInputVideo` is read as
+/// `NFKParameterVideoFrameCount` frames (32 by default) at 70 soft tokens each, in the first user turn after its
+/// pictures (``NFKMLXGemma4Video``). Introduced in InferKit 0.4.0.
 public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend {
     let model: NFKGemma4MultimodalModel
     private let releaseDirectoryURL: URL?
@@ -475,6 +500,27 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try respond(to: request, clip: try Self.clip(of: request))
+    }
+
+    /// The frames of the video under `NFKInputVideo` (an `NFKVideoAsset` with a file) at the indices
+    /// ``NFKMLXGemma4Video/frameIndices(total:count:)`` picks for `NFKParameterVideoFrameCount` frames, the
+    /// release's 32 where the request names none; nil without a video.
+    static func clip(of request: NFKInferenceRequest) throws -> NFKGemma4Clip? {
+        guard let value = request.input(forKey: NFKInputVideo) else { return nil }
+        guard let url = (value as? NFKVideoAsset)?.fileURL ?? (value as? URL) else {
+            throw NFKMLXError.unsupportedInput
+        }
+        let count = NFKMLXGenerationBackend.number(request, NFKParameterVideoFrameCount)?.intValue
+            ?? NFKMLXGemma4Video.defaultFrameCount
+        guard count > 0 else {
+            throw NFKMLXError.unsupportedConfiguration("a video takes at least one frame; the request asks for \(count)")
+        }
+        return try NFKMLXGemma4Video.frames(of: url) { NFKMLXGemma4Video.frameIndices(total: $0, count: count) }
+    }
+
+    /// The reply to `request` with the video's frames, `clip`, in its first user turn.
+    func respond(to request: NFKInferenceRequest, clip: NFKGemma4Clip?) throws -> NFKInferenceResult {
         let thinking = try NFKMLXGemmaLanguage.thinking(for: request)
         var sampling = NFKMLXStepSampling(release: model.releaseSampling)
         sampling.read(request)
@@ -488,10 +534,11 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             throw NFKMLXError.unsupportedInput
         }
         let audio = try waveform.map { try model.preparedAudio($0) }
+        let video = try clip.map { try model.preparedVideo($0) }
         let text = try model.promptText(request, imageTokens: images.map(\.count), audioTokens: audio?.soft.dim(0),
-                                        thinking: thinking)
+                                        video: video, thinking: thinking)
         let promptTokens = model.tokenizer.encode(text)
-        let key = try model.conversationKey(promptTokens, images: images, audio: audio?.digest)
+        let key = try model.conversationKey(promptTokens, images: images, audio: audio?.digest, video: video)
         let stops = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>"),
                          model.tokenizer.id(forToken: "<|tool_response>")].compactMap { $0 })
             .union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
@@ -501,7 +548,8 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         var cached = 0
         if limit > 0 {
             generationLock.lock(); defer { generationLock.unlock() }
-            (produced, cached) = try generate(promptTokens, key: key, images: images, audio: audio?.soft, request: request,
+            (produced, cached) = try generate(promptTokens, key: key, images: images, audio: audio?.soft,
+                                              frames: video?.frames ?? [], request: request,
                                               sampling: sampling, limit: limit, seed: seed, stops: stops)
         }
         let tools = NFKGemmaToolRendering(request: request, template: model.chatTemplate, source: identifier)
@@ -541,7 +589,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     /// the rest holds. Runs under `generationLock`. Answers the tokens produced and how many prompt positions the
     /// cache already held.
     private func generate(_ promptTokens: [Int], key: [Int], images: [NFKGemma4PreparedImage], audio: MLXArray?,
-                          request: NFKInferenceRequest, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
+                          frames: [NFKGemma4PreparedImage], request: NFKInferenceRequest, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
                           stops: Set<Int>) throws -> (produced: [Int], cached: Int) {
         let cached = model.decoder.cachedGeneration
         let c = cached.configuration
@@ -573,8 +621,11 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             let before = held(ids.audio)
             return before > 0 ? whole[before...] : whole
         } : nil
+        let videoSoft = ids.video.flatMap { token in
+            fresh.contains(token) ? Self.softTokens(of: frames, after: held(token)) { model.chain.visionSoftTokens(prepared: $0) } : nil
+        }
         let (embeddings, padded) = model.chain.fusedEmbeddings(tokens: fresh, visionSoftTokens: visionSoft,
-                                                               audioSoftTokens: audioSoft)
+                                                               audioSoftTokens: audioSoft, videoSoftTokens: videoSoft)
         let turnStart = model.tokenizer.id(forToken: "<|turn>").flatMap { promptTokens.lastIndex(of: $0) }
         let snapshotAt = name == nil ? [] : NFKMLXGemma4Conversation.snapshotPositions(
             start: start, end: promptTokens.count, turnStart: turnStart)

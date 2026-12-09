@@ -24,6 +24,9 @@ public struct NFKMLXGemma4ImageProcessor {
     public var patchSize: Int
     public var poolingKernelSize: Int
     public var maxSoftTokens: Int
+    /// Whether a byte is divided by 255, as the released video processor's normalization divides a frame's,
+    /// where a picture's is multiplied by ``rescale``. Introduced in InferKit 0.4.0.
+    public var dividesBytes = false
 
     /// The float32 reciprocal of 255 a byte is multiplied by, as the released processor's `rescale_factor`
     /// rescales it; a division rounds 126 of the 256 values one step apart.
@@ -103,7 +106,10 @@ public struct NFKMLXGemma4ImageProcessor {
                     for column in 0 ..< patchSize {
                         let y = patchRow * patchSize + row, x = patchColumn * patchSize + column
                         let base = (y * width + x) * 4
-                        for channel in 0 ..< 3 { pixels.append(Float(bytes[base + channel]) * Self.rescale) }
+                        for channel in 0 ..< 3 {
+                            let byte = Float(bytes[base + channel])
+                            pixels.append(dividesBytes ? byte / 255 : byte * Self.rescale)
+                        }
                     }
                 }
                 positions.append(Int32(patchColumn))   // x
