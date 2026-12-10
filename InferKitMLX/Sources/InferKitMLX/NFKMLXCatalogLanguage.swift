@@ -586,6 +586,12 @@ extension NFKMLXCatalogLanguage {
                 choices: NFKMLXToolCallFormat.all.map { (value: $0.name as Any, title: $0.name) } + [(value: "none", title: "none")])
     }
 
+    fileprivate static func presencePenaltyOption() -> NFKModelOption {
+        .option(NFKMLXGenerationParameterKey.presencePenalty, kind: NFKModelOptionKindNumber, title: "Presence penalty",
+                help: "Lowers the logit of every token the reply has already produced by this amount. 0 leaves sampling as it is.",
+                defaultValue: 0, minimum: 0, step: 0.1)
+    }
+
     fileprivate static func reasoningEffortOption() -> NFKModelOption {
         .option(NFKParameterReasoningEffort, kind: NFKModelOptionKindChoice, title: "Reasoning effort",
                 help: "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
@@ -856,7 +862,7 @@ extension NFKMLXCatalogLanguage {
                                      revision: size.revision, files: files)],
             license: .apache2(), readsReasoning: true,
             outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
-            parameters: toolDecoderOptions() + [.adapterStrengths], residencies: streamedResidencies)
+            parameters: toolDecoderOptions() + [presencePenaltyOption(), .adapterStrengths], residencies: streamedResidencies)
         entry.adapterBases = [size.repository]
         return entry
     }
@@ -873,7 +879,7 @@ extension NFKMLXCatalogLanguage {
                                                          optional: NFKMLXQwen4Exp.optionalFiles,
                                                          weights: NFKMLXQwen4Exp.weightFiles))],
             license: license(repository), readsReasoning: true,
-            outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput], parameters: toolDecoderOptions(sampling: NFKMLXReleaseSampling(temperature: 1, topP: 0.95, topK: 20)),
+            outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput], parameters: toolDecoderOptions(sampling: NFKMLXReleaseSampling(temperature: 1, topP: 0.95, topK: 20)) + [presencePenaltyOption()],
             residencies: residencies(routesExperts: true))
     }
 

@@ -50340,6 +50340,16 @@
           "title" : "Tool-call format"
         },
         {
+          "default" : 0,
+          "help" : "Lowers the logit of every token the reply has already produced by this amount. 0 leaves sampling as it is.",
+          "key" : "NFKMLXParameterPresencePenalty",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.10000000000000001,
+          "title" : "Presence penalty"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -51078,6 +51088,16 @@
           "title" : "Tool-call format"
         },
         {
+          "default" : 0,
+          "help" : "Lowers the logit of every token the reply has already produced by this amount. 0 leaves sampling as it is.",
+          "key" : "NFKMLXParameterPresencePenalty",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.10000000000000001,
+          "title" : "Presence penalty"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -51719,6 +51739,16 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Tool-call format"
+        },
+        {
+          "default" : 0,
+          "help" : "Lowers the logit of every token the reply has already produced by this amount. 0 leaves sampling as it is.",
+          "key" : "NFKMLXParameterPresencePenalty",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.10000000000000001,
+          "title" : "Presence penalty"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -52469,6 +52499,16 @@
           "title" : "Tool-call format"
         },
         {
+          "default" : 0,
+          "help" : "Lowers the logit of every token the reply has already produced by this amount. 0 leaves sampling as it is.",
+          "key" : "NFKMLXParameterPresencePenalty",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.10000000000000001,
+          "title" : "Presence penalty"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -53201,6 +53241,16 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Tool-call format"
+        },
+        {
+          "default" : 0,
+          "help" : "Lowers the logit of every token the reply has already produced by this amount. 0 leaves sampling as it is.",
+          "key" : "NFKMLXParameterPresencePenalty",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.10000000000000001,
+          "title" : "Presence penalty"
         },
         {
           "choices" : [
