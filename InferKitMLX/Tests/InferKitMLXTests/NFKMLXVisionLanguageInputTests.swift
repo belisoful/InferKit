@@ -223,16 +223,21 @@ final class NFKMLXVisionLanguageInputTests: XCTestCase {
 
     func testTheGemmaAudioFrontEndsReadTheFirstThirtySeconds() throws {
         try requireMLXRuntime()
-        let samples = (0 ..< 480_000 + 4_000).map { Float(sin(Double($0) * 0.01)) * 0.5 }
-        let first = Array(samples.prefix(480_000))
+        var gemma3n = NFKMLXGemma3nAudioFeatures()
+        var gemma4 = NFKMLXGemma4AudioFeatureExtractor()
+        XCTAssertEqual(gemma3n.maximumSamples, 480_000, "30 seconds at 16 kHz")
+        XCTAssertEqual(gemma4.maximumSamples, 480_000, "30 seconds at 16 kHz")
+        // The cut is read at a 4,000-sample cap so the features stay small.
+        gemma3n.maximumSamples = 4_000
+        gemma4.maximumSamples = 4_000
+        let samples = (0 ..< 4_000 + 1_600).map { Float(sin(Double($0) * 0.01)) * 0.5 }
+        let first = Array(samples.prefix(4_000))
 
-        let gemma3n = NFKMLXGemma3nAudioFeatures()
         let whole3n = gemma3n(MLXArray(samples)), cut3n = gemma3n(MLXArray(first))
         XCTAssertEqual(whole3n.shape, cut3n.shape)
-        XCTAssertEqual(whole3n.dim(1), gemma3n.frameCount(samples: 480_000))
+        XCTAssertEqual(whole3n.dim(1), gemma3n.frameCount(samples: 4_000))
         XCTAssertTrue(MLX.allClose(whole3n, cut3n).item(Bool.self))
 
-        let gemma4 = NFKMLXGemma4AudioFeatureExtractor()
         let whole4 = gemma4.features(samples), cut4 = gemma4.features(first)
         XCTAssertEqual(whole4.shape, cut4.shape)
         XCTAssertTrue(MLX.allClose(whole4, cut4).item(Bool.self))
