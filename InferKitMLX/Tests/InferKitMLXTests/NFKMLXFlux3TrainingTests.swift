@@ -1,0 +1,199 @@
+//
+//  NFKMLXFlux3TrainingTests.swift
+//  InferKitMLXTests
+//
+//  The FLUX 3 Image Klein LoRA recipe against diffusers' DreamBooth LoRA trainer at a tiny random base
+//  configuration (`run_reference.py flux3_lora`, IK_PARITY_FLUX3_LORA): the sigma table and draws, the
+//  prediction and loss of the trainer's step, each adapter's gradient, the saved file, and the file read back
+//  through the adapters the backend factories hold. Runs where MLX has a Metal library.
+//
+
+import XCTest
+import InferKit
+import MLX
+import MLXNN
+import MLXRandom
+@testable import InferKitMLX
+
+final class NFKMLXFlux3TrainingTests: XCTestCase {
+
+    private let config = NFKMLXValidationConfig.environment
+
+    private func requireMLXRuntime() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+    }
+
+    private func cosine(_ a: MLXArray, _ b: MLXArray) -> Double {
+        let x = a.reshaped([-1]).asType(.float32).asArray(Float.self).map(Double.init)
+        let y = b.reshaped([-1]).asType(.float32).asArray(Float.self).map(Double.init)
+        var dot = 0.0, nx = 0.0, ny = 0.0
+        for i in 0 ..< min(x.count, y.count) {
+            dot += x[i] * y[i]; nx += x[i] * x[i]; ny += y[i] * y[i]
+        }
+        return (nx > 0 && ny > 0) ? dot / (nx.squareRoot() * ny.squareRoot()) : 0
+    }
+
+    private var baseGeometry: NFKMLXFlux3Configuration {
+        var geometry = NFKMLXFlux3Configuration.tiny
+        geometry.flowMap = false
+        return geometry
+    }
+
+    private func record() throws -> [String: MLXArray] {
+        guard let path = config["IK_PARITY_FLUX3_LORA"], FileManager.default.fileExists(atPath: path) else {
+            throw XCTSkip("set IK_PARITY_FLUX3_LORA (run_reference.py flux3_lora)")
+        }
+        return try MLX.loadArrays(url: URL(fileURLWithPath: path))
+    }
+
+    private func baseNetwork(_ record: [String: MLXArray]) throws -> NFKMLXFlux3TransformerNet {
+        let net = NFKMLXFlux3TransformerNet(baseGeometry)
+        try NFKMLXWeights.apply(record.compactMap { key, value in
+            key.hasPrefix("w::") ? (String(key.dropFirst(3)), value) : nil
+        }, to: net, verifyShapes: true)
+        return net
+    }
+
+    func testTheTrainerTargetsEveryBlockProjection() {
+        XCTAssertTrue(NFKMLXFlux3Trainable.targets("mode_blocks.image.0.attn.to_q"))
+        XCTAssertTrue(NFKMLXFlux3Trainable.targets("mode_blocks.image_cond.4.ff.linear_out"))
+        XCTAssertTrue(NFKMLXFlux3Trainable.targets("txt_mode_blocks.2.attn.to_out.0"))
+        XCTAssertTrue(NFKMLXFlux3Trainable.targets("single_transformer_blocks.27.ff.linear_in"))
+        XCTAssertFalse(NFKMLXFlux3Trainable.targets("context_embedder"))
+        XCTAssertFalse(NFKMLXFlux3Trainable.targets("early_stream_modulations.image.linear"))
+        XCTAssertFalse(NFKMLXFlux3Trainable.targets("proj_out"))
+    }
+
+    func testLoRAObjectiveMatchesTheTrainer() throws {
+        try requireMLXRuntime()
+        let record = try record()
+        func value(_ key: String) throws -> MLXArray { try XCTUnwrap(record[key], "the record has no \(key)") }
+
+        XCTAssertEqual(NFKMLXFlux3Objective.sigmaTable(), try value("sampler.table").asArray(Float.self),
+                       "the scheduler's table at shift 6.93")
+        XCTAssertEqual(NFKMLXFlux3Objective.sigmas(uniform: try value("sampler.u")).asArray(Float.self),
+                       try value("sampler.sigma").asArray(Float.self), "64 draws")
+        let sigma = NFKMLXFlux3Objective.sigmas(uniform: try value("u"))
+        XCTAssertEqual(sigma.asArray(Float.self), try value("sigma").asArray(Float.self))
+
+        let net = try baseNetwork(record)
+        let adapted = try NFKMLXLoRA.apply(to: net, rank: 2, alpha: 4) { path, _ in NFKMLXFlux3Trainable.targets(path) }
+        let adapterKeys = record.keys.filter { $0.hasPrefix("lora::") }
+        XCTAssertEqual(adapted * 2, adapterKeys.count, "one adapter per targeted projection")
+        try NFKMLXWeights.apply(adapterKeys.map { (String($0.dropFirst("lora::".count)), record[$0]!) }, to: net,
+                                verifyShapes: true)
+
+        let (latents, text, noise) = (try value("latents"), try value("text"), try value("noise"))
+        let prediction = net(try value("noisy"), encoderHidden: text, timestep: sigma,
+                             imageIds: NFKMLXFlux3TransformerNet.imageIds(height: 2, width: 3),
+                             textIds: NFKMLXFlux3TransformerNet.textIds(length: text.dim(1)))
+        let predictionCosine = cosine(prediction, try value("prediction"))
+        XCTAssertGreaterThan(predictionCosine, 0.999999)
+        func loss(_ net: NFKMLXFlux3TransformerNet) -> MLXArray {
+            NFKMLXFlux3Objective.loss(net, latents: latents, text: text, sigma: sigma, noise: noise, height: 2, width: 3)
+        }
+        let ours = loss(net).item(Float.self), theirs = try value("loss").item(Float.self)
+        XCTAssertEqual(ours, theirs, accuracy: 1e-5 * theirs)
+
+        var lowest = 1.0
+        for recomputes in [false, true] {
+            net.recomputesBlocksInBackward = recomputes
+            let gradients = valueAndGrad(model: net) { net, _ in [loss(net)] }(net, []).1.flattened()
+            XCTAssertEqual(gradients.count, adapterKeys.count)
+            for (key, gradient) in gradients {
+                // The reference leaves the reference-mode blocks' adapters, which this batch never reaches,
+                // without a gradient.
+                guard let expected = record["grad::\(key)"] else {
+                    XCTAssertTrue(key.hasPrefix("mode_blocks.image_cond."), key)
+                    XCTAssertEqual(abs(gradient).max().item(Float.self), 0, key)
+                    continue
+                }
+                let similarity = cosine(gradient, expected)
+                lowest = min(lowest, similarity)
+                XCTAssertGreaterThan(similarity, 0.99999, "\(key), recomputed \(recomputes)")
+            }
+        }
+        net.recomputesBlocksInBackward = false
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("flux3-lora-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("pytorch_lora_weights.safetensors")
+        try NFKMLXFlux3.saveAdapters(of: net, to: url)
+        let (saved, metadata) = try MLX.loadArraysAndMetadata(url: url)
+        let trainerFile = record.filter { $0.key.hasPrefix("file::") }
+        XCTAssertEqual(Set(saved.keys), Set(trainerFile.keys.map { String($0.dropFirst("file::".count)) }),
+                       "the trainer's keys")
+        for (key, array) in saved {
+            let gap = abs(array - trainerFile["file::\(key)"]!).max().item(Float.self)
+            XCTAssertLessThan(gap, 1e-7, key)
+        }
+        let trainerMetadata = try XCTUnwrap(record["file_metadata::lora_adapter_metadata"])
+        let theirsConfiguration = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(trainerMetadata.asArray(UInt8.self))) as? [String: Any])
+        let oursConfiguration = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(try XCTUnwrap(metadata["lora_adapter_metadata"]).utf8)) as? [String: Any])
+        for key in ["transformer.r", "transformer.lora_alpha"] {
+            XCTAssertEqual((oursConfiguration[key] as? NSNumber)?.doubleValue,
+                           (theirsConfiguration[key] as? NSNumber)?.doubleValue, key)
+        }
+
+        let fresh = try baseNetwork(record)
+        let strengths = try NFKMLXDiTAdapters.hold([(url: url, strength: 1)], in: fresh)
+        let noisy = try value("noisy")
+        let reloaded = NFKMLXAdapterRun.$strengths.withValue(strengths) {
+            fresh(noisy, encoderHidden: text, timestep: sigma,
+                  imageIds: NFKMLXFlux3TransformerNet.imageIds(height: 2, width: 3),
+                  textIds: NFKMLXFlux3TransformerNet.textIds(length: text.dim(1)))
+        }
+        let reloadedCosine = cosine(reloaded, try value("adapted"))
+        XCTAssertGreaterThan(reloadedCosine, 0.999999)
+        print("VALIDATION PARITY flux3-lora: prediction cosine \(predictionCosine), loss \(ours) vs \(theirs), "
+              + "lowest gradient cosine \(lowest), reloaded-file cosine \(reloadedCosine)")
+    }
+
+    /// The recipe runs end to end at the tiny configuration: Gaussian adapters with a zero up projection, finite
+    /// losses, adapters that move, and a saved file that reloads to the trained prediction.
+    func testTheRecipeTrainsSavesAndReloads() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(5)
+        let net = NFKMLXFlux3TransformerNet(baseGeometry)
+        eval(net)
+        let original = net.parameters().flattened()
+        let example = NFKMLXFlux3TrainingExample(latents: MLXRandom.normal([6, 8]), text: MLXRandom.normal([5, 24]),
+                                                 height: 2, width: 3)
+        let losses = try NFKMLXFlux3.fineTune(net, examples: { _ in [example, example] }, steps: 3, seed: 7)
+        XCTAssertEqual(losses.count, 3)
+        XCTAssertTrue(losses.allSatisfy(\.isFinite))
+        let adapters = net.leafModules().flattened().compactMap { $0.1 as? NFKMLXLoRAAdapter }
+        XCTAssertEqual(adapters.count, 6 * 8, "six projections in each of the eight blocks")
+        XCTAssertGreaterThan(adapters.map { abs($0.loraB).max().item(Float.self) }.max() ?? 0, 0, "the up projections trained")
+        let frozen = Dictionary(uniqueKeysWithValues: original)
+        for (key, value) in net.parameters().flattened() where !key.contains("lora_") {
+            XCTAssertEqual(abs(value - frozen[key]!).max().item(Float.self), 0, "\(key) stays frozen")
+        }
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("flux3-recipe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("adapter.safetensors")
+        try NFKMLXFlux3.saveAdapters(of: net, to: url)
+        let fresh = NFKMLXFlux3TransformerNet(baseGeometry)
+        try NFKMLXWeights.apply(original.filter { !$0.0.contains("lora_") }, to: fresh)
+        let strengths = try NFKMLXDiTAdapters.hold([(url: url, strength: 1)], in: fresh)
+        func predict(_ net: NFKMLXFlux3TransformerNet) -> MLXArray {
+            net(example.latents.expandedDimensions(axis: 0), encoderHidden: example.text.expandedDimensions(axis: 0),
+                timestep: MLXArray([Float(0.5)]), imageIds: NFKMLXFlux3TransformerNet.imageIds(height: 2, width: 3),
+                textIds: NFKMLXFlux3TransformerNet.textIds(length: 5))
+        }
+        let reloaded = NFKMLXAdapterRun.$strengths.withValue(strengths) { predict(fresh) }
+        XCTAssertGreaterThan(cosine(reloaded, predict(net)), 0.999999)
+    }
+
+    func testTheDistilledReleaseTakesNoRecipe() throws {
+        try requireMLXRuntime()
+        let distilled = NFKMLXFlux3TransformerNet(.tiny)
+        XCTAssertThrowsError(try NFKMLXFlux3.fineTune(distilled, examples: { _ in [] }, steps: 1))
+    }
+}

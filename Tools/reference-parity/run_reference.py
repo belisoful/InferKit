@@ -26889,6 +26889,116 @@ def run_flux3_scheduler(image):
     return extra["sigmas.16x6.93"].clone().contiguous()
 
 
+def run_flux3_lora(image):
+    """diffusers' FLUX 3 Image Klein LoRA objective, from the trainer itself
+    (`examples/dreambooth/train_dreambooth_lora_flux3_klein.py`, its path in `IK_FLUX3_TRAINER`), under the
+    `wantrain-finetrainers` env: a tiny random base `Flux3Transformer2DModel` adapted with the trainer's
+    `LoraConfig` (rank 2, alpha 4, `init_lora_weights="gaussian"`, its default `target_modules`), the up
+    projections then drawn non-zero; `FlowMatchEulerDiscreteScheduler(shift=FLOW_SHIFT,
+    use_dynamic_shifting=False)`; the trainer's step on a batch of two (its `patchify_latents`, the batch-norm
+    whitening, `compute_density_for_timestep_sampling("none")`, the index into the scheduler's timesteps, its
+    `get_sigmas`, the noised input, `pack_latents`, `prepare_latent_ids`, `prepare_text_ids`, the transformer
+    call, `compute_loss_weighting_for_sd3`, the velocity target, and the per-example mean squared error); and each
+    adapter's gradient. The adapters are saved through `Flux3LoraLoaderMixin.save_lora_weights` with
+    `_collate_lora_metadata`, as the trainer saves them, and `adapted` is the adapted model's prediction at the
+    batch's input. A `sampler.*` section holds 64 draws and the whole table. `image` unused.
+    """
+    import importlib.util
+    import tempfile
+    from safetensors import safe_open
+
+    spec = importlib.util.spec_from_file_location("flux3_trainer", os.environ["IK_FLUX3_TRAINER"])
+    trainer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trainer)
+    from diffusers import FlowMatchEulerDiscreteScheduler, Flux3Transformer2DModel
+    from peft import LoraConfig
+    from peft.utils import get_peft_model_state_dict
+
+    geometry = dict(in_channels=8, cond_in_channels=8, num_layers=2, num_single_layers=2,
+                    attention_head_dim=8, num_attention_heads=2, joint_attention_dim=24,
+                    timestep_channels=16, mlp_ratio=3.0, axes_dims_rope=(2, 2, 2, 2), rope_theta=10000,
+                    eps=1e-6)
+    model = _randomized(Flux3Transformer2DModel(**geometry, flow_map=False), seed=61)
+    extra = {f"w::{k}": v.float().contiguous() for k, v in model.state_dict().items()}
+    targets = ["to_q", "to_k", "to_v", "to_out.0", "ff.linear_in", "ff.linear_out"]
+    model.add_adapter(LoraConfig(r=2, lora_alpha=4, lora_dropout=0.0, init_lora_weights="gaussian",
+                                 target_modules=targets))
+    generator = torch.Generator().manual_seed(62)
+    for name, parameter in model.named_parameters():
+        if "lora_B" in name:
+            parameter.data = torch.randn(parameter.shape, generator=generator) * 0.1
+
+    scheduler = FlowMatchEulerDiscreteScheduler(shift=trainer.FLOW_SHIFT, use_dynamic_shifting=False)
+
+    def get_sigmas(timesteps, n_dim=4, dtype=torch.float32):
+        sigmas = scheduler.sigmas.to(dtype=dtype)
+        step_indices = [(scheduler.timesteps == t).nonzero().item() for t in timesteps]
+        sigma = sigmas[step_indices].flatten()
+        while len(sigma.shape) < n_dim:
+            sigma = sigma.unsqueeze(-1)
+        return sigma
+
+    def draw(count, seed):
+        torch.manual_seed(seed)
+        u = trainer.compute_density_for_timestep_sampling(weighting_scheme="none", batch_size=count,
+                                                          logit_mean=0.0, logit_std=1.0, mode_scale=1.29)
+        indices = (u * scheduler.config.num_train_timesteps).long()
+        return u, get_sigmas(scheduler.timesteps[indices], n_dim=1)
+
+    u, sigma = draw(64, 63)
+    extra.update({"sampler.u": u.float().contiguous(), "sampler.sigma": sigma.contiguous(),
+                  "sampler.table": scheduler.sigmas[:1000].float().contiguous()})
+
+    batch, lh, lw, txt = 2, 2, 3, 5
+    raw = torch.randn(batch, 2, 2 * lh, 2 * lw, generator=generator)        # the autoencoder's mode, 2 channels
+    bn_mean = (torch.randn(8, generator=generator) * 0.1).view(1, -1, 1, 1)
+    bn_std = (torch.rand(8, generator=generator) + 0.5).view(1, -1, 1, 1)
+    model_input = (trainer.patchify_latents(raw) - bn_mean) / bn_std
+    text = torch.randn(batch, txt, 24, generator=generator)
+    noise = torch.randn(model_input.shape, generator=generator)
+    u, sigmas = draw(batch, 64)
+    sigmas = sigmas.view(-1, 1, 1, 1)
+    noisy = (1.0 - sigmas) * model_input + sigmas * noise
+    packed = trainer.pack_latents(noisy)
+    image_ids = trainer.prepare_latent_ids(lh, lw, "cpu")
+    text_ids = trainer.prepare_text_ids(txt, "cpu")
+    prediction = model(hidden_states=packed, img_ids=image_ids, timestep=sigmas.reshape(batch),
+                       encoder_hidden_states=text, txt_ids=text_ids, return_dict=False)[0]
+    weighting = trainer.compute_loss_weighting_for_sd3(weighting_scheme="none", sigmas=sigmas.reshape(batch, 1, 1))
+    target = trainer.pack_latents(noise) - trainer.pack_latents(model_input)
+    loss = torch.mean((weighting.float() * (prediction.float() - target.float()) ** 2).reshape(target.shape[0], -1), 1)
+    loss = loss.mean()
+    loss.backward()
+    extra.update({"u": u.float().contiguous(), "sigma": sigmas.reshape(batch).contiguous(),
+                  "latents": trainer.pack_latents(model_input).contiguous(), "noise": trainer.pack_latents(noise).contiguous(),
+                  "text": text.contiguous(), "noisy": packed.detach().contiguous(),
+                  "prediction": prediction.detach().float().contiguous(), "loss": loss.detach().reshape(1)})
+
+    adapters = {}
+    for name, module in model.named_modules():
+        if hasattr(module, "lora_A") and "default" in getattr(module, "lora_A", {}):
+            a, b = module.lora_A["default"].weight, module.lora_B["default"].weight
+            adapters[name] = (a, b, a.grad, b.grad)
+    _wan_lora_record(extra, adapters, 4 / 2)
+
+    with tempfile.TemporaryDirectory() as directory:
+        trainer.Flux3LoraLoaderMixin.save_lora_weights(
+            save_directory=directory, transformer_lora_layers=get_peft_model_state_dict(model),
+            **trainer._collate_lora_metadata({"transformer": model}))
+        path = os.path.join(directory, "pytorch_lora_weights.safetensors")
+        with safe_open(path, framework="pt") as saved:
+            for key in saved.keys():
+                extra[f"file::{key}"] = saved.get_tensor(key).float().contiguous()
+            for key, value in (saved.metadata() or {}).items():
+                extra[f"file_metadata::{key}"] = torch.tensor(list(value.encode()), dtype=torch.uint8)
+    with torch.no_grad():
+        adapted = model(hidden_states=packed, img_ids=image_ids, timestep=sigmas.reshape(batch),
+                        encoder_hidden_states=text, txt_ids=text_ids, return_dict=False)[0]
+    extra["adapted"] = adapted.float().contiguous()
+    globals()["_extra"] = {key: value.clone() for key, value in extra.items()}
+    return extra["prediction"].clone()
+
+
 def run_flux2_text_mistral(image):
     """FLUX.2 [dev]'s text front end at a tiny random Mistral-Small 3, from transformers' own
     MistralForCausalLM.
@@ -27394,7 +27504,7 @@ def run_flux2_prompt(image, checkpoint):
 
 MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
-          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
+          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "flux3_lora": run_flux3_lora, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,
           "dcn": run_dcn,
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,

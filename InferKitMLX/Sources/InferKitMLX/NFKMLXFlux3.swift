@@ -858,6 +858,12 @@ public final class NFKMLXFlux3: NSObject {
         }
     }
 
+    /// The whitened latent tokens `[1, seq, 128]` of an image `[1, H, W, 3]` in `[-1, 1]`: the autoencoder's
+    /// latent mode, patchified, whitened, and packed. A staged release loads the pipeline for the call.
+    func encodedLatents(_ image: MLXArray) throws -> MLXArray {
+        try staging.with(pipelineStage) { pipeline in [pipeline.codec.encode(latent: pipeline.encodedMean(image))] }[0]
+    }
+
     /// An image center-cropped to multiples of 16 on each side, as the reference preprocesses a reference.
     static func cropped(_ image: MLXArray) -> MLXArray {
         let height = image.dim(1) / 16 * 16, width = image.dim(2) / 16 * 16

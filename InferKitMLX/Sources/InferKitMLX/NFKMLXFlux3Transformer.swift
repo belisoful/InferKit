@@ -269,6 +269,9 @@ public final class NFKMLXFlux3TransformerNet: Module {
 
     public let config: NFKMLXFlux3Configuration
     let rope: NFKFluxRope
+    /// Whether each block's activations are recomputed in the backward pass instead of held from the forward
+    /// pass (gradient checkpointing), so a training step holds one block's activations at a time.
+    public var recomputesBlocksInBackward = false
 
     public init(_ config: NFKMLXFlux3Configuration) {
         self.config = config
@@ -342,10 +345,12 @@ public final class NFKMLXFlux3TransformerNet: Module {
         let imageRope = rope.table(ids: imageIds)
 
         for block in textModeBlocks {
-            text = block(text, modulation: textEarly, cos: textRope.cos, sin: textRope.sin)
+            text = run(block, [text]) { [block($0[0], modulation: textEarly, cos: textRope.cos, sin: textRope.sin)] }[0]
         }
         for block in modeBlocks.image {
-            image = block(image, modulation: imageEarly, cos: imageRope.cos, sin: imageRope.sin)
+            image = run(block, [image]) {
+                [block($0[0], modulation: imageEarly, cos: imageRope.cos, sin: imageRope.sin)]
+            }[0]
         }
 
         var content = image
@@ -357,8 +362,9 @@ public final class NFKMLXFlux3TransformerNet: Module {
             var condition = xEmbedders.imageCondition(conditionHidden)
             let conditionRope = rope.table(ids: conditionIds)
             for block in modeBlocks.imageCondition {
-                condition = block(condition, modulation: conditionEarly, cos: conditionRope.cos,
-                                  sin: conditionRope.sin)
+                condition = run(block, [condition]) {
+                    [block($0[0], modulation: conditionEarly, cos: conditionRope.cos, sin: conditionRope.sin)]
+                }[0]
             }
             content = concatenated([image, condition], axis: 1)
             contentModulation = .joined(imageSingle, length: imageLength, conditionSingle,
@@ -369,9 +375,12 @@ public final class NFKMLXFlux3TransformerNet: Module {
         // The joint table is the per-mode tables concatenated, since every row depends only on its own id.
         let jointRope = rope.table(ids: concatenated([textIds, contentIds], axis: 0))
         for block in singleTransformerBlocks {
-            (text, content) = block.joint(text: text, content: content, textModulation: textSingle,
-                                          contentModulation: contentModulation, cos: jointRope.cos,
-                                          sin: jointRope.sin)
+            let joined = run(block, [text, content]) {
+                let output = block.joint(text: $0[0], content: $0[1], textModulation: textSingle,
+                                         contentModulation: contentModulation, cos: jointRope.cos, sin: jointRope.sin)
+                return [output.text, output.content]
+            }
+            (text, content) = (joined[0], joined[1])
         }
 
         image = content[0..., 0 ..< imageLength, 0...]
@@ -380,6 +389,12 @@ public final class NFKMLXFlux3TransformerNet: Module {
         let scale = output[.ellipsis, 0 ..< dim]
         let shift = output[.ellipsis, dim ..< 2 * dim]
         return projOut(sd3AffineFreeLayerNorm(image, eps: config.eps) * (1 + scale) + shift)
+    }
+
+    /// `body` over `inputs`, recomputed in the backward pass where ``recomputesBlocksInBackward`` says so.
+    private func run(_ block: NFKFlux3Block, _ inputs: [MLXArray],
+                     _ body: @escaping ([MLXArray]) -> [MLXArray]) -> [MLXArray] {
+        recomputesBlocksInBackward ? NFKMLXCustomFunction.recomputed(block, body)(inputs) : body(inputs)
     }
 
     /// The `(0, row · scale, column · scale, l)` rotary ids of a packed latent `height`×`width` in patch
