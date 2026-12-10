@@ -186,7 +186,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed, NFKParameterTools,
-                                 NFKMLXGenerationParameterKey.toolCallFormat]
+                                 NFKMLXGenerationParameterKey.toolCallFormat, NFKMLXGenerationParameterKey.presencePenalty]
         if templateReadsReasoningEffort { keys.insert(NFKParameterReasoningEffort) }
         if hasDraftModel {
             keys.insert(NFKMLXGenerationParameterKey.draftTokens)
@@ -253,6 +253,11 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         var draftTokens = hasDraftModel ? NFKMLXGenerationOptions().draftTokens : 0
         if hasDraftModel, let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
             draftTokens = value.intValue
+        }
+        sampling.readPresencePenalty(request)
+        if sampling.presencePenalty != 0 && draftTokens > 0 {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(identifier) applies a presence penalty without a draft; set NFKMLXParameterDraftTokens to 0")
         }
 
         var cacheOptions = cacheDefaults

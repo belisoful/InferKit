@@ -3,7 +3,8 @@
 //  InferKitMLX
 //
 //  How a decoder that runs its own token loop picks each token: greedy at temperature 0, else drawn at the
-//  temperature from the logits the top-k and nucleus filters leave, as the shared sampler draws.
+//  temperature from the logits the top-k and nucleus filters leave, as the shared sampler draws. A presence
+//  penalty, where set, first lowers the logit of every token the run has produced.
 //
 
 import Foundation
@@ -14,6 +15,16 @@ struct NFKMLXStepSampling {
     var temperature: Float = 0
     var topP: Float = 1
     var topK = 0
+    /// Subtracted from the logit of every token already produced in the run, as vLLM's presence penalty
+    /// subtracts it: generated tokens only, never the prompt's. 0 leaves the logits as they are.
+    var presencePenalty: Float = 0
+    /// The tokens produced so far as a `[vocabulary]` mask of 0 and 1, shared by the copies of one run's
+    /// sampling and built lazily so a pass can be queued before the previous token is read.
+    private let produced = ProducedTokens()
+
+    private final class ProducedTokens {
+        var mask: MLXArray?
+    }
 
     /// The sampling a release's generation config sets, or greedy decoding without one: steps 3 and 4 of the
     /// sampling order ``NFKMLXGenerationOptions`` states, which ``read(_:)`` completes with step 1.
@@ -38,6 +49,14 @@ struct NFKMLXStepSampling {
         }
     }
 
+    /// Takes the request's `NFKMLXGenerationParameterKey.presencePenalty`. Only a backend that applies the
+    /// penalty in every path it decodes on reads it.
+    mutating func readPresencePenalty(_ request: NFKInferenceRequest) {
+        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.presencePenalty) as? NSNumber {
+            presencePenalty = value.floatValue
+        }
+    }
+
     /// The next token from one row of logits, the random draw seeded with `seed` plus the step where a seed
     /// is set. Without a filter the draw is the one these decoders always made, so a seeded run repeats.
     func next(_ logits: MLXArray, seed: UInt64?, step: Int) -> Int {
@@ -48,6 +67,18 @@ struct NFKMLXStepSampling {
     /// reading it. A seed takes effect as the draw is built, so tokens built in order draw as
     /// ``next(_:seed:step:)`` does.
     func token(_ logits: MLXArray, seed: UInt64?, step: Int) -> MLXArray {
+        guard presencePenalty != 0 else {
+            return draw(logits, seed: seed, step: step)
+        }
+        let vocabulary = logits.dim(-1)
+        let seen = produced.mask ?? MLXArray.zeros([vocabulary], dtype: .float32)
+        let token = draw(logits.asType(.float32) - presencePenalty * seen, seed: seed, step: step)
+        let chosen = (MLXArray(Int32(0) ..< Int32(vocabulary)) .== token.reshaped([-1])[0]).asType(.float32)
+        produced.mask = maximum(seen, chosen)
+        return token
+    }
+
+    private func draw(_ logits: MLXArray, seed: UInt64?, step: Int) -> MLXArray {
         guard temperature > 0 else {
             return logits.argMax(axis: -1)
         }

@@ -81,6 +81,10 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     /// (``NFKMLXGemma4ImageProcessor/supportedSoftTokenBudgets``); another value is refused. Absent, the
     /// budget the release's configuration states. Introduced in InferKit 0.4.0.
     @objc public static let imageTokenBudget = "NFKMLXParameterImageTokenBudget"
+    /// The amount subtracted from the logit of every token a reply has already produced, as an `NSNumber`
+    /// float; 0 by default. The prompt's tokens are not penalized. A decoder release backend reads it
+    /// (``NFKMLXDecoderBackend``) without a draft model proposing tokens. Introduced in InferKit 0.4.0.
+    @objc public static let presencePenalty = "NFKMLXParameterPresencePenalty"
 }
 
 /// The template that turns a message list into prompt text.

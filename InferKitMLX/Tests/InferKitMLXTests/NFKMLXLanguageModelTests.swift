@@ -732,6 +732,21 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         XCTAssertEqual(sampling.topP, 1, "a value the request leaves out keeps the release's")
     }
 
+    /// A presence penalty lowers every token the run has produced, as vLLM's does: greedy decoding leaves the
+    /// best token once it falls below the next, and returns to it once that one is penalized too.
+    func testThePresencePenaltyLowersEveryProducedToken() throws {
+        try requireMLXRuntime()
+        let logits = MLXArray([Float(0), 3, 2.5, 0])
+        var sampling = NFKMLXStepSampling(release: nil)
+        sampling.readPresencePenalty(NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "x"], parameters: [NFKMLXGenerationParameterKey.presencePenalty: 1.5]))
+        XCTAssertEqual(sampling.presencePenalty, 1.5)
+        XCTAssertEqual((0 ..< 4).map { sampling.next(logits, seed: nil, step: $0) }, [1, 2, 1, 1],
+                       "3 - 1.5 falls below 2.5, and both penalized leave 1 first again")
+        let unpenalized = NFKMLXStepSampling(release: nil)
+        XCTAssertEqual((0 ..< 3).map { unpenalized.next(logits, seed: nil, step: $0) }, [1, 1, 1])
+    }
+
     /// The catalog's other families sample by default as their releases' generation configs say.
     func testTheCatalogsOtherFamiliesSampleAsTheirGenerationConfigsSay() throws {
         func defaults(_ identifier: String) throws -> [String: Double] {

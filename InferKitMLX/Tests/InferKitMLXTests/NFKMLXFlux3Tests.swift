@@ -251,4 +251,27 @@ final class NFKMLXFlux3Tests: XCTestCase {
         XCTAssertNil(NFKMLXFlux3Layout.detect("a poster that reads [SALE]"))
         XCTAssertEqual(try NFKMLXFlux3Layout.plan(prompt: carried, boxes: [], referenceCount: 0).task, "t2i_bbox")
     }
+
+    /// The upsampler's request: the task's system prompt, greedy decoding bounded at 3584 tokens, thinking
+    /// off, and a presence penalty of 1.5 for text-to-image only. A request with references is refused.
+    func testThePromptUpsamplerAsksAsTheReleaseDoes() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("flux3-pup-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let prompts = ["t2i": "T", "t2i_bbox": "TB", "i2i": "I", "i2i_bbox": "IB"]
+        try JSONSerialization.data(withJSONObject: prompts).write(to: directory.appendingPathComponent("system_prompts.json"))
+        let upsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: directory)
+
+        let request = try upsampler.request(task: "t2i_bbox", text: "a cat")
+        let messages = try XCTUnwrap(request.messages)
+        XCTAssertEqual(messages.map { $0["role"] as? String }, ["system", "user"])
+        XCTAssertEqual(messages.map { $0["content"] as? String }, ["TB", "a cat"])
+        XCTAssertEqual((request.parameter(forKey: NFKParameterTemperature) as? NSNumber)?.floatValue, 0)
+        XCTAssertEqual((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue, 3584)
+        XCTAssertEqual(request.parameter(forKey: NFKParameterReasoningEffort) as? String, NFKReasoningEffortLight)
+        XCTAssertEqual((request.parameter(forKey: NFKMLXGenerationParameterKey.presencePenalty) as? NSNumber)?.floatValue, 1.5)
+        let edit = try upsampler.request(task: "i2i", text: "make it red")
+        XCTAssertEqual((edit.parameter(forKey: NFKMLXGenerationParameterKey.presencePenalty) as? NSNumber)?.floatValue, 0)
+        XCTAssertThrowsError(try upsampler.upsampledPrompt(task: "i2i", text: "x", references: [NSNull()]))
+    }
 }
