@@ -327,6 +327,66 @@ enum NFKMLXImageBridge {
         return tensor(rgba: bytes, width: width, height: height, channels: channels)
     }
 
+    /// What a three-channel read puts where the picture is transparent.
+    enum OpaqueColor {
+        /// Each pixel's stored color, as Pillow's `convert("RGB")` and OpenCV's `imread` keep it.
+        case stored
+        /// The picture composited onto white.
+        case compositedOnWhite
+    }
+
+    /// Straight RGBA8 bytes of `value` with every alpha 255, its color under transparency chosen by
+    /// `opaque`.
+    ///
+    /// @discussion `tensor(from:channels:colorSpace:)` with three channels reads a pixel of zero alpha as
+    /// black, which no reference image loader does. Each representation reads as follows:
+    /// - `MTLTexture` → its stored bytes, which hold straight color.
+    /// - `CGImage` → ``droppingAlpha(_:)`` or ``compositedOnWhite(_:)``. A premultiplied image has
+    ///   already lost the color under zero alpha, and reads black there under `.stored`.
+    /// - `CVPixelBuffer` → the premultiplied `CGImage` `NFKImageCoding` makes of it, read the same way.
+    static func opaqueBytes(from value: Any, opaque: OpaqueColor,
+                            colorSpace: CGColorSpace) throws -> (bytes: [UInt8], width: Int, height: Int) {
+        if let texture = value as? MTLTexture {
+            let read = try rgbaBytes(from: texture)
+            return (opaqueBytes(rgba: read.bytes, opaque: opaque), read.width, read.height)
+        }
+        let image = try cgImage(fromValue: value)
+        let flattened = opaque == .stored ? droppingAlpha(image) : compositedOnWhite(image)
+        return rgbaBytes(from: flattened, colorSpace: colorSpace)
+    }
+
+    /// Straight RGBA8 bytes with every alpha 255: the stored color, or the color composited onto white.
+    static func opaqueBytes(rgba: [UInt8], opaque: OpaqueColor) -> [UInt8] {
+        if opaque == .compositedOnWhite {
+            return compositedOnWhite(rgba: rgba)
+        }
+        var bytes = rgba
+        for alpha in stride(from: 3, to: bytes.count, by: 4) {
+            bytes[alpha] = 255
+        }
+        return bytes
+    }
+
+    /// `value` as an `[H, W, 3]` RGB tensor in `0...1`, its color under transparency chosen by `opaque`.
+    static func rgbTensor(from value: Any, opaque: OpaqueColor, colorSpace: CGColorSpace) throws -> MLXArray {
+        let (bytes, width, height) = try opaqueBytes(from: value, opaque: opaque, colorSpace: colorSpace)
+        return tensor(rgba: bytes, width: width, height: height, channels: 3)
+    }
+
+    /// An 8-bit gray image without alpha over `gray` (`height × width`, row-major), the layout
+    /// `CGContext.clip(to:mask:)` reads as a mask.
+    static func grayImage(_ gray: [UInt8], width: Int, height: Int) throws -> CGImage {
+        guard gray.count == width * height, let provider = CGDataProvider(data: Data(gray) as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                                  bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false,
+                                  intent: .defaultIntent) else {
+            throw BridgeError.imageCreationFailed
+        }
+        return image
+    }
+
     static func cgImage(from array: MLXArray, options: NFKMLXImageOptions) throws -> CGImage {
         let (bytes, width, height) = try rgbaBytes(from: array)
         return try cgImage(rgba: bytes, width: width, height: height, options: options)

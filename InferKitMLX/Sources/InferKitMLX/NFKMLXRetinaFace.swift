@@ -387,8 +387,10 @@ public final class NFKMLXRetinaFace: NSObject {
     }
 
     /// Bridges a frame to the network's input: 0…255 in BGR order, with the reference's mean removed.
+    /// A transparent pixel keeps its stored color, as the reference's `cv2.imread` keeps it.
     static func prepared(_ image: CGImage) -> MLXArray {
-        let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: image,
+        let opaque = NFKMLXImageBridge.droppingAlpha(image)
+        let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: opaque,
                                                                  colorSpace: CGColorSpaceCreateDeviceRGB())
         return prepared(NFKMLXImageBridge.tensor(rgba: bytes, width: width, height: height, channels: 3))
     }

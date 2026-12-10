@@ -53,7 +53,7 @@ extension NFKMLXCLIP {
             throw NFKMLXError.trainingDataMismatch("a probe needs at least one image to encode")
         }
         let encoded = try images.map { image -> MLXArray in
-            let tensor = try NFKMLXTrainingData.tensor(image, colorSpace: colorSpace)
+            let tensor = try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored, colorSpace: colorSpace)
             return net.encodeImage(tensor)
         }
         return stacked(encoded, axis: 0)
@@ -86,8 +86,8 @@ extension NFKMLXCLIP {
                                     labels: [String]? = nil) -> any NFKInferenceBackend {
         let encoder = NFKCLIPEncoderHolder(net)
         return NFKMLXEmbeddingProbeBackend(probe: probe, identifier: "clip-probe", labels: labels) { value in
-            let tensor = try NFKMLXImageBridge.tensor(from: value, channels: 3,
-                                                      colorSpace: CGColorSpaceCreateDeviceRGB())
+            let tensor = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                         colorSpace: CGColorSpaceCreateDeviceRGB())
             return encoder.net.encodeImage(tensor)
         }
     }

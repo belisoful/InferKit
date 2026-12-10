@@ -63,6 +63,16 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   embedding is a single 512-wide vector whose ratio to its floor varies by image (the plate alone read
   2.05×), so the end-to-end bar reads the four together. `clip_probe` hangs at interpreter exit after
   writing its record; stop it after its "wrote" line. The SD text encoder shares these blocks.
+  **The request image (2026-12-07).** `NFKCLIPVisionTransformer.resizedAndCropped` is
+  `CLIPImageProcessor`'s geometry, which every release's `preprocessor_config.json` gives (`resample` 3,
+  `size` and `crop_size` the tower's resolution): the shortest side resizes to the resolution by an
+  antialiased bicubic and the longest to `int(resolution · longest / shortest)`, then the central
+  square is kept, its origin at `int(excess / 2)`. OpenAI's own `_transform` rounds that origin to
+  nearest even, one pixel apart on an odd excess of 4k + 3. An image already at the resolution passes
+  through, which is what the parity tests feed. The backend, the probe backend, and
+  `NFKMLXCLIP.embeddings(for:using:colorSpace:)` read a transparent pixel's stored color
+  (`convert("RGB")`). Before this the tower squashed any image to the square by nearest neighbor.
+  `NFKMLXImageRequestPathTests` holds the crop against the 8-bit processor resize.
 - `NFKMLXSigLIP2` (`@objc`) — real image+text embeddings (SigLIP 2, base-patch16-224), the CLIP upgrade
   and the vision tower a VLM reads. The vision and text towers are the same transformer the SmolVLM
   SigLIP encoder uses (`NFKSigLIPLayer`/`NFKSigLIPAttention`/`NFKSigLIPMLP`/`NFKSigLIPEncoder` are reused
@@ -97,6 +107,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   tensor as `loadWeights(into:from:castingTo:)` reads it, and the catalog offers it beside "As
   published" (the default). `testSigLIP2InBFloat16MatchesTheBFloat16Reference` holds the base-224 cast
   to transformers' bfloat16 run of the same weights.
+  **The request image (2026-12-07).** `NFKMLXSigLIP2.pixelValues` is `SiglipImageProcessor` as every
+  SigLIP 2 release configures it (`resample` 2, a square `size`, mean and standard deviation 0.5; six
+  releases' `preprocessor_config.json` read): the stored color under transparency, a bilinear
+  antialiased resize to the square with no crop (`NFKMLXResample.resizeAntialiased`), then `2x − 1`.
+  The backend, the model object, and the probe all prepare through it.
   **Customization is a PROBE and it ships** (`NFKMLXSigLIP2Probe.swift`): the shared linear probe,
   `NFKMLXEmbeddingProbe`, over the frozen attention-pooled image embedding. `model(variant:weightsURL:)`
   (`@objc modelWithVariant:weightsURL:error:`) builds the model object, `imageEmbeddings(for:)` encodes a

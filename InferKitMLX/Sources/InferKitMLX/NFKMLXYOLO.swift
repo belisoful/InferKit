@@ -534,7 +534,8 @@ public final class NFKMLXYOLOBackend: NSObject, NFKInferenceBackend {
                 guard let value = request.input(forKey: NFKInputImage) else {
                     throw NFKMLXError.unsupportedInput
                 }
-                let image = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
                 let configuration = holder.net.configuration
                 let detections = holder.net.detect(
                     image, labels: holder.labels,

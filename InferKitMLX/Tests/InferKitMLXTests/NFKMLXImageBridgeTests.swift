@@ -226,6 +226,63 @@ final class NFKMLXImageBridgeTests: XCTestCase {
              try NFKMLXControlImage.pixels(converted, width: 4, height: 1), "a control image drops alpha")
     }
 
+    func testAnOpaqueReadKeepsTheStoredColorOrCompositesOnWhite() throws {
+        let translucent = try image(Self.pillowSource, width: 4, alpha: .last)
+        let space = CGColorSpaceCreateDeviceRGB()
+        func rgb(_ rgba: [UInt8]) -> [UInt8] {
+            stride(from: 0, to: rgba.count, by: 4).flatMap { rgba[$0 ..< $0 + 3] }
+        }
+        func alphas(_ rgba: [UInt8]) -> [UInt8] {
+            stride(from: 3, to: rgba.count, by: 4).map { rgba[$0] }
+        }
+
+        let stored = try NFKMLXImageBridge.opaqueBytes(from: translucent, opaque: .stored, colorSpace: space)
+        XCTAssertEqual([stored.width, stored.height], [4, 1])
+        XCTAssertEqual(rgb(stored.bytes), Self.pillowConvertedRGB, "convert(\"RGB\") keeps the color under zero alpha")
+        XCTAssertEqual(alphas(stored.bytes), [255, 255, 255, 255])
+
+        let onWhite = try NFKMLXImageBridge.opaqueBytes(from: translucent, opaque: .compositedOnWhite, colorSpace: space)
+        XCTAssertEqual(rgb(onWhite.bytes), Self.pillowOnWhite)
+        XCTAssertEqual(alphas(onWhite.bytes), [255, 255, 255, 255])
+
+        XCTAssertEqual(rgb(NFKMLXImageBridge.opaqueBytes(rgba: Self.pillowSource, opaque: .stored)), Self.pillowConvertedRGB)
+        XCTAssertEqual(rgb(NFKMLXImageBridge.opaqueBytes(rgba: Self.pillowSource, opaque: .compositedOnWhite)),
+                       Self.pillowOnWhite)
+
+        let plain = NFKMLXImageBridge.rgbaBytes(from: translucent, colorSpace: space)
+        XCTAssertEqual(Array(plain.bytes[4 ..< 7]), [0, 0, 0], "the plain read holds no color under zero alpha")
+    }
+
+    func testATextureReadsOpaqueFromItsStoredBytes() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device") }
+        let texture = try NFKMLXImageBridge.texture(rgba: Self.pillowSource, width: 4, height: 1, device: device,
+                                                    options: NFKMLXImageOptions())
+        let space = CGColorSpaceCreateDeviceRGB()
+        let stored = try NFKMLXImageBridge.opaqueBytes(from: texture, opaque: .stored, colorSpace: space)
+        XCTAssertEqual(stride(from: 0, to: 16, by: 4).flatMap { stored.bytes[$0 ..< $0 + 3] }, Self.pillowConvertedRGB)
+        let onWhite = try NFKMLXImageBridge.opaqueBytes(from: texture, opaque: .compositedOnWhite, colorSpace: space)
+        XCTAssertEqual(stride(from: 0, to: 16, by: 4).flatMap { onWhite.bytes[$0 ..< $0 + 3] }, Self.pillowOnWhite)
+    }
+
+    func testTheRGBTensorOfATranslucentImageHoldsItsStoredColor() throws {
+        try requireMLXRuntime()
+        let translucent = try image(Self.pillowSource, width: 4, alpha: .last)
+        let tensor = try NFKMLXImageBridge.rgbTensor(from: translucent, opaque: .stored,
+                                                     colorSpace: CGColorSpaceCreateDeviceRGB())
+        XCTAssertEqual(tensor.shape, [1, 4, 3])
+        let expected = Self.pillowConvertedRGB.map { Float($0) / 255 }
+        XCTAssertEqual(tensor.asArray(Float.self), expected)
+    }
+
+    func testAGrayImageHoldsItsBytesWithoutAlpha() throws {
+        let gray: [UInt8] = [0, 255, 7, 200, 255, 0]
+        let image = try NFKMLXImageBridge.grayImage(gray, width: 3, height: 2)
+        XCTAssertEqual([image.width, image.height, image.bitsPerPixel], [3, 2, 8])
+        XCTAssertEqual(image.alphaInfo, .none)
+        XCTAssertEqual([UInt8](try XCTUnwrap(image.dataProvider?.data) as Data), gray)
+        XCTAssertThrowsError(try NFKMLXImageBridge.grayImage(gray, width: 4, height: 2), "the bytes must cover the image")
+    }
+
     func testPremultipliedHelper() {
         XCTAssertEqual(NFKMLXImageBridge.premultiplied([255, 255, 255, 0]), [0, 0, 0, 0])
         XCTAssertEqual(NFKMLXImageBridge.premultiplied([100, 100, 100, 255]), [100, 100, 100, 255])

@@ -507,10 +507,16 @@ public final class NFKMLXSigLIP2: NSObject {
     }
 
     /// `CGImage` → `[1, imageSize, imageSize, 3]` pixel values in `-1…1`, SigLIP's normalization.
+    ///
+    /// @discussion The steps are the release processor's (`SiglipImageProcessor`, every SigLIP 2
+    /// release's `preprocessor_config.json`): the stored color where the image is transparent
+    /// (`convert("RGB")`), a bilinear antialiased resize to the square (`resample` 2), and mean and
+    /// standard deviation 0.5.
     static func pixelValues(from image: CGImage, imageSize: Int) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let rgb = try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored,
+                                                  colorSpace: CGColorSpaceCreateDeviceRGB())
         let batched = rgb.reshaped([1, rgb.shape[0], rgb.shape[1], rgb.shape[2]])                // [1, H, W, 3] in 0…1
-        let resized = NFKMLXResample.resizeBilinear(batched, height: imageSize, width: imageSize)
+        let resized = NFKMLXResample.resizeAntialiased(batched, height: imageSize, width: imageSize)
         return resized * 2 - 1
     }
 

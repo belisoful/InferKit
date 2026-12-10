@@ -1124,8 +1124,12 @@ extension NFKMLXRFDetrNet {
     /// ImageNet mean/std, forward, sigmoid the logits, threshold per query, map center boxes to normalized
     /// corners. DETR-family, so NO non-max suppression. The image processor squashes to the square input
     /// (`do_pad` is a no-op for a square resize), so a normalized box maps to the original frame unchanged.
-    /// The resize is `resizeBilinear` where the reference uses PIL bilinear — a documented approximation;
-    /// the network is at parity on the reference's own pixel values.
+    /// The resize is bilinear without antialiasing, the default of the `rfdetr` package's `predict`
+    /// (`antialias=False`, which it names as the resize the checkpoints train with). transformers'
+    /// `RfDetrImageProcessor` antialiases the same resize.
+    ///
+    /// A detection's `classIndex` is the class the release's `id2label` numbers it: for the COCO releases
+    /// the COCO category id, `1...90` with ten numbers unused. `labels` is indexed by it.
     public func detect(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil) -> [NFKDetection] {
         let confidenceThreshold = confidenceThreshold ?? config.confidenceThreshold
         let batched = image.ndim == 3
@@ -1173,6 +1177,9 @@ private final class NFKRFDetrHolder: @unchecked Sendable {
 
 /// An object-detection backend: an image under `NFKInputImage` produces detections under
 /// `NFKOutputDetections`. At reference parity on the released weights (see the file header).
+///
+/// Each detection's `classIndex` is the class id the release's `id2label` defines, and its `label` that
+/// id's name. The COCO releases number their 80 classes by COCO category id, `1...90`.
 @objc(NFKMLXRFDetrBackend)
 public final class NFKMLXRFDetrBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKRFDetrHolder
@@ -1216,7 +1223,8 @@ public final class NFKMLXRFDetrBackend: NSObject, NFKInferenceBackend {
                 guard let value = request.input(forKey: NFKInputImage) else {
                     throw NFKMLXError.unsupportedInput
                 }
-                let image = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
                 let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
                                                                      default: holder.net.config.confidenceThreshold)
                 let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold)
@@ -1262,8 +1270,58 @@ public final class NFKMLXRFDetr: NSObject {
         }
     }
 
+    /// The class names of the COCO releases, indexed by class id: `id2label` of every
+    /// `Roboflow/rf-detr-*` and `Roboflow/rf-detr-seg-*` `config.json`.
+    ///
+    /// @discussion The 91 entries are indexed by COCO category id. The 80 classes take ids in `1...90`.
+    /// Id 0 and the ten ids COCO leaves unused hold `"N/A"`. Introduced in InferKit 0.4.0.
+    @objc public static let cocoLabels: [String] = [
+        "N/A", "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+        "traffic light", "fire hydrant", "N/A", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
+        "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "N/A", "backpack", "umbrella", "N/A",
+        "N/A", "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
+        "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle", "N/A",
+        "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+        "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant", "bed",
+        "N/A", "dining table", "N/A", "N/A", "toilet", "N/A", "tv", "laptop", "mouse", "remote", "keyboard",
+        "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "N/A", "book", "clock", "vase",
+        "scissors", "teddy bear", "hair drier", "toothbrush",
+    ]
+
+    /// The class names a backend reports, indexed by class id.
+    ///
+    /// @discussion
+    /// - `labels` given → `labels`.
+    /// - A `config.json` beside the weights whose `id2label` names every class → those names.
+    /// - A network of 91 classes, the COCO releases' count → ``cocoLabels``.
+    /// - Otherwise nil, and a detection carries its class id alone.
+    static func resolvedLabels(_ labels: [String]?, classCount: Int, weightsURL: URL?) -> [String]? {
+        if let labels {
+            return labels
+        }
+        if let weightsURL, let released = releaseLabels(beside: weightsURL, classCount: classCount) {
+            return released
+        }
+        return classCount == cocoLabels.count ? cocoLabels : nil
+    }
+
+    /// `id2label` of the `config.json` in the weights' directory, in class-id order, when it names
+    /// `classCount` classes.
+    static func releaseLabels(beside weightsURL: URL, classCount: Int) -> [String]? {
+        let configURL = weightsURL.deletingLastPathComponent().appendingPathComponent("config.json")
+        guard let data = try? Data(contentsOf: configURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let names = json["id2label"] as? [String: String], names.count == classCount else {
+            return nil
+        }
+        let ordered = (0 ..< classCount).compactMap { names[String($0)] }
+        return ordered.count == classCount ? ordered : nil
+    }
+
     /// Builds a detection backend directly from optional local weights. A nil `weightsURL` builds random
     /// weights (`isReady` is true). Run inference off the render thread.
+    ///
+    /// Nil `labels` take the release's class names (``resolvedLabels(_:classCount:weightsURL:)``).
     @objc(backendWithWeightsURL:labels:error:)
     public static func backend(weightsURL: URL?, labels: [String]?) throws -> any NFKInferenceBackend {
         try backend(variant: .base, weightsURL: weightsURL, labels: labels)
@@ -1278,7 +1336,8 @@ public final class NFKMLXRFDetr: NSObject {
         let net = NFKMLXRFDetrNet(spec.configuration)
         if let weightsURL { try loadWeights(into: net, from: weightsURL) }
         net.train(false)
-        return NFKMLXRFDetrBackend(net: net, identifier: spec.name, labels: labels)
+        let names = resolvedLabels(labels, classCount: spec.configuration.numLabels, weightsURL: weightsURL)
+        return NFKMLXRFDetrBackend(net: net, identifier: spec.name, labels: names)
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds the backend. Blocking on the network; run

@@ -235,10 +235,31 @@ final class NFKCLIPVisionTransformer: Module {
         _proj.wrappedValue = NFKCLIPInit.parameter([c.visionWidth, c.embedDimensions])
     }
 
+    /// `image` (`[1, H, W, 3]` in `0...1`) at the tower's square input, by the release processor's
+    /// geometry (`CLIPImageProcessor`, `resample` 3).
+    ///
+    /// @discussion
+    /// - The shortest side resizes to `resolution` by an antialiased bicubic, and the longest to
+    ///   `resolution · longest / shortest`, truncated.
+    /// - The central `resolution` square is kept, its origin at half the excess, truncated.
+    /// - An image already at the square passes through.
+    static func resizedAndCropped(_ image: MLXArray, resolution: Int) -> MLXArray {
+        let (height, width) = (image.shape[1], image.shape[2])
+        let (shortest, longest) = (min(height, width), max(height, width))
+        let scaledLongest = Int(Double(resolution) * Double(longest) / Double(shortest))
+        let scaledHeight = height <= width ? resolution : scaledLongest
+        let scaledWidth = height <= width ? scaledLongest : resolution
+        let resized = NFKMLXResample.resizeAntialiased(image, height: scaledHeight, width: scaledWidth,
+                                                       filter: .bicubic)
+        let top = (scaledHeight - resolution) / 2
+        let left = (scaledWidth - resolution) / 2
+        return resized[0..., top ..< (top + resolution), left ..< (left + resolution), 0...]
+    }
+
     /// Encodes a bridged image `[H, W, 3]` (`0...1`) into an L2-normalized embedding `[embedDimensions]`.
     func encode(_ image: MLXArray) -> MLXArray {
         let batched = image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]])
-        let resized = NFKMLXResample.resizeNearest(batched, height: resolution, width: resolution)
+        let resized = Self.resizedAndCropped(batched, resolution: resolution)
         // The pixels take the tower's parameter type, as the reference's patch embedding casts them.
         let normalized = ((resized - NFKCLIPInit.imageMean) / NFKCLIPInit.imageStd)
             .asType(NFKReferenceRounding.parameterType(of: conv1))
@@ -283,7 +304,9 @@ public final class NFKMLXCLIPNet: Module {
         _logitScale.wrappedValue = MLXArray(logf(1.0 / 0.07))
     }
 
-    /// Encodes an image `[H, W, 3]` in `0...1` into an L2-normalized embedding.
+    /// Encodes an image `[H, W, 3]` in `0...1` into an L2-normalized embedding. An image off the tower's
+    /// resolution is resized on its shortest side by an antialiased bicubic and cropped to its central
+    /// square, as the release's image processor prepares it.
     public func encodeImage(_ image: MLXArray) -> MLXArray {
         visual.encode(image)
     }
@@ -433,7 +456,8 @@ public final class NFKMLXCLIPBackend: NSObject, NFKInferenceBackend {
     private static func embed(_ request: NFKInferenceRequest, net: NFKMLXCLIPNet,
                               tokenizer: (@Sendable (String) -> [Int])?) throws -> [NSNumber] {
         if let value = request.input(forKey: NFKInputImage) {
-            let image = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
             return numbers(net.encodeImage(image))
         }
         if let prompt = request.prompt, let tokenizer {

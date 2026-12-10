@@ -145,13 +145,17 @@ public enum NFKMLXTableTransformerProcessor {
 
     /// Bridges an image, resizes it the reference's way, and applies the ImageNet normalization.
     /// Returns `[1, H, W, 3]` NHWC.
+    ///
+    /// @discussion The image keeps its stored color where it is transparent, as `convert("RGB")` keeps
+    /// it. The resize is the DETR processor's: bilinear, antialiased.
     public static func pixelValues(_ value: Any,
                                    sizing: NFKMLXTableTransformerSizing = .structureRecognition) throws -> MLXArray {
-        let native = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let native = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                     colorSpace: CGColorSpaceCreateDeviceRGB())
         let (height, width) = (native.dim(0), native.dim(1))
         let target = targetSize(height: height, width: width, sizing: sizing)
         let batched = native.reshaped([1, height, width, 3])
-        let resized = NFKMLXResample.resizeBilinear(batched, height: target.height, width: target.width)
+        let resized = NFKMLXResample.resizeAntialiased(batched, height: target.height, width: target.width)
         let mean = MLXArray(imageNetMean).reshaped([1, 1, 1, 3])
         let std = MLXArray(imageNetStd).reshaped([1, 1, 1, 3])
         return (resized - mean) / std

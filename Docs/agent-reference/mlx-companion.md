@@ -201,6 +201,21 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   The releases name the slow processors in `preprocessor_config.json`, and transformers 4.57 loads the
   slow one when `use_fast` is unset. Both fast processors drop alpha instead. Face alignment's crop and
   paste-back draw into contexts whose images keep their premultiplied tag, so they need neither.
+  `opaqueBytes(from:opaque:colorSpace:)` and `rgbTensor(from:opaque:colorSpace:)` (2026-12-07) are the
+  same two choices for any input value, as bytes or as the `[H, W, 3]` tensor a backend takes: `.stored`
+  or `.compositedOnWhite`. A texture reads from its stored bytes. `tensor(from:channels:colorSpace:)`
+  with three channels still reads black under zero alpha, which no reference loader does; a backend
+  whose reference loads through Pillow or OpenCV calls `rgbTensor(from:opaque: .stored, …)`. The
+  detectors, the pose estimators, CLIP, and SigLIP 2 do. `grayImage(_:width:height:)` makes the 8-bit
+  gray image without alpha that an instance mask is returned as.
+  **Resizes (`NFKMLXResample`).** `resizeBilinear` is `F.interpolate(mode="bilinear")`: two source
+  samples an axis at any scale, which is right inside a network and aliases an image reduction.
+  `resizeAntialiased(_:height:width:filter:)` (2026-12-07) is an image processor's resize, Pillow's
+  `Image.resize` and torchvision's `resize(antialias=True)`: the filter's window widens with the
+  reduction, each output's weights sum to one, and the result is clamped to `0...1`. It runs as two
+  matrix products on the tensor and equals `NFKMLXPILResample`'s 8-bit result within that resize's
+  rounding, one level a pass (`NFKMLXResampleTests`). `NFKMLXPILResample` stays the choice where a
+  parity record needs the exact bytes.
   Its CoreGraphics, CoreVideo, and Metal byte halves are unit-tested.
 - `NFKMLXPillowLanczos` and `NFKMLXPILResample` (`.pil`) — Pillow's 8-bit `Image.resize`: one fixed-point
   pass an axis at 22 fractional bits, the intermediate rounded to 8 bits, an axis whose size is unchanged

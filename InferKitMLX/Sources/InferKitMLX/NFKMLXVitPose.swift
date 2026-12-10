@@ -591,8 +591,8 @@ public final class NFKMLXVitPoseBackend: NSObject, NFKInferenceBackend {
                 guard let value = request.input(forKey: NFKInputImage) else {
                     throw NFKMLXError.unsupportedInput
                 }
-                let image = try NFKMLXImageBridge.tensor(from: value, channels: 3,
-                                                         colorSpace: CGColorSpaceCreateDeviceRGB())
+                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
                 let pose = holder.net.estimate(image, jointNames: holder.jointNames)
                 job.finish(with: NFKInferenceResult(outputs: [NFKOutputPose: pose]))
             } catch {

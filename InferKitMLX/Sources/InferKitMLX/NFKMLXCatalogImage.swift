@@ -1171,14 +1171,17 @@ enum NFKMLXCatalogImage {
     }
 
     static func detectionEntry(_ name: String, _ displayName: String, family: String, summary: String,
+                               objectsHelp: String = "A box, a class, and a score for each object found.",
                                parameters: [NFKModelOption], license: NFKModelLicense,
                                source: NFKModelSource) -> NFKMLXCatalogEntry {
         model(name, displayName, family: family, summary: summary, tasks: [NFKModelTaskObjectDetection],
               inputs: [imageInput("The image to search.")],
-              outputs: [.output(NFKOutputDetections, required: true, title: "Objects",
-                                help: "A box, a class, and a score for each object found.")],
+              outputs: [.output(NFKOutputDetections, required: true, title: "Objects", help: objectsHelp)],
               parameters: parameters, license: license, source: source)
     }
+
+    /// How a DETR-family detector turns its queries into boxes.
+    static let queryHelp = "Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs."
 
     /// The score a detection must reach to be returned, at the model's own default.
     static func confidenceOption(_ defaultValue: Double) -> NFKModelOption {
@@ -1260,6 +1263,7 @@ enum NFKMLXCatalogImage {
             }
             return detectionEntry(NFKMLXRTDetr.specs(for: variant).name, release.displayName, family: "rt-detr",
                                   summary: "A real-time transformer detector of the 80 COCO object classes.",
+                                  objectsHelp: "A box, a class, and a score for each object found. " + queryHelp,
                                   parameters: [confidenceOption(0.3)],
                                   license: .license("Apache-2.0", name: "Apache License 2.0",
                                                     url: "https://github.com/lyuwenyu/RT-DETR/blob/main/LICENSE"),
@@ -1269,6 +1273,9 @@ enum NFKMLXCatalogImage {
 
     static let rfDetrLicense = NFKModelLicense.license("Apache-2.0", name: "Apache License 2.0",
                                                        url: "https://github.com/roboflow/rf-detr/blob/develop/LICENSE")
+
+    /// How an RF-DETR release names and numbers a class: by its `id2label`, which is COCO's category ids.
+    static let rfDetrClassHelp = "The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused."
 
     /// The RF-DETR releases, in the order `NFKMLXRFDetr.register()` registers them.
     static let rfDetrReleases: [NFKMLXRFDetrVariant] = [.base, .nano, .small, .medium, .large]
@@ -1285,6 +1292,8 @@ enum NFKMLXCatalogImage {
             }
             return detectionEntry(NFKMLXRFDetr.specs(for: variant).name, "RF-DETR \(size.capitalized)", family: "rf-detr",
                                   summary: "A real-time transformer detector of the 80 COCO object classes.",
+                                  objectsHelp: "A box, a class, and a score for each object found. " + rfDetrClassHelp
+                                      + " " + queryHelp,
                                   parameters: [confidenceOption(0.3)], license: rfDetrLicense,
                                   source: hubFile("Roboflow/rf-detr-\(size)", "model.safetensors", requiresConversion: false))
         }
@@ -1313,9 +1322,13 @@ enum NFKMLXCatalogImage {
                          tasks: [NFKModelTaskSegmentation, NFKModelTaskObjectDetection],
                          inputs: [imageInput("The image to search.")],
                          outputs: [.output(NFKOutputDetections, required: true, title: "Objects",
-                                           help: "A box, a class, a score, and a mask for each object found."),
+                                           help: "A box, a class, and a score for each object found. " + rfDetrClassHelp
+                                               + " " + queryHelp),
+                                   .output(NFKMLXRFDetrSegmentationOutputKey.objectMasks,
+                                           valueType: NFKModelValueTypeImages, title: "Object masks",
+                                           help: "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found."),
                                    .output(NFKOutputMask, title: "Mask",
-                                           help: "The union of the objects' masks. Absent when nothing is found.")],
+                                           help: "The union of the objects' masks at the image's size. Absent when nothing is found.")],
                          parameters: [confidenceOption(0.3)],
                          license: rfDetrLicense,
                          source: hubFile("Roboflow/rf-detr-seg-\(size.stem)", "model.safetensors",
@@ -1357,7 +1370,8 @@ enum NFKMLXCatalogImage {
                          tasks: [NFKModelTaskObjectDetection],
                          inputs: [imageInput("The document page or table crop to read.")],
                          outputs: [.output(NFKOutputDetections, required: true, title: "Regions",
-                                           help: "A box, a label from the release's own classes, and a score for each region.")],
+                                           help: "A box, a label from the release's own classes, and a score for each region. "
+                                               + queryHelp)],
                          parameters: [confidenceOption(Double(NFKMLXTableTransformer.confidenceThreshold))],
                          license: .mit(url: "https://huggingface.co/\(release.repository)"),
                          source: hubRelease(release.repository, required: NFKMLXTableTransformer.requiredFiles,
@@ -1375,7 +1389,7 @@ enum NFKMLXCatalogImage {
     static func poseEntry(_ name: String, _ displayName: String, family: String, summary: String,
                           license: NFKModelLicense, source: NFKModelSource) -> NFKMLXCatalogEntry {
         model(name, displayName, family: family, summary: summary, tasks: [NFKModelTaskPoseEstimation],
-              inputs: [imageInput("A crop around one person.")],
+              inputs: [imageInput("A crop around one person, 3 wide by 4 tall: the person's box widened to that shape and enlarged by a quarter, as the model trains on. The whole image is resized to 192 by 256, so another shape distorts the person.")],
               outputs: [.output(NFKOutputPose, required: true, title: "Joints",
                                 help: "The 17 COCO body joints, each with its position and confidence.")],
               license: license, source: source)

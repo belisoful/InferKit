@@ -390,7 +390,8 @@ enum NFKMLXResample {
         return broadcast(expanded, to: [n, h, scale, w, scale, c]).reshaped([n, h * scale, w * scale, c])
     }
 
-    /// Resamples `[N, H, W, C]` to `height` × `width` by nearest neighbor.
+    /// Resamples `[N, H, W, C]` to `height` × `width` by nearest neighbor: output `o` reads source
+    /// `floor(o · in / out)`, the top-left sample of its cell.
     static func resizeNearest(_ x: MLXArray, height: Int, width: Int) -> MLXArray {
         let (n, h, w, c) = (x.shape[0], x.shape[1], x.shape[2], x.shape[3])
         let rowIndex = (0 ..< height).map { Int32($0 * h / height) }
@@ -402,7 +403,9 @@ enum NFKMLXResample {
 
     /// Resamples `[N, H, W, C]` to `height` × `width` by bilinear interpolation with `align_corners=false`
     /// (PyTorch's `F.interpolate(mode: "bilinear")` default), matching networks trained with bilinear
-    /// upsampling. Nearest neighbor introduces aliasing those models were not trained for.
+    /// upsampling. Nearest neighbor introduces aliasing those models were not trained for. Each output
+    /// sample reads two source samples an axis at any scale, so a reduction is not antialiased; an image
+    /// processor's resize is ``resizeAntialiased(_:height:width:filter:)``.
     static func resizeBilinear(_ x: MLXArray, height: Int, width: Int) -> MLXArray {
         let (n, h, w, c) = (x.shape[0], x.shape[1], x.shape[2], x.shape[3])
         func axis(_ outSize: Int, _ inSize: Int) -> (lo: MLXArray, hi: MLXArray, frac: [Float]) {
@@ -427,6 +430,57 @@ enum NFKMLXResample {
         let top = c00 * (1 - wx) + c01 * wx
         let bottom = c10 * (1 - wx) + c11 * wx
         return (top * (1 - wy) + bottom * wy).reshaped([n, height, width, c])
+    }
+
+    /// Resamples an image `[N, H, W, C]` in `0...1` to `height` × `width` as an image processor resizes
+    /// it: Pillow's `Image.resize` and torchvision's `resize(antialias=True)`.
+    ///
+    /// @discussion Each axis is one pass of `filter`'s window. The window widens with the downscale
+    /// factor, so a reduced image averages every source pixel it covers, where ``resizeBilinear(_:height:width:)``
+    /// reads two. Each output sample's weights sum to one. The result is clamped to `0...1`, as an 8-bit
+    /// resize clamps a cubic overshoot. It equals ``NFKMLXPILResample``'s 8-bit result within that
+    /// resize's rounding, one level per pass. An axis whose size does not change is left alone.
+    static func resizeAntialiased(_ x: MLXArray, height: Int, width: Int,
+                                  filter: NFKMLXPILResample.Filter = .bilinear) -> MLXArray {
+        let (h, w) = (x.shape[1], x.shape[2])
+        if h == height && w == width {
+            return x
+        }
+        var result = x
+        if w != width {
+            let weights = antialiasWeights(from: w, to: width, filter: filter)      // [width, w]
+            result = matmul(result.transposed(0, 1, 3, 2), weights.T).transposed(0, 1, 3, 2)
+        }
+        if h != height {
+            let weights = antialiasWeights(from: h, to: height, filter: filter)     // [height, h]
+            result = matmul(result.transposed(0, 2, 3, 1), weights.T).transposed(0, 3, 1, 2)
+        }
+        return clip(result, min: 0, max: 1)
+    }
+
+    /// The `[outSize, inSize]` operator of one antialiased pass: row `o` holds the normalized weights of
+    /// the source samples output `o` reads, Pillow's `precompute_coeffs` before its quantization.
+    static func antialiasWeights(from inSize: Int, to outSize: Int, filter: NFKMLXPILResample.Filter) -> MLXArray {
+        let scale = Double(inSize) / Double(outSize)
+        let filterScale = max(scale, 1)
+        let support = filter.support * filterScale
+        var matrix = [Float](repeating: 0, count: outSize * inSize)
+        for index in 0 ..< outSize {
+            let center = scale * (Double(index) + 0.5)
+            let start = max(Int(center - support + 0.5), 0)
+            let end = min(Int(center + support + 0.5), inSize)
+            var weights = [Double]()
+            var total = 0.0
+            for source in start ..< end {
+                let weight = filter.weight((Double(source) - center + 0.5) / filterScale)
+                weights.append(weight)
+                total += weight
+            }
+            for (offset, weight) in weights.enumerated() {
+                matrix[index * inSize + start + offset] = Float(total != 0 ? weight / total : weight)
+            }
+        }
+        return MLXArray(matrix, [outSize, inSize])
     }
 
     /// Resamples `[N, H, W, C]` to `height` × `width` by bilinear interpolation with

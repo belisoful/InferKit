@@ -180,6 +180,48 @@ extension NFKMLXRFDetrSegmentationNet {
     /// - Returns: the detections, and their masks `[K, h, w]` as probabilities at the mask resolution.
     public func segment(_ image: MLXArray, labels: [String]?,
                         confidenceThreshold: Float? = nil) -> (detections: [NFKDetection], masks: MLXArray) {
+        let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold)
+        let masks = sigmoid(found.maskLogits)
+        eval(masks)
+        return (found.detections, masks)
+    }
+
+    /// The objects in a bridged image `[H, W, 3]` (`0...1`), each with its mask at the image's size.
+    ///
+    /// @discussion The masks are the reference's (`post_process_instance_segmentation` with
+    /// `return_binary_maps`, the `rfdetr` package's own output):
+    /// - Each object's mask logits resize to the image's height and width by bilinear interpolation
+    ///   (`align_corners=False`).
+    /// - A pixel belongs to the object where its resized logit exceeds `maskThreshold`. Zero is
+    ///   probability one half.
+    /// - An object whose mask holds no pixel is not returned.
+    /// - Objects may overlap.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public func maskedDetections(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil,
+                                 maskThreshold: Float = 0) throws -> [NFKMLXMaskedDetection] {
+        let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold)
+        let (height, width) = image.ndim == 3 ? (image.dim(0), image.dim(1)) : (image.dim(1), image.dim(2))
+        var objects = [NFKMLXMaskedDetection]()
+        for (index, detection) in found.detections.enumerated() {
+            let logits = found.maskLogits[index].expandedDimensions(axes: [0, 3])            // [1, h, w, 1]
+            let resized = NFKMLXResample.resizeBilinear(logits, height: height, width: width)
+            let binary = (resized .> maskThreshold).asType(.uint8) * UInt8(255)
+            eval(binary)
+            let gray = binary.asArray(UInt8.self)
+            guard gray.contains(255) else {
+                continue
+            }
+            let mask = try NFKMLXImageBridge.grayImage(gray, width: width, height: height)
+            objects.append(NFKMLXMaskedDetection(detection: detection, mask: mask))
+        }
+        return objects
+    }
+
+    /// The detections above the confidence threshold and their mask logits `[K, h, w]` at the mask
+    /// resolution.
+    func instances(_ image: MLXArray, labels: [String]?,
+                   confidenceThreshold: Float?) -> (detections: [NFKDetection], maskLogits: MLXArray) {
         let confidenceThreshold = confidenceThreshold ?? config.confidenceThreshold
         let batched = image.ndim == 3
             ? image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) : image
@@ -218,9 +260,62 @@ extension NFKMLXRFDetrSegmentationNet {
         }
         let masks = kept.isEmpty
             ? MLXArray.zeros([0, out.masks.dim(1), out.masks.dim(2)])
-            : sigmoid(out.masks[MLXArray(kept.map { Int32($0) })])
+            : out.masks[MLXArray(kept.map { Int32($0) })]
         eval(masks)
         return (results, masks)
+    }
+}
+
+/// The result keys RF-DETR segmentation writes beside the core's.
+///
+/// Introduced in InferKit 0.4.0.
+@objc(NFKMLXRFDetrSegmentationOutputKey)
+public final class NFKMLXRFDetrSegmentationOutputKey: NSObject {
+    /// One mask per detection under `NFKOutputDetections`, in the same order (NSArray of CGImage).
+    /// Each is 8-bit gray without alpha at the input image's size: 255 on the object's pixels and 0
+    /// elsewhere. Absent when nothing is found. `NFKMLXMaskedDetection.maskedDetections(in:)` pairs the
+    /// two. Introduced in InferKit 0.4.0.
+    @objc public static let objectMasks = "NFKMLXOutputObjectMasks"
+}
+
+/// One segmented object: its detection and its mask.
+///
+/// @discussion A segmentation result carries the detections and the masks under two keys, each holding
+/// values the core codes for another process. ``maskedDetections(in:)`` pairs them.
+///
+/// Introduced in InferKit 0.4.0.
+@objc(NFKMLXMaskedDetection)
+public final class NFKMLXMaskedDetection: NSObject {
+    /// The object's class, score, and box.
+    @objc public let detection: NFKDetection
+
+    /// The object's mask at the input image's size: 8-bit gray without alpha, 255 on the object's
+    /// pixels and 0 elsewhere.
+    @objc public let mask: CGImage
+
+    @objc public init(detection: NFKDetection, mask: CGImage) {
+        self.detection = detection
+        self.mask = mask
+        super.init()
+    }
+
+    /// The objects of `result`: each detection under `NFKOutputDetections` with the mask at its index
+    /// under ``NFKMLXRFDetrSegmentationOutputKey/objectMasks``. Empty when the result holds no masks.
+    @objc(maskedDetectionsInResult:)
+    public static func maskedDetections(in result: NFKInferenceResult) -> [NFKMLXMaskedDetection] {
+        guard let detections = result.output(forKey: NFKOutputDetections) as? [NFKDetection],
+              let masks = result.output(forKey: NFKMLXRFDetrSegmentationOutputKey.objectMasks) as? [Any],
+              masks.count == detections.count else {
+            return []
+        }
+        var objects = [NFKMLXMaskedDetection]()
+        for (detection, value) in zip(detections, masks) {
+            guard let mask = try? NFKMLXImageBridge.cgImage(fromValue: value) else {
+                return []
+            }
+            objects.append(NFKMLXMaskedDetection(detection: detection, mask: mask))
+        }
+        return objects
     }
 }
 
@@ -238,11 +333,13 @@ public enum NFKMLXRFDetrSegmentationVariant: Int {
 }
 
 /// RF-DETR instance segmentation as an InferKit backend: an image under `NFKInputImage` → the
-/// instances under `NFKOutputDetections` and their combined mask under `NFKOutputMask`.
+/// objects under `NFKOutputDetections`, each one's mask under
+/// `NFKMLXRFDetrSegmentationOutputKey.objectMasks`, and their union under `NFKOutputMask`.
 ///
-/// The per-instance masks stay on `NFKMLXRFDetrSegmentationNet.segment(_:labels:)`, because the mask
-/// key carries one image; the backend's mask is the per-pixel maximum over the instances, which is the
-/// foreground the model found.
+/// @discussion Every mask is at the input image's size and binary, as the reference's post-processing
+/// makes it (``NFKMLXRFDetrSegmentationNet/maskedDetections(_:labels:confidenceThreshold:maskThreshold:)``).
+/// The union is the foreground the model found. An object whose mask holds no pixel is not returned.
+/// `NFKMLXMaskedDetection.maskedDetections(in:)` reads a result as objects with their masks.
 @objc(NFKMLXRFDetrSegmentationBackend)
 public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBackend {
     private final class Holder: @unchecked Sendable {
@@ -269,9 +366,11 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
     /// The request inputs the backend reads.
     @objc public var supportedInputKeys: Set<String> { [NFKInputImage] }
 
-    /// The result keys the backend writes: the detections, and the union of their masks when there are any.
-    /// Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { [NFKOutputDetections, NFKOutputMask] }
+    /// The result keys the backend writes: the detections, and each one's mask and their union when there
+    /// are any. Introduced in InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> {
+        [NFKOutputDetections, NFKOutputMask, NFKMLXRFDetrSegmentationOutputKey.objectMasks]
+    }
 
     /// The request parameters the backend reads.
     @objc public var supportedParameterKeys: Set<String> { [NFKMLXDetectionParameterKey.confidenceThreshold] }
@@ -296,17 +395,16 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
                 guard let value = request.input(forKey: NFKInputImage) else {
                     throw NFKMLXError.unsupportedInput
                 }
-                let image = try NFKMLXImageBridge.tensor(from: value, channels: 3,
-                                                         colorSpace: CGColorSpaceCreateDeviceRGB())
+                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
                 let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
                                                                      default: holder.net.config.confidenceThreshold)
-                let (detections, masks) = holder.net.segment(image, labels: holder.labels, confidenceThreshold: threshold)
-                var outputs: [String: Any] = [NFKOutputDetections: detections]
-                if masks.dim(0) > 0 {
-                    let combined = masks.max(axis: 0).expandedDimensions(axis: -1)
-                    eval(combined)
-                    outputs[NFKOutputMask] = try NFKMLXImageBridge.cgImage(
-                        from: combined, options: NFKMLXImageOptions())
+                let objects = try holder.net.maskedDetections(image, labels: holder.labels,
+                                                              confidenceThreshold: threshold)
+                var outputs: [String: Any] = [NFKOutputDetections: objects.map(\.detection)]
+                if !objects.isEmpty {
+                    outputs[NFKMLXRFDetrSegmentationOutputKey.objectMasks] = objects.map(\.mask)
+                    outputs[NFKOutputMask] = try Self.union(of: objects.map(\.mask))
                 }
                 job.finish(with: NFKInferenceResult(outputs: outputs))
             } catch {
@@ -314,6 +412,28 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
             }
         }
         return job
+    }
+
+    /// The per-pixel maximum of gray masks of one size, as the opaque gray image `NFKOutputMask` holds.
+    static func union(of masks: [CGImage]) throws -> CGImage {
+        let (width, height) = (masks[0].width, masks[0].height)
+        var combined = [UInt8](repeating: 0, count: width * height)
+        for mask in masks {
+            guard let data = mask.dataProvider?.data, CFDataGetLength(data) >= width * height,
+                  let bytes = CFDataGetBytePtr(data) else {
+                throw NFKMLXImageBridge.BridgeError.imageCreationFailed
+            }
+            for pixel in 0 ..< (width * height) where bytes[pixel] > combined[pixel] {
+                combined[pixel] = bytes[pixel]
+            }
+        }
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        for pixel in 0 ..< (width * height) {
+            rgba[pixel * 4] = combined[pixel]
+            rgba[pixel * 4 + 1] = combined[pixel]
+            rgba[pixel * 4 + 2] = combined[pixel]
+        }
+        return try NFKMLXImageBridge.cgImage(rgba: rgba, width: width, height: height, options: NFKMLXImageOptions())
     }
 }
 
@@ -351,7 +471,9 @@ public final class NFKMLXRFDetrSegmentation: NSObject {
             try NFKMLXRFDetr.loadWeights(into: net, from: weightsURL)
         }
         net.train(false)
-        return NFKMLXRFDetrSegmentationBackend(net: net, identifier: spec.name, labels: labels)
+        let names = NFKMLXRFDetr.resolvedLabels(labels, classCount: spec.configuration.numLabels,
+                                                weightsURL: weightsURL)
+        return NFKMLXRFDetrSegmentationBackend(net: net, identifier: spec.name, labels: names)
     }
 
     /// Downloads the weights and builds the nano backend. Blocking; run off the render thread.

@@ -334,7 +334,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   mapping dict — and `loadWeights` splits the fused `in_proj` (packed `[q; k; v]`) into q/k/v_proj. The
   base geometry was read from the release: `num_labels` 91, `decoder_n_points` 2 (not 4), resolution
   560. `+register` under `rf-detr`; `detect()` applies the image processor's ImageNet normalization
-  (mean/std, 560 resize; the PIL-bilinear resize is a documented approximation). The four later
+  (mean/std, 560 resize; the resize and the class ids are under "The request image" below). The four later
   releases are at parity too (`laterRelease(resolution:decoderLayers:)`, `NFKMLXRFDetrVariant`,
   registered as `rf-detr-nano` / `-small` / `-medium` / `-large`): a patch-16 DINOv2 at the release's own
   resolution (384 / 512 / 576 / 704) with two windows a side and out-indices 3/6/9/12, over 2 / 3 / 4 / 4
@@ -369,9 +369,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   patch 12, `mask_downsample_ratio` 4, a 1024-wide head feed-forward, and per size the resolution,
   window count, decoder depth and query count. Reached from Objective-C through `NFKMLXRFDetrSegmentation`,
   whose factory set honors the `NFKMLXRFDetrSegmentationVariant` for all seven sizes and registers each
-  under its own name; `NFKMLXRFDetrSegmentationBackend` emits the instances under `NFKOutputDetections`
-  and their per-pixel maximum under `NFKOutputMask`, with the PER-INSTANCE masks on
-  `segment(_:labels:)`, because the mask key carries one image.
+  under its own name; `NFKMLXRFDetrSegmentationBackend` emits the objects under `NFKOutputDetections`,
+  each one's mask under `NFKMLXRFDetrSegmentationOutputKey.objectMasks`, and their union under
+  `NFKOutputMask` ("The request image" below).
 - `NFKMLXTableTransformer` (`@objc`) — table-structure recognition (`TableTransformerForObjectDetection`,
   microsoft/table-transformer-structure-recognition, MIT), a vanilla DETR ported into `MLXNN`. A timm
   ResNet-18 backbone with frozen batch norm (a 7x7 stride-2 stem, a 3x3 max pool, four stages of two
@@ -544,3 +544,57 @@ the model's own default, with no range check.
   score above 0.95 and its other queries below 0.1, so 0.1, 0.6, and 0.95 return the same twelve.
 - `NFKMLXDetectionBackend`, RetinaFace's backend, hands its closure the request and declares the
   `parameterKeys` it is built with.
+
+## The request image
+
+What each backend here makes of a request's image, read against its reference on 2026-12-07.
+`NFKMLXImageRequestPathTests` holds each rule on tiny or random weights.
+
+- **Transparency.** Every backend in this file reads a transparent pixel's stored color
+  (`NFKMLXImageBridge.rgbTensor(from:opaque: .stored, …)`, and `droppingAlpha` in
+  `NFKMLXRetinaFace.prepared`). The references do: `convert("RGB")` in transformers' `load_image` and
+  `convert_to_rgb`, and `cv2.imread(…, IMREAD_COLOR)` in ultralytics (`utils/patches.py`), facexlib's
+  RetinaFace, and mmpose. The plain three-channel read returns black under zero alpha. A premultiplied
+  image and a pixel buffer hold no color under zero alpha, and read black there.
+- **Resize.**
+  - RT-DETR → `NFKMLXRTDetrNet.pixelValues`: bilinear, antialiased, to the square input, not normalized
+    (`RTDetrImageProcessor`, `resample` 2, `do_normalize` false, `do_pad` false).
+  - Table Transformer → `NFKMLXTableTransformerProcessor.pixelValues`: bilinear, antialiased, to the
+    release's aspect-preserving size, then ImageNet statistics (`DetrImageProcessor`).
+  - Both use `NFKMLXResample.resizeAntialiased`, which equals the processor's 8-bit resize within its
+    rounding (one level a pass). The 2-tap `resizeBilinear` they used before reads two source pixels an
+    axis at any scale and aliases a reduction.
+  - RF-DETR and RF-DETR Seg → bilinear without antialiasing. The two references disagree: the `rfdetr`
+    package's `predict` defaults to `antialias=False` and names it as the resize the checkpoints train
+    with (`src/rfdetr/detr.py`, read 2026-12-07); transformers' `RfDetrImageProcessor` antialiases. The
+    port follows the package.
+  - YOLO → the reference `LetterBox`, unchanged. SimpleBaseline and ViTPose → a whole-image bilinear
+    resize, unchanged: the references warp a person's box by a bilinear affine transform, which does
+    not antialias either.
+- **The pose crop.** Both pose models train on a person's box widened to 3:4 and enlarged by 1.25
+  (`box_to_center_and_scale`, `padding_factor` 1.25, in transformers' ViTPose processor; mmpose's
+  `GetBBoxCenterScale` for SimpleBaseline), warped to 192 × 256. The backends resize the whole image, so
+  the caller supplies that crop. The catalog's image port states the shape.
+- **RF-DETR class ids.** `classIndex` is the class id the release's `id2label` defines. Every COCO
+  release has 91 ids: the 80 classes at their COCO category ids, 1 to 90, and `"N/A"` at 0 and the ten
+  unused ids. `NFKMLXRFDetr.cocoLabels` is that table, read from the `Roboflow/rf-detr-nano` and
+  `rf-detr-seg-nano` `config.json`, which agree. A factory given nil labels resolves them
+  (`resolvedLabels`): a `config.json` beside the weights whose `id2label` names every class, else
+  `cocoLabels` for a 91-class network, else none. The catalog's detections port states the numbering. A
+  query whose best class is an unused id reports `"N/A"`, as the reference's `id2label` lookup does.
+- **RF-DETR Seg masks.** `maskedDetections` follows `post_process_instance_segmentation` with
+  `return_binary_maps`, which is the `rfdetr` package's output:
+  - Each object's mask logits (a quarter of the input a side) resize to the image's size by
+    `F.interpolate(mode="bilinear", align_corners=False)`, which is `resizeBilinear`.
+  - A pixel belongs to the object where the resized logit exceeds 0.
+  - An object whose mask holds no pixel is not returned, so `NFKOutputDetections` can be shorter than
+    the detector's own list.
+  - `NFKMLXRFDetrSegmentationOutputKey.objectMasks` holds one 8-bit gray `CGImage` per detection, in
+    order. `NFKOutputMask` is their union as an opaque gray image. Both are at the image's size.
+  - `NFKMLXMaskedDetection.maskedDetections(in:)` pairs a result's detections and masks for Objective-C.
+    The masks travel as an array of images because the wire coder has a form for an image and for an
+    `NFKDetection` and none for a new class: a value of an unknown class fails the whole result.
+  - `segment(_:labels:)` still returns the probabilities at the mask resolution.
+  - Each query still gives at most one box, of its best class, where the reference ranks every
+    query-class pair. The catalog's detections ports state it for RT-DETR, RF-DETR, and the Table
+    Transformer.

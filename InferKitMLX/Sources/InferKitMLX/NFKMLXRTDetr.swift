@@ -1045,17 +1045,23 @@ public final class NFKMLXRTDetrNet: Module {
 // MARK: - Detection (post-processing) and backend
 
 extension NFKMLXRTDetrNet {
+    /// `image` (`[1, H, W, 3]` in `0...1`) as the release processor prepares it: a bilinear antialiased
+    /// resize to the square input (`resample` 2), rescaled and not normalized.
+    static func pixelValues(_ image: MLXArray, resolution: Int) -> MLXArray {
+        NFKMLXResample.resizeAntialiased(image, height: resolution, width: resolution)
+    }
+
     /// Detects objects in a bridged image `[H, W, 3]` (`0...1`): resize to the square input, forward,
     /// sigmoid the logits, threshold per query, and map the center-format boxes to normalized corners.
     /// RT-DETR is a DETR-family detector, so there is NO non-max suppression — the one-to-one training
     /// makes the queries already distinct. The boxes are normalized in the resized frame, and the resize
-    /// squashes the whole frame, so a normalized box maps to the original frame unchanged.
+    /// squashes the whole frame, so a normalized box maps to the original frame unchanged. The resize is
+    /// the release processor's: bilinear (`resample` 2), antialiased, with no normalization after it.
     public func detect(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil) -> [NFKDetection] {
         let confidenceThreshold = confidenceThreshold ?? config.confidenceThreshold
         let batched = image.ndim == 3
             ? image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) : image
-        let resized = NFKMLXResample.resizeBilinear(batched, height: config.inputResolution, width: config.inputResolution)
-        let detection = self(resized)
+        let detection = self(Self.pixelValues(batched, resolution: config.inputResolution))
         let scores = sigmoid(detection.logits); eval(scores)              // [Q, num_labels]
         let boxes = detection.boxes; eval(boxes)                          // [Q, 4] cxcywh normalized
         let scoreValues = scores.asArray(Float.self)
@@ -1144,7 +1150,8 @@ public final class NFKMLXRTDetrBackend: NSObject, NFKInferenceBackend {
                 guard let value = request.input(forKey: NFKInputImage) else {
                     throw NFKMLXError.unsupportedInput
                 }
-                let image = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
                 let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
                                                                      default: holder.net.config.confidenceThreshold)
                 let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold)
