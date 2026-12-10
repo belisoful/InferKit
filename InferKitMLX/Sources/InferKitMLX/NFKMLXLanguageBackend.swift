@@ -73,8 +73,8 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     @objc public static let reasoningFormat = "NFKMLXParameterReasoningFormat"
     /// The syntax the model writes a tool call in, as an `NSString` naming an ``NFKMLXToolCallFormat``
     /// (`"hermes"`, `"qwen-xml"`, `"gemma"`, `"harmony"`, `"deepseek"`, `"mistral"`, `"granite"`,
-    /// `"llama"`) or `"none"`. Without the key the format comes from the release's own chat template.
-    /// Introduced in InferKit 0.4.0.
+    /// `"llama"`, `"nemotron"`, `"phi"`) or `"none"`. Without the key the format comes from the release's
+    /// own chat template, and Phi-4-multimodal reads `"phi"`. Introduced in InferKit 0.4.0.
     @objc public static let toolCallFormat = "NFKMLXParameterToolCallFormat"
     /// The most soft tokens each of the request's images takes in the prompt, as an `NSNumber` integer.
     /// Gemma 4 reads it and takes 70, 140, 280, 560, or 1120
@@ -651,13 +651,30 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     }
     public var backendIdentifier: String { identifier }
 
+    /// Whether a tool request renders its tools: the release's template writes a call syntax, or it is
+    /// Mistral Small 3's, which ``NFKMLXToolCalling/mistralToolTemplate`` stands in for. A backend built
+    /// without a release template renders through the template a request or its options name, so it
+    /// takes tools.
+    private var callsTools: Bool {
+        guard case .jinja(let template, _, _)? = releaseTemplate else { return true }
+        return NFKMLXToolCallFormat.detected(inChatTemplate: template) != nil
+            || NFKMLXToolCalling.takesMistralToolTemplate(template, specialTokens: releaseSpecialTokens)
+    }
+
     /// The request parameters the backend reads: the core sampling keys, the schema and the two
     /// keys that shape the output, the context length and cache settings a catalog build sets as load
     /// defaults (`NFKModelLoadOptionContextLength`, `NFKModelLoadOptionCacheBits`,
-    /// `NFKModelLoadOptionCacheGroupSize`), every ``NFKMLXGenerationParameterKey``, and
-    /// `NFKParameterAdapterStrengths` where the model holds adapters. Introduced in InferKit 0.4.0.
+    /// `NFKModelLoadOptionCacheGroupSize`), every ``NFKMLXGenerationParameterKey``, `NFKParameterTools`
+    /// and the call format where the release's template renders tools, and `NFKParameterAdapterStrengths`
+    /// where the model holds adapters. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
-        let keys: Set<String> = [
+        Self.parameterKeys(holdsAdapters: !adapterStrengths.isEmpty, callsTools: callsTools)
+    }
+
+    /// The request parameters a backend reads, with the adapter strengths where it holds adapters and the
+    /// tools and their call format where its release's template renders tools.
+    static func parameterKeys(holdsAdapters: Bool, callsTools: Bool) -> Set<String> {
+        var keys: Set<String> = [
             NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
             NFKParameterJSONSchema, NFKParameterOutputFormat, NFKParameterChoices,
             NFKModelLoadOptionContextLength, NFKModelLoadOptionCacheBits, NFKModelLoadOptionCacheGroupSize,
@@ -672,21 +689,31 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
             NFKMLXGenerationParameterKey.outputFormat,
             NFKMLXGenerationParameterKey.choices,
             NFKMLXGenerationParameterKey.reasoningFormat,
-            NFKMLXGenerationParameterKey.toolCallFormat,
             NFKParameterReasoningEffort,
-            NFKParameterConversationKey,
-            NFKParameterTools]
-        return adapterStrengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
+            NFKParameterConversationKey]
+        if callsTools {
+            keys.formUnion([NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat])
+        }
+        if holdsAdapters {
+            keys.insert(NFKParameterAdapterStrengths)
+        }
+        return keys
     }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputPrompt, NFKInputMessages] }
 
-    /// The result keys the backend writes: the reply, the tool calls and the assistant turn, the reasoning
-    /// when the model shows any, the usage, and the parsed object of a schema-constrained request. Introduced
-    /// in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> {
-        NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputStructured, NFKOutputFinishReason])
+    /// The result keys the backend writes: the reply, the reasoning when the model shows any, the usage,
+    /// the finish reason, the parsed object of a schema-constrained request, and the tool calls and the
+    /// assistant turn where the release's template renders tools. Introduced in InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> { Self.outputKeys(callsTools: callsTools) }
+
+    /// The result keys a backend writes, with the calls and the assistant turn where its release's
+    /// template renders tools.
+    static func outputKeys(callsTools: Bool) -> Set<String> {
+        let keys: Set<String> = [NFKOutputText, NFKOutputReasoning, NFKOutputUsage, NFKOutputStructured,
+                                 NFKOutputFinishReason]
+        return callsTools ? keys.union(NFKMLXToolCalling.outputKeys) : keys
     }
 
     /// Whether the backend holds a draft model, so requests can decode speculatively.
@@ -959,8 +986,10 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat,
                                                                      produced: produced, decode: decode)
 
-        var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
-                                                format: toolCallFormat, source: identifier)
+        var outputs: [String: Any] = callsTools
+            ? NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
+                                        format: toolCallFormat, source: identifier)
+            : [NFKOutputText: answer]
         if !reasoning.isEmpty {
             outputs[NFKOutputReasoning] = reasoning
         }
@@ -1014,6 +1043,10 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
             options.chatTemplate = releaseTemplate
         }
         options.chatTemplate = NFKMLXToolCalling.template(options.chatTemplate, for: request, releaseDirectoryURL: releaseURL)
+        if request.parameter(forKey: NFKMLXGenerationParameterKey.chatTemplate) == nil {
+            options.chatTemplate = NFKMLXToolCalling.mistralToolTemplate(replacing: options.chatTemplate, for: request,
+                                                                         specialTokens: releaseSpecialTokens)
+        }
         // The reference's generate ends on every id the release's generation config lists: an instruct
         // release ends a turn on a marker its tokenizer's `eos_token` may not name.
         if options.stopTokens.isEmpty {

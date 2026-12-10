@@ -7221,11 +7221,12 @@ loop.invocationHandler = ^(NFKToolInvocation *invocation) {
 };
 ```
 
-**On device.** A local language model calls tools the same way: the MLX language backends render
-`NFKParameterTools` into the release's own chat template and read the calls back in the syntax that
-template shows (`NFKMLXToolCallFormat`: Hermes JSON for Qwen3 and Granite, XML parameters for
-Qwen3.5 and Qwen4, Gemma 4's `call:` form, harmony for gpt-oss, and the DeepSeek, Mistral, Granite 3,
-Llama, and Nemotron forms). Here Qwen3.5 speaks its answer through a local speech model:
+**On device.** A local language model calls tools the same way: the MLX language backends, and the
+vision chat backend over Qwen3-VL, render `NFKParameterTools` into the release's own chat template and
+read the calls back in the syntax that template shows (`NFKMLXToolCallFormat`: Hermes JSON for Qwen3,
+Qwen3-VL, and Granite, XML parameters for Qwen3.5 and Qwen4, Gemma 4's `call:` form, harmony for gpt-oss,
+Phi-4-mini's `<|tool_call|>` list for Phi-4-multimodal, `[TOOL_CALLS]` for Mistral Small 3, and the DeepSeek,
+Granite 3, Llama, and Nemotron forms). Here Qwen3.5 speaks its answer through a local speech model:
 
 <!-- objc-check: given NSURL *qwen35Directory = nil; id<NFKInferenceBackend> speech = nil; NFKInferenceRequest *ask = nil; -->
 ```objc

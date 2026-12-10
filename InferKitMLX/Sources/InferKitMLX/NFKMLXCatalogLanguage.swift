@@ -151,6 +151,8 @@ private struct NFKMLXLanguageRelease {
     var family = ""
     var routesExperts = false
     var readsImages = false
+    /// Whether the release's chat template renders tools, so the backend reads the calls back.
+    var callsTools = true
     /// The `model_type` values of the configurations its loader reads, where a resolver matches other
     /// repositories to the release.
     var modelTypes: [String] = []
@@ -183,12 +185,12 @@ extension NFKMLXCatalogLanguage {
                                   sampling: qwen3Sampling),
             NFKMLXLanguageRelease(name: "qwen1.5-moe-a2.7b", displayName: "Qwen1.5-MoE-A2.7B",
                                   repository: "Qwen/Qwen1.5-MoE-A2.7B", family: "qwen2-moe", routesExperts: true,
-                                  modelTypes: ["qwen2_moe"]),
+                                  callsTools: false, modelTypes: ["qwen2_moe"]),
             NFKMLXLanguageRelease(name: "mixtral-8x7b-instruct", displayName: "Mixtral 8x7B Instruct",
                                   repository: "mistralai/Mixtral-8x7B-Instruct-v0.1",
                                   revision: NFKMLXLanguage.measuredRevisions["mistralai/Mixtral-8x7B-Instruct-v0.1"],
                                   family: "mixtral",
-                                  routesExperts: true, modelTypes: ["mixtral"]),
+                                  routesExperts: true, callsTools: false, modelTypes: ["mixtral"]),
             NFKMLXLanguageRelease(name: "gpt-oss-20b", displayName: "gpt-oss-20b", repository: "openai/gpt-oss-20b",
                                   family: "gpt-oss", routesExperts: true, modelTypes: ["gpt_oss"],
                                   sampling: NFKMLXReleaseSampling(temperature: 1, topP: 1, topK: 50)),
@@ -204,7 +206,7 @@ extension NFKMLXCatalogLanguage {
     /// The GGUF file the native reader is measured on.
     fileprivate static var ggufRelease: NFKMLXLanguageRelease {
         NFKMLXLanguageRelease(name: "smollm2-135m-instruct-gguf", displayName: "SmolLM2 135M Instruct (Q4_K_M GGUF)",
-                              repository: "unsloth/SmolLM2-135M-Instruct-GGUF", family: "smollm2")
+                              repository: "unsloth/SmolLM2-135M-Instruct-GGUF", family: "smollm2", callsTools: false)
     }
 
     /// The Gemma 3 releases, by size.
@@ -576,9 +578,11 @@ extension NFKMLXCatalogLanguage {
                 help: "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.")
     }
 
-    fileprivate static func toolCallFormatOption() -> NFKModelOption {
+    fileprivate static func toolCallFormatOption(
+        help: String = "The syntax the model writes a tool call in. Without it the format comes from the release's chat template."
+    ) -> NFKModelOption {
         .option(NFKMLXGenerationParameterKey.toolCallFormat, kind: NFKModelOptionKindChoice, title: "Tool-call format",
-                help: "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+                help: help,
                 choices: NFKMLXToolCallFormat.all.map { (value: $0.name as Any, title: $0.name) } + [(value: "none", title: "none")])
     }
 
@@ -638,10 +642,11 @@ extension NFKMLXCatalogLanguage {
         samplingOptions(sampling) + [maxTokensOption(), seedOption(), toolsOption(), toolCallFormatOption()]
     }
 
-    /// The options ``NFKMLXLanguageBackend`` reads, sampling by default as `sampling` says.
-    fileprivate static func languageOptions(sampling: NFKMLXReleaseSampling?) -> [NFKModelOption] {
+    /// The options ``NFKMLXLanguageBackend`` reads, sampling by default as `sampling` says, with the tools and
+    /// their call format where the release's template renders tools.
+    fileprivate static func languageOptions(sampling: NFKMLXReleaseSampling?, callsTools: Bool) -> [NFKModelOption] {
         let defaults = generationDefaults
-        return [
+        let options: [NFKModelOption] = [
             temperatureOption(sampling?.temperature ?? defaults.temperature), topPOption(sampling?.topP ?? defaults.topP),
             topKOption(sampling?.topK ?? defaults.topK), maxTokensOption(), seedOption(), jsonSchemaOption(),
             .option(NFKParameterOutputFormat, kind: NFKModelOptionKindChoice, title: "Output format",
@@ -675,6 +680,8 @@ extension NFKMLXCatalogLanguage {
                     choices: [("think", "think tags"), ("harmony", "Harmony channels"), ("none", "none")]),
             toolCallFormatOption(), reasoningEffortOption(), conversationKeyOption(), toolsOption(),
         ]
+        let toolKeys: Set<String> = [NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
+        return callsTools ? options : options.filter { !toolKeys.contains($0.key) }
     }
 
     /// The options ``NFKMLXTranslationBackend`` reads. `beams` is the release's own beam count, where it
@@ -771,16 +778,17 @@ extension NFKMLXCatalogLanguage {
 
     fileprivate static func languageEntry(_ release: NFKMLXLanguageRelease) -> NFKMLXCatalogEntry {
         let architecture = release.routesExperts ? "mixture-of-experts decoder" : "dense decoder"
+        let skills = release.callsTools ? "writes text, calls tools, and follows a JSON Schema" : "writes text and follows a JSON Schema"
         var entry = NFKMLXCatalogEntry(
             identifier: release.name, displayName: release.displayName, family: release.family,
-            summary: "\(release.displayName), a \(architecture) that writes text, calls tools, and follows a JSON Schema.",
+            summary: "\(release.displayName), a \(architecture) that \(skills).",
             registryName: release.name, tasks: [NFKModelTaskTextGeneration],
             inputs: [promptInput, messagesInput],
-            outputs: toolCallingOutputs + [reasoningOutput, usageOutput,
+            outputs: (release.callsTools ? toolCallingOutputs : [textOutput]) + [reasoningOutput, usageOutput,
                                            .output(NFKOutputStructured, title: "Parsed reply",
                                                    help: "The reply parsed as JSON, for a request constrained to JSON."),
                                            finishReasonOutput],
-            parameters: languageOptions(sampling: release.sampling),
+            parameters: languageOptions(sampling: release.sampling, callsTools: release.callsTools),
             variants: [variant(release, files: releaseFiles(required: NFKMLXLanguage.requiredFiles,
                                                             optional: NFKMLXLanguage.optionalFiles,
                                                             weights: NFKMLXLanguage.weightFiles))],
@@ -1199,13 +1207,17 @@ extension NFKMLXCatalogLanguage {
 
 extension NFKMLXCatalogLanguage {
 
-    /// A model that chats about images through ``NFKMLXVisionChatBackend``.
+    /// A model that chats about images through ``NFKMLXVisionChatBackend``, calling tools where `callsTools` says
+    /// its release's chat template renders them.
     private static func visionChatEntry(_ release: NFKMLXLanguageRelease, summary: String, files: [NFKModelFile],
-                                           residencies: [String] = [NFKModelResidencyResident]) -> NFKMLXCatalogEntry {
+                                           residencies: [String] = [NFKModelResidencyResident],
+                                           callsTools: Bool = false) -> NFKMLXCatalogEntry {
         NFKMLXCatalogEntry(identifier: release.name, displayName: release.displayName, family: release.family,
                            summary: summary, registryName: release.name, tasks: [NFKModelTaskVisionQuestionAnswering],
-                           inputs: visionChatInputs, outputs: [textOutput, usageOutput, finishReasonOutput],
-                           parameters: visionChatOptions, variants: [variant(release, files: files)],
+                           inputs: visionChatInputs,
+                           outputs: (callsTools ? toolCallingOutputs : [textOutput]) + [usageOutput, finishReasonOutput],
+                           parameters: visionChatOptions + (callsTools ? [toolsOption(), toolCallFormatOption()] : []),
+                           variants: [variant(release, files: files)],
                            license: license(release.repository), residencies: residencies)
     }
 
@@ -1235,10 +1247,11 @@ extension NFKMLXCatalogLanguage {
 
     fileprivate static func qwen3VLEntry(_ release: NFKMLXLanguageRelease) -> NFKMLXCatalogEntry {
         var entry = visionChatEntry(
-            release, summary: "\(release.displayName), the Qwen3-VL vision tower and decoder answering a question about an image.",
+            release,
+            summary: "\(release.displayName), the Qwen3-VL vision tower and decoder that answer a question about an image and call tools.",
             files: releaseFiles(required: NFKMLXQwen3VL.requiredFiles, optional: NFKMLXQwen3VL.optionalFiles,
                                 weights: NFKMLXQwen3VL.weightFiles),
-            residencies: release.routesExperts ? residencies(routesExperts: true) : streamedResidencies)
+            residencies: release.routesExperts ? residencies(routesExperts: true) : streamedResidencies, callsTools: true)
         // The mixture pages its routed experts, so its residency is its only load choice.
         if release.routesExperts {
             entry.load = .pagedMixture(tasks: [NFKModelTaskVisionQuestionAnswering])
@@ -1261,13 +1274,17 @@ extension NFKMLXCatalogLanguage {
         return entry
     }
 
+    /// The release's template renders no call, so the backend reads Phi-4-mini's own syntax by default.
+    private static let phi4MMToolCallFormatHelp =
+        "The syntax the model writes a tool call in. Without it the calls are read as Phi-4-mini writes them, \"phi\"."
+
     fileprivate static var phi4MMEntry: NFKMLXCatalogEntry {
         let name = NFKMLXPhi4MM.modelName
         let release = NFKMLXLanguageRelease(name: name, displayName: "Phi-4-multimodal",
                                             repository: NFKMLXPhi4MM.releaseRepo, family: "phi-4-multimodal")
         return NFKMLXCatalogEntry(
             identifier: name, displayName: release.displayName, family: release.family,
-            summary: "Phi-4-multimodal, a Phi-4-mini decoder with image and speech towers and a LoRA per modality.",
+            summary: "Phi-4-multimodal, a Phi-4-mini decoder with image and speech towers and a LoRA per modality. It calls tools.",
             registryName: name,
             tasks: [NFKModelTaskTextGeneration, NFKModelTaskVisionQuestionAnswering, NFKModelTaskTranscription],
             inputs: [promptInput, messagesInput,
@@ -1275,8 +1292,9 @@ extension NFKMLXCatalogLanguage {
                      .input(NFKInputImages, title: "Images", help: "Several images the reply is about."),
                      .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about."),
                      .input(NFKInputAudios, title: "Recordings", help: "Several recordings the reply is about.")],
-            outputs: [textOutput, usageOutput],
-            parameters: [temperatureOption(), topPOption(), maxTokensOption(), seedOption(), conversationKeyOption()],
+            outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
+            parameters: [temperatureOption(), topPOption(), maxTokensOption(), seedOption(), conversationKeyOption(),
+                         toolsOption(), toolCallFormatOption(help: phi4MMToolCallFormatHelp)],
             variants: [variant(release, files: releaseFiles(required: NFKMLXPhi4MM.requiredFiles,
                                                             optional: NFKMLXPhi4MM.optionalFiles,
                                                             weights: NFKMLXPhi4MM.weightFiles))],

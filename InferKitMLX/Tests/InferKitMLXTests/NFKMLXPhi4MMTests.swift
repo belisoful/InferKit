@@ -502,6 +502,147 @@ final class NFKMLXPhi4MMTests: XCTestCase {
                              "media needs a user turn")
     }
 
+    /// The release's `chat_template`, as its `tokenizer_config.json` holds it.
+    private static let releaseTemplate = "{% for message in messages %}{% if message['role'] == 'system' and 'tools' in message and "
+        + "message['tools'] is not none %}{{ '<|' + message['role'] + '|>' + message['content'] + '<|tool|>' + message['tools'] + "
+        + "'<|/tool|>' + '<|end|>' }}{% else %}{{ '<|' + message['role'] + '|>' + message['content'] + '<|end|>' }}{% endif %}"
+        + "{% endfor %}{% if add_generation_prompt %}{{ '<|assistant|>' }}{% else %}{{ eos_token }}{% endif %}"
+
+    private static let weather: [[String: Any]] = [[
+        "name": "get_weather", "description": "Current weather in a city, e.g. Zürich.",
+        "parameters": ["type": "object", "properties": ["city": ["type": "string"]], "required": ["city"]],
+    ]]
+
+    /// A request's conversation in the template's terms, rendered as the backend renders it.
+    private func toolPrompt(_ messages: [[String: Any]], tools: [[String: Any]]?, images: Int = 0) throws
+        -> (prepared: [[String: Any]], text: String) {
+        var parameters: [String: Any] = [:]
+        parameters[NFKParameterTools] = tools
+        let request = NFKInferenceRequest(inputs: [NFKInputMessages: messages], parameters: parameters)
+        XCTAssertTrue(NFKMLXToolCalling.carriesTools(request))
+        let prepared = NFKMLXPhi4MMPrompt.toolMessages(messages, tools: NFKMLXToolCalling.templateTools(for: request),
+                                                       source: NFKMLXPhi4MM.modelName)
+        return (prepared, try NFKMLXPhi4MMPrompt.render(messages: prepared, images: images, audios: 0))
+    }
+
+    // `NFKParameterTools` renders into the system turn's tool block as `json.dumps` writes the function objects: no
+    // `{"type": "function"}` wrapper, the default separators, and every character past ASCII escaped. A conversation
+    // without a system turn opens with the model card's. Each prompt is what the release's own template renders.
+    func testToolsRenderIntoTheSystemTurnAsTheReleaseTemplateDoes() throws {
+        let declared = #"[{"name": "get_weather", "description": "Current weather in a city, e.g. Z\u00fcrich.", "#
+            + #""parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}]"#
+        let withSystem = try toolPrompt([["role": "system", "content": "Be brief.", "tools": "[]"],
+                                         ["role": "user", "content": "Weather in Paris?"]], tools: Self.weather)
+        XCTAssertEqual(withSystem.text, "<|system|>Be brief.<|tool|>" + declared + "<|/tool|><|end|><|user|>Weather in Paris?<|end|><|assistant|>",
+                       "the request's tools replace the message's own")
+        XCTAssertEqual(try NFKMLXChatTemplateRenderer.render(Self.releaseTemplate, messages: withSystem.prepared, eosToken: "<|endoftext|>"),
+                       withSystem.text)
+
+        let withoutSystem = try toolPrompt([["role": "user", "content": "Weather in Paris?"]], tools: Self.weather, images: 1)
+        XCTAssertEqual(withoutSystem.text, "<|system|>" + NFKMLXPhi4MMPrompt.toolSystemPrompt + "<|tool|>" + declared
+                           + "<|/tool|><|end|><|user|><|endoftext10|>Weather in Paris?<|end|><|assistant|>",
+                       "a picture still opens the first user turn")
+        XCTAssertEqual(NFKMLXPhi4MMPrompt.toolSystemPrompt, "You are a helpful assistant with some tools.")
+        XCTAssertEqual(NFKMLXPhi4MMPrompt.toolsText([["type": "function", "function": Self.weather[0]]]), declared,
+                       "the wire shape's wrapper comes off")
+    }
+
+    // A tool conversation: the assistant's calls as the model writes them, one JSON list between `<|tool_call|>` and
+    // `<|/tool_call|>` after the turn's text, and each answer in its own `<|tool_response|>` turn, a failure stated in
+    // its text. Whitespace after the `rstrip` tool markers is absorbed as the tokenizer absorbs it.
+    func testAToolConversationRendersCallsAndAnswers() throws {
+        let calling = NFKToolMessages.assistantMessage(withText: "Checking.",
+                                                       toolCalls: [["id": "c1", "name": "get_weather", "argumentsJSON": #"{"days": 2, "city": "Paris"}"#],
+                                                                   ["id": "c2", "name": "get_weather", "argumentsJSON": #"{"city": "Rome"}"#]],
+                                                       record: nil, format: nil, source: nil)
+        let failed = NFKToolMessages.message(forToolCallIdentifier: "c1", name: "get_weather",
+                                             result: NFKToolResult(text: "no data", outputs: nil, imagePNGs: nil, isError: true))
+        let conversation: [[String: Any]] = [["role": "user", "content": "Paris and Rome?"], calling, failed,
+                                             ["role": "tool", "tool_call_id": "c2", "content": " \n sunny"]]
+        let (prepared, text) = try toolPrompt(conversation, tools: nil)
+        XCTAssertEqual(text, "<|user|>Paris and Rome?<|end|><|assistant|>Checking.<|tool_call|>"
+                           + #"[{"name": "get_weather", "arguments": {"days": 2, "city": "Paris"}}, {"name": "get_weather", "arguments": {"city": "Rome"}}]"#
+                           + "<|/tool_call|><|end|><|tool_response|>Error: no data<|end|><|tool_response|>sunny<|end|><|assistant|>")
+        XCTAssertEqual(NFKMLXPhi4MMPrompt.strippingAfterMarkers(
+            try NFKMLXChatTemplateRenderer.render(Self.releaseTemplate, messages: prepared, eosToken: "<|endoftext|>")), text)
+    }
+
+    // The backend reads Phi-4-mini's syntax unless the request names another, and `"none"` reads no call. A reply that
+    // calls a tool comes back as calls, the assistant turn that holds them, and the `tool_calls` finish reason.
+    func testTheBackendReadsPhiCallsUnlessTheRequestNamesAnother() throws {
+        func request(_ parameters: [String: Any]) -> NFKInferenceRequest {
+            NFKInferenceRequest(inputs: [NFKInputPrompt: "Weather in Paris?"],
+                                parameters: parameters.merging([NFKParameterTools: Self.weather]) { $1 })
+        }
+        XCTAssertEqual(NFKMLXPhi4MMBackend.toolCallFormat(for: request([:])), .phi)
+        XCTAssertEqual(NFKMLXPhi4MMBackend.toolCallFormat(for: request([NFKMLXGenerationParameterKey.toolCallFormat: "hermes"])), .hermes)
+        XCTAssertNil(NFKMLXPhi4MMBackend.toolCallFormat(for: request([NFKMLXGenerationParameterKey.toolCallFormat: "none"])))
+
+        let reply = #"<|tool_call|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]<|/tool_call|>"#
+        var outputs = NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request([:]),
+                                                format: NFKMLXPhi4MMBackend.toolCallFormat(for: request([:])),
+                                                source: NFKMLXPhi4MM.modelName)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: 20, limit: 256, outputs: outputs)
+        let calls = try XCTUnwrap(outputs[NFKOutputToolCalls] as? [[String: Any]])
+        XCTAssertEqual(calls.first?["name"] as? String, "get_weather")
+        XCTAssertEqual((calls.first?["arguments"] as? [String: Any])?["city"] as? String, "Paris")
+        XCTAssertEqual(outputs[NFKOutputText] as? String, "")
+        XCTAssertEqual(outputs[NFKOutputFinishReason] as? String, NFKFinishReasonToolCalls)
+
+        // The turn the reply appends renders back as the model wrote it.
+        let turn = try XCTUnwrap(outputs[NFKOutputAssistantMessage] as? [String: Any])
+        let next = try toolPrompt([["role": "user", "content": "Weather in Paris?"], turn,
+                                   ["role": "tool", "tool_call_id": calls[0]["id"] ?? "", "content": "18 C"]], tools: Self.weather)
+        XCTAssertTrue(next.text.contains("<|assistant|>" + reply + "<|end|><|tool_response|>18 C<|end|><|assistant|>"), next.text)
+    }
+
+    // The release's tool conversation as transformers renders the release's own template, from the record
+    // `Tools/reference-parity/generate_tool_chat_templates.py` writes (`message_tools`): the declarations as the system
+    // message's `tools` string, the calls in the assistant's content, and the answers as `tool_response` turns. The
+    // same conversation through the backend's tool path renders the same text.
+    func testAToolConversationRendersAsTransformersRendersTheReleaseTemplate() throws {
+        guard let path = NFKMLXValidationConfig.environment["IK_CHAT_TEMPLATE_TOOLS_REF"],
+              let data = FileManager.default.contents(atPath: path),
+              let record = try JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else {
+            throw XCTSkip("set IK_CHAT_TEMPLATE_TOOLS_REF to the JSON from Tools/reference-parity/generate_tool_chat_templates.py")
+        }
+        guard let entry = record.first(where: { $0.key.hasPrefix("IK_VAL_PHI4MM#") && $0.key.hasSuffix("/message_tools") })?.value,
+              let expected = entry["expected"] as? String else {
+            throw XCTSkip("the record holds no Phi-4-multimodal message_tools case; regenerate it")
+        }
+        let tools: [[String: Any]] = [
+            ["name": "get_weather",
+             "description": "Current weather in a city. Use it when the user asks about the weather now. Returns the temperature and the sky.",
+             "parameters": ["type": "object",
+                            "properties": ["city": ["type": "string", "description": "The city name."],
+                                           "unit": ["type": "string", "description": "celsius or fahrenheit.",
+                                                    "enum": ["celsius", "fahrenheit"]]],
+                            "required": ["city"]]],
+            ["name": "speak", "description": "Generates speech from text. Returns the audio's length.",
+             "parameters": ["type": "object",
+                            "properties": ["durationSeconds": ["type": "number", "description": "Optional length, in seconds."],
+                                           "prompt": ["type": "string", "description": "The words to speak."]],
+                            "required": ["prompt"]]],
+        ]
+        let calling = NFKToolMessages.assistantMessage(withText: nil,
+                                                       toolCalls: [["id": "call_1", "name": "get_weather",
+                                                                    "argumentsJSON": #"{"unit": "celsius", "city": "Paris"}"#],
+                                                                   ["id": "call_2", "name": "speak",
+                                                                    "argumentsJSON": #"{"prompt": "It is 18 degrees.", "durationSeconds": 2}"#]],
+                                                       record: nil, format: nil, source: nil)
+        let failed = NFKToolMessages.message(forToolCallIdentifier: "call_2", name: "speak",
+                                             result: NFKToolResult(text: "the voice is not installed", outputs: nil, imagePNGs: nil,
+                                                                   isError: true))
+        let conversation: [[String: Any]] = [
+            ["role": "system", "content": "You are a helpful assistant."],
+            ["role": "user", "content": "What is the weather in Paris, and say it aloud?"],
+            calling,
+            ["role": "tool", "tool_call_id": "call_1", "content": "18 C and clear"],
+            failed,
+        ]
+        XCTAssertEqual(try toolPrompt(conversation, tools: tools).text, expected)
+    }
+
     // Clips run through the speech tower as one padded batch, and past the encoder's window each unfolds
     // into windows; a short clip batched beside a long one has windows that are wholly padding. With a
     // window of 8 subsampled frames the tiny tower exercises both, and every output stays finite. A lone

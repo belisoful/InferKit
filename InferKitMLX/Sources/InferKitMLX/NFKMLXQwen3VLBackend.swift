@@ -17,8 +17,11 @@ extension NFKMLXQwen3VL {
     /// @discussion The backend reads a prompt or a conversation and its images (`CGImage`s or textures) under
     /// `NFKInputImage` and `NFKInputImages`, and keeps each conversation's cache between requests, so a
     /// follow-up prefills only what it adds and a kept image does not run through the vision tower again.
-    /// A streamed decoder reports `streamed` under `NFKModelInfoResidency`, and a read of a streamed layer
-    /// that fails fails the request. Introduced in InferKit 0.4.0.
+    /// It calls tools: `NFKParameterTools` renders into the release's chat template beside the images, and the
+    /// Hermes `<tool_call>` blocks the model writes come back under `NFKOutputToolCalls` and
+    /// `NFKOutputAssistantMessage`, with the `tool` answers of a later turn rendered as the template's
+    /// `<tool_response>`. A streamed decoder reports `streamed` under `NFKModelInfoResidency`, and a read of a
+    /// streamed layer that fails fails the request. Introduced in InferKit 0.4.0.
     @objc(inferenceBackend)
     public func inferenceBackend() -> any NFKInferenceBackend {
         NFKMLXVisionChatBackend(model: self, identifier: Self.modelName)

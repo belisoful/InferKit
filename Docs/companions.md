@@ -99,8 +99,9 @@ weights:
   dense feed-forward) and the Qwen3.5 hybrid have their own classes. A key-value cache
   that bounds, quantizes, rolls back, and persists between turns; speculative decoding from a draft
   release; ChatML rendering, or the release's own Jinja `chat_template` through
-  `NFKMLXChatTemplateRenderer`; and grammar-constrained output (JSON, a JSON Schema, or a fixed set of
-  choices). Each
+  `NFKMLXChatTemplateRenderer`; grammar-constrained output (JSON, a JSON Schema, or a fixed set of
+  choices); and tool calls under `NFKParameterTools` where the release's template renders tools, Mistral
+  Small 3's through the built-in v7 tool template. Each
   family is measured against `transformers`' own implementation, and every option reaches
   Objective-C as a request parameter.
 - **`NFKMLXMambaBackend`** — on-device text generation for Codestral-Mamba
@@ -310,7 +311,9 @@ weights:
   `NFKInputImage` and `NFKInputImages`, each message taking the images the server's chat route counted for it.
   A request continues the conversation its `NFKParameterConversationKey` names, or the one its prompt continues
   furthest, so a follow-up prefills only what it adds, and an image the kept prefix already holds is not encoded
-  again; a different image at a kept image's place continues nothing past it.
+  again; a different image at a kept image's place continues nothing past it. Qwen3-VL calls tools: its template
+  renders `NFKParameterTools` beside the images, and its Hermes calls come back under `NFKOutputToolCalls`.
+  Pixtral's and SmolVLM2's templates render no tools, so those backends declare no tool keys.
 - **`NFKMLXFlorence2`** — Florence-2 (`microsoft/Florence-2-base` and `-large` and their fine-tuned `-ft` releases, Microsoft, MIT; the geometry
   read from the release's `config.json`), a unified
   vision model that reads one image and a task token and writes text: a caption, detected objects, or
@@ -361,7 +364,8 @@ weights:
 - **`NFKMLXPhi4MM`** — Phi-4-multimodal (`microsoft/Phi-4-multimodal-instruct`, Microsoft, MIT), one model
   that reads text, images, and speech: a prompt or a multi-turn conversation with any number of pictures
   and clips in, an answer out, so it captions, answers questions about pictures, transcribes, and answers
-  a spoken question about a picture. Greedy by default, sampled on request. A Phi-4-mini decoder (the shared `NFKMLXLanguageNet`, with partial rotary
+  a spoken question about a picture, and it calls tools declared under `NFKParameterTools`. Greedy by
+  default, sampled on request. A Phi-4-mini decoder (the shared `NFKMLXLanguageNet`, with partial rotary
   and LongRoPE) is fed by a SigLIP image tower laid out in Phi-3.5's dynamic-HD crops and by a
   Conformer speech tower, and the release's per-modality LoRAs ride on the decoder as a mixture, one
   adapter active per request. At reference parity against the release's own code in all four of its

@@ -97,14 +97,17 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
     func testTheVisionChatEntriesDeclareTheBackendsKeys() throws {
         for name in ["smolvlm2-256m", NFKMLXSmolVLM.modelName, "smolvlm2-2.2b"] {
             try assertKeys(of: name, inputs: NFKMLXVisionChatBackend.inputKeys,
-                           parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: false),
-                           outputs: NFKMLXVisionChatBackend.outputKeys)
+                           parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: false, callsTools: false),
+                           outputs: NFKMLXVisionChatBackend.outputKeys(callsTools: false))
         }
-        // The decoders that hold adapters read their strengths as well.
-        for name in [NFKMLXQwen3VL.modelName, "qwen3-vl-8b", "qwen3-vl-32b", "qwen3-vl-30b-a3b", NFKMLXPixtral.modelName] {
+        // The decoders that hold adapters read their strengths as well, and Qwen3-VL's template renders tools.
+        try assertKeys(of: NFKMLXPixtral.modelName, inputs: NFKMLXVisionChatBackend.inputKeys,
+                       parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: true, callsTools: false),
+                       outputs: NFKMLXVisionChatBackend.outputKeys(callsTools: false))
+        for name in [NFKMLXQwen3VL.modelName, "qwen3-vl-8b", "qwen3-vl-32b", "qwen3-vl-30b-a3b"] {
             try assertKeys(of: name, inputs: NFKMLXVisionChatBackend.inputKeys,
-                           parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: true),
-                           outputs: NFKMLXVisionChatBackend.outputKeys)
+                           parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: true, callsTools: true),
+                           outputs: NFKMLXVisionChatBackend.outputKeys(callsTools: true))
         }
     }
 
@@ -231,17 +234,18 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
     }
 
     func testTheDenseDecoderEntriesDeclareTheBackendsKeys() throws {
-        try requireMLXRuntime()
-        let backend = try NFKMLXLanguage.backend(weightsURL: nil, tokenizer: nil, configuration: .tiny)
         let names = ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b", "qwen3-14b", "qwen3-32b", "qwen3-30b-a3b", "qwen1.5-moe-a2.7b",
                      "mixtral-8x7b-instruct", "gpt-oss-20b", "mistral-small-24b-instruct-2501", "smollm2-135m-instruct-gguf"]
-        // A release-directory entry declares the adapter strengths for a load that holds adapters; a backend
-        // built without one does not read them, and the GGUF entry takes none.
+        // These releases' templates render no tools.
+        let toolless: Set<String> = ["qwen1.5-moe-a2.7b", "mixtral-8x7b-instruct", "smollm2-135m-instruct-gguf"]
+        // A release-directory entry declares the adapter strengths for a load that holds adapters; the GGUF
+        // entry takes none.
         for name in names {
-            let reads = backend.supportedParameterKeys ?? []
-            try assertKeys(of: name, inputs: backend.supportedInputKeys ?? [],
-                           parameters: name.hasSuffix("-gguf") ? reads : reads.union([NFKParameterAdapterStrengths]),
-                           outputs: backend.supportedOutputKeys ?? [])
+            let callsTools = !toolless.contains(name)
+            try assertKeys(of: name, inputs: [NFKInputPrompt, NFKInputMessages],
+                           parameters: NFKMLXLanguageBackend.parameterKeys(holdsAdapters: !name.hasSuffix("-gguf"),
+                                                                           callsTools: callsTools),
+                           outputs: NFKMLXLanguageBackend.outputKeys(callsTools: callsTools))
         }
     }
 

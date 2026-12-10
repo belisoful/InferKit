@@ -23,6 +23,15 @@ import MLXNN
 /// `NFKParameterTopK`); `NFKParameterMaxTokens` bounds the reply (128 by default), and `NFKParameterSeed` seeds a
 /// sampled one.
 ///
+/// A release whose chat template renders tools (Qwen3-VL's) calls them. `NFKParameterTools` renders into that
+/// template with the request's images, a lone prompt as one user turn, and a conversation that holds an
+/// assistant turn's `tool_calls` and the `tool` answers renders back through it. The calls the model writes come
+/// back under `NFKOutputToolCalls`, read in the syntax the template shows or the one
+/// `NFKMLXGenerationParameterKey.toolCallFormat` names, with the text around them under `NFKOutputText`, the turn
+/// to append next under `NFKOutputAssistantMessage`, and `tool_calls` as the finish reason. A tool request also
+/// stops at every id the release's `generation_config.json` lists. A release whose template renders no tools
+/// (Pixtral's, SmolVLM2's) declares neither tool key and answers a tool request as a plain chat.
+///
 /// A request continues the conversation its `NFKParameterConversationKey` names, or, naming none, the kept
 /// conversation its prompt continues furthest, and prefills only what it adds. A conversation is kept under
 /// its token ids with each image position keyed by a digest of the image's pixels, so a prompt that shows
@@ -67,24 +76,50 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         }
     }
 
-    /// The request parameters a backend reads, the adapter strengths among them where it holds adapters.
-    static func parameterKeys(holdsAdapters: Bool) -> Set<String> {
-        let keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
+    /// The request parameters a backend reads: the adapter strengths among them where it holds adapters, and the
+    /// tools and their call format where its release's template renders tools.
+    static func parameterKeys(holdsAdapters: Bool, callsTools: Bool) -> Set<String> {
+        var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
                                  NFKParameterSeed, NFKParameterConversationKey]
-        return holdsAdapters ? keys.union([NFKParameterAdapterStrengths]) : keys
+        if holdsAdapters {
+            keys.insert(NFKParameterAdapterStrengths)
+        }
+        if callsTools {
+            keys.formUnion([NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat])
+        }
+        return keys
     }
 
     static let inputKeys: Set<String> = [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages]
-    static let outputKeys: Set<String> = [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason]
 
-    /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
-    @objc public var supportedParameterKeys: Set<String> { Self.parameterKeys(holdsAdapters: !adapterStrengths.isEmpty) }
+    /// The result keys a backend writes: the calls and the assistant turn too where its release's template renders
+    /// tools.
+    static func outputKeys(callsTools: Bool) -> Set<String> {
+        let keys: Set<String> = [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason]
+        return callsTools ? keys.union(NFKMLXToolCalling.outputKeys) : keys
+    }
+
+    /// The syntax the release's chat template writes a tool call in, or nil where it renders no tools.
+    private var templateToolCallFormat: NFKMLXToolCallFormat? {
+        model.chatTemplate.flatMap { NFKMLXToolCallFormat.detected(inChatTemplate: $0.source) }
+    }
+
+    /// Whether the release's chat template renders tools, which a tool request renders through.
+    private var callsTools: Bool { templateToolCallFormat != nil }
+
+    /// The request parameters the backend reads, with `NFKParameterTools` and
+    /// `NFKMLXGenerationParameterKey.toolCallFormat` where the release's chat template renders tools.
+    /// Introduced in InferKit 0.4.0.
+    @objc public var supportedParameterKeys: Set<String> {
+        Self.parameterKeys(holdsAdapters: !adapterStrengths.isEmpty, callsTools: callsTools)
+    }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { Self.inputKeys }
 
-    /// The result keys the backend writes. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { Self.outputKeys }
+    /// The result keys the backend writes: the reply, the usage, and the finish reason, with the tool calls and
+    /// the assistant turn where the release's chat template renders tools. Introduced in InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> { Self.outputKeys(callsTools: callsTools) }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
@@ -99,7 +134,7 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         let maximumTokens = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
             ?? NFKMLXGenerationBackend.defaultAnswerTokens
         let seed = (request.parameter(forKey: NFKParameterSeed) as? NSNumber)?.uint64Value
-        let (inputIds, images) = try prompt(for: request)
+        let (inputIds, images, format, stops) = try prompt(for: request)
         let limit = try NFKMLXContextRoom.bounded(maximumTokens, promptTokens: inputIds.count,
                                                   contextLength: model.chatDecoder.configuration.contextLength,
                                                   source: identifier)
@@ -112,37 +147,64 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
                 model: model, inputIds: inputIds, images: images, conversations: conversations, request: request,
                 sampling: sampling, limit: limit, seed: seed,
                 afforded: { NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes) },
-                spills: adapterStrengths.isEmpty)
+                spills: adapterStrengths.isEmpty, stops: stops)
         }
-        return NFKInferenceResult(outputs: [
-            NFKOutputText: model.chatTokenizer.decode(produced.map { NSNumber(value: $0) }),
-            NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: inputIds.count, cachedTokens: cached,
-                                                outputTokens: produced.count, reasoningTokens: nil),
-            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit),
-        ])
+        let reply = model.chatTokenizer.decode(produced.map { NSNumber(value: $0) })
+        var outputs: [String: Any] = callsTools
+            ? NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request, format: format, source: identifier)
+            : [NFKOutputText: reply]
+        outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: inputIds.count, cachedTokens: cached,
+                                                      outputTokens: produced.count, reasoningTokens: nil)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+        return NFKInferenceResult(outputs: outputs)
     }
 
     /// The bytes one run's keys and values take at the context length.
     private var runBytes: Int { NFKMLXConversationBudget.runBytes(info: modelInfo, positions: nil) }
 
-    /// The prompt's token ids and its prepared images. A reasoning effort is refused, since the models have no
-    /// way to apply it.
-    private func prompt(for request: NFKInferenceRequest) throws -> (ids: [Int], images: [NFKMLXVisionImage]) {
+    /// The prompt's token ids, its prepared images, the syntax its reply's tool calls are read in, and the ids
+    /// that end the reply.
+    ///
+    /// @discussion Where the release's template renders tools, a conversation renders with the request's tools,
+    /// and a lone prompt that offers tools renders as one user turn, since only the template writes the tools
+    /// into the prompt. A tool request stops at the generation config's ids as well as the model's end ids. A
+    /// reasoning effort is refused, since the models have no way to apply it.
+    private func prompt(for request: NFKInferenceRequest) throws
+        -> (ids: [Int], images: [NFKMLXVisionImage], format: NFKMLXToolCallFormat?, stops: Set<Int>) {
         try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
         let images = try NFKMLXVisionPrompt.images(of: request).map { model.prepareChatImage($0) }
+        let format = callsTools ? NFKMLXToolCalling.format(for: request, template: model.chatTemplate?.source) : nil
+        let tools = callsTools ? NFKMLXToolCalling.templateTools(for: request) : nil
         let text: String
-        if let messages = request.messages {
-            text = try NFKMLXVisionPrompt.render(messages, images: images, model: model)
+        if let messages = conversation(of: request, offersTools: tools != nil) {
+            text = try NFKMLXVisionPrompt.render(messages, images: images, model: model, tools: tools,
+                                                 toolCallFormat: format, source: identifier)
         } else if let question = request.prompt {
             text = model.singleTurnPrompt(question: question, images: images)
         } else {
             throw NFKMLXError.unsupportedInput
         }
-        return (model.chatTokenizer.encode(text).map(\.intValue), images)
+        var stops = model.chatEndTokens
+        if callsTools, let toolStops = NFKMLXToolCalling.toolStops(for: request, chosen: [], endOfSequence: -1,
+                                                                   releaseDirectoryURL: releaseDirectoryURL) {
+            stops.formUnion(toolStops)
+        }
+        return (model.chatTokenizer.encode(text).map(\.intValue), images, format, stops)
     }
 
-    /// The input tokens a run of the request costs, its images' positions included. Runs no model.
-    /// Introduced in InferKit 0.4.0.
+    /// The conversation a request renders through the template: its messages, or, for a lone prompt that offers
+    /// tools, the prompt as one user turn. Nil for a lone prompt without tools, which the model's own single-turn
+    /// prompt answers.
+    private func conversation(of request: NFKInferenceRequest, offersTools: Bool) -> [[String: Any]]? {
+        if let messages = request.messages {
+            return messages
+        }
+        guard offersTools, let question = request.prompt else { return nil }
+        return [["role": "user", "content": question]]
+    }
+
+    /// The input tokens a run of the request costs, its images' positions included, and the tools a tool request
+    /// renders into the template. Runs no model. Introduced in InferKit 0.4.0.
     @objc(tokenCountForRequest:error:)
     public func tokenCount(for request: NFKInferenceRequest) throws -> NSNumber {
         NSNumber(value: try prompt(for: request).ids.count)

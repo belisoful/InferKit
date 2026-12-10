@@ -197,6 +197,30 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   message's content as parts, so its text messages become parts too (`chatTextAsParts`). Decoding is greedy unless
   the request samples (these downloads carry no `generation_config.json`, so the release's sampling would differ
   between a 2B and an 8B directory); the default reply is 128 tokens.
+- Tools (2026-12-09): a release whose template shows a tool-call syntax (`NFKMLXToolCallFormat.detected`) calls
+  tools; of the three, only Qwen3-VL's does (Hermes `<tool_call>` calls, `<tool_response>` answers in a user turn).
+  Pixtral's and SmolVLM2's templates write no tool syntax, so their backends declare neither `NFKParameterTools`
+  nor `toolCallFormat`, write no tool outputs, and run a tool request as a plain chat, as Gemma 3 and Phi-4-mm do.
+  The keys follow the backend's template (`parameterKeys(holdsAdapters:callsTools:)`, `outputKeys(callsTools:)`),
+  and the catalog's Qwen3-VL entries carry `toolsOption()`, `toolCallFormatOption()`, and `toolCallingOutputs`.
+  `NFKMLXVisionPrompt.render` prepares every conversation through `NFKMLXToolCalling.templateMessages` before it
+  turns a message's images into parts, so the image counts are read from the metadata first, and a tool format
+  that splits a turn (harmony, never Qwen3-VL's) is refused when the conversation has images. A lone prompt that
+  offers tools renders as one user turn through the template, since the model's own single-turn string has no
+  place for them. A tool request also stops at the generation config's ids (the 8B directory lists
+  `[151645, 151643]`, the model's own ends; the 2B download has none). Every reply on a tool-calling release goes
+  through `NFKMLXToolCalling.outputs`, so `NFKOutputAssistantMessage` is always written and the finish reason is
+  `tool_calls` when a call is read. `<tool_call>` is not a special token in the Qwen3-VL tokenizer, so the reply's
+  decode keeps it. A tool turn keeps its conversation: the re-rendered call differs from the generated tokens, so
+  a follow-up continues from the whole previous prompt. The tool images a remote backend reads from a `tool`
+  message's metadata (`NFKToolMessages.imagePNGs`) do not reach this backend's tower; only the request's images do.
+  Measured (`NFKMLXVisionChatTests`, tiny Qwen3-VL): the rendered tool conversation with two images matches the
+  expected text byte for byte; a decoder that writes one whole call per step returns both calls, the assistant
+  turn, and `tool_calls`; the answers continue from the whole first prompt; `toolCallFormat: none` reads none;
+  a tool request stops at a generation-config id. The released template renders the declared tools and the tool
+  conversation as transformers does through the existing record (`IK_VAL_QWEN3_VL#0` in
+  `IK_CHAT_TEMPLATE_TOOLS_REF`, `testReleaseTemplatesRenderEveryCaseAsTransformersDoes`). Live:
+  `NFKMLXToolCallingLiveTests.testQwen3VLCallsAToolInHermesJSON` on the 2B.
 - Conversations: an `NFKMLXPromptCache` per conversation through `NFKMLXConversationKeeper` (key, else the
   unnamed conversation the prompt resumes furthest into; memory budget from `NFKModelInfoKeyValueBytesPerToken`;
   spill). The cache is keyed by the prompt's ids with each image-token position replaced by a negative id from the
@@ -880,7 +904,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
 - **Consumer surface** (`NFKMLXPhi4MMBackend`): `NFKInputMessages` (or `NFKInputPrompt` as one user
   turn), pictures under `NFKInputImage` then `NFKInputImages`, clips under `NFKInputAudio` then
   `NFKInputAudios` (the core key added for it) → the answer under `NFKOutputText` and the token counts
-  under `NFKOutputUsage`. `NFKMLXPhi4MMPrompt` renders the release's chat template,
+  under `NFKOutputUsage` (tool calls: "Tool calling" below). `NFKMLXPhi4MMPrompt` renders the release's chat template,
   `<|role|>content<|end|>` per message (a system message's `tools` string in `<|tool|>…<|/tool|>`) and
   a closing `<|assistant|>`. Two processor rules carry over. The `<|image_N|>` / `<|audio_N|>`
   references become placeholder tokens consumed in the order they appear, whatever N says, and a count
@@ -930,6 +954,54 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   4.5 to 5.3 s against 8.1 to 9.1 s. The folded decoder, which only the per-mode parity tests load, takes
   11 to 12 s against 5 to 7 s: forming one layer at a time serializes the GPU work, and reading the next
   layer during each fold moved neither the time nor the MLX peak.
+- **Tool calling (2026-12-09).** The release's `chat_template` renders a system message's `tools` string
+  between `<|tool|>` and `<|/tool|>` and every other message as `<|role|>content<|end|>`. It renders no
+  call and reads no top-level `tools`. The tokenizer adds `<|tool_call|>` (200025), `<|/tool_call|>`
+  (200026), and `<|tool_response|>` (200027), all `rstrip` and none special, so a decoded reply keeps
+  them. The protocol, from the sources:
+  - Declarations: the model cards (Phi-4-multimodal-instruct and Phi-4-mini-instruct, "Tool-enabled
+    function-calling format") put a JSON dump of the tools in the system turn, each tool
+    `{"name", "description", "parameters"}` with no `{"type": "function"}` wrapper. The Phi cookbook
+    (`md/02.Application/07.FunctionCalling/Phi4/FunctionCallingBasic`) passes `json.dumps(tools)` as the
+    system message's `tools`.
+  - Calls: onnxruntime-genai (`docs/ConstrainedDecoding.md`, `tokenizer_tag_utils.cpp`) names
+    `<|tool_call|>` 200025 and `<|/tool_call|>` 200026 as Phi-4-mini's tool-call tokens, and the
+    cookbook's ONNX notebook constrains a call to `<|tool_call|>` and a JSON list of
+    `{"name", "arguments"}`. An Ollama issue (ollama#9437) shows phi4-mini writing `<|tool_call|>[…]`
+    unprompted. vLLM's `phi4_mini_json` parser and its `tool_chat_template_phi4_mini.jinja`, like the
+    cookbook's Ollama Modelfile, instruct a different form, `functools[…]`, through a system prompt the
+    release does not ship.
+  - Answers: no source renders one through the release's template. The cookbook appends
+    `{"role": "tool"}`, which the template would write as `<|tool|>…<|end|>`, the declaration block's
+    opener. vLLM's template writes role `tools` with `{"result": …}`. The release's vocabulary holds
+    `<|tool_response|>` without a closing partner, the shape of a role marker, so an answer renders as
+    a `tool_response` turn, `<|tool_response|>answer<|end|>`. A real-weight run is the check.
+
+  `NFKMLXPhi4MMPrompt.toolMessages` prepares a tool request in those terms. `NFKParameterTools` becomes
+  the first system message's `tools` string, `json.dumps` of the function objects (default separators,
+  ASCII escapes); a conversation with no system turn opens with the model card's "You are a helpful
+  assistant with some tools." An assistant turn's calls follow its content as
+  `<|tool_call|>[{"name": …, "arguments": {…}}]<|/tool_call|>`, in the order the model wrote the
+  arguments. That is the text the model wrote, so a kept conversation reuses the call's positions where
+  the text encodes to the ids the model produced. A tool
+  message becomes a `tool_response` turn, a failure stated in its text. `NFKMLXPhi4MMPrompt.render`
+  then mirrors the template as before, with `<|tool_call|>`, `<|/tool_call|>`, and `<|tool_response|>`
+  added to the `rstrip` markers. The calls are read in `NFKMLXToolCallFormat.phi`, the backend's
+  default because the template shows no syntax to detect;
+  `NFKMLXGenerationParameterKey.toolCallFormat` names another, or `none`. The reader takes each
+  `<|tool_call|>` span (the last may run to the reply's end), a list or a lone object, a call wrapped as
+  `{"type": "function", "function": …}`, and, where no span reads, a `functools[…]` list. A run stops
+  at the turn end and the generation config's ids (`<|end|>` 200020, `<|endoftext|>` 199999). The backend
+  writes `NFKOutputToolCalls`, `NFKOutputAssistantMessage`, and `NFKOutputFinishReason` (`tool_calls`
+  where the reply calls tools); `tokenCount` counts the declarations. Pictures and clips keep their
+  placement in a tool conversation: the added system turn precedes the first user turn they open.
+  Weight-free: `NFKMLXPhi4MMTests` renders the tools and a tool conversation and holds both to the
+  release template through `NFKMLXChatTemplateRenderer`, checks the format choice and the outputs, and
+  holds the conversation to transformers' render of the release template (the `message_tools` case of
+  `IK_CHAT_TEMPLATE_TOOLS_REF`); `NFKMLXToolCallingTests` reads the syntax. Released weights:
+  `NFKMLXToolCallingLiveTests.testPhi4MultimodalCallsAToolInItsJSONList`. Microsoft Learn's model table
+  lists tool calling as unsupported for Phi-4-multimodal on Azure AI Foundry, while the model card
+  documents the format; the live test settles what the released weights do.
 - **Reuse and customization**: the decoder is `NFKMLXLanguageNet` and the image encoder layers are the
   shared SigLIP blocks. The new work is LongRoPE, partial rotary, the NaViT embedding and mask, the HD
   layout, the Conformer, the mixture-of-LoRAs layer, and both preprocessors. The factories take a release

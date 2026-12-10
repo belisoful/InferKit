@@ -39,6 +39,9 @@ indirect enum NFKJinjaValue {
     case namespace(NFKJinjaNamespace)
     /// A `{% macro %}`, called like a function.
     case macro(NFKJinjaMacro)
+    /// A function the environment binds, by name: Jinja's own (`range`, `namespace`) and the two that
+    /// transformers adds (`raise_exception`, `strftime_now`).
+    case function(String)
 
     var isTruthy: Bool {
         switch self {
@@ -49,7 +52,7 @@ indirect enum NFKJinjaValue {
         case .string(let value): return !value.isEmpty
         case .list(let value): return !value.isEmpty
         case .dictionary(let value): return !value.isEmpty
-        case .namespace, .macro: return true
+        case .namespace, .macro, .function: return true
         }
     }
 
@@ -157,6 +160,7 @@ enum NFKJinjaPython {
             return "{" + map.pairs.map { "\(stringRepr($0.0)): \(repr($0.1))" }.joined(separator: ", ") + "}"
         case .namespace: return "<Namespace>"
         case .macro(let macro): return "<Macro '\(macro.name)'>"
+        case .function(let name): return "<function \(name)>"
         }
     }
 

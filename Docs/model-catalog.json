@@ -5307,6 +5307,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -5654,6 +5658,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -6012,6 +6020,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -14208,6 +14220,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -14715,6 +14731,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -15086,6 +15106,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -15601,6 +15625,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -16006,6 +16034,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -17101,6 +17133,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -17718,6 +17754,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -18057,6 +18097,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -31367,6 +31411,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -31713,6 +31761,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -32873,6 +32925,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -33678,55 +33734,6 @@
         {
           "choices" : [
             {
-              "title" : "hermes",
-              "value" : "hermes"
-            },
-            {
-              "title" : "qwen-xml",
-              "value" : "qwen-xml"
-            },
-            {
-              "title" : "gemma",
-              "value" : "gemma"
-            },
-            {
-              "title" : "harmony",
-              "value" : "harmony"
-            },
-            {
-              "title" : "deepseek",
-              "value" : "deepseek"
-            },
-            {
-              "title" : "mistral",
-              "value" : "mistral"
-            },
-            {
-              "title" : "granite",
-              "value" : "granite"
-            },
-            {
-              "title" : "llama",
-              "value" : "llama"
-            },
-            {
-              "title" : "nemotron",
-              "value" : "nemotron"
-            },
-            {
-              "title" : "none",
-              "value" : "none"
-            }
-          ],
-          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
-          "key" : "NFKMLXParameterToolCallFormat",
-          "kind" : "choice",
-          "stage" : "request",
-          "title" : "Tool-call format"
-        },
-        {
-          "choices" : [
-            {
               "title" : "Light",
               "value" : "light"
             },
@@ -33751,13 +33758,6 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
-        },
-        {
-          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
-          "key" : "tools",
-          "kind" : "json",
-          "stage" : "request",
-          "title" : "Tools"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -34020,7 +34020,6 @@
       ],
       "outputModalities" : [
         "text",
-        "tool-calls",
         "json",
         "structured"
       ],
@@ -34031,20 +34030,6 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
-        },
-        {
-          "help" : "The tools the model called, where a request offers tools.",
-          "key" : "toolCalls",
-          "required" : false,
-          "title" : "Tool calls",
-          "valueType" : "tool-calls"
-        },
-        {
-          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
-          "key" : "assistantMessage",
-          "required" : false,
-          "title" : "Assistant turn",
-          "valueType" : "json"
         },
         {
           "help" : "The reasoning the model shows before its answer.",
@@ -34123,7 +34108,7 @@
         "paged"
       ],
       "standIn" : false,
-      "summary" : "Mixtral 8x7B Instruct, a mixture-of-experts decoder that writes text, calls tools, and follows a JSON Schema.",
+      "summary" : "Mixtral 8x7B Instruct, a mixture-of-experts decoder that writes text and follows a JSON Schema.",
       "tasks" : [
         "text-generation"
       ],
@@ -35727,6 +35712,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -36358,6 +36347,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -39959,10 +39952,71 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the calls are read as Phi-4-mini writes them, \"phi\".",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
         }
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -39974,11 +40028,32 @@
           "valueType" : "text"
         },
         {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
           "title" : "Usage",
           "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "registryName" : "phi-4-multimodal",
@@ -39994,7 +40069,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "Phi-4-multimodal, a Phi-4-mini decoder with image and speech towers and a LoRA per modality.",
+      "summary" : "Phi-4-multimodal, a Phi-4-mini decoder with image and speech towers and a LoRA per modality. It calls tools.",
       "tasks" : [
         "text-generation",
         "vision-question-answering",
@@ -41751,55 +41826,6 @@
         {
           "choices" : [
             {
-              "title" : "hermes",
-              "value" : "hermes"
-            },
-            {
-              "title" : "qwen-xml",
-              "value" : "qwen-xml"
-            },
-            {
-              "title" : "gemma",
-              "value" : "gemma"
-            },
-            {
-              "title" : "harmony",
-              "value" : "harmony"
-            },
-            {
-              "title" : "deepseek",
-              "value" : "deepseek"
-            },
-            {
-              "title" : "mistral",
-              "value" : "mistral"
-            },
-            {
-              "title" : "granite",
-              "value" : "granite"
-            },
-            {
-              "title" : "llama",
-              "value" : "llama"
-            },
-            {
-              "title" : "nemotron",
-              "value" : "nemotron"
-            },
-            {
-              "title" : "none",
-              "value" : "none"
-            }
-          ],
-          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
-          "key" : "NFKMLXParameterToolCallFormat",
-          "kind" : "choice",
-          "stage" : "request",
-          "title" : "Tool-call format"
-        },
-        {
-          "choices" : [
-            {
               "title" : "Light",
               "value" : "light"
             },
@@ -41824,13 +41850,6 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
-        },
-        {
-          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
-          "key" : "tools",
-          "kind" : "json",
-          "stage" : "request",
-          "title" : "Tools"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -42093,7 +42112,6 @@
       ],
       "outputModalities" : [
         "text",
-        "tool-calls",
         "json",
         "structured"
       ],
@@ -42104,20 +42122,6 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
-        },
-        {
-          "help" : "The tools the model called, where a request offers tools.",
-          "key" : "toolCalls",
-          "required" : false,
-          "title" : "Tool calls",
-          "valueType" : "tool-calls"
-        },
-        {
-          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
-          "key" : "assistantMessage",
-          "required" : false,
-          "title" : "Assistant turn",
-          "valueType" : "json"
         },
         {
           "help" : "The reasoning the model shows before its answer.",
@@ -42183,7 +42187,7 @@
         "paged"
       ],
       "standIn" : false,
-      "summary" : "Qwen1.5-MoE-A2.7B, a mixture-of-experts decoder that writes text, calls tools, and follows a JSON Schema.",
+      "summary" : "Qwen1.5-MoE-A2.7B, a mixture-of-experts decoder that writes text and follows a JSON Schema.",
       "tasks" : [
         "text-generation"
       ],
@@ -42608,6 +42612,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -43455,6 +43463,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -44386,6 +44398,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -45333,6 +45349,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -46182,6 +46202,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -47139,6 +47163,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -48043,6 +48071,66 @@
           "title" : "Conversation key"
         },
         {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -48121,6 +48209,7 @@
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -48130,6 +48219,20 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -48160,7 +48263,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Qwen3-VL 2B Instruct, the Qwen3-VL vision tower and decoder answering a question about an image.",
+      "summary" : "Qwen3-VL 2B Instruct, the Qwen3-VL vision tower and decoder that answer a question about an image and call tools.",
       "tasks" : [
         "vision-question-answering"
       ],
@@ -48386,6 +48489,66 @@
           "title" : "Conversation key"
         },
         {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -48437,6 +48600,7 @@
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -48446,6 +48610,20 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -48476,7 +48654,7 @@
         "paged"
       ],
       "standIn" : false,
-      "summary" : "Qwen3-VL 30B-A3B Instruct, the Qwen3-VL vision tower and decoder answering a question about an image.",
+      "summary" : "Qwen3-VL 30B-A3B Instruct, the Qwen3-VL vision tower and decoder that answer a question about an image and call tools.",
       "tasks" : [
         "vision-question-answering"
       ],
@@ -48694,6 +48872,66 @@
           "title" : "Conversation key"
         },
         {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -48772,6 +49010,7 @@
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -48781,6 +49020,20 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -48811,7 +49064,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Qwen3-VL 32B Instruct, the Qwen3-VL vision tower and decoder answering a question about an image.",
+      "summary" : "Qwen3-VL 32B Instruct, the Qwen3-VL vision tower and decoder that answer a question about an image and call tools.",
       "tasks" : [
         "vision-question-answering"
       ],
@@ -49035,6 +49288,66 @@
           "title" : "Conversation key"
         },
         {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -49113,6 +49426,7 @@
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -49122,6 +49436,20 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -49152,7 +49480,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Qwen3-VL 8B Instruct, the Qwen3-VL vision tower and decoder answering a question about an image.",
+      "summary" : "Qwen3-VL 8B Instruct, the Qwen3-VL vision tower and decoder that answer a question about an image and call tools.",
       "tasks" : [
         "vision-question-answering"
       ],
@@ -49759,6 +50087,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -50495,6 +50827,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -51132,6 +51468,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -51878,6 +52218,10 @@
               "value" : "nemotron"
             },
             {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
               "title" : "none",
               "value" : "none"
             }
@@ -52606,6 +52950,10 @@
             {
               "title" : "nemotron",
               "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
             },
             {
               "title" : "none",
@@ -71625,55 +71973,6 @@
         {
           "choices" : [
             {
-              "title" : "hermes",
-              "value" : "hermes"
-            },
-            {
-              "title" : "qwen-xml",
-              "value" : "qwen-xml"
-            },
-            {
-              "title" : "gemma",
-              "value" : "gemma"
-            },
-            {
-              "title" : "harmony",
-              "value" : "harmony"
-            },
-            {
-              "title" : "deepseek",
-              "value" : "deepseek"
-            },
-            {
-              "title" : "mistral",
-              "value" : "mistral"
-            },
-            {
-              "title" : "granite",
-              "value" : "granite"
-            },
-            {
-              "title" : "llama",
-              "value" : "llama"
-            },
-            {
-              "title" : "nemotron",
-              "value" : "nemotron"
-            },
-            {
-              "title" : "none",
-              "value" : "none"
-            }
-          ],
-          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
-          "key" : "NFKMLXParameterToolCallFormat",
-          "kind" : "choice",
-          "stage" : "request",
-          "title" : "Tool-call format"
-        },
-        {
-          "choices" : [
-            {
               "title" : "Light",
               "value" : "light"
             },
@@ -71698,18 +71997,10 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
-        },
-        {
-          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
-          "key" : "tools",
-          "kind" : "json",
-          "stage" : "request",
-          "title" : "Tools"
         }
       ],
       "outputModalities" : [
         "text",
-        "tool-calls",
         "json",
         "structured"
       ],
@@ -71720,20 +72011,6 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
-        },
-        {
-          "help" : "The tools the model called, where a request offers tools.",
-          "key" : "toolCalls",
-          "required" : false,
-          "title" : "Tool calls",
-          "valueType" : "tool-calls"
-        },
-        {
-          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
-          "key" : "assistantMessage",
-          "required" : false,
-          "title" : "Assistant turn",
-          "valueType" : "json"
         },
         {
           "help" : "The reasoning the model shows before its answer.",

@@ -7,7 +7,8 @@
 //  that adds a turn and an image resumes from the kept cache and gives the logits a full pass gives, its kept
 //  images not encoded again, another image at a kept image's place shares nothing past it, a conversation
 //  places each image in the turn that carried it, and the backend continues conversations keyed or not and
-//  from disk. Pixtral and SmolVLM2 continue a conversation through their backends too.
+//  from disk. Pixtral and SmolVLM2 continue a conversation through their backends too. A release whose template
+//  renders tools takes them beside its images, reads the calls its model writes, and continues a tool conversation.
 //
 
 import CoreGraphics
@@ -347,6 +348,160 @@ final class NFKMLXVisionChatTests: XCTestCase {
             XCTAssertEqual(continued.text,
                            try reply(backend, inputs, [NFKMLXGenerationParameterKey.reusesPromptCache: false]).text, label)
         }
+    }
+
+    // MARK: Tools
+
+    /// A Qwen-format template that renders tools as the Qwen3-VL release does: the declarations in a system turn,
+    /// a call as a Hermes `<tool_call>` block, and an answer as a `<tool_response>` in a user turn.
+    static let toolTemplate = "{% if tools %}<|im_start|>system\n<tools>{% for tool in tools %}{{ '\\n' }}{{ tool | tojson }}{% endfor %}"
+        + "{{ '\\n</tools>' }}<|im_end|>\n{% endif %}{% for message in messages %}{% if message.role == 'tool' %}"
+        + "<|im_start|>user\n<tool_response>\n{{ message.content }}\n</tool_response><|im_end|>\n{% else %}"
+        + "<|im_start|>{{ message.role }}\n{% if message.content is string %}{{ message.content }}{% else %}"
+        + "{% for part in message.content %}{% if part.type == 'image' %}<|vision_start|><|image_pad|><|vision_end|>"
+        + "{% elif part.type == 'text' %}{{ part.text }}{% endif %}{% endfor %}{% endif %}"
+        + "{% for call in message.tool_calls or [] %}<tool_call>\n{\"name\": \"{{ call.function.name }}\", \"arguments\": "
+        + "{{ call.function.arguments | tojson }}{{ '}\\n</tool_call>' }}{% endfor %}<|im_end|>\n{% endif %}{% endfor %}"
+        + "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
+
+    static let weather: [String: Any] = ["name": "get_weather", "description": "Weather.", "parameters": ["type": "object"]]
+    static let weatherJSON = #"{"type": "function", "function": {"name": "get_weather", "description": "Weather.", "parameters": {"type": "object"}}}"#
+
+    /// The call the tiny model below writes at every step, one token that decodes to a whole Hermes call.
+    static let writtenCall = #"<tool_call>{"name":"get_weather","arguments":{"city":"Oslo"}}</tool_call>"#
+
+    /// A tiny Qwen3-VL over ``toolTemplate`` whose decoder writes ``writtenCall`` at every step and never stops on
+    /// its own.
+    private func callingQwen(releaseDirectoryURL: URL? = nil) throws -> NFKMLXQwen3VL {
+        NFKMLXRandom.seed(6)
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer(specials: [
+            "<|image_pad|>": NFKMLXQwen3VL.imageTokenId, "<|im_start|>": 500, "<|im_end|>": 501,
+            "<|vision_start|>": 502, "<|vision_end|>": 503, Self.writtenCall: 0])
+        let model = NFKMLXQwen3VL(visionNet: NFKMLXQwen3VLVisionNet(NFKMLXQwen3VLBackendTests.vision),
+                                  decoder: try NFKMLXBackendTestSupport.constantDecoder(NFKMLXQwen3VLBackendTests.decoder),
+                                  tokenizer: tokenizer, endTokens: [], processor: NFKMLXQwen3VLBackendTests.processor)
+        model.releaseTemplate = NFKMLXVisionTemplate(source: Self.toolTemplate)
+        model.releaseDirectoryURL = releaseDirectoryURL
+        return model
+    }
+
+    private func tooled(_ parameters: [String: Any] = [:]) -> [String: Any] {
+        parameters.merging([NFKParameterTools: [Self.weather]]) { $1 }
+    }
+
+    // A tool conversation renders the declarations, each image in its turn, the call, and the answer through the
+    // release's template, and the backend counts that prompt, a lone prompt that offers tools as one user turn.
+    func testAToolConversationRendersItsToolsCallsAndAnswersBesideTheImages() throws {
+        try requireMLXRuntime()
+        let model = try qwen()
+        model.releaseTemplate = NFKMLXVisionTemplate(source: Self.toolTemplate)
+        let pictures = [image(seed: 1), image(seed: 2)]
+        let images = pictures.map(model.prepareChatImage)
+        let calling = NFKToolMessages.assistantMessage(withText: nil,
+                                                       toolCalls: [["id": "c1", "name": "get_weather", "argumentsJSON": #"{"city": "Oslo"}"#]],
+                                                       record: nil, format: nil, source: nil)
+        let conversation: [[String: Any]] = [user("Weather here?", images: 1), calling,
+                                             ["role": "tool", "tool_call_id": "c1", "content": "cold"], user("And here?", images: 1)]
+        let tools = NFKMLXToolCalling.templateTools(for: NFKInferenceRequest(inputs: [:], parameters: tooled()))
+        let rendered = try NFKMLXVisionPrompt.render(conversation, images: images, model: model, tools: tools,
+                                                     toolCallFormat: .hermes, source: "qwen3-vl")
+        XCTAssertEqual(rendered, "<|im_start|>system\n<tools>\n\(Self.weatherJSON)\n</tools><|im_end|>\n"
+            + "<|im_start|>user\n<|vision_start|>\(images[0].expansion)<|vision_end|>Weather here?<|im_end|>\n"
+            + "<|im_start|>assistant\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Oslo\"}}\n</tool_call><|im_end|>\n"
+            + "<|im_start|>user\n<tool_response>\ncold\n</tool_response><|im_end|>\n"
+            + "<|im_start|>user\n<|vision_start|>\(images[1].expansion)<|vision_end|>And here?<|im_end|>\n<|im_start|>assistant\n")
+
+        let backend = NFKMLXVisionChatBackend(model: model, identifier: "qwen3-vl")
+        let conversed = NFKInferenceRequest(inputs: [NFKInputImage: pictures[0], NFKInputImages: [pictures[1]],
+                                                     NFKInputMessages: conversation], parameters: tooled())
+        XCTAssertEqual(try backend.tokenCount(for: conversed).intValue, model.chatTokenizer.encode(rendered).count)
+        let lone: [String: Any] = [NFKInputImage: pictures[0], NFKInputPrompt: "Weather here?"]
+        let asTurn = try NFKMLXVisionPrompt.render([["role": "user", "content": "Weather here?"]], images: [images[0]],
+                                                   model: model, tools: tools)
+        XCTAssertEqual(try backend.tokenCount(for: NFKInferenceRequest(inputs: lone, parameters: tooled())).intValue,
+                       model.chatTokenizer.encode(asTurn).count)
+        XCTAssertGreaterThan(try backend.tokenCount(for: NFKInferenceRequest(inputs: lone, parameters: tooled())).intValue,
+                             try backend.tokenCount(for: NFKInferenceRequest(inputs: lone, parameters: [:])).intValue)
+    }
+
+    // The backend declares the tool keys where the release's template renders tools, and a release whose template
+    // renders none, as Pixtral's and SmolVLM2's do, declares neither and answers a tool request as a plain chat.
+    func testTheToolKeysAreDeclaredWhereTheReleaseTemplateRendersTools() throws {
+        try requireMLXRuntime()
+        let toolModel = try qwen()
+        toolModel.releaseTemplate = NFKMLXVisionTemplate(source: Self.toolTemplate)
+        let toolBackend = NFKMLXVisionChatBackend(model: toolModel, identifier: "qwen3-vl")
+        XCTAssertEqual(toolBackend.supportedParameterKeys, NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: false, callsTools: true))
+        XCTAssertTrue(toolBackend.supportedParameterKeys.isSuperset(of: [NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]))
+        XCTAssertEqual(toolBackend.supportedOutputKeys, [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason,
+                                                         NFKOutputToolCalls, NFKOutputAssistantMessage])
+
+        let plainBackend = NFKMLXVisionChatBackend(model: try qwen(), identifier: "qwen3-vl")
+        XCTAssertEqual(plainBackend.supportedParameterKeys, NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: false, callsTools: false))
+        XCTAssertFalse(plainBackend.supportedParameterKeys.contains(NFKParameterTools))
+        XCTAssertFalse(plainBackend.supportedParameterKeys.contains(NFKMLXGenerationParameterKey.toolCallFormat))
+        XCTAssertEqual(plainBackend.supportedOutputKeys, [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason])
+        let messages: [String: Any] = [NFKInputImage: image(seed: 1), NFKInputMessages: [user("Weather here?", images: 1)]]
+        XCTAssertEqual(try plainBackend.tokenCount(for: NFKInferenceRequest(inputs: messages, parameters: tooled())),
+                       try plainBackend.tokenCount(for: NFKInferenceRequest(inputs: messages, parameters: [:])))
+        let answered = try plainBackend.runInference(for: NFKInferenceRequest(inputs: messages, parameters: tooled([NFKParameterMaxTokens: 2])))
+        XCTAssertNil(answered.output(forKey: NFKOutputToolCalls))
+        XCTAssertNil(answered.output(forKey: NFKOutputAssistantMessage))
+    }
+
+    // The calls the model writes come back with the turn to append and the tool_calls finish reason; the answers
+    // continue the kept conversation from the whole first prompt, its image included; a request that names no
+    // format reads none.
+    func testTheCallsTheModelWritesComeBackAndTheirAnswersContinueTheConversation() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXVisionChatBackend(model: try callingQwen(), identifier: "qwen3-vl")
+        let opening = [user("What is the weather here?", images: 1)]
+        var inputs: [String: Any] = [NFKInputImage: image(seed: 1), NFKInputMessages: opening]
+        let first = try backend.runInference(for: NFKInferenceRequest(
+            inputs: inputs, parameters: tooled([NFKParameterMaxTokens: 2, NFKParameterConversationKey: "tools"])))
+        let calls = try XCTUnwrap(first.output(forKey: NFKOutputToolCalls) as? [[String: Any]])
+        XCTAssertEqual(calls.map { $0["name"] as? String }, ["get_weather", "get_weather"])
+        XCTAssertEqual((calls[0]["arguments"] as? [String: Any])?["city"] as? String, "Oslo")
+        XCTAssertEqual(first.output(forKey: NFKOutputText) as? String, "")
+        XCTAssertEqual(first.output(forKey: NFKOutputFinishReason) as? String, NFKFinishReasonToolCalls)
+        let turn = try XCTUnwrap(first.output(forKey: NFKOutputAssistantMessage) as? [String: Any])
+        XCTAssertEqual(NFKToolMessages.toolCalls(ofAssistantMessage: turn).map { $0["id"] as? String }, calls.map { $0["id"] as? String })
+
+        let usage = try XCTUnwrap(first.output(forKey: NFKOutputUsage) as? [String: Int])
+        let answers = calls.map { ["role": "tool", "tool_call_id": $0["id"] ?? "", "content": "cold"] as [String: Any] }
+        inputs[NFKInputMessages] = opening + [turn] + answers
+        let answered = try backend.runInference(for: NFKInferenceRequest(
+            inputs: inputs, parameters: tooled([NFKParameterMaxTokens: 1, NFKParameterConversationKey: "tools"])))
+        let answeredUsage = try XCTUnwrap(answered.output(forKey: NFKOutputUsage) as? [String: Int])
+        XCTAssertEqual(answeredUsage[NFKUsageCachedTokens], usage[NFKUsageInputTokens])
+
+        let unread = try backend.runInference(for: NFKInferenceRequest(
+            inputs: [NFKInputImage: image(seed: 1), NFKInputMessages: opening],
+            parameters: tooled([NFKParameterMaxTokens: 1, NFKMLXGenerationParameterKey.toolCallFormat: "none",
+                                NFKMLXGenerationParameterKey.reusesPromptCache: false])))
+        XCTAssertNil(unread.output(forKey: NFKOutputToolCalls))
+        XCTAssertEqual(unread.output(forKey: NFKOutputText) as? String, Self.writtenCall)
+        XCTAssertEqual(unread.output(forKey: NFKOutputFinishReason) as? String, NFKFinishReasonLength)
+    }
+
+    // A tool request stops at an id the release's generation config lists; a plain chat keeps the model's own ends.
+    func testAToolRequestStopsAtTheGenerationConfigsIds() throws {
+        try requireMLXRuntime()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vision-chat-tools-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        try JSONSerialization.data(withJSONObject: ["eos_token_id": [0]])
+            .write(to: directory.appendingPathComponent("generation_config.json"))
+        let backend = NFKMLXVisionChatBackend(model: try callingQwen(releaseDirectoryURL: directory), identifier: "qwen3-vl")
+        backend.conversationSpillDirectoryURL = nil
+        let inputs: [String: Any] = [NFKInputPrompt: "Weather?"]
+        let parameters: [String: Any] = [NFKParameterMaxTokens: 3, NFKMLXGenerationParameterKey.reusesPromptCache: false]
+        let stopped = try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: tooled(parameters)))
+        XCTAssertEqual(stopped.output(forKey: NFKOutputText) as? String, "")
+        XCTAssertEqual(stopped.output(forKey: NFKOutputFinishReason) as? String, NFKFinishReasonStop)
+        let plain = try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: parameters))
+        XCTAssertEqual(plain.output(forKey: NFKOutputText) as? String, String(repeating: Self.writtenCall, count: 3))
     }
 }
 

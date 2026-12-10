@@ -196,6 +196,32 @@ final class NFKMLXChatTemplateTests: XCTestCase {
                        "2026-01-15 09:30 January 15")
     }
 
+    func testTheEnvironmentFunctionsAreDefined() throws {
+        XCTAssertEqual(try evaluate("{{ strftime_now is defined }}|{{ raise_exception is defined }}|{{ range is defined }}|{{ namespace is defined }}"
+                                    + "|{{ dict is defined }}|{{ cycler is defined }}|{{ raise is defined }}|{{ strftime_now is callable }}"
+                                    + "|{{ 'T' if strftime_now else 'F' }}"),
+                       "True|True|True|True|True|True|False|True|T")
+        var components = DateComponents()
+        (components.year, components.month, components.day, components.hour, components.minute) = (2026, 1, 15, 9, 30)
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: components))
+        let llama = "{%- if strftime_now is defined %}\n    {%- set date_string = strftime_now(\"%d %b %Y\") %}\n{%- else %}\n"
+            + "    {%- set date_string = \"26 Jul 2024\" %}\n{%- endif %}\nToday Date: {{ date_string }}"
+        XCTAssertEqual(try NFKMLXChatTemplateRenderer.render(llama, messages: [], date: date), "Today Date: 15 Jan 2026",
+                       "Llama 3.2 writes the date only where strftime_now is defined")
+        XCTAssertEqual(try NFKMLXChatTemplateRenderer.render("{% set f = strftime_now %}{{ f('%Y') }}", messages: [], date: date), "2026")
+    }
+
+    func testLstripBlocksStripsAnIndentWhoseNewlineTrimBlocksRemoved() throws {
+        XCTAssertEqual(try evaluate("{% if true %}\n    {% set x = 1 %}\nA{% endif %}"), "A")
+        XCTAssertEqual(try evaluate("{%- if true %}\n    {# note #}\n    {{- 'A' }}{% endif %}"), "A", "a comment strips as a block does")
+        XCTAssertEqual(try evaluate("{%- if true %}\n        {# a #}\n            {# b #}\n    {{- 'C' }}{% endif %}"), "C")
+        XCTAssertEqual(try evaluate("{# c #}\n  {% if true %}B{% endif %}"), "B")
+        XCTAssertEqual(try evaluate("{{ 'A' }}\n  {% if true %}B{% endif %}"), "A\nB")
+        XCTAssertEqual(try evaluate("{% if true %}A{% endif %}  {% if true %}B{% endif %}"), "A  B",
+                       "an indent after a tag on the same line is kept")
+        XCTAssertEqual(try evaluate("{% if true %}\n  x  {% if true %}B{% endif %}{% endif %}"), "  x  B")
+    }
+
     func testOrderedJSONKeepsKeysEscapesAndKinds() throws {
         let value = try XCTUnwrap(NFKJinjaOrderedJSON.parse(#"{"z": [1, 2.5, true, null], "a": "é\n😀"}"#) as? NFKJinjaOrderedObject)
         XCTAssertEqual(value.pairs.map(\.0), ["z", "a"])

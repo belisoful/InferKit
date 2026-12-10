@@ -57,17 +57,26 @@ final class NFKMLXToolCallingTests: XCTestCase {
               let record = try JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else {
             throw XCTSkip("set IK_CHAT_TEMPLATE_TOOLS_REF to the JSON from Tools/reference-parity/generate_tool_chat_templates.py")
         }
+        // Nemotron 3 Nano writes Qwen3-Coder's XML; Nemotron Nano 2 writes `<TOOLCALL>`.
         let families: [(String, NFKMLXToolCallFormat)] = [("QWEN3_5", .qwenXML), ("QWEN4", .qwenXML), ("GPT_OSS", .harmony),
-                                                          ("GEMMA4", .gemma), ("NEMOTRON", .nemotron), ("GRANITE_SPEECH", .granite),
-                                                          ("QWEN3", .hermes), ("GRANITE_TINY", .hermes), ("SA2VA", .hermes)]
+                                                          ("MEDGEMMA2", .gemma), ("GEMMA4", .gemma), ("NEMOTRON3", .qwenXML),
+                                                          ("NEMOTRON", .nemotron), ("GRANITE_SPEECH", .granite),
+                                                          ("QWEN3", .hermes), ("GRANITE_TINY", .hermes), ("SA2VA", .hermes),
+                                                          ("LLAMA32", .llama)]
         var checked = 0
+        var matchedFamilies = Set<String>()
         for (name, entry) in record where name.hasSuffix("/tool_conversation") {
             guard let template = entry["template"] as? String,
                   let family = families.first(where: { name.contains($0.0) }) else { continue }
             XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: template), family.1, name)
+            matchedFamilies.insert(family.0)
             checked += 1
         }
         XCTAssertGreaterThan(checked, 5, "the record holds the tool-calling releases")
+        for (family, _) in families {
+            XCTAssertTrue(matchedFamilies.contains(family),
+                          "no tool_conversation case in the record is named for \(family), so its syntax goes unchecked")
+        }
     }
 
     // MARK: Reading each syntax
@@ -207,6 +216,64 @@ final class NFKMLXToolCallingTests: XCTestCase {
         XCTAssertEqual(llama.content, "")
         XCTAssertEqual(arguments(llama.calls[0])["city"] as? String, "Cork")
         XCTAssertTrue(NFKMLXToolCallFormat.llama.read("Plain words.", tools: weather).calls.isEmpty)
+    }
+
+    func testPhiCallsAndTheTextAroundThem() {
+        let reply = "Checking both.<|tool_call|>[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"days\": 2}}, "
+            + "{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Rome\"}}]<|/tool_call|> Then I answer."
+        let (content, calls) = NFKMLXToolCallFormat.phi.read(reply, tools: weather)
+        XCTAssertEqual(content, "Checking both. Then I answer.")
+        XCTAssertEqual(calls.map { self.arguments($0)["city"] as? String }, ["Paris", "Rome"], "one list holds several calls")
+        XCTAssertEqual(calls[0].arguments.pairs.map(\.0), ["city", "days"], "the order the model wrote")
+
+        let single = NFKMLXToolCallFormat.phi.read("<|tool_call|>[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Oslo\"}}]<|/tool_call|>",
+                                                   tools: weather)
+        XCTAssertEqual(single.content, "")
+        XCTAssertEqual(single.calls.map(\.name), ["get_weather"])
+        let spans = NFKMLXToolCallFormat.phi.read("<|tool_call|>[{\"name\": \"a\", \"arguments\": {}}]<|/tool_call|>"
+                                                  + "<|tool_call|>{\"name\": \"b\", \"parameters\": {\"x\": 1}}<|/tool_call|>", tools: weather)
+        XCTAssertEqual(spans.calls.map(\.name), ["a", "b"], "a second span, and a lone object, are read too")
+        XCTAssertEqual((arguments(spans.calls[1])["x"] as? NSNumber)?.intValue, 1, "parameters read as arguments")
+    }
+
+    func testAPhiCallCutOffWrappedOrAfterFunctoolsIsStillRead() {
+        let cut = NFKMLXToolCallFormat.phi.read("<|tool_call|>[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Bern\"}}]", tools: weather)
+        XCTAssertEqual(cut.content, "")
+        XCTAssertEqual(arguments(try! XCTUnwrap(cut.calls.first))["city"] as? String, "Bern", "a list cut off at its stop token")
+
+        let wrapped = NFKMLXToolCallFormat.phi.read("<|tool_call|>[{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", "
+                                                    + "\"parameters\": {\"city\": \"Lima\"}}}]<|/tool_call|>", tools: weather)
+        XCTAssertEqual(wrapped.calls.map(\.name), ["get_weather"], "a call in the OpenAI shape is read from its function")
+        XCTAssertEqual(arguments(wrapped.calls[0])["city"] as? String, "Lima")
+
+        let functools = NFKMLXToolCallFormat.phi.read("Sure. functools[{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Nice\"}}]",
+                                                      tools: weather)
+        XCTAssertEqual(functools.content, "Sure.")
+        XCTAssertEqual(arguments(try! XCTUnwrap(functools.calls.first))["city"] as? String, "Nice")
+
+        let unread = NFKMLXToolCallFormat.phi.read("<|tool_call|>[{\"name\": \"get_weather\", \"arguments\": {\"city\": [}}]<|/tool_call|>",
+                                                   tools: weather)
+        XCTAssertEqual(unread.calls.map(\.name), ["get_weather"])
+        XCTAssertEqual(unread.calls.first?.unreadArguments, "{\"city\": [}}]", "arguments that do not read stay as written")
+    }
+
+    func testAMalformedPhiCallStaysInTheText() {
+        for reply in ["<|tool_call|>{not json}<|/tool_call|> done", "<|tool_call|>[]<|/tool_call|>", "functools[{oops}]", "No tools needed."] {
+            let (content, calls) = NFKMLXToolCallFormat.phi.read(reply, tools: weather)
+            XCTAssertTrue(calls.isEmpty, reply)
+            XCTAssertEqual(content, reply, reply)
+        }
+    }
+
+    func testPhiIsNamedButNotDetected() {
+        XCTAssertEqual(NFKMLXToolCallFormat.named("phi"), .some(.phi))
+        XCTAssertTrue(NFKMLXToolCallFormat.all.contains(.phi))
+        XCTAssertEqual(NFKMLXToolCallFormat.phi.markers, ["<|tool_call|>", "<|/tool_call|>"])
+        let release = "{% for message in messages %}{% if message['role'] == 'system' and 'tools' in message and message['tools'] is not none %}"
+            + "{{ '<|' + message['role'] + '|>' + message['content'] + '<|tool|>' + message['tools'] + '<|/tool|>' + '<|end|>' }}"
+            + "{% else %}{{ '<|' + message['role'] + '|>' + message['content'] + '<|end|>' }}{% endif %}{% endfor %}"
+            + "{% if add_generation_prompt %}{{ '<|assistant|>' }}{% else %}{{ eos_token }}{% endif %}"
+        XCTAssertNil(NFKMLXToolCallFormat.detected(inChatTemplate: release), "the Phi-4-mini template renders no call")
     }
 
     // MARK: The conversation and the outputs

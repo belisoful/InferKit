@@ -7,7 +7,8 @@
 //  audio) runs the vision adapter, audio alone runs the speech adapter, and text alone runs the base.
 //  A conversation renders through the release's chat template, `<|role|>content<|end|>` per message
 //  and a closing `<|assistant|>`, with each image and audio placeholder repeated once per embedding it
-//  receives.
+//  receives. A tool request declares its tools in the system turn's `<|tool|>…<|/tool|>` block and reads
+//  the calls the model writes between `<|tool_call|>` and `<|/tool_call|>`.
 //
 //  Introduced in InferKit 0.4.0.
 //
@@ -25,7 +26,8 @@ enum NFKMLXPhi4MMPrompt {
     static let audioReference = try! NSRegularExpression(pattern: #"<\|audio_\d+\|>"#)
 
     /// The markers the release's tokenizer declares `rstrip`: whitespace after one is absorbed into it.
-    static let rightStrippedMarkers = ["<|system|>", "<|user|>", "<|assistant|>", "<|end|>", "<|tool|>", "<|/tool|>"]
+    static let rightStrippedMarkers = ["<|system|>", "<|user|>", "<|assistant|>", "<|end|>", "<|tool|>", "<|/tool|>",
+                                       "<|tool_call|>", "<|/tool_call|>", "<|tool_response|>"]
 
     /// The template's text for `messages` (`role` and `content` strings; a system message may carry a
     /// `tools` string), ending with the assistant's turn marker, and with each `<|image_N|>` and
@@ -73,13 +75,85 @@ enum NFKMLXPhi4MMPrompt {
     static func strippingAfterMarkers(_ text: String) -> String {
         var result = ""
         var rest = Substring(text)
-        while let range = rest.firstRange(of: #/<\|[a-z/]+\|>/#) {
+        while let range = rest.firstRange(of: #/<\|[a-z_/]+\|>/#) {
             let marker = String(rest[range])
             result += rest[..<range.upperBound]
             rest = rest[range.upperBound...]
             if rightStrippedMarkers.contains(marker) { rest = rest.drop(while: \.isWhitespace) }
         }
         return result + rest
+    }
+
+    // MARK: Tools
+
+    /// The system turn a tool request opens with when its conversation has none, the one the model card's
+    /// tool example writes.
+    static let toolSystemPrompt = "You are a helpful assistant with some tools."
+
+    /// A tool conversation in the terms the release's template renders.
+    ///
+    /// @discussion The template writes `<|role|>content<|end|>` for every role, and a system message's
+    /// `tools` string between `<|tool|>` and `<|/tool|>`. So:
+    /// - `tools`, the declarations a request offers → the first system message's `tools` string, which
+    ///   replaces one the message carries; a conversation with no system message gains
+    ///   ``toolSystemPrompt`` to carry them.
+    /// - An assistant turn's calls → ``callText(_:)`` after its content.
+    /// - A tool's answer → a `tool_response` turn, `<|tool_response|>answer<|end|>`, the release's own
+    ///   marker.
+    static func toolMessages(_ messages: [[String: Any]], tools: [[String: Any]]?, source: String) -> [[String: Any]] {
+        var prepared = NFKMLXToolCalling.templateMessages(messages, format: .phi, source: source).map(templateTurn)
+        guard let tools else { return prepared }
+        let declared = toolsText(tools)
+        if let system = prepared.firstIndex(where: { $0["role"] as? String == "system" }) {
+            prepared[system]["tools"] = declared
+        } else {
+            prepared.insert(["role": "system", "content": toolSystemPrompt, "tools": declared], at: 0)
+        }
+        return prepared
+    }
+
+    private static func templateTurn(_ message: [String: Any]) -> [String: Any] {
+        switch message["role"] as? String {
+        case "tool":
+            return ["role": "tool_response", "content": message["content"] as? String ?? ""]
+        case "assistant":
+            guard let calls = message["tool_calls"] as? [[String: Any]], !calls.isEmpty else { return message }
+            return ["role": "assistant", "content": (message["content"] as? String ?? "") + callText(calls)]
+        default:
+            return message
+        }
+    }
+
+    /// The declarations as the tool block holds them: `json.dumps` of the function objects, without the
+    /// `{"type": "function"}` wrapper, as the model card and the Phi cookbook write them.
+    static func toolsText(_ tools: [[String: Any]]) -> String {
+        let functions: [Any] = tools.map { $0["function"] as? [String: Any] ?? $0 }
+        return asciiEscaped(NFKJinjaJSON.encode(NFKMLXChatTemplateRenderer.value(from: functions)))
+    }
+
+    /// Calls as the model writes them: one JSON list of `{"name": …, "arguments": {…}}` between
+    /// `<|tool_call|>` and `<|/tool_call|>`, each call's arguments in the order the model wrote them.
+    static func callText(_ calls: [[String: Any]]) -> String {
+        let list: [Any] = calls.map { call in
+            let function = call["function"] as? [String: Any] ?? call
+            return NFKJinjaOrderedObject(pairs: [("name", function["name"] ?? ""),
+                                                 ("arguments", function["arguments"] ?? [String: Any]())])
+        }
+        return "<|tool_call|>" + NFKJinjaJSON.encode(NFKMLXChatTemplateRenderer.value(from: list)) + "<|/tool_call|>"
+    }
+
+    /// `text` with each character past ASCII written as `\uXXXX`, a surrogate pair past the Basic
+    /// Multilingual Plane, as `json.dumps` writes it by default.
+    static func asciiEscaped(_ text: String) -> String {
+        var escaped = ""
+        for unit in text.utf16 {
+            if unit < 0x80, let scalar = Unicode.Scalar(unit) {
+                escaped.unicodeScalars.append(scalar)
+            } else {
+                escaped += String(format: "\\u%04x", unit)
+            }
+        }
+        return escaped
     }
 
     private static func matches(_ expression: NSRegularExpression, in text: String) -> Int {
@@ -210,11 +284,11 @@ public final class NFKMLXPhi4MMModel: @unchecked Sendable {
     /// a digest of its pixels or log-mel features, and the first position keyed by the modality whose adapter the
     /// rows were computed under, so a turn in another modality starts over. The cache rolls back to the key it shares
     /// and further to a span's start where that ends inside a medium; only the media whose spans the rest of the
-    /// prompt holds run through their towers. Answers the reply, the prompt's length, and how many of its positions
-    /// the cache already held.
+    /// prompt holds run through their towers. The run ends at any of `stops`. Answers the reply, the prompt's length,
+    /// how many of its positions the cache already held, and the most tokens the run could produce.
     func answer(messages: [[String: Any]], images: [NFKMLXPhi4MMImageInput], audios: [NFKMLXPhi4MMAudioInput],
-                options: NFKMLXGenerationOptions, promptCache: NFKMLXPromptCache,
-                onToken: ((Int) -> Bool)?) throws -> (ids: [Int], promptTokens: Int, cached: Int) {
+                options: NFKMLXGenerationOptions, promptCache: NFKMLXPromptCache, stops: Set<Int> = NFKMLXPhi4MM.stopTokens,
+                onToken: ((Int) -> Bool)?) throws -> (ids: [Int], promptTokens: Int, cached: Int, limit: Int) {
         lock.lock(); defer { lock.unlock() }
         let mode = Self.modality(hasImage: !images.isEmpty, hasAudio: !audios.isEmpty)
         NFKMLXPhi4MM.select(mode, in: decoder)
@@ -261,7 +335,7 @@ public final class NFKMLXPhi4MMModel: @unchecked Sendable {
         for step in 0 ..< bounded.maxTokens {
             let logits = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
             let next = NFKMLXLanguageNet.sample(logits, options: bounded)
-            if NFKMLXPhi4MM.stopTokens.contains(next) || NFKMLXErrorScope.hasFailed { break }
+            if stops.contains(next) || NFKMLXErrorScope.hasFailed { break }
             produced.append(next)
             if let onToken, !onToken(next) { break }
             guard step + 1 < bounded.maxTokens else { break }
@@ -273,7 +347,7 @@ public final class NFKMLXPhi4MMModel: @unchecked Sendable {
             promptCache.reset()
             throw failure
         }
-        return (produced, ids.count, start)
+        return (produced, ids.count, start, bounded.maxTokens)
     }
 
     /// The key a conversation keeps `ids` under: each image's and clip's placeholder positions keyed by a digest of
@@ -355,8 +429,10 @@ final class NFKPhi4MMCancelFlag: @unchecked Sendable {
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
 }
 
-/// A multimodal backend over Phi-4-multimodal. Returns the answer under `NFKOutputText` and the token
-/// counts under `NFKOutputUsage`.
+/// A multimodal backend over Phi-4-multimodal. Returns the answer under `NFKOutputText`, the assistant
+/// turn under `NFKOutputAssistantMessage`, the token counts under `NFKOutputUsage`, and why the run
+/// stopped under `NFKOutputFinishReason`; a reply that calls tools adds the calls under
+/// `NFKOutputToolCalls` and finishes with `tool_calls`.
 ///
 /// @discussion Inputs:
 /// - `NFKInputMessages` → a conversation through the release's chat template (`system`, `user`, and
@@ -369,9 +445,19 @@ final class NFKPhi4MMCancelFlag: @unchecked Sendable {
 ///   first user turn, pictures first.
 /// - Clips with no text and no picture → the release's transcription instruction.
 ///
+/// Tools:
+/// - `NFKParameterTools` → the declarations, as `json.dumps` of the function objects, in the first
+///   system turn's tool block; a conversation without a system turn opens with the model card's
+///   "You are a helpful assistant with some tools."
+/// - An assistant turn's calls → `<|tool_call|>[…]<|/tool_call|>` after its content; a `tool` message →
+///   `<|tool_response|>answer<|end|>`.
+/// - The calls are read in ``NFKMLXToolCallFormat/phi``, or in the format
+///   `NFKMLXGenerationParameterKey.toolCallFormat` names; `"none"` reads none.
+///
 /// `NFKParameterTemperature`, `NFKParameterTopP`, `NFKParameterMaxTokens`, and `NFKParameterSeed` set
-/// the sampling; the default is greedy, as the release's generation config is. The job form reports
-/// the partial answer as it grows and stops at cancellation.
+/// the sampling; the default is greedy, as the release's generation config is. A run stops at the turn
+/// end and at the ids the release's generation config lists. The job form reports the partial answer as
+/// it grows and stops at cancellation.
 @objc(NFKMLXPhi4MMBackend)
 public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
     private let model: NFKMLXPhi4MMModel
@@ -383,10 +469,14 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
     /// The release directory, which names the default spill directory, or nil for a model built without one.
     private let releaseDirectoryURL: URL?
 
+    /// The ids a run stops at: the turn end, the end of text, and the release's generation-config ids.
+    private let stopTokens: Set<Int>
+
     init(model: NFKMLXPhi4MMModel, identifier: String, releaseDirectoryURL: URL? = nil) {
         self.model = model
         self.identifier = identifier
         self.releaseDirectoryURL = releaseDirectoryURL
+        stopTokens = NFKMLXPhi4MM.stopTokens.union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
         super.init()
     }
 
@@ -396,8 +486,11 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputAudios]
     }
 
-    /// The result keys the backend writes. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage] }
+    /// The result keys the backend writes: the reply, the tool calls and the assistant turn, the usage, and
+    /// the finish reason. Introduced in InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> {
+        NFKMLXToolCalling.outputKeys.union([NFKOutputUsage, NFKOutputFinishReason])
+    }
 
     private let modelInfoCache = NFKMLXModelInfoCache()
 
@@ -411,7 +504,8 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         }
     }
     @objc public var supportedParameterKeys: Set<String> {
-        [NFKParameterTemperature, NFKParameterTopP, NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey]
+        [NFKParameterTemperature, NFKParameterTopP, NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey,
+         NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
     }
 
     /// One generation at a time: a run moves a conversation's cache through the shared decoder.
@@ -447,8 +541,8 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         return job
     }
 
-    /// The input tokens a run of the request costs: its conversation with each picture's and each
-    /// clip's placeholder run, as a run builds it. Runs no tower and no decoder. Introduced in
+    /// The input tokens a run of the request costs: its conversation, tools included, with each picture's
+    /// and each clip's placeholder run, as a run builds it. Runs no tower and no decoder. Introduced in
     /// InferKit 0.4.0.
     @objc(tokenCountForRequest:error:)
     public func tokenCount(for request: NFKInferenceRequest) throws -> NSNumber {
@@ -457,25 +551,45 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
     }
 
     /// What a run of the request reads: its conversation (a lone prompt as one user turn, a lone clip
-    /// as a transcription request), its pictures, and its clips.
+    /// as a transcription request, and a tool request in the template's terms), its pictures, and its
+    /// clips.
     private func inputs(for request: NFKInferenceRequest) throws
         -> (messages: [[String: Any]], images: [NFKMLXPhi4MMImageInput], audios: [NFKMLXPhi4MMAudioInput]) {
         try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
         let images = try Self.images(from: request)
         let audios = try Self.audios(from: request)
+        let conversation = try Self.conversation(of: request, images: images, audios: audios)
+        guard NFKMLXToolCalling.carriesTools(request) else { return (conversation, images, audios) }
+        return (NFKMLXPhi4MMPrompt.toolMessages(conversation, tools: NFKMLXToolCalling.templateTools(for: request),
+                                                source: identifier), images, audios)
+    }
+
+    private static func conversation(of request: NFKInferenceRequest, images: [NFKMLXPhi4MMImageInput],
+                                     audios: [NFKMLXPhi4MMAudioInput]) throws -> [[String: Any]] {
         if let conversation = request.messages, !conversation.isEmpty {
-            return (conversation, images, audios)
+            return conversation
         }
         if let prompt = request.prompt, !prompt.isEmpty {
-            return ([["role": "user", "content": prompt]], images, audios)
+            return [["role": "user", "content": prompt]]
         }
         if !audios.isEmpty, images.isEmpty {
-            return ([["role": "user", "content": Self.transcriptionPrompt]], images, audios)
+            return [["role": "user", "content": transcriptionPrompt]]
         }
         if !images.isEmpty {
-            return ([["role": "user", "content": ""]], images, audios)
+            return [["role": "user", "content": ""]]
         }
         throw NFKMLXError.unsupportedInput
+    }
+
+    /// The syntax a request's calls are read in: the one `NFKMLXGenerationParameterKey.toolCallFormat`
+    /// names, none for `"none"`, and otherwise ``NFKMLXToolCallFormat/phi``, since the release's template
+    /// renders no call to detect one from.
+    static func toolCallFormat(for request: NFKInferenceRequest) -> NFKMLXToolCallFormat? {
+        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
+           let named = NFKMLXToolCallFormat.named(value) {
+            return named
+        }
+        return .phi
     }
 
     private func run(_ request: NFKInferenceRequest, onToken: (([Int]) -> Bool)?) throws -> NFKInferenceResult {
@@ -504,16 +618,18 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: nil)), spills: true)
         }
         let answer = try model.answer(messages: messages, images: images, audios: audios, options: options,
-                                      promptCache: state) { token in
+                                      promptCache: state, stops: stopTokens) { token in
             produced.append(token)
             return onToken?(produced) ?? true
         }
         failed = false
-        return NFKInferenceResult(outputs: [
-            NFKOutputText: model.decode(answer.ids),
-            NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: answer.promptTokens, cachedTokens: answer.cached,
-                                                outputTokens: answer.ids.count, reasoningTokens: nil),
-        ])
+        var outputs = NFKMLXToolCalling.outputs(answer: model.decode(answer.ids), reasoning: "", request: request,
+                                                format: Self.toolCallFormat(for: request), source: identifier)
+        outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: answer.promptTokens, cachedTokens: answer.cached,
+                                                      outputTokens: answer.ids.count, reasoningTokens: nil)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: answer.ids.count, limit: answer.limit,
+                                                                        outputs: outputs)
+        return NFKInferenceResult(outputs: outputs)
     }
 
     private static func options(from request: NFKInferenceRequest) -> NFKMLXGenerationOptions {

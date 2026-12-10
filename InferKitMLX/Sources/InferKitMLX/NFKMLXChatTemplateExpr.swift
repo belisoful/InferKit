@@ -447,6 +447,13 @@ final class NFKJinjaEvaluator {
         return nil
     }
 
+    /// The globals a transformers environment binds: Jinja's defaults and transformers'
+    /// `raise_exception` and `strftime_now`. A template tests them with `is defined` (Llama 3.2 writes
+    /// its date only when `strftime_now` is defined). `cycler`, `joiner`, and `lipsum` are defined but
+    /// not callable here; no chat template calls them.
+    static let environmentFunctions: Set<String> = ["range", "dict", "namespace", "cycler", "joiner", "lipsum",
+                                                    "raise_exception", "strftime_now"]
+
     private func assign(_ name: String, _ value: NFKJinjaValue) {
         scopes[scopes.count - 1][name] = value
     }
@@ -561,7 +568,9 @@ final class NFKJinjaEvaluator {
         case .listLiteral(let items): return .list(try items.map(evaluate))
         case .dictLiteral(let entries):
             return .dictionary(NFKJinjaMap(pairs: try entries.map { (try evaluate($0.0).asString, try evaluate($0.1)) }))
-        case .variable(let name): return lookup(name) ?? .undefined
+        case .variable(let name):
+            if let value = lookup(name) { return value }
+            return NFKJinjaEvaluator.environmentFunctions.contains(name) ? .function(name) : .undefined
         case .attribute(let base, let name): return attribute(try evaluate(base), name)
         case .index(let base, let indexExpr): return index(try evaluate(base), try evaluate(indexExpr))
         case .slice(let base, let start, let stop, let step):
@@ -813,7 +822,8 @@ final class NFKJinjaEvaluator {
         case "mapping": if case .dictionary = base { return true }; return false
         case "iterable", "sequence":
             switch base { case .list, .string, .dictionary: return true; default: return false }
-        case "callable": if case .macro = base { return true }; return false
+        case "callable":
+            switch base { case .macro, .function: return true; default: return false }
         case "true": if case .bool(true) = base { return true }; return false
         case "false": if case .bool(false) = base { return true }; return false
         case "equalto", "eq", "==", "sameas": return args.first.map { equals(base, $0) } ?? false
@@ -1065,10 +1075,12 @@ final class NFKJinjaEvaluator {
             }
             return try callMethod(receiver, method, try argExprs.map(evaluate), try evaluateKeywords(kwargExprs))
         }
-        guard case .variable(let name) = calleeExpr else { throw NFKJinjaError.syntax("unsupported call") }
-        if case .macro(let macro)? = lookup(name) {
+        guard case .variable(let variable) = calleeExpr else { throw NFKJinjaError.syntax("unsupported call") }
+        if case .macro(let macro)? = lookup(variable) {
             return try invoke(macro, try argExprs.map(evaluate), try evaluateKeywords(kwargExprs))
         }
+        var name = variable
+        if case .function(let bound)? = lookup(variable) { name = bound }
         let args = try argExprs.map(evaluate)
         let kwargs = try evaluateKeywords(kwargExprs)
         switch name {

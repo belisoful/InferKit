@@ -3,8 +3,10 @@
 //  InferKitMLXTests
 //
 //  Released models calling a tool through NFKToolLoop, one per call syntax the shipped templates
-//  write: Qwen3 (Hermes JSON), Qwen3.5 (XML parameters), and gpt-oss (harmony). Each test is gated on
-//  its release's key in ~/.inferkit-validation.json and skips without it.
+//  write: Qwen3 (Hermes JSON), Qwen3.5 (XML parameters), gpt-oss (harmony), Qwen3-VL (Hermes JSON)
+//  through the vision chat backend, Phi-4-multimodal (Phi-4-mini's JSON list), and Mistral Small 3
+//  (`[TOOL_CALLS]` and a JSON list, through the built-in v7 tool template). Each test is gated on its
+//  release's key in ~/.inferkit-validation.json and skips without it.
 //
 
 import XCTest
@@ -83,6 +85,28 @@ final class NFKMLXToolCallingLiveTests: XCTestCase {
         let model = try NFKMLXHybridLanguage.backend(directoryURL: try release("IK_VAL_QWEN3_5_2B"))
         try assertTheModelCallsTheWeatherTool(model, name: "qwen3.5-2B",
                                               parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 160])
+    }
+
+    func testQwen3VLCallsAToolInHermesJSON() throws {
+        let model = try NFKMLXQwen3VL.backend(directoryURL: try release("IK_VAL_QWEN3_VL"))
+        try assertTheModelCallsTheWeatherTool(model, name: "qwen3-vl-2B",
+                                              parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 128])
+    }
+
+    // The released bfloat16 model, about 9.4 GB resident, through its `<|tool_call|>` list and the answer's
+    // `<|tool_response|>` turn.
+    func testPhi4MultimodalCallsAToolInItsJSONList() throws {
+        let model = try NFKMLXPhi4MM.backend(directoryURL: try release("IK_VAL_PHI4MM"))
+        try assertTheModelCallsTheWeatherTool(model, name: "phi-4-multimodal",
+                                              parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 128])
+    }
+
+    /// The release is 47 GB at bfloat16, so the test quantizes its layers to 4 bits as it loads.
+    func testMistralSmall3CallsAToolInItsJSONList() throws {
+        let model = try NFKMLXLanguage.backend(directoryURL: try release("IK_VAL_MISTRAL_SMALL"),
+                                               loadOptions: NFKMLXLoadOptions([NFKModelLoadOptionQuantizationBits: 4]))
+        try assertTheModelCallsTheWeatherTool(model, name: "mistral-small-24b-instruct-2501",
+                                              parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 128])
     }
 
     func testGptOssCallsAToolInHarmony() throws {

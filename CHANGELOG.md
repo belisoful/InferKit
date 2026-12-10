@@ -143,6 +143,48 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### Qwen3-VL calls tools
+
+- `NFKMLXVisionChatBackend` takes `NFKParameterTools` and `NFKMLXGenerationParameterKey.toolCallFormat` where
+  the release's chat template renders tools (Qwen3-VL's). The declarations render into that template beside
+  the request's images, a lone prompt that offers tools renders as one user turn, and an assistant turn's
+  `tool_calls` and the `tool` answers render back as the template's `<tool_call>` and `<tool_response>`.
+- The backend writes the Hermes calls under `NFKOutputToolCalls`, the turn to append under
+  `NFKOutputAssistantMessage`, and `tool_calls` under `NFKOutputFinishReason`. A tool request stops at the
+  generation config's ids, and `tokenCount` counts the declarations. Kept conversations and image digests work
+  in a tool conversation. Pixtral and SmolVLM2, whose templates render no tools, declare neither tool key.
+- The four Qwen3-VL catalog entries declare the tool options and outputs.
+
+#### Mistral Small 3 calls tools
+
+- Mistral Small 3 (2501)'s chat template renders no tools, and its tools are encoded by `mistral_common`'s v7
+  instruct tokenizer. `NFKMLXLanguageBackend` renders a tool request on that release through
+  `NFKMLXToolCalling.mistralToolTemplate`, written to the v7 encoding: the declarations in `[AVAILABLE_TOOLS]`
+  before the last run of user turns, calls after `[TOOL_CALLS]`, and answers in `[TOOL_RESULTS]` under the
+  call's id. A call id becomes the last nine letters and digits of its own, the id shape the release reads.
+  The rendered text, and the ids the release's tokenizer reads it as, match `mistral_common`'s.
+- The calls come back through `NFKMLXToolCallFormat.mistral` under `NFKOutputToolCalls`, with the turn to
+  append under `NFKOutputAssistantMessage` and `tool_calls` under `NFKOutputFinishReason`.
+- `NFKMLXLanguageBackend` declares `NFKParameterTools`, `NFKMLXGenerationParameterKey.toolCallFormat`,
+  `NFKOutputToolCalls`, and `NFKOutputAssistantMessage` only where its release's template renders tools, or
+  has no release template. Qwen1.5-MoE-A2.7B, Mixtral 8x7B Instruct v0.1, and SmolLM2 135M Instruct (GGUF)
+  render none, so their backends and catalog entries no longer offer tools.
+
+#### Phi-4-multimodal calls tools
+
+- `NFKMLXPhi4MMBackend` takes `NFKParameterTools` and `NFKMLXGenerationParameterKey.toolCallFormat`. The
+  declarations render as the system turn's `tools` string, `json.dumps` of the function objects, in the
+  release template's `<|tool|>…<|/tool|>` block; a conversation without a system turn opens with the model
+  card's. An assistant turn's calls render as `<|tool_call|>[…]<|/tool_call|>` and a tool's answer as a
+  `<|tool_response|>` turn.
+- The backend writes the calls under `NFKOutputToolCalls`, the turn to append under
+  `NFKOutputAssistantMessage`, and `NFKOutputFinishReason`. A run stops at the generation config's ids, and
+  `tokenCount` counts the declarations. Pictures, clips, and kept conversations work in a tool conversation.
+- `NFKMLXToolCallFormat.phi` reads Phi-4-mini's call syntax: a JSON list of `{"name", "arguments"}` between
+  `<|tool_call|>` and `<|/tool_call|>`, a call wrapped as `{"type": "function", …}`, and a `functools[…]`
+  list. The catalog entry declares the tool options and outputs, and every language entry's tool-call
+  format option lists `phi`.
+
 #### The reference arithmetic's kernels take an input of fewer than eight values
 
 - MLX binds a custom-kernel input of fewer than eight values in the constant address space. The reference

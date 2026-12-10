@@ -134,24 +134,35 @@ enum NFKMLXVisionPrompt {
     /// The conversation rendered through `model`'s chat template with each message's images as image parts
     /// before its text, then each image's marker replaced by the image's expansion, as the release's
     /// processor does.
-    static func render(_ messages: [[String: Any]], images: [NFKMLXVisionImage], model: NFKMLXVisionChatModel) throws -> String {
+    ///
+    /// @discussion The messages are first prepared as ``NFKMLXToolCalling/templateMessages(_:format:source:)``
+    /// prepares them, so an assistant turn's `tool_calls` and each `tool` answer reach the template in the shape
+    /// it reads. `tools` are the declarations the template renders. A tool format that splits a turn in two
+    /// leaves the images no message to belong to, so a conversation with images is refused there.
+    static func render(_ messages: [[String: Any]], images: [NFKMLXVisionImage], model: NFKMLXVisionChatModel,
+                       tools: [[String: Any]]? = nil, toolCallFormat: NFKMLXToolCallFormat? = nil,
+                       source: String = "") throws -> String {
         guard let template = model.chatTemplate else {
             throw NFKMLXError.unsupportedConfiguration("the release ships no chat template to render a conversation with")
         }
         let counts = try imageCounts(of: messages, total: images.count)
-        let parted = zip(messages, counts).map { message, count -> [String: Any] in
-            guard count > 0 || model.chatTextAsParts else {
-                var plain = message
-                plain[NFKMessageMetadataKey] = nil
-                return plain
-            }
+        let prepared = NFKMLXToolCalling.templateMessages(messages, format: toolCallFormat, source: source)
+        guard prepared.count == counts.count || images.isEmpty else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the \(toolCallFormat?.name ?? "chosen") tool format splits the conversation's turns, which leaves its images no turn")
+        }
+        let preparedCounts = prepared.count == counts.count ? counts : prepared.map { _ in 0 }
+        let parted = zip(prepared, preparedCounts).map { message, count -> [String: Any] in
+            guard count > 0 || model.chatTextAsParts else { return message }
             let text = message["content"] as? String ?? ""
-            let parts = Array(repeating: ["type": "image"] as [String: Any], count: count)
+            var withParts = message
+            withParts["role"] = message["role"] ?? "user"
+            withParts["content"] = Array(repeating: ["type": "image"] as [String: Any], count: count)
                 + [["type": "text", "text": text] as [String: Any]]
-            return ["role": message["role"] ?? "user", "content": parts]
+            return withParts
         }
         let rendered = try NFKMLXChatTemplateRenderer.render(template.source, messages: parted,
-                                                             bosToken: template.beginToken)
+                                                             bosToken: template.beginToken, tools: tools)
         let pieces = rendered.components(separatedBy: model.chatImageMarker)
         guard pieces.count == images.count + 1 else {
             throw NFKMLXError.unsupportedConfiguration(
@@ -205,14 +216,15 @@ enum NFKMLXVisionChat {
     /// @discussion The conversation's cache rolls back to what its key shares with this prompt's key. Only the
     /// images with a position past that point run through the vision tower, the rest of the prompt prefills in
     /// passes with their features spliced in (and, for a decoder whose rotary reads the images, its positions
-    /// and deepstack), and each new token then runs alone. A run that fails discards the conversation. Runs
-    /// under the backend's generation lock. Answers the tokens produced and how many prompt positions the
-    /// cache already held.
+    /// and deepstack), and each new token then runs alone, until one of `stops` (the model's end ids where it is
+    /// nil). A run that fails discards the conversation. Runs under the backend's generation lock. Answers the
+    /// tokens produced and how many prompt positions the cache already held.
     static func run(model: NFKMLXVisionChatModel, inputIds: [Int], images: [NFKMLXVisionImage],
                     conversations: NFKMLXConversationKeeper<NFKMLXPromptCache>, request: NFKInferenceRequest,
                     sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?, afforded: () -> Int, spills: Bool,
-                    onToken: ((Int) -> Bool)? = nil) throws -> (produced: [Int], cached: Int) {
+                    stops: Set<Int>? = nil, onToken: ((Int) -> Bool)? = nil) throws -> (produced: [Int], cached: Int) {
         let decoder = model.chatDecoder
+        let endTokens = stops ?? model.chatEndTokens
         let key = try key(inputIds: inputIds, images: images, imageTokenId: model.chatImageTokenId)
         let strengths = NFKMLXAdapterRun.strengths
         let layerCount = decoder.configuration.layerCount
@@ -247,7 +259,7 @@ enum NFKMLXVisionChat {
             let logits = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
             let next = sampling.next(logits, seed: seed, step: step)
             try check(decoder)
-            if model.chatEndTokens.contains(next) { break }
+            if endTokens.contains(next) { break }
             produced.append(next)
             if let onToken, !onToken(next) { break }
             guard step + 1 < limit else { break }

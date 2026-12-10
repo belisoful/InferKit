@@ -1812,11 +1812,29 @@ attention and feed-forward.
   - An unknown filter, test, method, or function is an error, so a template the engine cannot follow
     surfaces rather than rendering a changed prompt.
   - The tag lexer reads a closing marker inside a string literal as the string's.
+  - `is defined` holds for the functions the environment binds: Jinja's (`range`, `dict`, `namespace`,
+    `cycler`, `joiner`, `lipsum`) and transformers' `raise_exception` and `strftime_now`. Llama 3.2
+    writes its `Today Date:` from `strftime_now` only where it is defined, and 26 Jul 2024 otherwise.
+  - `lstrip_blocks` strips the indent of a block or comment tag whose line break the preceding block's
+    `trim_blocks` removed, as Jinja's lexer does. Nemotron 3 Nano indents `{# … #}` comments and a
+    plain `{% set %}` under `{%- … %}` lines; the engine kept those indents (8 to 20 stray spaces) until
+    2026-12-09.
   `Tools/reference-parity/generate_tool_chat_templates.py` renders every store template through
   transformers' `render_jinja_template` with `strftime_now` pinned to 2026-01-15 09:30, for three
-  cases: a chat, two declared tools, and a tool conversation. Key `IK_CHAT_TEMPLATE_TOOLS_REF`. Result:
-  55 cases from 27 templates, 53 byte-exact, and the 2 transformers refuses (Gemma 2's system turn,
-  TranslateGemma's opening turn) refused here too (`testReleaseTemplatesRenderEveryCaseAsTransformersDoes`).
+  cases: a chat, two declared tools, and a tool conversation, plus a fourth, `message_tools`, for a
+  template that reads a message's own `tools` string (Phi-4-mini's): the conversation in the shape
+  `NFKMLXPhi4MMPrompt.toolMessages` prepares. Key `IK_CHAT_TEMPLATE_TOOLS_REF`. Each distinct template
+  is recorded once, under `<key>#<index>`: the name the prior record (`--names-from`, by default the
+  file the key names) gave it while that key's directory still holds it, otherwise its first holder in
+  sorted key order. Sorted order alone renamed six templates when new keys sorted ahead of the
+  established ones (`IK_VAL_PPLX_DECIDER_FLASH` ahead of `IK_VAL_QWEN3_5`, `IK_VAL_BAGEL` ahead of
+  `IK_VAL_SA2VA`), and `testEveryReleaseTemplateIsReadAsItsFamilysSyntax` picks a family by key name,
+  so it also fails a family row that names no case. Result before `message_tools`: 55 cases from 27
+  templates, 53 byte-exact, and the 2 transformers refuses (Gemma 2's system turn, TranslateGemma's
+  opening turn) refused here too (`testReleaseTemplatesRenderEveryCaseAsTransformersDoes`). The
+  2026-12-09 record: 73 cases from 34 templates, 3 refused by transformers and here (Llama 3.2 refuses
+  two calls in one turn). Before the `strftime_now` and `lstrip_blocks` fixes above, 62 of the 70
+  rendered cases were byte-exact; the 8 misses were Llama 3.2's date and Nemotron 3 Nano's indents.
 
   **Tool calling on device (2026-10-11).** `NFKMLXToolCalling` (`NFKMLXToolCalling.swift`) renders
   `NFKParameterTools` into the template as `{"type": "function", "function": …}`. It prepares the
@@ -1829,11 +1847,16 @@ attention and feed-forward.
   - Harmony renders only `tool_calls[0]`, so a turn with several calls becomes several messages.
 
   `NFKMLXToolCallFormat` reads the calls in the syntax the template shows: Hermes JSON (Qwen3,
-  Qwen3-VL, Granite 4), XML parameters typed by the schema (Qwen3.5, Qwen4), Gemma 4's
-  `call:name{key:<|"|>…<|"|>}`, harmony, DeepSeek V3 and V3.1+, Mistral's list and `[ARGS]` forms,
-  Granite 3, Llama, and Nemotron-H. Detection tests the XML before Hermes, because Qwen3.5 wraps its XML
-  in `<tool_call>`. gpt-oss writes its address in two pieces (`to=` and then `functions.`), so harmony
-  is detected by `<|channel|>` together with `functions.`. The first check looked for `to=functions`,
+  Qwen3-VL, Granite 4), XML parameters typed by the schema (Qwen3.5, Qwen4, Nemotron 3 Nano),
+  Gemma 4's `call:name{key:<|"|>…<|"|>}`, harmony, DeepSeek V3 and V3.1+, Mistral's list and `[ARGS]`
+  forms, Granite 3, Llama, Nemotron Nano 2's `<TOOLCALL>` list, and Phi-4-mini's
+  `<|tool_call|>[…]<|/tool_call|>` list (`phi`, which Phi-4-multimodal reads by default, since its
+  template renders no call). Detection tests the XML
+  before Hermes, because Qwen3.5 wraps its XML in `<tool_call>`. gpt-oss writes its address in two
+  pieces (`to=` and then `functions.`), so harmony is detected by `<|channel|>` together with
+  `functions.`. Llama 3.1 is detected by `<|python_tag|>`; Llama 3.2's 1B and 3B templates drop that
+  token and write a past call as a bare `{"name": "…", "parameters": …}` reply, so those two pieces
+  detect it too. The first check looked for `to=functions`,
   which missed the real template; `testEveryReleaseTemplateIsReadAsItsFamilysSyntax` now runs the
   detection over every store template.
 
@@ -1850,14 +1873,44 @@ attention and feed-forward.
   identifier.
 
   Every backend that renders a template takes the path: `NFKMLXLanguageBackend`,
-  `NFKMLXDecoderBackend`, and `NFKMLXDeepSeekBackend`. A tool request on a backend whose options name
+  `NFKMLXDecoderBackend`, `NFKMLXDeepSeekBackend`, and `NFKMLXVisionChatBackend` where the release's
+  template renders tools (Qwen3-VL; see `mlx-models-vision-language.md`, "Vision chat and
+  conversations"). A tool request on a backend whose options name
   no template renders the release's own `chat_template`, because the directory factory leaves the
   template unset and a plain chat stays flattened. The backends that build their turns by hand
   (Gemma 4, Nemotron-H) render the release template for a tool request only, stopping on the
   generation config's ids, and on Gemma 4's `<turn|>` and `<|tool_response>`. Their plain chats are
   unchanged, so their measured outputs stand. Granite 4.0-H renders every message list through the
-  release template, since its instruct releases answer nothing given the joined text. Gemma 3, Gemma 3n, Mamba, and Phi-4-multimodal ship
-  no tool format the toolkit reads.
+  release template, since its instruct releases answer nothing given the joined text. Phi-4-multimodal
+  prepares a tool request in its template's own terms (`NFKMLXPhi4MMPrompt.toolMessages`; its entry in
+  `mlx-models-vision-language.md`). Gemma 3, Gemma 3n, and Mamba ship no tool format the toolkit reads.
+
+  **Mistral Small 3 (2501).** The measured revision's template renders no tools; the release's tools are
+  encoded by `mistral_common`'s v7 instruct tokenizer (`InstructTokenizerV7`, from `tekken.json`). Where a
+  request carries tools, chooses no template, and the release's own is a v7 template (`[SYSTEM_PROMPT]` and
+  `[INST]`, no call syntax) over a vocabulary holding `[AVAILABLE_TOOLS]` and `[TOOL_RESULTS]`
+  (`takesMistralToolTemplate`), `NFKMLXLanguageBackend` renders through `NFKMLXToolCalling.mistralToolTemplate`.
+  The v7 encoding it follows:
+  - Each system turn renders in place as `[SYSTEM_PROMPT]…[/SYSTEM_PROMPT]`. No default system prompt is
+    added, as `mistral_common` adds none; the release template's default stays on plain chats.
+  - `[AVAILABLE_TOOLS]` with the declarations' JSON (`json.dumps`, non-ASCII kept) precedes the last run of
+    user turns. Consecutive user turns join with a blank line inside one `[INST]…[/INST]`.
+  - An assistant turn writes its content, then `[TOOL_CALLS]` and a JSON list of
+    `{"name", "arguments", "id"}`, then `</s>`.
+  - An answer renders as `[TOOL_RESULTS]id[TOOL_CONTENT]text[/TOOL_RESULTS]`.
+  - `mistral_common` refuses an id that is not nine letters and digits. The `mistral` format maps each id to
+    the last nine letters and digits of its own, zero-padded (`mistralCallIdentifier`), in
+    `templateMessages`, so a call and its answer keep one id.
+  The template contains `[TOOL_CALLS]`, so detection reads the reply in the `mistral` format. A later revision
+  whose own template writes `[TOOL_CALLS]` keeps that template. Reference:
+  `Tools/reference-parity/generate_mistral_tool_prompts.py` (run with `mistral_common` 1.13.1) records four
+  requests' text and ids; `NFKMLXMistralToolPromptTests` holds the template to the text and the release
+  tokenizer to the tool conversation's 282 ids, which `tokenizers` also reproduces from the text.
+
+  **Releases without tools.** `NFKMLXLanguageBackend` declares the tool keys and outputs only where the
+  release's template shows a call syntax, takes the Mistral tool template, or the backend has no release
+  template (a caller's template then decides). Qwen1.5-MoE-A2.7B, Mixtral 8x7B Instruct v0.1, and SmolLM2 135M
+  Instruct render no tools, so their catalog entries carry no tool options or outputs (`callsTools: false`).
 
   Two fixes came with this:
   - `NFKMLXDecoderBackend` (Qwen3.5, Qwen4-Exp) now splits the reasoning chain out of
@@ -1869,4 +1922,5 @@ attention and feed-forward.
   `NFKMLXDecoderBackendTests.testAToolLoopRunsOnTheDecoderBackendAndReadsItsCall`, in which three
   added tokens spell a whole Hermes call, so a scripted forward writes a real one and a full
   `NFKToolLoop` runs. Released-weight loops: `NFKMLXToolCallingLiveTests` on Qwen3-1.7B, Qwen3.5-2B,
-  and gpt-oss-20b.
+  gpt-oss-20b, Phi-4-multimodal, and Mistral Small 3 (quantized to 4 bits at load, since its 47 GB of
+  bfloat16 weights exceed this machine's 32 GB).

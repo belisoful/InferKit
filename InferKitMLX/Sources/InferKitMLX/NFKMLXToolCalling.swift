@@ -20,14 +20,16 @@ import InferKit
 /// - ``hermes``: `<tool_call>{"name": …, "arguments": {…}}</tool_call>`, Qwen2.5, Qwen3, Qwen3-VL,
 ///   and Granite 4.
 /// - ``qwenXML``: `<tool_call><function=name><parameter=key>value</parameter></function></tool_call>`,
-///   Qwen3.5, Qwen4, and Qwen3-Coder. A value is read by its parameter's schema type.
+///   Qwen3.5, Qwen4, Qwen3-Coder, and Nemotron 3 Nano. A value is read by its parameter's schema type.
 /// - ``gemma``: `<|tool_call>call:name{key:<|"|>value<|"|>}<tool_call|>`, Gemma 4.
 /// - ``harmony``: a `commentary` message addressed `to=functions.name`, gpt-oss.
 /// - ``deepSeek``: the `<｜tool▁call▁begin｜>` blocks of DeepSeek V3 and later.
-/// - ``mistral``: `[TOOL_CALLS]` followed by a JSON list, or by `name[ARGS]{…}`.
+/// - ``mistral``: `[TOOL_CALLS]` followed by a JSON list, or by `name[ARGS]{…}`, Mistral Small 3.
 /// - ``granite``: `<|tool_call|>` followed by a JSON list, Granite 3.
 /// - ``llama``: a bare `{"name": …, "parameters": {…}}` reply, Llama 3.1 and later.
-/// - ``nemotron``: `<TOOLCALL>[{"name": …, "arguments": {…}}]</TOOLCALL>`, Nemotron-H.
+/// - ``nemotron``: `<TOOLCALL>[{"name": …, "arguments": {…}}]</TOOLCALL>`, Nemotron Nano 2.
+/// - ``phi``: `<|tool_call|>[{"name": …, "arguments": {…}}]<|/tool_call|>`, Phi-4-mini and
+///   Phi-4-multimodal.
 ///
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXToolCallFormat)
@@ -51,7 +53,18 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
     @objc public static let llama = NFKMLXToolCallFormat("llama")
     @objc public static let nemotron = NFKMLXToolCallFormat("nemotron")
 
-    static let all = [hermes, qwenXML, gemma, harmony, deepSeek, mistral, granite, llama, nemotron]
+    /// Phi-4-mini's syntax: one JSON list of `{"name": …, "arguments": {…}}` calls between
+    /// `<|tool_call|>` and `<|/tool_call|>`, the release's own added tokens.
+    ///
+    /// @discussion The release's chat template renders no past call, so detection never returns it; the
+    /// Phi-4-multimodal backend takes it by default. A call written in the OpenAI shape,
+    /// `{"type": "function", "function": {…}}`, is read from its `function` object. A reply that holds no
+    /// such span and lists its calls after `functools`, the form the Phi cookbook's Ollama template and
+    /// vLLM's Phi-4-mini template instruct, is read from that list, with the text before it as the
+    /// content. Introduced in InferKit 0.4.0.
+    @objc public static let phi = NFKMLXToolCallFormat("phi")
+
+    static let all = [hermes, qwenXML, gemma, harmony, deepSeek, mistral, granite, llama, nemotron, phi]
 
     /// The format a release's chat template writes past calls in, or nil where it renders none.
     ///
@@ -68,6 +81,8 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         if template.contains("<TOOLCALL>") { return nemotron }
         if template.contains("<tool_call>") { return hermes }
         if template.contains("<|python_tag|>") { return llama }
+        // Llama 3.2's small releases drop `<|python_tag|>` and write a past call as a bare JSON reply.
+        if template.contains(#""parameters": "#) && template.contains(#"{"name": ""#) { return llama }
         return nil
     }
 
@@ -97,6 +112,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         case .granite: return ["<|tool_call|>"]
         case .llama: return ["<|python_tag|>"]
         case .nemotron: return ["<TOOLCALL>", "</TOOLCALL>"]
+        case .phi: return ["<|tool_call|>", "<|/tool_call|>"]
         default: return []
         }
     }
@@ -135,6 +151,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
                 return (NFKJinjaOrderedJSON.parse(trimmed) as? [Any])?.compactMap { call(fromJSON: $0) }.nilIfEmpty
                     ?? call(fromUnreadJSON: trimmed).map { [$0] }
             }
+        case .phi: return readPhi(reply)
         default: return readHermes(reply)
         }
     }
@@ -370,6 +387,31 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         return (String(reply[..<start.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines), calls)
     }
 
+    private func readPhi(_ reply: String) -> (content: String, calls: [Call]) {
+        let tagged = readSpans(reply, open: "<|tool_call|>", close: "<|/tool_call|>") { body in
+            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            return phiCalls(NFKJinjaOrderedJSON.parse(trimmed)).nilIfEmpty ?? call(fromUnreadJSON: trimmed).map { [$0] }
+        }
+        guard tagged.calls.isEmpty, let marker = reply.range(of: "functools[") else { return tagged }
+        let listText = String(reply[reply.index(before: marker.upperBound)...])
+        let calls = phiCalls(NFKJinjaOrderedJSON.parseLeading(listText))
+        guard !calls.isEmpty else { return tagged }
+        return (String(reply[..<marker.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines), calls)
+    }
+
+    /// The calls a Phi-4-mini list holds, each a call object or one wrapped as `{"type": "function",
+    /// "function": {…}}`. A lone object is a list of one.
+    private func phiCalls(_ value: Any?) -> [Call] {
+        let entries = value as? [Any] ?? value.map { [$0] } ?? []
+        return entries.compactMap { entry in
+            if let function = (entry as? NFKJinjaOrderedObject)?.pairs.first(where: { $0.0 == "function" })?.1
+                as? NFKJinjaOrderedObject {
+                return call(fromJSON: function)
+            }
+            return call(fromJSON: entry)
+        }
+    }
+
     private func readLlama(_ reply: String) -> (content: String, calls: [Call]) {
         let body = reply.replacingOccurrences(of: "<|python_tag|>", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard body.hasPrefix("{"), let call = call(fromJSON: NFKJinjaOrderedJSON.parse(body)) ?? call(fromUnreadJSON: body) else {
@@ -500,6 +542,87 @@ enum NFKMLXToolCalling {
         return .jinja(template: template)
     }
 
+    /// The template a Mistral release reads tools through, written to `mistral_common`'s v7 instruct
+    /// encoding: each system turn in place, the declarations in `[AVAILABLE_TOOLS]` before the last run
+    /// of user turns, consecutive user turns joined by a blank line inside one `[INST]`, each call list
+    /// after `[TOOL_CALLS]` as `{"name", "arguments", "id"}` objects, and each answer in `[TOOL_RESULTS]`
+    /// under its call's id.
+    static let mistralToolTemplate = #"""
+        {%- set ns = namespace(last_user=-1) %}
+        {%- for message in messages %}
+            {%- if message.role == 'user' and (loop.first or messages[loop.index0 - 1].role != 'user') %}
+                {%- set ns.last_user = loop.index0 %}
+            {%- endif %}
+        {%- endfor %}
+        {{- bos_token }}
+        {%- for message in messages %}
+            {%- if message.role == 'system' %}
+                {{- '[SYSTEM_PROMPT]' + message.content + '[/SYSTEM_PROMPT]' }}
+            {%- elif message.role == 'user' %}
+                {%- if loop.first or messages[loop.index0 - 1].role != 'user' %}
+                    {%- if tools and loop.index0 == ns.last_user %}
+                        {{- '[AVAILABLE_TOOLS]' + (tools | tojson) + '[/AVAILABLE_TOOLS]' }}
+                    {%- endif %}
+                    {{- '[INST]' + message.content }}
+                {%- else %}
+                    {{- '\n\n' + message.content }}
+                {%- endif %}
+                {%- if loop.last or messages[loop.index0 + 1].role != 'user' %}
+                    {{- '[/INST]' }}
+                {%- endif %}
+            {%- elif message.role == 'assistant' %}
+                {%- if message.content %}
+                    {{- message.content }}
+                {%- endif %}
+                {%- if message.tool_calls %}
+                    {{- '[TOOL_CALLS][' }}
+                    {%- for call in message.tool_calls %}
+                        {%- set arguments = call.function.arguments %}
+                        {{- '{"name": ' + (call.function.name | tojson) + ', "arguments": ' }}
+                        {%- if arguments is string %}
+                            {{- arguments }}
+                        {%- else %}
+                            {{- arguments | tojson }}
+                        {%- endif %}
+                        {{- ', "id": ' + (call.id | tojson) + '}' }}
+                        {%- if not loop.last %}
+                            {{- ', ' }}
+                        {%- endif %}
+                    {%- endfor %}
+                    {{- ']' }}
+                {%- endif %}
+                {{- eos_token }}
+            {%- elif message.role == 'tool' %}
+                {{- '[TOOL_RESULTS]' + message.tool_call_id + '[TOOL_CONTENT]' + message.content + '[/TOOL_RESULTS]' }}
+            {%- endif %}
+        {%- endfor %}
+        """#
+
+    /// Whether a release's own template is a Mistral v7 instruct template that renders no tools while
+    /// its vocabulary holds the v7 tool tokens: Mistral Small 3, whose tools `mistral_common` encodes.
+    static func takesMistralToolTemplate(_ template: String, specialTokens: [String: Int]) -> Bool {
+        template.contains("[SYSTEM_PROMPT]") && template.contains("[INST]")
+            && NFKMLXToolCallFormat.detected(inChatTemplate: template) == nil
+            && specialTokens["[AVAILABLE_TOOLS]"] != nil && specialTokens["[TOOL_RESULTS]"] != nil
+    }
+
+    /// The template a tool request renders through on a release ``takesMistralToolTemplate(_:specialTokens:)``
+    /// accepts: ``mistralToolTemplate`` with the release's begin and end markers. Any other template stands.
+    static func mistralToolTemplate(replacing chosen: NFKMLXChatTemplate, for request: NFKInferenceRequest,
+                                    specialTokens: [String: Int]) -> NFKMLXChatTemplate {
+        guard carriesTools(request), case .jinja(let template, let bosToken, let eosToken) = chosen,
+              takesMistralToolTemplate(template, specialTokens: specialTokens) else { return chosen }
+        return .jinja(template: mistralToolTemplate, bosToken: bosToken, eosToken: eosToken)
+    }
+
+    /// The id a Mistral release reads for a call: nine letters and digits, the last nine of the id's own,
+    /// padded with leading zeros where it has fewer. A call and its answer map to the same id.
+    static func mistralCallIdentifier(_ identifier: String) -> String {
+        let alphanumerics = identifier.unicodeScalars.filter { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+        let tail = String(String.UnicodeScalarView(alphanumerics.suffix(9)))
+        return String(repeating: "0", count: max(0, 9 - tail.count)) + tail
+    }
+
     /// The format a request names, or the one `template` shows.
     static func format(for request: NFKInferenceRequest, template: String?) -> NFKMLXToolCallFormat? {
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
@@ -559,9 +682,31 @@ enum NFKMLXToolCalling {
     /// its text; an assistant turn this backend wrote gets its reasoning back under
     /// `reasoning_content` and, without content, `thinking`, which gpt-oss reads. harmony renders
     /// one call per assistant message, so a turn with several becomes one message per call, each
-    /// followed by its answer.
+    /// followed by its answer. The ``NFKMLXToolCallFormat/mistral`` format takes each id through
+    /// ``mistralCallIdentifier(_:)``.
     static func templateMessages(_ messages: [[String: Any]], format: NFKMLXToolCallFormat?,
                                  source: String) -> [[String: Any]] {
+        let prepared = preparedMessages(messages, format: format, source: source)
+        return format == .mistral ? prepared.map(withMistralIdentifiers) : prepared
+    }
+
+    private static func withMistralIdentifiers(_ message: [String: Any]) -> [String: Any] {
+        var mapped = message
+        if let identifier = message["tool_call_id"] as? String {
+            mapped["tool_call_id"] = mistralCallIdentifier(identifier)
+        }
+        if let calls = message["tool_calls"] as? [[String: Any]] {
+            mapped["tool_calls"] = calls.map { call in
+                var renamed = call
+                renamed["id"] = mistralCallIdentifier(call["id"] as? String ?? "")
+                return renamed
+            }
+        }
+        return mapped
+    }
+
+    private static func preparedMessages(_ messages: [[String: Any]], format: NFKMLXToolCallFormat?,
+                                         source: String) -> [[String: Any]] {
         var prepared: [[String: Any]] = []
         var placed = Set<String>()
         for (index, message) in messages.enumerated() {

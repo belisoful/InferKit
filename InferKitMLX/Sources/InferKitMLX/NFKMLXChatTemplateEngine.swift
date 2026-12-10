@@ -45,7 +45,7 @@ enum NFKJinjaJSON {
             return container("{", "}", members(map, style: style, depth: depth), style: style, depth: depth)
         case .namespace(let object):
             return container("{", "}", members(NFKJinjaMap(object.attributes), style: style, depth: depth), style: style, depth: depth)
-        case .macro: return "null"
+        case .macro, .function: return "null"
         }
     }
 
@@ -240,18 +240,23 @@ final class NFKJinjaParser {
             let precedingTag = index > 0 ? tags[index - 1] : nil
             let followingTag = index < tags.count ? tags[index] : nil
             var text = trimmed[index]
+            // A literal starts a source line at the template's start or after the newline that a
+            // preceding block's `trim_blocks` removes, as Jinja's lexer tracks it.
+            var startsLine = index == 0
             if let tag = precedingTag {
                 if tag.trimRight {
                     text = stripLeadingWhitespace(text)
                 } else if tag.kind == .block {
+                    let untrimmed = text
                     text = stripOneLeadingNewline(text)
+                    startsLine = text != untrimmed
                 }
             }
             if let tag = followingTag {
                 if tag.trimLeft {
                     text = stripTrailingWhitespace(text)
                 } else if tag.kind == .block {
-                    text = stripTrailingLineIndent(text, isFirstLiteral: index == 0)
+                    text = stripTrailingLineIndent(text, startsLine: startsLine)
                 }
             }
             trimmed[index] = text
@@ -291,18 +296,19 @@ final class NFKJinjaParser {
         return text
     }
 
-    /// `lstrip_blocks` strips a block tag's line indentation — the spaces and tabs between the tag and
-    /// the preceding newline. It acts only when the tag begins a source line, so a trailing whitespace
-    /// run that follows content on the same line (no newline before it) is left intact.
-    private static func stripTrailingLineIndent(_ text: String, isFirstLiteral: Bool) -> String {
+    /// `lstrip_blocks` strips a block or comment tag's line indentation: the spaces and tabs between
+    /// the tag and the preceding newline. It acts only when the tag begins a source line, so a trailing
+    /// whitespace run that follows content on the same line (no newline before it) is left intact.
+    /// A literal of spaces and tabs alone begins a line when `startsLine` says so: at the template's
+    /// start, or where the preceding block's `trim_blocks` removed the newline.
+    private static func stripTrailingLineIndent(_ text: String, startsLine: Bool) -> String {
         let characters = Array(text)
         var start = characters.count
         while start > 0, characters[start - 1] == " " || characters[start - 1] == "\t" {
             start -= 1
         }
         if start == 0 {
-            // The whole literal is spaces/tabs: only a template-leading indent counts as a line start.
-            return isFirstLiteral ? "" : text
+            return startsLine ? "" : text
         }
         if characters[start - 1] == "\n" || characters[start - 1] == "\r" {
             return String(characters[0 ..< start])
