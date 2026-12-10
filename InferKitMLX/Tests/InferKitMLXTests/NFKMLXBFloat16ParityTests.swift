@@ -3991,6 +3991,29 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         assertRoundingPlacement("flux2", endToEnd: rows, isolated: rows)
     }
 
+    // The FLUX 3 Image Klein transformer at `run_reference.py flux3`'s tiny configuration (per-mode blocks,
+    // the flow-map target embedder, two references), at bf16 against diffusers at bf16 (`IK_DIT_DTYPE`).
+    // The record's CFG `base` model runs outside the input-rounding hook, so only the hooked model's two
+    // velocities are seams.
+    func testFlux3TransformerInBFloat16MatchesTheBFloat16Reference() throws {
+        try requireMLXRuntime()
+        let (bf16, f32, weights) = try tinyDiT("flux3")
+        func input(_ key: String) throws -> MLXArray { try XCTUnwrap(bf16[key], "no \(key)").asType(.bfloat16) }
+        let net = NFKMLXFlux3TransformerNet(.tiny)
+        try NFKMLXWeights.apply(weights, to: net)
+        let imageIds = try XCTUnwrap(bf16["img_ids"]), textIds = try XCTUnwrap(bf16["txt_ids"])
+        let output = net(try input("hidden"), encoderHidden: try input("encoder"), timestep: try input("timestep"),
+                         imageIds: imageIds, textIds: textIds, conditionHidden: try input("references"),
+                         conditionIds: try XCTUnwrap(bf16["cond_ids"]), targetTimestep: try input("target"))
+        let plain = net(try input("hidden"), encoderHidden: try input("encoder"), timestep: try input("timestep"),
+                        imageIds: imageIds, textIds: textIds, targetTimestep: try input("target"))
+        eval(output, plain)
+        let rows = try seams([("velocity", output), ("velocity without references", plain)],
+                             bf16: bf16, f32: f32, keys: ["output", "plain"])
+        report("flux3", rows)
+        assertRoundingPlacement("flux3", endToEnd: rows, isolated: rows)
+    }
+
     func testQwenImageTransformerInBFloat16MatchesTheBFloat16Reference() throws {
         try requireMLXRuntime()
         let (bf16, f32, _) = try tinyDiT("qwenimage21")
