@@ -7900,11 +7900,21 @@ def run_gemma4_thinking_real(image, checkpoint):
     closed = int(closes[0])
     steps = sorted(set(range(min(8, len(reply)))) | {step for step in range(closed, closed + 8) if step < len(reply)})
     response = tokenizer.decode(reply, skip_special_tokens=False)
-    # The schema's own expression, read as transformers' parse_response reads an `x-regex` node.
-    match = re.search(tokenizer.response_schema["x-regex"], response, flags=re.DOTALL)
+    # The schema's own expression, read as transformers' parse_response reads an `x-regex` node. A transformers
+    # that reads the release's `response_template` exposes no `response_schema`, so the release's file supplies it.
+    schema = getattr(tokenizer, "init_kwargs", {}).get("response_schema")
+    if schema is None:
+        with open(os.path.join(checkpoint, "tokenizer_config.json"), encoding="utf-8") as handle:
+            schema = json.load(handle).get("response_schema")
+    if schema is None:
+        raise SystemExit("the release's tokenizer_config.json carries no response_schema")
+    match = re.search(schema["x-regex"], response, flags=re.DOTALL)
     thinking, content = match.group("thinking") or "", match.group("content") or ""
     try:
-        parsed = tokenizer.parse_response(response)
+        try:
+            parsed = tokenizer.parse_response(response, prefix=text)
+        except TypeError:
+            parsed = tokenizer.parse_response(response)
     except Exception as error:
         parsed = None
         print(f"  parse_response did not run ({error!r}); the schema's expression stands alone")
