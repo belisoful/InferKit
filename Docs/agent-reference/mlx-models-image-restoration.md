@@ -17,7 +17,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   saves the net's params in PyTorch layout, reloads through the transpose, and confirms the forward
   matches. Adds the `MLXNN` product of `mlx-swift` to the target. Reference parity against the general
   ×4 release (cosine 0.9999947) and the anime release, a six-block generator where the general one has
-  twenty-three (0.9999956). The two later releases run a different generator: `SRVGGNetCompact`
+  twenty-three (0.9999956). A release that unshuffles its input (×2 by 2, ×1 by 4) reflect-pads the bottom
+  and right to a multiple of the unshuffle and crops the output to `side · scale`, as `RealESRGANer`'s
+  `mod_pad` does, so an odd side runs. The backend carries an input's alpha through the network's own
+  resize of it (`carriesAlpha`), and so do the other restorers, the colorizers, and AdaIN. The two later releases run a different generator: `SRVGGNetCompact`
   (`NFKRealESRGANCompactNet`, `NFKMLXRealESRGANVariant.generalX4V3` / `.animeVideoV3`) is a flat body of
   3×3 convolutions each followed by a per-channel PReLU, then one pixel shuffle plus a nearest-neighbor
   residual, with no RRDB blocks at all. The reference holds the whole stack in one `nn.ModuleList`, so
@@ -45,7 +48,12 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   0.527 against that record). `NFKMLXNAFNetVariant` (`.sidd`/`.goPro`/`.reds`/`.siddWidth64`/`.goProWidth64`)
   selects the geometry from Objective-C.
   The channel layer norms use basicsr's epsilon of 1e-6, and the forward zero-pads to a multiple of 16 and
-  crops back, as the reference's `check_image_size` does.
+  crops back, as the reference's `check_image_size` does. The GoPro, REDS, and GoPro width-64 test
+  configurations run `NAFNetLocal`, and so does the backend for those releases (`localPoolingBase` 384):
+  each channel attention averages over a window of 384 pixels at the first level, halved per level, the
+  map's edge replicated (an integral image, `NFKNAFBlock.pooled`), and pools globally where the window
+  covers the map. SIDD runs `NAFNet`'s global pool. The parity records feed 256² plates, where the window
+  covers the map, so they are unchanged. Each release's backend reports its own registry name.
   **Customization ships** at `full` (`NFKMLXNAFNetTraining.swift`), measured against megvii-research/NAFNet's
   basicsr at 2b4af71 (`run_reference.py nafnet_training`) on the released SIDD width-32 denoiser.
   - `NFKMLXNAFNet.fineTune` trains every parameter on degraded and clean pairs `[N, H, W, 3]`, with
@@ -84,6 +92,9 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   released big-lama (inpainted cosine 0.9999999999997, mean |difference| 5.9e-8). The convolutions
   reflection-pad, as the reference's `padding_mode='reflect'` does; edge padding instead scores 0.99857
   / mean 0.00503, so the approximation this model shipped with was a real defect, measured both ways.
+  The backend binarizes the mask (`> 0`), pads the plate and the mask to a multiple of 8 by mirroring with
+  the edge repeated (`pad_img_to_modulo`'s symmetric `np.pad`), and crops the result
+  (`inpaintAnySize`).
 - `NFKMLXStyleTransfer` (`@objc`) — a real single-forward stylizer: Johnson et al.'s `TransformerNet`
   (three downsampling convs → five residual blocks → two nearest-upsample convs → output conv, each
   instance-normalized) in `MLXNN`, run through `NFKMLXModuleBackend` (image → stylized image at input
@@ -136,7 +147,11 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   truncated prefix. The encoder and the decoder ship as separate files, so the factory takes both URLs,
   and a decoder trained through a wrapper module carries a `net.` prefix the loader strips. Run through
   `NFKMLXModuleBackend`: the content image is `NFKInputImage`, the style image is `NFKInputControl`, and
-  the core's `NFKParameterStrength` blends the normalized features against the content's own. The plate
+  the core's `NFKParameterStrength` blends the normalized features against the content's own. Both images
+  are resized as `test.py`'s `transforms.Resize(512)` resizes them (the shorter side to 512, Pillow's
+  bilinear filter), so the output's shorter side is 512. The registry hands over the decoder's URL alone;
+  `encoderURL(forDecoderAt:)` finds `vgg_normalised.pth` beside it or in the URL cache and throws when
+  neither holds it, since a random encoder stylizes nothing. The catalog's source lists only the decoder. The plate
   reaches the encoder unnormalized because the released VGG's first 1×1 convolution carries the
   normalization. The seam that decides parity is the variance: the reference reads `Tensor.var`, whose
   default correction is 1, so a population variance shifts every feature by `sqrt(n / (n − 1))`.
@@ -178,8 +193,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   modulates the generator with a learned scale and shift weighted by the fidelity `w` — 0 is full
   generative quality, 1 keeps the degraded input's detail. Run through `NFKMLXModuleBackend` (aligned
   face → restored face at the model resolution). `photoBackendWithFidelity:weightsURL:` takes a whole
-  Photograph: it detects every face, aligns each to the reference's five-point 512 template, restores
-  it, and composites the result back through the inverse transform with a feathered edge. Detection and
+  Photograph: it detects every face, skips one whose eye distance is under 5 pixels (the reference's
+  `eye_dist_threshold`), aligns each to the reference's five-point 512 template on the reference's gray
+  border (BGR 135, 133, 132), restores it, and composites the result back through the inverse transform
+  with a feathered edge. Detection and
   alignment are `NFKMLXFaceAlignment`, built on **Vision** — no weights, no download, no third-party
   code, which is the rule the core applies to its own backends. It is not facexlib's RetinaFace, so a
   crop here is not byte-identical to the reference pipeline's and a restored photograph differs slightly
@@ -190,8 +207,12 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   a contour rather than a point, so an eye is its centroid, the nose is the lowest point of its contour,
   and the mouth corners are the outer lip's extremes in x. An image with no detectable face passes
   through unchanged. The detector is selectable and defaults to RetinaFace, the reference
-  pipeline's own, so the crop is the crop facexlib produces; `photoBackendWithFidelity:weightsURL:
-  detectorWeightsURL:` takes its 1.7 MB checkpoint. `NFKMLXVisionFaceDetector` is the alternative when
+  pipeline's own, which reads the photograph with its shorter side at 640 (`INTER_AREA` down,
+  `INTER_LINEAR` up, `NFKMLXScaledFaceDetector`) as `get_face_landmarks_5(resize=640)` does;
+  `photoBackendWithFidelity:weightsURL:detectorWeightsURL:` takes its 1.7 MB checkpoint. The crop stays
+  close to facexlib's without matching it: the similarity is a least-squares fit where facexlib runs
+  LMEDS, the warp is CoreGraphics', and the reference's enlargement of a photograph under 512 and its
+  face-parsing paste mask are not run. `NFKMLXVisionFaceDetector` is the alternative when
   a download-free path matters more than matching the reference. They disagree measurably — on the validation portrait, box IoU
   0.65 and a worst landmark disagreement of 15.7 px over a 960×1200 frame — so the choice changes the
   restoration, and `NFKMLXFaceAlignmentTests` records that number rather than describing it.
@@ -248,8 +269,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
 - `NFKMLXSwinIR` (`@objc`) — real transformer super-resolution: SwinIR (shallow-feature conv → residual
   Swin Transformer blocks → pixel-shuffle upsampler) in `MLXNN`, with real window attention — window
   partition/reverse, cyclic shift with the standard attention mask, and a relative-position bias table
-  gathered by a precomputed index. Run through `NFKMLXModuleBackend`; the input side must be a multiple
-  of the window size. `+register` under `swinir-x4`. Reference parity against JingyunLiang's own
+  gathered by a precomputed index. Run through `NFKMLXModuleBackend`; `upscaleAnySize` pads the bottom
+  and right by mirroring to `(side / window + 1) · window`, as `main_test_swinir.py` does, and crops the
+  output to `side · scale`. Each variant's backend reports its own registry name. `+register` under
+  `swinir-x4`. Reference parity against JingyunLiang's own
   `network_swinir.py` on the released `001_classicalSR_DIV2K_s48w8_SwinIR-M_x4` (cosine 0.99986, mean
   pixel |difference| 0.0037). The input is **RGB-mean centered** — the reference subtracts
   `(0.4488, 0.4371, 0.4040)`, scales by `img_range`, and restores it at the end; leaving that out was
@@ -295,6 +318,8 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   builds with a two-axis gather over a zero-padded map. `NFKMLXHATVariant` selects the geometry
   (`.base` and `.realWorld` are 6 groups of 6 blocks at 180 channels, `.large` is 12 groups), and the
   released checkpoints carry their tensors under `params_ema`, which the native reader already unwraps.
+  The backend reflect-pads the bottom and right to a multiple of the 16-wide window and crops the output
+  (`upscaleAnySize`), as the reference's `pre_process` and `post_process` do.
   The trap is the overlapping relative-position index: the reference's own arithmetic leaves NEGATIVE
   entries in that table and PyTorch reads a negative index from the end of the tensor. The raw values
   span exactly the table size, so the port takes the index modulo `(window + overlap window − 1)²` and
@@ -322,8 +347,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   `Tools/colorizer-to-safetensors/convert.py` performs the complete `nn.Sequential` rename and the
   ConvTranspose axis swap (`[in,out,kH,kW]` → `[out,in,kH,kW]`), so the release loads directly —
   no remap is left to Swift. `+register` under `colorizer-eccv16`. Reference parity against the
-  released eccv16 (ab cosine 0.9999999998, colorized sRGB cosine 0.9999971). The L and ab resampling is
-  bilinear, as the reference's `nn.Upsample` is: nearest neighbour scored the ab prediction at 0.96, so
+  released eccv16 (ab cosine 0.9999999998, colorized sRGB cosine 0.9999971). The photograph is resized
+  to 256 × 256 with Pillow's bicubic filter, as `resize_img` does, and the network reads that image's
+  lightness. The ab resampling back is bilinear, as the reference's `nn.Upsample` and
+  `postprocess_tens` are: nearest neighbour scored the ab prediction at 0.96, so
   this was a real defect. `abPrediction` exposes the network's output before the lightness
   goes back, so a parity failure says network or Lab conversion.
   `NFKMLXSiggraphColorizer` is the second released colorizer — a separate network, not a
@@ -339,9 +366,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   `colorizers.s3.us-east-2.amazonaws.com/siggraph17-df00044c.pth`, converted with
   `Tools/colorizer-to-safetensors --passthrough` (the eccv16 rename does not apply). With an empty
   hint it colorizes automatically. The backend reads a hint image under `hintKey` (its CIELAB ab is
-  the hint) and a grayscale mask under `hintMaskKey`; the hint is multiplied by the mask, a hint with
-  no mask applies everywhere, and both resample to the photo by nearest neighbor so a single hinted
-  pixel keeps its color. Forward, Lab math, bin softmax, hint gating, and round-trip tested.
+  the hint) and a grayscale mask under `hintMaskKey`; a hint with no mask applies everywhere. The network
+  runs on the 256 × 256 Pillow-bicubic resize, as the eccv16 path does. The hint and the mask reduce to
+  that grid by area: a cell is hinted where any of its pixels is, and its ab is the mask-weighted mean,
+  so a single hinted pixel keeps its color. The predicted ab resizes back to the photograph bilinear. Forward, Lab math, bin softmax, hint gating, and round-trip tested.
   **Customization ships** at `full` for both (`NFKMLXColorizerTraining.swift`,
   `NFKMLXSiggraphColorizerTraining.swift`).
   - ECCV-16 trains as the `caffe` branch of richzhang/colorization at a1642d6 does (`train/`,
@@ -418,7 +446,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   without Any Checkerboard Artifacts": a replication pad of (1, 0, 1, 0) then a 2×2 average pool at
   stride 1. Lightness comes from the caller's own image at full resolution and only chroma is
   predicted, so luminance is preserved exactly, the convention the two older colorizers here follow;
-  the model normalizes its three-channel input with ImageNet statistics inside its own forward.
+  the model normalizes its three-channel input with ImageNet statistics inside its own forward. The
+  backend prepares the input as the inference script does: the photograph resized bilinear to 512, the
+  lightness of that resize as a gray image, and the predicted chroma resized back by nearest neighbor
+  (`F.interpolate`'s default).
   `NFKMLXDDColorVariant` (`.modelscope`, `.paper`, `.artistic`) selects the release, and every factory
   honors it: `backendWithWeightsURL:error:`, `backendWithVariant:weightsURL:error:`, the two download
   peers, and the two async peers. It runs through the shared `NFKMLXModuleBackend` (`NFKInputImage`

@@ -135,14 +135,28 @@ public final class NFKMLXDeepLabNet: Module {
         return (classifier(head(aspp(fourth))), auxiliary(third))
     }
 
+    /// The shorter side the release's `SemanticSegmentation` preset resizes every image to.
+    static let presetSize = 520
+
     /// Segments a bridged image `[H, W, 3]` (`0...1`), returning a grayscale label map `[H, W, 1]` whose
     /// value is the class index scaled to `0...1`.
+    ///
+    /// @discussion The release's preset resizes the image with Pillow's bilinear filter until its
+    /// shorter side is 520, and the network resizes its logits to that input bilinearly. The logits then
+    /// resize to the image's own size before each pixel takes its label, so no label is interpolated.
     func segment(_ image: MLXArray) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
-        let scores = logits(Self.normalized(image).reshaped([1, height, width, 3]))
-        // The reference upsamples the logits, then takes the label; taking the label first would
-        // quantize before the interpolation and blur class boundaries into nonexistent classes.
-        let full = NFKMLXResample.resizeBilinear(scores, height: height, width: width)
+        let shorter = min(height, width), longer = max(height, width)
+        let scaledLonger = max(Int(Double(Self.presetSize) * Double(longer) / Double(shorter)), 1)
+        let presetHeight = height <= width ? Self.presetSize : scaledLonger
+        let presetWidth = height <= width ? scaledLonger : Self.presetSize
+        let resized = NFKMLXImagePreparation.pillowResized(image, height: presetHeight, width: presetWidth,
+                                                           filter: .bilinear)
+        let scores = logits(Self.normalized(resized).reshaped([1, presetHeight, presetWidth, 3]))
+        var full = NFKMLXResample.resizeBilinear(scores, height: presetHeight, width: presetWidth)
+        if presetHeight != height || presetWidth != width {
+            full = NFKMLXResample.resizeBilinear(full, height: height, width: width)
+        }
         // The classifier's own width, which a retargeted checkpoint sets when a factory loads it.
         let normalized = full.argMax(axis: -1).asType(.float32) / Float(max(full.dim(-1) - 1, 1))
         return normalized.reshaped([height, width, 1])

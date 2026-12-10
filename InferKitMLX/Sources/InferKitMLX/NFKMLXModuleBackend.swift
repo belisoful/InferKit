@@ -5,6 +5,7 @@
 
 import Foundation
 import CoreGraphics
+import Metal
 import InferKit
 import MLX
 
@@ -22,6 +23,11 @@ import MLX
 /// layout or normalization does that reshaping itself. Because a Swift closure over `MLXArray` is
 /// not representable in Objective-C, this backend is constructed from Swift; an Objective-C consumer
 /// still drives it through the `NFKInferenceBackend` protocol.
+///
+/// An image with an alpha channel reads as its stored color with the alpha dropped, as Pillow's
+/// `convert("RGB")` and OpenCV's `imread` read it: a transparent pixel keeps its color where the image
+/// stores one. A backend built with `carriesAlpha` returns the input's alpha on its three-channel
+/// output, resampled to the output's size.
 @objc(NFKMLXModuleBackend)
 public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
 
@@ -36,20 +42,26 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
     private let ready: Bool
     private let forwardInputKeys: Set<String>
     private let forwardParameterKeys: Set<String>
+    private let carriesAlpha: Bool
 
     /// - Parameters:
     ///   - identifier: The value reported by `backendIdentifier`.
     ///   - isReady: Whether the model's weights are already loaded. A closure that lazily loads on
     ///     first call passes `true`; one that needs an explicit load step passes `false` and the
     ///     consumer loads before submitting work.
+    ///   - carriesAlpha: Whether a three-channel output takes the input image's alpha. An image
+    ///     restorer passes `true`; a model whose output is a map of the image leaves it `false`, and
+    ///     its output is opaque.
     ///   - forward: Maps an input image tensor to an output image tensor.
     public init(identifier: String = "mlx-module",
                 isReady: Bool = true,
+                carriesAlpha: Bool = false,
                 forward: @escaping Forward) {
         self.identifier = identifier
         self.ready = isReady
         self.forwardInputKeys = []
         self.forwardParameterKeys = []
+        self.carriesAlpha = carriesAlpha
         self.lifecycle = NFKMLXLifecycle({ image, _ in forward(image) })
         super.init()
     }
@@ -59,6 +71,7 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
     /// - Parameters:
     ///   - identifier: The value reported by `backendIdentifier`.
     ///   - isReady: Whether the model's weights are already loaded.
+    ///   - carriesAlpha: Whether a three-channel output takes the input image's alpha.
     ///   - forwardInputKeys: The request inputs `requestForward` reads beyond `NFKInputImage`, such
     ///     as a style image under `NFKInputControl`. They join `supportedInputKeys`.
     ///   - forwardParameterKeys: The request parameters `requestForward` reads, such as
@@ -66,6 +79,7 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
     ///   - requestForward: Maps an input image tensor and its request to an output image tensor.
     public init(identifier: String = "mlx-module",
                 isReady: Bool = true,
+                carriesAlpha: Bool = false,
                 forwardInputKeys: Set<String> = [],
                 forwardParameterKeys: Set<String> = [],
                 requestForward: @escaping RequestForward) {
@@ -73,6 +87,7 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
         self.ready = isReady
         self.forwardInputKeys = forwardInputKeys
         self.forwardParameterKeys = forwardParameterKeys
+        self.carriesAlpha = carriesAlpha
         self.lifecycle = NFKMLXLifecycle(requestForward)
         super.init()
     }
@@ -149,9 +164,12 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let job = NFKInferenceJob()
         let lifecycle = self.lifecycle
+        let carriesAlpha = self.carriesAlpha
         Task.detached(priority: .userInitiated) {
             do {
-                let cgImage = try lifecycle.withState { try NFKMLXModuleBackend.run(request, forward: $0) }
+                let cgImage = try lifecycle.withState {
+                    try NFKMLXModuleBackend.run(request, carriesAlpha: carriesAlpha, forward: $0)
+                }
                 job.finish(with: NFKInferenceResult(outputs: [NFKOutputImage: cgImage]))
             } catch {
                 job.finish(withError: error as NSError)
@@ -160,15 +178,49 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
         return job
     }
 
-    private static func run(_ request: NFKInferenceRequest, forward: RequestForward) throws -> CGImage {
+    private static func run(_ request: NFKInferenceRequest, carriesAlpha: Bool,
+                            forward: RequestForward) throws -> CGImage {
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
-        // Through the shared bridge, which accepts a CGImage or an MTLTexture as the input image.
-        let input = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let source = try storedColor(of: value)
+        let input = NFKMLXImageBridge.tensor(rgba: source.color, width: source.width, height: source.height,
+                                             channels: 3)
         let output = forward(input, request)
         eval(output)
-        return try NFKMLXImageBridge.cgImage(from: output, options: NFKMLXImageOptions())
+        var result = try NFKMLXImageBridge.rgbaBytes(from: output)
+        if carriesAlpha, let alpha = source.alpha, output.dim(-1) == 3 {
+            let resized = NFKMLXImagePreparation.pillowResized(plane: alpha, width: source.width,
+                                                               height: source.height, toWidth: result.width,
+                                                               toHeight: result.height)
+            for pixel in resized.indices {
+                result.bytes[pixel * 4 + 3] = resized[pixel]
+            }
+        }
+        return try NFKMLXImageBridge.cgImage(rgba: result.bytes, width: result.width, height: result.height,
+                                             options: NFKMLXImageOptions())
+    }
+
+    /// The input image's color with its alpha dropped, and its alpha plane when any pixel is not opaque.
+    ///
+    /// @discussion
+    /// - `CGImage` or `CVPixelBuffer` with alpha → the color `NFKMLXImageBridge.droppingAlpha` keeps: every
+    ///   stored byte of a straight 8-bit RGBA image, and the straight color of any other layout.
+    /// - `MTLTexture` → its bytes as stored, which the bridge reads as straight color.
+    /// - An opaque image → its color, and no alpha plane.
+    static func storedColor(of value: Any) throws -> (color: [UInt8], alpha: [UInt8]?, width: Int, height: Int) {
+        let space = CGColorSpaceCreateDeviceRGB()
+        let straight = try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: space)
+        let alpha = stride(from: 3, to: straight.bytes.count, by: 4).map { straight.bytes[$0] }
+        guard alpha.contains(where: { $0 != 255 }) else {
+            return (straight.bytes, nil, straight.width, straight.height)
+        }
+        guard !(value is MTLTexture) else {
+            return (straight.bytes, alpha, straight.width, straight.height)
+        }
+        let opaque = NFKMLXImageBridge.droppingAlpha(try NFKMLXImageBridge.cgImage(fromValue: value))
+        let stored = NFKMLXImageBridge.rgbaBytes(from: opaque, colorSpace: space)
+        return (stored.bytes, alpha, straight.width, straight.height)
     }
 }
 

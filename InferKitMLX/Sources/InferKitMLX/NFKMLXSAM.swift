@@ -548,6 +548,11 @@ final class NFKMLXSAMNet: Module {
     /// Segments `image` `[1, imageSize, imageSize, 3]` around the normalized point `(x, y)`; returns a
     /// single-channel mask `[1, 4·grid, 4·grid, 1]` in `0...1` (the highest-IoU of the multimask outputs).
     func segment(_ image: MLXArray, pointX: Float, pointY: Float) -> MLXArray {
+        sigmoid(maskLogits(image, pointX: pointX, pointY: pointY))
+    }
+
+    /// The mask logits ``segment(_:pointX:pointY:)`` squashes, `[1, 4·grid, 4·grid, 1]`.
+    func maskLogits(_ image: MLXArray, pointX: Float, pointY: Float) -> MLXArray {
         let embedding = imageEncoder(image)
         let grid = embedding.shape[1]
         let imagePE = promptEncoder.positionEncoding.grid(grid, grid)
@@ -558,8 +563,7 @@ final class NFKMLXSAMNet: Module {
         // The reference's multimask output uses mask tokens 1...3 and picks the best by predicted IoU;
         // token 0 is the single-mask alternative and stays out of the comparison.
         let best = 1 + iou[0, 1...].argMax().item(Int.self)
-        let mask = masks[0..., 0..., 0..., best ..< (best + 1)]
-        return sigmoid(mask)
+        return masks[0..., 0..., 0..., best ..< (best + 1)]
     }
 }
 
@@ -751,12 +755,10 @@ public final class NFKMLXSAM: NSObject {
     }
 }
 
-private final class NFKMLXSAMHolder: @unchecked Sendable {
+final class NFKMLXSAMHolder: @unchecked Sendable {
     let net: NFKMLXSAMNet
     init(_ net: NFKMLXSAMNet) { self.net = net }
 
-    /// Runs the plate through SAM at the model's input size and returns `[H, W, 4]`: the plate carried
-    /// as straight foreground with the resized mask as alpha (the matting backend's contract).
     /// The click point in `0...1`, read from the request's `NFKSAMPointKey` parameter (`[x, y]` in
     /// pixels for a `width` × `height` plate). Defaults to the image center when absent.
     static func point(from request: NFKInferenceRequest, width: Int, height: Int) -> (x: Float, y: Float) {
@@ -768,18 +770,40 @@ private final class NFKMLXSAMHolder: @unchecked Sendable {
                 min(max(value[1].floatValue / Float(height), 0), 1))
     }
 
+    /// The size `ResizeLongestSide` gives a `height` × `width` image: the longer side becomes `longest`
+    /// and the other keeps the aspect, rounded half up.
+    static func preprocessSize(height: Int, width: Int, longest: Int) -> (height: Int, width: Int) {
+        let scale = Double(longest) / Double(max(height, width))
+        return (max(Int(Double(height) * scale + 0.5), 1), max(Int(Double(width) * scale + 0.5), 1))
+    }
+
+    /// Runs the plate through SAM as the reference's `SamPredictor` does.
+    ///
+    /// @discussion
+    /// - `ResizeLongestSide` resizes the plate with Pillow's bilinear filter until its longer side is the
+    ///   model's input size.
+    /// - `preprocess` normalizes with the ImageNet statistics on the 0...255 scale, then zero-pads the
+    ///   bottom and right to the input square.
+    /// - The point scales with the plate and moves to its pixel's center.
+    /// - `postprocess_masks` resizes the mask logits to the input square, crops the padding, and resizes
+    ///   to the plate's size, both bilinear.
     func segment(_ plate: MLXArray, point: (x: Float, y: Float)) -> MLXArray {
         let (h, w) = (plate.shape[0], plate.shape[1])
         let size = net.configuration.imageSize
-        let resized = NFKMLXResample.resizeBilinear(plate.reshaped([1, h, w, 3]), height: size, width: size)
-        // SAM's `preprocess` normalizes with ImageNet statistics on the 0...255 scale; the bridge hands
-        // over 0...1, so rescale first. Feeding the raw plate leaves the encoder far outside the
-        // distribution it was trained on and washes the mask out.
+        let fitted = Self.preprocessSize(height: h, width: w, longest: size)
+        let resized = NFKMLXImagePreparation.pillowResized(plate, height: fitted.height, width: fitted.width,
+                                                           filter: .bilinear)
         let mean = MLXArray([Float(123.675), 116.28, 103.53])
         let standardDeviation = MLXArray([Float(58.395), 57.12, 57.375])
-        let normalized = (resized * 255 - mean) / standardDeviation
-        let mask = net.segment(normalized, pointX: point.x, pointY: point.y)   // [1, m, m, 1]
-        let alpha = NFKMLXResample.resizeBilinear(mask, height: h, width: w).reshaped([h, w, 1])
+        let normalized = (resized.reshaped([1, fitted.height, fitted.width, 3]) * 255 - mean) / standardDeviation
+        let square = NFKMLXImagePreparation.padded(normalized, bottom: size - fitted.height,
+                                                   right: size - fitted.width, border: .zero)
+        let logits = net.maskLogits(square,
+                                    pointX: (point.x * Float(fitted.width) + 0.5) / Float(size),
+                                    pointY: (point.y * Float(fitted.height) + 0.5) / Float(size))
+        let padded = NFKMLXResample.resizeBilinear(logits, height: size, width: size)
+        let cropped = padded[0..., 0 ..< fitted.height, 0 ..< fitted.width, 0...]
+        let alpha = sigmoid(NFKMLXResample.resizeBilinear(cropped, height: h, width: w)).reshaped([h, w, 1])
         return concatenated([plate, alpha], axis: 2)
     }
 }

@@ -512,6 +512,22 @@ final class NFKMLXSwinIRNet: Module {
         return output.reshaped([output.shape[1], output.shape[2], 3])
     }
 
+    /// Upscales a bridged image `[H, W, 3]` of any size, as the release's `main_test_swinir.py` does.
+    ///
+    /// @discussion The script mirrors the image past its bottom and right edges, edge pixel repeated, up
+    /// to the next multiple of the window above each side, runs the network, and crops the result to the
+    /// input's size times the scale. A side that already is a multiple gains one whole window.
+    func upscaleAnySize(_ image: MLXArray) -> MLXArray {
+        let (height, width) = (image.dim(0), image.dim(1))
+        let window = configuration.windowSize
+        let bottom = (height / window + 1) * window - height
+        let right = (width / window + 1) * window - width
+        let padded = NFKMLXImagePreparation.padded(image.expandedDimensions(axis: 0), bottom: bottom,
+                                                   right: right, border: .symmetric)[0]
+        let output = upscale(padded)
+        return output[0 ..< height * configuration.scale, 0 ..< width * configuration.scale, 0...]
+    }
+
     /// The input rows past its own that an output row of ``reconstruct(_:)`` reads: each convolution's
     /// reach at its own resolution.
     var tailHalo: Int {
@@ -640,7 +656,10 @@ public final class NFKMLXSwinIR: NSObject {
             try loadWeights(into: net, from: weightsURL)
         }
         let holder = NFKSwinIRHolder(net)
-        return NFKMLXModuleBackend(identifier: modelName, isReady: true) { image in holder.net.upscale(image) }
+        return NFKMLXModuleBackend(identifier: NFKMLXCatalogImage.swinIRName(variant), isReady: true,
+                                   carriesAlpha: true) { image in
+            holder.net.upscaleAnySize(image)
+        }
     }
 
     /// Builds the network, rejecting a scale the reference upsampler has no architecture for.

@@ -578,10 +578,11 @@ final class NFKMLXRVMNet: Module {
     }
 
     /// Mattes a single bridged image `[H, W, 3]` with no temporal context, returning straight
-    /// foreground plus alpha as `[H, W, 4]`.
+    /// foreground plus alpha as `[H, W, 4]`. The frame runs at the reference's automatic downsample
+    /// ratio, `min(512 / max(H, W), 1)`, as a clip's frames do.
     func matte(_ image: MLXArray) -> MLXArray {
-        let batched = image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]])
-        let (foreground, alpha, _) = forward(batched, state: Self.initialState)
+        var state = Self.initialState
+        let (foreground, alpha) = NFKMLXRVM.matteFrame(image, net: self, state: &state)
         return concatenated([foreground, alpha], axis: 3).reshaped([image.shape[0], image.shape[1], 4])
     }
 }

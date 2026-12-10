@@ -21,9 +21,12 @@ import MLXNN
 //
 // The head is the V2 DPT lineage plus a token pre-LayerNorm, a UV positional embedding added to the
 // feature maps, and an `exp`-depth / `exp+1`-confidence output convention (V2 emitted relative
-// disparity). The reference DualDPT carries a second "ray" branch and a camera head for pose; neither
-// is built here (monocular depth needs only the main branch), and their checkpoint tensors are named
-// as deliberately unimplemented in `NFKMLXDepthAnything3Tests`.
+// disparity). The DualDPT's second "ray" branch, the camera decoder, and the camera encoder are built;
+// `NFKMLXDepth3Estimator` reports the camera and the rays.
+//
+// The input is prepared as the reference's `InputProcessor` prepares it (longest side 504, each side
+// then at the nearest multiple of 14), so the token grid follows the image's aspect; the position
+// embedding is interpolated to that grid as DINOv2's `interpolate_pos_encoding` does.
 //
 // Reference parity is measured against the authors' `depth_anything_3` package. Tensors flow NHWC.
 
@@ -290,11 +293,10 @@ final class NFKDA3Encoder: Module {
 
     /// The rotary positions for the whole token sequence (class token at 0). `uniform` collapses every
     /// patch to the same position, which is the cross-view ("global") case for a single image.
-    private func positions(uniform: Bool) -> ([Int], [Int]) {
-        let grid = configuration.tokenGrid
+    private func positions(uniform: Bool, rows: Int, columns: Int) -> ([Int], [Int]) {
         var y = [0], x = [0]                                            // class/camera token at (0, 0)
-        for row in 0 ..< grid {
-            for col in 0 ..< grid {
+        for row in 0 ..< rows {
+            for col in 0 ..< columns {
                 y.append(uniform ? 1 : row + 1)
                 x.append(uniform ? 1 : col + 1)
             }
@@ -302,9 +304,31 @@ final class NFKDA3Encoder: Module {
         return (y, x)
     }
 
-    /// - Parameter image: `[1, inputSize, inputSize, 3]`.
-    /// - Returns: the hooked features, each `[1, grid*grid, 2*dimensions]`.
+    /// - Parameter image: `[1, H, W, 3]`, each side a multiple of the patch size.
+    /// - Returns: the hooked features, each `[1, (H/14)*(W/14), 2*dimensions]`.
     func hookedFeatures(_ image: MLXArray) -> [MLXArray] { hooked(image).features }
+
+    /// The position embedding for a `rows` × `columns` patch grid: the stored one on its own square
+    /// grid, else its patch part resampled as DINOv2's `interpolate_pos_encoding` resamples it
+    /// (bicubic, no antialiasing, in float32, the scale factor `(side + 0.1) / M`).
+    static func positionEmbedding(_ stored: MLXArray, rows: Int, columns: Int) -> MLXArray {
+        let count = stored.dim(1) - 1
+        let side = Int(Double(count).squareRoot())
+        guard rows != side || columns != side else {
+            return stored
+        }
+        let offset = 0.1
+        let embedding = stored.asType(.float32)
+        let patches = embedding[0..., 1..., 0...].reshaped([1, side, side, stored.dim(2)])
+        let resampled = NFKMLXImagePreparation.resampled(
+            patches,
+            rows: NFKMLXImagePreparation.cubicWeights(from: side, to: rows,
+                                                      scale: Double(side) / (Double(rows) + offset)),
+            columns: NFKMLXImagePreparation.cubicWeights(from: side, to: columns,
+                                                         scale: Double(side) / (Double(columns) + offset)))
+        return concatenated([embedding[0..., 0 ..< 1, 0...], resampled.reshaped([1, rows * columns, stored.dim(2)])],
+                            axis: 1).asType(stored.dtype)
+    }
 
     /// The hooked features beside the camera token each hook carries.
     ///
@@ -312,18 +336,20 @@ final class NFKDA3Encoder: Module {
     /// head, so the camera token is the concatenated local and global halves **before** the final
     /// LayerNorm. The camera decoder reads the last hook's token.
     ///
-    /// - Parameter image: `[1, inputSize, inputSize, 3]`.
-    /// - Returns: the features, each `[1, grid*grid, 2*dimensions]`, and the camera tokens, each
+    /// - Parameter image: `[1, H, W, 3]`, each side a multiple of the patch size.
+    /// - Returns: the features, each `[1, (H/14)*(W/14), 2*dimensions]`, and the camera tokens, each
     ///   `[1, 2*dimensions]`.
     func hooked(_ image: MLXArray, conditioning: MLXArray? = nil) -> (features: [MLXArray], cameraTokens: [MLXArray]) {
         let dimensions = configuration.embedDimensions
-        let grid = configuration.tokenGrid
-        let patches = patchEmbed(image)                                 // [1, grid, grid, dimensions]
-        var tokens = patches.reshaped([1, grid * grid, dimensions])
-        tokens = concatenated([clsToken, tokens], axis: 1) + posEmbed   // [1, N+1, dimensions]
+        let rows = image.dim(1) / configuration.patchSize
+        let columns = image.dim(2) / configuration.patchSize
+        let patches = patchEmbed(image)                                 // [1, rows, columns, dimensions]
+        var tokens = patches.reshaped([1, rows * columns, dimensions])
+        tokens = concatenated([clsToken, tokens], axis: 1)
+            + Self.positionEmbedding(posEmbed, rows: rows, columns: columns)
 
-        let localPositions = positions(uniform: false)
-        let globalPositions = positions(uniform: true)
+        let localPositions = positions(uniform: false, rows: rows, columns: columns)
+        let globalPositions = positions(uniform: true, rows: rows, columns: columns)
         let hookSet = Set(configuration.hooks)
 
         var localOutput = tokens
@@ -447,16 +473,19 @@ final class NFKDA3Head: Module {
         _scratch.wrappedValue = NFKDA3Scratch(features: configuration.features, outChannels: out)
     }
 
-    /// - Parameter features: four hooked token features, each `[1, grid*grid, headInputDimensions]`.
-    func callAsFunction(_ features: [MLXArray]) -> NFKDA3Prediction {
-        let grid = configuration.tokenGrid
-        let width = configuration.inputSize
-        let height = configuration.inputSize
+    /// - Parameters:
+    ///   - features: four hooked token features, each `[1, rows*columns, headInputDimensions]`.
+    ///   - height: the prepared image's height; nil reads the configuration's input size.
+    ///   - width: the prepared image's width; nil reads the configuration's input size.
+    func callAsFunction(_ features: [MLXArray], height: Int? = nil, width: Int? = nil) -> NFKDA3Prediction {
+        let height = height ?? configuration.inputSize
+        let width = width ?? configuration.inputSize
+        let rows = height / configuration.patchSize, columns = width / configuration.patchSize
         var pyramid = [MLXArray]()
         for (index, tokens) in features.enumerated() {
             let dimensions = tokens.shape[2]
             var x = norm(tokens)
-            x = x.reshaped([1, grid, grid, dimensions])                 // NHWC
+            x = x.reshaped([1, rows, columns, dimensions])              // NHWC
             x = projects[index](x)
             x = NFKDA3Head.addUVPositionEmbedding(x, width: width, height: height)
             x = (resizeLayers[index] as? UnaryLayer)?.callAsFunction(x) ?? x
@@ -1100,10 +1129,10 @@ final class NFKMLXDepthAnything3Net: Module {
                                                           mlpRatio: configuration.mlpRatio)
     }
 
-    /// The raw network on a prepared `[1, inputSize, inputSize, 3]` image: the four hooked features.
+    /// The raw network on a prepared `[1, h, w, 3]` image: the four hooked features.
     func features(_ image: MLXArray) -> [MLXArray] { backbone.hookedFeatures(image) }
 
-    /// Everything the model predicts from one prepared `[1, inputSize, inputSize, 3]` image: the depth
+    /// Everything the model predicts from one prepared `[1, h, w, 3]` image: the depth
     /// and ray maps with their confidences, and the camera the decoder reads off the last hook's token.
     ///
     /// - Parameter conditioning: a pose token from `cameraEncoder`, or nil to let the backbone use its
@@ -1111,7 +1140,7 @@ final class NFKMLXDepthAnything3Net: Module {
     func predict(_ image: MLXArray, conditioning: MLXArray? = nil)
         -> (prediction: NFKDA3Prediction, pose: NFKDA3Pose) {
         let (features, cameras) = backbone.hooked(image, conditioning: conditioning)
-        return (head(features), cameraDecoder(cameras[cameras.count - 1]))
+        return (head(features, height: image.dim(1), width: image.dim(2)), cameraDecoder(cameras[cameras.count - 1]))
     }
 
     /// The pipeline's ImageNet normalization (`_normalize_image`).
@@ -1121,31 +1150,53 @@ final class NFKMLXDepthAnything3Net: Module {
         return (image - mean) / standardDeviation
     }
 
-    /// Resizes a bridged image `[H, W, 3]` (`0...1`) to the encoder's input size and normalizes it.
-    ///
-    /// The resize is bilinear where the reference uses a PIL resize, a documented consumer
-    /// approximation; the network is at parity on the reference's own pixel values.
-    func prepared(_ image: MLXArray) -> MLXArray {
-        let resized = NFKDA3Resample.bilinearAlignCorners(
-            image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]),
-            height: configuration.inputSize, width: configuration.inputSize)
-        return NFKMLXDepthAnything3Net.normalized(resized)
+    /// The side the reference's `InputProcessor` scales the longest side to (`process_res`).
+    static let processResolution = 504
+
+    /// The size `upper_bound_resize` gives an image: the longest side at `processResolution`, the other
+    /// rounded half to even (Python's `round`), then each side at its nearest multiple of the patch size
+    /// with ties up.
+    static func processedSizes(height: Int, width: Int, resolution: Int = processResolution, patch: Int = 14)
+        -> (scaled: (height: Int, width: Int), final: (height: Int, width: Int)) {
+        let longest = max(height, width)
+        var scaled = (height: height, width: width)
+        if longest != resolution {
+            let scale = Double(resolution) / Double(longest)
+            scaled = (max(1, Int((Double(height) * scale).rounded(.toNearestOrEven))),
+                      max(1, Int((Double(width) * scale).rounded(.toNearestOrEven))))
+        }
+        func nearestMultiple(_ value: Int) -> Int {
+            let down = value / patch * patch
+            let up = down + patch
+            return max(1, abs(up - value) <= abs(value - down) ? up : down)
+        }
+        return (scaled, (nearestMultiple(scaled.height), nearestMultiple(scaled.width)))
     }
 
-    /// Maps a bridged image `[H, W, 3]` (`0...1`) to a grayscale depth image `[H, W, 3]` (`0...1`),
-    /// near = bright. The encoder runs at the fixed input size; the map resizes back and normalizes.
-    func depth(_ image: MLXArray) -> MLXArray {
-        let (height, width) = (image.shape[0], image.shape[1])
-        let prepared = prepared(image)
-        let depthMap = head(backbone.hookedFeatures(prepared)).depth   // [1, h, w]
-        let full = NFKDA3Resample.bilinearAlignCorners(
-            depthMap.reshaped([1, configuration.inputSize, configuration.inputSize, 1]),
-            height: height, width: width)
+    /// Prepares a bridged image `[H, W, 3]` (`0...1`) as the reference's `InputProcessor` does and
+    /// normalizes it: `[1, h, w, 3]`, each side a multiple of the patch size, the aspect kept.
+    ///
+    /// @discussion Each resize is OpenCV's on 8-bit levels: `INTER_CUBIC` when it enlarges, `INTER_AREA`
+    /// otherwise.
+    func prepared(_ image: MLXArray) -> MLXArray {
+        let sizes = Self.processedSizes(height: image.dim(0), width: image.dim(1),
+                                        patch: configuration.patchSize)
+        let enlarges = sizes.scaled.height > image.dim(0) || sizes.scaled.width > image.dim(1)
+        var resized = NFKMLXImagePreparation.openCVResized(
+            image, height: sizes.scaled.height, width: sizes.scaled.width,
+            interpolation: enlarges ? .cubic : .area)
+        let fits = sizes.final.height > sizes.scaled.height || sizes.final.width > sizes.scaled.width
+        resized = NFKMLXImagePreparation.openCVResized(
+            resized, height: sizes.final.height, width: sizes.final.width, interpolation: fits ? .cubic : .area)
+        return NFKMLXDepthAnything3Net.normalized(resized.expandedDimensions(axis: 0))
+    }
 
-        let minimum = full.min()
-        let span = maximum(full.max() - minimum, MLXArray(1e-6))
-        let normalized = ((full - minimum) / span).reshaped([height, width, 1])
-        return concatenated([normalized, normalized, normalized], axis: 2)
+    /// Maps a bridged image `[H, W, 3]` (`0...1`) to a grayscale image `[H, W, 3]` (`0...1`), near =
+    /// bright: the inverse of the predicted depth, resized back and stretched to `0...1`.
+    func depth(_ image: MLXArray) -> MLXArray {
+        let prepared = prepared(image)
+        let depthMap = head(features(prepared), height: prepared.dim(1), width: prepared.dim(2)).depth
+        return grayscaleDepth(depthMap, height: image.dim(0), width: image.dim(1))
     }
 }
 

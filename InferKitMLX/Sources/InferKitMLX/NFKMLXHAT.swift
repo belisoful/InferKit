@@ -423,6 +423,21 @@ final class NFKMLXHATNet: Module {
         } + mean
     }
 
+    /// Upscales `input` `[1, H, W, 3]` of any size, as the release's `HATModel` does: the input is
+    /// reflect-padded on the bottom and right to a multiple of the window, and the output is cropped to
+    /// the input's size times the factor.
+    func upscaleAnySize(_ input: MLXArray) -> MLXArray {
+        let (height, width) = (input.dim(1), input.dim(2))
+        let padded = NFKMLXImagePreparation.paddedToMultiple(input, of: configuration.windowSize,
+                                                             border: .reflect)
+        let output = upscale(padded)
+        guard padded.dim(1) != height || padded.dim(2) != width else {
+            return output
+        }
+        let scale = configuration.upscale
+        return output[0..., 0 ..< height * scale, 0 ..< width * scale, 0...]
+    }
+
     /// The input rows past its own that an output row of ``reconstruct(_:)`` reads: each convolution's
     /// reach at its own resolution.
     var tailHalo: Int {
@@ -501,8 +516,8 @@ public final class NFKMLXHAT: NSObject {
 
     /// Builds a HAT super-resolution backend directly from optional local weights — no registry
     /// required. A nil `weightsURL` builds random weights (`isReady` is true).
-    /// The input's height and width must be multiples of the window size.
-    /// Run inference off the render thread.
+    /// An input whose height or width is not a multiple of the window is padded for the network and the
+    /// result cropped. Run inference off the render thread.
     @objc(backendWithVariant:weightsURL:error:)
     public static func backend(variant: NFKMLXHATVariant, weightsURL: URL?) throws -> any NFKInferenceBackend {
         let spec = specs(for: variant)
@@ -511,10 +526,10 @@ public final class NFKMLXHAT: NSObject {
             try loadWeights(into: net, from: weightsURL)
         }
         let holder = NFKMLXHATHolder(net)
-        return NFKMLXModuleBackend(identifier: spec.name, isReady: true) { image in
+        return NFKMLXModuleBackend(identifier: spec.name, isReady: true, carriesAlpha: true) { image in
             let (height, width) = (image.shape[0], image.shape[1])
             let batched = image.reshaped([1, height, width, 3])
-            return clip(holder.net.upscale(batched)[0], min: 0, max: 1)
+            return clip(holder.net.upscaleAnySize(batched)[0], min: 0, max: 1)
         }
     }
 

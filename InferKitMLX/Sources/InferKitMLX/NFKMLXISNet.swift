@@ -109,10 +109,9 @@ public final class NFKMLXISNet: NSObject {
         configuration.emitsMatte = true
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: modelName, isReady: true, configuration: configuration) { plate, _ in
-            // The reference resizes to 1024x1024, scales to [0,1], normalizes with mean 0.5 and unit
-            // standard deviation, then min-max stretches the returned map. The resize is
-            // CoreGraphics-bilinear here rather than the reference's `F.upsample`, so a consumer alpha is
-            // a documented approximation; the network itself is at reference parity on identical pixels.
+            // The reference resizes to 1024x1024 with `F.upsample`'s bilinear interpolation, scales to
+            // [0,1], normalizes with mean 0.5 and unit standard deviation, resizes the returned map back
+            // the same way, and min-max stretches it.
             let (height, width) = (plate.shape[0], plate.shape[1])
             let batched = plate.reshaped([1, height, width, 3])
             let resized = NFKMLXResample.resizeBilinear(batched, height: inputSize, width: inputSize)

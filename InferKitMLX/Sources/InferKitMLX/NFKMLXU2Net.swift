@@ -192,16 +192,43 @@ public final class NFKMLXU2Net: NSObject {
         configuration.emitsMatte = true
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: spec.name, isReady: true, configuration: configuration) { plate, _ in
-            // U²-Net's reference `ToTensorLab` scales the plate to [0,1] by its own maximum, then
-            // normalizes with the ImageNet per-channel mean/std. Feeding the raw plate produces noise.
-            let mean = MLXArray([Float(0.485), 0.456, 0.406])
-            let std = MLXArray([Float(0.229), 0.224, 0.225])
-            let scaled = plate / plate.max()
-            let normalized = (scaled - mean) / std
-            let batched = normalized.reshaped([1, plate.shape[0], plate.shape[1], 3])
-            let saliency = holder.net.saliency(batched).reshaped([plate.shape[0], plate.shape[1], 1])
+            let saliency = matte(plate, net: holder.net)
             return concatenated([plate, saliency], axis: 2)    // [H, W, 4]: straight (original) foreground + matte
         }
+    }
+
+    /// The reference's `normPRED`: the map stretched so its minimum reads 0 and its maximum 1.
+    static func normalizedPrediction(_ map: MLXArray) -> MLXArray {
+        let minimum = map.min()
+        return (map - minimum) / maximum(map.max() - minimum, MLXArray(Float(1e-8)))
+    }
+
+    /// The square the reference's `RescaleT(320)` resizes every image to.
+    @objc public static let inputSize = 320
+
+    /// The saliency of a bridged plate `[H, W, 3]` (`0...1`) at the plate's size, `[H, W, 1]`.
+    ///
+    /// @discussion The reference's test script:
+    /// - `RescaleT(320)` resizes the plate to the 320 square with scikit-image's `resize`.
+    /// - `ToTensorLab` divides the resized plate by its own maximum, then normalizes with the ImageNet
+    ///   per-channel mean and deviation.
+    /// - `normPRED` stretches the fused output so its minimum reads 0 and its maximum 1.
+    /// - `save_output` resizes the 8-bit saliency back to the plate's size with Pillow's bilinear filter.
+    static func matte(_ plate: MLXArray, net: NFKMLXU2NetNet) -> MLXArray {
+        let (height, width) = (plate.shape[0], plate.shape[1])
+        let side = inputSize
+        var resized = plate.reshaped([1, height, width, 3])
+        if height != side || width != side {
+            resized = NFKMLXImagePreparation.resampled(
+                resized, rows: NFKMLXImagePreparation.scikitResizeWeights(from: height, to: side),
+                columns: NFKMLXImagePreparation.scikitResizeWeights(from: width, to: side))
+        }
+        let mean = MLXArray([Float(0.485), 0.456, 0.406])
+        let std = MLXArray([Float(0.229), 0.224, 0.225])
+        let scaled = resized / maximum(resized.max(), MLXArray(Float(1e-8)))
+        let saliency = net.saliency((scaled - mean) / std).reshaped([side, side, 1])
+        return NFKMLXImagePreparation.pillowResized(map: normalizedPrediction(saliency), height: height,
+                                                    width: width, filter: .bilinear)
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required.

@@ -608,7 +608,7 @@ public final class NFKMLXDDColor: NSObject {
             net.train(false)
         }
         let holder = NFKDDColorHolder(net)
-        return NFKMLXModuleBackend(identifier: spec.name, isReady: true) { image in
+        return NFKMLXModuleBackend(identifier: spec.name, isReady: true, carriesAlpha: true) { image in
             holder.net.colorize(image)
         }
     }
@@ -720,20 +720,27 @@ extension NFKMLXDDColorNet {
     /// Colorizes a bridged `[H, W, 3]` image in `0...1`.
     ///
     /// The lightness comes from the caller's own image at full resolution and only the chroma is
-    /// predicted, so luminance is preserved exactly — the convention the two older colorizers here
+    /// predicted, so luminance is preserved exactly, the convention the two older colorizers here
     /// also follow.
+    ///
+    /// @discussion The reference's `process` resizes the image to the input square bilinearly, takes L
+    /// from the resized image, and feeds that L back as a gray image of three channels. It brings the
+    /// predicted ab to the image's size with `F.interpolate`'s default, nearest neighbor.
     func colorize(_ image: MLXArray) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
+        let side = configuration.inputSize
         let lightness = NFKLabColor.toLab(image)[0..., 0..., 0 ..< 1]           // [H, W, 1], 0...100
 
-        // The reference feeds the gray image back as three channels, which is the lightness alone
-        // taken through Lab with no chroma.
-        let gray = NFKLabColor.toRGB(concatenated([lightness, MLXArray.zeros([height, width, 2])], axis: 2))
-        let resized = NFKMLXResample.resizeBilinear(gray.reshaped([1, height, width, 3]),
-                                                    height: configuration.inputSize,
-                                                    width: configuration.inputSize)
-        let chroma = self(resized)                                              // [1, size, size, 2]
-        let full = NFKMLXResample.resizeBilinear(chroma, height: height, width: width)
-        return NFKLabColor.toRGB(concatenated([lightness, full.reshaped([height, width, 2])], axis: 2))
+        var small = image.reshaped([1, height, width, 3])
+        if height != side || width != side {
+            small = NFKMLXResample.resizeBilinear(small, height: side, width: side)
+        }
+        let smallLightness = NFKLabColor.toLab(small[0])[0..., 0..., 0 ..< 1]
+        let gray = NFKLabColor.toRGB(concatenated([smallLightness, MLXArray.zeros([side, side, 2])], axis: 2))
+        var chroma = self(gray.reshaped([1, side, side, 3]))                    // [1, side, side, 2]
+        if height != side || width != side {
+            chroma = NFKMLXResample.resizeNearest(chroma, height: height, width: width)
+        }
+        return NFKLabColor.toRGB(concatenated([lightness, chroma.reshaped([height, width, 2])], axis: 2))
     }
 }

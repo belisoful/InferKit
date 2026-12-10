@@ -285,8 +285,8 @@ public final class NFKMLXBiSeNetNet: Module {
         let batched = image.reshaped([1, height, width, image.shape[2]])
 
         // The context path adds a ×2 upsample of the stride-32 feature to the stride-16 one, which
-        // only lines up when both sides are multiples of 32 — the reference has the same constraint
-        // and simply requires such inputs. An arbitrary frame is resized for the network here.
+        // only lines up when both sides are multiples of 32. The reference's demo resizes the
+        // normalized image bilinearly up to the next multiple, and the logits back.
         let alignedHeight = max(32, (height + 31) / 32 * 32)
         let alignedWidth = max(32, (width + 31) / 32 * 32)
         var input = batched
@@ -296,7 +296,7 @@ public final class NFKMLXBiSeNetNet: Module {
 
         // Resize the logits, not the labels: interpolating class indices would invent classes that
         // neither neighbour predicted.
-        var predicted = logits(NFKMLXBiSeNetNet.normalized(input))
+        var predicted = logits(NFKMLXBiSeNetNet.cityscapesNormalized(input))
         if alignedHeight != height || alignedWidth != width {
             predicted = NFKMLXResample.resizeBilinear(predicted, height: height, width: width)
         }
@@ -306,10 +306,18 @@ public final class NFKMLXBiSeNetNet: Module {
         return (labels.asType(.float32) / scale).reshaped([height, width, 1])
     }
 
-    /// ImageNet normalization, which the reference applies before the network.
+    /// ImageNet normalization. The released Cityscapes checkpoints take ``cityscapesNormalized(_:)``.
     static func normalized(_ image: MLXArray) -> MLXArray {
         let mean = MLXArray([Float(0.485), 0.456, 0.406]).reshaped([1, 1, 1, 3])
         let deviation = MLXArray([Float(0.229), 0.224, 0.225]).reshaped([1, 1, 1, 3])
+        return (image - mean) / deviation
+    }
+
+    /// The Cityscapes statistics the released checkpoints are trained and run with: the reference's
+    /// `tools/demo.py` and `lib/data/cityscapes_cv2.py` both normalize RGB with this mean and deviation.
+    static func cityscapesNormalized(_ image: MLXArray) -> MLXArray {
+        let mean = MLXArray([Float(0.3257), 0.3690, 0.3223]).reshaped([1, 1, 1, 3])
+        let deviation = MLXArray([Float(0.2112), 0.2148, 0.2115]).reshaped([1, 1, 1, 3])
         return (image - mean) / deviation
     }
 }
@@ -644,7 +652,7 @@ final class NFKMLXBiSeNetV2Net: Module {
         if alignedHeight != height || alignedWidth != width {
             input = NFKMLXResample.resizeBilinear(batched, height: alignedHeight, width: alignedWidth)
         }
-        var predicted = logits(NFKMLXBiSeNetNet.normalized(input))
+        var predicted = logits(NFKMLXBiSeNetNet.cityscapesNormalized(input))
         if alignedHeight != height || alignedWidth != width {
             predicted = NFKMLXResample.resizeBilinear(predicted, height: height, width: width)
         }

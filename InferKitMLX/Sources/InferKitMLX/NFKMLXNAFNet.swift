@@ -90,11 +90,37 @@ final class NFKNAFBlock: Module {
         return parts[0] * parts[1]
     }
 
-    func callAsFunction(_ inp: MLXArray) -> MLXArray {
+    /// The mean the channel attention reads: every `kernel` × `kernel` window's mean with `kernel`
+    /// given, or the whole map's without one.
+    ///
+    /// @discussion This is the reference's `local_arch.AvgPool2d`, which `NAFNetLocal` puts in place of
+    /// the global pooling: a map no larger than the window on both sides takes the global mean; a larger
+    /// one takes each window's mean from an integral image, and the window positions short of the
+    /// map's size repeat the edge means.
+    static func pooled(_ x: MLXArray, kernel: Int?) -> MLXArray {
+        let (height, width) = (x.dim(1), x.dim(2))
+        guard let kernel, kernel < height || kernel < width else {
+            return x.mean(axes: [1, 2], keepDims: true)
+        }
+        let rows = min(height, kernel), columns = min(width, kernel)
+        let sums = x.cumsum(axis: 2).cumsum(axis: 1)
+        let integral = NFKMLXImagePreparation.padded(sums, top: 1, left: 1, border: .zero)
+        let (top, left) = (0 ..< height + 1 - rows, 0 ..< width + 1 - columns)
+        let (bottom, right) = (rows ..< height + 1, columns ..< width + 1)
+        let corners = integral[0..., bottom, right, 0...] + integral[0..., top, left, 0...]
+        let edges = integral[0..., top, right, 0...] + integral[0..., bottom, left, 0...]
+        let means = (corners - edges) / Float(rows * columns)
+        let (missingRows, missingColumns) = (height - means.dim(1), width - means.dim(2))
+        return NFKMLXImagePreparation.padded(means, top: missingRows / 2, bottom: (missingRows + 1) / 2,
+                                             left: missingColumns / 2, right: (missingColumns + 1) / 2,
+                                             border: .edge)
+    }
+
+    func callAsFunction(_ inp: MLXArray, poolKernel: Int? = nil) -> MLXArray {
         var x = conv1(norm1(inp))
         x = conv2(x)
         x = Self.simpleGate(x)
-        x = x * sca(x.mean(axes: [1, 2], keepDims: true))       // Simplified Channel Attention
+        x = x * sca(Self.pooled(x, kernel: poolKernel))         // Simplified Channel Attention
         x = conv3(x)
         let y = inp + x * beta
 
@@ -120,6 +146,18 @@ public final class NFKMLXNAFNetNet: Module {
     let levels: Int
     /// The geometry the network was built at.
     public let configuration: NFKMLXNAFNetConfiguration
+
+    /// `NAFNetLocal`'s base size, 1.5 times its 256 training crop: the window the full-resolution
+    /// blocks pool their channel attention over.
+    static let referenceLocalPoolingBase = 384
+
+    /// The window the blocks at full resolution pool their channel attention over, halved at each
+    /// level below, or nil for the whole map.
+    ///
+    /// @discussion The release tests its GoPro and REDS deblurrers as `NAFNetLocal`, which fixes each
+    /// block's window at 1.5 times the size its input has for a 256 × 256 image. Its SIDD denoisers and
+    /// its training run the global pooling.
+    var localPoolingBase: Int?
 
     init(_ configuration: NFKMLXNAFNetConfiguration) {
         self.configuration = configuration
@@ -175,18 +213,21 @@ public final class NFKMLXNAFNetNet: Module {
     }
 
     private func run(_ input: MLXArray) -> MLXArray {
+        func kernel(_ level: Int) -> Int? {
+            localPoolingBase.map { $0 >> level }
+        }
         var x = intro(input)
         var skips = [MLXArray]()
-        for (stage, down) in zip(encoders, downs) {
-            for block in stage { x = block(x) }
+        for (level, (stage, down)) in zip(encoders, downs).enumerated() {
+            for block in stage { x = block(x, poolKernel: kernel(level)) }
             skips.append(x)
             x = down(x)
         }
-        for block in middle { x = block(x) }
+        for block in middle { x = block(x, poolKernel: kernel(levels)) }
         for (index, (up, stage)) in zip(ups, decoders).enumerated() {
             x = Self.pixelShuffle2(up(x))
             x = x + skips[skips.count - 1 - index]
-            for block in stage { x = block(x) }
+            for block in stage { x = block(x, poolKernel: kernel(levels - 1 - index)) }
         }
         return ending(x) + input
     }
@@ -258,8 +299,23 @@ public final class NFKMLXNAFNet: NSObject {
         if let weightsURL {
             try loadWeights(into: net, from: weightsURL)
         }
+        if testsWithLocalPooling(variant) {
+            net.localPoolingBase = NFKMLXNAFNetNet.referenceLocalPoolingBase
+        }
         let holder = NFKMLXNAFNetHolder(net)
-        return NFKMLXModuleBackend(identifier: modelName, isReady: true) { image in holder.net.restore(image) }
+        return NFKMLXModuleBackend(identifier: NFKMLXCatalogImage.nafNetName(variant), isReady: true,
+                                   carriesAlpha: true) { image in
+            holder.net.restore(image)
+        }
+    }
+
+    /// Whether the release's test configuration builds `variant` as `NAFNetLocal`: the GoPro and REDS
+    /// deblurrers, at either width.
+    static func testsWithLocalPooling(_ variant: NFKMLXNAFNetVariant) -> Bool {
+        switch variant {
+        case .goPro, .reds, .goProWidth64: return true
+        case .sidd, .siddWidth64: return false
+        }
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required.

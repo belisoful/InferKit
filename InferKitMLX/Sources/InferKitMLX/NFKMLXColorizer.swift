@@ -223,28 +223,31 @@ public final class NFKMLXColorizerNet: Module {
         conv8_313(relu(conv8_3(relu(conv8_2(relu(deconv8_1(x)))))))
     }
 
-    /// Colorizes a bridged image `[H, W, 3]` (`0...1`): the original L drives the network at the model
-    /// resolution, the annealed-mean ab comes back to full resolution, and the pair converts to sRGB.
+    /// Colorizes a bridged image `[H, W, 3]` (`0...1`): the network predicts ab at the model resolution,
+    /// the ab comes back to the image's size, and the image's own L joins it for the conversion to sRGB.
     func colorize(_ image: MLXArray) -> MLXArray {
         let lightness = NFKLabColor.toLab(image)[0..., 0..., 0 ..< 1]    // [H, W, 1], 0...100
-        return NFKLabColor.toRGB(concatenated([lightness, ab(from: lightness)], axis: 2))
+        return NFKLabColor.toRGB(concatenated([lightness, abPrediction(image)], axis: 2))
     }
 
     /// The network's ab prediction for a bridged image, at the input resolution and on the reference's
-    /// ±110 scale — the colorized result before the original lightness is put back.
+    /// ±110 scale: the colorized result before the original lightness is put back.
+    ///
+    /// @discussion The reference's `preprocess_img` resizes the RGB image to the model resolution with
+    /// Pillow's bicubic filter and takes L from the resized image. The network's `upsample4` brings ab
+    /// to the model resolution, and `postprocess_tens` brings it to the image's size, both bilinear.
     func abPrediction(_ image: MLXArray) -> MLXArray {
-        ab(from: NFKLabColor.toLab(image)[0..., 0..., 0 ..< 1])
-    }
-
-    private func ab(from lightness: MLXArray) -> MLXArray {
-        let (height, width) = (lightness.shape[0], lightness.shape[1])
-        let batched = lightness.reshaped([1, height, width, 1])
-        let small = NFKMLXResample.resizeBilinear(batched, height: configuration.resolution, width: configuration.resolution)
-        let distribution = softmax(logits((small - 50.0) / 100.0), axis: -1)
+        let (height, width) = (image.shape[0], image.shape[1])
+        let side = configuration.resolution
+        let small = NFKMLXImagePreparation.pillowResized(image, height: side, width: side, filter: .bicubic)
+        let lightness = NFKLabColor.toLab(small)[0..., 0..., 0 ..< 1].reshaped([1, side, side, 1])
+        let distribution = softmax(logits((lightness - 50.0) / 100.0), axis: -1)
         let scaled = outAb(distribution) * 110.0                 // annealed mean over the bin centers
-        // The reference brings ab back with a bilinear `nn.Upsample`; nearest neighbour costs a
-        // quarter of the ab agreement (cosine 0.96 against the reference, versus 0.9999999998).
-        return NFKMLXResample.resizeBilinear(scaled, height: height, width: width).reshaped([height, width, 2])
+        var ab = NFKMLXResample.resizeBilinear(scaled, height: scaled.dim(1) * 4, width: scaled.dim(2) * 4)
+        if ab.dim(1) != height || ab.dim(2) != width {
+            ab = NFKMLXResample.resizeBilinear(ab, height: height, width: width)
+        }
+        return ab.reshaped([height, width, 2])
     }
 }
 
@@ -285,7 +288,9 @@ public final class NFKMLXColorizer: NSObject {
             try loadWeights(into: net, from: weightsURL)
         }
         let holder = NFKColorizerHolder(net)
-        return NFKMLXModuleBackend(identifier: modelName, isReady: true) { image in holder.net.colorize(image) }
+        return NFKMLXModuleBackend(identifier: modelName, isReady: true, carriesAlpha: true) { image in
+            holder.net.colorize(image)
+        }
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds the backend — no registry required.
@@ -465,33 +470,55 @@ public final class NFKMLXSiggraphNet: Module {
         x[0..., .stride(by: 2), .stride(by: 2), 0...]
     }
 
+    /// The side of the square the reference runs the network at.
+    static let referenceSide = 256
+
     /// Colorizes a bridged image `[H, W, 3]` (`0...1`), preserving its lightness exactly and taking
-    /// only the ab channels from the network — the same contract as the eccv16 colorizer.
+    /// only the ab channels from the network, the same contract as the eccv16 colorizer.
     ///
     /// `hint` is an `[h, w, 3]` image (`0...1`) whose colors the result follows; only its ab is read.
-    /// `mask` is `[h, w, 1]`, 1 where the hint applies and 0 elsewhere. Either one resamples to the
-    /// image's size by nearest neighbor, which keeps a single hinted pixel's color exact. A hint with
-    /// no mask applies everywhere; a mask with no hint asks for neutral gray where it is set; neither
-    /// colorizes automatically.
+    /// `mask` is `[h, w, 1]`, 1 where the hint applies and 0 elsewhere. A hint with no mask applies
+    /// everywhere; a mask with no hint asks for neutral gray where it is set; neither colorizes
+    /// automatically.
+    ///
+    /// @discussion The reference's `preprocess_img` resizes the RGB image to 256 × 256 with Pillow's
+    /// bicubic filter and takes L from the resized image, and `postprocess_tens` brings the predicted ab
+    /// to the image's size bilinearly. The hint and the mask reach the network's square by area
+    /// averaging: each cell takes the mean ab of the hinted pixels it covers and is hinted when it
+    /// covers one, so a single hinted pixel keeps its color.
     func colorize(_ image: MLXArray, hint: MLXArray? = nil, mask: MLXArray? = nil) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
-        // The Lab conversion works on an unbatched `[H, W, 3]`; the network takes a batch.
-        let lab = NFKLabColor.toLab(image)
-        let lightness = lab[0..., 0..., 0 ..< 1]
-        func resized(_ x: MLXArray) -> MLXArray {
-            let batched = x.reshaped([1, x.shape[0], x.shape[1], x.shape[2]])
-            guard x.shape[0] != height || x.shape[1] != width else { return batched }
-            return NFKMLXResample.resizeNearest(batched, height: height, width: width)
+        let side = Self.referenceSide
+        let lightness = NFKLabColor.toLab(image)[0..., 0..., 0 ..< 1]
+        let small = NFKMLXImagePreparation.pillowResized(image, height: side, width: side, filter: .bicubic)
+        let smallLightness = NFKLabColor.toLab(small)[0..., 0..., 0 ..< 1].reshaped([1, side, side, 1])
+        let hints = Self.networkHints(hint: hint, mask: mask, side: side)
+        var ab = predictAB(lightness: smallLightness, hint: hints?.ab, mask: hints?.mask)
+        if side != height || side != width {
+            ab = NFKMLXResample.resizeBilinear(ab, height: height, width: width)
         }
-        let hintMask = mask.map(resized)
-        var hintAB = hint.map { resized(NFKLabColor.toLab($0)[0..., 0..., 1 ..< 3]) }
-        if let unmasked = hintAB, let hintMask {
-            hintAB = unmasked * hintMask
+        return NFKLabColor.toRGB(concatenated([lightness, ab.reshaped([height, width, 2])], axis: 2))
+    }
+
+    /// The hint's ab and its mask on the network's `side` × `side` square, or nil with neither.
+    static func networkHints(hint: MLXArray?, mask: MLXArray?, side: Int) -> (ab: MLXArray, mask: MLXArray)? {
+        guard hint != nil || mask != nil else {
+            return nil
         }
-        let maskValue = hintMask ?? hintAB.map { _ in MLXArray.ones([1, height, width, 1]) }
-        let ab = predictAB(lightness: lightness.reshaped([1, height, width, 1]), hint: hintAB, mask: maskValue)
-        let combined = concatenated([lightness, ab.reshaped([height, width, 2])], axis: 2)
-        return NFKLabColor.toRGB(combined)
+        func cells(_ x: MLXArray) -> MLXArray {
+            NFKMLXImagePreparation.resizedByArea(x.expandedDimensions(axis: 0), height: side, width: side)
+        }
+        let coverage = mask.map(cells) ?? MLXArray.ones([1, side, side, 1])
+        let hinted = (coverage .> 0).asType(.float32)
+        guard let hint else {
+            return (MLXArray.zeros([1, side, side, 2]), hinted)
+        }
+        let ab = NFKLabColor.toLab(hint)[0..., 0..., 1 ..< 3]
+        guard let mask, mask.dim(0) == hint.dim(0), mask.dim(1) == hint.dim(1) else {
+            return (cells(ab) * hinted, hinted)
+        }
+        let weighted = cells(ab * mask) / maximum(coverage, MLXArray(Float(1e-12)))
+        return (weighted * hinted, hinted)
     }
 
     /// Predicted ab for a lightness map `[1, H, W, 1]` in CIELAB, with an optional hint. `hint` is
@@ -543,7 +570,8 @@ private final class NFKSiggraphHolder: @unchecked Sendable {
 /// - a mask with no hint → neutral gray where the mask is set;
 /// - neither → automatic colorization.
 ///
-/// A hint or mask of another size resamples to the input image's size by nearest neighbor.
+/// The network runs at 256 × 256, as the reference does. An image, hint, or mask of another size
+/// resamples to that square, and the predicted color resamples back to the image's size.
 @objc(NFKMLXSiggraphColorizer)
 public final class NFKMLXSiggraphColorizer: NSObject {
 
@@ -569,7 +597,7 @@ public final class NFKMLXSiggraphColorizer: NSObject {
         }
         net.train(false)
         let holder = NFKSiggraphHolder(net)
-        return NFKMLXModuleBackend(identifier: modelName, isReady: true,
+        return NFKMLXModuleBackend(identifier: modelName, isReady: true, carriesAlpha: true,
                                    forwardInputKeys: [hintKey, hintMaskKey]) { image, request in
             func tensor(_ key: String, channels: Int) -> MLXArray? {
                 request.input(forKey: key).flatMap {

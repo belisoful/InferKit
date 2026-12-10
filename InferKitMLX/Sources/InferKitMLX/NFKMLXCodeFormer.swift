@@ -509,20 +509,29 @@ public final class NFKMLXCodeFormer: NSObject {
     /// Builds a backend that restores every face in a PHOTOGRAPH, rather than an aligned crop.
     ///
     /// @discussion The model itself takes an aligned 512×512 face; this finds the faces, aligns each
-    /// one, restores it, and composites the results back into the original frame. Detection and
-    /// alignment default to `NFKMLXRetinaFace`, the detector the reference pipeline runs, so the crop
-    /// this produces is the crop facexlib produces. Pass `detectorWeightsURL` for it; a nil URL builds
-    /// random detector weights and finds nothing useful. The overload taking a detector accepts
-    /// `NFKMLXVisionFaceDetector` instead when a download-free path matters more.
+    /// one, restores it, and composites the results back into the original frame. Detection defaults
+    /// to `NFKMLXRetinaFace`, the detector the reference pipeline runs, on the photograph scaled until
+    /// its shorter side is 640, as the reference's `get_face_landmarks_5(resize=640)` scales it. Pass
+    /// `detectorWeightsURL` for it; a nil URL builds random detector weights and finds nothing useful.
+    /// The overload taking a detector accepts `NFKMLXVisionFaceDetector` instead when a download-free
+    /// path matters more. The crop follows facexlib's with the two differences
+    /// `NFKMLXFaceAlignment.alignedCrop(from:face:side:)` names.
     ///
     /// An image with no detectable face passes through unmodified. Run inference off the render
     /// thread: this is one forward pass per face plus detection.
     @objc(photoBackendWithFidelity:weightsURL:detectorWeightsURL:error:)
     public static func photoBackend(fidelity: Float, weightsURL: URL?,
                                     detectorWeightsURL: URL?) throws -> any NFKInferenceBackend {
-        try photoBackend(fidelity: fidelity, weightsURL: weightsURL,
-                         detector: try NFKMLXRetinaFace.detector(weightsURL: detectorWeightsURL))
+        let detector = try NFKMLXRetinaFace.detector(weightsURL: detectorWeightsURL)
+        return try photoBackend(fidelity: fidelity, weightsURL: weightsURL,
+                                detector: NFKMLXScaledFaceDetector(detector, shorterSide: detectorShorterSide))
     }
+
+    /// The shorter side the reference scales a photograph to before RetinaFace reads it.
+    static let detectorShorterSide = 640
+
+    /// The eye distance, in the photograph's pixels, under which the reference skips a face.
+    static let eyeDistanceThreshold = 5.0
 
     /// Downloads CodeFormer's checkpoint and RetinaFace's from Hugging Face, then builds the whole-photo
     /// backend as ``photoBackend(fidelity:weightsURL:detectorWeightsURL:)`` does.
@@ -563,10 +572,10 @@ public final class NFKMLXCodeFormer: NSObject {
     /// ``photoBackend(fidelity:weightsURL:detectorWeightsURL:)`` with a chosen detector.
     ///
     /// @discussion RetinaFace is the default because it is the detector the reference pipeline runs,
-    /// so the crop it produces is the reference's own; it costs a 1.7 MB checkpoint beside
+    /// so the crop starts from the reference's landmarks; it costs a 1.7 MB checkpoint beside
     /// CodeFormer's. `NFKMLXVisionFaceDetector` is the alternative when a download-free path matters
-    /// more than matching the reference — the two disagree enough to move the crop, which
-    /// `NFKMLXFaceAlignmentTests` measures rather than describes.
+    /// more than matching the reference. The two disagree enough to move the crop, which
+    /// `NFKMLXFaceAlignmentTests` measures. `detector` reads the photograph at its own size.
     public static func photoBackend(fidelity: Float, weightsURL: URL?,
                                     detector: any NFKMLXFaceDetecting) throws -> any NFKInferenceBackend {
         var configuration = NFKMLXCodeFormerConfiguration.base
@@ -582,16 +591,23 @@ public final class NFKMLXCodeFormer: NSObject {
     }
 
     /// Restores every detected face in `image`, compositing each back where it was found.
+    ///
+    /// @discussion
+    /// - The photograph is read with its alpha dropped and its stored color kept, as the reference's
+    ///   `cv2.imread(…, IMREAD_COLOR)` reads it, and the result is opaque.
+    /// - A face whose ``eyeDistance(of:)`` is under ``eyeDistanceThreshold`` is skipped, as the
+    ///   reference's `eye_dist_threshold=5` skips it.
     static func restoreFaces(in image: CGImage, using net: NFKMLXCodeFormerNet,
                              detector: any NFKMLXFaceDetecting) throws -> CGImage {
-        let faces = try detector.faces(in: image)
+        let photograph = NFKMLXImageBridge.droppingAlpha(image)
+        let faces = try detector.faces(in: photograph).filter { eyeDistance(of: $0) >= eyeDistanceThreshold }
         guard !faces.isEmpty else { return image }
 
         var options = NFKMLXImageOptions()
         options.colorSpace = CGColorSpaceCreateDeviceRGB()
-        var canvas = image
+        var canvas = photograph
         for face in faces {
-            guard let (crop, transform) = NFKMLXFaceAlignment.alignedCrop(from: image, face: face) else {
+            guard let (crop, transform) = NFKMLXFaceAlignment.alignedCrop(from: photograph, face: face) else {
                 continue
             }
             let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: crop, colorSpace: options.colorSpace)
@@ -604,6 +620,18 @@ public final class NFKMLXCodeFormer: NSObject {
             }
         }
         return canvas
+    }
+
+    /// The measure the reference's `get_face_landmarks_5` compares with its eye-distance threshold.
+    ///
+    /// @discussion CodeFormer's helper reads `bbox[6] - bbox[8]` and `bbox[7] - bbox[9]` of a row laid
+    /// out as box, score, then the five landmarks as x and y. Those are the eyes' vertical offset and
+    /// the right eye's horizontal offset from the nose, not the two coordinates of the eye-to-eye
+    /// vector facexlib's helper reads. The measure here is the reference's.
+    static func eyeDistance(of face: NFKFaceObservation) -> Double {
+        let vertical = Double(face.leftEye.y - face.rightEye.y)
+        let horizontal = Double(face.rightEye.x - face.nose.x)
+        return (vertical * vertical + horizontal * horizontal).squareRoot()
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds the backend — no registry required.
@@ -691,5 +719,42 @@ public final class NFKMLXCodeFormer: NSObject {
              checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
         try NFKMLXWeights.apply(mapped, to: net)
+    }
+}
+
+/// A face detector that reads the photograph scaled until its shorter side is `shorterSide`, and
+/// reports its faces in the photograph's own pixels.
+///
+/// @discussion This is the scaling of the reference's `get_face_landmarks_5(resize:)`: the scale is
+/// `resize / min(height, width)`, each side is the truncated product, and the resize is OpenCV's
+/// `INTER_AREA` when it shrinks and `INTER_LINEAR` when it grows.
+struct NFKMLXScaledFaceDetector: NFKMLXFaceDetecting {
+    let base: any NFKMLXFaceDetecting
+    let shorterSide: Int
+
+    init(_ base: any NFKMLXFaceDetecting, shorterSide: Int) {
+        self.base = base
+        self.shorterSide = shorterSide
+    }
+
+    func faces(in image: CGImage) throws -> [NFKFaceObservation] {
+        let scale = Double(shorterSide) / Double(min(image.width, image.height))
+        let (width, height) = (Int(Double(image.width) * scale), Int(Double(image.height) * scale))
+        guard width > 0, height > 0, width != image.width || height != image.height else {
+            return try base.faces(in: image)
+        }
+        let source = try NFKMLXImageBridge.rgbBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let tensor = NFKMLXImagePreparation.image(bytes: source.bytes, width: source.width, height: source.height)
+        let resized = NFKMLXImagePreparation.openCVResized(tensor, height: height, width: width,
+                                                           interpolation: scale < 1 ? .area : .linear)
+        let scaled = try NFKMLXImageBridge.cgImage(from: resized, options: NFKMLXImageOptions())
+        return try base.faces(in: scaled).map { face in
+            NFKFaceObservation(
+                boundingBox: CGRect(x: Double(face.boundingBox.minX) / scale, y: Double(face.boundingBox.minY) / scale,
+                                    width: Double(face.boundingBox.width) / scale,
+                                    height: Double(face.boundingBox.height) / scale),
+                landmarks: face.landmarks.map { CGPoint(x: Double($0.x) / scale, y: Double($0.y) / scale) },
+                confidence: face.confidence)
+        }
     }
 }

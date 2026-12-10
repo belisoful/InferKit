@@ -5,12 +5,12 @@
 //  Finding a face in a photograph, cropping it to the geometry a restoration model is trained on, and
 //  putting the result back where it came from.
 //
-//  `NFKMLXCodeFormer` restores an ALIGNED 512×512 crop; producing that crop was the caller's problem.
-//  The reference pipeline uses facexlib's RetinaFace for it. This uses **Vision**, which needs no
-//  weights, no download, and no third-party code — the same rule the core applies to its own backends.
-//  The consequence is stated rather than hidden: the crop is not byte-identical to the one RetinaFace
-//  produces, so a restored photograph differs slightly from the reference pipeline's. What CodeFormer
-//  does to a crop is unaffected, and that is what the parity record measures.
+//  `NFKMLXCodeFormer` restores an aligned 512×512 crop. The reference pipeline finds the faces with
+//  RetinaFace and aligns each with facexlib's helper. Two detectors ship here: `NFKMLXRetinaFace`, the
+//  reference's own, and Vision, which needs no weights and no download. The crop uses facexlib's
+//  template and gray border. It is not byte-identical to facexlib's: `alignedCrop` names the two steps
+//  that differ. What CodeFormer does to a crop is unaffected, and that is what the parity record
+//  measures.
 //
 
 import CoreGraphics
@@ -53,8 +53,8 @@ public final class NFKFaceObservation: NSObject, @unchecked Sendable {
 /// Something that finds faces in an image.
 ///
 /// Two ship: `NFKMLXVisionFaceDetector` needs no weights, and `NFKMLXRetinaFaceDetector` is the
-/// detector the CodeFormer reference pipeline runs, so a crop taken through it is the crop the
-/// reference produces.
+/// detector the CodeFormer reference pipeline runs, so a crop taken through it starts from the
+/// reference's landmarks.
 public protocol NFKMLXFaceDetecting: Sendable {
     func faces(in image: CGImage) throws -> [NFKFaceObservation]
 }
@@ -177,6 +177,12 @@ public enum NFKMLXFaceAlignment {
     /// Crops and aligns a face to `side`×`side`, returning the crop and the transform that made it.
     ///
     /// Keep the transform: pasting the restored face back needs its inverse.
+    ///
+    /// @discussion The crop follows facexlib's `align_warp_face` in its template, its similarity
+    /// transform, and its gray border. Two steps differ, so the pixels are close to facexlib's and not
+    /// equal to them: the transform is the least-squares fit over the five landmarks where facexlib
+    /// estimates it with least-median-of-squares, and CoreGraphics resamples the warp where OpenCV
+    /// interpolates bilinearly.
     public static func alignedCrop(from image: CGImage, face: NFKFaceObservation,
                                    side: Int = 512) -> (image: CGImage, transform: CGAffineTransform)? {
         let scale = CGFloat(side) / 512
@@ -187,6 +193,10 @@ public enum NFKMLXFaceAlignment {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.interpolationQuality = .high
+        // facexlib's `align_warp_face` fills what the warp reads past the image with its gray,
+        // `borderValue=(135, 133, 132)` in blue, green, red order.
+        context.setFillColor(red: 132.0 / 255, green: 133.0 / 255, blue: 135.0 / 255, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
 
         // Both the landmarks and the template are top-left; CoreGraphics is bottom-left. Flipping the
         // context lets the transform be applied exactly as solved — and then the DRAW needs its own

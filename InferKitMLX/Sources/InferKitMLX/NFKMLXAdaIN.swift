@@ -202,24 +202,44 @@ public final class NFKMLXAdaIN: NSObject {
             try loadDecoderWeights(into: net.decoder, from: decoderURL)
         }
         let holder = NFKMLXAdaINHolder(net)
-        return NFKMLXModuleBackend(identifier: modelName, isReady: true,
+        return NFKMLXModuleBackend(identifier: modelName, isReady: true, carriesAlpha: true,
                                    forwardInputKeys: [NFKInputControl],
                                    forwardParameterKeys: [NFKParameterStrength]) { content, request in
+            let prepared = resized(content)
+            let batched = prepared.reshaped([1, prepared.shape[0], prepared.shape[1], 3])
             guard let styleValue = request.input(forKey: NFKInputControl),
-                  let style = try? NFKMLXImageBridge.tensor(from: styleValue, channels: 3,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB()) else {
+                  let style = try? NFKMLXModuleBackend.storedColor(of: styleValue) else {
                 // With no style image the content passes through the pair unchanged, which is the
                 // reconstruction the decoder is trained for.
-                let batched = content.reshaped([1, content.shape[0], content.shape[1], 3])
                 return clip(holder.net.stylize(content: batched, style: batched)[0], min: 0, max: 1)
             }
+            let styleImage = resized(NFKMLXImageBridge.tensor(rgba: style.color, width: style.width,
+                                                              height: style.height, channels: 3))
             let strength = (request.parameter(forKey: NFKParameterStrength) as? NSNumber)?.floatValue ?? 1.0
             let stylized = holder.net.stylize(
-                content: content.reshaped([1, content.shape[0], content.shape[1], 3]),
-                style: style.reshaped([1, style.shape[0], style.shape[1], 3]),
+                content: batched,
+                style: styleImage.reshaped([1, styleImage.shape[0], styleImage.shape[1], 3]),
                 strength: max(0, min(1, strength)))
             return clip(stylized[0], min: 0, max: 1)
         }
+    }
+
+    /// The shorter side the reference's `test.py` resizes the content and the style to
+    /// (`--content_size` and `--style_size`, both 512).
+    static let referenceShorterSide = 512
+
+    /// A bridged image `[H, W, 3]` resized as the reference's `transforms.Resize(512)` resizes it:
+    /// Pillow's bilinear filter, the shorter side to 512 and the longer keeping the aspect, truncated.
+    static func resized(_ image: MLXArray) -> MLXArray {
+        let (height, width) = (image.shape[0], image.shape[1])
+        let shorter = min(height, width), longer = max(height, width)
+        guard shorter != referenceShorterSide, shorter > 0 else {
+            return image
+        }
+        let scaledLonger = max(Int(Double(referenceShorterSide) * Double(longer) / Double(shorter)), 1)
+        return NFKMLXImagePreparation.pillowResized(
+            image, height: height <= width ? referenceShorterSide : scaledLonger,
+            width: height <= width ? scaledLonger : referenceShorterSide, filter: .bilinear)
     }
 
     /// Downloads both checkpoints from Hugging Face, then builds — no registry required.
@@ -275,11 +295,42 @@ public final class NFKMLXAdaIN: NSObject {
     }
 
     /// Registers `adain` with `NFKMLXModelRegistry`. The registry hands over one URL, which is the
-    /// decoder: the encoder is the released normalized VGG and is named through the download factory.
+    /// decoder. The encoder is the released normalized VGG, which ``encoderURL(forDecoderAt:)`` locates;
+    /// a build that cannot locate it throws, since a decoder over a random encoder stylizes nothing.
+    /// With no URL both networks keep their random initialization.
     @objc public static func register() {
         NFKMLXModelRegistry.register(name: modelName) { weightsURL in
-            try backend(encoderURL: nil, decoderURL: weightsURL)
+            try backend(encoderURL: try weightsURL.map(encoderURL(forDecoderAt:)), decoderURL: weightsURL)
         }
+    }
+
+    /// The released encoder's file names: the release's own, and its conversion.
+    static let encoderFileNames = ["vgg_normalised.pth", "vgg_normalised.safetensors"]
+
+    /// Where the release publishes the encoder.
+    static let encoderAddress = "https://github.com/naoto0804/pytorch-AdaIN/releases/download/v0.0.0/vgg_normalised.pth"
+
+    /// The released encoder for the decoder at `decoderURL`.
+    ///
+    /// @discussion
+    /// - A file named as ``encoderFileNames`` beside the decoder → that file.
+    /// - Else the model cache's download of ``encoderAddress`` → that file.
+    /// - Else → `NFKMLXError.unsupportedConfiguration` naming both places.
+    static func encoderURL(forDecoderAt decoderURL: URL) throws -> URL {
+        let directory = decoderURL.deletingLastPathComponent()
+        for name in encoderFileNames {
+            let candidate = directory.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        if let address = URL(string: encoderAddress),
+           let cached = NFKMLXDownload.cachedURLFile(address, besideSnapshot: directory, repository: nil) {
+            return cached
+        }
+        throw NFKMLXError.unsupportedConfiguration(
+            "AdaIN needs the release's encoder beside its decoder: place \(encoderFileNames[0]) in "
+            + "\(directory.path), or download \(encoderAddress) into the model cache")
     }
 
     /// Loads the released normalized VGG. Its keys are the flat `nn.Sequential` indices, which the

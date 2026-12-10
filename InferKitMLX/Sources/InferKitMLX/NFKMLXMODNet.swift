@@ -326,23 +326,41 @@ final class NFKMLXMODNetNet: Module {
         return sigmoid(fused)
     }
 
-    /// Mattes a bridged image `[H, W, 3]` (`0...1`), returning straight foreground plus alpha as
-    /// `[H, W, 4]`. The network's strides need sides that are multiples of 32, so an arbitrary frame
-    /// is resized for the network and the matte resized back.
+    /// The size the reference's inference script runs the network at, from its `ref_size` of 512.
+    ///
+    /// @discussion
+    /// - Both sides under `reference`, or both over it → the shorter side becomes `reference` and the
+    ///   longer keeps the aspect.
+    /// - Otherwise → the image's own size.
+    ///
+    /// Each side then drops to a multiple of 32, and no lower than 32.
+    static func workingSize(height: Int, width: Int, reference: Int = 512) -> (height: Int, width: Int) {
+        var (workingHeight, workingWidth) = (height, width)
+        if max(height, width) < reference || min(height, width) > reference {
+            if width >= height {
+                workingHeight = reference
+                workingWidth = Int(Double(width) / Double(height) * Double(reference))
+            } else {
+                workingWidth = reference
+                workingHeight = Int(Double(height) / Double(width) * Double(reference))
+            }
+        }
+        return (max(workingHeight - workingHeight % 32, 32), max(workingWidth - workingWidth % 32, 32))
+    }
+
+    /// Mattes a bridged image `[H, W, 3]` (`0...1`), returning the image as straight foreground plus the
+    /// alpha as `[H, W, 4]`.
+    ///
+    /// @discussion The image resizes to ``workingSize(height:width:reference:)`` and the matte resizes
+    /// back, both with area interpolation, as the reference's inference script does. The network
+    /// predicts the matte alone, so the foreground is the image's own color.
     func matte(_ image: MLXArray) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
         let batched = image.reshaped([1, height, width, image.shape[2]])
-        let alignedHeight = max(32, (height + 31) / 32 * 32)
-        let alignedWidth = max(32, (width + 31) / 32 * 32)
-        var input = batched
-        if alignedHeight != height || alignedWidth != width {
-            input = NFKMLXResample.resizeBilinear(batched, height: alignedHeight, width: alignedWidth)
-        }
-        var alpha = matte(batched: input)
-        if alignedHeight != height || alignedWidth != width {
-            alpha = NFKMLXResample.resizeBilinear(alpha, height: height, width: width)
-        }
-        return concatenated([batched * alpha, alpha], axis: 3).reshaped([height, width, 4])
+        let working = Self.workingSize(height: height, width: width)
+        let input = NFKMLXImagePreparation.resizedByArea(batched, height: working.height, width: working.width)
+        let alpha = NFKMLXImagePreparation.resizedByArea(matte(batched: input), height: height, width: width)
+        return concatenated([batched, alpha], axis: 3).reshaped([height, width, 4])
     }
 }
 

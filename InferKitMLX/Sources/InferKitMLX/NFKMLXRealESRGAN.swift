@@ -98,8 +98,26 @@ final class NFKRealESRGANNet: Module {
             .reshaped([n, h / r, w / r, c * r * r])
     }
 
+    /// Upscales `x` `[N, H, W, 3]`.
+    ///
+    /// @discussion The ×2 and ×1 networks fold a 2×2 or 4×4 block into channels first, so a side that the
+    /// block does not divide is reflect-padded on the bottom and right, and the output is cropped to the
+    /// input's size times the scale. This is `RealESRGANer`'s `mod_pad`.
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        let input = unshuffle > 1 ? Self.pixelUnshuffle(x, scale: unshuffle) : x
+        guard unshuffle > 1 else {
+            return generate(x)
+        }
+        let (height, width) = (x.dim(1), x.dim(2))
+        let padded = NFKMLXImagePreparation.paddedToMultiple(x, of: unshuffle, border: .reflect)
+        let output = generate(Self.pixelUnshuffle(padded, scale: unshuffle))
+        guard padded.dim(1) != height || padded.dim(2) != width else {
+            return output
+        }
+        let scale = 4 / unshuffle
+        return output[0..., 0 ..< height * scale, 0 ..< width * scale, 0...]
+    }
+
+    private func generate(_ input: MLXArray) -> MLXArray {
         let first = convFirst(input)
         var feature = first
         for block in body {
@@ -258,14 +276,18 @@ public final class NFKMLXRealESRGAN: NSObject {
                 try loadCompactWeights(into: net, from: weightsURL)
             }
             let holder = NFKRealESRGANCompactHolder(net)
-            return NFKMLXModuleBackend(identifier: spec.name, isReady: true) { image in holder.net.upscale(image) }
+            return NFKMLXModuleBackend(identifier: spec.name, isReady: true, carriesAlpha: true) { image in
+                holder.net.upscale(image)
+            }
         }
         let net = NFKRealESRGANNet(blocks: spec.blocks, scale: spec.scale)
         if let weightsURL {
             try loadWeights(into: net, from: weightsURL)
         }
         let holder = NFKRealESRGANHolder(net)
-        return NFKMLXModuleBackend(identifier: spec.name, isReady: true) { image in holder.net.upscale(image) }
+        return NFKMLXModuleBackend(identifier: spec.name, isReady: true, carriesAlpha: true) { image in
+            holder.net.upscale(image)
+        }
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds the backend — no registry required.

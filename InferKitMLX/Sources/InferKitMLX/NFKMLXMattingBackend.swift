@@ -49,7 +49,8 @@ public struct NFKMattingConfiguration: @unchecked Sendable {
 /// (which preserves alpha and accepts either a `CGImage` or an `MTLTexture`):
 ///
 /// - Input: the plate under `NFKInputImage` and an optional hint (a trimap or coarse alpha) under
-///   `NFKInputMask`. Each is a `CGImage` or an `MTLTexture`.
+///   `NFKInputMask`. Each is a `CGImage` or an `MTLTexture`. A hint of another size than the plate
+///   resamples to the plate's size.
 /// - Forward: a closure mapping the plate tensor `[H, W, C]` and the optional hint tensor `[H, W, 1]`
 ///   (both `0...1`) to an output tensor `[H, W, 4]` — straight foreground RGB and the alpha matte.
 /// - Output: the composited RGBA image under `NFKOutputImage`, and (when `emitsMatte`) the matte on
@@ -243,7 +244,7 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
         let colorSpace = configuration.imageOptions.colorSpace
         let (plateBytes, width, height) = try NFKMLXImageBridge.rgbaBytes(from: plateValue, colorSpace: colorSpace)
         let hint = try request.input(forKey: NFKInputMask).map {
-            try NFKMLXImageBridge.rgbaBytes(from: $0, colorSpace: colorSpace)
+            try hintBytes(from: $0, colorSpace: colorSpace, width: width, height: height)
         }
 
         let tile = configuration.tileSize > 0 ? configuration.tileSize : max(width, height, 1)
@@ -258,7 +259,7 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
                 let plateTensor = NFKMLXImageBridge.tensor(rgba: platePatch, width: tileWidth, height: tileHeight,
                                                            channels: configuration.plateChannels)
                 let hintTensor = hint.map { hintBytes in
-                    let patch = subImage(hintBytes.bytes, width: width, x: x, y: y, tileWidth: tileWidth, tileHeight: tileHeight)
+                    let patch = subImage(hintBytes, width: width, x: x, y: y, tileWidth: tileWidth, tileHeight: tileHeight)
                     return NFKMLXImageBridge.tensor(rgba: patch, width: tileWidth, height: tileHeight, channels: 1)
                 }
                 let output = forward(plateTensor, hintTensor, request)
@@ -279,6 +280,23 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
             outputs[NFKOutputMask] = try makeOutput(rgba: matte(from: result), width: width, height: height, configuration: configuration)
         }
         return outputs
+    }
+
+    /// The hint's straight RGBA8 bytes at the plate's size.
+    ///
+    /// @discussion A hint of another size resamples to `width` × `height` with Pillow's bilinear filter,
+    /// which averages on a reduction. The tiles index the hint by the plate's row length, so a hint read
+    /// at its own size would be read sheared, or past its end.
+    static func hintBytes(from value: Any, colorSpace: CGColorSpace, width: Int, height: Int) throws -> [UInt8] {
+        let hint = try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: colorSpace)
+        guard hint.width != width || hint.height != height else {
+            return hint.bytes
+        }
+        guard hint.width > 0, hint.height > 0 else {
+            throw NFKMLXError.unsupportedInput
+        }
+        return NFKMLXPILResample.resampled(hint.bytes, width: hint.width, height: hint.height,
+                                           toWidth: width, toHeight: height, filter: .bilinear, channels: 4)
     }
 
     private static func makeOutput(rgba: [UInt8], width: Int, height: Int,

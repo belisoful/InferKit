@@ -109,7 +109,9 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     square of its longer side (a square one is used as it is). The reference resizes an opaque image
     straight to the square, stretching a picture that is not square, and its `--no-remove-bg` help asks
     for one already framed on gray; the square keeps a photograph's proportions, which the stretch lost
-    (an 800 × 533 photograph came out 1.02 × 0.966 across its front, measured 2026-10-28). The model's
+    (an 800 × 533 photograph came out 1.02 × 0.966 across its front, measured 2026-10-28). The demo runs
+    `rembg` on an image unless `--no-remove-bg` is passed; the backend removes no background, so an opaque
+    image's background is reconstructed with the object, and the catalog says so. The model's
     own resize is `F.interpolate(bilinear, align_corners=False, antialias=True)` to 512, a triangle filter
     whose support widens with the scale (`antialiasBilinearMatrix`).
   - Request keys (`NFKMLXTripoSRParameterKey`): `resolution` (256), `threshold` (25), `foregroundRatio`
@@ -493,7 +495,10 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     and the frame turn are TRELLIS's above; `gaussianDecoder` is nil and a Gaussian request throws.
   - Surface extraction (`NFKHi3DGenSurface` in `NFKMLXHi3DGenMesh.swift`, the CPU, float32) replaces FlexiCubes
     for the mesh decoder (`SparseFeatures2Mesh` with `EnhancedMarchingCubes`). The 101 channels are eight SDFs,
-    eight deformations, 21 unread weights, and eight 6-channel colors.
+    eight deformations, 21 unread weights, and eight 6-channel colors. The mesh carries each vertex's
+    color from those channels; the release's `to_trimesh` export writes positions and faces only, so the
+    colors are an addition, measured against the reference extraction's vertex attributes, and the
+    catalog names them as the decoder's.
   - Corners (`NFKHi3DGenCorners.averaged`): the SDF takes −1/256, and each grid point's attributes are the
     float32 sum over its voxels in voxel order divided by their count (`scatter_reduce` mean with
     `include_self=False`; TRELLIS counts the zero). The sweep runs one x plane at a time, merging the voxels at

@@ -79,12 +79,13 @@ extension NFKMLXDepth3Estimator {
 
 extension NFKMLXDepthAnything3Net {
 
-    /// The head's depth `[1, inputSize, inputSize]` resized to `height` × `width` and normalized to a
-    /// grayscale image `[height, width, 3]`, which is what ``depth(_:)`` returns for the same image.
+    /// The head's depth `[1, h, w]` as a grayscale image `[height, width, 3]`, near = bright: the
+    /// inverse depth (the disparity the reference's `visualize_depth` reads), resized to `height` ×
+    /// `width` and stretched to `0...1`. ``depth(_:)`` returns the same image.
     func grayscaleDepth(_ depthMap: MLXArray, height: Int, width: Int) -> MLXArray {
+        let disparity = 1 / maximum(depthMap, MLXArray(Float(1e-8)))
         let full = NFKDA3Resample.bilinearAlignCorners(
-            depthMap.reshaped([1, configuration.inputSize, configuration.inputSize, 1]),
-            height: height, width: width)
+            disparity.reshaped([1, depthMap.dim(1), depthMap.dim(2), 1]), height: height, width: width)
         let minimum = full.min()
         let span = maximum(full.max() - minimum, MLXArray(1e-6))
         let normalized = ((full - minimum) / span).reshaped([height, width, 1])

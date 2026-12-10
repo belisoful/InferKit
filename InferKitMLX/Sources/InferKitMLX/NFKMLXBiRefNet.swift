@@ -671,19 +671,27 @@ public final class NFKMLXBiRefNet: NSObject {
         configuration.emitsMatte = true
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: modelName, isReady: true, configuration: configuration) { plate, _ in
-            // BiRefNet resizes to 1024x1024, scales to [0,1], and ImageNet-normalizes. The resize is
-            // CoreGraphics-bilinear here rather than the reference's PIL resample, so a consumer alpha is
-            // a documented approximation; the network itself is at reference parity on identical pixels.
-            let (height, width) = (plate.shape[0], plate.shape[1])
-            let batched = plate.reshaped([1, height, width, 3])
-            let resized = NFKMLXResample.resizeBilinear(batched, height: inputSize, width: inputSize)
-            let mean = MLXArray([Float(0.485), 0.456, 0.406])
-            let std = MLXArray([Float(0.229), 0.224, 0.225])
-            let logit = holder.model.logit((resized - mean) / std)
-            var alpha = sigmoid(logit)
-            alpha = NFKMLXResample.resizeBilinear(alpha, height: height, width: width).reshaped([height, width, 1])
+            let alpha = matte(plate, model: holder.model)
             return concatenated([plate, alpha], axis: 2)               // [H, W, 4]: straight foreground + matte
         }
+    }
+
+    /// The matte of a bridged plate `[H, W, 3]` (`0...1`) at the plate's size, `[H, W, 1]`.
+    ///
+    /// @discussion The release's inference transform:
+    /// - `transforms.Resize((1024, 1024))` on a Pillow image, which is Pillow's bilinear filter.
+    /// - `ToTensor` and the ImageNet normalization.
+    /// - The sigmoid of the last prediction as an 8-bit `L` image, resized to the plate's size by
+    ///   `Image.resize`, whose default filter is bicubic.
+    static func matte(_ plate: MLXArray, model: NFKMLXBiRefNetModel) -> MLXArray {
+        let (height, width) = (plate.shape[0], plate.shape[1])
+        let side = inputSize
+        let resized = NFKMLXImagePreparation.pillowResized(plate, height: side, width: side, filter: .bilinear)
+        let mean = MLXArray([Float(0.485), 0.456, 0.406])
+        let std = MLXArray([Float(0.229), 0.224, 0.225])
+        let logit = model.logit((resized.reshaped([1, side, side, 3]) - mean) / std)
+        let probability = sigmoid(logit).reshaped([side, side, 1])
+        return NFKMLXImagePreparation.pillowResized(map: probability, height: height, width: width, filter: .bicubic)
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required. Blocking on the

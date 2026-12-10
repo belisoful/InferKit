@@ -121,6 +121,15 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   0.9999999999999702. Large: hooks ≥ 0.999999999997466, depth 0.9999999999998904 (mean-removed
   0.9999999999835174), ray 0.999999999999276 with confidence 0.9999999999926193, pose encoding
   0.9999999999993067, camera encoder 0.9999999999999863. `DA3-LARGE` is CC-by-NC.
+  The backend prepares the image as the reference's `InputProcessor` does (`upper_bound_resize` at
+  `process_res` 504): the longest side to 504, the other rounded half to even, then each side to its
+  nearest multiple of 14 (ties up), each step OpenCV's `INTER_CUBIC` when it enlarges and `INTER_AREA`
+  otherwise, on 8-bit levels. The token grid follows that aspect, and the position embedding resamples to
+  it as DINOv2's `interpolate_pos_encoding` does (bicubic, no antialiasing, scale factor
+  `(side + 0.1) / 37`). The parity records feed 518² directly, where no resample runs. The gray image is
+  the inverse depth stretched to `0...1`, near bright, as the reference's `visualize_depth` reads
+  disparity. The camera's focal lengths are reported at the image's own size, which the kept aspect makes
+  consistent with the predicted fields of view.
   Customization: untrainable here. ByteDance-Seed/Depth-Anything-3 at 3d835ec holds inference,
   benchmark, and streaming code only, with no loss module and no training script.
 - `NFKMLXU2Net` (`@objc`) — a real single-forward background remover: the U²-Net nested-U saliency
@@ -134,7 +143,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   a separate class in the reference rather than a configuration of the full one. The loader calls
   `train(false)` after applying the weights: MLXNN modules start in training mode, and a `BatchNorm`
   left there normalizes over the plate instead of reading its released running statistics, which cost
-  three digits of parity before it was fixed.
+  three digits of parity before it was fixed. The backend runs `u2net_test.py`'s preparation
+  (`NFKMLXU2Net.matte`): scikit-image's antialiased `resize` to 320 × 320, `ToTensorLab`'s division by the
+  maximum and ImageNet normalization, the fused output stretched by `normPRED`, and Pillow's bilinear resize
+  of the 8-bit map back to the plate.
   Support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)): the parity, matte,
   and raw-checkpoint tests of both releases skip by default, and `IK_TEST_RETIRED=1` runs them. IS-Net took
   the live entry `u2netp` held.
@@ -156,7 +168,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (`mul_scl_ipt='cat'`) with a context stack, and a decoder whose `ASPPDeformable` blocks run a
   **modulated deformable convolution**. That convolution reduces to the same bilinear-gather
   (`takeAlong`) primitive RAFT, RIFE, RVM and RT-DETR's deformable attention already use, so it needed
-  no DCNv2 Metal kernel. The plate is resized to 1024 and ImageNet-normalized. Two facts are
+  no DCNv2 Metal kernel. The backend prepares the plate as the release's inference code does
+  (`NFKMLXBiRefNet.matte`, the preparation Hi3DGen's mask also runs): Pillow's bilinear resize to 1024², ImageNet
+  normalization, the sigmoid truncated to 8 bits, and Pillow's bicubic resize back to the plate. Two facts are
   load-bearing. The decoder's `gdt` attention gating is **active at inference**, not a training-only
   branch as its siblings `pred`/`label`/`ms` are. And the model must be put in evaluation mode after
   loading, or `BatchNorm` normalizes over the plate — the backbone's LayerNorm masks the error, so it
@@ -178,6 +192,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   factories; a released checkpoint fits only its own size. Reference parity against the official
   `segment-anything` predictor on ViT-B (encoder cosine 0.9999986, selected-mask cosine 0.99993, binary
   agreement 99.7%); the decisive fix was `skip_first_layer_pe` in the two-way transformer's first layer.
+  The backend runs `SamPredictor`'s preparation: `ResizeLongestSide` (the longer side to the input size,
+  the other rounded half up, Pillow's bilinear filter), normalization on the 0...255 scale, a zero pad at
+  the bottom and right to the square, the click scaled with the image, and `postprocess_masks` (the
+  logits bilinear to the square, cropped, bilinear to the plate).
   ViT-L and ViT-H are also at parity (`NFKMLXSAMConfiguration.vitL`: 1024 wide, 24 blocks, 16 heads,
   global attention at 5/11/17/23; `.vitH`: 1280 wide, 32 blocks, global at 7/15/23/31): encoder
   0.99999799 / 0.99999669, binary mask agreement 1.0 on both. SAM 2 is `NFKMLXSAM2` below.
@@ -401,7 +419,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   convolution emits reset then update), threading four hidden states across frames. Run through
   `NFKMLXMattingBackend` (single frame) or `NFKMLXRVMNet.forward` (video, state threaded; a
   `downsampleRatio` below one runs the network on a reduced frame and lifts the result through the
-  deep guided filter refiner — the reference's high-resolution recipe). The foreground head
+  deep guided filter refiner — the reference's high-resolution recipe). A single frame takes the
+  reference's automatic ratio, `min(512 / max(h, w), 1)`, as the clip path does (`matteFrame`). The foreground head
   predicts a residual added to the source, and the alpha is a clamp, not a sigmoid. `+register` under
   `robust-video-matting`. `remapReferenceKey` maps the positional `backbone.features.N.block.M`
   Sequentials (what position `M` holds depends on each block's expand/SE shape) and every other
@@ -434,8 +453,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   factory sets `train(false)`. Its distinctive layer is **`IBNorm`**: the first half of a layer's
   channels are batch-normalized and the rest instance-normalized **without affine terms**, then
   concatenated — so the checkpoint carries parameters for only half the width. The input normalizes
-  to `-1...1` (the demo's `Normalize(0.5, 0.5)`), and the strides need sides that are multiples of 32,
-  so `matte(_:)` resizes for the network and resizes the alpha back. `remapReferenceKey` strips the
+  to `-1...1` (the demo's `Normalize(0.5, 0.5)`), and the strides need sides that are multiples of 32.
+  `matte(_:)` follows the demo's `ref_size` 512 rule (`workingSize`): a plate whose longer side is under
+  512 or whose shorter side is over 512 takes 512 on its shorter side, each side then floors to a multiple
+  of 32, and the plate and the alpha resize by area (`F.interpolate(mode="area")`). The foreground is the
+  plate itself, straight. `remapReferenceKey` strips the
   `module.` prefix and the per-branch prefixes, translates the backbone's `features.N` and each
   inverted residual's `conv.M` (whose slots shift when the expansion is absent — the
   expansion-1 block's depthwise pair sits at 0/1, not 3/4), and unwraps every `Conv2dIBNormRelu`'s
@@ -449,7 +471,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (efficient self-attention with spatially reduced keys/values + Mix-FFN depthwise conv, so no
   positional embedding) and an all-MLP decode head in `MLXNN`, run through `NFKMLXModuleBackend`. The
   argmax label map is emitted as a grayscale image under `NFKOutputImage`; recover the class index as
-  `round(gray·(classCount−1))`. `+register` under `segformer-b0`. Reference parity against
+  `round(gray·(classCount−1))`. `+register` under `segformer-b0`. `segment` runs the image processor's
+  preparation: Pillow's bilinear resize to 512 × 512 and ImageNet normalization; the logits resize
+  bilinear to the image's size before the argmax, as `post_process_semantic_segmentation` does. Reference parity against
   transformers' own `nvidia/segformer-b0-finetuned-ade-512-512` (logit cosine 0.99999992, label
   agreement 99.99%). `remapReferenceKey` regroups the reference's flat
   `segformer.encoder.block.<stage>.<index>` and its separate `patch_embeddings.N`/`layer_norm.N` lists
@@ -471,7 +495,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   head (1×1 + three dilated 3×3 branches + global image pooling, fused, then a 3×3 convolution before
   the classifier) in `MLXNN`, run through `NFKMLXModuleBackend`. Emits a grayscale class-label map under
   `NFKOutputImage` (same convention as `NFKMLXSegFormer`); the logits upsample before the argmax, and
-  the input takes ImageNet normalization. `+register` under `deeplabv3`; factory sets `train(false)`.
+  the input takes ImageNet normalization. `segment` runs the weights' preset: the shorter side resized
+  to 520 with Pillow's bilinear filter, the logits resized to that input, then to the image's size. `+register` under `deeplabv3`; factory sets `train(false)`.
   Reference parity against torchvision (logit cosine 0.99999999999976, label agreement 1.0).
   `remapReferenceKey` maps the reference's positional `classifier.N` Sequential onto the module's names.
   Complements `NFKMLXSegFormer` (CNN vs transformer segmentation).
@@ -510,8 +535,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   grayscale class-label map under `NFKOutputImage` (same convention as `NFKMLXSegFormer`/
   `NFKMLXDeepLab`). `+register` under `bisenet`; factory sets `train(false)`. The context path
   upsamples with **nearest** (`nn.Upsample(scale_factor: 2)` defaults to it) while the output head is
-  bilinear ×8 — two different resamplings in one network. Inputs take ImageNet normalization, and the
-  Context Path's stride-32-onto-16 addition only lines up when both sides are multiples of 32, so
+  bilinear ×8 — two different resamplings in one network. `segment` normalizes with the Cityscapes
+  statistics the release's demo uses (mean 0.3257, 0.3690, 0.3223; deviation 0.2112, 0.2148, 0.2115);
+  the parity oracle and `normalized` keep ImageNet's, so the parity record measures the network on
+  ImageNet-normalized input. The Context Path's stride-32-onto-16 addition only lines up when both sides are multiples of 32, so
   `segment` resizes for the network and resizes the **logits** (never the labels — interpolating class
   indices invents classes) back. The two auxiliary heads are built because the checkpoint carries
   them, though inference never reads them. `remapReferenceKey` names the ResNet block's positional
@@ -547,7 +574,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   downsamples through two depthwise stages and carries a depthwise-then-pointwise shortcut), joined by
   a **bilateral aggregation** layer where each branch gates the other at its own scale. `+register`
   under `bisenet-v2`; emits the same grayscale label map as the other segmenters, aligning sides to a
-  multiple of 32 and resizing the logits back.
+  multiple of 32 and resizing the logits back. `segment` normalizes with the Cityscapes statistics, as V1's
+  does; the parity oracle keeps ImageNet's.
   Its released checkpoint predates the repository's current head: it emits `classes × upFactor²`
   channels and **pixel-shuffles** to full resolution, where master now emits `classes` and
   interpolates. Everything before the heads is unchanged, so the oracle substitutes the older head

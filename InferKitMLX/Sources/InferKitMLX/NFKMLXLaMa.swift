@@ -269,6 +269,25 @@ final class NFKMLXLaMaNet: Module {
         let result = batchedMask * output + (1 - batchedMask) * batchedImage
         return result.reshaped([height, width, 3])
     }
+
+    /// Inpaints a plate of any size, as the release's `bin/predict.py` does at `pad_out_to_modulo: 8`.
+    ///
+    /// @discussion The plate and the mask are mirrored past their bottom and right edges, edge pixel
+    /// repeated, to a multiple of 8. Every nonzero mask value marks a pixel to regenerate. The result is
+    /// cropped to the plate's size.
+    func inpaintAnySize(_ image: MLXArray, mask: MLXArray) -> MLXArray {
+        let (height, width) = (image.dim(0), image.dim(1))
+        let binary = (mask .> 0).asType(.float32)
+        let paddedImage = NFKMLXImagePreparation.paddedToMultiple(image.expandedDimensions(axis: 0), of: 8,
+                                                                  border: .symmetric)[0]
+        let paddedMask = NFKMLXImagePreparation.paddedToMultiple(binary.expandedDimensions(axis: 0), of: 8,
+                                                                 border: .symmetric)[0]
+        let inpainted = inpaint(paddedImage, mask: paddedMask)
+        guard paddedImage.dim(0) != height || paddedImage.dim(1) != width else {
+            return inpainted
+        }
+        return inpainted[0 ..< height, 0 ..< width, 0...]
+    }
 }
 
 /// LaMa inpainting as an InferKit backend, and its registration for the Objective-C path.
@@ -296,7 +315,7 @@ public final class NFKMLXLaMa: NSObject {
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: modelName, isReady: true, configuration: configuration) { plate, hint in
             let mask = hint ?? (plate[0..., 0..., 0] * 0).reshaped([plate.shape[0], plate.shape[1], 1])
-            let inpainted = holder.net.inpaint(plate, mask: mask)
+            let inpainted = holder.net.inpaintAnySize(plate, mask: mask)
             let alpha = MLXArray.ones([plate.shape[0], plate.shape[1], 1])
             return concatenated([inpainted, alpha], axis: 2)
         }

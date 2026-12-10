@@ -318,17 +318,24 @@ public final class NFKMLXSegFormerNet: Module {
         return x * MLXRandom.bernoulli(MLXArray(keep), [x.dim(0), 1, 1, x.dim(3)]).asType(x.dtype) / keep
     }
 
+    /// The square the release's image processor resizes every image to (`"size": 512`).
+    static let processorSize = 512
+
     /// Segments a bridged image `[H, W, 3]` (`0...1`), returning a grayscale label map `[H, W, 1]` whose
     /// value is the class index scaled to `0...1`.
+    ///
+    /// @discussion The release's processor resizes the image to the 512 square with Pillow's bilinear
+    /// filter, and its `post_process_semantic_segmentation` resizes the logits to the image's size
+    /// bilinearly before it takes each pixel's label.
     func segment(_ image: MLXArray) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
-        let scores = logits(normalized(image))
-        let labels = scores.argMax(axis: -1)                    // [1, h, w]
+        let side = Self.processorSize
+        let resized = NFKMLXImagePreparation.pillowResized(image, height: side, width: side, filter: .bilinear)
+        let scores = NFKMLXResample.resizeBilinear(logits(normalized(resized)), height: height, width: width)
+        let labels = scores.argMax(axis: -1)                    // [1, H, W]
         // The classifier's own width, which a retargeted checkpoint sets when a factory loads it.
         let normalized = labels.asType(.float32) / Float(max(scores.dim(-1) - 1, 1))
-        let map = normalized.reshaped([1, scores.shape[1], scores.shape[2], 1])
-        let full = NFKMLXResample.resizeNearest(map, height: height, width: width)
-        return full.reshaped([height, width, 1])
+        return normalized.reshaped([height, width, 1])
     }
 }
 
