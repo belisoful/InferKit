@@ -1568,10 +1568,12 @@ public final class NFKMLXLanguageNet: Module {
     }
 
     /// ``layerStates(_:keyPadding:normalizesLast:)`` over already-embedded inputs `[batch, length, hidden]`,
-    /// such as a sequence with image features spliced in. `normalizesLast` false leaves the last state
-    /// before the final norm, for a decoder built only up to the layers a caller reads.
+    /// such as a sequence with image features spliced in. `rope` replaces the rotary of positions
+    /// `0 ..< length` with a caller's table `[1, length, headDim]`, for a caller whose positions are not the
+    /// indices. `normalizesLast` false leaves the last state before the final norm, for a decoder built only
+    /// up to the layers a caller reads.
     func layerStates(fromEmbeddings embeddings: MLXArray, keyPadding: MLXArray? = nil,
-                     normalizesLast: Bool = true) -> [MLXArray] {
+                     rope: (cos: MLXArray, sin: MLXArray)? = nil, normalizesLast: Bool = true) -> [MLXArray] {
         var hidden = embeddings
         var states = [hidden]
         var mask = NFKMLXLanguageNet.causalMask(embeddings.shape[1], offset: 0)
@@ -1581,7 +1583,7 @@ public final class NFKMLXLanguageNet: Module {
         }
         for (index, layer) in model.layers.enumerated() {
             hidden = run(layer, index) {
-                layer(hidden, mask: mask, cache: nil, layer: index, maskIsCausal: keyPadding == nil)
+                layer(hidden, mask: mask, cache: nil, layer: index, rope: rope, maskIsCausal: keyPadding == nil)
             } keeping: { [] } ?? hidden
             states.append(hidden)
         }

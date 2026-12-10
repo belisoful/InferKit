@@ -411,6 +411,12 @@ extension NFKMLXDiTAdapters {
                                       leftOut: { $0.hasPrefix("time_guidance_embed.guidance_embedder.") })
     }
 
+    /// Holds adapters beside FLUX 3 Image Klein's transformer, named as diffusers names it.
+    @discardableResult
+    static func hold(_ adapters: [(url: URL, strength: Float)], in transformer: NFKMLXFlux3TransformerNet) throws -> [Float] {
+        try hold(adapters, in: transformer, layout: NFKMLXDiTAdapterLayout(family: "FLUX 3"))
+    }
+
     /// Holds adapters beside Z-Image's transformer. An original-model file names each attention's output
     /// projection `out`, which diffusers' `_convert_non_diffusers_z_image_lora_to_diffusers` reads as `to_out.0`.
     /// A streamed main layer holds its detours as a held one does.

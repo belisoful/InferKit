@@ -25744,6 +25744,89 @@ def run_flux2(image):
     return output.contiguous()                                             # [B, img_seq, out_channels]
 
 
+def _flux3_image_ids(height, width, scale=0.5, l=0):
+    """The FLUX 3 pipeline's image ids: (0, row * scale, column * scale, l)."""
+    ids = torch.cartesian_prod(torch.arange(1), torch.arange(height), torch.arange(width),
+                               torch.tensor([l])).float()
+    ids[:, 1:3] = ids[:, 1:3] * scale
+    return ids
+
+
+def run_flux3(image):
+    """The FLUX 3 Image Klein transformer velocity at a tiny random configuration, from diffusers'
+    Flux3Transformer2DModel, with per-seam records.
+
+    Three token modes (image, reference images, text) each run their own mode blocks, then join as
+    [text, image, references] for the single blocks. The modulation is per token: the image tokens take
+    the timestep, the text and reference tokens take 0, and a flow map adds the embedding of the timestep
+    the step lands on to both. The record carries the flow-map output with two references
+    (`output`), the same model without references (`plain`), and a CFG model without the target embedder
+    built from the same weights (`base`). Runs under the `wantrain-finetrainers` environment, whose
+    diffusers carries Flux3Transformer2DModel. `image` unused.
+    """
+    from diffusers import Flux3Transformer2DModel
+
+    geometry = dict(in_channels=8, cond_in_channels=8, num_layers=2, num_single_layers=2,
+                    attention_head_dim=8, num_attention_heads=2, joint_attention_dim=24,
+                    timestep_channels=16, mlp_ratio=3.0, axes_dims_rope=(2, 2, 2, 2), rope_theta=10000,
+                    eps=1e-6)
+    model = _randomized(Flux3Transformer2DModel(**geometry, flow_map=True), seed=37)
+    base = Flux3Transformer2DModel(**geometry, flow_map=False)
+    base.load_state_dict({k: v for k, v in model.state_dict().items()
+                          if not k.startswith("target_timestep_embedder.")})
+    base.eval().to(next(model.parameters()).dtype)
+    dtype = next(model.parameters()).dtype
+
+    generator = torch.Generator().manual_seed(9)
+    lh, lw, txt = 2, 3, 5
+    hidden = torch.randn(2, lh * lw, 8, generator=generator).to(dtype)
+    encoder = torch.randn(2, txt, 24, generator=generator).to(dtype)
+    references = torch.randn(2, 4 + 2, 8, generator=generator).to(dtype)      # a 2x2 and a 1x2 reference
+    t = torch.tensor([0.7, 0.7])
+    target = torch.tensor([0.4, 0.4])
+    img_ids = _flux3_image_ids(lh, lw)
+    cond_ids = torch.cat([_flux3_image_ids(2, 2, l=-1), _flux3_image_ids(1, 2, l=-2)], dim=0)
+    txt_ids = torch.cartesian_prod(torch.arange(1), torch.arange(1), torch.arange(1),
+                                   torch.arange(txt)).float()
+
+    seams = {}
+    temb = []
+    model.timestep_embedder.register_forward_hook(lambda m, i, o: temb.append(o.detach().clone()))
+    model.target_timestep_embedder.register_forward_hook(
+        lambda m, i, o: seams.__setitem__("target_temb", o.detach().clone()))
+    model.txt_mode_blocks[0].register_forward_hook(
+        lambda m, i, o: seams.__setitem__("txt_mode0", o.detach().clone()))
+    model.mode_blocks["image"][0].register_forward_hook(
+        lambda m, i, o: seams.__setitem__("image_mode0", o.detach().clone()))
+    model.mode_blocks["image_cond"][0].register_forward_hook(
+        lambda m, i, o: seams.__setitem__("cond_mode0", o.detach().clone()))
+    model.single_transformer_blocks[0].register_forward_hook(
+        lambda m, i, o: seams.__setitem__("single0", (o[0].detach().clone(), o[1].detach().clone())))
+    with torch.no_grad():
+        output = model(hidden_states=hidden, encoder_hidden_states=encoder, timestep=t, img_ids=img_ids,
+                       txt_ids=txt_ids, image_cond_hidden_states=references, image_cond_ids=cond_ids,
+                       target_timestep=target, return_dict=False)[0]
+        image_temb, zero_temb = temb[0], temb[1]
+        plain = model(hidden_states=hidden, encoder_hidden_states=encoder, timestep=t, img_ids=img_ids,
+                      txt_ids=txt_ids, target_timestep=target, return_dict=False)[0]
+        base_output = base(hidden_states=hidden, encoder_hidden_states=encoder, timestep=t, img_ids=img_ids,
+                           txt_ids=txt_ids, image_cond_hidden_states=references, image_cond_ids=cond_ids,
+                           return_dict=False)[0]
+
+    def f(x):
+        return x.float().contiguous()
+    extra = {"hidden": f(hidden), "encoder": f(encoder), "references": f(references), "timestep": f(t),
+             "target": f(target), "img_ids": f(img_ids), "cond_ids": f(cond_ids), "txt_ids": f(txt_ids),
+             "image_temb": f(image_temb), "zero_temb": f(zero_temb), "target_temb": f(seams["target_temb"]),
+             "txt_mode0": f(seams["txt_mode0"]), "image_mode0": f(seams["image_mode0"]),
+             "cond_mode0": f(seams["cond_mode0"]), "single0_txt": f(seams["single0"][0]),
+             "single0_content": f(seams["single0"][1]), "plain": f(plain), "base": f(base_output)}
+    for key, value in model.state_dict().items():
+        extra[f"w::{key}"] = value.float().contiguous()
+    globals()["_extra"] = extra
+    return f(output)                                                      # [B, img_seq, in_channels]
+
+
 def run_flux2_real(image, checkpoint):
     """The FLUX.2 [klein] transformer velocity on the RELEASED weights, at the precision they ship in.
 
@@ -27227,7 +27310,7 @@ def run_flux2_prompt(image, checkpoint):
 
 MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
-          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
+          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,
           "dcn": run_dcn,
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,
