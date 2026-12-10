@@ -57,12 +57,14 @@ extension NFKMLXWanVideoGenerator {
     /// directory) under `NFKOutputVideo`. Wan 2.2 TI2V-5B reads an optional first frame under `NFKInputImage`
     /// (``startsFromImage``). A two-expert release reads
     /// ``NFKMLXGenerationParameterKey/lowNoiseGuidanceScale`` (``lowNoiseGuidance``). Parameters:
-    /// `NFKParameterFrameCount` (81), `NFKParameterWidth` (832), `NFKParameterHeight` (480),
+    /// `NFKParameterFrameCount`, `NFKParameterWidth`, and `NFKParameterHeight` (the release's own:
+    /// ``defaultFrameCount``, ``defaultWidth``, ``defaultHeight``),
     /// `NFKParameterFramesPerSecond` (``framesPerSecond``: 24 for Wan 2.2 TI2V-5B, 16 for Wan 2.1),
     /// `NFKParameterSeed` (0), `NFKParameterSteps` and `NFKParameterGuidanceScale` (the generator's ``steps``
     /// and ``guidance``). The frame count and sides round down as
-    /// ``video(forPrompt:negativePrompt:frames:width:height:seed:)`` rounds them. A request's steps and guidance
-    /// apply to that request only. Introduced in InferKit 0.4.0.
+    /// ``video(forPrompt:negativePrompt:frames:width:height:seed:)`` rounds them. A request with an image and
+    /// neither a width nor a height takes the image's shape (``clipSize(for:)``). A request's steps and
+    /// guidance apply to that request only. Introduced in InferKit 0.4.0.
     @objc(inferenceBackend)
     public func inferenceBackend() -> any NFKInferenceBackend {
         NFKMLXGenerationBackend(identifier: Self.modelName,
@@ -84,9 +86,9 @@ extension NFKMLXWanVideoGenerator {
             let framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, image: image, lastImage: lastImage, negativePrompt: negative,
-                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 81,
-                                 width: parameter(NFKParameterWidth)?.intValue ?? 832,
-                                 height: parameter(NFKParameterHeight)?.intValue ?? 480,
+                                 frames: parameter(NFKParameterFrameCount)?.intValue,
+                                 width: parameter(NFKParameterWidth)?.intValue,
+                                 height: parameter(NFKParameterHeight)?.intValue,
                                  seed: NFKMLXGenerationBackend.seed(request))
             if job.status == .cancelled { return nil }
             let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: framesPerSecond,

@@ -955,6 +955,10 @@ arithmetic as before.
     regenerated under diffusers 0.40.
   - Released experts held by shape: `wan22-{t2v,i2v}-a14b-transformer{,-2}` (`IK_SHAPES_ROOT`). No
     released-weight run: a release is 126 GB.
+  - Request defaults (2026-12-08) are the releases' own: 40 steps; T2V guidance 4 with the low-noise
+    expert at 3, I2V guidance 3.5 on both, as Wan 2.2's `t2v-A14B` and `i2v-A14B` configs sample. I2V with
+    neither side named takes the first frame's shape at 832 × 480's area on the 16-pixel grid, as the
+    diffusers model card computes it (`aspectSize`).
 - `NFKMLXWanLoRA` — released Wan adapters merged into `NFKMLXWanTransformerNet` or `NFKMLXWanAnimateNet`,
   measured against diffusers' `WanLoraLoaderMixin.lora_state_dict` → `load_lora_into_transformer` →
   `fuse_lora` (`run_reference.py wan_lora`, the `ltxtrain` env, which carries PEFT). Three layouts:
@@ -2014,6 +2018,14 @@ What the glue had wrong or lacked before the oracle, all invisible to a shape te
   wan_ti2v_pipeline --checkpoint <IK_VAL_T5_TOKENIZER>` → `IK_PARITY_WAN_TI2V_PIPELINE`, wananimate env, tiny umT5, transformer, and residual Wan 2.2 autoencoder, a 40 × 56
   picture to 9 frames of 32 × 48, four guided steps): resize byte-exact, first-frame latent
   0.9999999999999997, final latents 0.9999999999990189, clip 0.9999999999999506.
+- Request defaults follow each release (2026-12-08, `NFKMLXWanReleaseDefaults`): TI2V-5B 121 frames of
+  1280 × 704 at 50 steps and guidance 5, as Wan 2.2's `ti2v-5B` config and README run it; the 2.1
+  releases 81 frames of 832 × 480. A request that names a frame count or a side keeps it. With a first
+  frame and neither side named, TI2V-5B takes the official script's `best_output_size` at 1280 × 704's
+  area on a 32-pixel grid and scales the picture to cover that size, cropping the center
+  (`coveredImage`); a named size keeps diffusers' Lanczos stretch (`preparedImage`), which the
+  `IK_PARITY_WAN_TI2V_PIPELINE` record measures through `generate`. Frames round down to `4k + 1` and
+  sides to the patch grid (16, or 32 for TI2V-5B), which the catalog rows' help states.
 - `prompt_clean` runs `ftfy.fix_text`. The TI2V oracle stubs it to identity and says so; its prompts are
   ASCII, which `fix_text` leaves as they are. The port cleans as `NFKMLXWanPromptCleaning` does.
 

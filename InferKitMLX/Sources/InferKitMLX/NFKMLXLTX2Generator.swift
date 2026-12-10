@@ -823,7 +823,8 @@ public final class NFKMLXLTX2Generator: NSObject {
     /// waveform `[samples, 2]` at ``audioSampleRate``.
     ///
     /// @discussion `frames` rounds down to one more than a multiple of 8, and `width` and `height` down to
-    /// multiples of 32, the autoencoder's compression, as the reference rounds them. Where `frames` is nil, a
+    /// multiples of 32, the autoencoder's compression. The reference rounds a frame count the same way and
+    /// refuses a side off that grid. Where `frames` is nil, a
     /// release with a duration head (``predictsDuration``) takes the length the prompt describes, clamped to
     /// ``minimumSeconds`` and ``maximumSeconds`` at ``frameRate``; another release takes 121 frames. The
     /// soundtrack covers the clip's duration at the frame rate. Both prompts encode from one load of the text

@@ -33,9 +33,9 @@ extension NFKMLXSkyReelsV3AvatarGenerator {
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, the portrait under
     /// `NFKInputImage` (required, a `CGImage`, `CVPixelBuffer`, or texture), and the speech under `NFKInputAudio`
-    /// (required, an `NFKAudioAsset`, WAV `Data`, or `AVAudioPCMBuffer` at 16 kHz, its channels averaged), and returns an
-    /// `NFKVideoAsset` (a QuickTime movie at 25 frames a second in the temporary directory, without the speech) under
-    /// `NFKOutputVideo`. Parameters: `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
+    /// (required, an `NFKAudioAsset`, WAV `Data`, or `AVAudioPCMBuffer` at any rate, its channels averaged and resampled
+    /// to 16 kHz), and returns an `NFKVideoAsset` (a QuickTime movie at 25 frames a second in the temporary directory
+    /// whose audio track is the speech, cut to the clip, as the reference muxes it) under `NFKOutputVideo`. Parameters: `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``textGuidance``), ``NFKMLXGenerationParameterKey/audioGuidanceScale``
     /// (``audioGuidance``), ``NFKMLXGenerationParameterKey/flowShift`` (``shift``), and
     /// ``NFKMLXGenerationParameterKey/resolution`` (``resolution``). A request's values apply to that request only.
@@ -51,7 +51,8 @@ extension NFKMLXSkyReelsV3AvatarGenerator {
                 throw NFKMLXError.unsupportedConfiguration("a SkyReels V3 avatar request needs a portrait under NFKInputImage")
             }
             let image = try NFKMLXGenerationBackend.cgImage(fromInput: picture)
-            let speech = try NFKMLXWanS2VGenerator.speechSamples(request.input(forKey: NFKInputAudio))
+            let speech = try NFKMLXWanS2VGenerator.speechSamples(request.input(forKey: NFKInputAudio),
+                                                                 model: "SkyReels V3 avatar")
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
             let saved = (steps, textGuidance, audioGuidance, shift, resolution)
             defer { (steps, textGuidance, audioGuidance, shift, resolution) = saved }
@@ -64,8 +65,11 @@ extension NFKMLXSkyReelsV3AvatarGenerator {
             let clip = try video(forPrompt: prompt, image: image, speech: speech, negativePrompt: negative,
                                  seed: NFKMLXGenerationBackend.seed(request))
             if job.status == .cancelled { return nil }
-            let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: framesPerSecond,
-                                                                 identifier: Self.modelName)
+            let result = try NFKMLXGenerationBackend.videoResult(
+                clip, framesPerSecond: framesPerSecond,
+                soundtrack: NFKMLXVideoFile.Soundtrack(samples: speech, sampleRate: NFKMLXSkyReelsV3AvatarAudio.sampleRate,
+                                                       channels: 1),
+                identifier: Self.modelName)
             job.reportProgress(1)
             return result
         }

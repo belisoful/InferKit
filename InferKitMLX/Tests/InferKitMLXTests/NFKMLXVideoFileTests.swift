@@ -125,10 +125,140 @@ final class NFKMLXVideoFileTests: XCTestCase {
         XCTAssertEqual(try NFKMLXVideoFile.read(url, frameLimit: 4, truncating: true).frames.count, 4)
     }
 
+    /// A `size` × `size` frame of one RGB color.
+    private func solidFrame(_ rgb: (UInt8, UInt8, UInt8), size: Int = 64) -> CGImage {
+        var bytes = [UInt8](repeating: 255, count: size * size * 4)
+        for pixel in 0 ..< size * size {
+            (bytes[pixel * 4], bytes[pixel * 4 + 1], bytes[pixel * 4 + 2]) = rgb
+        }
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false,
+                       intent: .defaultIntent)!
+    }
+
+    /// The RGB of a frame's center pixel, drawn into sRGB.
+    private func centerColor(_ image: CGImage) -> [Int] {
+        let (width, height) = (image.width, image.height)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let offset = ((height / 2) * width + width / 2) * 4
+        return (0 ..< 3).map { Int(bytes[offset + $0]) }
+    }
+
+    /// Frames whose gray level names their index: frame `i` is `20 + 30 · i`.
+    private func countingFrames(_ count: Int) -> [CGImage] {
+        (0 ..< count).map { index in
+            let level = UInt8(20 + 30 * index)
+            return solidFrame((level, level, level), size: 32)
+        }
+    }
+
+    /// The index ``countingFrames(_:)`` gave a frame, from its gray level.
+    private func frameIndex(_ image: CGImage) -> Int {
+        Int(((Double(centerColor(image)[0]) - 20) / 30).rounded())
+    }
+
+    private func temporaryMovie() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+    }
+
+    // MARK: Color
+
+    func testSaturatedColorsSurviveAWriteAndReadBelowHighDefinition() throws {
+        for color: (UInt8, UInt8, UInt8) in [(255, 0, 0), (30, 180, 159), (0, 0, 255)] {
+            let url = temporaryMovie()
+            defer { try? FileManager.default.removeItem(at: url) }
+            try NFKMLXVideoFile.write([solidFrame(color), solidFrame(color)], framesPerSecond: 30, to: url)
+            let read = centerColor(try NFKMLXVideoFile.read(url).frames[0])
+            let expected = [Int(color.0), Int(color.1), Int(color.2)]
+            for channel in 0 ..< 3 {
+                XCTAssertLessThanOrEqual(abs(read[channel] - expected[channel]), 6,
+                                         "\(expected) read back as \(read): the track's BT.709 tags hold the decode to the encode")
+            }
+        }
+    }
+
+    // MARK: Partial reads
+
+    func testASubsetReadReturnsTheNamedFramesInOrderWithTheirTimes() throws {
+        let url = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try NFKMLXVideoFile.write(countingFrames(6), framesPerSecond: 10, to: url)
+        let clip = try NFKMLXVideoFile.read(url, frames: [4, 1, 1])
+        XCTAssertEqual(clip.frames.count, 3)
+        XCTAssertEqual(clip.frames.map(frameIndex), [4, 1, 1], "frames 4, 1, 1 by their gray levels")
+        assertTimes(clip.presentationTimes, [0.4, 0.1, 0.1], accuracy: 1e-3)
+        XCTAssertEqual(clip.framesPerSecond, 10, accuracy: 1e-6)
+        XCTAssertThrowsError(try NFKMLXVideoFile.read(url, frames: [2, 6]), "frame 6 is past the end")
+    }
+
+    func testATailReadReturnsTheLastFrames() throws {
+        let url = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try NFKMLXVideoFile.write(countingFrames(6), framesPerSecond: 10, to: url)
+        let tail = try NFKMLXVideoFile.read(url, last: 2)
+        XCTAssertEqual(tail.frames.map(frameIndex), [4, 5])
+        XCTAssertEqual(try NFKMLXVideoFile.read(url, last: 9).frames.count, 6, "a shorter clip reads whole")
+        XCTAssertEqual(try NFKMLXVideoFile.timing(of: url).frameCount, 6)
+    }
+
+    func testTheFrameVisitStopsWhenAsked() throws {
+        let url = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try NFKMLXVideoFile.write(countingFrames(6), framesPerSecond: 10, to: url)
+        var visited = [Int]()
+        try NFKMLXVideoFile.forEachFrame(of: url) { index, _, _ in
+            visited.append(index)
+            return index < 2
+        }
+        XCTAssertEqual(visited, [0, 1, 2])
+    }
+
+    // MARK: Variable frame rate
+
+    func testAnUnevenlyTimedClipKeepsItsFrameTimes() throws {
+        let url = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let times = [0, 0.1, 0.15, 0.4, 0.45, 1.0]
+        try NFKMLXVideoFile.write(countingFrames(6), presentationTimes: times, duration: 1.25, to: url)
+        let clip = try NFKMLXVideoFile.read(url)
+        XCTAssertTrue(clip.hasUnevenTiming)
+        assertTimes(clip.presentationTimes, times, accuracy: 1e-3)
+        XCTAssertEqual(clip.duration, 1.25, accuracy: 1e-3)
+
+        let copy = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: copy) }
+        XCTAssertEqual(try NFKMLXVideoFile.write(clip.frames, timedAs: clip, to: copy), 1.25, accuracy: 1e-3)
+        let rewritten = try NFKMLXVideoFile.read(copy)
+        assertTimes(rewritten.presentationTimes, times, accuracy: 1e-3, "a per-frame rewrite keeps the source's times")
+    }
+
+    func testAnEvenlyTimedClipIsNotUneven() throws {
+        let url = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try NFKMLXVideoFile.write(countingFrames(4), framesPerSecond: 25, to: url)
+        let clip = try NFKMLXVideoFile.read(url)
+        XCTAssertFalse(clip.hasUnevenTiming)
+        XCTAssertEqual(clip.duration, 4.0 / 25, accuracy: 1e-3)
+    }
+
     func testTheMeanRateSpansTheDecodedFrames() {
         XCTAssertEqual(NFKMLXVideoFile.meanRate([0, 0.5, 1, 1.5]) ?? 0, 2, accuracy: 1e-9)
         XCTAssertEqual(NFKMLXVideoFile.meanRate([1.5, 0, 0.5, 1]) ?? 0, 2, accuracy: 1e-9, "decode order is not presentation order")
         XCTAssertNil(NFKMLXVideoFile.meanRate([0.25]))
         XCTAssertNil(NFKMLXVideoFile.meanRate([]))
+    }
+}
+
+private func assertTimes(_ actual: [Double], _ expected: [Double], accuracy: Double, _ message: String = "",
+                            file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertEqual(actual.count, expected.count, message, file: file, line: line)
+    for (a, e) in zip(actual, expected) {
+        XCTAssertEqual(a, e, accuracy: accuracy, message, file: file, line: line)
     }
 }

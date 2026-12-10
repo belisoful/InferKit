@@ -51,6 +51,13 @@ extension NFKMLXSkyReelsV2Generator {
         NFKMLXGenerationParameterKey.prefixNoiseCondition,
     ]
 
+    /// The overlap a video extension reads where neither the request nor the generator sets one, the README's
+    /// `--overlap_history 17` for video extension.
+    static let extensionOverlapHistory = 17
+    /// The prefix noise a video extension reads where neither the request nor the generator sets one, the README's
+    /// `--addnoise_condition 20` for video extension.
+    static let extensionNoiseCondition = 20
+
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required) and `NFKInputNegativePrompt`. Its mode follows its
@@ -61,15 +68,18 @@ extension NFKMLXSkyReelsV2Generator {
     ///
     /// It returns an `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`.
     /// Parameters: `NFKParameterFrameCount` (97, or 120 for an extension), `NFKParameterWidth` (960),
-    /// `NFKParameterHeight` (544), `NFKParameterFramesPerSecond` (``framesPerSecond``, the movie's rate and the rate
+    /// `NFKParameterHeight` (544; for image-to-video with neither side set, swapped for a portrait image, and the
+    /// image cropped to the clip's shape as ``video(forPrompt:image:lastImage:negativePrompt:frames:width:height:seed:)``
+    /// describes), `NFKParameterFramesPerSecond` (``framesPerSecond``, the movie's rate and the rate
     /// the 1.3B transformer reads), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``guidance``, or ``imageGuidance`` for image-to-video),
     /// ``NFKMLXGenerationParameterKey/flowShift`` (``flowShift`` or ``imageFlowShift``),
     /// ``NFKMLXGenerationParameterKey/autoregressiveStep`` (``arStep``),
     /// ``NFKMLXGenerationParameterKey/causalBlockSize`` (``causalBlockSize``),
     /// ``NFKMLXGenerationParameterKey/baseFrameCount`` (``baseFrames``),
-    /// ``NFKMLXGenerationParameterKey/overlapFrameCount`` (``overlapHistory``), and
-    /// ``NFKMLXGenerationParameterKey/prefixNoiseCondition`` (``addNoiseCondition``). A request's values apply to
+    /// ``NFKMLXGenerationParameterKey/overlapFrameCount`` (``overlapHistory``; for an extension where it is 0,
+    /// ``extensionOverlapHistory``), and ``NFKMLXGenerationParameterKey/prefixNoiseCondition`` (``addNoiseCondition``;
+    /// for an extension where it is 0, ``extensionNoiseCondition``). A request's values apply to
     /// that request only. Introduced in InferKit 0.4.0.
     @objc(inferenceBackend)
     public func inferenceBackend() -> any NFKInferenceBackend {
@@ -104,18 +114,21 @@ extension NFKMLXSkyReelsV2Generator {
             arStep = parameter(NFKMLXGenerationParameterKey.autoregressiveStep)?.intValue ?? arStep
             causalBlockSize = parameter(NFKMLXGenerationParameterKey.causalBlockSize)?.intValue ?? causalBlockSize
             baseFrames = parameter(NFKMLXGenerationParameterKey.baseFrameCount)?.intValue ?? baseFrames
-            overlapHistory = parameter(NFKMLXGenerationParameterKey.overlapFrameCount)?.intValue ?? overlapHistory
-            addNoiseCondition = parameter(NFKMLXGenerationParameterKey.prefixNoiseCondition)?.intValue ?? addNoiseCondition
+            overlapHistory = parameter(NFKMLXGenerationParameterKey.overlapFrameCount)?.intValue
+                ?? (source != nil && overlapHistory == 0 ? Self.extensionOverlapHistory : overlapHistory)
+            addNoiseCondition = parameter(NFKMLXGenerationParameterKey.prefixNoiseCondition)?.intValue
+                ?? (source != nil && addNoiseCondition == 0 ? Self.extensionNoiseCondition : addNoiseCondition)
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.intValue ?? framesPerSecond
-            let width = parameter(NFKParameterWidth)?.intValue ?? 960
-            let height = parameter(NFKParameterHeight)?.intValue ?? 544
+            let requestedWidth = parameter(NFKParameterWidth)?.intValue
+            let requestedHeight = parameter(NFKParameterHeight)?.intValue
+            let (width, height) = (requestedWidth ?? 960, requestedHeight ?? 544)
             let seed = NFKMLXGenerationBackend.seed(request)
             job.reportProgress(0)
             let clip: MLXArray
             if let image {
                 clip = try video(forPrompt: prompt, image: image, lastImage: lastImage, negativePrompt: negative,
-                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 97, width: width, height: height,
-                                 seed: seed)
+                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 97, width: requestedWidth,
+                                 height: requestedHeight, seed: seed)
             } else if let source {
                 clip = try video(forPrompt: prompt, extending: try Self.clip(source.frames), negativePrompt: negative,
                                  frames: parameter(NFKParameterFrameCount)?.intValue ?? 120, width: width, height: height,

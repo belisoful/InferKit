@@ -268,14 +268,16 @@ public final class NFKMLXCosmosTokenizer: NSObject {
     // MARK: Objective-C surface
 
     /// Encodes an image (a video variant treats it as a one-frame clip) to its latent, or a discrete
-    /// variant's token indices. The image's sides must be multiples of 16.
+    /// variant's token indices. The image's sides are multiples of the variant's spatial compression (8 or 16);
+    /// another size throws, since a code holds no padding to crop. ``reconstruct(frames:)`` pads any size.
     @objc(codeForImage:error:)
     public func code(forImage image: CGImage) throws -> NFKMLXCosmosTokenizerCode {
         try code(forFrames: [image])
     }
 
-    /// Encodes frames (`CGImage`s: a clip whose count is one more than a multiple of the temporal
-    /// compression, or one image) to the latent or token grid.
+    /// Encodes frames (`CGImage`s of one size: a clip whose count is one more than a multiple of the temporal
+    /// compression, or one image) to the latent or token grid. The sides are multiples of the spatial
+    /// compression; another size or count throws (``checkShape(width:height:frames:configuration:)``).
     @objc(codeForFrames:error:)
     public func code(forFrames images: [Any]) throws -> NFKMLXCosmosTokenizerCode {
         let net = holder.net
@@ -304,8 +306,29 @@ public final class NFKMLXCosmosTokenizer: NSObject {
         guard !images.isEmpty else { throw NFKMLXError.unsupportedInput }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let frames = try images.map { try NFKMLXImageBridge.tensor(from: $0, channels: 3, colorSpace: colorSpace) }
+        guard Set(frames.map { [$0.dim(0), $0.dim(1)] }).count == 1 else {
+            throw NFKMLXError.unsupportedConfiguration("the frames a Cosmos code encodes share one size")
+        }
+        try Self.checkShape(width: frames[0].dim(1), height: frames[0].dim(0), frames: frames.count,
+                            configuration: holder.net.configuration)
         let clip = NFKMLXCosmosTokenizerProcessor.signedClip(frames)
         return holder.net.configuration.isVideo ? clip.expandedDimensions(axis: 0) : clip
+    }
+
+    /// Throws for a clip the encoder cannot code whole: a side that is not a multiple of the spatial
+    /// compression, or for a video variant a frame count that is not one more than a multiple of the
+    /// temporal compression.
+    static func checkShape(width: Int, height: Int, frames: Int, configuration: NFKMLXCosmosTokenizerConfiguration) throws {
+        let spatial = configuration.spatialCompression
+        guard width > 0, height > 0, width % spatial == 0, height % spatial == 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a Cosmos code's frame sides are multiples of \(spatial), not \(width) × \(height); reconstruct pads any size")
+        }
+        let temporal = configuration.temporalCompression
+        guard !configuration.isVideo || (frames - 1) % temporal == 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a Cosmos video code holds 1 + \(temporal)k frames, not \(frames); reconstruct pads any count")
+        }
     }
 
     // MARK: Factories
@@ -520,9 +543,9 @@ public final class NFKMLXCosmosTokenizerBackend: NSObject, NFKInferenceBackend {
             guard let first = written.first else { throw NFKMLXError.noOutput }
             let outputURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("\(backendIdentifier)-\(UUID().uuidString).mov")
-            try NFKMLXVideoFile.write(written, framesPerSecond: clip.framesPerSecond, to: outputURL)
+            let duration = try NFKMLXVideoFile.write(written, timedAs: clip, to: outputURL)
             let result = NFKVideoAsset(fileURL: outputURL,
-                                       durationSeconds: Double(written.count) / clip.framesPerSecond,
+                                       durationSeconds: duration,
                                        framesPerSecond: clip.framesPerSecond,
                                        dimensions: CGSize(width: first.width, height: first.height))
             return NFKInferenceResult(outputs: [NFKOutputVideo: result])

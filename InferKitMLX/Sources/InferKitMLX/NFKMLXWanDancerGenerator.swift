@@ -86,7 +86,8 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     @objc public var guidance: Float = 5
     /// The flow shift, 5 by the released scripts.
     @objc public var shift: Float = 5
-    /// The clip's width and height, 720 × 1280 by the released scripts.
+    /// The clip's width and height, 720 × 1280 by the released scripts. A side off the 16-pixel grid rounds up
+    /// to it, as the reference pipeline's `check_resize_height_width` rounds it (``clipSize()``).
     @objc public var width: Int = 720
     @objc public var height: Int = 1280
     /// Whether the unconditional pass skips block 9, as both released scripts set it.
@@ -340,8 +341,27 @@ public final class NFKMLXWanDancerGenerator: NSObject {
 
     // MARK: Planning
 
+    /// The clip's sides on the 16-pixel grid: ``width`` and ``height`` each rounded up to a multiple of 16.
+    func clipSize() throws -> (width: Int, height: Int) {
+        try Self.clipSize(width: width, height: height)
+    }
+
+    /// `width` and `height` each rounded up to a multiple of 16, as `check_resize_height_width` rounds them.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a side below 1.
+    static func clipSize(width: Int, height: Int) throws -> (width: Int, height: Int) {
+        guard width > 0, height > 0 else {
+            throw NFKMLXError.unsupportedConfiguration("a Wan Dancer clip needs a positive size, not \(width) × \(height)")
+        }
+        return ((width + 15) / 16 * 16, (height + 15) / 16 * 16)
+    }
+
+    /// The shortest music the global stage plans: half a keyframe clip of feature rows, so the whole clips per
+    /// keyframe frame round to at least one. About 2.5 seconds.
+    static let minimumFeatureFrames = (framesPerClip + 1) / 2
+
     /// The global stage's frame rate for `featureFrames` music frames: 30 over the whole frames per keyframe
-    /// clip frame, rounded half up, at four decimals.
+    /// clip frame, rounded half up, at four decimals. `featureFrames` is at least ``minimumFeatureFrames``.
     static func globalFrameRate(featureFrames: Int) -> Double {
         let rate = framesPerSecond / Double(Int(Double(featureFrames) / Double(framesPerClip) + 0.5))
         return (rate * 10000).rounded(.toNearestOrEven) / 10000
@@ -371,6 +391,24 @@ public final class NFKMLXWanDancerGenerator: NSObject {
             }
             return mask
         }
+    }
+
+    /// Throws where `featureFrames` music rows are fewer than ``minimumFeatureFrames``.
+    static func checkMusicLength(featureFrames: Int) throws {
+        guard featureFrames >= minimumFeatureFrames else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "Wan Dancer needs at least \(minimumFeatureFrames) music feature frames (about "
+                    + String(format: "%.1f", Double(minimumFeatureFrames) / framesPerSecond)
+                    + " seconds); the track gives \(featureFrames)")
+        }
+    }
+
+    /// The feature rows ``NFKMLXWanDancerMusic/features(samples:sampleRate:)`` makes of `samples` at `sampleRate`:
+    /// one per 512-sample hop of the track resampled to 15360 Hz, and one more.
+    static func featureFrameCount(samples: Int, sampleRate: Int) -> Int {
+        guard sampleRate > 0 else { return 0 }
+        let resampled = Int((Double(samples) * Double(NFKMLXWanDancerMusic.sampleRate) / Double(sampleRate)).rounded(.up))
+        return 1 + resampled / NFKMLXWanDancerMusic.hop
     }
 
     /// The track's duration as the container reports it, to the hundredth of a second.
@@ -406,8 +444,8 @@ public final class NFKMLXWanDancerGenerator: NSObject {
         }
     }
 
-    /// Standard-normal noise `[16, F', h, w]` for a clip of `frames` from `seed`.
-    func noise(frames: Int, seed: UInt64) -> MLXArray {
+    /// Standard-normal noise `[16, F', h, w]` for a clip of `frames` at `height` × `width` from `seed`.
+    func noise(frames: Int, height: Int, width: Int, seed: UInt64) -> MLXArray {
         MLXRandom.seed(seed)
         return MLXRandom.normal([16, (frames - 1) / 4 + 1, height / 8, width / 8])
     }
@@ -419,9 +457,15 @@ public final class NFKMLXWanDancerGenerator: NSObject {
 
     /// The global stage (`gen_video_global.py`): the reference image as the first keyframe of one 149-frame clip at
     /// the track's reduced frame rate, its prompt ending in that rate (`帧率是…`), each latent frame decoded alone.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for music shorter than ``minimumFeatureFrames`` feature
+    ///   rows (about 2.5 seconds), which plans no keyframe clip.
     public func keyframeVideo(prompt: String, negativePrompt: String? = nil, reference: NFKMLXWanDancerPicture,
                               music: [Float], sampleRate: Int, seed: UInt64) throws -> NFKMLXWanDancerKeyframeVideo {
+        let (width, height) = try clipSize()
+        try Self.checkMusicLength(featureFrames: Self.featureFrameCount(samples: music.count, sampleRate: sampleRate))
         let features = Self.scriptMusic(music, sampleRate: sampleRate)
+        try Self.checkMusicLength(featureFrames: features.dim(0))
         let fps = Self.globalFrameRate(featureFrames: features.dim(0))
         let positive = try self.features(prompt + String(format: "帧率是%.4f", fps))
         let negative = try self.features(negativePrompt ?? Self.defaultNegativePrompt)
@@ -431,7 +475,7 @@ public final class NFKMLXWanDancerGenerator: NSObject {
         let mask = [true] + [Bool](repeating: false, count: Self.framesPerClip - 1)
         let clip = NFKMLXWanDancerClip(keyframes: keyframes, keyframeMask: mask, reference: image.array, music: features, fps: fps)
         let frames = try sample(globalStage, clip: clip, positive: positive, negative: negative, steps: globalSteps,
-                                seed: seed, framewise: true)
+                                height: height, width: width, seed: seed, framewise: true)
         return NFKMLXWanDancerKeyframeVideo(frames: Self.pictures(frames), box: box)
     }
 
@@ -442,6 +486,8 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     public func danceVideo(prompt: String, negativePrompt: String? = nil, reference: NFKMLXWanDancerPicture,
                            keyframes global: NFKMLXWanDancerKeyframeVideo, music: [Float], sampleRate: Int,
                            seed: UInt64) throws -> MLXArray {
+        let (width, height) = try clipSize()
+        try Self.checkMusicLength(featureFrames: Self.featureFrameCount(samples: music.count, sampleRate: sampleRate))
         let duration = Self.containerDuration(samples: music.count, sampleRate: sampleRate)
         let totalFrames = Int(duration * Self.framesPerSecond)
         var masks = Self.keyframeMasks(totalFrames: totalFrames, keyframeCount: global.frames.count)
@@ -474,7 +520,7 @@ public final class NFKMLXWanDancerGenerator: NSObject {
             let clip = NFKMLXWanDancerClip(keyframes: keyframes, keyframeMask: masks[index], reference: image.array,
                                            music: Self.scriptMusic(samples, sampleRate: sampleRate), fps: Self.framesPerSecond)
             let frames = try sample(localStage, clip: clip, positive: positive, negative: negative, steps: localSteps,
-                                    seed: UInt64(index * 10) &+ seed, framewise: false)
+                                    height: height, width: width, seed: UInt64(index * 10) &+ seed, framewise: false)
             clips.append(frames[0..., box.1 ..< box.3, box.0 ..< box.2])
         }
         let kept = Int(((duration - 0.2) * Self.framesPerSecond).rounded(.up))
@@ -493,7 +539,8 @@ public final class NFKMLXWanDancerGenerator: NSObject {
 
     /// One clip through a stage's sampler, its frames `[F, H, W, 3]` in `-1...1`.
     private func sample(_ stage: NFKMLXStage<NFKMLXWanDancerPipeline>, clip: NFKMLXWanDancerClip, positive: MLXArray,
-                        negative: MLXArray, steps: Int, seed: UInt64, framewise: Bool) throws -> MLXArray {
+                        negative: MLXArray, steps: Int, height: Int, width: Int, seed: UInt64,
+                        framewise: Bool) throws -> MLXArray {
         try staging.exclusively {
             try staging.use(stage) { pipeline in
                 pipeline.steps = steps
@@ -501,7 +548,8 @@ public final class NFKMLXWanDancerGenerator: NSObject {
                 pipeline.shift = shift
                 pipeline.skipsBlock = skipsBlock
                 let inputs = pipeline.inputs(clip)
-                let latents = pipeline.denoise(noise(frames: clip.keyframes.dim(0), seed: seed), positive: positive,
+                let latents = pipeline.denoise(noise(frames: clip.keyframes.dim(0), height: height, width: width, seed: seed),
+                                               positive: positive,
                                                negative: negative, inputs: inputs)
                 return framewise ? pipeline.decodedFramewise(latents) : pipeline.decoded(latents)
             }

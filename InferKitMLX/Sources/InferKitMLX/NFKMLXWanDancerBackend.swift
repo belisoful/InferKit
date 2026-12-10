@@ -59,8 +59,9 @@ extension NFKMLXWanDancerGenerator {
     /// @discussion The backend reads `NFKInputPrompt` (required, the global stage's style prompt),
     /// ``NFKMLXVideoInputKey/localPrompt`` (the local stage's, defaulting to the global one),
     /// `NFKInputNegativePrompt`, the dancer's image under `NFKInputImage` (required), and the music under
-    /// `NFKInputAudio` (required, at any rate). It returns an `NFKVideoAsset` (a QuickTime movie at 30 frames per
-    /// second in the temporary directory, the music not muxed) under `NFKOutputVideo`. Parameters:
+    /// `NFKInputAudio` (required, at any rate, at least 2.5 seconds). It returns an `NFKVideoAsset` (a QuickTime movie
+    /// at 30 frames per second in the temporary directory whose audio track is the music, cut to the clip, as the local
+    /// stage muxes it) under `NFKOutputVideo`. A width or height off the 16-pixel grid rounds up to it. Parameters:
     /// `NFKParameterWidth` × `NFKParameterHeight` (``width`` × ``height``), `NFKParameterSeed` (0), `NFKParameterSteps`
     /// (``localSteps``), ``NFKMLXGenerationParameterKey/keyframeSteps`` (``globalSteps``), `NFKParameterGuidanceScale`
     /// (``guidance``), and ``NFKMLXGenerationParameterKey/flowShift`` (``shift``). A request's values apply to that
@@ -92,8 +93,10 @@ extension NFKMLXWanDancerGenerator {
             let clip = try video(prompt: prompt, localPrompt: localPrompt, negativePrompt: negative, reference: reference,
                                  music: samples, sampleRate: rate, seed: NFKMLXGenerationBackend.seed(request))
             if job.status == .cancelled { return nil }
-            let output = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: Self.framesPerSecond,
-                                                                 identifier: identifier)
+            let output = try NFKMLXGenerationBackend.videoResult(
+                clip, framesPerSecond: Self.framesPerSecond,
+                soundtrack: NFKMLXVideoFile.Soundtrack(samples: samples, sampleRate: rate, channels: 1),
+                identifier: identifier)
             job.reportProgress(1)
             return output
         }

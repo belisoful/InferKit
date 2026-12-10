@@ -30,12 +30,28 @@ extension NFKMLXSkyReelsV3ExtensionGenerator {
         NFKMLXGenerationParameterKey.extensionMode,
     ]
 
+    /// The source frames the backend reads from the end of a video: one more than the most either mode conditions
+    /// on, which every extension needs before it.
+    static let sourceFramesRead = max(conditionFrames, shotConditionFrames.values.max() ?? 0) + 1
+
+    /// A request's duration in whole seconds, as the reference's `--duration` (an `int`) takes it.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a duration with a fraction.
+    static func wholeSeconds(_ value: NSNumber?) throws -> Int? {
+        guard let value else { return nil }
+        guard value.doubleValue == value.doubleValue.rounded() else {
+            throw NFKMLXError.unsupportedConfiguration("a SkyReels V3 duration is whole seconds, not \(value)")
+        }
+        return value.intValue
+    }
+
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, and the source video under
     /// ``NFKMLXVideoInputKey/sourceVideo`` (required, an `NFKVideoAsset` with a file URL), and returns the continuation
-    /// as an `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`. Parameters:
-    /// ``NFKMLXGenerationParameterKey/extensionMode`` (0, the same shot), `NFKParameterDurationSeconds` (5),
+    /// as an `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`. It reads the
+    /// source's last ``sourceFramesRead`` frames, all an extension conditions on. Parameters:
+    /// ``NFKMLXGenerationParameterKey/extensionMode`` (0, the same shot), `NFKParameterDurationSeconds` (5, whole seconds),
     /// `NFKParameterFramesPerSecond` (``framesPerSecond``), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``guidance``), ``NFKMLXGenerationParameterKey/flowShift`` (``flowShift``), and
     /// ``NFKMLXGenerationParameterKey/resolution`` (``resolution``). A request's values apply to that request only.
@@ -47,9 +63,10 @@ extension NFKMLXSkyReelsV3ExtensionGenerator {
                                 outputKeys: [NFKOutputVideo]) { [self] request, job in
             let prompt = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
             let negative = NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt)
-            guard let source = try NFKMLXWanFunGenerator.video(request, NFKMLXVideoInputKey.sourceVideo) else {
+            guard let url = try NFKMLXWanFunGenerator.videoURL(request, NFKMLXVideoInputKey.sourceVideo) else {
                 throw NFKMLXError.unsupportedConfiguration("a SkyReels V3 extension reads a source video")
             }
+            let source = try NFKMLXVideoFile.read(url, last: Self.sourceFramesRead)
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
             let rawMode = parameter(NFKMLXGenerationParameterKey.extensionMode)?.intValue ?? 0
             guard let mode = NFKMLXSkyReelsV3ExtensionMode(rawValue: rawMode) else {
@@ -64,7 +81,8 @@ extension NFKMLXSkyReelsV3ExtensionGenerator {
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, extending: NFKMLXSkyReelsV2Generator.clip(source.frames), mode: mode,
-                                 seconds: parameter(NFKParameterDurationSeconds)?.intValue ?? 5, negativePrompt: negative,
+                                 seconds: try Self.wholeSeconds(parameter(NFKParameterDurationSeconds)) ?? 5,
+                                 negativePrompt: negative,
                                  seed: NFKMLXGenerationBackend.seed(request))
             if job.status == .cancelled { return nil }
             let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: framesPerSecond,

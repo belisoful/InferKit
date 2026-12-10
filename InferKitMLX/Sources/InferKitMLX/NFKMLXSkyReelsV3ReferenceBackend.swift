@@ -121,7 +121,7 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, and the reference images under
     /// `NFKInputImage` (one image or an array of 1 to 4, each a `CGImage`, `CVPixelBuffer`, or texture), and returns an
     /// `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`. Parameters:
-    /// `NFKParameterDurationSeconds` (5), `NFKParameterFramesPerSecond` (``framesPerSecond``), `NFKParameterSeed`
+    /// `NFKParameterDurationSeconds` (5, whole seconds), `NFKParameterFramesPerSecond` (``framesPerSecond``), `NFKParameterSeed`
     /// (0), `NFKParameterSteps` (``steps``), `NFKParameterGuidanceScale` (``guidance``),
     /// ``NFKMLXGenerationParameterKey/referenceGuidanceScale`` (``imageGuidance``),
     /// ``NFKMLXGenerationParameterKey/flowShift`` (``flowShift``), and ``NFKMLXGenerationParameterKey/resolution``
@@ -145,7 +145,8 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, references: references, negativePrompt: negative,
-                                 seconds: parameter(NFKParameterDurationSeconds)?.intValue ?? 5,
+                                 seconds: try NFKMLXSkyReelsV3ExtensionGenerator.wholeSeconds(
+                                     parameter(NFKParameterDurationSeconds)) ?? 5,
                                  seed: NFKMLXGenerationBackend.seed(request))
             if job.status == .cancelled { return nil }
             let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: framesPerSecond,

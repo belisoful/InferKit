@@ -56,7 +56,9 @@ private final class NFKMLXVideoTransformBox: @unchecked Sendable {
 /// model, mirroring `NFKMLXModuleBackend`.
 ///
 /// The result's frame rate is the request's `NFKParameterFramesPerSecond` (a positive `NSNumber`) where
-/// one is given, and otherwise the rate ``NFKMLXVideoConfiguration`` derives from the source's.
+/// one is given, and otherwise the rate ``NFKMLXVideoConfiguration`` derives from the source's. A source
+/// whose frames are unevenly spaced keeps each frame's own presentation time where the transform returns as
+/// many frames as it took and neither the request nor the configuration changes the rate.
 ///
 /// Inference over a clip is long, so run it off the render thread — through `runInference(for:)`
 /// directly, or by wrapping the backend in `NFKInferenceSubmit(...)` for a job with cancellation.
@@ -125,14 +127,29 @@ public final class NFKMLXVideoBackend: NSObject, NFKInferenceBackend {
             ?? clip.framesPerSecond * configuration.frameRateMultiplier
         let outputURL = (configuration.outputDirectoryURL ?? FileManager.default.temporaryDirectory)
             .appendingPathComponent("\(identifier)-\(UUID().uuidString).mov")
-        try NFKMLXVideoFile.write(written, framesPerSecond: rate, to: outputURL)
+        let keepsTimes = Self.keepsSourceTimes(clip, produced: written.count, requestedRate: requestedRate,
+                                               configuration: configuration)
+        if keepsTimes {
+            try NFKMLXVideoFile.write(written, presentationTimes: clip.presentationTimes, duration: clip.duration,
+                                      to: outputURL)
+        } else {
+            try NFKMLXVideoFile.write(written, framesPerSecond: rate, to: outputURL)
+        }
 
         let first = written[0]
         let result = NFKVideoAsset(fileURL: outputURL,
-                                   durationSeconds: Double(written.count) / rate,
+                                   durationSeconds: keepsTimes ? clip.duration : Double(written.count) / rate,
                                    framesPerSecond: rate,
                                    dimensions: CGSize(width: first.width, height: first.height))
         return NFKInferenceResult(outputs: [NFKOutputVideo: result])
+    }
+
+    /// Whether the result is written at the source frames' own presentation times: the source is unevenly
+    /// timed, the transform returned a frame for each it took, and nothing changes the rate.
+    static func keepsSourceTimes(_ clip: NFKMLXVideoFile.Clip, produced: Int, requestedRate: Double?,
+                                 configuration: NFKMLXVideoConfiguration) -> Bool {
+        clip.hasUnevenTiming && produced == clip.frames.count && requestedRate == nil
+            && configuration.outputFramesPerSecond == nil && configuration.frameRateMultiplier == 1
     }
 
     /// The request's `NFKParameterFramesPerSecond`, or nil where it names none. A rate that is not

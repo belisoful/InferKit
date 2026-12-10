@@ -262,8 +262,8 @@ public final class NFKMLXLTXVideoGenerator: NSObject {
     /// Generates a clip for `prompt`, `[frames, height, width, 3]` in `[0, 1]`.
     ///
     /// @discussion `frames` rounds down to one more than a multiple of 8 and `width` and `height` down to
-    /// multiples of 32, the autoencoder's compression, as the reference rounds them. Both prompts encode
-    /// from one load of T5.
+    /// multiples of 32, the autoencoder's compression. The reference rounds a frame count the same way and
+    /// refuses a side off that grid. Both prompts encode from one load of T5.
     public func video(forPrompt prompt: String, negativePrompt: String? = nil, frames: Int = 121,
                       width: Int = 704, height: Int = 480, seed: UInt64 = 0) throws -> MLXArray {
         let spatial = NFKMLXLTXPipeline.spatialCompression, temporal = NFKMLXLTXPipeline.temporalCompression

@@ -74,23 +74,46 @@ extension NFKMLXWanFunGenerator {
     /// than the clip is refused.
     static func preparedVideo(_ clip: NFKMLXVideoFile.Clip, frames: Int, framesPerSecond: Double, width: Int,
                               height: Int) throws -> MLXArray {
-        let indices = NFKWanAnimatePreprocess.frameIndices(count: clip.frames.count, sourceRate: clip.framesPerSecond,
-                                                            targetRate: framesPerSecond)
+        let indices = try sourceIndices(count: clip.frames.count, sourceRate: clip.framesPerSecond, frames: frames,
+                                        framesPerSecond: framesPerSecond)
+        return stacked(try indices.map { try prepared(clip.frames[$0], width: width, height: height, filter: .bilinear) })
+    }
+
+    /// ``preparedVideo(_:frames:framesPerSecond:width:height:)`` of the video at `url`, decoding only the source frames
+    /// the clip takes, so a long video holds no more than the clip in memory.
+    static func preparedVideo(at url: URL, frames: Int, framesPerSecond: Double, width: Int,
+                              height: Int) throws -> MLXArray {
+        let timing = try NFKMLXVideoFile.timing(of: url)
+        let indices = try sourceIndices(count: timing.frameCount, sourceRate: timing.framesPerSecond, frames: frames,
+                                        framesPerSecond: framesPerSecond)
+        let clip = try NFKMLXVideoFile.read(url, frames: indices, frameLimit: max(frames, 1))
+        return stacked(try clip.frames.map { try prepared($0, width: width, height: height, filter: .bilinear) })
+    }
+
+    /// The source frames of a video of `count` frames at `sourceRate` that a clip of `frames` at `framesPerSecond`
+    /// takes: the first `frames` of the nearest-time resampling.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a video shorter than the clip.
+    static func sourceIndices(count: Int, sourceRate: Double, frames: Int, framesPerSecond: Double) throws -> [Int] {
+        let indices = NFKWanAnimatePreprocess.frameIndices(count: count, sourceRate: sourceRate, targetRate: framesPerSecond)
         guard indices.count >= frames else {
             throw NFKMLXError.unsupportedConfiguration(
                 "the video holds \(indices.count) frames at \(framesPerSecond) per second; the clip needs \(frames)")
         }
-        return stacked(try indices.prefix(frames).map {
-            try prepared(clip.frames[$0], width: width, height: height, filter: .bilinear)
-        })
+        return Array(indices.prefix(frames))
     }
 
     static func video(_ request: NFKInferenceRequest, _ key: String) throws -> NFKMLXVideoFile.Clip? {
+        try videoURL(request, key).map { try NFKMLXVideoFile.read($0) }
+    }
+
+    /// The file URL of the `NFKVideoAsset` under `key`, or nil where the request has none.
+    static func videoURL(_ request: NFKInferenceRequest, _ key: String) throws -> URL? {
         guard let value = request.input(forKey: key) else { return nil }
         guard let asset = value as? NFKVideoAsset, let url = asset.fileURL else {
             throw NFKMLXError.unsupportedConfiguration("\(key) is an NFKVideoAsset with a file URL")
         }
-        return try NFKMLXVideoFile.read(url)
+        return url
     }
 
     static func trajectory(_ value: Any?) throws -> NFKMLXWanCameraTrajectory? {
@@ -181,8 +204,8 @@ extension NFKMLXWanFunGenerator {
                 }
             }
             func clip(_ key: String) throws -> MLXArray? {
-                try Self.video(request, key).map {
-                    try Self.preparedVideo($0, frames: size.frames, framesPerSecond: rate, width: size.width,
+                try Self.videoURL(request, key).map {
+                    try Self.preparedVideo(at: $0, frames: size.frames, framesPerSecond: rate, width: size.width,
                                            height: size.height)
                 }
             }

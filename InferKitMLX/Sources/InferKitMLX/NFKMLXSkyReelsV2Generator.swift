@@ -241,14 +241,46 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     /// Generates a clip for `prompt` that starts at `image` (and ends at `lastImage`, where given), `[frames, height,
     /// width, 3]` in `[0, 1]`, under ``imageGuidance`` and ``imageFlowShift``.
     ///
-    /// @discussion Each image is resized to the clip by PIL's 8-bit Lanczos filter and encoded alone; its latent is
-    /// the first latent frame's clean prefix. A last image's latent joins the window's end at timestep 0 and leaves
-    /// the result. A clip with a last image runs as one window: diffusers' long-clip path counts the window's prefix
-    /// where it appends the one end frame.
+    /// @discussion The clip size is `width` × `height`; where neither is given, 960 × 544, its sides swapped for a
+    /// portrait image, as the official `generate_video_df.py` swaps them. Each image is cropped at its center to the
+    /// clip's aspect ratio (the script's `resizecrop`), resized to the clip by PIL's 8-bit Lanczos filter, and encoded
+    /// alone; its latent is the first latent frame's clean prefix. A last image's latent joins the window's end at
+    /// timestep 0 and leaves the result. A clip with a last image runs as one window: diffusers' long-clip path counts
+    /// the window's prefix where it appends the one end frame.
     public func video(forPrompt prompt: String, image: CGImage, lastImage: CGImage? = nil, negativePrompt: String? = nil,
-                      frames: Int = 97, width: Int = 960, height: Int = 544, seed: UInt64 = 0) throws -> MLXArray {
-        try generate(prompt: prompt, negativePrompt: negativePrompt, source: .image(image, last: lastImage), frames: frames,
-                     width: width, height: height, seed: seed).clip
+                      frames: Int = 97, width: Int? = nil, height: Int? = nil, seed: UInt64 = 0) throws -> MLXArray {
+        let size = Self.imageClipSize(imageWidth: image.width, imageHeight: image.height, width: width, height: height)
+        let first = try Self.croppedToAspect(image, width: size.width, height: size.height)
+        let last = try lastImage.map { try Self.croppedToAspect($0, width: size.width, height: size.height) }
+        return try generate(prompt: prompt, negativePrompt: negativePrompt, source: .image(first, last: last),
+                            frames: frames, width: size.width, height: size.height, seed: seed).clip
+    }
+
+    /// The clip size an image-to-video request takes: `width` × `height`, each 960 × 544's side where absent, and
+    /// where neither is given the two swapped for an image taller than it is wide.
+    static func imageClipSize(imageWidth: Int, imageHeight: Int, width: Int?, height: Int?) -> (width: Int, height: Int) {
+        let size = (width: width ?? 960, height: height ?? 544)
+        guard width == nil, height == nil, imageHeight > imageWidth else { return size }
+        return (size.height, size.width)
+    }
+
+    /// `image` cropped at its center to the aspect ratio of `width` × `height`, as SkyReels V2's `resizecrop` crops
+    /// it: the side that is too long cut to `int(other · ratio)`, the box's edges rounded as Pillow rounds them.
+    static func croppedToAspect(_ image: CGImage, width: Int, height: Int) throws -> CGImage {
+        let (w, h) = (image.width, image.height)
+        guard width > 0, height > 0, w != width || h != height else { return image }
+        let (cropWidth, cropHeight) = Double(h) / Double(w) > Double(height) / Double(width)
+            ? (w, Int(Double(w) * Double(height) / Double(width)))
+            : (Int(Double(h) * Double(width) / Double(height)), h)
+        let left = (Double(w - cropWidth) / 2).rounded(.toNearestOrEven)
+        let top = (Double(h - cropHeight) / 2).rounded(.toNearestOrEven)
+        let right = (Double(w + cropWidth) / 2).rounded(.toNearestOrEven)
+        let bottom = (Double(h + cropHeight) / 2).rounded(.toNearestOrEven)
+        guard right > left, bottom > top,
+              let cropped = image.cropping(to: CGRect(x: left, y: top, width: right - left, height: bottom - top)) else {
+            throw NFKMLXError.unsupportedConfiguration("a \(w) × \(h) image cannot be cropped to \(width) × \(height)'s shape")
+        }
+        return cropped
     }
 
     /// Continues `video` (`[T, H, W, 3]` frames in `[0, 1]`, any size) for `prompt`, returning the video resized to the

@@ -38,35 +38,55 @@ extension NFKMLXWanS2VGenerator {
     ]
 
     /// Mono 16 kHz samples from an audio input (an `NFKAudioAsset` or WAV `Data`, or an `AVAudioPCMBuffer`), the
-    /// channels averaged as `librosa.load` averages them. Audio at another rate is refused.
-    static func speechSamples(_ value: Any?) throws -> [Float] {
+    /// channels averaged and the rate resampled to 16 kHz, as `librosa.load(path, sr=16000)` loads them. `model`
+    /// names the model in the error a request without speech raises.
+    static func speechSamples(_ value: Any?, model: String = "Wan 2.2 S2V") throws -> [Float] {
         guard let (samples, rate, channels) = NFKMLXLiveAudio.samples(from: value) else {
-            throw NFKMLXError.unsupportedConfiguration("an S2V request needs speech under NFKInputAudio")
+            throw NFKMLXError.unsupportedConfiguration("a \(model) request needs speech under NFKInputAudio")
         }
-        guard rate == NFKMLXWav2Vec2Processor.sampleRate else {
-            throw NFKMLXError.unsupportedConfiguration(
-                "the speech is at \(rate) Hz; Wan 2.2 S2V reads 16 kHz audio")
-        }
-        guard channels > 1 else { return samples }
-        return (0 ..< samples.count / channels).map { frame in
-            (0 ..< channels).reduce(Float(0)) { $0 + samples[frame * channels + $1] } / Float(channels)
-        }
+        let mono = channels > 1
+            ? (0 ..< samples.count / channels).map { frame in
+                (0 ..< channels).reduce(Float(0)) { $0 + samples[frame * channels + $1] } / Float(channels)
+            }
+            : samples
+        return NFKMLXAudioRate.matched(mono, from: rate, to: NFKMLXWav2Vec2Processor.sampleRate)
     }
 
     /// The first `count` frames of a pose video at 16 frames per second as the reference reads them
     /// (`read_last_n_frames(reverse=True)`): every `round(rate / 16)`-th frame from the first.
     static func poseFrames(_ clip: NFKMLXVideoFile.Clip, count: Int) -> [CGImage] {
-        let interval = max(1, Int((clip.framesPerSecond / 16).rounded(.toNearestOrEven)))
-        return stride(from: 0, to: clip.frames.count, by: interval).prefix(count).map { clip.frames[$0] }
+        poseIndices(frameCount: clip.frames.count, framesPerSecond: clip.framesPerSecond, count: count).map { clip.frames[$0] }
+    }
+
+    /// ``poseFrames(_:count:)`` of the video at `url`, decoding only the frames it takes.
+    static func poseFrames(at url: URL, count: Int) throws -> [CGImage] {
+        let timing = try NFKMLXVideoFile.timing(of: url)
+        let indices = poseIndices(frameCount: timing.frameCount, framesPerSecond: timing.framesPerSecond, count: count)
+        guard !indices.isEmpty else { return [] }
+        return try NFKMLXVideoFile.read(url, frames: indices, frameLimit: indices.count).frames
+    }
+
+    /// The source frames ``poseFrames(_:count:)`` takes from a video of `frameCount` frames at `framesPerSecond`.
+    static func poseIndices(frameCount: Int, framesPerSecond: Double, count: Int) -> [Int] {
+        let interval = max(1, Int((framesPerSecond / 16).rounded(.toNearestOrEven)))
+        return Array(stride(from: 0, to: frameCount, by: interval).prefix(max(count, 0)))
+    }
+
+    /// A bound on the segments `speechSamples` 16 kHz samples drive at 16 frames a second: the pipeline's whole
+    /// segments plus one (`NFKMLXWanS2VPipeline.buckets`), and one more for the feature rows wav2vec2's
+    /// interpolation rounds up, so a pose read never stops short of the clip.
+    static func segmentBound(speechSamples: Int, framesPerSegment: Int) -> Int {
+        speechSamples * 16 / NFKMLXWav2Vec2Processor.sampleRate / max(framesPerSegment, 1) + 2
     }
 
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, the reference image
-    /// under `NFKInputImage` (required), the speech under `NFKInputAudio` (16 kHz, required, `speechSamples(_:)`),
+    /// under `NFKInputImage` (required), the speech under `NFKInputAudio` (required, at any rate, resampled to 16 kHz
+    /// by `speechSamples(_:model:)`),
     /// and a pose video under `NFKInputVideo` (an `NFKVideoAsset` with a file URL, `poseFrames(_:count:)`). It
-    /// returns an `NFKVideoAsset` (a QuickTime movie at 16 frames per second in the temporary directory) under
-    /// `NFKOutputVideo`. Parameters: `NFKParameterWidth` × `NFKParameterHeight` bound the clip's area
+    /// returns an `NFKVideoAsset` (a QuickTime movie at 16 frames per second in the temporary directory whose audio
+    /// track is the speech, cut to the clip, as the reference's `merge_video_audio` muxes it) under `NFKOutputVideo`. Parameters: `NFKParameterWidth` × `NFKParameterHeight` bound the clip's area
     /// (``maximumArea``), `NFKParameterSeed` (0), `NFKParameterSteps` and `NFKParameterGuidanceScale` (``steps``
     /// and ``guidance``), ``NFKMLXGenerationParameterKey/segmentLength`` (``framesPerSegment``),
     /// ``NFKMLXGenerationParameterKey/segmentCount``, ``NFKMLXGenerationParameterKey/startsFromReference``, and
@@ -102,8 +122,9 @@ extension NFKMLXWanS2VGenerator {
                 guard let asset = value as? NFKVideoAsset, let url = asset.fileURL else {
                     throw NFKMLXError.unsupportedConfiguration("the pose video is an NFKVideoAsset with a file URL")
                 }
-                let count = framesPerSegment * (segments ?? Int.max / max(framesPerSegment, 1))
-                pose = stacked(try Self.poseFrames(try NFKMLXVideoFile.read(url), count: count).map {
+                let count = framesPerSegment * min(segments ?? Int.max, Self.segmentBound(speechSamples: speech.count,
+                                                                                          framesPerSegment: framesPerSegment))
+                pose = stacked(try Self.poseFrames(at: url, count: count).map {
                     try Self.preparedPicture($0, width: size.width, height: size.height)
                 })
             }
@@ -114,7 +135,10 @@ extension NFKMLXWanS2VGenerator {
                                     segments: segments, seed: NFKMLXGenerationBackend.seed(request),
                                     progress: { job.reportProgress(0.99 * $0) })
             if job.status == .cancelled { return nil }
-            let output = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: framesPerSecond, identifier: identifier)
+            let output = try NFKMLXGenerationBackend.videoResult(
+                clip, framesPerSecond: framesPerSecond,
+                soundtrack: NFKMLXVideoFile.Soundtrack(samples: speech, sampleRate: NFKMLXWav2Vec2Processor.sampleRate, channels: 1),
+                identifier: identifier)
             job.reportProgress(1)
             return output
         }
@@ -193,5 +217,35 @@ extension NFKMLXWanS2VGenerator {
         NFKMLXGenerationBackend.registerDirectoryModel(modelName) { directory in
             try generator(directoryURL: directory).inferenceBackend()
         }
+    }
+}
+
+extension NFKMLXGenerationBackend {
+
+    /// ``videoResult(_:framesPerSecond:identifier:)`` with `soundtrack` muxed as the movie's audio track, cut to
+    /// the clip's duration where it runs longer: the shorter of the two, as the Wan and SkyReels references mux a
+    /// clip and its driving audio.
+    static func videoResult(_ clip: MLXArray, framesPerSecond: Double, soundtrack: NFKMLXVideoFile.Soundtrack,
+                            identifier: String) throws -> NFKInferenceResult {
+        let frames = try (0 ..< clip.dim(0)).map { try cgImage(clip[$0]) }
+        guard let first = frames.first else { throw NFKMLXError.noOutput }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(identifier)-\(UUID().uuidString).mov")
+        try NFKMLXVideoFile.write(frames, framesPerSecond: framesPerSecond,
+                                  soundtrack: soundtrack.cut(toSeconds: Double(frames.count) / framesPerSecond), to: url)
+        let asset = NFKVideoAsset(fileURL: url,
+                                  durationSeconds: Double(frames.count) / framesPerSecond,
+                                  framesPerSecond: framesPerSecond,
+                                  dimensions: CGSize(width: first.width, height: first.height))
+        return NFKInferenceResult(outputs: [NFKOutputVideo: asset])
+    }
+}
+
+extension NFKMLXVideoFile.Soundtrack {
+
+    /// The soundtrack's first `seconds`, or the whole soundtrack where it is no longer.
+    func cut(toSeconds seconds: Double) -> NFKMLXVideoFile.Soundtrack {
+        let frames = min(samples.count / max(channels, 1), Int((seconds * Double(sampleRate)).rounded(.up)))
+        return NFKMLXVideoFile.Soundtrack(samples: Array(samples.prefix(frames * channels)), sampleRate: sampleRate,
+                                          channels: channels)
     }
 }

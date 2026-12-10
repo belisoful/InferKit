@@ -125,8 +125,10 @@ enum NFKMLXCatalogVideo {
                                  summary: "An optical-flow estimator of each pixel's motion between two frames.",
                                  tasks: [NFKModelTaskOpticalFlow],
                                  inputs: [firstFrameInput, secondFrameInput],
-                                 outputs: [NFKMLXCatalogImage.imageOutput("The motion from the first frame to the second as a packed flow map.",
-                                                                          title: "Flow")],
+                                 outputs: [NFKMLXCatalogImage.imageOutput(
+                                     "The motion from the first frame to the second as a packed flow map: red 0.5 + dx / 64, "
+                                         + "green 0.5 + dy / 64, blue 0, so mid-gray is no motion and each component clips at ±32 pixels.",
+                                     title: "Flow")],
                                  license: .license("BSD-3-Clause", name: "BSD 3-Clause License",
                                                    url: "https://github.com/princeton-vl/RAFT/blob/master/LICENSE"),
                                  source: NFKMLXCatalogImage.download("https://dl.dropboxusercontent.com/s/4j4z58wuv8o0mfz/models.zip",
@@ -213,12 +215,12 @@ enum NFKMLXCatalogVideo {
     }
 
     /// The options a text-to-video generator reads.
-    static func videoOptions(frames: Int, width: Int, height: Int, framesPerSecond: Double?, frameRateHelp: String,
-                             steps: Int, guidance: Double) -> [NFKModelOption] {
-        [.option(NFKParameterFrameCount, title: "Frames", help: "The frames generated.", defaultValue: frames,
+    static func videoOptions(frames: Int, width: Int?, height: Int?, framesPerSecond: Double?, frameRateHelp: String,
+                             steps: Int, guidance: Double, framesHelp: String = "", sizeHelp: String = "") -> [NFKModelOption] {
+        [.option(NFKParameterFrameCount, title: "Frames", help: "The frames generated." + framesHelp, defaultValue: frames,
                  minimum: 1, step: 1),
-         NFKMLXCatalogImage.widthOption(width, help: "The clip width in pixels."),
-         NFKMLXCatalogImage.heightOption(height, help: "The clip height in pixels."),
+         NFKMLXCatalogImage.widthOption(width, help: "The clip width in pixels." + sizeHelp),
+         NFKMLXCatalogImage.heightOption(height, help: "The clip height in pixels." + sizeHelp),
          .option(NFKParameterFramesPerSecond, title: "Frame rate", help: frameRateHelp, defaultValue: framesPerSecond,
                  minimum: 1),
          NFKMLXCatalogImage.seedOption(0), NFKMLXCatalogImage.stepsOption(steps),
@@ -239,7 +241,8 @@ enum NFKMLXCatalogVideo {
                                              outputs: [clipOutput("The generated clip as a QuickTime movie.")],
                                              parameters: videoOptions(frames: 121, width: 704, height: 480, framesPerSecond: 25,
                                                                       frameRateHelp: "The frame rate the clip is conditioned on and written at.",
-                                                                      steps: 50, guidance: 3),
+                                                                      steps: 50, guidance: 3, framesHelp: ltxFramesHelp,
+                                                                      sizeHelp: ltxSizeHelp),
                                              license: .license(nil, name: "LTX Video 0.9 RAIL-M License",
                                                                url: "https://huggingface.co/Lightricks/LTX-Video/blob/main/ltx-video-2b-v0.9.license.txt",
                                                                note: "Use restrictions apply."),
@@ -250,6 +253,17 @@ enum NFKMLXCatalogVideo {
         return entry
     }
 
+    /// How an LTX release rounds a frame count: down to one more than a multiple of 8, as the reference rounds it.
+    static let ltxFramesHelp = " Rounded down to one more than a multiple of 8."
+    /// How an LTX release rounds a side: down to a multiple of 32, a size the reference refuses.
+    static let ltxSizeHelp = " Rounded down to a multiple of 32."
+
+    /// How a Wan release rounds a frame count: down to one more than a multiple of 4.
+    static let wanFramesHelp = " Rounded down to one more than a multiple of 4."
+
+    /// How a Wan release rounds a side: down to a multiple of `grid` (16, or 32 for Wan 2.2 TI2V-5B).
+    static func wanSizeHelp(grid: Int) -> String { " Rounded down to a multiple of \(grid)." }
+
     /// LTX-2.5's prompt enhancement, which reads the release's `prompt_enhancer/` and `processor/` where its
     /// directory holds them.
     static var ltx2PromptEnhancementOption: NFKModelOption {
@@ -259,16 +273,17 @@ enum NFKMLXCatalogVideo {
                 defaultValue: false)
     }
 
-    /// The guidance options LTX-2's sampler reads beside the video's classifier-free guidance.
-    static var ltx2GuidanceOptions: [NFKModelOption] {
+    /// The guidance options LTX-2's sampler reads beside the video's classifier-free guidance. A distilled
+    /// transformer samples unguided by default: soundtrack and modality guidance 1, spatio-temporal guidance 0.
+    static func ltx2GuidanceOptions(distilled: Bool) -> [NFKModelOption] {
         [.option(NFKMLXLTX2ParameterKey.audioGuidanceScale, title: "Soundtrack guidance",
-                 help: "The soundtrack's classifier-free guidance weight.", defaultValue: 7, minimum: 0),
+                 help: "The soundtrack's classifier-free guidance weight.", defaultValue: distilled ? 1 : 7, minimum: 0),
          .option(NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale, title: "Spatio-temporal guidance",
-                 help: "The weight of the pass whose self-attention is perturbed. 0 skips that pass.", defaultValue: 1,
-                 minimum: 0),
+                 help: "The weight of the pass whose self-attention is perturbed. 0 skips that pass.",
+                 defaultValue: distilled ? 0 : 1, minimum: 0),
          .option(NFKMLXLTX2ParameterKey.modalityGuidanceScale, title: "Modality guidance",
                  help: "The weight of the pass that hears no video and sees no audio. 1 skips that pass.",
-                 defaultValue: 3, minimum: 0),
+                 defaultValue: distilled ? 1 : 3, minimum: 0),
          .option(NFKMLXLTX2ParameterKey.guidanceRescale, title: "Guidance rescale",
                  help: "How far the guided prediction is pulled back to the conditional one's spread. 0 turns it off.",
                  defaultValue: 0.7, minimum: 0, maximum: 1)]
@@ -332,6 +347,18 @@ enum NFKMLXCatalogVideo {
                  help: "Refine the result again at twice the width and height.", defaultValue: false)]
     }
 
+    /// The clip, sampling, and guidance options of an LTX-2 release. A distilled transformer (LTX-2.5 and
+    /// LTX-2.3 distilled 1.1) samples the eight fixed sigmas of ``NFKMLXLTX2Generator/distilledSigmas``
+    /// unguided, so its row states guidance 1 and carries no step count, which it does not read.
+    static func ltx2SamplingOptions(_ variant: NFKMLXLTX2Variant) -> [NFKModelOption] {
+        let distilled = variant == .ltx25 || variant == .ltx23Distilled11
+        let options = videoOptions(frames: 121, width: 768, height: 512, framesPerSecond: 24,
+                                   frameRateHelp: "The frame rate the clip is conditioned on and written at.",
+                                   steps: 30, guidance: distilled ? 1 : 3, framesHelp: ltxFramesHelp, sizeHelp: ltxSizeHelp)
+        return (distilled ? options.filter { $0.key != NFKParameterSteps } : options)
+            + ltx2GuidanceOptions(distilled: distilled)
+    }
+
     /// The LTX-2 releases: one transformer that films a clip and its soundtrack together.
     static var ltx2Entries: [NFKMLXCatalogEntry] {
         NFKMLXLTX2Variant.allCases.map { variant in
@@ -358,9 +385,7 @@ enum NFKMLXCatalogVideo {
                 outputs: [clipOutput("The generated clip as a QuickTime movie whose audio track is the soundtrack."),
                           .output(NFKOutputAudio, required: true, title: "Soundtrack",
                                   help: "The generated soundtrack alone, a stereo WAV at 48 kHz.")],
-                parameters: videoOptions(frames: 121, width: 768, height: 512, framesPerSecond: 24,
-                                         frameRateHelp: "The frame rate the clip is conditioned on and written at.",
-                                         steps: 30, guidance: 3) + ltx2GuidanceOptions + [ltx2SamplerOption]
+                parameters: ltx2SamplingOptions(variant) + [ltx2SamplerOption]
                     + decodePathOptions(variant)
                     + (variant == .ltx25 ? ltx25DFROptions : []),
                 license: license,
@@ -383,7 +408,8 @@ enum NFKMLXCatalogVideo {
                                                             displayName: "Wan 2.1 T2V 1.3B", license: .apache2())]
             + wanAdditionalReleases
         return releases.map { release in
-            let framesPerSecond: Double = release.name == "wan2.2-ti2v-5b" ? 24 : 16
+            let startsFromImage = release.name == "wan2.2-ti2v-5b"
+            let framesPerSecond: Double = startsFromImage ? 24 : 16
             var entry = NFKMLXCatalogImage.model(release.name, release.displayName, family: "wan",
                                             summary: release.name == "wan2.2-ti2v-5b"
                                                 ? "A diffusion transformer that films a clip from a prompt, or from a prompt and its first frame."
@@ -391,13 +417,19 @@ enum NFKMLXCatalogVideo {
                                             tasks: [NFKModelTaskVideoGeneration],
                                             inputs: release.name == "wan2.2-ti2v-5b"
                                                 ? promptInputs + [.input(NFKInputImage, title: "First frame",
-                                                                         help: "An image the clip starts from, resized to the clip's size.")]
+                                                                         help: "An image the clip starts from, scaled to cover the clip's size and cropped to its center.")]
                                                 : promptInputs,
                                             outputs: [clipOutput("The generated clip as a QuickTime movie.")],
-                                            parameters: videoOptions(frames: 81, width: 832, height: 480,
+                                            parameters: videoOptions(frames: startsFromImage ? 121 : 81,
+                                                                     width: startsFromImage ? 1280 : 832,
+                                                                     height: startsFromImage ? 704 : 480,
                                                                      framesPerSecond: framesPerSecond,
                                                                      frameRateHelp: "The frame rate the clip is written at, the release's own when absent.",
-                                                                     steps: 50, guidance: 5),
+                                                                     steps: 50, guidance: 5, framesHelp: wanFramesHelp,
+                                                                     sizeHelp: wanSizeHelp(grid: startsFromImage ? 32 : 16)
+                                                                         + (startsFromImage
+                                                                             ? " With a first frame and neither side set, the frame's shape at 1280 × 704's area."
+                                                                             : "")),
                                             license: release.license,
                                             source: NFKMLXCatalogImage.hubRelease(release.repository,
                                                                                   components: NFKMLXWanVideoGenerator.releaseComponents),
@@ -425,7 +457,8 @@ enum NFKMLXCatalogVideo {
         wanExpertReleases.map { release in
             let imageToVideo = release.name == "wan2.2-i2v-a14b"
             let inputs = imageToVideo
-                ? [NFKMLXCatalogImage.imageInput("The clip's first frame, resized to the clip's size.", title: "First frame"),
+                ? [NFKMLXCatalogImage.imageInput("The clip's first frame, resized to the clip's size, which takes the frame's shape where neither side is set.",
+                                                 title: "First frame"),
                    .input(NFKMLXVideoInputKey.lastImage, title: "Last frame",
                           help: "The clip's last frame, resized to the clip's size.")]
                     + promptInputs
@@ -438,11 +471,14 @@ enum NFKMLXCatalogVideo {
                 tasks: [NFKModelTaskVideoGeneration],
                 inputs: inputs,
                 outputs: [clipOutput("The generated clip as a QuickTime movie.")],
-                parameters: videoOptions(frames: 81, width: 832, height: 480, framesPerSecond: 16,
-                                         frameRateHelp: "The frame rate the clip is written at.", steps: 50, guidance: 5)
+                parameters: videoOptions(frames: 81, width: imageToVideo ? nil : 832, height: imageToVideo ? nil : 480,
+                                         framesPerSecond: 16, frameRateHelp: "The frame rate the clip is written at.",
+                                         steps: 40, guidance: imageToVideo ? 3.5 : 4, framesHelp: wanFramesHelp,
+                                         sizeHelp: wanSizeHelp(grid: 16)
+                                             + (imageToVideo ? " Where neither side is set, the first frame's shape at 832 × 480's area." : ""))
                     + [.option(NFKMLXGenerationParameterKey.lowNoiseGuidanceScale, title: "Low-noise guidance",
                                help: "The guidance weight of the expert that runs the later steps; the guidance weight when absent.",
-                               defaultValue: nil, minimum: 0)],
+                               defaultValue: imageToVideo ? nil : 3, minimum: 0)],
                 license: release.license,
                 source: NFKMLXCatalogImage.hubRelease(release.repository,
                                                       components: NFKMLXWanVideoGenerator.expertReleaseComponents),
@@ -717,7 +753,8 @@ enum NFKMLXCatalogVideo {
                 summary: "A diffusion-forcing transformer that films a clip of any length from a prompt, a first frame, or a video it continues, each frame denoising on its own schedule.",
                 tasks: [NFKModelTaskVideoGeneration],
                 inputs: promptInputs + [
-                    .input(NFKInputImage, title: "First frame", help: "An image the clip starts from, resized to the clip's size."),
+                    .input(NFKInputImage, title: "First frame",
+                           help: "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 544 × 960."),
                     .input(NFKMLXVideoInputKey.lastImage, title: "Last frame",
                            help: "An image the clip ends at, beside a first frame; the clip then runs as one window."),
                     .input(NFKMLXVideoInputKey.sourceVideo, title: "Source video",
@@ -740,11 +777,11 @@ enum NFKMLXCatalogVideo {
                             help: "The frames one window holds; a longer clip grows window by window.",
                             defaultValue: 97, minimum: 1, step: 1),
                     .option(NFKMLXGenerationParameterKey.overlapFrameCount, title: "Overlap frames",
-                            help: "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
-                            defaultValue: 0, minimum: 0, step: 1),
+                            help: "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them. 17 for a video it continues and 0 otherwise when absent.",
+                            defaultValue: nil, minimum: 0, step: 1),
                     .option(NFKMLXGenerationParameterKey.prefixNoiseCondition, title: "Prefix noise",
-                            help: "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
-                            defaultValue: 0, minimum: 0, step: 1),
+                            help: "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips. 20 for a video it continues and 0 otherwise when absent.",
+                            defaultValue: nil, minimum: 0, step: 1),
                 ],
                 license: release.license,
                 source: NFKMLXCatalogImage.hubRelease(release.repository, components: NFKMLXWanVideoGenerator.releaseComponents),

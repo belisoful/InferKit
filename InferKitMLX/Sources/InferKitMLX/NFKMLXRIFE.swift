@@ -3,10 +3,12 @@
 //  InferKitMLX
 //
 
+import CoreGraphics
 import Foundation
 import InferKit
 import MLX
 import MLXNN
+import Metal
 
 // RIFE (Real-time Intermediate Flow Estimation) interpolates a frame between two inputs. It runs
 // through `NFKMLXTensorBackend`: two frames in (under the keys "frame0" / "frame1"), the middle frame
@@ -227,9 +229,9 @@ public final class NFKMLXRIFE: NSObject {
             inputs: [NFKMLXTensorPort(key: frame0Key, tensorName: "frame0", channels: 3),
                      NFKMLXTensorPort(key: frame1Key, tensorName: "frame1", channels: 3)],
             outputs: [NFKMLXTensorPort(key: NFKOutputImage, tensorName: "middle")])
-        return NFKMLXTensorBackend(identifier: modelName, configuration: configuration) { inputs in
+        return NFKMLXFramePairBackend(NFKMLXTensorBackend(identifier: modelName, configuration: configuration) { inputs in
             ["middle": holder.net.interpolate(inputs["frame0"]!, inputs["frame1"]!)]
-        }
+        })
     }
 
     /// Builds a RIFE backend that interpolates a whole CLIP, doubling its frame rate.
@@ -668,12 +670,12 @@ public final class NFKMLXRIFEv4: NSObject {
             inputs: [NFKMLXTensorPort(key: NFKMLXRIFE.frame0Key, tensorName: "frame0", channels: 3),
                      NFKMLXTensorPort(key: NFKMLXRIFE.frame1Key, tensorName: "frame1", channels: 3)],
             outputs: [NFKMLXTensorPort(key: NFKOutputImage, tensorName: "middle")])
-        return NFKMLXTensorBackend(identifier: modelName, configuration: configuration,
-                                   forwardParameterKeys: [timestepKey]) { inputs, request in
+        return NFKMLXFramePairBackend(NFKMLXTensorBackend(identifier: modelName, configuration: configuration,
+                                                         forwardParameterKeys: [timestepKey]) { inputs, request in
             let timestep = (request.parameter(forKey: timestepKey) as? NSNumber)?.floatValue ?? 0.5
             return ["middle": holder.net.interpolate(inputs["frame0"]!, inputs["frame1"]!,
                                                      timestep: max(0, min(1, timestep)))]
-        }
+        })
     }
 
     /// Builds a RIFE v4 backend that interpolates a whole clip, doubling its frame rate.
@@ -797,5 +799,71 @@ public final class NFKMLXRIFEv4: NSObject {
             return (name, value)
         }
         try NFKMLXWeights.apply(mapped, to: net)
+    }
+}
+
+/// A backend over a model that reads two frames of one size: RIFE, RIFE v4, and RAFT.
+///
+/// @discussion The wrapped network concatenates or correlates its two frames, which a missing frame or a
+/// second frame of another size cannot enter. The wrapper refuses such a request with
+/// `NFKMLXError.unsupportedConfiguration` naming the cause before the network runs. Every other request
+/// passes to the wrapped backend unchanged.
+final class NFKMLXFramePairBackend: NSObject, NFKInferenceBackend {
+
+    private let base: NFKMLXTensorBackend
+    private let keys: (first: String, second: String)
+
+    init(_ base: NFKMLXTensorBackend, keys: (first: String, second: String) = (NFKMLXRIFE.frame0Key, NFKMLXRIFE.frame1Key)) {
+        self.base = base
+        self.keys = keys
+        super.init()
+    }
+
+    @objc var isReady: Bool { base.isReady }
+    @objc var backendIdentifier: String { base.backendIdentifier }
+    @objc var supportedParameterKeys: Set<String> { base.supportedParameterKeys }
+    @objc var supportedInputKeys: Set<String> { base.supportedInputKeys }
+    @objc var supportedOutputKeys: Set<String> { base.supportedOutputKeys }
+
+    @objc(runInferenceForRequest:error:)
+    func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try Self.check(request, keys: keys)
+        return try base.runInference(for: request)
+    }
+
+    @objc(submitInferenceJobForRequest:)
+    func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        do {
+            try Self.check(request, keys: keys)
+        } catch {
+            let job = NFKInferenceJob()
+            job.finish(withError: error as NSError)
+            return job
+        }
+        return base.submitInferenceJob(for: request)
+    }
+
+    /// Throws where `request` lacks either frame or holds two frames of different sizes.
+    static func check(_ request: NFKInferenceRequest, keys: (first: String, second: String)) throws {
+        let sizes = try [keys.first, keys.second].map { key -> (width: Int, height: Int) in
+            guard let value = request.input(forKey: key) else {
+                throw NFKMLXError.unsupportedConfiguration("the model reads two frames; the request has none under \(key)")
+            }
+            return try pixelSize(of: value)
+        }
+        guard sizes[0] == sizes[1] else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the two frames differ in size: \(sizes[0].width) × \(sizes[0].height) under \(keys.first), "
+                    + "\(sizes[1].width) × \(sizes[1].height) under \(keys.second)")
+        }
+    }
+
+    /// The width and height of a `CGImage`, `CVPixelBuffer`, or `MTLTexture` input value.
+    static func pixelSize(of value: Any) throws -> (width: Int, height: Int) {
+        if let texture = value as? MTLTexture {
+            return (texture.width, texture.height)
+        }
+        let image = try NFKMLXImageBridge.cgImage(fromValue: value)
+        return (image.width, image.height)
     }
 }

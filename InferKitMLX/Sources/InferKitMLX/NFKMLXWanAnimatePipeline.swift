@@ -83,6 +83,14 @@ struct NFKWanAnimateSegments: Equatable {
 /// The reference image and driving video brought to one frame size.
 enum NFKWanAnimatePreprocess {
 
+    /// Throws for a reference image under `modulus` pixels on a side, whose size rounds down to no frame.
+    static func checkReference(width: Int, height: Int, modulus: Int = 16) throws {
+        guard width >= modulus, height >= modulus else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a Wan Animate reference image is at least \(modulus) × \(modulus) pixels, not \(width) × \(height)")
+        }
+    }
+
     /// The frame `(height, width)` a reference image of `imageWidth` × `imageHeight` resolves to for a
     /// target area of `width` × `height`: the aspect ratio of the image's own size rounded down to
     /// multiples of `modulus`, applied to the target area, and each side rounded down to that modulus.

@@ -2891,8 +2891,10 @@ block count / channels (this targets HDv3, `c` 240/150/90).
 
 `NFKMLXRAFT` estimates dense optical flow between two frames (motion vectors for warping, retiming,
 temporal consistency). It runs through `NFKMLXTensorBackend`: two frames under keys `frame0` / `frame1`,
-a packed flow map under `NFKOutputImage` (`R = 0.5 + fx/scale`, `G = 0.5 + fy/scale`, mid-gray = no
-motion). The raw flow `[H, W, 2]` is available from `NFKMLXRAFTNet.flow`. The pipeline is a shared
+a packed flow map under `NFKOutputImage` (`R = 0.5 + fx/64`, `G = 0.5 + fy/64`, `B = 0`, mid-gray = no
+motion, each component clipped to ±32 pixels, so a channel value `v` in `0...1` decodes to `(v − 0.5) × 64`
+pixels). The raw flow `[H, W, 2]` is available from `NFKMLXRAFTNet.flow`. The two frames share one size;
+a request missing either or holding two sizes fails with an error. The pipeline is a shared
 feature encoder, an all-pairs correlation pyramid, a context encoder, and an iterative ConvGRU.
 
 ```objc
@@ -2902,9 +2904,8 @@ NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ @"frame
 CGImageRef flowMap = (__bridge CGImageRef)[[raft runInferenceForRequest:request error:&error] outputForKey:NFKOutputImage];
 ```
 
-Faithful to RAFT-large (feature 256, 4 correlation levels, radius 4) with two documented
-simplifications: bilinear ×8 upsampling instead of the learned convex mask (the mask head still loads),
-and a low default iteration count. `Tools/raft-to-safetensors/convert.py` converts the release and
+Faithful to RAFT-large (feature 256, 4 correlation levels, radius 4, the learned convex ×8 upsampling)
+with a low default iteration count. `Tools/raft-to-safetensors/convert.py` converts the release and
 renames the nested `update_block` / `downsample` / `flow_head` / `mask` keys.
 
 ## Diffusion: upscale, depth, inpaint

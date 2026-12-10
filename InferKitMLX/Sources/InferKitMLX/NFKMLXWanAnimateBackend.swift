@@ -54,7 +54,7 @@ extension NFKMLXWanAnimateGenerator {
             guard let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset, let url = asset.fileURL else {
                 throw NFKMLXError.unsupportedConfiguration("the driving video is an NFKVideoAsset with a file URL")
             }
-            let driving = try NFKMLXVideoFile.read(url)
+            let timing = try NFKMLXVideoFile.timing(of: url)
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
             let saved = (steps, guidance, width, height, framesPerSecond, segmentLength, carriedFrames)
             defer {
@@ -67,11 +67,17 @@ extension NFKMLXWanAnimateGenerator {
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             segmentLength = parameter(NFKMLXGenerationParameterKey.segmentLength)?.intValue ?? segmentLength
             carriedFrames = parameter(NFKMLXGenerationParameterKey.carriedFrames)?.intValue ?? carriedFrames
+            let kept = NFKWanAnimatePreprocess.frameIndices(count: timing.frameCount, sourceRate: timing.framesPerSecond,
+                                                            targetRate: framesPerSecond)
+            guard !kept.isEmpty else {
+                throw NFKMLXError.unsupportedConfiguration("the driving video holds no frame at \(framesPerSecond) per second")
+            }
+            let driving = try NFKMLXVideoFile.read(url, frames: kept, frameLimit: Set(kept).count)
             job.reportProgress(0)
             let colorSpace = CGColorSpaceCreateDeviceRGB()
             let clip = try video(reference: NFKWanAnimateRGB(reference, colorSpace: colorSpace),
                                  driving: driving.frames.map { NFKWanAnimateRGB($0, colorSpace: colorSpace) },
-                                 drivingRate: driving.framesPerSecond,
+                                 drivingRate: nil,
                                  prompt: NFKMLXGenerationBackend.text(request, NFKInputPrompt) ?? "",
                                  negativePrompt: NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt),
                                  seed: NFKMLXGenerationBackend.seed(request),

@@ -52,34 +52,48 @@ extension NFKMLXVJEPA2Net {
 }
 
 /// The V-JEPA 2 video processor: resize the shortest edge to the release's `shortest_edge` (292 for a
-/// 256 crop, 438 for 384), center-crop to `cropSize`, rescale to `0…1`, and apply the ImageNet
-/// normalization. A clip is assembled as `[1, frames, cropSize, cropSize, 3]` in the NDHWC layout the
+/// 256 crop, 438 for 384) by torchvision's 8-bit antialiased bilinear filter, the long side truncated as
+/// transformers' `get_resize_output_image_size` truncates it, center-crop to `cropSize`, rescale to `0…1`,
+/// and apply the ImageNet normalization. A clip is assembled as `[1, frames, cropSize, cropSize, 3]` in the NDHWC layout the
 /// encoder's 3D convolution consumes.
 public enum NFKMLXVJEPA2Processor {
     static let imageNetMean: [Float] = [0.485, 0.456, 0.406]
     static let imageNetStd: [Float] = [0.229, 0.224, 0.225]
 
-    /// Resizes a single `[H, W, 3]` frame (already in `0…1`) to a `cropSize × cropSize` center crop and
-    /// normalizes it. The shortest edge is scaled to `shortestEdge`, preserving aspect, then the center
-    /// `cropSize` square is taken.
+    /// Resizes a single `[H, W, 3]` frame (already in `0…1`, read as 8-bit values) to a `cropSize × cropSize`
+    /// center crop and normalizes it. The shortest edge is scaled to `shortestEdge` by torchvision's 8-bit
+    /// antialiased bilinear resize (``resizedSize(height:width:shortestEdge:)``), then the center `cropSize`
+    /// square is taken.
     static func normalizedFrame(_ frame: MLXArray, cropSize: Int, shortestEdge: Int) -> MLXArray {
         let (height, width) = (frame.dim(0), frame.dim(1))
-        let scale = Double(shortestEdge) / Double(min(height, width))
-        let newHeight = max(cropSize, Int((Double(height) * scale).rounded()))
-        let newWidth = max(cropSize, Int((Double(width) * scale).rounded()))
-        let batched = frame.reshaped([1, height, width, 3])
-        let resized = NFKMLXResample.resizeBilinear(batched, height: newHeight, width: newWidth)[0]
+        let size = resizedSize(height: height, width: width, shortestEdge: shortestEdge)
+        let (newHeight, newWidth) = (max(cropSize, size.height), max(cropSize, size.width))
+        let bytes = MLX.round(MLX.clip(frame * 255, min: 0, max: 255)).asType(.uint8).asArray(UInt8.self)
+        let resized = newHeight == height && newWidth == width ? bytes
+            : NFKMLXPILResample.resampled(bytes, width: width, height: height, toWidth: newWidth, toHeight: newHeight,
+                                          filter: .bilinear, precision: .torchvision, channels: 3)
+        let pixels = MLXArray(resized).asType(.float32).reshaped([newHeight, newWidth, 3]) / 255
         let top = (newHeight - cropSize) / 2
         let left = (newWidth - cropSize) / 2
-        let cropped = resized[top ..< (top + cropSize), left ..< (left + cropSize), 0...]
+        let cropped = pixels[top ..< (top + cropSize), left ..< (left + cropSize), 0...]
         let mean = MLXArray(imageNetMean).reshaped([1, 1, 3])
         let std = MLXArray(imageNetStd).reshaped([1, 1, 3])
         return (cropped - mean) / std
     }
 
+    /// The `(height, width)` transformers' `get_resize_output_image_size` scales a frame to: the shorter side
+    /// to `shortestEdge`, the longer side to `shortestEdge · long / short` truncated.
+    static func resizedSize(height: Int, width: Int, shortestEdge: Int) -> (height: Int, width: Int) {
+        guard height > 0, width > 0 else { return (shortestEdge, shortestEdge) }
+        return height <= width
+            ? (shortestEdge, Int(Double(shortestEdge) * Double(width) / Double(height)))
+            : (Int(Double(shortestEdge) * Double(height) / Double(width)), shortestEdge)
+    }
+
     /// Assembles a normalized clip `[1, frames, cropSize, cropSize, 3]` from raw `[H, W, 3]` frames in
-    /// `0…1`. Frames are sampled uniformly to `frameCount`; a clip shorter than the tubelet is padded by
-    /// repeating its last frame, matching the reference's frame duplication for still images.
+    /// `0…1`. The clip is the first `frameCount` frames (``sampleIndices(available:want:tubeletSize:)``); a
+    /// shorter clip is padded by repeating its last frame to a whole tubelet, matching the reference's frame
+    /// duplication for still images.
     public static func clip(from frames: [MLXArray], frameCount: Int, cropSize: Int, tubeletSize: Int,
                             shortestEdge: Int? = nil) -> MLXArray {
         precondition(!frames.isEmpty, "a clip needs at least one frame")
@@ -90,19 +104,14 @@ public enum NFKMLXVJEPA2Processor {
         return stacked.reshaped([1, normalized.count, cropSize, cropSize, 3])
     }
 
-    /// Uniformly spaced frame indices. A single frame (a still image) is repeated to the tubelet size so
-    /// the 3D convolution has a full tubelet; otherwise `want` indices span the available frames.
+    /// The frames a clip takes: the first `want` in order, as each release's model card reads its video
+    /// (`np.arange(0, frames_per_clip)`), the last repeated to a whole tubelet where fewer are available. A
+    /// single frame (a still image) is repeated to the tubelet size so the 3D convolution has a full tubelet.
     static func sampleIndices(available: Int, want: Int, tubeletSize: Int) -> [Int] {
-        if available == 1 {
-            return Array(repeating: 0, count: max(tubeletSize, 1))
-        }
-        let count = min(want, max(available - (available % tubeletSize), tubeletSize))
-        if count >= available {
-            var indices = Array(0 ..< available)
-            while indices.count % tubeletSize != 0 { indices.append(available - 1) }
-            return indices
-        }
-        return (0 ..< count).map { Int((Double($0) * Double(available - 1) / Double(count - 1)).rounded()) }
+        guard available > 0 else { return [] }
+        var indices = Array(0 ..< max(min(want, available), 1))
+        while indices.count % max(tubeletSize, 1) != 0 { indices.append(indices[indices.count - 1]) }
+        return indices
     }
 }
 
@@ -221,8 +230,9 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
         init(_ net: NFKMLXVJEPA2Net) { self.net = net }
     }
 
-    /// The most frames decoded from a video clip. The model's frames are sampled across the frames decoded,
-    /// so a longer clip is read by its first `frameLimit` frames.
+    /// The most frames decoded from a video clip, 900 by default. The backend decodes the clip's first frames
+    /// up to the release's frames per clip (64 for an encoder release, 16 for a classifier), and at most
+    /// `frameLimit` of them; the rest of the clip is not read.
     @objc public var frameLimit: Int = 900
 
     init(net: NFKMLXVJEPA2Net, configuration: NFKMLXVJEPA2Configuration) {
@@ -265,7 +275,7 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
         let frameLimit = self.frameLimit
         Task.detached(priority: .userInitiated) {
             do {
-                let frames = try Self.frames(from: request, frameLimit: frameLimit)
+                let frames = try Self.frames(from: request, frameLimit: max(1, min(frameLimit, frameCount)))
                 let clip = NFKMLXVJEPA2Processor.clip(from: frames, frameCount: frameCount, cropSize: cropSize,
                                                       tubeletSize: tubeletSize, shortestEdge: shortestEdge)
                 let features = holder.net(clip)
@@ -281,8 +291,8 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
         return job
     }
 
-    /// Decodes the request's video into `[H, W, 3]` frames in `0…1`, or bridges a single image into a
-    /// one-frame clip.
+    /// Decodes the request's video's first `frameLimit` frames into `[H, W, 3]` frames in `0…1`, or bridges a
+    /// single image into a one-frame clip.
     private static func frames(from request: NFKInferenceRequest, frameLimit: Int) throws -> [MLXArray] {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         if let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset, let url = asset.fileURL {

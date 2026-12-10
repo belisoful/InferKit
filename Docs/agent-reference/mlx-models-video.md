@@ -96,6 +96,12 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `update_block`/`downsample`/`flow_head`/`mask`. Reference parity against princeton-vl's own RAFT on
   raft-things (eighth-resolution flow cosine 0.9999999999989, full-resolution 0.9999999999998); both
   sides run the same iteration count. Flow + round-trip tested under xcodebuild.
+  The packed map is red `0.5 + dx / 64`, green `0.5 + dy / 64`, blue 0, so it clips at ±32 pixels; the
+  raw field has no such bound. RAFT, RIFE, and RIFE v4 run behind `NFKMLXFramePairBackend`, which refuses a
+  request missing either frame or holding two sizes before the tensor backend reaches MLX (a mismatched
+  pair trapped in the network's broadcast). `estimate` pads both frames to a multiple of 8 with
+  replicate padding at the bottom and right; the reference's demo `InputPadder` in its default `sintel`
+  mode splits that padding between both sides, which a follow-up could align.
   `NFKRAFTCorrelation` carries the package's first custom Metal kernel, written as a source string
   through `MLXFast.metalKernel` (no `.metal` file, nothing for a consumer's build to link, compiled and
   cached by MLX on first use). The elementwise path walks 81 planes per level doing four gathers each,
@@ -132,10 +138,26 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     and a mirror.
   - Length. A clip past `frameLimit` (900) throws. `truncating: true` returns the first `frameLimit`
     frames, for a caller that consumes a prefix; the V-JEPA 2 backend is the one caller that passes it.
-    Frames are decoded eagerly, about 8 MB each at 1080p, so the limit stays.
+    Frames are decoded eagerly, about 8 MB each at 1080p, so the limit stays for a whole read. A caller
+    that needs part of a long source reads only that part (2026-12-08): `read(_:frames:frameLimit:)`
+    decodes the named indices (Wan Fun's control video at the clip's rate, Wan Animate's driving video,
+    Wan S2V's pose frames), `read(_:last:)` the tail (SkyReels V3's extension reads its last 34), and
+    `timing(of:)` counts frames and reads the rate without holding a frame.
   - Rate. `framesPerSecond` is the track's nominal rate, and the mean rate over the decoded frames'
-    presentation times where the track states none. Per-frame presentation times are not carried, so a
-    variable-rate clip is rewritten at a uniform rate.
+    presentation times where the track states none. `presentationTimes` and `duration` carry each frame's
+    own time; `hasUnevenTiming` is true where a frame lies half a frame or more off the grid its rate draws.
+    A per-frame transform (the shared clip backend, SAM 2 video, Cosmos video reconstruction) writes a
+    variable-rate source back at its own times through `write(_:timedAs:to:)`; a transform that changes
+    the frame count or a requested rate writes at a uniform rate.
+  - Color. The writer tags the track with BT.709 primaries, transfer function, and YCbCr matrix. The
+    H.264 encoder converts RGB with the BT.709 matrix at every size, and an untagged track below
+    high-definition sizes decodes with BT.601. Measured on 2026-12-08 through `AVAssetReader` in BGRA: a
+    64 × 64 untagged clip read pure red back as 233, 0, 2 and 30, 180, 159 as 43, 197, 161; tagged, every
+    channel lands within 2 code values of the written one. At 1280 × 1280 both match, since the decoder
+    picks BT.709 there by size. `NFKMLXVideoFileTests` holds the 64 × 64 read-back to 6 code values.
+  - Sound. `Soundtrack` muxes AAC beside the frames, cut to the clip's duration, as Wan's
+    `merge_video_audio` keeps the shorter of the two. Wan S2V, SkyReels V3 avatar, and Wan Dancer carry
+    the speech or music that drove the clip.
   Trained models are carried through the whole path in tests, not only the shape: a clip is built
   by translating a real photograph (a synthetic gradient measures nothing — the models are trained on
   photographs), and the assertions are about the result. RIFE's synthesized frame must correlate
@@ -1005,8 +1027,12 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `config.json` for the geometry and `video_preprocessor_config.json` for the resize; the backend embeds
   a video (`NFKInputVideo`) or an image (`NFKInputImage`, treated as a still frame the way the reference
   duplicates a sub-tubelet clip) into a mean-pooled feature vector under `NFKOutputEmbedding`. The video
-  processor resizes the shortest edge to the release's `shortest_edge` (292 for a 256 crop, 438 for 384),
-  center-crops, rescales to `0...1`, and applies the ImageNet normalization. Not registered, since the
+  processor resizes the shortest edge to the release's `shortest_edge` (292 for a 256 crop, 438 for 384)
+  and the long side to the same ratio truncated, as transformers' `get_resize_output_image_size` does,
+  through torchvision's antialiased bilinear filter over the 8-bit frame (`NFKMLXPILResample`,
+  `.torchvision`), center-crops, rescales to `0...1`, and applies the ImageNet normalization. A video
+  reads its first `frames_per_clip` frames, as each model card reads `np.arange(0, frames_per_clip)`; a
+  shorter clip repeats its last frame to a whole tubelet, and `frameLimit` bounds the frames decoded. Not registered, since the
   model loads a whole release directory (like Florence-2 and TrOCR).
 - **Customization: probe** (the reference's own recipe). Meta's `evals/video_classification_frozen`
   freezes the encoder (`no_grad`) and trains an `AttentiveClassifier`, which is exactly the
@@ -1105,7 +1131,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   variant, a clip under `NFKInputVideo`, padding and windowing as the reference does (space to a multiple
   of 16, frames to `1 + 8k` by repeating the ends, 17-frame windows). The latent or token grid reaches
   Objective-C as `NFKMLXCosmosTokenizerCode` (`codeForImage:error:`, `codeForFrames:error:`,
-  `framesForCode:error:`). Customization ships in full (`NFKMLXCosmosTokenizerTraining.swift`): the
+  `framesForCode:error:`). A code holds no padding, so `codeForImage:` and `codeForFrames:` refuse a frame
+  whose sides are not multiples of the spatial compression, a video count off `1 + tk`, and frames of
+  more than one size (`checkShape`); the reference's encoder takes those shapes as given, and only
+  reconstruction pads. Customization ships in full (`NFKMLXCosmosTokenizerTraining.swift`): the
   reference's post-training objective, `NFKMLXCosmosTokenizerObjective` (L1 plus 0.1 × the layer-weighted
   L1 of VGG-16 features at `relu1_2` … `relu5_3`, `NFKMLXVGG16Features` over `timm/vgg16.tv_in1k`; the
   optional Gram term the reference leaves off for post-training ships too), measured against NVIDIA's own

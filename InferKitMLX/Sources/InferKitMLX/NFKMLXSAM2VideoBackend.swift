@@ -69,9 +69,9 @@ extension NFKMLXSAM2 {
             }
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("\(videoModelName)-\(UUID().uuidString).mov")
-            try NFKMLXVideoFile.write(masks, framesPerSecond: clip.framesPerSecond, to: url)
+            let duration = try NFKMLXVideoFile.write(masks, timedAs: clip, to: url)
             let video = NFKVideoAsset(fileURL: url,
-                                      durationSeconds: Double(masks.count) / clip.framesPerSecond,
+                                      durationSeconds: duration,
                                       framesPerSecond: clip.framesPerSecond,
                                       dimensions: CGSize(width: first.width, height: first.height))
             return NFKInferenceResult(outputs: [NFKOutputVideo: video,

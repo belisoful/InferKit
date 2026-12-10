@@ -10,15 +10,14 @@ import MLXNN
 
 // RAFT (Recurrent All-Pairs Field Transforms) estimates dense optical flow between two frames. It runs
 // through `NFKMLXTensorBackend`: two frames in under keys "frame0" / "frame1", the flow field out under
-// `NFKOutputImage` as a packed flow map (R = 0.5 + fx/scale, G = 0.5 + fy/scale, mid-gray = no motion);
-// the raw flow `[H, W, 2]` is available from `NFKMLXRAFTNet.flow`. The pipeline: a shared feature
+// `NFKOutputImage` as a packed flow map (R = 0.5 + fx/64, G = 0.5 + fy/64, B = 0, mid-gray = no motion,
+// each component clipped to ±32 pixels); the raw flow `[H, W, 2]` is available from `NFKMLXRAFTNet.flow`. The pipeline: a shared feature
 // encoder, an all-pairs correlation volume + pyramid, a context encoder, and an iterative ConvGRU that
 // refines the flow. Tensors flow NHWC; correlation lookup is bilinear via `take` gather.
 //
-// Faithful to RAFT-large (feature 256, hidden 128, 4 correlation levels, radius 4) with two documented
-// simplifications: bilinear ×8 upsampling instead of the learned convex mask (the mask head is kept so
-// its weights still load), and a low default iteration count. Matching a checkpoint's nested names is a
-// `remap` (validation-sweep task).
+// Faithful to RAFT-large (feature 256, hidden 128, 4 correlation levels, radius 4, convex ×8 upsampling)
+// with a low default iteration count. Matching a checkpoint's nested names is a `remap`
+// (validation-sweep task).
 
 private let kCorrLevels = 4
 // Internal rather than private so a test can express the plane layout in terms of it instead
@@ -476,7 +475,8 @@ final class NFKMLXRAFTNet: Module {
         return (coords1 - coords0, mask)
     }
 
-    /// A packed flow map `[H, W, 3]` (mid-gray is no motion), for the image output.
+    /// A packed flow map `[H, W, 3]` for the image output: red `0.5 + fx / (2 · scale)`, green
+    /// `0.5 + fy / (2 · scale)`, blue 0, so mid-gray is no motion and each component clips at ±`scale` pixels.
     func flowMap(_ frame0: MLXArray, _ frame1: MLXArray, scale: Float = 32) -> MLXArray {
         let flow = self.flow(frame0, frame1)
         let (h, w) = (flow.shape[0], flow.shape[1])
@@ -515,9 +515,9 @@ public final class NFKMLXRAFT: NSObject {
             inputs: [NFKMLXTensorPort(key: frame0Key, tensorName: "frame0", channels: 3),
                      NFKMLXTensorPort(key: frame1Key, tensorName: "frame1", channels: 3)],
             outputs: [NFKMLXTensorPort(key: NFKOutputImage, tensorName: "flow")])
-        return NFKMLXTensorBackend(identifier: modelName, configuration: configuration) { inputs in
+        return NFKMLXFramePairBackend(NFKMLXTensorBackend(identifier: modelName, configuration: configuration) { inputs in
             ["flow": holder.net.flowMap(inputs["frame0"]!, inputs["frame1"]!)]
-        }
+        }, keys: (frame0Key, frame1Key))
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required.

@@ -170,7 +170,8 @@ enum NFKMLXWanRelease {
         return (key, value)
     }
 
-    /// The flow shift a `scheduler/scheduler_config.json` states: 3 for Wan 2.1 at 480p, 5 for Wan 2.2.
+    /// The flow shift a `scheduler/scheduler_config.json` states: 3 for Wan 2.1 at 480p and for the Wan 2.2
+    /// A14B releases, 5 for Wan 2.2 TI2V-5B.
     static func schedule(fromHuggingFace url: URL) throws -> NFKMLXUniPCConfiguration {
         let json = try json(url)
         return NFKMLXUniPCConfiguration(flowShift: (json["flow_shift"] as? NSNumber)?.floatValue ?? 5,
@@ -242,16 +243,24 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     /// Whether a transformer merges an adapter only as it loads: a packed or streamed one.
     private let mergesOnLoad: Bool
 
-    /// The denoising steps, 50 by the reference's default.
-    @objc public var steps: Int = 50
-    /// The classifier-free guidance scale, 5 by the reference's default. Above 1 the clip guides against
-    /// the negative prompt, or an empty one where none is given.
-    @objc public var guidance: Float = 5
+    /// The denoising steps, the release's own (``NFKMLXWanReleaseDefaults``): 40 for a Wan 2.2 A14B release,
+    /// 50 for Wan 2.1 and Wan 2.2 TI2V-5B.
+    @objc public var steps: Int
+    /// The classifier-free guidance scale, the release's own: 4 for Wan 2.2 T2V-A14B, 3.5 for I2V-A14B, 5 for
+    /// Wan 2.1 and Wan 2.2 TI2V-5B. Above 1 the clip guides against the negative prompt, or an empty one where
+    /// none is given.
+    @objc public var guidance: Float
 
-    /// The low-noise expert's guidance scale (the reference's `guidance_scale_2`); nil takes ``guidance``.
-    /// Guidance applies on both experts only where ``guidance`` is above 1, as the reference decides.
-    /// Introduced in InferKit 0.4.0.
+    /// The low-noise expert's guidance scale (the reference's `guidance_scale_2`), 3 for Wan 2.2 T2V-A14B; nil
+    /// takes ``guidance``. Guidance applies on both experts only where ``guidance`` is above 1, as the
+    /// reference decides. Introduced in InferKit 0.4.0.
     public var lowNoiseGuidance: Float?
+
+    /// The frames, width, and height of a clip that names none, the release's own: 121 frames of 1280 × 704
+    /// for Wan 2.2 TI2V-5B, 81 of 832 × 480 elsewhere. Introduced in InferKit 0.4.0.
+    @objc public let defaultFrameCount: Int
+    @objc public let defaultWidth: Int
+    @objc public let defaultHeight: Int
 
     /// ``lowNoiseGuidance`` for Objective-C. Introduced in InferKit 0.4.0.
     @objc(lowNoiseGuidance) public var lowNoiseGuidanceNumber: NSNumber? {
@@ -339,6 +348,14 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         self.compression = compression
         self.framesPerSecond = framesPerSecond
         self.sequenceLength = sequenceLength
+        let defaults = NFKMLXWanReleaseDefaults.of(hasExperts: boundaryRatio != nil, imageToVideo: imageToVideo,
+                                                   startsFromImage: startsFromImage)
+        steps = defaults.steps
+        guidance = defaults.guidance
+        lowNoiseGuidance = defaults.lowNoiseGuidance
+        defaultFrameCount = defaults.frames
+        defaultWidth = defaults.width
+        defaultHeight = defaults.height
         super.init()
     }
 
@@ -753,9 +770,11 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     ///
     /// @discussion `frames` rounds down to one more than a multiple of the autoencoder's temporal
     /// compression (4), and `width` and `height` down to multiples of its spatial compression times the
-    /// transformer's patch (16 for Wan 2.1, 32 for Wan 2.2). Both prompts encode from one load of umT5.
-    public func video(forPrompt prompt: String, negativePrompt: String? = nil, frames: Int = 81,
-                      width: Int = 832, height: Int = 480, seed: UInt64 = 0) throws -> MLXArray {
+    /// transformer's patch (16 for Wan 2.1 and the A14B releases, 32 for Wan 2.2 TI2V-5B). A nil `frames`,
+    /// `width`, or `height` takes the release's own (``defaultFrameCount``, ``defaultWidth``,
+    /// ``defaultHeight``). Both prompts encode from one load of umT5.
+    public func video(forPrompt prompt: String, negativePrompt: String? = nil, frames: Int? = nil,
+                      width: Int? = nil, height: Int? = nil, seed: UInt64 = 0) throws -> MLXArray {
         try video(forPrompt: prompt, image: nil, lastImage: nil, negativePrompt: negativePrompt, frames: frames,
                   width: width, height: height, seed: seed)
     }
@@ -764,20 +783,44 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     /// `[frames, height, width, 3]` in `[0, 1]`. An image-to-video release (``isImageToVideo``) requires the
     /// image and a text-to-video release refuses one.
     ///
-    /// @discussion Each image is resized to the clip's `width` × `height` by PIL's 8-bit Lanczos filter, as
-    /// the reference's image processor resizes a picture, then encoded with zeros between as the clip's
-    /// first frame (and last) by the autoencoder. Introduced in InferKit 0.4.0.
+    /// @discussion Where both `width` and `height` are given, each image is resized to them by PIL's 8-bit
+    /// Lanczos filter, as the reference's image processor resizes a picture. Where both are nil, the clip
+    /// takes the image's shape at the default clip's area, as the release sizes a clip from its image
+    /// (``clipSize(for:)``): Wan 2.2 I2V-A14B resizes the image to that size, and Wan 2.2 TI2V-5B scales it to
+    /// cover the size and crops the center. Each image is then encoded with zeros between as the clip's first
+    /// frame (and last) by the autoencoder. A nil `frames` takes ``defaultFrameCount``. Introduced in
+    /// InferKit 0.4.0.
     public func video(forPrompt prompt: String, image: CGImage?, lastImage: CGImage? = nil,
-                      negativePrompt: String? = nil, frames: Int = 81, width: Int = 832, height: Int = 480,
+                      negativePrompt: String? = nil, frames: Int? = nil, width: Int? = nil, height: Int? = nil,
                       seed: UInt64 = 0) throws -> MLXArray {
-        try generate(prompt: prompt, image: image, lastImage: lastImage, negativePrompt: negativePrompt,
-                     frames: frames, width: width, height: height, seed: seed).clip
+        let fitted = width == nil && height == nil ? image.map { clipSize(for: $0) } : nil
+        return try generate(prompt: prompt, image: image, lastImage: lastImage, negativePrompt: negativePrompt,
+                            frames: frames ?? defaultFrameCount, width: fitted?.width ?? width ?? defaultWidth,
+                            height: fitted?.height ?? height ?? defaultHeight, seed: seed,
+                            coversImage: fitted != nil && startsFromImage).clip
+    }
+
+    /// The clip size the release derives from `image` where a request names none: the image's shape at the
+    /// area of ``defaultWidth`` × ``defaultHeight``, each side a multiple of the clip grid.
+    ///
+    /// - Wan 2.2 TI2V-5B → the official `best_output_size`.
+    /// - Any other release → the rule of the I2V-A14B release's model card, each side
+    ///   `round(sqrt(area · aspect))` rounded down to the grid.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public func clipSize(for image: CGImage) -> (width: Int, height: Int) {
+        let area = defaultWidth * defaultHeight, grid = compression.spatial * 2
+        return startsFromImage
+            ? NFKMLXWanReleaseDefaults.bestOutputSize(imageWidth: image.width, imageHeight: image.height, area: area, grid: grid)
+            : NFKMLXWanReleaseDefaults.aspectSize(imageWidth: image.width, imageHeight: image.height, area: area, grid: grid)
     }
 
     /// ``video(forPrompt:image:lastImage:negativePrompt:frames:width:height:seed:)`` with its final latent,
-    /// from `noise` in place of the seeded noise where given.
+    /// from `noise` in place of the seeded noise where given. `coversImage` scales each image to cover the
+    /// clip and crops its center, where the default stretches it to the clip.
     func generate(prompt: String, image: CGImage?, lastImage: CGImage?, negativePrompt: String?, frames: Int,
-                  width: Int, height: Int, seed: UInt64, noise: MLXArray? = nil) throws -> (clip: MLXArray, latent: MLXArray) {
+                  width: Int, height: Int, seed: UInt64, noise: MLXArray? = nil,
+                  coversImage: Bool = false) throws -> (clip: MLXArray, latent: MLXArray) {
         let tile = compression.spatial * 2
         let grid = ((frames - 1) / compression.temporal + 1, height / tile * 2, width / tile * 2)
         guard frames >= 1, grid.1 > 0, grid.2 > 0 else {
@@ -797,7 +840,10 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         let pixelFrames = (grid.0 - 1) * compression.temporal + 1
         let size = (width: grid.2 * compression.spatial, height: grid.1 * compression.spatial)
         let pictures = try [image, lastImage].map { picture in
-            try picture.map { try Self.preparedImage($0, width: size.width, height: size.height) }
+            try picture.map {
+                try coversImage ? Self.coveredImage($0, width: size.width, height: size.height)
+                    : Self.preparedImage($0, width: size.width, height: size.height)
+            }
         }
         let guides = guidance > 1
         let prompts = [self.prompt(prompt)] + (guides ? [self.prompt(negativePrompt ?? "")] : [])
@@ -891,6 +937,28 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         return MLXArray(resized.map { Float($0) / 255 * 2 - 1 }).reshaped([height, width, 3])
     }
 
+    /// A picture scaled to cover `width` × `height` by PIL's 8-bit Lanczos filter and cropped to its center,
+    /// `[height, width, 3]` in −1…1, as the official Wan 2.2 TI2V-5B script prepares its image.
+    static func coveredImage(_ image: CGImage, width: Int, height: Int) throws -> MLXArray {
+        let (rgb, sourceWidth, sourceHeight) = try NFKMLXImageBridge.rgbBytes(
+            from: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        let scale = max(Double(width) / Double(sourceWidth), Double(height) / Double(sourceHeight))
+        let scaledWidth = max(width, Int((Double(sourceWidth) * scale).rounded(.toNearestOrEven)))
+        let scaledHeight = max(height, Int((Double(sourceHeight) * scale).rounded(.toNearestOrEven)))
+        let scaled = sourceWidth == scaledWidth && sourceHeight == scaledHeight ? rgb
+            : NFKMLXPILResample.resampled(rgb, width: sourceWidth, height: sourceHeight, toWidth: scaledWidth,
+                                          toHeight: scaledHeight, filter: .lanczos)
+        let left = (scaledWidth - width) / 2, top = (scaledHeight - height) / 2
+        var cropped = [Float](repeating: 0, count: width * height * 3)
+        for row in 0 ..< height {
+            let source = ((row + top) * scaledWidth + left) * 3, target = row * width * 3
+            for offset in 0 ..< width * 3 {
+                cropped[target + offset] = Float(scaled[source + offset]) / 255 * 2 - 1
+            }
+        }
+        return MLXArray(cropped).reshaped([height, width, 3])
+    }
+
     /// Generates a clip for `prompt` and returns its frames as `CGImage`s. Objective-C reads each element
     /// as `(__bridge CGImageRef)`, since an array of a Core Foundation type is not an Objective-C
     /// collection.
@@ -912,5 +980,68 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         return try (0 ..< clip.dim(0)).map {
             try NFKMLXImageBridge.cgImage(from: clip[$0], options: NFKMLXImageOptions())
         }
+    }
+}
+
+/// The sampling and clip defaults each Wan release states for itself.
+///
+/// @discussion The values are those of the official configurations (`wan/configs/` of the Wan 2.2 repository)
+/// and of each diffusers release's model card:
+/// - Wan 2.2 T2V-A14B → 40 steps, guidance 4 on the high-noise expert and 3 on the low-noise one.
+/// - Wan 2.2 I2V-A14B → 40 steps, guidance 3.5 on both experts.
+/// - Wan 2.2 TI2V-5B → 50 steps, guidance 5, 121 frames of 1280 × 704, the one size class it is trained at.
+/// - Wan 2.1 → 50 steps, guidance 5, 81 frames of 832 × 480.
+///
+/// Introduced in InferKit 0.4.0.
+enum NFKMLXWanReleaseDefaults {
+
+    struct Values: Equatable {
+        var steps: Int
+        var guidance: Float
+        var lowNoiseGuidance: Float?
+        var frames: Int
+        var width: Int
+        var height: Int
+    }
+
+    /// The defaults of the release a generator reads, told by its shape: two experts (A14B), an image
+    /// condition (I2V), or per-token timesteps (TI2V-5B).
+    static func of(hasExperts: Bool, imageToVideo: Bool, startsFromImage: Bool) -> Values {
+        if hasExperts {
+            return imageToVideo
+                ? Values(steps: 40, guidance: 3.5, lowNoiseGuidance: nil, frames: 81, width: 832, height: 480)
+                : Values(steps: 40, guidance: 4, lowNoiseGuidance: 3, frames: 81, width: 832, height: 480)
+        }
+        if startsFromImage {
+            return Values(steps: 50, guidance: 5, lowNoiseGuidance: nil, frames: 121, width: 1280, height: 704)
+        }
+        return Values(steps: 50, guidance: 5, lowNoiseGuidance: nil, frames: 81, width: 832, height: 480)
+    }
+
+    /// The clip size an image-to-video model card derives from its image: `round(sqrt(area · aspect))` for
+    /// the height and `round(sqrt(area / aspect))` for the width, halves to even as Python rounds, each
+    /// rounded down to `grid`.
+    static func aspectSize(imageWidth: Int, imageHeight: Int, area: Int, grid: Int) -> (width: Int, height: Int) {
+        guard imageWidth > 0, imageHeight > 0 else { return (grid, grid) }
+        let aspect = Double(imageHeight) / Double(imageWidth)
+        let height = Int((Double(area) * aspect).squareRoot().rounded(.toNearestOrEven)) / grid * grid
+        let width = Int((Double(area) / aspect).squareRoot().rounded(.toNearestOrEven)) / grid * grid
+        return (max(width, grid), max(height, grid))
+    }
+
+    /// The official `best_output_size`: the two sizes on `grid` inside `area`, one fitting the width first and
+    /// one the height first, and of them the one whose aspect ratio is nearer the image's.
+    static func bestOutputSize(imageWidth: Int, imageHeight: Int, area: Int, grid: Int) -> (width: Int, height: Int) {
+        guard imageWidth > 0, imageHeight > 0 else { return (grid, grid) }
+        let ratio = Double(imageWidth) / Double(imageHeight), expected = Double(area), step = Double(grid)
+        let exactWidth = (expected * ratio).squareRoot()
+        let exactHeight = expected / exactWidth
+        let width1 = max(grid, Int((exactWidth / step).rounded(.down)) * grid)
+        let height1 = max(grid, Int((expected / Double(width1) / step).rounded(.down)) * grid)
+        let height2 = max(grid, Int((exactHeight / step).rounded(.down)) * grid)
+        let width2 = max(grid, Int((expected / Double(height2) / step).rounded(.down)) * grid)
+        let ratio1 = Double(width1) / Double(height1), ratio2 = Double(width2) / Double(height2)
+        let error1 = max(ratio / ratio1, ratio1 / ratio), error2 = max(ratio / ratio2, ratio2 / ratio)
+        return error1 < error2 ? (width1, height1) : (width2, height2)
     }
 }
