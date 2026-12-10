@@ -230,16 +230,17 @@ public final class NFKMLXAdaIN: NSObject {
 
     /// A bridged image `[H, W, 3]` resized as the reference's `transforms.Resize(512)` resizes it:
     /// Pillow's bilinear filter, the shorter side to 512 and the longer keeping the aspect, truncated.
-    static func resized(_ image: MLXArray) -> MLXArray {
+    /// `shorterSide` is the reference's 512 unless a caller names another.
+    static func resized(_ image: MLXArray, shorterSide: Int = referenceShorterSide) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
         let shorter = min(height, width), longer = max(height, width)
-        guard shorter != referenceShorterSide, shorter > 0 else {
+        guard shorter != shorterSide, shorter > 0 else {
             return image
         }
-        let scaledLonger = max(Int(Double(referenceShorterSide) * Double(longer) / Double(shorter)), 1)
+        let scaledLonger = max(Int(Double(shorterSide) * Double(longer) / Double(shorter)), 1)
         return NFKMLXImagePreparation.pillowResized(
-            image, height: height <= width ? referenceShorterSide : scaledLonger,
-            width: height <= width ? scaledLonger : referenceShorterSide, filter: .bilinear)
+            image, height: height <= width ? shorterSide : scaledLonger,
+            width: height <= width ? scaledLonger : shorterSide, filter: .bilinear)
     }
 
     /// Downloads both checkpoints from Hugging Face, then builds — no registry required.

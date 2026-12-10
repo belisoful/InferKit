@@ -485,10 +485,11 @@ public final class NFKMLXSiggraphNet: Module {
     /// bicubic filter and takes L from the resized image, and `postprocess_tens` brings the predicted ab
     /// to the image's size bilinearly. The hint and the mask reach the network's square by area
     /// averaging: each cell takes the mean ab of the hinted pixels it covers and is hinted when it
-    /// covers one, so a single hinted pixel keeps its color.
-    func colorize(_ image: MLXArray, hint: MLXArray? = nil, mask: MLXArray? = nil) -> MLXArray {
+    /// covers one, so a single hinted pixel keeps its color. `side` is the reference's 256 unless a
+    /// caller names another multiple of 8.
+    func colorize(_ image: MLXArray, hint: MLXArray? = nil, mask: MLXArray? = nil,
+                  side: Int = referenceSide) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
-        let side = Self.referenceSide
         let lightness = NFKLabColor.toLab(image)[0..., 0..., 0 ..< 1]
         let small = NFKMLXImagePreparation.pillowResized(image, height: side, width: side, filter: .bicubic)
         let smallLightness = NFKLabColor.toLab(small)[0..., 0..., 0 ..< 1].reshaped([1, side, side, 1])

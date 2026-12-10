@@ -177,7 +177,7 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         MLXRandom.seed(0)
         let net = NFKMLXSiggraphNet()
         net.train(false)
-        let colorized = net.colorize(Self.image(height: 30, width: 30))
+        let colorized = net.colorize(Self.image(height: 30, width: 30), side: 32)
         eval(colorized)
         XCTAssertEqual(colorized.shape, [30, 30, 3])
     }
@@ -247,7 +247,7 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         MLXRandom.seed(3)
         let net = NFKMLXMODNetNet(.tiny)
         let image = Self.image(height: 40, width: 56)
-        let matted = net.matte(image)
+        let matted = net.matte(image, reference: 64)
         XCTAssertEqual(matted.shape, [40, 56, 4])
         XCTAssertEqual(Self.maximumDifference(matted[0..., 0..., 0 ..< 3], image), 0)
     }
@@ -256,7 +256,7 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         try requireMLXRuntime()
         MLXRandom.seed(5)
         let net = NFKMLXRVMNet(.tiny)
-        let image = Self.image(height: 64, width: 640)
+        let image = Self.image(height: 24, width: 640)
         let (foreground, alpha, _) = net.forward(image.expandedDimensions(axis: 0), state: NFKMLXRVMNet.initialState,
                                                  downsampleRatio: 0.8)
         let expected = concatenated([foreground, alpha], axis: 3)[0]
@@ -268,8 +268,8 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         MLXRandom.seed(11)
         let net = NFKMLXU2Net.makeNet(light: true)
         net.train(false)
-        let side = NFKMLXU2Net.inputSize
-        let matte = NFKMLXU2Net.matte(Self.image(height: side, width: side), net: net)
+        let side = 64
+        let matte = NFKMLXU2Net.matte(Self.image(height: side, width: side), net: net, side: side)
         XCTAssertEqual(matte.shape, [side, side, 1])
         XCTAssertEqual(matte.min().item(Float.self), 0)
         XCTAssertEqual(matte.max().item(Float.self), 1)
@@ -280,27 +280,33 @@ final class NFKMLXImagePreparationTests: XCTestCase {
     func testSegFormerResizesToItsProcessorSquareAndItsLogitsBack() throws {
         try requireMLXRuntime()
         MLXRandom.seed(0)
+        XCTAssertEqual(NFKMLXSegFormerNet.processorSize, 512)
         let net = NFKMLXSegFormerNet(.tiny)
         let image = Self.image(height: 40, width: 56)
-        let side = NFKMLXSegFormerNet.processorSize
+        let side = 32
         let resized = NFKMLXImagePreparation.pillowResized(image, height: side, width: side, filter: .bilinear)
         let scores = NFKMLXResample.resizeBilinear(net.logits(net.normalized(resized)), height: 40, width: 56)
         let expected = scores.argMax(axis: -1).asType(.float32) / Float(max(scores.dim(-1) - 1, 1))
-        XCTAssertEqual(Self.maximumDifference(net.segment(image).reshaped([40, 56]), expected.reshaped([40, 56])), 0)
+        let segmented = net.segment(image, side: side).reshaped([40, 56])
+        XCTAssertEqual(Self.maximumDifference(segmented, expected.reshaped([40, 56])), 0)
     }
 
     func testDeepLabResizesItsShorterSideToThePreset() throws {
         try requireMLXRuntime()
         MLXRandom.seed(0)
+        XCTAssertEqual(NFKMLXDeepLabNet.presetSize, 520)
+        XCTAssertTrue(NFKMLXDeepLabNet.presetShape(height: 30, width: 40) == (520, 693))
+        XCTAssertTrue(NFKMLXDeepLabNet.presetShape(height: 40, width: 30) == (693, 520))
         let net = NFKMLXDeepLab.makeNet(.tiny)
         let image = Self.image(height: 30, width: 40)
-        let (height, width) = (NFKMLXDeepLabNet.presetSize, Int(Double(NFKMLXDeepLabNet.presetSize) * 40 / 30))
+        let (height, width) = (24, 32)
         let resized = NFKMLXImagePreparation.pillowResized(image, height: height, width: width, filter: .bilinear)
         let scores = net.logits(NFKMLXDeepLabNet.normalized(resized).expandedDimensions(axis: 0))
         let full = NFKMLXResample.resizeBilinear(NFKMLXResample.resizeBilinear(scores, height: height, width: width),
                                                  height: 30, width: 40)
         let expected = full.argMax(axis: -1).asType(.float32) / Float(max(full.dim(-1) - 1, 1))
-        XCTAssertEqual(Self.maximumDifference(net.segment(image).reshaped([30, 40]), expected.reshaped([30, 40])), 0)
+        let segmented = net.segment(image, shorterSide: height).reshaped([30, 40])
+        XCTAssertEqual(Self.maximumDifference(segmented, expected.reshaped([30, 40])), 0)
     }
 
     func testBiSeNetSegmentsWithTheCityscapesStatistics() throws {
@@ -422,17 +428,18 @@ final class NFKMLXImagePreparationTests: XCTestCase {
 
     func testTheScaledDetectorReadsTheShorterSideAtTheReferenceSize() throws {
         try requireMLXRuntime()
-        let base = RecordingDetector(faces: [Self.face([CGPoint(x: 200, y: 300), CGPoint(x: 260, y: 300),
-                                                        CGPoint(x: 230, y: 340), CGPoint(x: 210, y: 380),
-                                                        CGPoint(x: 250, y: 380)])])
-        let detector = NFKMLXScaledFaceDetector(base, shorterSide: 640)
-        let photo = Self.straightImage([UInt8](repeating: 255, count: 320 * 480 * 4), width: 320, height: 480)
+        XCTAssertEqual(NFKMLXCodeFormer.detectorShorterSide, 640)
+        let base = RecordingDetector(faces: [Self.face([CGPoint(x: 20, y: 30), CGPoint(x: 26, y: 30),
+                                                        CGPoint(x: 23, y: 34), CGPoint(x: 21, y: 38),
+                                                        CGPoint(x: 25, y: 38)])])
+        let detector = NFKMLXScaledFaceDetector(base, shorterSide: 32)
+        let photo = Self.straightImage([UInt8](repeating: 255, count: 16 * 24 * 4), width: 16, height: 24)
         let faces = try detector.faces(in: photo)
-        XCTAssertEqual(base.seen?.width, 640)
-        XCTAssertEqual(base.seen?.height, 960)
+        XCTAssertEqual(base.seen?.width, 32)
+        XCTAssertEqual(base.seen?.height, 48)
         let first = try XCTUnwrap(faces.first)
-        XCTAssertEqual(first.leftEye.x, 100, accuracy: 1e-6)
-        XCTAssertEqual(first.leftEye.y, 150, accuracy: 1e-6)
+        XCTAssertEqual(first.leftEye.x, 10, accuracy: 1e-6)
+        XCTAssertEqual(first.leftEye.y, 15, accuracy: 1e-6)
     }
 
     func testTheAlignedCropFillsOutsideThePhotographWithTheReferencesGray() throws {
@@ -442,21 +449,25 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         }
         let photo = Self.straightImage(bytes, width: 64, height: 64)
         let landmarks = NFKMLXFaceAlignment.template512.map { CGPoint(x: $0.x * 0.1 - 20, y: $0.y * 0.1 + 5) }
-        let (crop, _) = try XCTUnwrap(NFKMLXFaceAlignment.alignedCrop(from: photo, face: Self.face(landmarks)))
+        let (crop, _) = try XCTUnwrap(NFKMLXFaceAlignment.alignedCrop(from: photo, face: Self.face(landmarks),
+                                                                      side: 32))
         let read = NFKMLXImageBridge.rgbaBytes(from: crop, colorSpace: CGColorSpaceCreateDeviceRGB())
-        let left = (256 * read.width + 0) * 4
+        let left = (16 * read.width + 0) * 4
         XCTAssertEqual(Int(read.bytes[left]), 132, accuracy: 2)
         XCTAssertEqual(Int(read.bytes[left + 1]), 133, accuracy: 2)
         XCTAssertEqual(Int(read.bytes[left + 2]), 135, accuracy: 2)
-        let right = (256 * read.width + read.width - 1) * 4
+        let right = (16 * read.width + read.width - 1) * 4
         XCTAssertLessThanOrEqual(Int(read.bytes[right]), 2)
     }
 
     // MARK: Style
 
-    func testAdaINResizesItsShorterSideTo512() {
-        XCTAssertEqual(NFKMLXAdaIN.resized(MLXArray.zeros([300, 400, 3])).shape, [512, 682, 3])
+    func testAdaINResizesItsShorterSideTo512() throws {
+        try requireMLXRuntime()
+        XCTAssertEqual(NFKMLXAdaIN.referenceShorterSide, 512)
         XCTAssertEqual(NFKMLXAdaIN.resized(MLXArray.zeros([700, 512, 3])).shape, [700, 512, 3])
+        XCTAssertEqual(NFKMLXAdaIN.resized(MLXArray.zeros([30, 40, 3]), shorterSide: 52).shape, [52, 69, 3])
+        XCTAssertEqual(NFKMLXAdaIN.resized(MLXArray.zeros([40, 30, 3]), shorterSide: 52).shape, [69, 52, 3])
     }
 
     func testAdaINsRegistryRouteFindsTheEncoderOrRefuses() throws {

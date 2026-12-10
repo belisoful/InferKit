@@ -326,10 +326,10 @@ public final class NFKMLXSegFormerNet: Module {
     ///
     /// @discussion The release's processor resizes the image to the 512 square with Pillow's bilinear
     /// filter, and its `post_process_semantic_segmentation` resizes the logits to the image's size
-    /// bilinearly before it takes each pixel's label.
-    func segment(_ image: MLXArray) -> MLXArray {
+    /// bilinearly before it takes each pixel's label. `side` is the processor's 512 unless a caller
+    /// names another.
+    func segment(_ image: MLXArray, side: Int = processorSize) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
-        let side = Self.processorSize
         let resized = NFKMLXImagePreparation.pillowResized(image, height: side, width: side, filter: .bilinear)
         let scores = NFKMLXResample.resizeBilinear(logits(normalized(resized)), height: height, width: width)
         let labels = scores.argMax(axis: -1)                    // [1, H, W]

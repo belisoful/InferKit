@@ -214,9 +214,10 @@ public final class NFKMLXU2Net: NSObject {
     ///   per-channel mean and deviation.
     /// - `normPRED` stretches the fused output so its minimum reads 0 and its maximum 1.
     /// - `save_output` resizes the 8-bit saliency back to the plate's size with Pillow's bilinear filter.
-    static func matte(_ plate: MLXArray, net: NFKMLXU2NetNet) -> MLXArray {
+    ///
+    /// `side` is the reference's 320 unless a caller names another.
+    static func matte(_ plate: MLXArray, net: NFKMLXU2NetNet, side: Int = inputSize) -> MLXArray {
         let (height, width) = (plate.shape[0], plate.shape[1])
-        let side = inputSize
         var resized = plate.reshaped([1, height, width, 3])
         if height != side || width != side {
             resized = NFKMLXImagePreparation.resampled(

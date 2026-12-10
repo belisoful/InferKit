@@ -144,12 +144,10 @@ public final class NFKMLXDeepLabNet: Module {
     /// @discussion The release's preset resizes the image with Pillow's bilinear filter until its
     /// shorter side is 520, and the network resizes its logits to that input bilinearly. The logits then
     /// resize to the image's own size before each pixel takes its label, so no label is interpolated.
-    func segment(_ image: MLXArray) -> MLXArray {
+    /// `shorterSide` is the preset's 520 unless a caller names another.
+    func segment(_ image: MLXArray, shorterSide: Int = presetSize) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
-        let shorter = min(height, width), longer = max(height, width)
-        let scaledLonger = max(Int(Double(Self.presetSize) * Double(longer) / Double(shorter)), 1)
-        let presetHeight = height <= width ? Self.presetSize : scaledLonger
-        let presetWidth = height <= width ? scaledLonger : Self.presetSize
+        let (presetHeight, presetWidth) = Self.presetShape(height: height, width: width, shorterSide: shorterSide)
         let resized = NFKMLXImagePreparation.pillowResized(image, height: presetHeight, width: presetWidth,
                                                            filter: .bilinear)
         let scores = logits(Self.normalized(resized).reshaped([1, presetHeight, presetWidth, 3]))
@@ -160,6 +158,14 @@ public final class NFKMLXDeepLabNet: Module {
         // The classifier's own width, which a retargeted checkpoint sets when a factory loads it.
         let normalized = full.argMax(axis: -1).asType(.float32) / Float(max(full.dim(-1) - 1, 1))
         return normalized.reshaped([height, width, 1])
+    }
+
+    /// The size the preset resizes a `height` × `width` image to: the shorter side becomes
+    /// `shorterSide` and the longer side keeps the aspect, truncated.
+    static func presetShape(height: Int, width: Int, shorterSide: Int = presetSize) -> (height: Int, width: Int) {
+        let shorter = min(height, width), longer = max(height, width)
+        let scaledLonger = max(Int(Double(shorterSide) * Double(longer) / Double(shorter)), 1)
+        return height <= width ? (shorterSide, scaledLonger) : (scaledLonger, shorterSide)
     }
 
     /// The ImageNet statistics the backbone is trained on.

@@ -353,11 +353,12 @@ final class NFKMLXMODNetNet: Module {
     ///
     /// @discussion The image resizes to ``workingSize(height:width:reference:)`` and the matte resizes
     /// back, both with area interpolation, as the reference's inference script does. The network
-    /// predicts the matte alone, so the foreground is the image's own color.
-    func matte(_ image: MLXArray) -> MLXArray {
+    /// predicts the matte alone, so the foreground is the image's own color. `reference` is the
+    /// reference's `ref_size` of 512 unless a caller names another.
+    func matte(_ image: MLXArray, reference: Int = 512) -> MLXArray {
         let (height, width) = (image.shape[0], image.shape[1])
         let batched = image.reshaped([1, height, width, image.shape[2]])
-        let working = Self.workingSize(height: height, width: width)
+        let working = Self.workingSize(height: height, width: width, reference: reference)
         let input = NFKMLXImagePreparation.resizedByArea(batched, height: working.height, width: working.width)
         let alpha = NFKMLXImagePreparation.resizedByArea(matte(batched: input), height: height, width: width)
         return concatenated([batched, alpha], axis: 3).reshaped([height, width, 4])
