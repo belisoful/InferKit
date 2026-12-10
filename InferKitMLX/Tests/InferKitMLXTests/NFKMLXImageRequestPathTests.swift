@@ -365,6 +365,26 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         let segmenter = try XCTUnwrap(try NFKMLXRFDetrSegmentation.backend(variant: .nano, weightsURL: nil, labels: nil)
                                           as? NFKMLXRFDetrSegmentationBackend)
         XCTAssertEqual(segmenter.labels, NFKMLXRFDetr.cocoLabels, segmenter.backendIdentifier)
+
+        NFKMLXRandom.seed(19)
+        var configuration = NFKMLXRFDetrConfiguration.tiny
+        configuration.decoderLayers = 1
+        configuration.c2fNumBlocks = 1
+        let net = NFKMLXRFDetrNet(configuration)
+        net.train(false)
+        let image = try Self.image(Self.noise(width: 48, height: 24, transparent: false), width: 48)
+        let backends: [any NFKInferenceBackend] = [
+            NFKMLXRFDetrBackend(net: net, identifier: "tiny", labels: NFKMLXRFDetr.cocoLabels),
+            NFKMLXRFDetrSegmentationBackend(net: Self.tinySegmenter(), identifier: "tiny-seg",
+                                            labels: NFKMLXRFDetr.cocoLabels),
+        ]
+        for backend in backends {
+            let detections = try XCTUnwrap(try backend.runInference(for: request(image, Self.everyQuery)).detections)
+            XCTAssertFalse(detections.isEmpty, backend.backendIdentifier)
+            for detection in detections {
+                XCTAssertEqual(detection.label, NFKMLXRFDetr.cocoLabels[detection.classIndex], backend.backendIdentifier)
+            }
+        }
     }
 
     // MARK: RF-DETR segmentation's masks
