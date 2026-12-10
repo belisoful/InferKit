@@ -1268,12 +1268,14 @@ arithmetic as before.
   - SD3.5 Medium → 40 steps at 4.5. The generator's factory sets it for a release whose transformer
     has dual-attention layers (MMDiT-X; `NFKMLXSD3Release.sampling`), since Medium is the only one;
   - SD3 Medium → the generator's own 28 at 7.
-  The load-option path (`NFKMLXOptionRegistrations`) builds every SD3 release through the factory
-  without these registrations, so there SD3.5 Large and Large Turbo keep the generator's 28 at 7.
+  Both registration paths, the catalog's and the load options' (`NFKMLXOptionRegistrations`), apply
+  these through `NFKMLXCatalogImage.releaseSampling(named:)`.
   The image size is bounded by the positional table: a side whose patch count passes
   `pos_embed_max_size` (192 → 3072 pixels for SD3 Medium, SD3.5 Large and Turbo; 384 → 6144 for SD3.5
   Medium) is refused before the text towers load, with the reference's `cropped_pos_embed` wording
-  (`NFKMLXSD3TransformerNet.checkPositionGrid`).
+  (`NFKMLXSD3TransformerNet.checkPositionGrid`). The ControlNet generator applies the same check against
+  the smaller of the base transformer's table and the ControlNet's own, where it carries one
+  (`NFKMLXSD3ControlNetGenerator.positionGrid(base:controlNet:pixelsPerLatent:)`).
   The transformer streams its blocks (`NFKMLXSD3TransformerNet.loadWeights(into:from:precision:converting:streamed:)`,
   `layerStream`). The generator plans its pipeline stage with the 38 blocks as the stage's layers, so
   SD3.5 Large streams where Metal recommends a working set below about 24.6 GB (16.3 GB of bf16
@@ -1679,9 +1681,8 @@ arithmetic as before.
   `FLUX.2-klein-9b-kv` is a separately trained release whose tensors are the base 9B's to the name and
   shape. Nothing in its files says so: `model_index.json` names the plain `Flux2KleinPipeline`, so
   the facade cannot detect it and takes `cachesReferences` from the caller. The reference pipeline
-  has no guidance and defaults to 4 steps, which the catalog registration sets. The load-option path
-  (`NFKMLXOptionRegistrations`) reads `is_distilled` alone, so there the KV release takes the base
-  defaults unless its `model_index.json` marks it distilled.
+  has no guidance and defaults to 4 steps, which both registration paths set through
+  `NFKMLXCatalogImage.releaseSampling(named:)`, whatever the release's `model_index.json` says.
 
   Defaults follow `is_distilled` in `model_index.json`: a distilled release (klein 4B, 9B) runs 4 steps
   at guidance 1, a base release 50 at 4 (`releaseSteps(isDistilled:)`, `releaseGuidance(isDistilled:)`),

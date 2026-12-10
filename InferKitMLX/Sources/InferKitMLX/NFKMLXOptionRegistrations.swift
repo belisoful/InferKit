@@ -373,9 +373,13 @@ enum NFKMLXOptionRegistrations {
             return generator.inferenceBackend()
         }
         let adapted = residency.union([NFKModelLoadOptionAdapters])
-        registerDirectoryModels(registryNames(families: ["flux2"]), consumes: adapted) { url, _, options in
+        registerDirectoryModels(registryNames(families: ["flux2"]), consumes: adapted) { url, name, options in
             let flux = try NFKMLXFlux2.flux2(directoryURL: url, residency: options.residency,
                                              adapters: options.adapters())
+            if let sampling = NFKMLXCatalogImage.releaseSampling(named: name) {
+                flux.steps = sampling.steps
+                flux.guidance = sampling.guidance
+            }
             if flux.streamedLayerCount + flux.streamedTextEncoderLayerCount > 0 {
                 options.reportResidency(.streamed)
             } else {
@@ -390,9 +394,13 @@ enum NFKMLXOptionRegistrations {
             return flux.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["stable-diffusion-3"], where: lists(NFKModelTaskTextToImage)),
-                                consumes: adapted) { url, _, options in
+                                consumes: adapted) { url, name, options in
             let generator = try NFKMLXSD3Generator.generator(directoryURL: url, residency: options.residency,
                                                              adapters: options.adapters())
+            if let sampling = NFKMLXCatalogImage.releaseSampling(named: name) {
+                generator.steps = sampling.steps
+                generator.guidance = sampling.guidance
+            }
             if generator.streamedLayerCount > 0 {
                 options.reportResidency(.streamed)
             } else {

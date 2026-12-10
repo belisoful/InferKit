@@ -94,16 +94,20 @@ enum NFKMLXCatalogImage {
         for release in flux2AdditionalReleases {
             NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
                 let flux = try NFKMLXFlux2.flux2(directoryURL: $0)
-                flux.steps = release.steps
-                flux.guidance = Float(release.guidance)
+                if let sampling = releaseSampling(named: release.name) {
+                    flux.steps = sampling.steps
+                    flux.guidance = sampling.guidance
+                }
                 return flux.inferenceBackend()
             }
         }
         for release in sd3AdditionalReleases {
             NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
                 let generator = try NFKMLXSD3Generator.generator(directoryURL: $0)
-                generator.steps = release.steps
-                generator.guidance = Float(release.guidance)
+                if let sampling = releaseSampling(named: release.name) {
+                    generator.steps = sampling.steps
+                    generator.guidance = sampling.guidance
+                }
                 return generator.inferenceBackend()
             }
         }
@@ -2205,6 +2209,14 @@ enum NFKMLXCatalogImage {
         var steps = 28
         var guidance: Double = 7
         var summary: String?
+    }
+
+    /// The steps and guidance a release's card samples it at, for the SD3 and FLUX.2 releases whose files
+    /// do not tell the factory; nil for a release the factory sets from its own files. Both registration
+    /// paths apply it.
+    static func releaseSampling(named name: String) -> (steps: Int, guidance: Float)? {
+        (sd3AdditionalReleases + flux2AdditionalReleases).first { $0.name == name }
+            .map { ($0.steps, Float($0.guidance)) }
     }
 
     /// The Stable Diffusion 3 releases other than SD3.5 Medium, which `sd3` builds.

@@ -101,4 +101,26 @@ final class NFKMLXSD3ControlNetBackendTests: XCTestCase {
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(
             inputs: [NFKInputControl: NFKMLXFluxControlNetBackendTests.plate(width: 16, height: 16)], parameters: [:])))
     }
+
+    // The reference's `cropped_pos_embed` refuses a patch grid larger than either table, by name.
+    func testAnImageLargerThanEitherPositionTableIsRefusedByName() throws {
+        let both = NFKMLXSD3ControlNetGenerator.positionGrid(base: .tiny, controlNet: .tiny, pixelsPerLatent: 2)
+        XCTAssertEqual([both.pixelsPerPatch, both.maxSize], [4, 8])
+        var smaller = NFKMLXSD3ControlNetConfiguration.tiny
+        smaller.posEmbedMaxSize = 4
+        XCTAssertEqual(NFKMLXSD3ControlNetGenerator.positionGrid(base: .tiny, controlNet: smaller, pixelsPerLatent: 2).maxSize, 4,
+                       "the ControlNet's smaller table bounds the image")
+        XCTAssertEqual(NFKMLXSD3ControlNetGenerator.positionGrid(base: .tiny, controlNet: .tinySingle, pixelsPerLatent: 2).maxSize, 8,
+                       "a ControlNet without a table leaves the base's bound")
+
+        try requireMLXRuntime()
+        let generator = try tinyGenerator()
+        generator.positionGrid = both
+        let request = NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "a fox", NFKInputControl: NFKMLXFluxControlNetBackendTests.plate(width: 16, height: 16)],
+            parameters: [NFKParameterWidth: 40, NFKParameterHeight: 16, NFKParameterSteps: 1])
+        XCTAssertThrowsError(try generator.inferenceBackend().runInference(for: request)) { error in
+            XCTAssertTrue("\(error)".contains("pos_embed_max_size"), "\(error)")
+        }
+    }
 }

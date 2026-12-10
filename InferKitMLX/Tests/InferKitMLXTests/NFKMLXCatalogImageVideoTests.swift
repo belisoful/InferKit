@@ -327,4 +327,20 @@ final class NFKMLXCatalogImageVideoTests: XCTestCase {
         let upscaler = try XCTUnwrap(entry(NFKMLXSDUpscaler.modelName)).descriptor()
         XCTAssertTrue(upscaler.inputs.map(\.key).contains(NFKInputPrompt))
     }
+
+    // Both registration paths, the catalog's and the load options', apply these where the files do not say.
+    func testEachLoadPathTakesTheReleasesOwnSettings() {
+        let expected: [(name: String, steps: Int, guidance: Float)] = [
+            ("sd3.5-large", 28, 3.5), (NFKMLXCatalogImage.sd35LargeTurboName, 4, 0), ("sd3-medium", 28, 7),
+            ("flux.2-klein-9b-kv", 4, 1), ("flux.2-klein-9b", 4, 1), ("flux.2-klein-base-4b", 50, 4),
+            ("flux.2-klein-base-9b", 50, 4),
+        ]
+        for release in expected {
+            let sampling = NFKMLXCatalogImage.releaseSampling(named: release.name)
+            XCTAssertEqual(sampling?.steps, release.steps, release.name)
+            XCTAssertEqual(sampling?.guidance, release.guidance, release.name)
+        }
+        XCTAssertNil(NFKMLXCatalogImage.releaseSampling(named: NFKMLXSD3Generator.modelName), "the factory reads SD3.5 Medium")
+        XCTAssertNil(NFKMLXCatalogImage.releaseSampling(named: NFKMLXFlux2.modelName), "the factory reads is_distilled")
+    }
 }

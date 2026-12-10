@@ -191,7 +191,10 @@ final class NFKMLXTextToImageTests: XCTestCase {
         try requireMLXRuntime()
         let backend = NFKMLXTextToImage.backend(configuration: .tiny)
         let source = NFKMLXDiffusionBackendTests.pixelsImage(
-            8, 8, (0 ..< 64).map { [UInt8($0 * 4), UInt8(255 - $0 * 4), 90, 255] })
+            8, 8, (0 ..< 64).map { (index: Int) -> [UInt8] in
+                let level = UInt8(index * 4)
+                return [level, 255 - level, 90, 255]
+            })
         let keep = NFKMLXDiffusionBackendTests.solid(8, 8, 0, 0, 0)
         func run(strength: Double) throws -> [UInt8] {
             let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a lighthouse", NFKInputImage: source,

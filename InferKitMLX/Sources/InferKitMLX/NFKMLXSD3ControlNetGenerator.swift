@@ -55,6 +55,11 @@ public final class NFKMLXSD3ControlNetGenerator: NSObject {
     /// The weight the ControlNet's residuals carry, 1 by the reference's default.
     @objc public var conditioningScale: Float = 1
 
+    /// The pixels one transformer patch covers and the smaller positional table's side in patches (the
+    /// base transformer's, or the ControlNet's where it carries one), which bound the image size; nil for
+    /// a generator that states no bound.
+    var positionGrid: (pixelsPerPatch: Int, maxSize: Int)?
+
     /// Whether the text towers and the transformer stay loaded together between images.
     @objc public var holdsStagesResident: Bool { staging.resident }
 
@@ -175,10 +180,20 @@ public final class NFKMLXSD3ControlNetGenerator: NSObject {
                 return NFKMLXSD3ControlNetPipeline(transformer: transformer, controlnet: controlnet, vae: vae,
                                                    schedule: schedule)
             })
+        generator.positionGrid = Self.positionGrid(base: configuration, controlNet: controlConfiguration,
+                                                   pixelsPerLatent: generator.pixelsPerLatent)
         if plan.holdsStagesResident {
             try generator.loadResident()
         }
         return generator
+    }
+
+    /// The bound the reference's `cropped_pos_embed` sets: the base transformer's table, and the ControlNet's
+    /// own where it carries one, each `pos_embed_max_size` patches on a side.
+    static func positionGrid(base: NFKMLXSD3Configuration, controlNet: NFKMLXSD3ControlNetConfiguration,
+                             pixelsPerLatent: Int) -> (pixelsPerPatch: Int, maxSize: Int) {
+        let maxSize = controlNet.usePosEmbed ? min(base.posEmbedMaxSize, controlNet.posEmbedMaxSize) : base.posEmbedMaxSize
+        return (pixelsPerLatent * base.patchSize, maxSize)
     }
 
     /// The files a ControlNet download fetches.
@@ -236,6 +251,10 @@ public final class NFKMLXSD3ControlNetGenerator: NSObject {
         }
         guard controlImage.ndim == 4, controlImage.dim(1) == height, controlImage.dim(2) == width else {
             throw NFKMLXError.unsupportedConfiguration("the control image is [1, height, width, 3] at the output size")
+        }
+        if let grid = positionGrid {
+            try NFKMLXSD3TransformerNet.checkPositionGrid(width: width, height: height,
+                                                         pixelsPerPatch: grid.pixelsPerPatch, maxSize: grid.maxSize)
         }
         let guides = guidance > 1
         let prompts = [self.prompt(prompt)] + (guides ? [self.prompt(negativePrompt ?? "")] : [])
