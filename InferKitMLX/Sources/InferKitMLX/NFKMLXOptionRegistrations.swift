@@ -383,6 +383,12 @@ enum NFKMLXOptionRegistrations {
             }
             return flux.inferenceBackend()
         }
+        registerDirectoryModels(registryNames(families: ["flux3"]), consumes: adapted) { url, _, options in
+            let flux = try NFKMLXFlux3.flux3(directoryURL: url, residency: options.residency,
+                                             adapters: options.adapters())
+            report(flux.holdsStagesResident, to: options)
+            return flux.inferenceBackend()
+        }
         registerDirectoryModels(registryNames(families: ["stable-diffusion-3"], where: lists(NFKModelTaskTextToImage)),
                                 consumes: adapted) { url, _, options in
             let generator = try NFKMLXSD3Generator.generator(directoryURL: url, residency: options.residency,
