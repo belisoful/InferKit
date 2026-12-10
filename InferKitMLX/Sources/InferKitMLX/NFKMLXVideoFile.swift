@@ -306,7 +306,8 @@ public enum NFKMLXVideoFile {
         else {
             throw NFKMLXError.unsupportedConfiguration("the clip's display transform could not be applied")
         }
-        let axisAligned = [transform.a, transform.b, transform.c, transform.d].allSatisfy { abs($0) == 0 || abs($0) == 1 }
+        let entries: [CGFloat] = [transform.a, transform.b, transform.c, transform.d]
+        let axisAligned = entries.allSatisfy { (entry: CGFloat) -> Bool in entry == 0 || abs(entry) == 1 }
         context.interpolationQuality = axisAligned ? .none : .high
         // Core Graphics draws with y up; the two flips put the transform in the y-down space it is stated in.
         context.translateBy(x: 0, y: CGFloat(height))

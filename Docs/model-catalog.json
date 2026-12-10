@@ -11,14 +11,14 @@
       ],
       "inputs" : [
         {
-          "help" : "The content image to stylize.",
+          "help" : "The content image to stylize. Its shorter side is resized to 512.",
           "key" : "image",
           "required" : true,
           "title" : "Content",
           "valueType" : "image"
         },
         {
-          "help" : "The image whose style is applied. Without one the content is reconstructed.",
+          "help" : "The image whose style is applied, its shorter side resized to 512. Without one the content is reconstructed.",
           "key" : "control",
           "required" : false,
           "title" : "Style",
@@ -50,7 +50,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The stylized image.",
+          "help" : "The stylized image, its shorter side 512.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -240,7 +240,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of lossy-compressed music. The backend resamples it to 44.1 kHz.",
+          "help" : "A WAV recording of lossy-compressed music. The backend resamples it to 44.1 kHz and restores each channel in one pass over the whole clip, so memory grows with the clip's length.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -1312,7 +1312,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz. A recording of 40 seconds or more is read in chunks of 30 to 40 seconds that overlap by one second, and their transcripts are merged.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -1725,7 +1725,7 @@
         },
         {
           "default" : 24000,
-          "help" : "The sample rate the WAV file is written at, in hertz. The model generates at 24000 Hz, so another rate changes the pitch and the speed.",
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
           "minimum" : 1,
@@ -5239,7 +5239,7 @@
           "title" : "JSON Schema"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -5592,7 +5592,7 @@
           "title" : "JSON Schema"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -5954,7 +5954,7 @@
           "title" : "JSON Schema"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -8095,7 +8095,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The stylized image.",
+          "help" : "The stylized image, each side rounded up to a multiple of 4.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -8147,7 +8147,7 @@
       ],
       "inputs" : [
         {
-          "help" : "The English text to speak. The G2P checkpoint in the directory phonemizes it.",
+          "help" : "The release's ARPAbet phoneme symbols separated by spaces, such as HH AH0 L OW1. With an NFKMLXNeuralG2P checkpoint saved as g2p.safetensors in the release directory, English text, which the checkpoint phonemizes; the release includes none.",
           "key" : "prompt",
           "required" : false,
           "title" : "Text",
@@ -8166,7 +8166,7 @@
         "gated" : false,
         "id" : "Apache-2.0",
         "name" : "Apache License 2.0",
-        "note" : "The registry also reads a G2P checkpoint saved as g2p.safetensors beside the release, which the release does not include.",
+        "note" : "The release includes no phonemizer; its reference tokenizer uses the separate g2p_en package. A G2P checkpoint saved as g2p.safetensors beside the release is the caller's own.",
         "restrictsCommercialUse" : false,
         "url" : "https://www.apache.org/licenses/LICENSE-2.0"
       },
@@ -8329,7 +8329,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The boxes a localization task answers with.",
+          "help" : "The boxes a localization task answers with, and for <OCR_WITH_REGION> each line's text with the four corners of its region.",
           "key" : "detections",
           "required" : false,
           "title" : "Regions",
@@ -8487,7 +8487,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The boxes a localization task answers with.",
+          "help" : "The boxes a localization task answers with, and for <OCR_WITH_REGION> each line's text with the four corners of its region.",
           "key" : "detections",
           "required" : false,
           "title" : "Regions",
@@ -8645,7 +8645,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The boxes a localization task answers with.",
+          "help" : "The boxes a localization task answers with, and for <OCR_WITH_REGION> each line's text with the four corners of its region.",
           "key" : "detections",
           "required" : false,
           "title" : "Regions",
@@ -8803,7 +8803,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The boxes a localization task answers with.",
+          "help" : "The boxes a localization task answers with, and for <OCR_WITH_REGION> each line's text with the four corners of its region.",
           "key" : "detections",
           "required" : false,
           "title" : "Regions",
@@ -9989,7 +9989,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 4,
+          "default" : 28,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -10075,6 +10075,17 @@
           "required" : true,
           "title" : "Image",
           "valueType" : "image"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
+          "id" : "fast",
+          "requestDefaults" : {
+            "steps" : 14
+          },
+          "suggested" : true,
+          "title" : "Fast"
         }
       ],
       "qualityScores" : [
@@ -10551,7 +10562,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The images the generation is conditioned on, each resampled to a multiple of 16 on each side.",
+          "help" : "The images the generation is conditioned on. One larger than 1024 × 1024 in area is reduced to that area, and each is center-cropped to a multiple of 16 on each side. The first sets the output size when none is given.",
           "key" : "images",
           "required" : false,
           "title" : "References",
@@ -10614,7 +10625,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 28,
+          "default" : 4,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -10624,7 +10635,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 4,
+          "default" : 1,
           "help" : "The guidance weight a base release reads. A distilled release ignores it.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -10718,17 +10729,6 @@
           "required" : true,
           "title" : "Image",
           "valueType" : "image"
-        }
-      ],
-      "presets" : [
-        {
-          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
-          "id" : "fast",
-          "requestDefaults" : {
-            "steps" : 14
-          },
-          "suggested" : true,
-          "title" : "Fast"
         }
       ],
       "registryName" : "flux.2-klein-4b",
@@ -10940,7 +10940,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The images the generation is conditioned on, each resampled to a multiple of 16 on each side.",
+          "help" : "The images the generation is conditioned on. One larger than 1024 × 1024 in area is reduced to that area, and each is center-cropped to a multiple of 16 on each side. The first sets the output size when none is given.",
           "key" : "images",
           "required" : false,
           "title" : "References",
@@ -11003,7 +11003,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 28,
+          "default" : 4,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -11013,7 +11013,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 4,
+          "default" : 1,
           "help" : "The guidance weight a base release reads. A distilled release ignores it.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -11107,17 +11107,6 @@
           "required" : true,
           "title" : "Image",
           "valueType" : "image"
-        }
-      ],
-      "presets" : [
-        {
-          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
-          "id" : "fast",
-          "requestDefaults" : {
-            "steps" : 14
-          },
-          "suggested" : true,
-          "title" : "Fast"
         }
       ],
       "registryName" : "flux.2-klein-9b",
@@ -11328,7 +11317,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The images the generation is conditioned on, each resampled to a multiple of 16 on each side.",
+          "help" : "The images the generation is conditioned on. One larger than 1024 × 1024 in area is reduced to that area, and each is center-cropped to a multiple of 16 on each side. The first sets the output size when none is given.",
           "key" : "images",
           "required" : false,
           "title" : "References",
@@ -11391,7 +11380,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 28,
+          "default" : 4,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -11401,7 +11390,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 4,
+          "default" : 1,
           "help" : "The guidance weight a base release reads. A distilled release ignores it.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -11495,17 +11484,6 @@
           "required" : true,
           "title" : "Image",
           "valueType" : "image"
-        }
-      ],
-      "presets" : [
-        {
-          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
-          "id" : "fast",
-          "requestDefaults" : {
-            "steps" : 14
-          },
-          "suggested" : true,
-          "title" : "Fast"
         }
       ],
       "registryName" : "flux.2-klein-9b-kv",
@@ -11715,7 +11693,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The images the generation is conditioned on, each resampled to a multiple of 16 on each side.",
+          "help" : "The images the generation is conditioned on. One larger than 1024 × 1024 in area is reduced to that area, and each is center-cropped to a multiple of 16 on each side. The first sets the output size when none is given.",
           "key" : "images",
           "required" : false,
           "title" : "References",
@@ -11778,7 +11756,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 28,
+          "default" : 50,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -11886,10 +11864,10 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
-            "steps" : 14
+            "steps" : 25
           },
           "suggested" : true,
           "title" : "Fast"
@@ -12104,7 +12082,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The images the generation is conditioned on, each resampled to a multiple of 16 on each side.",
+          "help" : "The images the generation is conditioned on. One larger than 1024 × 1024 in area is reduced to that area, and each is center-cropped to a multiple of 16 on each side. The first sets the output size when none is given.",
           "key" : "images",
           "required" : false,
           "title" : "References",
@@ -12167,7 +12145,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 28,
+          "default" : 50,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -12275,10 +12253,10 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
-            "steps" : 14
+            "steps" : 25
           },
           "suggested" : true,
           "title" : "Fast"
@@ -14347,7 +14325,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "A recording the reply is about.",
+          "help" : "A recording the reply is about. Its first 30 seconds are read.",
           "key" : "audio",
           "required" : false,
           "title" : "Audio",
@@ -14652,7 +14630,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "A recording the reply is about.",
+          "help" : "A recording the reply is about. Its first 30 seconds are read.",
           "key" : "audio",
           "required" : false,
           "title" : "Audio",
@@ -18338,7 +18316,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -19700,7 +19678,7 @@
       "options" : [
         {
           "default" : 200,
-          "help" : "The most tokens the decoder writes.",
+          "help" : "The most tokens the decoder writes. A reply that reaches it reports the finish reason length.",
           "key" : "maxTokens",
           "kind" : "integer",
           "maximum" : 131072,
@@ -19735,6 +19713,13 @@
           "required" : true,
           "title" : "Usage",
           "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, or length at its token limit.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "registryName" : "granite-speech-3.3-2b",
@@ -20623,7 +20608,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The object as a marching-cubes mesh with a color per vertex, y up, facing +z.",
+          "help" : "The object as a marching-cubes mesh, y up, facing +z. Each vertex carries the mesh decoder's color, which the release's own export does not write.",
           "key" : "mesh",
           "required" : true,
           "title" : "Mesh",
@@ -26198,7 +26183,7 @@
       ],
       "inputs" : [
         {
-          "help" : "The phonemes to speak, in the misaki phoneme alphabet Kokoro reads.",
+          "help" : "The phonemes to speak, in the misaki phoneme alphabet Kokoro reads. The model reads 510 phonemes at once; a longer string is spoken in pieces cut after its last sentence, clause, or phrase mark within the limit.",
           "key" : "prompt",
           "required" : false,
           "title" : "Text",
@@ -26449,7 +26434,7 @@
         },
         {
           "default" : 24000,
-          "help" : "The sample rate the WAV file is written at, in hertz. The model generates at 24000 Hz, so another rate changes the pitch and the speed.",
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
           "minimum" : 1,
@@ -28042,7 +28027,7 @@
       },
       "options" : [
         {
-          "default" : 512,
+          "default" : 768,
           "help" : "The image width in pixels, rounded down to a whole latent cell.",
           "key" : "width",
           "kind" : "integer",
@@ -28052,7 +28037,7 @@
           "title" : "Width"
         },
         {
-          "default" : 512,
+          "default" : 768,
           "help" : "The image height in pixels, rounded down to a whole latent cell.",
           "key" : "height",
           "kind" : "integer",
@@ -28180,7 +28165,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "A latent consistency model distilled from a Stable Diffusion 1.5 fine-tune, drawing 512-pixel images in four steps.",
+      "summary" : "A latent consistency model distilled from a Stable Diffusion 1.5 fine-tune, drawing 768-pixel images in four steps.",
       "tasks" : [
         "text-to-image",
         "image-to-image"
@@ -28664,7 +28649,7 @@
       "options" : [
         {
           "default" : 121,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -28674,7 +28659,7 @@
         },
         {
           "default" : 768,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 32.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -28684,7 +28669,7 @@
         },
         {
           "default" : 512,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 32.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -29238,7 +29223,7 @@
       "options" : [
         {
           "default" : 121,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -29248,7 +29233,7 @@
         },
         {
           "default" : 768,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 32.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -29258,7 +29243,7 @@
         },
         {
           "default" : 512,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 32.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -29284,17 +29269,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 30,
-          "help" : "The denoising steps the sampler runs.",
-          "key" : "steps",
-          "kind" : "integer",
-          "minimum" : 1,
-          "stage" : "request",
-          "step" : 1,
-          "title" : "Steps"
-        },
-        {
-          "default" : 3,
+          "default" : 1,
           "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -29303,7 +29278,7 @@
           "title" : "Guidance"
         },
         {
-          "default" : 7,
+          "default" : 1,
           "help" : "The soundtrack's classifier-free guidance weight.",
           "key" : "NFKMLXLTX2ParameterAudioGuidanceScale",
           "kind" : "json",
@@ -29312,7 +29287,7 @@
           "title" : "Soundtrack guidance"
         },
         {
-          "default" : 1,
+          "default" : 0,
           "help" : "The weight of the pass whose self-attention is perturbed. 0 skips that pass.",
           "key" : "NFKMLXLTX2ParameterSpatioTemporalGuidanceScale",
           "kind" : "json",
@@ -29321,7 +29296,7 @@
           "title" : "Spatio-temporal guidance"
         },
         {
-          "default" : 3,
+          "default" : 1,
           "help" : "The weight of the pass that hears no video and sees no audio. 1 skips that pass.",
           "key" : "NFKMLXLTX2ParameterModalityGuidanceScale",
           "kind" : "json",
@@ -29528,15 +29503,6 @@
         }
       ],
       "presets" : [
-        {
-          "help" : "Half the sampling steps, 15 in place of 30: a faster result with less detail.",
-          "id" : "fast",
-          "requestDefaults" : {
-            "steps" : 15
-          },
-          "suggested" : true,
-          "title" : "Fast"
-        },
         {
           "help" : "Loads the weights at float32, the precision the parity records were measured at.",
           "id" : "precise",
@@ -29849,7 +29815,7 @@
       "options" : [
         {
           "default" : 121,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -29859,7 +29825,7 @@
         },
         {
           "default" : 768,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 32.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -29869,7 +29835,7 @@
         },
         {
           "default" : 512,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 32.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -29895,17 +29861,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 30,
-          "help" : "The denoising steps the sampler runs.",
-          "key" : "steps",
-          "kind" : "integer",
-          "minimum" : 1,
-          "stage" : "request",
-          "step" : 1,
-          "title" : "Steps"
-        },
-        {
-          "default" : 3,
+          "default" : 1,
           "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -29914,7 +29870,7 @@
           "title" : "Guidance"
         },
         {
-          "default" : 7,
+          "default" : 1,
           "help" : "The soundtrack's classifier-free guidance weight.",
           "key" : "NFKMLXLTX2ParameterAudioGuidanceScale",
           "kind" : "json",
@@ -29923,7 +29879,7 @@
           "title" : "Soundtrack guidance"
         },
         {
-          "default" : 1,
+          "default" : 0,
           "help" : "The weight of the pass whose self-attention is perturbed. 0 skips that pass.",
           "key" : "NFKMLXLTX2ParameterSpatioTemporalGuidanceScale",
           "kind" : "json",
@@ -29932,7 +29888,7 @@
           "title" : "Spatio-temporal guidance"
         },
         {
-          "default" : 3,
+          "default" : 1,
           "help" : "The weight of the pass that hears no video and sees no audio. 1 skips that pass.",
           "key" : "NFKMLXLTX2ParameterModalityGuidanceScale",
           "kind" : "json",
@@ -30182,15 +30138,6 @@
         }
       ],
       "presets" : [
-        {
-          "help" : "Half the sampling steps, 15 in place of 30: a faster result with less detail.",
-          "id" : "fast",
-          "requestDefaults" : {
-            "steps" : 15
-          },
-          "suggested" : true,
-          "title" : "Fast"
-        },
         {
           "help" : "Loads the weights at float32, the precision the parity records were measured at.",
           "id" : "precise",
@@ -30543,7 +30490,7 @@
       "options" : [
         {
           "default" : 121,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -30553,7 +30500,7 @@
         },
         {
           "default" : 768,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 32.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -30563,7 +30510,7 @@
         },
         {
           "default" : 512,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 32.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -31202,7 +31149,7 @@
       "options" : [
         {
           "default" : 121,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -31212,7 +31159,7 @@
         },
         {
           "default" : 704,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 32.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -31222,7 +31169,7 @@
         },
         {
           "default" : 480,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 32.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -32440,7 +32387,7 @@
       ],
       "inputs" : [
         {
-          "help" : "The image to estimate depth for.",
+          "help" : "The image to estimate depth for. Its longer side is resized to 768 pixels for the estimate, and the depth returns at the input's size.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -34186,7 +34133,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -35031,7 +34978,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -37212,6 +37159,13 @@
           "valueType" : "json"
         },
         {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
           "help" : "The prompt and reply token counts.",
           "key" : "usage",
           "required" : true,
@@ -37932,6 +37886,13 @@
           "required" : false,
           "title" : "Assistant turn",
           "valueType" : "json"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -41261,14 +41222,14 @@
           "valueType" : "images"
         },
         {
-          "help" : "A recording the reply is about.",
+          "help" : "A recording the reply is about, at 16 kHz, 8 kHz, or a whole multiple of either. Another rate, 44.1 kHz among them, is read at the wrong speed, as the release's processor reads it; resample such a recording to 16 kHz first.",
           "key" : "audio",
           "required" : false,
           "title" : "Audio",
           "valueType" : "audio"
         },
         {
-          "help" : "Several recordings the reply is about.",
+          "help" : "Several recordings the reply is about, each at a rate the Audio input reads.",
           "key" : "audios",
           "required" : false,
           "title" : "Recordings",
@@ -41967,7 +41928,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A crop around one person.",
+          "help" : "A crop around one person, 3 wide by 4 tall: the person's box widened to that shape and enlarged by a quarter, as the model trains on. The whole image is resized to 192 by 256, so another shape distorts the person.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -43235,7 +43196,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -43987,7 +43948,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -44838,7 +44799,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -45773,7 +45734,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -46722,7 +46683,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -47577,7 +47538,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -48536,7 +48497,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -54775,7 +54736,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The motion from the first frame to the second as a packed flow map.",
+          "help" : "The motion from the first frame to the second as a packed flow map: red 0.5 + dx / 64, green 0.5 + dy / 64, blue 0, so mid-gray is no motion and each component clips at ±32 pixels.",
           "key" : "image",
           "required" : true,
           "title" : "Flow",
@@ -55740,7 +55701,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -55853,7 +55814,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -55966,7 +55927,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -56105,7 +56066,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -56215,18 +56176,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -56337,18 +56306,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -56459,18 +56436,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -56581,18 +56566,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -56730,18 +56723,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -56852,18 +56853,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -56974,18 +56983,26 @@
       ],
       "outputModalities" : [
         "detections",
+        "images",
         "mask"
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, a score, and a mask for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
           "valueType" : "detections"
         },
         {
-          "help" : "The union of the objects' masks. Absent when nothing is found.",
+          "help" : "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found.",
+          "key" : "NFKMLXOutputObjectMasks",
+          "required" : false,
+          "title" : "Object masks",
+          "valueType" : "images"
+        },
+        {
+          "help" : "The union of the objects' masks at the image's size. Absent when nothing is found.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -57125,7 +57142,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. The class is named, and indexed by its COCO category id: 1 to 90, with ten numbers unused. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58121,7 +58138,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58234,7 +58251,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58347,7 +58364,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58460,7 +58477,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58573,7 +58590,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58712,7 +58729,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58825,7 +58842,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -58938,7 +58955,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a class, and a score for each object found.",
+          "help" : "A box, a class, and a score for each object found. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Objects",
@@ -59048,7 +59065,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -59072,7 +59089,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -59235,7 +59252,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -59259,7 +59276,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -59421,7 +59438,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -59445,7 +59462,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -59609,7 +59626,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -59664,7 +59681,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -59839,7 +59856,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -59894,7 +59911,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -60071,7 +60088,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -60126,7 +60143,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -60303,7 +60320,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -60358,7 +60375,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -60535,7 +60552,7 @@
       },
       "options" : [
         {
-          "default" : 256,
+          "default" : 2048,
           "help" : "The most tokens the answer runs to.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -60590,7 +60607,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "The mask of what the answer's [SEG] token refers to. Absent when the answer has none.",
+          "help" : "The mask of what the answer's [SEG] token refers to, at the image's size. Absent when the answer has none.",
           "key" : "mask",
           "required" : false,
           "title" : "Mask",
@@ -64318,6 +64335,7 @@
       "id" : "sd-x4-upscaler",
       "inputModalities" : [
         "image",
+        "text",
         "mask"
       ],
       "inputs" : [
@@ -64327,6 +64345,20 @@
           "required" : true,
           "title" : "Image",
           "valueType" : "image"
+        },
+        {
+          "help" : "What the image shows. Read where the release directory's text encoder is loaded; empty by default.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What to steer away from under classifier-free guidance. Read with the text encoder.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
         },
         {
           "help" : "The diffusion contract's mask. The upscaler does not read it.",
@@ -64346,7 +64378,7 @@
       },
       "options" : [
         {
-          "default" : 20,
+          "default" : 75,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -64356,8 +64388,8 @@
           "title" : "Steps"
         },
         {
-          "default" : 1,
-          "help" : "The guidance weight the denoiser receives. The upscaler conditions on the image alone.",
+          "default" : 9,
+          "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt, with the text encoder loaded.",
           "key" : "guidanceScale",
           "kind" : "number",
           "minimum" : 0,
@@ -64538,7 +64570,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 28,
+          "default" : 40,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -64548,7 +64580,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 7,
+          "default" : 4.5,
           "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -64628,10 +64660,10 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 14 in place of 28: a faster result with less detail.",
+          "help" : "Half the sampling steps, 20 in place of 40: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
-            "steps" : 14
+            "steps" : 20
           },
           "suggested" : true,
           "title" : "Fast"
@@ -65753,7 +65785,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 7,
+          "default" : 3.5,
           "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -66664,7 +66696,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "SDXL base 1.0 with ByteDance's four-step SDXL-Lightning adapter merged in, drawing 1024-pixel images in four steps.",
+      "summary" : "SDXL base 1.0 with ByteDance's four-step SDXL-Lightning adapter merged in, drawing 1024-pixel images in four steps sampled with trailing DDIM.",
       "tasks" : [
         "text-to-image",
         "image-to-image"
@@ -67048,7 +67080,7 @@
         "resident"
       ],
       "standIn" : false,
-      "summary" : "A distilled latent-diffusion generator of 512-pixel images in one step.",
+      "summary" : "A distilled latent-diffusion generator of 512-pixel images in one step. It samples with DDIM where the release names Euler ancestral, which leaves a little residual noise.",
       "tasks" : [
         "text-to-image",
         "image-to-image"
@@ -70519,7 +70551,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "An image the clip starts from, resized to the clip's size.",
+          "help" : "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 544 × 960.",
           "key" : "image",
           "required" : false,
           "title" : "First frame",
@@ -70660,8 +70692,7 @@
           "title" : "Window frames"
         },
         {
-          "default" : 0,
-          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them. 17 for a video it continues and 0 otherwise when absent.",
           "key" : "NFKMLXParameterOverlapFrameCount",
           "kind" : "json",
           "minimum" : 0,
@@ -70670,8 +70701,7 @@
           "title" : "Overlap frames"
         },
         {
-          "default" : 0,
-          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips. 20 for a video it continues and 0 otherwise when absent.",
           "key" : "NFKMLXParameterPrefixNoiseCondition",
           "kind" : "json",
           "minimum" : 0,
@@ -70993,7 +71023,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "An image the clip starts from, resized to the clip's size.",
+          "help" : "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 544 × 960.",
           "key" : "image",
           "required" : false,
           "title" : "First frame",
@@ -71134,8 +71164,7 @@
           "title" : "Window frames"
         },
         {
-          "default" : 0,
-          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them. 17 for a video it continues and 0 otherwise when absent.",
           "key" : "NFKMLXParameterOverlapFrameCount",
           "kind" : "json",
           "minimum" : 0,
@@ -71144,8 +71173,7 @@
           "title" : "Overlap frames"
         },
         {
-          "default" : 0,
-          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips. 20 for a video it continues and 0 otherwise when absent.",
           "key" : "NFKMLXParameterPrefixNoiseCondition",
           "kind" : "json",
           "minimum" : 0,
@@ -71467,7 +71495,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "An image the clip starts from, resized to the clip's size.",
+          "help" : "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 544 × 960.",
           "key" : "image",
           "required" : false,
           "title" : "First frame",
@@ -71608,8 +71636,7 @@
           "title" : "Window frames"
         },
         {
-          "default" : 0,
-          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them.",
+          "help" : "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them. 17 for a video it continues and 0 otherwise when absent.",
           "key" : "NFKMLXParameterOverlapFrameCount",
           "kind" : "json",
           "minimum" : 0,
@@ -71618,8 +71645,7 @@
           "title" : "Overlap frames"
         },
         {
-          "default" : 0,
-          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips.",
+          "help" : "The timestep a clean prefix reads under a matching blend of noise; 20 suits long clips. 20 for a video it continues and 0 otherwise when absent.",
           "key" : "NFKMLXParameterPrefixNoiseCondition",
           "kind" : "json",
           "minimum" : 0,
@@ -73652,7 +73678,7 @@
           "title" : "Prefill chunk"
         },
         {
-          "help" : "A Jinja chat template in place of the release's own, or \"chatml\" for the ChatML template.",
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
           "key" : "NFKMLXParameterChatTemplate",
           "kind" : "text",
           "stage" : "request",
@@ -76350,7 +76376,7 @@
       ],
       "inputs" : [
         {
-          "help" : "The object to reconstruct, cut out on transparency. An image with alpha is cropped to its foreground and framed on gray.",
+          "help" : "The object to reconstruct, cut out on transparency. An image with alpha is cropped to its foreground and framed on gray. No background is removed: an opaque image is stretched to the square and reconstructed whole.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -77914,7 +77940,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a label from the release's own classes, and a score for each region.",
+          "help" : "A box, a label from the release's own classes, and a score for each region. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Regions",
@@ -78039,7 +78065,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a label from the release's own classes, and a score for each region.",
+          "help" : "A box, a label from the release's own classes, and a score for each region. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Regions",
@@ -78164,7 +78190,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a label from the release's own classes, and a score for each region.",
+          "help" : "A box, a label from the release's own classes, and a score for each region. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Regions",
@@ -78289,7 +78315,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a label from the release's own classes, and a score for each region.",
+          "help" : "A box, a label from the release's own classes, and a score for each region. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Regions",
@@ -78414,7 +78440,7 @@
       ],
       "outputs" : [
         {
-          "help" : "A box, a label from the release's own classes, and a score for each region.",
+          "help" : "A box, a label from the release's own classes, and a score for each region. Each query of the model gives at most one box, of its best-scoring class, and no overlap suppression runs.",
           "key" : "detections",
           "required" : true,
           "title" : "Regions",
@@ -78529,7 +78555,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The image decoded from its latent.",
+          "help" : "The image decoded from its latent, each side rounded up to a multiple of 8.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -81792,7 +81818,7 @@
       ],
       "inputs" : [
         {
-          "help" : "The object to reconstruct, on a plain background. An image with alpha is cropped to its foreground and framed on gray; an opaque one is centered on a gray square, keeping its proportions.",
+          "help" : "The object to reconstruct, on a plain background. No background is removed, so an opaque image's background is reconstructed with the object. An image with alpha is cropped to its foreground and framed on gray; an opaque one is centered on a gray square, keeping its proportions.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -85920,7 +85946,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A crop around one person.",
+          "help" : "A crop around one person, 3 wide by 4 tall: the person's box widened to that shape and enlarged by a quarter, as the model trains on. The whole image is resized to 192 by 256, so another shape distorts the person.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -86023,7 +86049,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A crop around one person.",
+          "help" : "A crop around one person, 3 wide by 4 tall: the person's box widened to that shape and enlarged by a quarter, as the model trains on. The whole image is resized to 192 by 256, so another shape distorts the person.",
           "key" : "image",
           "required" : true,
           "title" : "Image",
@@ -87311,8 +87337,8 @@
       },
       "options" : [
         {
-          "default" : 200,
-          "help" : "The most tokens the decoder writes.",
+          "default" : 500,
+          "help" : "The most tokens the decoder writes. A reply that reaches it reports the finish reason length.",
           "key" : "maxTokens",
           "kind" : "integer",
           "maximum" : 131072,
@@ -87347,6 +87373,13 @@
           "required" : true,
           "title" : "Usage",
           "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, or length at its token limit.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "qualityScores" : [
@@ -87620,7 +87653,7 @@
       "options" : [
         {
           "default" : 81,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 4.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -87630,7 +87663,7 @@
         },
         {
           "default" : 832,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 16.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -87640,7 +87673,7 @@
         },
         {
           "default" : 480,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 16.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -88443,7 +88476,7 @@
       "options" : [
         {
           "default" : 81,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 4.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -88453,7 +88486,7 @@
         },
         {
           "default" : 832,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 16.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -88463,7 +88496,7 @@
         },
         {
           "default" : 480,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 16.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -92456,7 +92489,7 @@
       ],
       "inputs" : [
         {
-          "help" : "The clip's first frame, resized to the clip's size.",
+          "help" : "The clip's first frame, resized to the clip's size, which takes the frame's shape where neither side is set.",
           "key" : "image",
           "required" : true,
           "title" : "First frame",
@@ -92502,7 +92535,7 @@
       "options" : [
         {
           "default" : 81,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 4.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -92511,8 +92544,7 @@
           "title" : "Frames"
         },
         {
-          "default" : 832,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 16. Where neither side is set, the first frame's shape at 832 × 480's area.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -92521,8 +92553,7 @@
           "title" : "Width"
         },
         {
-          "default" : 480,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 16. Where neither side is set, the first frame's shape at 832 × 480's area.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -92548,7 +92579,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 50,
+          "default" : 40,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -92558,7 +92589,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 5,
+          "default" : 3.5,
           "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -92695,10 +92726,10 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
+          "help" : "Half the sampling steps, 20 in place of 40: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
-            "steps" : 25
+            "steps" : 20
           },
           "suggested" : true,
           "title" : "Fast"
@@ -93452,7 +93483,7 @@
       "options" : [
         {
           "default" : 81,
-          "help" : "The frames generated.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 4.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -93462,7 +93493,7 @@
         },
         {
           "default" : 832,
-          "help" : "The clip width in pixels.",
+          "help" : "The clip width in pixels. Rounded down to a multiple of 16.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -93472,7 +93503,7 @@
         },
         {
           "default" : 480,
-          "help" : "The clip height in pixels.",
+          "help" : "The clip height in pixels. Rounded down to a multiple of 16.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -93498,7 +93529,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 50,
+          "default" : 40,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -93508,7 +93539,7 @@
           "title" : "Steps"
         },
         {
-          "default" : 5,
+          "default" : 4,
           "help" : "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt.",
           "key" : "guidanceScale",
           "kind" : "number",
@@ -93517,6 +93548,7 @@
           "title" : "Guidance"
         },
         {
+          "default" : 3,
           "help" : "The guidance weight of the expert that runs the later steps; the guidance weight when absent.",
           "key" : "NFKMLXParameterLowNoiseGuidanceScale",
           "kind" : "json",
@@ -93645,10 +93677,10 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
+          "help" : "Half the sampling steps, 20 in place of 40: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
-            "steps" : 25
+            "steps" : 20
           },
           "suggested" : true,
           "title" : "Fast"
@@ -93896,7 +93928,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "An image the clip starts from, resized to the clip's size.",
+          "help" : "An image the clip starts from, scaled to cover the clip's size and cropped to its center.",
           "key" : "image",
           "required" : false,
           "title" : "First frame",
@@ -93920,8 +93952,8 @@
       },
       "options" : [
         {
-          "default" : 81,
-          "help" : "The frames generated.",
+          "default" : 121,
+          "help" : "The frames generated. Rounded down to one more than a multiple of 4.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -93930,8 +93962,8 @@
           "title" : "Frames"
         },
         {
-          "default" : 832,
-          "help" : "The clip width in pixels.",
+          "default" : 1280,
+          "help" : "The clip width in pixels. Rounded down to a multiple of 32. With a first frame and neither side set, the frame's shape at 1280 × 704's area.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -93940,8 +93972,8 @@
           "title" : "Width"
         },
         {
-          "default" : 480,
-          "help" : "The clip height in pixels.",
+          "default" : 704,
+          "help" : "The clip height in pixels. Rounded down to a multiple of 32. With a first frame and neither side set, the frame's shape at 1280 × 704's area.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -104633,7 +104665,7 @@
         },
         {
           "default" : 0,
-          "help" : "The classifier-free guidance weight. Turbo runs at 0; the base release is sampled with guidance.",
+          "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt. Turbo runs at 0.",
           "key" : "guidanceScale",
           "kind" : "number",
           "minimum" : 0,
@@ -104970,7 +105002,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 9,
+          "default" : 50,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -104980,8 +105012,8 @@
           "title" : "Steps"
         },
         {
-          "default" : 0,
-          "help" : "The classifier-free guidance weight. Turbo runs at 0; the base release is sampled with guidance.",
+          "default" : 4,
+          "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt. Turbo runs at 0.",
           "key" : "guidanceScale",
           "kind" : "number",
           "minimum" : 0,
@@ -105060,10 +105092,10 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 4 in place of 9: a faster result with less detail.",
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
-            "steps" : 4
+            "steps" : 25
           },
           "suggested" : true,
           "title" : "Fast"

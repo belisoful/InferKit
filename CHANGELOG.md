@@ -560,6 +560,145 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - A Whisper backend built through a weights or download factory resamples a clip to 16 kHz. It computed
   the log-mel at the file's own rate. The catalog and registry builds already resampled.
 
+#### Image models prepare a picture as their references do
+
+- RT-DETR, RF-DETR and its segmentation, Table Transformer, YOLO, SimpleBaseline, ViTPose, RetinaFace, CLIP,
+  and SigLIP 2 read a transparent pixel's stored color, as their references' loaders do. They read black.
+  `NFKMLXImageBridge.rgbTensor(from:opaque:…)` is the opt-in read; the bridge's other reads are unchanged.
+- RT-DETR, Table Transformer, and SigLIP 2 resize with antialiasing through
+  `NFKMLXResample.resizeAntialiased`, as their processors do. RF-DETR keeps the `rfdetr` package's
+  non-antialiased resize, which its checkpoints train with.
+- CLIP resizes the shortest side with bicubic filtering and crops the center square. It squashed the
+  picture to a square with nearest-neighbor sampling.
+- RF-DETR names each detection's class, from the caller's labels, the release's `config.json`, or
+  `NFKMLXRFDetr.cocoLabels` (indexed by COCO category id). RF-DETR segmentation returns each object's mask
+  at the image's size under `NFKMLXRFDetrSegmentationOutputKey.objectMasks`, `NFKMLXMaskedDetection` pairs a
+  mask with its detection, and `NFKOutputMask` is their union. A detection whose mask is empty is dropped.
+- Image restorers and upscalers keep the input's alpha and process a transparent pixel with its stored
+  color. Real-ESRGAN, SwinIR, HAT, and LaMa pad an odd-sized image as their references do and return it at
+  its own size. SwinIR and NAFNet releases each report their own name, and NAFNet pools over the
+  reference's local window.
+- Depth Anything 3 sizes its input as the reference does (longest side 504, then a multiple of 14), runs a
+  non-square image with a resampled position embedding, and draws the nearest depth brightest.
+- MODNet, RVM, U2-Net, BiRefNet, ISNet, SAM, SegFormer, DeepLab, and BiSeNet resize and normalize as their
+  reference preprocessing does, and return a matte or mask at the input's size. A matting hint of another
+  size is resampled to the plate.
+- The ECCV16, SIGGRAPH-17, and DDColor colorizers resize as their references do. SIGGRAPH-17 runs a size
+  its downsampling does not divide and averages hints down to its grid by area.
+- CodeFormer skips faces whose eyes are closer together than the reference's threshold, detects on a copy
+  scaled to 640, and fills outside the photo with the reference's gray. AdaIN resizes the shorter side to
+  512, and its registry build refuses a release without the encoder file.
+
+#### Vision-language models follow their release processors
+
+- Qwen3-VL and Sa2VA-Qwen round a picture's sides half to even, as Python does: 1280 × 720 reads at
+  1280 × 704 at factor 32. They read 736 × 1280. An image with alpha reads composited onto white, and the
+  Qwen3-VL reranker positions each image by its own grid. It positioned both by the first image's grid.
+- Sa2VA returns its mask at the image's size, resizing the logits before the threshold, resizes a Qwen-VL
+  picture as `process_vision_info` does, and generates up to 2048 tokens by default (was 256).
+- SmolVLM2 splits a picture into the reference's tile grid. A 1999 × 1000 picture took 3 × 4 tiles where the
+  reference takes 2 × 4.
+- Gemma 3, Gemma 3n, and Florence-2 resize a picture with their release processors' antialiased filters and
+  keep the stored color under alpha. Florence-2 returns `<OCR_WITH_REGION>` text as quadrilateral detections.
+- Gemma 3n and Gemma 4 read the first 30 seconds of a clip. Gemma 3n follows the release's chat layout and
+  refuses audio it cannot decode. Gemma 3n and Phi-4 refuse a clip shorter than one frame, where Phi-4
+  trapped and Gemma 3n read past the clip's end.
+
+#### Language models render prompts and stops as their releases do
+
+- A chat template passed in `NFKMLXParameterChatTemplate` renders with the release's `bos_token` and
+  `eos_token`. It takes a Jinja template, `chatml`, or `none`, and refuses any other value. A Jinja template
+  that does not render fails the request; the language backend fell back to ChatML.
+- A raw prompt carries the begin marker exactly when the release's tokenizer writes one, read from
+  `tokenizer.json`'s post-processor or a GGUF's `add_bos_token`.
+- A reply to a prompt that opened `<think>` is reasoning until the model closes it. An unclosed block came
+  back as the answer.
+- A GGUF's `rope_freqs.weight` (Llama 3.1 and 3.2) is applied, and a rotary scaling the reader does not
+  reproduce is refused.
+- Gemma ends a raw prompt on `<turn|>` and on the generation config's ids, as it ends a chat.
+- Codestral-Mamba writes a message list in its v3 instruct format. Nemotron Nano 2 and Nemotron 3 Nano
+  render a chat through the release template and return the reasoning under `NFKOutputReasoning`.
+- EmbeddingGemma reads at most 2048 tokens. Chronos-Bolt reads a NaN as a missing observation; one NaN made
+  every forecast NaN.
+
+#### Speech recognition and synthesis read and write as their references do
+
+- Whisper's factories and `NFKMLXWhisperProvider` transcribe the whole recording in the language Whisper
+  detects, unless `NFKParameterSourceLanguage` names one, and write it under `NFKOutputLanguage`. They read
+  the first 30 seconds in English, at most 64 tokens. A backend built directly from a network reads one
+  window and writes `NFKOutputFinishReason`.
+- A Nemotron ASR live unit that sets `NFKMLXNemotronASRParameterKey.endOfStream` transcribes the audio after
+  the last whole chunk, so the stream's tokens equal the clip's.
+- Canary reads a recording of 40 seconds or more in overlapping chunks and merges their transcripts, as
+  NeMo's `transcribe` does. MuScriptor pads the last chunk to five seconds.
+- Kokoro speaks a phoneme string longer than 510 phonemes in pieces cut after sentence, clause, or phrase
+  marks. A multilingual Chatterbox build reads the text's language under
+  `NFKMLXChatterboxParameterKey.language`.
+- A speech backend resamples its speech to a requested `NFKParameterSampleRate`; Kokoro, Chatterbox, the
+  FastSpeech2 voice, and `NFKMLXTTS` generate at their own rate. The rate relabeled the file.
+- The FastSpeech2 voice builds from its release directory alone through
+  `NFKMLXFastSpeech2.voiceBackend(directoryURL:)`: it reads a prompt of the release's ARPAbet symbols, or text
+  through a `g2p.safetensors` beside the release, and closes each sequence with the end-of-sequence id. The
+  registry required that file, which the release does not include.
+- Voxtral replies run to 500 tokens by default (was 200), Granite Speech to 200, and both write
+  `NFKOutputFinishReason`. Granite Speech's prompt carries the date and newlines its chat template writes.
+
+#### Audio enhancement, separation, and codecs follow their references
+
+- The shared STFT extends a clip shorter than its reflection with zeros, so GTCRN, MP-SENet, SGMSE+, and
+  StoRM take a clip of any length and return it at its own length.
+- Demucs, HT Demucs, and All-In-One's mixture path separate a track as the reference's `separate` does:
+  standardized, in overlapping segments under a triangular weight. HT Demucs ran a long track as one pass.
+  `NFKMLXDemucsConfiguration.segmentSamples` sets the segment.
+- VoiceRestore restores a clip past 2,000 mel frames in overlapping 5 s windows, as `inference_long.py`
+  does. Resemble Enhance returns a clip at its input level and enhances a long clip in 30 s chunks that
+  overlap by 1 s.
+- MossFormer2 SE takes a clip shorter than one window, and CMGAN enhances a silent clip to silence where it
+  returned NaN.
+- Silero VAD builds spans as `get_speech_timestamps` does, with an exit threshold, minimum speech and
+  silence durations, and padding, each an `NFKMLXSileroVADConfiguration` option.
+- DAC, SNAC, and Mimi return a reconstruction at the input's length.
+
+#### Image generators sample at their releases' settings
+
+- Marigold depth samples the velocity its release predicts, conditions on the encoded empty prompt from a
+  release directory (`+backendWithDirectoryURL:error:`), resizes the longer side to 768, and returns the
+  decoded channels' mean at the input's size.
+- The Stable Diffusion ×4 upscaler samples velocity over its release's schedule, noises the low-resolution
+  image to its noise level, and from a release directory reads `NFKInputPrompt` and
+  `NFKInputNegativePrompt` at guidance 9 and 75 steps.
+- Stable Diffusion text-to-image inpaints with a source image and `NFKInputMask`. An inpainting mask of
+  another size is resized to the image. A Stable Diffusion, LCM, or SDXL size the UNet does not divide runs
+  at that size, and an MLX error during a run throws `NFKMLXError.runtimeFailure`.
+- `NFKParameterStrength` runs `int(steps · strength)` steps, as diffusers does.
+  `NFKDiffusionConfiguration.strength` is a `Double`.
+- FLUX.1 floors a side to a multiple of 16, and [dev] defaults to 28 steps under its resolution-dependent
+  shift. FLUX.2 [klein] reduces a large reference to 1024 × 1024 in area, center-crops it to a multiple of
+  16, and draws at the first reference's size when no size is requested.
+- Defaults follow each release, on the catalog and the load-option paths alike: FLUX.2 [klein] distilled 4
+  steps at guidance 1 and base 50 at 4; Z-Image base 50 at 4; SD3.5 Medium 40 at 4.5; SD3.5 Large guidance
+  3.5; SD3.5 Large Turbo 4 at 0; LCM Dreamshaper v7 768 pixels.
+- Stable Diffusion 3 and its ControlNet refuse an image larger than the position table by name.
+
+#### Video models take requests as their references do
+
+- Video files are written with BT.709 color tags, so saturated colors survive a write and read at small
+  sizes. A variable-rate clip keeps its own frame times, and a long source is read only where a model needs
+  it: named frames, the last frames, or its count and rate.
+- Wan 2.2 TI2V-5B and A14B requests default to each release's steps, guidance, length, and size (TI2V-5B
+  121 frames at 1280 × 704; T2V-A14B 40 steps, guidance 4 and 3; I2V-A14B 40 steps at 3.5), and an
+  image-to-video request with no size takes the image's shape.
+- SkyReels V2 crops its start image to the clip's shape and turns a portrait image to 544 × 960. Extending a
+  video defaults to overlap 17 and prefix noise 20.
+- The LTX-2.5 and LTX-2.3 distilled rows state their unguided sampling. The catalog offered the guided
+  options, so a caller sending them ran four passes per step.
+- Wan S2V, SkyReels V3 avatar, and Wan Dancer clips carry their driving speech or music, and the speech
+  models resample it to 16 kHz.
+- RIFE, RIFE v4, and RAFT refuse a missing or mismatched frame pair, Cosmos refuses a shape it cannot code
+  whole, Wan Dancer refuses music too short to plan, and Wan Animate refuses a reference under 16 pixels.
+  Each crashed the process.
+- V-JEPA 2 reads a clip's first frames and resizes with antialiasing, as the reference processor does.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of
