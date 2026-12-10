@@ -1229,6 +1229,9 @@
 		@[ NFKMLXGemmaLanguage.class, @"gemmaBackendWithRepo:revision:cacheDirectoryURL:residency:error:" ],
 		@[ NFKMLXFlux2.class, @"flux2WithRepo:revision:cacheDirectoryURL:error:" ],
 		@[ NFKMLXFlux2.class, @"flux2WithRepo:revision:cacheDirectoryURL:residency:error:" ],
+		@[ NFKMLXFlux3.class, @"flux3WithRepo:revision:cacheDirectoryURL:error:" ],
+		@[ NFKMLXFlux3.class, @"flux3WithRepo:revision:cacheDirectoryURL:residency:error:" ],
+		@[ NFKMLXFlux3PromptUpsampling.class, @"upsamplerWithRepo:revision:cacheDirectoryURL:error:" ],
 		@[ NFKMLXMusic3.class, @"backendWithRepo:revision:cacheDirectoryURL:error:" ],
 		@[ NFKMLXMusic3.class, @"backendWithRepo:revision:cacheDirectoryURL:residency:error:" ],
 	];
@@ -1743,6 +1746,19 @@
 	for (NSString *property in @[ @"holdsStagesResident", @"encodesInFloat32", @"isDistilled", @"setCachesReferences:" ]) {
 		XCTAssertTrue([NFKMLXFlux2 instancesRespondToSelector:NSSelectorFromString(property)], @"%@", property);
 	}
+	XCTAssertTrue([NFKMLXFlux3 respondsToSelector:@selector(flux3WithDirectoryURL:residency:error:)]);
+	XCTAssertTrue([NFKMLXFlux3 instancesRespondToSelector:
+		@selector(imageForPrompt:negativePrompt:references:boxes:width:height:seed:error:)]);
+	for (NSString *property in @[ @"holdsStagesResident", @"isFlowMap", @"setSteps:", @"setGuidance:", @"setAlpha:",
+								  @"setPromptUpsampler:", @"lastEncodedPrompt" ]) {
+		XCTAssertTrue([NFKMLXFlux3 instancesRespondToSelector:NSSelectorFromString(property)], @"%@", property);
+	}
+	NFKMLXFlux3Box *box = [[NFKMLXFlux3Box alloc] initWithIdentifier:@"fox" desc:@"a red fox"
+																bbox:@[ @0.2, @0.1, @0.9, @0.6 ]];
+	XCTAssertEqualObjects(box.identifier, @"fox");
+	XCTAssertTrue([NFKMLXFlux3PromptUpsampling conformsToProtocol:@protocol(NFKMLXFlux3PromptUpsampler)]);
+	XCTAssertEqualObjects(NFKMLXFlux3ParameterKey.boxes, @"NFKMLXFlux3ParameterBoxes");
+	XCTAssertEqualObjects(NFKMLXGenerationParameterKey.presencePenalty, @"NFKMLXParameterPresencePenalty");
 	XCTAssertTrue([NFKMLXMusic3 respondsToSelector:@selector(backendWithDirectoryURL:residency:error:)]);
 	if (NFKMLXGPU.metalLibraryURL == nil) {
 		return;

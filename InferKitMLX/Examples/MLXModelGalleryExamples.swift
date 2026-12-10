@@ -1019,6 +1019,37 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(NFKMLXFlux2.modelName, "flux.2-klein-4b")
     }
 
+    func testFlux3TextToImage() throws {
+        try requireMLXRuntime()
+        // The released path is `NFKMLXFlux3.flux3(directoryURL:)` over a FLUX 3 Image Klein release (the
+        // transformer, FLUX.2's autoencoder, and a Qwen3-VL 4B text encoder), then
+        // `cgImage(forPrompt:negativePrompt:references:boxes:width:height:seed:)`, which captions the prompt
+        // through the prompt upsampler where one is set, encodes it, denoises, and decodes. That is about
+        // 20 GB of weights, so what runs here is the same public pipeline at a tiny geometry with the
+        // conditioning supplied directly, the flow map's 16 steps cut to two.
+        var vae = NFKMLXSDVAEConfiguration.flux2
+        vae.latentChannels = 2
+        vae.blockChannels = [8, 16]
+        vae.layersPerBlock = 1
+        vae.normalizationGroups = 4
+        let geometry = NFKMLXFlux3Configuration.tiny                   // 2 latent channels, 2×2 patch
+        let pipeline = NFKMLXFlux3Pipeline(
+            transformer: NFKMLXFlux3TransformerNet(geometry),
+            autoencoder: NFKMLXSDAutoencoder(configuration: vae),
+            codec: NFKMLXFlux2LatentCodec(patchedChannels: geometry.inChannels, epsilon: 1e-4, patch: 2))
+        let conditioning = MLXRandom.normal([1, 5, geometry.jointAttentionDim])
+        let image = pipeline.generate(promptEmbeds: conditioning, latentHeight: 2, latentWidth: 3, steps: 2,
+                                      guidanceScale: 1, seed: 1)
+        eval(image)
+        XCTAssertEqual(image.shape[3], 3, "the pipeline decodes to RGB")
+        XCTAssertEqual(NFKMLXFlux3.modelName, "flux-3-image-klein")
+
+        // Boxes place elements on the image, coordinates [y_min, x_min, y_max, x_max] from 0 to 1.
+        let box = NFKMLXFlux3Box(identifier: "fox", desc: "a red fox", bbox: [0.2, 0.1, 0.9, 0.6])
+        XCTAssertEqual(NFKMLXFlux3Layout.json(try NFKMLXFlux3Layout.rows([box])),
+                       #"[{"id": "fox", "bbox": [200, 100, 900, 600], "desc": "a red fox"}]"#)
+    }
+
     func testResidencyPagesAMixture() throws {
         try requireMLXRuntime()
         // A release directory is held as an NFKMLXResidency says. The language, Gemma, and FLUX factories

@@ -1914,6 +1914,57 @@ FLUX.2 [dev] is gated, so the end-to-end path is [klein]'s. Its text front end s
 on Mistral-Small 3, which `NFKMLXLanguageConfiguration.mistralSmall3` carries and
 `NFKMLXFlux2TextEncoder` drives at [dev]'s own layer spacing.
 
+### FLUX 3 Image Klein text-to-image, editing and layout
+
+A FLUX 3 Image Klein release directory in, an image out. The distilled release (`flux-3-image-klein`) is a
+flow map that draws in 16 steps without guidance; the base release (`flux-3-image-klein-base`) draws in 50
+steps and guides against the negative prompt at 3.5. Both condition on eight layers of a Qwen3-VL 4B text
+encoder and decode through FLUX.2's autoencoder. Black Forest Labs asks that prompts go through its prompt
+upsampler, `flux-3-image-klein-pup`, a Qwen3.5 9B that rewrites a request into the caption the transformer
+was trained on; set it as `promptUpsampler`. A staged release releases the upsampler before the transformer
+loads.
+
+```swift
+let flux3 = try NFKMLXFlux3.flux3(directoryURL: releaseDirectory)
+flux3.promptUpsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: upsamplerDirectory)
+let fox = NFKMLXFlux3Box(identifier: "fox", desc: "a red fox", bbox: [0.2, 0.1, 0.9, 0.6])
+let image = try flux3.cgImage(forPrompt: "a fox in the snow", negativePrompt: nil, references: [],
+                              boxes: [fox], width: 1024, height: 1024, seed: 0)
+```
+
+<!-- objc-check: given NSURL *upsamplerDirectory; -->
+```objc
+NSError *error = nil;
+NFKMLXFlux3 *flux3 = [NFKMLXFlux3 flux3WithDirectoryURL:releaseDirectory error:&error];
+flux3.promptUpsampler = [[NFKMLXFlux3PromptUpsampling alloc] initWithDirectoryURL:upsamplerDirectory
+                                                                            error:&error];
+NFKMLXFlux3Box *fox = [[NFKMLXFlux3Box alloc] initWithIdentifier:@"fox" desc:@"a red fox"
+                                                            bbox:@[ @0.2, @0.1, @0.9, @0.6 ]];
+CGImageRef image = [flux3 imageForPrompt:@"a fox in the snow" negativePrompt:nil references:@[]
+                                   boxes:@[ fox ] width:1024 height:1024 seed:0 error:&error];
+```
+
+A box's coordinates are `[y_min, x_min, y_max, x_max]` from 0 to 1. An edit passes up to ten reference images
+and places an element with `initWithIdentifier:desc:origin:source:target:`, where `origin` names the reference
+(`ref_image_0`, …). The upsampler reads references through Qwen3.5's vision tower, which InferKit does not
+port, so it refuses an edit; leave `promptUpsampler` nil for one, and the prompt is followed by the box table
+the transformer reads. Through the backend, the boxes go under `NFKMLXFlux3ParameterKey.boxes` as box values
+or as JSON rows, and the schedule's shift under `NFKMLXFlux3ParameterKey.alpha` (6.93 by
+default).
+
+The base release fine-tunes as diffusers' DreamBooth LoRA trainer does: `NFKMLXFlux3.network(directoryURL:quantizationBits:)`
+builds the transformer (4 bits packs it for QLoRA), `trainingExample(image:prompt:)` encodes each image,
+`fineTune(_:examples:steps:)` trains rank-4 adapters on every block's attention and feed-forward projections,
+and `saveAdapters(of:to:)` writes the trainer's file, which `backendWithDirectoryURL:residency:adapterURLs:strengths:error:`
+loads.
+
+```swift
+let net = try NFKMLXFlux3.network(directoryURL: baseDirectory, quantizationBits: 4)
+let example = try flux3.trainingExample(image: photoPixels, prompt: "a photo of sks fox")
+try NFKMLXFlux3.fineTune(net, examples: { _ in [example] }, steps: 500)
+try NFKMLXFlux3.saveAdapters(of: net, to: adapterURL)
+```
+
 ### Qwen-Image 2.1 (`NFKMLXQwenImagePipeline`)
 
 Qwen-Image 2.1 is a 7.1B block-causal DiT with a vision-language text encoder. The weights are under
