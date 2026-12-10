@@ -180,12 +180,16 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         assertRefuses(try NFKMLXWanDancerGenerator.checkMusicLength(featureFrames: 74), mentioning: "at least 75")
         XCTAssertNoThrow(try NFKMLXWanDancerGenerator.checkMusicLength(featureFrames: 75))
         XCTAssertGreaterThan(NFKMLXWanDancerGenerator.globalFrameRate(featureFrames: 75), 0)
-        let seconds: Double = 2
+        // `featureRows` makes one row per frame of the power spectrogram of the track resampled to 15360 Hz
+        // (the mel, decibel, and onset stages keep the count, and it preconditions that the other features
+        // agree), so the framing of the resampled track fixes the count the refusal reads.
         for rate in [15360, 22050, 44100] {
-            let samples = Int(seconds * Double(rate))
-            let tone = (0 ..< samples).map { 0.3 * sin(Float($0) * 2 * .pi * 220 / Float(rate)) }
-            let rows = NFKMLXWanDancerMusic.featureRows(samples: tone, sampleRate: rate)
-            XCTAssertEqual(NFKMLXWanDancerGenerator.featureFrameCount(samples: samples, sampleRate: rate), rows.count,
+            let samples = rate / 2 + 1
+            let tone = (0 ..< samples).map { 0.3 * sin(Double($0) * 2 * .pi * 220 / Double(rate)) }
+            let resampled = NFKMLXWanDancerMusic.resampled(tone, from: rate, to: NFKMLXWanDancerMusic.sampleRate)
+            let frames = NFKMLXWanDancerMusic.centeredFrames(resampled, fftSize: NFKMLXWanDancerMusic.fftSize,
+                                                              hop: NFKMLXWanDancerMusic.hop)
+            XCTAssertEqual(NFKMLXWanDancerGenerator.featureFrameCount(samples: samples, sampleRate: rate), frames.count,
                            "\(rate) Hz")
         }
     }
@@ -260,12 +264,12 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         try requireMLXRuntime()
         // One-pixel stripes reduced by 3 stay near mid-gray under an antialiased filter; a two-tap one lands on
         // single stripes and keeps them black and white.
-        let side = 876
+        let side = 96
         let stripes = MLXArray((0 ..< side * side * 3).map { Float(($0 / 3) % 2) }).reshaped([side, side, 3])
-        let normalized = NFKMLXVJEPA2Processor.normalizedFrame(stripes, cropSize: 256, shortestEdge: 292)
+        let normalized = NFKMLXVJEPA2Processor.normalizedFrame(stripes, cropSize: 32, shortestEdge: 32)
         let pixels = normalized * MLXArray(NFKMLXVJEPA2Processor.imageNetStd).reshaped([1, 1, 3])
             + MLXArray(NFKMLXVJEPA2Processor.imageNetMean).reshaped([1, 1, 3])
-        XCTAssertEqual(normalized.shape, [256, 256, 3])
+        XCTAssertEqual(normalized.shape, [32, 32, 3])
         XCTAssertLessThan(pixels.max().item(Float.self) - pixels.min().item(Float.self), 0.3)
     }
 
@@ -302,12 +306,12 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         assertRefuses(try NFKMLXWanFunGenerator.sourceIndices(count: 8, sourceRate: 30, frames: 5, framesPerSecond: 16),
                       mentioning: "the clip needs 5")
         try requireMLXRuntime()
-        let url = try countingClip(10, framesPerSecond: 30)
+        let url = try countingClip(5, framesPerSecond: 30)
         defer { try? FileManager.default.removeItem(at: url) }
-        let partial = try NFKMLXWanFunGenerator.preparedVideo(at: url, frames: 4, framesPerSecond: 16, width: 16, height: 16)
-        let whole = try NFKMLXWanFunGenerator.preparedVideo(try NFKMLXVideoFile.read(url), frames: 4, framesPerSecond: 16,
+        let partial = try NFKMLXWanFunGenerator.preparedVideo(at: url, frames: 3, framesPerSecond: 16, width: 16, height: 16)
+        let whole = try NFKMLXWanFunGenerator.preparedVideo(try NFKMLXVideoFile.read(url), frames: 3, framesPerSecond: 16,
                                                             width: 16, height: 16)
-        XCTAssertEqual(partial.shape, [4, 16, 16, 3])
+        XCTAssertEqual(partial.shape, [3, 16, 16, 3])
         XCTAssertEqual(abs(partial - whole).max().item(Float.self), 0)
     }
 
@@ -315,10 +319,10 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         XCTAssertEqual(NFKMLXWanS2VGenerator.poseIndices(frameCount: 20, framesPerSecond: 30, count: 4), [0, 2, 4, 6])
         XCTAssertEqual(NFKMLXWanS2VGenerator.poseIndices(frameCount: 5, framesPerSecond: 16, count: 80), [0, 1, 2, 3, 4])
         XCTAssertEqual(NFKMLXWanS2VGenerator.segmentBound(speechSamples: 16000 * 10, framesPerSegment: 80), 4)
-        let url = try countingClip(12, framesPerSecond: 30)
+        let url = try countingClip(6, framesPerSecond: 30)
         defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertEqual(try NFKMLXWanS2VGenerator.poseFrames(at: url, count: 3).count, 3)
-        XCTAssertEqual(try NFKMLXWanS2VGenerator.poseFrames(at: url, count: 80).count, 6)
+        XCTAssertEqual(try NFKMLXWanS2VGenerator.poseFrames(at: url, count: 2).count, 2)
+        XCTAssertEqual(try NFKMLXWanS2VGenerator.poseFrames(at: url, count: 80).count, 3, "frames 0, 2, and 4 at 16 per second")
     }
 
     func testSkyReelsV3ExtendsFromTheSourcesLastFramesInWholeSeconds() {

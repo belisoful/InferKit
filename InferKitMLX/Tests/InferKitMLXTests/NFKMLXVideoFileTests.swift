@@ -16,7 +16,7 @@ import XCTest
 final class NFKMLXVideoFileTests: XCTestCase {
 
     /// A 32×16 frame whose top-left quadrant is bright, so a turn or a mirror is observable.
-    private func cornerFrame() -> CGImage {
+    private static func cornerFrame() -> CGImage {
         let (width, height) = (32, 16)
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
         for y in 0 ..< height {
@@ -32,17 +32,42 @@ final class NFKMLXVideoFileTests: XCTestCase {
                        intent: .defaultIntent)!
     }
 
+    /// Three upright corner frames, encoded once for the class and copied by each test that turns them.
+    private static var cornerClip: URL?
+
+    override class func tearDown() {
+        if let url = cornerClip {
+            try? FileManager.default.removeItem(at: url)
+        }
+        super.tearDown()
+    }
+
     private func writeClip(_ count: Int, transform: CGAffineTransform = .identity) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
-        try NFKMLXVideoFile.write([CGImage](repeating: cornerFrame(), count: count), framesPerSecond: 30, to: url)
-        guard !transform.isIdentity else { return url }
+        try NFKMLXVideoFile.write([CGImage](repeating: Self.cornerFrame(), count: count), framesPerSecond: 30, to: url)
+        try turn(url, by: transform)
+        return url
+    }
+
+    /// A copy of ``cornerClip`` whose track displays through `transform`.
+    private func turnedCornerClip(_ transform: CGAffineTransform) throws -> URL {
+        if Self.cornerClip == nil {
+            Self.cornerClip = try writeClip(3)
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        try FileManager.default.copyItem(at: try XCTUnwrap(Self.cornerClip), to: url)
+        try turn(url, by: transform)
+        return url
+    }
+
+    private func turn(_ url: URL, by transform: CGAffineTransform) throws {
+        guard !transform.isIdentity else { return }
         try NFKMLXVideoFile.blocking {
             let movie = AVMutableMovie(url: url)
             let track = try await movie.loadTracks(withMediaType: .video)[0]
             track.preferredTransform = transform
             try movie.writeHeader(to: url, fileType: .mov, options: .addMovieHeaderToDestination)
         }
-        return url
     }
 
     /// The mean gray level of each quadrant: top-left, top-right, bottom-left, bottom-right.
@@ -81,33 +106,44 @@ final class NFKMLXVideoFileTests: XCTestCase {
     // MARK: Orientation
 
     func testAnUprightClipReadsAsStored() throws {
-        let url = try writeClip(3)
+        let url = try turnedCornerClip(.identity)
         defer { try? FileManager.default.removeItem(at: url) }
         let clip = try NFKMLXVideoFile.read(url)
         XCTAssertEqual(clip.size, CGSize(width: 32, height: 16))
         XCTAssertEqual(brightQuadrant(clip.frames[0]), 0)
     }
 
-    func testARotatedClipReadsAsAPlayerShowsIt() throws {
-        let turns: [(String, CGAffineTransform, CGSize)] = [
-            ("a quarter turn clockwise", CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 16, ty: 0), CGSize(width: 16, height: 32)),
-            ("a half turn", CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 32, ty: 16), CGSize(width: 32, height: 16)),
-            ("a quarter turn counterclockwise", CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 32), CGSize(width: 16, height: 32)),
-            ("a mirror", CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 32, ty: 0), CGSize(width: 32, height: 16)),
-        ]
-        for (name, transform, size) in turns {
-            let url = try writeClip(3, transform: transform)
-            defer { try? FileManager.default.removeItem(at: url) }
-            let clip = try NFKMLXVideoFile.read(url)
-            let reference = try shown(url)
-            XCTAssertEqual(clip.frames.count, 3, name)
-            XCTAssertEqual(clip.size, size, name)
-            XCTAssertEqual(CGSize(width: reference.width, height: reference.height), size, name)
-            XCTAssertEqual(brightQuadrant(clip.frames[0]), brightQuadrant(reference), name)
-            XCTAssertEqual(brightQuadrant(clip.frames[2]), brightQuadrant(reference), "\(name), every frame")
-            let levels = quadrants(clip.frames[0]).sorted()
-            XCTAssertGreaterThan(levels[3] - levels[2], 150, "\(name) keeps the quadrant's edges on the pixel grid")
-        }
+    /// Reads a corner clip turned by `transform` and compares it with AVFoundation's own rendering.
+    private func assertReadsAsShown(_ transform: CGAffineTransform, size: CGSize, file: StaticString = #filePath,
+                                    line: UInt = #line) throws {
+        let url = try turnedCornerClip(transform)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let clip = try NFKMLXVideoFile.read(url)
+        let reference = try shown(url)
+        XCTAssertEqual(clip.frames.count, 3, file: file, line: line)
+        XCTAssertEqual(clip.size, size, file: file, line: line)
+        XCTAssertEqual(CGSize(width: reference.width, height: reference.height), size, file: file, line: line)
+        XCTAssertEqual(brightQuadrant(clip.frames[0]), brightQuadrant(reference), file: file, line: line)
+        XCTAssertEqual(brightQuadrant(clip.frames[2]), brightQuadrant(reference), "every frame", file: file, line: line)
+        let levels = quadrants(clip.frames[0]).sorted()
+        XCTAssertGreaterThan(levels[3] - levels[2], 150, "the quadrant's edges stay on the pixel grid",
+                             file: file, line: line)
+    }
+
+    func testAClipTurnedAQuarterClockwiseReadsAsAPlayerShowsIt() throws {
+        try assertReadsAsShown(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 16, ty: 0), size: CGSize(width: 16, height: 32))
+    }
+
+    func testAClipTurnedHalfwayReadsAsAPlayerShowsIt() throws {
+        try assertReadsAsShown(CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 32, ty: 16), size: CGSize(width: 32, height: 16))
+    }
+
+    func testAClipTurnedAQuarterCounterclockwiseReadsAsAPlayerShowsIt() throws {
+        try assertReadsAsShown(CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 32), size: CGSize(width: 16, height: 32))
+    }
+
+    func testAMirroredClipReadsAsAPlayerShowsIt() throws {
+        try assertReadsAsShown(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 32, ty: 0), size: CGSize(width: 32, height: 16))
     }
 
     // MARK: Length and rate
@@ -170,11 +206,14 @@ final class NFKMLXVideoFileTests: XCTestCase {
     // MARK: Color
 
     func testSaturatedColorsSurviveAWriteAndReadBelowHighDefinition() throws {
-        for color: (UInt8, UInt8, UInt8) in [(255, 0, 0), (30, 180, 159), (0, 0, 255)] {
-            let url = temporaryMovie()
-            defer { try? FileManager.default.removeItem(at: url) }
-            try NFKMLXVideoFile.write([solidFrame(color), solidFrame(color)], framesPerSecond: 30, to: url)
-            let read = centerColor(try NFKMLXVideoFile.read(url).frames[0])
+        let colors: [(UInt8, UInt8, UInt8)] = [(255, 0, 0), (30, 180, 159), (0, 0, 255)]
+        let url = temporaryMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try NFKMLXVideoFile.write(colors.map { solidFrame($0) }, framesPerSecond: 30, to: url)
+        let frames = try NFKMLXVideoFile.read(url).frames
+        XCTAssertEqual(frames.count, colors.count)
+        for (color, frame) in zip(colors, frames) {
+            let read = centerColor(frame)
             let expected = [Int(color.0), Int(color.1), Int(color.2)]
             for channel in 0 ..< 3 {
                 XCTAssertLessThanOrEqual(abs(read[channel] - expected[channel]), 6,
@@ -225,17 +264,14 @@ final class NFKMLXVideoFileTests: XCTestCase {
         let url = temporaryMovie()
         defer { try? FileManager.default.removeItem(at: url) }
         let times = [0, 0.1, 0.15, 0.4, 0.45, 1.0]
-        try NFKMLXVideoFile.write(countingFrames(6), presentationTimes: times, duration: 1.25, to: url)
+        let source = NFKMLXVideoFile.Clip(frames: countingFrames(6), framesPerSecond: 5, presentationTimes: times,
+                                          duration: 1.25)
+        XCTAssertTrue(source.hasUnevenTiming)
+        XCTAssertEqual(try NFKMLXVideoFile.write(source.frames, timedAs: source, to: url), 1.25, accuracy: 1e-3)
         let clip = try NFKMLXVideoFile.read(url)
         XCTAssertTrue(clip.hasUnevenTiming)
-        assertTimes(clip.presentationTimes, times, accuracy: 1e-3)
+        assertTimes(clip.presentationTimes, times, accuracy: 1e-3, "a per-frame write keeps the source's times")
         XCTAssertEqual(clip.duration, 1.25, accuracy: 1e-3)
-
-        let copy = temporaryMovie()
-        defer { try? FileManager.default.removeItem(at: copy) }
-        XCTAssertEqual(try NFKMLXVideoFile.write(clip.frames, timedAs: clip, to: copy), 1.25, accuracy: 1e-3)
-        let rewritten = try NFKMLXVideoFile.read(copy)
-        assertTimes(rewritten.presentationTimes, times, accuracy: 1e-3, "a per-frame rewrite keeps the source's times")
     }
 
     func testAnEvenlyTimedClipIsNotUneven() throws {
