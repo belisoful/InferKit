@@ -41,27 +41,36 @@ enum NFKMLXResembleChunks {
     static func merged(_ chunks: [[Float]], chunkLength: Int, hop: Int, sampleRate: Int, length: Int) -> [Float] {
         guard !chunks.isEmpty else { return [] }
         let overlap = chunkLength - hop
-        var signal = [Float](repeating: 0, count: (chunks.count - 1) * hop + chunkLength)
+        var signal = [Float](repeating: 0, count: length)
         for (index, chunk) in chunks.enumerated() {
-            var padded = chunk + [Float](repeating: 0, count: max(chunkLength - chunk.count, 0))
             var start = index * hop
             if index > 0 {
-                start -= offset(Array(chunks[index - 1].suffix(overlap)), Array(padded.prefix(overlap)), sampleRate: sampleRate)
+                let head = Array(chunk.prefix(overlap)) + [Float](repeating: 0, count: max(overlap - chunk.count, 0))
+                start -= offset(Array(chunks[index - 1].suffix(overlap)), head, sampleRate: sampleRate)
             }
-            for position in 0 ..< overlap {
-                let rise = overlap > 1 ? Float(position) / Float(overlap - 1) : 0
-                if index > 0 {
-                    padded[position] *= rise
+            let fadesIn = index > 0
+            let fadesOut = index < chunks.count - 1 || index == 0
+            // Past the chunk's own samples the padded chunk is zero, and past `length` the result is cut.
+            let first = max(0, -start)
+            let last = min(chunk.count, length - start)
+            guard first < last else { continue }
+            for position in first ..< last {
+                var value = chunk[position]
+                if fadesIn && position < overlap {
+                    value *= Self.rise(position, overlap: overlap)
                 }
-                if index < chunks.count - 1 || index == 0 {
-                    padded[hop + position] *= 1 - rise
+                if fadesOut && position >= hop {
+                    value *= 1 - Self.rise(position - hop, overlap: overlap)
                 }
-            }
-            for position in 0 ..< chunkLength where start + position >= 0 && start + position < signal.count {
-                signal[start + position] += padded[position]
+                signal[start + position] += value
             }
         }
-        return Array(signal.prefix(length))
+        return signal
+    }
+
+    /// `torch.linspace(0, 1, overlap)` at `position`.
+    private static func rise(_ position: Int, overlap: Int) -> Float {
+        overlap > 1 ? Float(position) / Float(overlap - 1) : 0
     }
 
     /// `compute_offset`: the shift, in 5 ms steps, at which the two clips' log-mel spectrograms correlate

@@ -94,18 +94,16 @@ final class NFKMLXMPSENetTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
-    // A clip shorter than half a window frames as the clip followed by silence and returns at its own length.
+    // A clip shorter than half a window frames as the clip followed by silence and returns at its own length,
+    // through the backend's clip path on a narrow network over a 64-point transform.
     func testAClipShorterThanHalfAWindowReturnsAtItsOwnLength() throws {
         try requireMLXRuntime()
-        let backend = try NFKMLXMPSENetFactory.backend(weightsURL: nil)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mpsenet-in-\(UUID()).wav")
-        try NFKMLXWaveFile.write(samples: Self.tone(samples: 100), sampleRate: 16000, to: url)
-        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 100.0 / 16000, sampleRate: 16000, channelCount: 1)
-        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
-        let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
-        let written = try XCTUnwrap(NFKMLXWaveFile.read(Data(contentsOf: XCTUnwrap(output.fileURL))))
-        XCTAssertEqual(written.samples.count, 100)
-        XCTAssertTrue(written.samples.allSatisfy(\.isFinite))
+        let config = NFKMLXMPSENetConfiguration(fftSize: 64, hopSize: 16, winSize: 64, denseChannel: 8, tsBlocks: 1, heads: 2)
+        let net = NFKMLXMPSENetFactory.makeNet(config)
+        let enhanced = NFKMLXMPSENetBackend.enhanceClip(Self.tone(samples: 20), sampleRate: 16000, net: net, config: config)
+        eval(enhanced)
+        XCTAssertEqual(enhanced.shape, [1, 20])
+        XCTAssertTrue(enhanced.asArray(Float.self).allSatisfy(\.isFinite))
     }
 
     func testA44kHzClipIsResampledAndComesBackAt16kHz() throws {

@@ -631,11 +631,16 @@ enum NFKMLXDemucsTrack {
     /// `apply_model`'s triangular weight over one segment, 1 at its middle, so the overlap of two segments
     /// is a linear transition.
     static func weights(segment: Int) -> [Float] {
+        weights(segment: segment, count: segment)
+    }
+
+    /// The first `count` values of ``weights(segment:)``, the part a chunk of `count` samples reads.
+    static func weights(segment: Int, count: Int) -> [Float] {
         let half = segment / 2
-        let rising = stride(from: 1, through: half, by: 1).map { Float($0) }
-        let falling = stride(from: segment - half, to: 0, by: -1).map { Float($0) }
         let peak = Float(segment - half)
-        return (rising + falling).map { $0 / peak }
+        return (0 ..< min(count, segment)).map { index in
+            Float(index < half ? index + 1 : segment - index) / peak
+        }
     }
 
     /// `apply_model` at `split=True`: chunks of `segment` samples every three quarters of a segment, each
@@ -648,7 +653,7 @@ enum NFKMLXDemucsTrack {
         let rows = sources * channels
         var output = [Float](repeating: 0, count: rows * length)
         var weightSum = [Float](repeating: 0, count: length)
-        let weight = weights(segment: segment)
+        let weight = weights(segment: segment, count: min(length, segment))
         let step = max(Int((1 - overlap) * Double(segment)), 1)
 
         for offset in stride(from: 0, to: length, by: step) {

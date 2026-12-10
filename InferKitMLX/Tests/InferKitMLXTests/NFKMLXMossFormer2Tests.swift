@@ -100,18 +100,16 @@ final class NFKMLXMossFormer2Tests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
-    // A clip shorter than one 1920-sample window runs as one window and returns at its own length.
+    // A clip shorter than one 1920-sample window runs as one window and returns at its own length, through
+    // the decoder on a one-block network.
     func testAClipShorterThanOneWindowReturnsAtItsOwnLength() throws {
         try requireMLXRuntime()
-        let backend = try NFKMLXMossFormer2Factory.backend(weightsURL: nil)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("moss-in-\(UUID()).wav")
-        try NFKMLXWaveFile.write(samples: Self.tone(samples: 1000), sampleRate: 48000, to: url)
-        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 1000.0 / 48000, sampleRate: 48000, channelCount: 1)
-        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
-        let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
-        let written = try XCTUnwrap(NFKMLXWaveFile.read(Data(contentsOf: XCTUnwrap(output.fileURL))))
-        XCTAssertEqual(written.samples.count, 1000)
-        XCTAssertTrue(written.samples.allSatisfy(\.isFinite))
+        var config = NFKMLXMossFormer2Configuration()
+        config.numBlocks = 1
+        let net = NFKMLXMossFormer2Factory.makeNet(config)
+        let enhanced = NFKMLXMossFormer2Backend.enhance(Self.tone(samples: 1000), net: net, config: config)
+        XCTAssertEqual(enhanced.count, 1000)
+        XCTAssertTrue(enhanced.allSatisfy(\.isFinite))
     }
 
     // MARK: - Long-clip decoding

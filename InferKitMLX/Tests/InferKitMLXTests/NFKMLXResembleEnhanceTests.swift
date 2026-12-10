@@ -119,41 +119,44 @@ final class NFKMLXResembleEnhanceTests: XCTestCase {
         }
     }
 
+    /// A tone gated on and off at two periods, so its log-mel frames change from one 5 ms step to the next.
     private static func tone(_ count: Int) -> [Float] {
         (0 ..< count).map { index in
             let i = Double(index)
-            return Float(0.4 * sin(0.02 * i) * (1 + 0.5 * sin(0.0007 * i)) + 0.2 * sin(0.11 * i + 1) * sin(0.0011 * i))
+            let first: Double = index % 1300 < 400 ? 1 : 0
+            let second: Double = index % 1700 < 300 ? 0.7 : 0
+            return Float(0.3 * sin(0.3 * i) * (0.05 + first + second) + 0.1 * sin(1.1 * i + 1))
         }
     }
 
-    // `compute_offset` against the reference: a second region starting `shift` samples before the first is
-    // found at that shift, to the 5 ms (220-sample) resolution of its log-mel frames.
+    // `compute_offset` against the reference at 16 kHz: a second region starting `shift` samples before the
+    // first is found at that shift, to the 5 ms (80-sample) resolution of its log-mel frames.
     func testTheOffsetFindsTheShiftBetweenTwoRegions() throws {
         try requireMLXRuntime()
-        let tone = Self.tone(200_000)
-        let base = 60_000
-        for (shift, expected) in [(0, 0), (220, 220), (660, 660), (-440, -440), (100, 0)] {
-            let first = Array(tone[base ..< base + 44_100])
-            let second = Array(tone[(base - shift) ..< (base - shift + 44_100)])
-            XCTAssertEqual(NFKMLXResembleChunks.offset(first, second, sampleRate: 44_100), expected, "shift \(shift)")
+        let tone = Self.tone(20_000)
+        let base = 6_000
+        for (shift, expected) in [(0, 0), (80, 80), (240, 240), (-160, -160), (20, 0), (-20, 0)] {
+            let first = Array(tone[base ..< base + 4_000])
+            let second = Array(tone[(base - shift) ..< (base - shift + 4_000)])
+            XCTAssertEqual(NFKMLXResembleChunks.offset(first, second, sampleRate: 16_000), expected, "shift \(shift)")
         }
     }
 
-    // `merge_chunks` against the reference: three 3 s chunks sharing 1 s, each at its own gain, the last
-    // short, joined by the aligned crossfade.
+    // `merge_chunks` against the reference at 16 kHz: three 1 s chunks sharing a quarter second, each at its
+    // own gain, the last short, joined by the aligned crossfade.
     func testChunksMergeAsTheReferenceMergesThem() throws {
         try requireMLXRuntime()
-        let chunkLength = 3 * 44_100, hop = chunkLength - 44_100, total = 2 * hop + 30_000
+        let chunkLength = 16_000, hop = 12_000, total = 2 * hop + 3_000
         let signal = Self.tone(total)
         let chunks = stride(from: 0, to: total, by: hop).enumerated().map { index, start in
             signal[start ..< min(start + chunkLength, total)].map { $0 * (1 + 0.1 * Float(index)) }
         }
         XCTAssertEqual(chunks.count, 3)
-        let merged = NFKMLXResembleChunks.merged(chunks, chunkLength: chunkLength, hop: hop, sampleRate: 44_100, length: total)
+        let merged = NFKMLXResembleChunks.merged(chunks, chunkLength: chunkLength, hop: hop, sampleRate: 16_000, length: total)
         XCTAssertEqual(merged.count, total)
-        XCTAssertEqual(merged.reduce(0) { $0 + Double($1) }, -1.71068, accuracy: 1e-3)
-        let picks = [0, hop - 1, hop, hop + 100, hop + 22_050, hop + 44_099, chunkLength, 2 * hop + 10, 2 * hop + 20_000, total - 1]
-        let expected: [Float] = [0, -0.150200, -0.151610, 0.104554, -0.057700, 0.319104, 0.312213, 0.019654, 0.023413, -0.039735]
+        XCTAssertEqual(merged.reduce(0) { $0 + Double($1) }, 3.38618, accuracy: 1e-3)
+        let picks = [0, hop - 1, hop, hop + 100, hop + 2_000, hop + 3_999, chunkLength, 2 * hop + 10, 2 * hop + 2_000, total - 1]
+        let expected: [Float] = [0.084147, -0.369005, -0.134827, -0.231396, 0.087875, -0.139990, 0.101461, 0.088994, 0.033396, 0.119971]
         for (pick, value) in zip(picks, expected) {
             XCTAssertEqual(merged[pick], value, accuracy: 1e-5, "at \(pick)")
         }

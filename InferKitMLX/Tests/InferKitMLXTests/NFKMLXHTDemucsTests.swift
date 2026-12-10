@@ -151,9 +151,8 @@ final class NFKMLXHTDemucsTests: XCTestCase {
     // separation of those channels, which the file's mono mix does not give.
     func testAStereoFileIsSeparatedFromItsOwnChannels() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 8192, sampleRate: 44100)
-        var configuration = Self.tinyConfiguration()
-        configuration.trainingSamples = 8192
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 3000, sampleRate: 44100)
+        let configuration = Self.segmentedConfiguration()
         let net = NFKMLXHTDemucs.makeNet(configuration)
         let result = try NFKMLXHTDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
@@ -181,9 +180,8 @@ final class NFKMLXHTDemucsTests: XCTestCase {
     // with the track around it, blended by the triangular weight.
     func testATrackLongerThanTheTrainingSegmentIsSeparatedInSegments() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 20000, sampleRate: 44100)
-        var configuration = Self.tinyConfiguration()
-        configuration.trainingSamples = 8192
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 10000, sampleRate: 44100)
+        let configuration = Self.segmentedConfiguration()
         let net = NFKMLXHTDemucs.makeNet(configuration)
         let result = try NFKMLXHTDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
@@ -192,13 +190,13 @@ final class NFKMLXHTDemucsTests: XCTestCase {
             forwards.append(mix.dim(1))
             return net.separate(mix, padsToTrainingSegment: false)
         }
-        XCTAssertEqual(forwards, [8192, 8192, 8192, 8192], "segments start at 0, 6144, 12288, and 18432")
+        XCTAssertEqual(forwards, [4096, 4096, 4096, 4096], "segments start at 0, 3072, 6144, and 9216")
         for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
             let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
             let url = try XCTUnwrap(stem.fileURL)
             defer { try? FileManager.default.removeItem(at: url) }
             let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
-            XCTAssertEqual(written.count, 2 * 20000)
+            XCTAssertEqual(written.count, 2 * 10000)
             XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written, stems.interleaved(source: index)), 2.0 / 32767, name)
         }
     }
@@ -213,6 +211,15 @@ final class NFKMLXHTDemucsTests: XCTestCase {
         configuration.transformerHeads = 2
         configuration.transformerHidden = 64
         configuration.trainingSamples = 8192
+        return configuration
+    }
+
+    /// ``tinyConfiguration()`` over a 4096-sample training segment and two bottleneck layers, for the
+    /// tests that run the segmented separation several times.
+    static func segmentedConfiguration() -> NFKMLXHTDemucsConfiguration {
+        var configuration = tinyConfiguration()
+        configuration.trainingSamples = 4096
+        configuration.transformerLayers = 2
         return configuration
     }
 

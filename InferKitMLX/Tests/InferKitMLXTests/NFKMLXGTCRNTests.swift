@@ -88,14 +88,14 @@ final class NFKMLXGTCRNTests: XCTestCase {
         try requireMLXRuntime()
         let config = NFKMLXGTCRNConfiguration()
         let net = NFKMLXGTCRNFactory.makeNet(config)
-        let wave = NFKMLXWaveFile.data(samples: Self.tone(samples: 24000, sampleRate: 48000), sampleRate: 48000)
+        let wave = NFKMLXWaveFile.data(samples: Self.tone(samples: 4800, sampleRate: 48000), sampleRate: 48000)
         let result = try NFKMLXGTCRNBackend(net: net, config: config, identifier: "gtcrn-test")
             .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
         let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
         let url = try XCTUnwrap(asset.fileURL)
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertEqual(asset.sampleRate, 16000)
-        XCTAssertEqual(asset.durationSeconds, 0.5, accuracy: Double(config.hopSize) / 16000)
+        XCTAssertEqual(asset.durationSeconds, 0.1, accuracy: Double(config.hopSize) / 16000)
 
         let matched = NFKMLXAudioRate.matched(try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples, from: 48000, to: 16000)
         let enhanced = NFKMLXGTCRNBackend.enhance(matched, net: net, config: config)
