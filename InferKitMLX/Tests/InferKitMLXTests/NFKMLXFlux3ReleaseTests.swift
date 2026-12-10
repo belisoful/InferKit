@@ -1,0 +1,243 @@
+//
+//  NFKMLXFlux3ReleaseTests.swift
+//  InferKitMLXTests
+//
+//  FLUX 3 Image Klein on its released weights: each transformer at bfloat16 against diffusers at bfloat16
+//  (`run_reference.py flux3_real`), the distilled transformer cut to 2+2+2 blocks at float32
+//  (`flux3_real_truncated`), the text conditioning against the LoRA trainer's own encoder call
+//  (`flux3_text_real`), the autoencoder and latent codec (`flux2_vae_real` on the release's `vae/`), and the
+//  facade and prompt upsampler end to end. Runs where the validation store holds the releases
+//  (IK_VAL_FLUX3_KLEIN_ROOT, IK_VAL_FLUX3_KLEIN_BASE_ROOT, IK_VAL_FLUX3_KLEIN_PUP) and their records.
+//
+
+import XCTest
+import InferKit
+import MLX
+import MLXNN
+@testable import InferKitMLX
+
+final class NFKMLXFlux3ReleaseTests: XCTestCase {
+
+    private let config = NFKMLXValidationConfig.environment
+
+    override func tearDown() {
+        NFKMLXGPU.clearCache()
+        super.tearDown()
+    }
+
+    private func requireMLXRuntime() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+    }
+
+    private func cosine(_ a: MLXArray, _ b: MLXArray) -> Double {
+        let x = a.reshaped([-1]).asType(.float32).asArray(Float.self).map(Double.init)
+        let y = b.reshaped([-1]).asType(.float32).asArray(Float.self).map(Double.init)
+        var dot = 0.0, nx = 0.0, ny = 0.0
+        for i in 0 ..< min(x.count, y.count) {
+            dot += x[i] * y[i]; nx += x[i] * x[i]; ny += y[i] * y[i]
+        }
+        return (nx > 0 && ny > 0) ? dot / (nx.squareRoot() * ny.squareRoot()) : 0
+    }
+
+    private func release(_ key: String) throws -> URL {
+        guard let path = config[key], FileManager.default.fileExists(atPath: path) else {
+            throw XCTSkip("set \(key)")
+        }
+        return URL(fileURLWithPath: path)
+    }
+
+    private func record(_ key: String, _ oracle: String) throws -> [String: MLXArray] {
+        guard let path = config[key], FileManager.default.fileExists(atPath: path) else {
+            throw XCTSkip("set \(key) (run_reference.py \(oracle))")
+        }
+        return try MLX.loadArrays(url: URL(fileURLWithPath: path))
+    }
+
+    private func velocity(_ net: NFKMLXFlux3TransformerNet, _ arrays: [String: MLXArray], _ dtype: DType) throws -> MLXArray {
+        func input(_ key: String) throws -> MLXArray { try XCTUnwrap(arrays[key], "the record has no \(key)") }
+        let output = net(try input("hidden_states").asType(dtype), encoderHidden: try input("encoder_hidden_states").asType(dtype),
+                         timestep: try input("timestep").asType(dtype), imageIds: try input("img_ids"),
+                         textIds: try input("txt_ids"), conditionHidden: try input("image_cond_hidden_states").asType(dtype),
+                         conditionIds: try input("image_cond_ids"),
+                         targetTimestep: arrays["target_timestep"].map { $0.asType(dtype) }).asType(.float32)
+        eval(output)
+        return output
+    }
+
+    private func assertTransformerMatches(recordKey: String, releaseKey: String, name: String, flowMap: Bool) throws {
+        try requireMLXRuntime()
+        let arrays = try record(recordKey, "flux3_real --checkpoint <transformer dir>")
+        let directory = try release(releaseKey).appendingPathComponent("transformer")
+        let configuration = try NFKMLXFlux3TransformerNet.configuration(
+            fromHuggingFace: directory.appendingPathComponent("config.json"))
+        XCTAssertEqual(configuration.flowMap, flowMap)
+        XCTAssertEqual(arrays["target_timestep"] != nil, flowMap)
+        let net = NFKMLXFlux3TransformerNet(configuration)
+        try NFKMLXFlux3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint)
+        let similarity = cosine(try velocity(net, arrays, .bfloat16), try XCTUnwrap(arrays["output"]))
+        print("VALIDATION PARITY \(name): velocity cosine \(similarity)")
+        XCTAssertGreaterThan(similarity, 0.99, "the released transformer matches the reference at bfloat16")
+    }
+
+    func testDistilledTransformerMatchesTheReferenceOnReleasedWeights() throws {
+        try assertTransformerMatches(recordKey: "IK_PARITY_FLUX3_REAL", releaseKey: "IK_VAL_FLUX3_KLEIN_ROOT",
+                                     name: "flux3-klein-real", flowMap: true)
+    }
+
+    func testBaseTransformerMatchesTheReferenceOnReleasedWeights() throws {
+        try assertTransformerMatches(recordKey: "IK_PARITY_FLUX3_BASE_REAL", releaseKey: "IK_VAL_FLUX3_KLEIN_BASE_ROOT",
+                                     name: "flux3-klein-base-real", flowMap: false)
+    }
+
+    /// The distilled transformer cut to two blocks of each mode and two single blocks, at float32, where the whole
+    /// transformer's 22 GB does not fit beside the reference. The cut keeps every tensor the geometry adds and
+    /// drops repeated depth.
+    func testDistilledCutMatchesTheReferenceAtFloat32OnReleasedWeights() throws {
+        try requireMLXRuntime()
+        let arrays = try record("IK_PARITY_FLUX3_REAL_TRUNCATED", "flux3_real_truncated --checkpoint <transformer dir>")
+        let directory = try release("IK_VAL_FLUX3_KLEIN_ROOT").appendingPathComponent("transformer")
+        var configuration = try NFKMLXFlux3TransformerNet.configuration(
+            fromHuggingFace: directory.appendingPathComponent("config.json"))
+        configuration.numLayers = 2
+        configuration.numSingleLayers = 2
+        func kept(_ key: String) -> String? {
+            var rest = Substring(key)
+            if rest.hasPrefix("mode_blocks.") {
+                rest = rest.dropFirst("mode_blocks.".count).drop { $0 != "." }.dropFirst()
+            } else if rest.hasPrefix("txt_mode_blocks.") {
+                rest = rest.dropFirst("txt_mode_blocks.".count)
+            } else if rest.hasPrefix("single_transformer_blocks.") {
+                rest = rest.dropFirst("single_transformer_blocks.".count)
+            } else {
+                return key
+            }
+            return (Int(rest.prefix { $0.isNumber }) ?? .max) < 2 ? key : nil
+        }
+        func output(_ precision: NFKMLXWeightPrecision, _ dtype: DType) throws -> MLXArray {
+            let net = NFKMLXFlux3TransformerNet(configuration)
+            try NFKMLXWeights.apply(try NFKMLXReleaseWeights.materializedArrays(
+                inDirectory: directory, precision: precision, remap: kept), to: net, verifyShapes: true)
+            defer { NFKMLXGPU.clearCache() }
+            return try velocity(net, arrays, dtype)
+        }
+        let referenceF32 = try XCTUnwrap(arrays["output"]), referenceBF16 = try XCTUnwrap(arrays["output_bf16"])
+        let float32 = cosine(try output(.float32, .float32), referenceF32)
+        let mineBF16 = try output(.checkpoint, .bfloat16)
+        let bf16AgainstBF16 = cosine(mineBF16, referenceBF16)
+        let bf16AgainstF32 = cosine(mineBF16, referenceF32)
+        let referenceFloor = cosine(referenceBF16, referenceF32)
+        print("VALIDATION PARITY flux3-klein-cut (2+2+2 blocks, released weights): float32 \(float32); bfloat16 "
+              + "against the reference's bfloat16 \(bf16AgainstBF16), against its float32 \(bf16AgainstF32); the "
+              + "reference's own bfloat16 against its float32 \(referenceFloor)")
+        XCTAssertGreaterThan(float32, 0.9999, "at float32 the released geometry matches the reference")
+        XCTAssertLessThanOrEqual(1 - bf16AgainstF32, 2 * (1 - referenceFloor),
+                                 "the bfloat16 run stays within twice the reference's own bfloat16 distance")
+    }
+
+    func testAutoencoderMatchesTheReferenceOnReleasedWeights() throws {
+        try requireMLXRuntime()
+        let arrays = try record("IK_PARITY_FLUX3_VAE_REAL", "flux2_vae_real --checkpoint <flux3 vae dir>")
+        let directory = try release("IK_VAL_FLUX3_KLEIN_ROOT").appendingPathComponent("vae")
+        func channelsLast(_ x: MLXArray) -> MLXArray { x.transposed(0, 2, 3, 1) }
+        let vae = NFKMLXSDAutoencoder(configuration: .flux2)
+        try NFKMLXStableDiffusionModels.loadVAEWeights(
+            into: vae, from: directory.appendingPathComponent("diffusion_pytorch_model.safetensors"), precision: .checkpoint)
+        let codec = try NFKMLXFlux2LatentCodec.codec(fromReleaseDirectory: directory, precision: .checkpoint)
+        func compare(_ name: String, _ mine: MLXArray, _ key: String, channelsLast last: Bool = true) throws -> Double {
+            eval(mine)
+            let reference = try XCTUnwrap(arrays[key])
+            let similarity = cosine(mine, last ? channelsLast(reference) : reference)
+            print("SEAM flux3-vae-real \(name): cosine \(similarity)")
+            XCTAssertGreaterThan(similarity, 0.9999, "\(name) matches the reference")
+            return similarity
+        }
+        let (mean, _) = vae.encode(channelsLast(try XCTUnwrap(arrays["pixels"])))
+        let latent = try compare("latent", mean, "latent")
+        _ = try compare("whitened latent", codec.whiten(codec.patchify(mean)), "whitened")
+        let tokens = codec.encode(latent: mean)
+        _ = try compare("packed tokens", tokens, "packed", channelsLast: false)
+        let restored = codec.decode(tokens: tokens, height: mean.dim(1) / codec.patch, width: mean.dim(2) / codec.patch)
+        let decoded = try compare("decoded image", vae.decode(restored), "decoded")
+        print("VALIDATION PARITY flux3-vae-real: latent cosine \(latent), decode cosine \(decoded)")
+    }
+
+    /// The prompt path on the released Qwen3-VL 4B: the facade's own template, tokenizer, padding, and layer
+    /// read, against the trainer's `get_qwen3vl_prompt_embeds`, at float32 and at the bfloat16 the release
+    /// ships and the pipeline loads.
+    func testTextConditioningMatchesTheReferenceOnReleasedWeights() throws {
+        try requireMLXRuntime()
+        let arrays = try record("IK_PARITY_FLUX3_TEXT_REAL", "flux3_text_real --checkpoint <release root>")
+        let encoderDirectory = try release("IK_VAL_FLUX3_KLEIN_ROOT").appendingPathComponent("text_encoder")
+        let tokenizer = try XCTUnwrap(NFKMLXLanguage.releaseTokenizer(inDirectory: encoderDirectory))
+        let template = NFKMLXFlux3.chatTemplate(inDirectory: encoderDirectory)
+        XCTAssertNotNil(template, "the release carries a chat template")
+        func facade(_ precision: NFKMLXWeightPrecision) -> NFKMLXFlux3 {
+            NFKMLXFlux3(resident: false, loadTextEncoder: {
+                NFKMLXFlux3TextEncoder(decoder: try NFKMLXQwen3VL.decoder(directoryURL: encoderDirectory, precision: precision,
+                                                                         residency: .resident, streams: false))
+            }, loadPipeline: { throw NFKMLXError.unsupportedConfiguration("the text path reads no transformer") },
+            tokenizer: tokenizer, chatTemplate: template, isFlowMap: true, steps: 16, guidance: 1, alpha: 6.93)
+        }
+        var lowest = (float32: 1.0, bfloat16: 1.0)
+        for (precision, label) in [(NFKMLXWeightPrecision.float32, "float32"), (.checkpoint, "bfloat16")] {
+            let flux = facade(precision)
+            var index = 0
+            while let promptBytes = arrays["prompt.\(index)"] {
+                let prompt = String(decoding: promptBytes.asArray(UInt8.self), as: UTF8.self)
+                let referenceIds = try XCTUnwrap(arrays["input_ids.\(index)"]).asArray(Int32.self).map(Int.init)
+                let real = try XCTUnwrap(arrays["attention_mask.\(index)"]).asArray(Int32.self).filter { $0 != 0 }.count
+                XCTAssertEqual(try flux.tokens(forPrompt: prompt), Array(referenceIds.prefix(real)), "prompt \(index)")
+                let embedding = try flux.encode(prompt: prompt)
+                let reference = try XCTUnwrap(arrays["embedding_\(label).\(index)"])
+                XCTAssertEqual(embedding.dim(1), reference.dim(0), "padded to the reference's window")
+                let similarity = cosine(embedding, reference)
+                print("VALIDATION PARITY flux3-text-real \(label) prompt \(index) (\(real) tokens): cosine \(similarity)")
+                if label == "float32" {
+                    lowest.float32 = min(lowest.float32, similarity)
+                    XCTAssertGreaterThan(similarity, 0.9999, "prompt \(index) at float32")
+                } else {
+                    lowest.bfloat16 = min(lowest.bfloat16, similarity)
+                    let floor = cosine(reference, try XCTUnwrap(arrays["embedding_float32.\(index)"]))
+                    let againstF32 = cosine(embedding, try XCTUnwrap(arrays["embedding_float32.\(index)"]))
+                    print("  the reference's own bfloat16 against its float32 \(floor); ours against its float32 \(againstF32)")
+                    XCTAssertLessThanOrEqual(1 - againstF32, 2 * (1 - floor), "prompt \(index) at bfloat16")
+                }
+                index += 1
+            }
+            XCTAssertGreaterThan(index, 0, "the record carries prompts")
+            NFKMLXGPU.clearCache()
+        }
+        print("VALIDATION PARITY flux3-text-real: lowest float32 \(lowest.float32), lowest bfloat16 \(lowest.bfloat16)")
+    }
+
+    /// The distilled release end to end through its public factory, staged: a 256-pixel image in its 16 steps.
+    func testTheDistilledReleaseDrawsAnImage() throws {
+        try requireMLXRuntime()
+        let flux = try NFKMLXFlux3.flux3(directoryURL: try release("IK_VAL_FLUX3_KLEIN_ROOT"))
+        XCTAssertTrue(flux.isFlowMap)
+        XCTAssertEqual(flux.steps, 16)
+        let image = try flux.image(forPrompt: "a red fox in the snow", negativePrompt: nil, width: 256, height: 256,
+                                   seed: 0, references: [], referenceImages: [], boxes: [])
+        eval(image)
+        XCTAssertEqual(image.shape, [1, 256, 256, 3])
+        let values = image.asType(.float32)
+        XCTAssertFalse(isNaN(values).any().item(Bool.self), "no NaN")
+        let spread = values.variance().item(Float.self)
+        print("VALIDATION RELEASE flux3-klein 256px: pixel variance \(spread)")
+        XCTAssertGreaterThan(spread, 1e-3, "a picture, not a flat field")
+    }
+
+    /// The release's prompt upsampler captions a text-to-image request and stops on the release's own end of turn.
+    func testThePromptUpsamplerCaptionsARequest() throws {
+        try requireMLXRuntime()
+        let directory = try release("IK_VAL_FLUX3_KLEIN_PUP")
+        let upsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: directory)
+        defer { upsampler.releaseResources() }
+        let caption = try upsampler.upsampledPrompt(task: "t2i", text: "a red fox in the snow", references: [])
+        print("VALIDATION RELEASE flux3-pup caption (\(caption.count) characters): \(caption.prefix(400))")
+        XCTAssertFalse(caption.isEmpty)
+        XCTAssertFalse(caption.contains("<|im_end|>") || caption.contains("<|endoftext|>"), "the stop is not emitted")
+        XCTAssertFalse(caption.contains("<think>"), "thinking is off")
+    }
+}

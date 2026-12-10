@@ -25744,6 +25744,16 @@ def run_flux2(image):
     return output.contiguous()                                             # [B, img_seq, out_channels]
 
 
+def _keep_in_float32(model):
+    """`model` with the modules its class lists under `_keep_in_fp32_modules` widened to float32, the placement
+    `from_pretrained(torch_dtype=torch.bfloat16)` gives a release; `_randomized`'s bf16 cast rounds them with
+    the rest. The values stay the rounded ones."""
+    for name, module in model.named_modules():
+        if any(kept in name.split(".") for kept in (type(model)._keep_in_fp32_modules or [])):
+            module.float()
+    return model
+
+
 def _flux3_image_ids(height, width, scale=0.5, l=0):
     """The FLUX 3 pipeline's image ids: (0, row * scale, column * scale, l)."""
     ids = torch.cartesian_prod(torch.arange(1), torch.arange(height), torch.arange(width),
@@ -25770,11 +25780,11 @@ def run_flux3(image):
                     attention_head_dim=8, num_attention_heads=2, joint_attention_dim=24,
                     timestep_channels=16, mlp_ratio=3.0, axes_dims_rope=(2, 2, 2, 2), rope_theta=10000,
                     eps=1e-6)
-    model = _randomized(Flux3Transformer2DModel(**geometry, flow_map=True), seed=37)
+    model = _keep_in_float32(_randomized(Flux3Transformer2DModel(**geometry, flow_map=True), seed=37))
     base = Flux3Transformer2DModel(**geometry, flow_map=False)
     base.load_state_dict({k: v for k, v in model.state_dict().items()
                           if not k.startswith("target_timestep_embedder.")})
-    base.eval().to(next(model.parameters()).dtype)
+    base = _keep_in_float32(base.eval().to(next(model.parameters()).dtype))
     dtype = next(model.parameters()).dtype
 
     generator = torch.Generator().manual_seed(9)
@@ -25825,6 +25835,132 @@ def run_flux3(image):
         extra[f"w::{key}"] = value.float().contiguous()
     globals()["_extra"] = extra
     return f(output)                                                      # [B, img_seq, in_channels]
+
+
+def _flux3_real_inputs(config, dtype):
+    """Inputs for the released FLUX 3 transformer: a 2x2 image grid, one 1x2 reference, 8 text tokens, the
+    timestep 0.7 and, for a flow map, the target 0.4. Drawn at float32 and rounded to bfloat16, so every
+    precision starts from the same values."""
+    generator = torch.Generator().manual_seed(8)
+    lh, lw, txt = 2, 2, 8
+    hidden = torch.randn(1, lh * lw, config["in_channels"], generator=generator).to(torch.bfloat16).to(dtype)
+    encoder = torch.randn(1, txt, config["joint_attention_dim"], generator=generator).to(torch.bfloat16).to(dtype)
+    references = torch.randn(1, 2, config["cond_in_channels"], generator=generator).to(torch.bfloat16).to(dtype)
+    inputs = dict(hidden_states=hidden, encoder_hidden_states=encoder, timestep=torch.tensor([0.7], dtype=dtype),
+                  img_ids=_flux3_image_ids(lh, lw), image_cond_hidden_states=references,
+                  image_cond_ids=_flux3_image_ids(1, 2, l=-1),
+                  txt_ids=torch.cartesian_prod(torch.arange(1), torch.arange(1), torch.arange(1),
+                                               torch.arange(txt)).float())
+    if config["flow_map"]:
+        inputs["target_timestep"] = torch.tensor([0.4], dtype=dtype)
+    return inputs
+
+
+def _flux3_record(inputs):
+    return {key: value.float().clone().contiguous() for key, value in inputs.items()}
+
+
+def run_flux3_real(image, checkpoint):
+    """The FLUX 3 Image Klein transformer velocity on the RELEASED weights at bfloat16, the precision they ship
+    in, from diffusers' `Flux3Transformer2DModel`. `--checkpoint` is a release's `transformer/` directory (the
+    distilled flow map or the base). 5.55B parameters, 11.1 GB. The inputs are `_flux3_real_inputs`: only the
+    weights are large. Runs under the `flux3` oracle env. `image` unused.
+    """
+    from diffusers import Flux3Transformer2DModel
+
+    model = Flux3Transformer2DModel.from_pretrained(checkpoint, torch_dtype=torch.bfloat16).eval()
+    inputs = _flux3_real_inputs(model.config, torch.bfloat16)
+    with torch.no_grad():
+        output = model(**inputs, return_dict=False)[0]
+    globals()["_extra"] = _flux3_record(inputs)
+    return output.float().clone().contiguous()
+
+
+def run_flux3_real_truncated(image, checkpoint):
+    """A released FLUX 3 transformer cut to its first two blocks of each mode and first two single blocks, at
+    float32 and at bfloat16, on the released weights and `_flux3_real_inputs`.
+
+    `--checkpoint` is a release's `transformer/` directory. The whole transformer is 22 GB at float32; the cut
+    keeps every tensor specific to the geometry (the 20480-wide text projection, the embedders, the per-mode
+    modulations, the output head) and drops only repeated depth. Only the kept tensors are read, through
+    `safe_open`. The record carries the float32 output, the same cut at bfloat16 (`output_bf16`, the
+    reference's own precision gap at this depth), and the inputs. Runs under the `flux3` oracle env. `image`
+    unused.
+    """
+    import json
+    from diffusers import Flux3Transformer2DModel
+    from safetensors import safe_open
+
+    config = json.load(open(os.path.join(checkpoint, "config.json")))
+    config = {k: v for k, v in config.items() if not k.startswith("_")}
+    config.update(num_layers=2, num_single_layers=2)
+    model = Flux3Transformer2DModel(**config).eval()
+    wanted = set(model.state_dict())
+    state = {}
+    for name in sorted(os.listdir(checkpoint)):
+        if name.endswith(".safetensors"):
+            with safe_open(os.path.join(checkpoint, name), framework="pt") as f:
+                for key in f.keys():
+                    if key in wanted:
+                        state[key] = f.get_tensor(key).float()
+    model.load_state_dict(state, strict=True)
+    inputs = _flux3_real_inputs(config, torch.float32)
+
+    def run(dtype):
+        cast = {k: (v.to(dtype) if k not in ("img_ids", "txt_ids", "image_cond_ids") else v) for k, v in inputs.items()}
+        with torch.no_grad():
+            return model.to(dtype)(**cast, return_dict=False)[0].float()
+
+    output_f32 = run(torch.float32)
+    output_bf16 = run(torch.bfloat16)
+    a, b = output_f32.flatten().double(), output_bf16.flatten().double()
+    print(f"  the reference's own bfloat16 against its float32 on the cut: {float(a @ b / a.norm() / b.norm()):.10f}")
+    extra = _flux3_record(inputs)
+    extra["output_bf16"] = output_bf16.clone().contiguous()
+    globals()["_extra"] = extra
+    return output_f32.clone().contiguous()
+
+
+def run_flux3_text_real(image, checkpoint):
+    """FLUX 3 Image Klein's text conditioning on the RELEASED Qwen3-VL 4B encoder, from the diffusers LoRA
+    trainer's own `get_qwen3vl_prompt_embeds` (the trainer at `IK_FLUX3_TRAINER`), which mirrors the pipeline's
+    text step: the chat template, the right padding to a multiple of 80, the pads' position ids set to 1, and
+    layers 4, 8, ..., 32 stacked per token. `--checkpoint` is the release ROOT (`text_encoder/` holds the
+    encoder and its tokenizer). The encoder runs at float32 (17.6 GB) and then at bfloat16, the precision it
+    ships and the pipeline loads; both are recorded per prompt with the padded ids and the mask. Runs under the
+    `flux3` oracle env. `image` unused.
+    """
+    import importlib.util
+    from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
+
+    spec = importlib.util.spec_from_file_location("flux3_trainer", os.environ["IK_FLUX3_TRAINER"])
+    trainer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trainer)
+    directory = os.path.join(checkpoint, "text_encoder")
+    processor = AutoProcessor.from_pretrained(directory)
+    encoder = Qwen3VLForConditionalGeneration.from_pretrained(directory, torch_dtype=torch.float32).eval()
+    layers = [4, 8, 12, 16, 20, 24, 28, 32]
+    prompts = ["a red fox in the snow",
+               "A weathered lighthouse on a basalt cliff at dusk, waves breaking below, gulls circling the lamp, "
+               "and a narrow stair cut into the rock leading down to a wooden jetty."]
+    extra = {}
+    for precision in ("float32", "bfloat16"):
+        encoder = encoder.to(getattr(torch, precision))
+        for index, prompt in enumerate(prompts):
+            embedding = trainer.get_qwen3vl_prompt_embeds(encoder, processor, prompt, "cpu", torch.float32,
+                                                          layers, 512)
+            extra[f"embedding_{precision}.{index}"] = embedding[0].float().clone().contiguous()
+    for index, prompt in enumerate(prompts):
+        text = processor.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False,
+                                             add_generation_prompt=True)
+        window = extra[f"embedding_float32.{index}"].shape[0]
+        encoded = processor.tokenizer(text, return_tensors="pt", padding="max_length", padding_side="right",
+                                      truncation=True, max_length=window)
+        extra[f"prompt.{index}"] = torch.tensor(list(prompt.encode()), dtype=torch.uint8)
+        extra[f"input_ids.{index}"] = encoded["input_ids"][0].to(torch.int32).contiguous()
+        extra[f"attention_mask.{index}"] = encoded["attention_mask"][0].to(torch.int32).contiguous()
+    globals()["_extra"] = extra
+    return extra["embedding_float32.0"].clone()
 
 
 def run_flux2_real(image, checkpoint):
@@ -26892,7 +27028,7 @@ def run_flux3_scheduler(image):
 def run_flux3_lora(image):
     """diffusers' FLUX 3 Image Klein LoRA objective, from the trainer itself
     (`examples/dreambooth/train_dreambooth_lora_flux3_klein.py`, its path in `IK_FLUX3_TRAINER`), under the
-    `wantrain-finetrainers` env: a tiny random base `Flux3Transformer2DModel` adapted with the trainer's
+    `flux3` oracle env (torch 2.15, diffusers 0.42.1, transformers 5.22.1, peft 0.21.2, no torchao): a tiny random base `Flux3Transformer2DModel` adapted with the trainer's
     `LoraConfig` (rank 2, alpha 4, `init_lora_weights="gaussian"`, its default `target_modules`), the up
     projections then drawn non-zero; `FlowMatchEulerDiscreteScheduler(shift=FLOW_SHIFT,
     use_dynamic_shifting=False)`; the trainer's step on a batch of two (its `patchify_latents`, the batch-norm
@@ -27512,7 +27648,7 @@ MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_ll
           "rope_scaling": run_rope_scaling, "silero_vad": run_silero_vad, "dac": run_dac,
           "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
           "gemma4_shared_kv": run_gemma4_shared_kv}
-CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
+CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_text_real": run_flux3_text_real, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
                      "swinir": run_swinir,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
                      "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
