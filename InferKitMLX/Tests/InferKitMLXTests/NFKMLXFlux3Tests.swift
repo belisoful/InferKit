@@ -140,4 +140,115 @@ final class NFKMLXFlux3Tests: XCTestCase {
         try compare("base velocity with two references", guided, "base")
         print("VALIDATION PARITY flux3: velocity cosine \(cosine(output, try value("output")))")
     }
+
+    func testTextEncodingMatchesTheReference() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_FLUX3_TEXT"], FileManager.default.fileExists(atPath: path) else {
+            throw XCTSkip("set IK_PARITY_FLUX3_TEXT (run_reference.py flux3_text)")
+        }
+        let arrays = try MLX.loadArrays(url: URL(fileURLWithPath: path))
+        let ids = try XCTUnwrap(arrays["input_ids"]).asArray(Int32.self)
+        let mask = try XCTUnwrap(arrays["attention_mask"]).asArray(Int32.self)
+        var geometry = NFKMLXLanguageConfiguration(
+            hiddenSize: 32, layerCount: 4, headCount: 4, keyValueHeadCount: 2, headDimensions: 8,
+            intermediateSize: 64, vocabularySize: 128, ropeTheta: 5_000_000, rmsEpsilon: 1e-6,
+            tiesWordEmbeddings: true, normalizesQueryAndKey: true, attentionBias: false)
+        geometry.modelType = "qwen3_vl_text"
+        let decoder = NFKMLXLanguageNet(geometry)
+        let prefix = "w::model.language_model."
+        try NFKMLXWeights.apply(arrays.compactMap { key, value in
+            key.hasPrefix(prefix) ? ("model." + key.dropFirst(prefix.count), value) : nil
+        }, to: decoder)
+
+        let real = mask.filter { $0 != 0 }.count
+        let encoder = NFKMLXFlux3TextEncoder(decoder: decoder, layers: [1, 2, 3], padMultiple: 8, maxLength: 8192,
+                                             padId: Int(ids[ids.count - 1]))
+        XCTAssertEqual(encoder.paddedLength(forTokenCount: real), ids.count)
+        let embedded = encoder.encode(tokens: ids.prefix(real).map(Int.init))
+        let similarity = cosine(embedded, try XCTUnwrap(arrays["embedding"]))
+        let control = cosine(embedded, try XCTUnwrap(arrays["embedding_default_positions"]))
+        print("SEAM flux3-text default-positions control: cosine \(control)")
+        print("VALIDATION PARITY flux3-text: conditioning cosine \(similarity)")
+        XCTAssertEqual(embedded.dim(1), ids.count, "the window is padded to the pad multiple")
+        XCTAssertEqual(embedded.dim(2), 3 * geometry.hiddenSize, "three layers wide")
+        XCTAssertGreaterThan(similarity, 0.9999, "the conditioning matches the reference")
+        XCTAssertLessThan(control, similarity, "the pad positions at 1 are what the record measures")
+    }
+
+    func testScheduleMatchesTheReference() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_FLUX3_SCHEDULER"], FileManager.default.fileExists(atPath: path) else {
+            throw XCTSkip("set IK_PARITY_FLUX3_SCHEDULER (run_reference.py flux3_scheduler)")
+        }
+        let arrays = try MLX.loadArrays(url: URL(fileURLWithPath: path))
+        for (steps, shift, key) in [(16, Float(6.93), "16x6.93"), (50, 6.93, "50x6.93"), (4, 6.93, "4x6.93"),
+                                    (16, 16, "16x16")] {
+            let (timesteps, sigmas) = NFKMLXFlux3Pipeline.schedule(steps: steps, alpha: shift)
+            let referenceSigmas = try XCTUnwrap(arrays["sigmas.\(key)"]).asArray(Float.self)
+            let referenceTimesteps = try XCTUnwrap(arrays["timesteps.\(key)"]).asArray(Float.self)
+            XCTAssertEqual(sigmas.count, referenceSigmas.count, key)
+            XCTAssertEqual(timesteps.count, referenceTimesteps.count, key)
+            let sigmaError = zip(sigmas, referenceSigmas).map { abs($0 - $1) }.max() ?? .infinity
+            let timestepError = zip(timesteps, referenceTimesteps).map { abs($0 - $1) }.max() ?? .infinity
+            print("SEAM flux3-schedule \(key): max sigma error \(sigmaError), max timestep error \(timestepError)")
+            XCTAssertLessThanOrEqual(sigmaError, 1e-6, key)
+            XCTAssertLessThanOrEqual(timestepError, 1e-3, key)
+        }
+    }
+
+    func testBoxRowsWriteAsPythonJSONDumps() throws {
+        let boxes = [
+            NFKMLXFlux3Box(identifier: "cat", desc: "a ginger cat \"Milo\"\nsitting", bbox: [0.1, 0.25, 0.6, 0.75]),
+            NFKMLXFlux3Box(identifier: "", desc: "Ünïcode é", origin: "ref_image_0", source: [0, 0, 0.5, 0.5],
+                           target: nil),
+        ]
+        let rows = try NFKMLXFlux3Layout.rows(boxes)
+        XCTAssertEqual(NFKMLXFlux3Layout.json(rows),
+                       "[{\"id\": \"cat\", \"bbox\": [100, 250, 600, 750], \"desc\": \"a ginger cat \\\"Milo\\\"\\nsitting\"}, "
+                       + "{\"id\": \"obj_2\", \"from\": \"ref_image_0\", \"src_bbox\": [0, 0, 500, 500], "
+                       + "\"tgt_bbox\": null, \"desc\": \"Ünïcode é\"}]")
+        XCTAssertEqual(try NFKMLXFlux3Layout.canvas([0.1255, 0.0125, 0.0005, 0.0015]), [126, 12, 0, 2],
+                       "Python's round, half to even on the scaled double")
+        XCTAssertEqual(try NFKMLXFlux3Layout.canvas([-0.5, 1.5, 0, 1]), [0, 1000, 0, 1000], "clamped to the canvas")
+        XCTAssertThrowsError(try NFKMLXFlux3Layout.canvas([0, 1]))
+
+        let plan = try NFKMLXFlux3Layout.plan(prompt: " a cat ", boxes: [boxes[0]], referenceCount: 0)
+        XCTAssertEqual(plan.task, "t2i_bbox")
+        XCTAssertTrue(plan.text.hasPrefix("ORIGINAL PROMPT:\na cat\n\nLOCKED BOUNDING-BOX ANNOTATIONS"))
+        XCTAssertEqual(try NFKMLXFlux3Layout.plan(prompt: "x", boxes: [], referenceCount: 2).task, "i2i")
+    }
+
+    func testReconcileReimposesTheLockedBoxes() throws {
+        let locked = try NFKMLXFlux3Layout.rows([
+            NFKMLXFlux3Box(identifier: "cat", desc: "a cat", bbox: [0.1, 0.1, 0.5, 0.5])])
+        let answer = "A <kitty> beside a <lamp>. [{\"id\": \"kitty\", \"bbox\": [101, 100, 500, 500], "
+            + "\"desc\": \"a fluffy cat\"}, {\"id\": \"lamp\", \"bbox\": [600, 600, 900, 800], \"desc\": \"a lamp\"}, "
+            + "{\"id\": \"ghost\", \"bbox\": [0, 0, 10, 10], \"desc\": \"uncited\"}]"
+        XCTAssertEqual(NFKMLXFlux3Layout.reconcile(answer, locked: locked),
+                       "A <cat> beside a <lamp>. [{\"id\": \"cat\", \"bbox\": [100, 100, 500, 500], "
+                       + "\"desc\": \"a fluffy cat\"}, {\"id\": \"lamp\", \"bbox\": [600, 600, 900, 800], "
+                       + "\"desc\": \"a lamp\"}]")
+
+        let edit = "Edit <a> and <b> [{\"desc\": \"first\", \"id\": \"a\", \"from\": \"ref_image_0\", "
+            + "\"src_bbox\": [10.5, 0, 500, 500], \"tgt_bbox\": null}, {\"id\": \"b\", \"from\": \"target\", "
+            + "\"src_bbox\": null, \"tgt_bbox\": [1e2, 1, 2e2, 300.0], \"desc\": \" second \"}, "
+            + "{\"id\":\"a\",\"bbox\":[5,5,6,6],\"desc\":\"dup\"}]  "
+        XCTAssertEqual(NFKMLXFlux3Layout.reconcile(edit, locked: []),
+                       "Edit <a> and <b> [{\"id\": \"a\", \"from\": \"ref_image_0\", \"src_bbox\": [10.5, 0, 500, 500], "
+                       + "\"tgt_bbox\": null, \"desc\": \"first\"}, {\"id\": \"b\", \"from\": \"target\", "
+                       + "\"src_bbox\": null, \"tgt_bbox\": [100.0, 1, 200.0, 300.0], \"desc\": \"second\"}]")
+    }
+
+    func testAPromptCarryingBoxesSwitchesToTheLayoutMode() throws {
+        let carried = "a red car [{\"id\": \"car\", \"bbox\": [100, 100, 500, 900], \"desc\": \"a red car\"}]"
+        let found = try XCTUnwrap(NFKMLXFlux3Layout.detect(carried))
+        XCTAssertEqual(found.prompt, "a red car")
+        XCTAssertEqual(NFKMLXFlux3Layout.json(found.rows),
+                       "[{\"id\": \"car\", \"bbox\": [100, 100, 500, 900], \"desc\": \"a red car\"}]")
+        XCTAssertFalse(NFKMLXFlux3Layout.isFinished(carried))
+        XCTAssertTrue(NFKMLXFlux3Layout.isFinished(
+            "a <car> [{\"id\": \"car\", \"bbox\": [100, 100, 500, 900], \"desc\": \"x\"}]"))
+        XCTAssertNil(NFKMLXFlux3Layout.detect("a poster that reads [SALE]"))
+        XCTAssertEqual(try NFKMLXFlux3Layout.plan(prompt: carried, boxes: [], referenceCount: 0).task, "t2i_bbox")
+    }
 }

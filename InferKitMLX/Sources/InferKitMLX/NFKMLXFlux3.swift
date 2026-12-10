@@ -73,85 +73,84 @@ public final class NFKMLXFlux3Box: NSObject {
     }
 }
 
-/// The box table on the upsampler's 0–1000 canvas, and its reconciliation with an upsampler's answer.
-enum NFKMLXFlux3Layout {
-    static let scale = 1000.0
+/// A JSON value with object keys in their written order, read as Python's `json.loads` reads it and written
+/// as `json.dumps(…, ensure_ascii=False)` writes it.
+enum NFKMLXFlux3JSON: Equatable {
+    case null
+    case bool(Bool)
+    case int(Int)
+    case double(Double)
+    case string(String)
+    case array([NFKMLXFlux3JSON])
+    case object([(key: String, value: NFKMLXFlux3JSON)])
 
-    /// A box on the canvas, each coordinate clamped to 0…1, scaled, and rounded half to even as Python's
-    /// `round` does.
-    static func canvas(_ box: [NSNumber]?) throws -> [Int]? {
-        guard let box, !box.isEmpty else { return nil }
-        guard box.count == 4 else {
-            throw NFKMLXError.unsupportedConfiguration("a box is [y_min, x_min, y_max, x_max], got \(box.count) values")
-        }
-        return box.map { Int((max(0, min(1, $0.doubleValue)) * scale).rounded(.toNearestOrEven)) }
+    static func == (lhs: NFKMLXFlux3JSON, rhs: NFKMLXFlux3JSON) -> Bool { lhs.dumped == rhs.dumped }
+
+    /// The value of `key` in an object, the last where the key repeats, as Python's dictionary keeps it.
+    subscript(key: String) -> NFKMLXFlux3JSON? {
+        guard case .object(let pairs) = self else { return nil }
+        return pairs.last { $0.key == key }?.value
     }
 
-    /// The rows the upsampler reads, in the reference's key order.
-    static func rows(_ boxes: [NFKMLXFlux3Box]) throws -> [[(String, Any)]] {
-        try boxes.enumerated().map { index, box in
-            let identifier = box.identifier.isEmpty ? "obj_\(index + 1)" : box.identifier
-            if let bbox = try canvas(box.bbox) {
-                return [("id", identifier), ("bbox", bbox), ("desc", box.desc)]
-            }
-            let source = try canvas(box.source), target = try canvas(box.target)
-            guard source != nil || target != nil else {
-                throw NFKMLXError.unsupportedConfiguration("box \(index) has neither bbox nor source/target")
-            }
-            return [("id", identifier), ("from", box.origin ?? ""), ("src_bbox", source as Any),
-                    ("tgt_bbox", target as Any), ("desc", box.desc)]
-        }
+    var stringValue: String? {
+        if case .string(let text) = self { return text }
+        return nil
     }
 
-    /// The user turn of a `_bbox` request.
-    static func upsamplingInput(prompt: String, rows: [[(String, Any)]]) -> String {
-        "ORIGINAL PROMPT:\n\(prompt.trimmingCharacters(in: .whitespacesAndNewlines))\n\n"
-            + "LOCKED BOUNDING-BOX ANNOTATIONS ([y_min, x_min, y_max, x_max] on a 0-1000 canvas, with (0, 0) at "
-            + "the top-left). This is an authoritative JSON list of dictionaries; preserve every supplied identity, "
-            + "provenance value, null, and coordinate exactly:\n\(json(rows))"
-    }
-
-    /// The task, user turn, and locked rows of a request, as the reference plans one.
-    static func plan(prompt: String, boxes: [NFKMLXFlux3Box], referenceCount: Int) throws
-        -> (task: String, text: String, locked: [[(String, Any)]]?) {
-        let task = referenceCount > 0 ? "i2i" : "t2i"
-        guard !boxes.isEmpty else { return (task, prompt, nil) }
-        let locked = try rows(boxes)
-        return (task + "_bbox", upsamplingInput(prompt: prompt, rows: locked), locked)
-    }
-
-    /// A list of rows as Python's `json.dumps(…, ensure_ascii=False)` writes it: `", "` and `": "`
-    /// separators, keys in the rows' order.
-    static func json(_ rows: [[(String, Any)]]) -> String {
-        "[" + rows.map { row in
-            "{" + row.map { "\(string($0.0)): \(value($0.1))" }.joined(separator: ", ") + "}"
-        }.joined(separator: ", ") + "]"
-    }
-
-    private static func value(_ value: Any) -> String {
-        switch value {
-        case let text as String:
-            return string(text)
-        case let box as [Int]:
-            return "[" + box.map(String.init).joined(separator: ", ") + "]"
-        case let box as [NSNumber]:
-            return "[" + box.map(number).joined(separator: ", ") + "]"
-        case let optional as [Int]?:
-            return optional.map { self.value($0) } ?? "null"
-        default:
-            return "null"
+    var number: Double? {
+        switch self {
+        case .int(let value): return Double(value)
+        case .double(let value): return value
+        default: return nil
         }
     }
 
-    private static func number(_ value: NSNumber) -> String {
-        if CFNumberIsFloatType(value) {
-            let double = value.doubleValue
-            return double == double.rounded() && abs(double) < 1e16 ? String(format: "%.1f", double) : "\(double)"
+    /// Python's truth value.
+    var isTruthy: Bool {
+        switch self {
+        case .null: return false
+        case .bool(let value): return value
+        case .int(let value): return value != 0
+        case .double(let value): return value != 0
+        case .string(let text): return !text.isEmpty
+        case .array(let items): return !items.isEmpty
+        case .object(let pairs): return !pairs.isEmpty
         }
-        return "\(value.int64Value)"
     }
 
-    private static func string(_ text: String) -> String {
+    /// The value as `json.dumps(…, ensure_ascii=False)` writes it.
+    var dumped: String {
+        switch self {
+        case .null: return "null"
+        case .bool(let value): return value ? "true" : "false"
+        case .int(let value): return String(value)
+        case .double(let value): return Self.pythonRepr(value)
+        case .string(let text): return Self.quoted(text)
+        case .array(let items): return "[" + items.map(\.dumped).joined(separator: ", ") + "]"
+        case .object(let pairs):
+            return "{" + pairs.map { Self.quoted($0.key) + ": " + $0.value.dumped }.joined(separator: ", ") + "}"
+        }
+    }
+
+    /// Python's `repr` of a float: the shortest round-tripping digits, with `.0` on an integral value below
+    /// 1e16 and the exponent written `e+XX` / `e-XX` with at least two digits.
+    static func pythonRepr(_ value: Double) -> String {
+        if value.isNaN { return "NaN" }
+        if value.isInfinite { return value > 0 ? "Infinity" : "-Infinity" }
+        var text = "\(value)"
+        if let e = text.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+            var mantissa = String(text[..<e])
+            var exponent = String(text[text.index(after: e)...])
+            if mantissa.hasSuffix(".0") { mantissa.removeLast(2) }
+            let negative = exponent.hasPrefix("-")
+            exponent = exponent.trimmingCharacters(in: CharacterSet(charactersIn: "+-"))
+            if exponent.count < 2 { exponent = "0" + exponent }
+            text = mantissa + "e" + (negative ? "-" : "+") + exponent
+        }
+        return text
+    }
+
+    static func quoted(_ text: String) -> String {
         var out = "\""
         for scalar in text.unicodeScalars {
             switch scalar {
@@ -173,40 +172,212 @@ enum NFKMLXFlux3Layout {
         return out + "\""
     }
 
-    /// The caption and the box list of a text ending in a JSON list: the last `[` from which the rest parses
-    /// as a list.
-    static func split(_ text: String) -> (caption: String, rows: [Any]?) {
-        let characters = Array(text)
-        for index in stride(from: characters.count - 1, through: 0, by: -1) where characters[index] == "[" {
-            let tail = String(characters[index...])
-            if let data = tail.data(using: .utf8),
-               let rows = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) as? [Any] {
-                let caption = String(characters[..<index])
-                return (caption.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression), rows)
+    /// The JSON document `text`, or nil where `json.loads` would refuse it: one value with only whitespace
+    /// around it.
+    static func parse(_ text: Substring) -> NFKMLXFlux3JSON? {
+        var parser = Parser(scalars: Array(text.unicodeScalars))
+        guard let value = parser.value() else { return nil }
+        parser.skipWhitespace()
+        return parser.index == parser.scalars.count ? value : nil
+    }
+
+    private struct Parser {
+        let scalars: [Unicode.Scalar]
+        var index = 0
+
+        init(scalars: [Unicode.Scalar]) { self.scalars = scalars }
+
+        mutating func skipWhitespace() {
+            while index < scalars.count, [" ", "\t", "\n", "\r"].contains(scalars[index]) { index += 1 }
+        }
+
+        mutating func literal(_ word: String) -> Bool {
+            let word = Array(word.unicodeScalars)
+            guard index + word.count <= scalars.count, Array(scalars[index ..< index + word.count]) == word else {
+                return false
+            }
+            index += word.count
+            return true
+        }
+
+        mutating func value() -> NFKMLXFlux3JSON? {
+            skipWhitespace()
+            guard index < scalars.count else { return nil }
+            switch scalars[index] {
+            case "{": return object()
+            case "[": return array()
+            case "\"": return string().map { .string($0) }
+            case "t": return literal("true") ? .bool(true) : nil
+            case "f": return literal("false") ? .bool(false) : nil
+            case "n": return literal("null") ? .null : nil
+            case "N": return literal("NaN") ? .double(.nan) : nil
+            case "I": return literal("Infinity") ? .double(.infinity) : nil
+            default: return number()
             }
         }
-        return (text.trimmingCharacters(in: .whitespacesAndNewlines), nil)
-    }
 
-    /// A box on the 0–1000 canvas, or nil where it is not one.
-    static func validBox(_ value: Any?) -> [NSNumber]? {
-        guard let box = value as? [Any], box.count == 4 else { return nil }
-        let numbers = box.compactMap { item -> NSNumber? in
-            guard let number = item as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-            return number.doubleValue.isFinite ? number : nil
+        mutating func object() -> NFKMLXFlux3JSON? {
+            index += 1
+            var pairs = [(key: String, value: NFKMLXFlux3JSON)]()
+            skipWhitespace()
+            if index < scalars.count, scalars[index] == "}" {
+                index += 1
+                return .object(pairs)
+            }
+            while true {
+                skipWhitespace()
+                guard index < scalars.count, scalars[index] == "\"", let key = string() else { return nil }
+                skipWhitespace()
+                guard index < scalars.count, scalars[index] == ":" else { return nil }
+                index += 1
+                guard let item = value() else { return nil }
+                pairs.append((key, item))
+                skipWhitespace()
+                guard index < scalars.count else { return nil }
+                if scalars[index] == "," { index += 1; continue }
+                if scalars[index] == "}" { index += 1; return .object(pairs) }
+                return nil
+            }
         }
-        guard numbers.count == 4 else { return nil }
-        let (y1, x1, y2, x2) = (numbers[0].doubleValue, numbers[1].doubleValue, numbers[2].doubleValue,
-                                numbers[3].doubleValue)
-        guard y1 >= 0, x1 >= 0, y2 > y1, x2 > x1, y2 <= scale, x2 <= scale,
-              numbers.map(\.doubleValue).max()! > 1 else { return nil }
-        return numbers
+
+        mutating func array() -> NFKMLXFlux3JSON? {
+            index += 1
+            var items = [NFKMLXFlux3JSON]()
+            skipWhitespace()
+            if index < scalars.count, scalars[index] == "]" {
+                index += 1
+                return .array(items)
+            }
+            while true {
+                guard let item = value() else { return nil }
+                items.append(item)
+                skipWhitespace()
+                guard index < scalars.count else { return nil }
+                if scalars[index] == "," { index += 1; continue }
+                if scalars[index] == "]" { index += 1; return .array(items) }
+                return nil
+            }
+        }
+
+        mutating func string() -> String? {
+            index += 1
+            var out = String.UnicodeScalarView()
+            var pendingHigh: UInt32?
+            while index < scalars.count {
+                let scalar = scalars[index]
+                index += 1
+                if scalar == "\"" { return pendingHigh == nil ? String(out) : String(out) + "\u{FFFD}" }
+                if scalar.value < 0x20 { return nil }
+                guard scalar == "\\" else { out.append(scalar); continue }
+                guard index < scalars.count else { return nil }
+                let escape = scalars[index]
+                index += 1
+                switch escape {
+                case "\"": out.append("\"")
+                case "\\": out.append("\\")
+                case "/": out.append("/")
+                case "b": out.append("\u{8}")
+                case "f": out.append("\u{c}")
+                case "n": out.append("\n")
+                case "r": out.append("\r")
+                case "t": out.append("\t")
+                case "u":
+                    guard index + 4 <= scalars.count,
+                          let code = UInt32(String(String.UnicodeScalarView(scalars[index ..< index + 4])), radix: 16)
+                    else { return nil }
+                    index += 4
+                    if (0xD800 ..< 0xDC00).contains(code) {
+                        pendingHigh = code
+                        if index + 6 <= scalars.count, scalars[index] == "\\", scalars[index + 1] == "u",
+                           let low = UInt32(String(String.UnicodeScalarView(scalars[index + 2 ..< index + 6])), radix: 16),
+                           (0xDC00 ..< 0xE000).contains(low) {
+                            index += 6
+                            pendingHigh = nil
+                            out.append(Unicode.Scalar(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00))!)
+                        } else {
+                            pendingHigh = nil
+                            out.append("\u{FFFD}")
+                        }
+                    } else {
+                        out.append(Unicode.Scalar(code) ?? "\u{FFFD}")
+                    }
+                default: return nil
+                }
+            }
+            return nil
+        }
+
+        mutating func number() -> NFKMLXFlux3JSON? {
+            let start = index
+            if index < scalars.count, scalars[index] == "-" {
+                index += 1
+                if literal("Infinity") { return .double(-.infinity) }
+            }
+            var isFloat = false
+            while index < scalars.count {
+                let scalar = scalars[index]
+                if ("0" ... "9").contains(scalar) || scalar == "+" || scalar == "-" {
+                    index += 1
+                } else if scalar == "." || scalar == "e" || scalar == "E" {
+                    isFloat = true
+                    index += 1
+                } else {
+                    break
+                }
+            }
+            let text = String(String.UnicodeScalarView(scalars[start ..< index]))
+            guard !text.isEmpty, text != "-" else { return nil }
+            if !isFloat, let value = Int(text) { return .int(value) }
+            return Double(text).map { .double($0) }
+        }
+    }
+}
+
+/// The box table on the upsampler's 0–1000 canvas, and its reconciliation with an upsampler's answer, as Black
+/// Forest Labs' layout mode reads them.
+enum NFKMLXFlux3Layout {
+    static let scale = 1000.0
+
+    /// A box on the canvas, each coordinate clamped to 0…1, scaled, and rounded half to even as Python's
+    /// `round` does; nil for an absent or empty box.
+    static func canvas(_ box: [NSNumber]?) throws -> [Int]? {
+        guard let box, !box.isEmpty else { return nil }
+        guard box.count == 4 else {
+            throw NFKMLXError.unsupportedConfiguration("a box is [y_min, x_min, y_max, x_max], got \(box.count) values")
+        }
+        return box.map { Int((max(0, min(1, $0.doubleValue)) * scale).rounded(.toNearestOrEven)) }
     }
 
-    static func iou(_ a: [Double], _ b: [Double]) -> Double {
-        let inter = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
-        let union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-        return union > 0 ? inter / union : 0
+    private static func canvasValue(_ box: [NSNumber]?) throws -> NFKMLXFlux3JSON {
+        try canvas(box).map { .array($0.map { .int($0) }) } ?? .null
+    }
+
+    /// The rows the upsampler reads, in the reference's key order.
+    static func rows(_ boxes: [NFKMLXFlux3Box]) throws -> [NFKMLXFlux3JSON] {
+        try boxes.enumerated().map { index, box in
+            let identifier = NFKMLXFlux3JSON.string(box.identifier.isEmpty ? "obj_\(index + 1)" : box.identifier)
+            if let bbox = box.bbox, !bbox.isEmpty {
+                return .object([("id", identifier), ("bbox", try canvasValue(bbox)), ("desc", .string(box.desc))])
+            }
+            guard box.source?.isEmpty == false || box.target?.isEmpty == false else {
+                throw NFKMLXError.unsupportedConfiguration("box \(index) has neither bbox nor source/target")
+            }
+            return .object([("id", identifier), ("from", .string(box.origin ?? "")),
+                            ("src_bbox", try canvasValue(box.source)), ("tgt_bbox", try canvasValue(box.target)),
+                            ("desc", .string(box.desc))])
+        }
+    }
+
+    static func json(_ rows: [NFKMLXFlux3JSON]) -> String {
+        NFKMLXFlux3JSON.array(rows).dumped
+    }
+
+    /// The user turn of a `_bbox` request.
+    static func upsamplingInput(prompt: String, rows: [NFKMLXFlux3JSON]) -> String {
+        "ORIGINAL PROMPT:\n\(prompt.trimmingCharacters(in: .whitespacesAndNewlines))\n\n"
+            + "LOCKED BOUNDING-BOX ANNOTATIONS ([y_min, x_min, y_max, x_max] on a 0-1000 canvas, with (0, 0) at "
+            + "the top-left). This is an authoritative JSON list of dictionaries; preserve every supplied identity, "
+            + "provenance value, null, and coordinate exactly:\n\(json(rows))"
     }
 
     static let identifierPattern = try! NSRegularExpression(pattern: "^[A-Za-z][A-Za-z0-9_]*$")
@@ -215,76 +386,167 @@ enum NFKMLXFlux3Layout {
         identifierPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
+    /// The caption and the rows of a text ending in a JSON list: the last `[` from which the rest parses as a
+    /// list.
+    static func split(_ text: String) -> (caption: String, rows: [NFKMLXFlux3JSON]?) {
+        var index = text.endIndex
+        while index > text.startIndex {
+            index = text.index(before: index)
+            guard text[index] == "[", case .array(let rows)? = NFKMLXFlux3JSON.parse(text[index...]) else { continue }
+            return (rstrip(text[..<index]), rows)
+        }
+        return (text.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+    }
+
+    private static func rstrip(_ text: Substring) -> String {
+        var end = text.endIndex
+        while end > text.startIndex, text[text.index(before: end)].isWhitespace {
+            end = text.index(before: end)
+        }
+        return String(text[..<end])
+    }
+
+    /// The prompt and its rows where the prompt already carries boxes on the canvas: a caption followed by its
+    /// box table, or the upsampler's own input. A trailing list that is not all box rows is no box table.
+    static func detect(_ prompt: String) -> (prompt: String, rows: [NFKMLXFlux3JSON])? {
+        let (text, rows) = split(prompt)
+        guard let rows, !rows.isEmpty, rows.allSatisfy({ row in
+            guard let identifier = row["id"]?.stringValue, isIdentifier(identifier) else { return false }
+            return ["bbox", "src_bbox", "tgt_bbox"].contains { validBox(row[$0]) != nil }
+        }) else { return nil }
+        let header = "ORIGINAL PROMPT:\n"
+        if text.hasPrefix(header), let range = text.range(of: "\n\nLOCKED BOUNDING-BOX ANNOTATIONS ") {
+            return (String(text[text.index(text.startIndex, offsetBy: header.count) ..< range.lowerBound]), rows)
+        }
+        return (text, rows)
+    }
+
+    /// Whether a prompt is a finished upsampler answer, its box table cited in full as `<id>` in the caption.
+    static func isFinished(_ prompt: String) -> Bool {
+        guard let (caption, rows) = detect(prompt) else { return false }
+        return rows.allSatisfy { caption.contains("<\($0["id"]?.stringValue ?? "")>") }
+    }
+
+    /// The task, user turn, and locked rows of a request. Supplied boxes win; otherwise boxes the prompt
+    /// carries switch the request to the layout mode.
+    static func plan(prompt: String, boxes: [NFKMLXFlux3Box], referenceCount: Int) throws
+        -> (task: String, text: String, locked: [NFKMLXFlux3JSON]?) {
+        let task = referenceCount > 0 ? "i2i" : "t2i"
+        var prompt = prompt
+        let locked: [NFKMLXFlux3JSON]
+        if !boxes.isEmpty {
+            locked = try rows(boxes)
+        } else if let found = detect(prompt) {
+            (prompt, locked) = found
+        } else {
+            return (task, prompt, nil)
+        }
+        return (task + "_bbox", upsamplingInput(prompt: prompt, rows: locked), locked)
+    }
+
+    /// A box on the 0–1000 canvas as written, or nil where it is not one.
+    static func validBox(_ value: NFKMLXFlux3JSON?) -> [Double]? {
+        guard case .array(let items)? = value, items.count == 4 else { return nil }
+        let numbers = items.compactMap(\.number)
+        guard numbers.count == 4, numbers.allSatisfy(\.isFinite) else { return nil }
+        let (y1, x1, y2, x2) = (numbers[0], numbers[1], numbers[2], numbers[3])
+        guard y1 >= 0, x1 >= 0, y2 > y1, x2 > x1, y2 <= scale, x2 <= scale, numbers.max()! > 1 else { return nil }
+        return numbers
+    }
+
     /// A row the upsampler added, kept only where its identifier is cited as `<id>` and it is well formed.
-    static func validAdded(_ row: Any, caption: String) -> [(String, Any)]? {
-        guard let row = row as? [String: Any], let identifier = row["id"] as? String, isIdentifier(identifier),
-              caption.contains("<\(identifier)>"), let desc = row["desc"] as? String else { return nil }
+    static func validAdded(_ row: NFKMLXFlux3JSON, caption: String) -> NFKMLXFlux3JSON? {
+        guard case .object = row, let identifier = row["id"]?.stringValue, isIdentifier(identifier),
+              caption.contains("<\(identifier)>"), let desc = row["desc"]?.stringValue else { return nil }
         let trimmed = desc.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let box = validBox(row["bbox"]) {
-            return [("id", identifier), ("bbox", box), ("desc", trimmed)]
+        if validBox(row["bbox"]) != nil, let box = row["bbox"] {
+            return .object([("id", .string(identifier)), ("bbox", box), ("desc", .string(trimmed))])
         }
-        let origin = row["from"] as? String
-        let source = row["src_bbox"], target = row["tgt_bbox"]
-        let sourceBox = source is NSNull || source == nil ? nil : validBox(source)
-        let targetBox = target is NSNull || target == nil ? nil : validBox(target)
-        let sourceGiven = !(source == nil || source is NSNull), targetGiven = !(target == nil || target is NSNull)
-        guard let origin, origin.range(of: "^(ref_image_\\d+|target)$", options: .regularExpression) != nil,
-              !(sourceGiven && sourceBox == nil), !(targetGiven && targetBox == nil),
-              sourceBox != nil || targetBox != nil, (origin == "target") != (sourceBox != nil) else { return nil }
-        return [("id", identifier), ("from", origin), ("src_bbox", sourceBox as Any), ("tgt_bbox", targetBox as Any),
-                ("desc", trimmed)]
+        let source = row["src_bbox"].flatMap { $0 == .null ? nil : $0 }
+        let target = row["tgt_bbox"].flatMap { $0 == .null ? nil : $0 }
+        let sourceValid = validBox(source) != nil, targetValid = validBox(target) != nil
+        guard let origin = row["from"]?.stringValue,
+              origin.range(of: "^(ref_image_\\d+|target)$", options: .regularExpression) != nil,
+              source == nil || sourceValid, target == nil || targetValid, sourceValid || targetValid,
+              (origin == "target") != sourceValid else { return nil }
+        return .object([("id", .string(identifier)), ("from", .string(origin)),
+                        ("src_bbox", sourceValid ? source! : .null), ("tgt_bbox", targetValid ? target! : .null),
+                        ("desc", .string(trimmed))])
+    }
+
+    static func iou(_ a: [Double], _ b: [Double]) -> Double {
+        let inter = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        let union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+        return union > 0 ? inter / union : 0
+    }
+
+    /// The first truthy of `keys` in `row`, as Python's `a or b or c` picks it.
+    private static func firstTruthy(_ row: NFKMLXFlux3JSON, _ keys: [String]) -> NFKMLXFlux3JSON? {
+        keys.lazy.compactMap { row[$0] }.first { $0.isTruthy }
+    }
+
+    /// `row` with `key` set to `value`, in the key's place as a Python dictionary keeps it.
+    private static func replacing(_ row: NFKMLXFlux3JSON, key: String, with value: NFKMLXFlux3JSON) -> NFKMLXFlux3JSON {
+        guard case .object(var pairs) = row else { return row }
+        guard let index = pairs.firstIndex(where: { $0.key == key }) else {
+            return .object(pairs + [(key, value)])
+        }
+        pairs[index].value = value
+        return .object(pairs.enumerated().filter { $0.offset == index || $0.element.key != key }.map(\.element))
     }
 
     /// The upsampler's answer with the locked boxes re-imposed: a row re-planning a locked box under its own
     /// identifier (IoU at least 0.9) takes the locked identifier in the rows and in the caption's citations;
     /// the locked rows follow verbatim with the upsampler's description; the upsampler's own valid rows
     /// follow them.
-    static func reconcile(_ answer: String, locked: [[(String, Any)]]) -> String {
+    static func reconcile(_ answer: String, locked: [NFKMLXFlux3JSON]) -> String {
         var (caption, parsed) = split(answer)
-        var rows = (parsed ?? []).map { $0 as? [String: Any] }
-        func field(_ row: [(String, Any)], _ key: String) -> Any? { row.first { $0.0 == key }?.1 }
-        let lockedIds = Set(locked.compactMap { field($0, "id") as? String })
-        let rowIds = Set(rows.compactMap { $0?["id"] as? String })
-        var renamed = [String: String]()
+        var rows = parsed ?? []
+        let lockedIds = Set(locked.compactMap { $0["id"]?.stringValue })
+        let rowIds = Set(rows.compactMap { $0["id"]?.stringValue })
+        var renamed = [(old: String, new: String)]()
         for lock in locked {
-            guard let lockId = field(lock, "id") as? String, !rowIds.contains(lockId) else { continue }
-            let lockBox = [field(lock, "bbox"), field(lock, "tgt_bbox"), field(lock, "src_bbox")]
-                .compactMap { $0 as? [Int] }.first
-            guard let lockBox else { continue }
+            guard let lockId = lock["id"]?.stringValue, !rowIds.contains(lockId),
+                  let lockBox = firstTruthy(lock, ["bbox", "tgt_bbox", "src_bbox"]),
+                  case .array(let lockItems) = lockBox else { continue }
+            let lockNumbers = lockItems.compactMap(\.number)
+            guard lockNumbers.count == 4 else { continue }
             for row in rows {
-                guard let row, let rowId = row["id"] as? String, renamed[rowId] == nil, !lockedIds.contains(rowId),
-                      let box = validBox(row["bbox"] ?? row["tgt_bbox"] ?? row["src_bbox"]) else { continue }
-                if iou(box.map(\.doubleValue), lockBox.map(Double.init)) >= 0.9 {
-                    renamed[rowId] = lockId
+                guard case .object = row, let rowId = row["id"]?.stringValue else { continue }
+                if renamed.contains(where: { $0.old == rowId }) || lockedIds.contains(rowId) { continue }
+                if let box = validBox(firstTruthy(row, ["bbox", "tgt_bbox", "src_bbox"])),
+                   iou(box, lockNumbers) >= 0.9 {
+                    renamed.append((rowId, lockId))
                     break
                 }
             }
         }
-        for index in rows.indices {
-            if let rowId = rows[index]?["id"] as? String, let lockId = renamed[rowId] {
-                rows[index]?["id"] = lockId
+        rows = rows.map { row in
+            guard let rowId = row["id"]?.stringValue, let rename = renamed.first(where: { $0.old == rowId }) else {
+                return row
             }
+            return replacing(row, key: "id", with: .string(rename.new))
         }
-        for (old, new) in renamed {
-            caption = caption.replacingOccurrences(of: "<\(old)>", with: "<\(new)>")
+        for rename in renamed {
+            caption = caption.replacingOccurrences(of: "<\(rename.old)>", with: "<\(rename.new)>")
         }
-        var byId = [String: [String: Any]]()
+        var byId = [String: NFKMLXFlux3JSON]()
         for row in rows {
-            if let row, let rowId = row["id"] as? String, byId[rowId] == nil {
+            if case .object = row, let rowId = row["id"]?.stringValue {
                 byId[rowId] = row
             }
         }
-        var out = locked.map { lock -> [(String, Any)] in
-            let lockId = field(lock, "id") as? String ?? ""
-            let desc = (byId[lockId]?["desc"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let chosen = (desc?.isEmpty == false ? desc : nil) ?? (field(lock, "desc") as? String ?? "")
-            return lock.map { $0.0 == "desc" ? ("desc", chosen) : $0 }
+        var out = locked.map { lock -> NFKMLXFlux3JSON in
+            let desc = lock["id"]?.stringValue.flatMap { byId[$0]?["desc"]?.stringValue }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let chosen = desc.flatMap { $0.isEmpty ? nil : $0 } ?? lock["desc"]?.stringValue ?? ""
+            return replacing(lock, key: "desc", with: .string(chosen))
         }
         for row in rows {
-            guard let row, let added = validAdded(row, caption: caption) else { continue }
-            let addedId = field(added, "id") as? String
-            if !out.contains(where: { field($0, "id") as? String == addedId }) {
+            guard let added = validAdded(row, caption: caption) else { continue }
+            let addedId = added["id"]?.stringValue
+            if !out.contains(where: { $0["id"]?.stringValue == addedId }) {
                 out.append(added)
             }
         }
@@ -541,16 +803,21 @@ public final class NFKMLXFlux3: NSObject {
         return try staging.with(textEncoderStage) { [$0.encode(tokens: tokens)] }[0]
     }
 
-    /// The caption the transformer is conditioned on: the upsampler's answer, with the boxes re-imposed,
-    /// where an upsampler is set; otherwise the prompt, followed by the box table on the 0–1000 canvas
-    /// where there are boxes, which is the caption format the transformer reads.
+    /// The caption the transformer is conditioned on.
+    ///
+    /// @discussion A prompt that is already a finished upsampler answer (its box table cited in full) is used
+    /// as it is. Otherwise, with an upsampler set, the caption is the upsampler's answer with the locked boxes
+    /// re-imposed. Without one, it is the prompt, followed by the box table on the 0–1000 canvas where boxes
+    /// are supplied, which is the caption format the transformer reads.
     func caption(for prompt: String, boxes: [NFKMLXFlux3Box], references: [Any]) throws -> String {
+        let finished = boxes.isEmpty && NFKMLXFlux3Layout.isFinished(prompt)
+        guard let promptUpsampler, !finished else {
+            guard !boxes.isEmpty else { return prompt }
+            let trimmed = prompt.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+            return "\(trimmed) \(NFKMLXFlux3Layout.json(try NFKMLXFlux3Layout.rows(boxes)))"
+        }
         let (task, text, locked) = try NFKMLXFlux3Layout.plan(prompt: prompt, boxes: boxes,
                                                                referenceCount: references.count)
-        guard let promptUpsampler else {
-            guard let locked else { return prompt }
-            return "\(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) \(NFKMLXFlux3Layout.json(locked))"
-        }
         defer { promptUpsampler.releaseResources() }
         let answer = try promptUpsampler.upsampledPrompt(task: task, text: text, references: references)
             .trimmingCharacters(in: .whitespacesAndNewlines)

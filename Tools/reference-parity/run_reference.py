@@ -26805,6 +26805,90 @@ def run_flux2_text(image):
     return masked.clone().contiguous()
 
 
+def run_flux3_text(image):
+    """FLUX 3 Image Klein's text front end at a tiny random Qwen3-VL, as diffusers' FLUX 3 text encoder step
+    calls it.
+
+    The prompt's tokens are right-padded to a multiple of `pad_multiple` and the whole window is encoded with a
+    key-padding mask. The position ids are `arange` with every pad position set to 1, the value transformers
+    4.57 (the training environment) computes; transformers 5.x computes 0, so the record also carries the
+    conditioning at the encoder's own default positions as a control. The conditioning is hidden states
+    1, 2 and 3 (index 0 is the embedding) concatenated per token. Runs under the `wantrain-finetrainers`
+    oracle env. `image` unused.
+    """
+    import math
+    from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
+
+    torch.manual_seed(0)
+    config = Qwen3VLConfig(
+        text_config=dict(hidden_size=32, num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=2,
+                         head_dim=8, intermediate_size=64, vocab_size=128, rms_norm_eps=1e-6,
+                         rope_theta=5000000.0, max_position_embeddings=64, tie_word_embeddings=True,
+                         rope_scaling={"rope_type": "default", "mrope_section": [2, 1, 1],
+                                       "mrope_interleaved": True}),
+        vision_config=dict(depth=1, hidden_size=16, intermediate_size=32, num_heads=2, out_hidden_size=32,
+                           patch_size=2, temporal_patch_size=2, spatial_merge_size=2,
+                           deepstack_visual_indexes=[0]),
+        tie_word_embeddings=True)
+    model = _randomized(Qwen3VLForConditionalGeneration(config), seed=47).eval()
+
+    layers = [1, 2, 3]
+    pad_multiple, real = 8, 5
+    length = math.ceil(real / pad_multiple) * pad_multiple
+    input_ids = torch.cat([torch.arange(3, 3 + real, dtype=torch.long),
+                           torch.zeros(length - real, dtype=torch.long)]).unsqueeze(0)
+    attention_mask = torch.cat([torch.ones(real, dtype=torch.long),
+                                torch.zeros(length - real, dtype=torch.long)]).unsqueeze(0)
+    positions = torch.arange(length)[None].masked_fill(attention_mask == 0, 1)
+
+    def embedding(position_ids):
+        with torch.no_grad():
+            out = model(input_ids=input_ids, attention_mask=attention_mask, position_ids=position_ids,
+                        output_hidden_states=True, use_cache=False)
+        stacked = torch.stack([out.hidden_states[k] for k in layers], dim=1)
+        batch, channels, sequence, width = stacked.shape
+        return (stacked.permute(0, 2, 1, 3).reshape(batch, sequence, channels * width),
+                [h.detach().clone() for h in out.hidden_states])
+
+    conditioning, states = embedding(positions)
+    default, _ = embedding(None)
+    print(f"  pads at 1 vs the encoder's default positions: max |diff| "
+          f"{float((conditioning - default).abs().max()):.6f}")
+
+    extra = {"input_ids": input_ids[0].to(torch.int32).clone().contiguous(),
+             "attention_mask": attention_mask[0].to(torch.int32).clone().contiguous(),
+             "embedding": conditioning.clone().contiguous(),
+             "embedding_default_positions": default.clone().contiguous()}
+    for index, state in enumerate(states):
+        extra[f"hidden.{index}"] = state.clone().contiguous()
+    for key, value in model.state_dict().items():
+        if key.startswith("model.language_model."):
+            extra[f"w::{key}"] = value.float().clone().contiguous()
+    globals()["_extra"] = extra
+    return conditioning.clone().contiguous()
+
+
+def run_flux3_scheduler(image):
+    """FLUX 3 Image Klein's sigma schedule: diffusers' `FlowMatchEulerDiscreteScheduler` at the release's
+    constant shift (6.93, no dynamic shifting) over the pipeline's `linspace(1, 1/N, N)` ramp, at the distilled
+    16 steps, the base 50, and Black Forest Labs' own sampler shift of 16. Runs under the
+    `wantrain-finetrainers` oracle env. `image` unused.
+    """
+    import numpy as np
+    from diffusers import FlowMatchEulerDiscreteScheduler
+
+    extra = {}
+    for steps, shift in [(16, 6.93), (50, 6.93), (4, 6.93), (16, 16.0)]:
+        scheduler = FlowMatchEulerDiscreteScheduler(shift=shift, use_dynamic_shifting=False)
+        scheduler.set_timesteps(sigmas=np.linspace(1.0, 1 / steps, steps), device="cpu")
+        key = f"{steps}x{shift:g}"
+        extra[f"sigmas.{key}"] = scheduler.sigmas.clone().to(torch.float32).contiguous()
+        extra[f"timesteps.{key}"] = scheduler.timesteps.clone().to(torch.float32).contiguous()
+        print(f"  {key}: first sigma {float(scheduler.sigmas[0]):.9f}, last non-zero {float(scheduler.sigmas[-2]):.9f}")
+    globals()["_extra"] = extra
+    return extra["sigmas.16x6.93"].clone().contiguous()
+
+
 def run_flux2_text_mistral(image):
     """FLUX.2 [dev]'s text front end at a tiny random Mistral-Small 3, from transformers' own
     MistralForCausalLM.
@@ -27310,7 +27394,7 @@ def run_flux2_prompt(image, checkpoint):
 
 MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_llava_tiny, "flux2_scheduler": run_flux2_scheduler, "flux2_text": run_flux2_text,
           "flux2_inpaint": run_flux2_inpaint, "flux2_kv": run_flux2_kv,
-          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
+          "flux2_text_mistral": run_flux2_text_mistral, "flux2_vae": run_flux2_vae, "ltx2": run_ltx2, "ltx2_video_vae": run_ltx2_video_vae, "ltx2_audio_vae": run_ltx2_audio_vae, "ltx2_vocoder": run_ltx2_vocoder, "ltx2_connectors": run_ltx2_connectors, "ltx2_guidance": run_ltx2_guidance, "ltx2_pipeline": run_ltx2_pipeline, "flux2": run_flux2, "flux3": run_flux3, "flux3_text": run_flux3_text, "flux3_scheduler": run_flux3_scheduler, "muscriptor": run_muscriptor, "qwenimage21": run_qwenimage21, "qwen3vl_retrieval_loss": run_qwen3vl_retrieval_loss, "storm": run_storm, "qwen4_exp": run_qwen4_exp, "deepseek_v4_release_decode": run_deepseek_v4_release_decode, "deepseek_v4_release_decode_bf16": run_deepseek_v4_release_decode_bf16, "deepseek_v4_pro_release_decode": run_deepseek_v4_pro_release_decode, "deepseek_v4_pro_release_decode_bf16": run_deepseek_v4_pro_release_decode_bf16, "deepseek_v4_pro_dspark": run_deepseek_v4_pro_dspark, "deepseek_v4_pro_dspark_bf16": run_deepseek_v4_pro_dspark_bf16, "deepseek_v4_release": run_deepseek_v4_release, "deepseek_v4_release_bf16": run_deepseek_v4_release_bf16, "deepseek_v4_pro_release": run_deepseek_v4_pro_release, "deepseek_v4_pro_release_bf16": run_deepseek_v4_pro_release_bf16, "deepseek_v41": run_deepseek_v41, "deepseek_v41_quantized": run_deepseek_v41_quantized, "deepseek_v41_bf16": run_deepseek_v41_bf16, "deepseek_v41_bf16_plain": run_deepseek_v41_bf16_plain, "deepseek_v41_decode": run_deepseek_v41_decode, "deepseek_v41_decode_bf16": run_deepseek_v41_decode_bf16, "deepseek_v41_dspark_bf16": run_deepseek_v41_dspark_bf16, "deepseek_v41_vision_bf16": run_deepseek_v41_vision_bf16, "deepseek_v41_vl_router": run_deepseek_v41_vl_router, "deepseek_v41_vl_router_bf16": run_deepseek_v41_vl_router_bf16, "deepseek_v41_vision": run_deepseek_v41_vision, "deepseek_v41_image": run_deepseek_v41_image, "deepseek_v41_dspark": run_deepseek_v41_dspark, "deepseek_v41_dspark_quantized": run_deepseek_v41_dspark_quantized, "sd_scheduler": run_sd_scheduler, "clip": run_clip, "segformer": run_segformer, "zero_dce_losses": run_zero_dce_losses,
           "mimi": run_mimi, "chronos": run_chronos,
           "dcn": run_dcn,
           "segformer_loss": run_segformer_loss, "basic_pitch_targets": run_basic_pitch_targets, "gtcrn_loss": run_gtcrn_loss, "nemotron_asr_streaming_loss": run_nemotron_asr_streaming_loss, "yolo_training_setup": run_yolo_training_setup, "yolo_e2e_loss": run_yolo_e2e_loss, "rtdetr_loss": run_rtdetr_loss, "rtdetr_training_forward": run_rtdetr_training_forward, "rtdetr_training_setup": run_rtdetr_training_setup, "yolo_loss": run_yolo_loss, "convtasnet_loss": run_convtasnet_loss, "allin1_training": run_allin1_training, "vjepa2_probe": run_vjepa2_probe,
