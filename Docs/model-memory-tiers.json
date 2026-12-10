@@ -355,6 +355,18 @@
       "24" : "resident 4661924196 fits",
       "32" : "resident 4661924196 fits"
     },
+    "flux-3-image-klein-base/default" : {
+      "8" : "staged 11413173500 refused",
+      "16" : "staged 11413173500 refused",
+      "24" : "staged 11413173500 refused",
+      "32" : "staged 11413173500 fits"
+    },
+    "flux-3-image-klein/default" : {
+      "8" : "staged 11433620972 refused",
+      "16" : "staged 11433620972 refused",
+      "24" : "staged 11433620972 refused",
+      "32" : "staged 11433620972 fits"
+    },
     "flux.1-controlnet/default" : {
       "8" : "staged 30574534158 refused",
       "16" : "staged 30574534158 refused",

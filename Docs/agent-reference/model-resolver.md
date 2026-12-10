@@ -257,7 +257,9 @@ The loaders below read one release, or a model type no judge can tell apart, and
   Wan 2.2 Animate 2 is one of them: its two releases share one geometry and differ in the scheduler. SkyReels V2
   diffusion forcing is another: its loader reads the Wan transformer config and refuses a `_class_name` other than
   `SkyReelsV2Transformer3DModel`. SkyReels V3 reference-to-video is a third: its loader refuses a `_class_name` other than
-  `SkyReelsC1WanI2v3DModel`.
+  `SkyReelsC1WanI2v3DModel`. FLUX 3 Image Klein is a fourth: its root `config.json` holds the sampler, `dit`, and
+  `text_encoder` sections Black Forest Labs' own code reads, with no `model_type`, and `transformer/config.json` states
+  `Flux3Transformer2DModel`, which the loader reads field by field.
 - SkyReels V3's talking avatar (`NFKMLXSkyReelsV3AvatarGenerator`). Its `config.json` is the original Wan code's (`WanModel`,
   `model_type` `i2v`), which Wan-AI's own image-to-video releases state byte for byte; the audio sizes it reads are
   defaults no configuration states, so no judge tells it apart.

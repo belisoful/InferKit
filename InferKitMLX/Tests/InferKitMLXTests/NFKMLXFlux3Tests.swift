@@ -274,4 +274,22 @@ final class NFKMLXFlux3Tests: XCTestCase {
         XCTAssertEqual((edit.parameter(forKey: NFKMLXGenerationParameterKey.presencePenalty) as? NSNumber)?.floatValue, 0)
         XCTAssertThrowsError(try upsampler.upsampledPrompt(task: "i2i", text: "x", references: [NSNull()]))
     }
+
+    /// The boxes parameter reads the reference's rows as JSON text or dictionaries, as well as box values.
+    func testTheBoxesParameterReadsTheReferenceRows() throws {
+        let rows = #"[{"id": "cat", "desc": "a cat", "bbox": [0.1, 0.2, 0.5, 0.6]},"#
+            + #" {"desc": "the lamp", "from": "ref_image_0", "src_bbox": [0, 0, 0.5, 0.5], "tgt_bbox": null}]"#
+        let boxes = try NFKMLXFlux3.boxes(rows)
+        XCTAssertEqual(boxes.count, 2)
+        XCTAssertEqual(boxes[0].identifier, "cat")
+        XCTAssertEqual(boxes[0].bbox?.map(\.doubleValue), [0.1, 0.2, 0.5, 0.6])
+        XCTAssertEqual(boxes[1].origin, "ref_image_0")
+        XCTAssertEqual(boxes[1].source?.map(\.doubleValue), [0, 0, 0.5, 0.5])
+        XCTAssertNil(boxes[1].target)
+        XCTAssertEqual(NFKMLXFlux3Layout.json(try NFKMLXFlux3Layout.rows(try NFKMLXFlux3.boxes([["bbox": [0, 0, 1, 1]]]))),
+                       NFKMLXFlux3Layout.json(try NFKMLXFlux3Layout.rows([NFKMLXFlux3Box(identifier: "", desc: "",
+                                                                                         bbox: [0, 0, 1, 1])])))
+        XCTAssertThrowsError(try NFKMLXFlux3.boxes([["desc": "nowhere"]]))
+        XCTAssertThrowsError(try NFKMLXFlux3.boxes([["bbox": [0, 1]]]))
+    }
 }

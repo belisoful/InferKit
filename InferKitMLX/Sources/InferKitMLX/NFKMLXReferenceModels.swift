@@ -152,6 +152,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXSD3Generator.register()
         NFKMLXFlux.register()
         NFKMLXFlux2.register()
+        NFKMLXFlux3.register()
         NFKMLXSmolVLM.register()
         NFKMLXQwen3VL.register()
         NFKMLXPixtral.register()

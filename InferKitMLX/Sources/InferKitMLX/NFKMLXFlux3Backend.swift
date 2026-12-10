@@ -17,8 +17,9 @@ import MLX
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXFlux3ParameterKey)
 public final class NFKMLXFlux3ParameterKey: NSObject {
-    /// The boxes that place elements on the image, an array of ``NFKMLXFlux3Box``. Introduced in InferKit
-    /// 0.4.0.
+    /// The boxes that place elements on the image: an array of ``NFKMLXFlux3Box``, or the box rows as
+    /// dictionaries or JSON text (`{"id", "desc", "bbox"}`, or `{"id", "desc", "from", "src_bbox", "tgt_bbox"}`
+    /// for an edit), coordinates `[y_min, x_min, y_max, x_max]` from 0 to 1. Introduced in InferKit 0.4.0.
     @objc public static let boxes = "NFKMLXFlux3ParameterBoxes"
     /// The schedule's shift α as an `NSNumber`. See ``NFKMLXFlux3/alpha``, which a request without the key
     /// reads. Introduced in InferKit 0.4.0.
@@ -84,15 +85,45 @@ extension NFKMLXFlux3 {
         }
     }
 
+    /// The boxes a request carries: ``NFKMLXFlux3Box`` values, or the reference's box rows as dictionaries or as
+    /// their JSON text (`{"id", "desc", "bbox"}` for text-to-image, `{"id", "desc", "from", "src_bbox",
+    /// "tgt_bbox"}` for an edit), coordinates from 0 to 1.
     static func boxes(_ value: Any?) throws -> [NFKMLXFlux3Box] {
         guard let value else { return [] }
         if let box = value as? NFKMLXFlux3Box {
             return [box]
         }
-        guard let boxes = value as? [Any], boxes.allSatisfy({ $0 is NFKMLXFlux3Box }) else {
-            throw NFKMLXError.unsupportedConfiguration("NFKMLXFlux3ParameterBoxes holds NFKMLXFlux3Box values")
+        if let text = value as? String {
+            return try boxes(try JSONSerialization.jsonObject(with: Data(text.utf8)))
         }
-        return boxes.compactMap { $0 as? NFKMLXFlux3Box }
+        if let row = value as? [String: Any] {
+            return [try box(row)]
+        }
+        guard let items = value as? [Any] else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "NFKMLXFlux3ParameterBoxes holds NFKMLXFlux3Box values or box rows")
+        }
+        return try items.flatMap { try boxes($0) }
+    }
+
+    private static func box(_ row: [String: Any]) throws -> NFKMLXFlux3Box {
+        func coordinates(_ key: String) throws -> [NSNumber]? {
+            guard let value = row[key], !(value is NSNull) else { return nil }
+            guard let numbers = value as? [NSNumber], numbers.count == 4 else {
+                throw NFKMLXError.unsupportedConfiguration("a box's \(key) is [y_min, x_min, y_max, x_max]")
+            }
+            return numbers
+        }
+        let identifier = row["id"] as? String ?? "", desc = row["desc"] as? String ?? ""
+        if let bbox = try coordinates("bbox") {
+            return NFKMLXFlux3Box(identifier: identifier, desc: desc, bbox: bbox)
+        }
+        let source = try coordinates("src_bbox"), target = try coordinates("tgt_bbox")
+        guard source != nil || target != nil else {
+            throw NFKMLXError.unsupportedConfiguration("a box row has neither bbox nor src_bbox or tgt_bbox")
+        }
+        return NFKMLXFlux3Box(identifier: identifier, desc: desc, origin: row["from"] as? String ?? "",
+                              source: source, target: target)
     }
 
     /// Assembles the model from a downloaded release directory, held as ``NFKMLXResidency/automatic``

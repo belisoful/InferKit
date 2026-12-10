@@ -1810,7 +1810,7 @@ enum NFKMLXCatalogImage {
     }
 
     static var generators: [NFKMLXCatalogEntry] {
-        stableDiffusionEntries + sd3Entries + fluxEntries + flux2Entries + [fluxControlNet, sd3ControlNet]
+        stableDiffusionEntries + sd3Entries + fluxEntries + flux2Entries + flux3Entries + [fluxControlNet, sd3ControlNet]
             + sanaEntries + zImageEntries + [qwenImage]
     }
 
@@ -2243,6 +2243,50 @@ enum NFKMLXCatalogImage {
                               source: hubRelease(release.repository, components: NFKMLXFlux2.releaseComponents),
                               residencies: streamedStageResidencies)
             entry.takesAdapters(trainedOn: releases.map(\.repository).filter { size($0) == size(release.repository) })
+            return entry
+        }
+    }
+
+    static let fluxKommunity = NFKModelLicense.license(
+        nil, name: "FLUX Kommunity License",
+        url: "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md",
+        gated: true, restrictsCommercialUse: true,
+        note: "Gated: accept the terms on Hugging Face. Non-commercial use, and commercial use of the images only "
+            + "for a user whose annualized revenue with its affiliates is below US$5M. The prompt upsampler, "
+            + "black-forest-labs/flux-3-image-klein-pup, is Apache 2.0.")
+
+    /// FLUX 3 Image Klein: the flow-map distillation (16 steps, no guidance) and the base release (50 steps,
+    /// guided at 3.5).
+    static var flux3Entries: [NFKMLXCatalogEntry] {
+        let releases = [
+            GeneratorRelease(name: NFKMLXFlux3.modelName, repository: "black-forest-labs/flux-3-image-klein",
+                             displayName: "FLUX 3 Image Klein", license: fluxKommunity, steps: 16, guidance: 1),
+            GeneratorRelease(name: NFKMLXFlux3.baseModelName, repository: "black-forest-labs/flux-3-image-klein-base",
+                             displayName: "FLUX 3 Image Klein base", license: fluxKommunity, steps: 50, guidance: 3.5),
+        ]
+        return releases.map { release in
+            var entry = model(release.name, release.displayName, family: "flux3",
+                              summary: "A rectified-flow transformer that draws from a prompt, edits from up to ten reference "
+                                  + "images, and places elements in boxes.",
+                              tasks: [NFKModelTaskTextToImage, NFKModelTaskImageToImage],
+                              inputs: [promptInput,
+                                       .input(NFKInputNegativePrompt, title: "Negative prompt",
+                                              help: "What the base release guides away from. The distilled release ignores it."),
+                                       .input(NFKInputImages, title: "References",
+                                              help: "Up to ten images the generation edits from, each center-cropped to a multiple of 16 on each side.")],
+                              outputs: [generatedImageOutput],
+                              parameters: generatorOptions(side: 1024, multiple: 16, steps: release.steps, guidance: release.guidance,
+                                                           guidanceHelp: "The classifier-free guidance weight the base release reads. The distilled release ignores it.")
+                                  + [.option(NFKMLXFlux3ParameterKey.boxes, kind: NFKModelOptionKindJSON, title: "Boxes",
+                                             help: "Rows that place elements on the image: {\"id\", \"desc\", \"bbox\"}, or {\"id\", \"desc\", "
+                                                 + "\"from\", \"src_bbox\", \"tgt_bbox\"} for an edit, each box [y_min, x_min, y_max, x_max] from 0 to 1."),
+                                     .option(NFKMLXFlux3ParameterKey.alpha, kind: NFKModelOptionKindNumber, title: "Schedule shift",
+                                             help: "The shift α of the sigma schedule. Black Forest Labs' own sampler runs at 16.",
+                                             defaultValue: 6.93, minimum: 1)],
+                              license: release.license,
+                              source: hubRelease(release.repository, components: NFKMLXFlux3.releaseComponents),
+                              residencies: stagedResidencies)
+            entry.takesAdapters(trainedOn: releases.map(\.repository))
             return entry
         }
     }

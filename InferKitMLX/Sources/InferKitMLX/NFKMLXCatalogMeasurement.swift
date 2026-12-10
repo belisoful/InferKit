@@ -309,6 +309,7 @@ extension NFKMLXLoadPlan {
         "flux": staged(textEncoders(clip: .stored, t5: .float32), denoiser: [:], controlNet: nil, vae: .stored),
         // The text encoder widens to float32 only where the budget holds it, so the plan counts it stored.
         "flux2": staged(["text_encoder": .stored], denoiser: [:], controlNet: nil, vae: .stored),
+        "flux3": staged(["text_encoder": .stored], denoiser: [:], controlNet: nil, vae: .stored),
         "stable-diffusion-3": sd3(controlNet: nil),
         "sana": staged(["text_encoder": .float32], denoiser: ["transformer": .float32], controlNet: nil, vae: .stored),
         "z-image": staged(["text_encoder": .stored], denoiser: ["transformer": .bfloat16], controlNet: nil,

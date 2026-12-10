@@ -8889,6 +8889,688 @@
       ]
     },
     {
+      "adapterBases" : [
+        "black-forest-labs/flux-3-image-klein",
+        "black-forest-labs/flux-3-image-klein-base"
+      ],
+      "displayName" : "FLUX 3 Image Klein",
+      "engine" : "mlx",
+      "family" : "flux3",
+      "id" : "flux-3-image-klein",
+      "inputModalities" : [
+        "text",
+        "images"
+      ],
+      "inputs" : [
+        {
+          "help" : "What to draw.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What the base release guides away from. The distilled release ignores it.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "Up to ten images the generation edits from, each center-cropped to a multiple of 16 on each side.",
+          "key" : "images",
+          "required" : false,
+          "title" : "References",
+          "valueType" : "images"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : true,
+        "name" : "FLUX Kommunity License",
+        "note" : "Gated: accept the terms on Hugging Face. Non-commercial use, and commercial use of the images only for a user whose annualized revenue with its affiliates is below US$5M. The prompt upsampler, black-forest-labs/flux-3-image-klein-pup, is Apache 2.0.",
+        "restrictsCommercialUse" : true,
+        "url" : "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "residency" : "residency"
+      },
+      "options" : [
+        {
+          "default" : 1024,
+          "help" : "The image width in pixels, a multiple of 16.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 1024,
+          "help" : "The image height in pixels, a multiple of 16.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 16,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 1,
+          "help" : "The classifier-free guidance weight the base release reads. The distilled release ignores it.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "help" : "Rows that place elements on the image: {\"id\", \"desc\", \"bbox\"}, or {\"id\", \"desc\", \"from\", \"src_bbox\", \"tgt_bbox\"} for an edit, each box [y_min, x_min, y_max, x_max] from 0 to 1.",
+          "key" : "NFKMLXFlux3ParameterBoxes",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Boxes"
+        },
+        {
+          "default" : 6.9299999999999997,
+          "help" : "The shift α of the sigma schedule. Black Forest Labs' own sampler runs at 16.",
+          "key" : "NFKMLXFlux3ParameterAlpha",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Schedule shift"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 20309340316,
+                "residentBytes" : 20309340316
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "image"
+      ],
+      "outputs" : [
+        {
+          "help" : "The generated image.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "registryName" : "flux-3-image-klein",
+      "requirements" : {
+        "minimumMemoryBytes" : 18504221492,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged"
+      ],
+      "standIn" : false,
+      "summary" : "A rectified-flow transformer that draws from a prompt, edits from up to ten reference images, and places elements in boxes.",
+      "tasks" : [
+        "text-to-image",
+        "image-to-image"
+      ],
+      "variants" : [
+        {
+          "displayName" : "FLUX 3 Image Klein",
+          "downloadBytes" : 20320966008,
+          "id" : "default",
+          "isDefault" : true,
+          "measurementNote" : "tensor headers unread: vae/diffusion_pytorch_model.safetensors (HTTP 403), text_encoder/model-00001-of-00002.safetensors (HTTP 403), text_encoder/model-00002-of-00002.safetensors (HTTP 403) and 2 more",
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "checkpoint" : 8875719344
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder"
+              },
+              {
+                "bytesByPrecision" : {
+                  "checkpoint" : 11433620972
+                },
+                "id" : "transformer",
+                "title" : "transformer, vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 18504221492,
+          "peakBytes" : 11433620972,
+          "registryName" : "flux-3-image-klein",
+          "residentBytes" : 11433620972,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 828,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2115,
+                "optional" : true,
+                "path" : "modular_model_index.json",
+                "role" : "other"
+              },
+              {
+                "bytes" : 19593,
+                "optional" : true,
+                "path" : "LICENSE.md",
+                "role" : "other"
+              },
+              {
+                "bytes" : 436,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 37951,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 808,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 336213556,
+                "optional" : false,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1505,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 7032403,
+                "optional" : false,
+                "path" : "text_encoder/tokenizer.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 10868,
+                "optional" : false,
+                "path" : "text_encoder/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 5502,
+                "optional" : true,
+                "path" : "text_encoder/chat_template.json",
+                "role" : "other"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : true,
+                "path" : "text_encoder/vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : true,
+                "path" : "text_encoder/merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 269,
+                "optional" : true,
+                "path" : "text_encoder/generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 64742,
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "3b767ff9b5261d71645e2ec49d87d298d955238d",
+            "repository" : "black-forest-labs/flux-3-image-klein",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "adapterBases" : [
+        "black-forest-labs/flux-3-image-klein",
+        "black-forest-labs/flux-3-image-klein-base"
+      ],
+      "displayName" : "FLUX 3 Image Klein base",
+      "engine" : "mlx",
+      "family" : "flux3",
+      "id" : "flux-3-image-klein-base",
+      "inputModalities" : [
+        "text",
+        "images"
+      ],
+      "inputs" : [
+        {
+          "help" : "What to draw.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "What the base release guides away from. The distilled release ignores it.",
+          "key" : "negativePrompt",
+          "required" : false,
+          "title" : "Negative prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "Up to ten images the generation edits from, each center-cropped to a multiple of 16 on each side.",
+          "key" : "images",
+          "required" : false,
+          "title" : "References",
+          "valueType" : "images"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : true,
+        "name" : "FLUX Kommunity License",
+        "note" : "Gated: accept the terms on Hugging Face. Non-commercial use, and commercial use of the images only for a user whose annualized revenue with its affiliates is below US$5M. The prompt upsampler, black-forest-labs/flux-3-image-klein-pup, is Apache 2.0.",
+        "restrictsCommercialUse" : true,
+        "url" : "https://huggingface.co/black-forest-labs/flux-3-image-klein/blob/main/LICENSE.md"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "residency" : "residency"
+      },
+      "options" : [
+        {
+          "default" : 1024,
+          "help" : "The image width in pixels, a multiple of 16.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 1024,
+          "help" : "The image height in pixels, a multiple of 16.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The denoising steps the sampler runs.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Steps"
+        },
+        {
+          "default" : 3.5,
+          "help" : "The classifier-free guidance weight the base release reads. The distilled release ignores it.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "help" : "Rows that place elements on the image: {\"id\", \"desc\", \"bbox\"}, or {\"id\", \"desc\", \"from\", \"src_bbox\", \"tgt_bbox\"} for an edit, each box [y_min, x_min, y_max, x_max] from 0 to 1.",
+          "key" : "NFKMLXFlux3ParameterBoxes",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Boxes"
+        },
+        {
+          "default" : 6.9299999999999997,
+          "help" : "The shift α of the sigma schedule. Black Forest Labs' own sampler runs at 16.",
+          "key" : "NFKMLXFlux3ParameterAlpha",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Schedule shift"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 20288892844,
+                "residentBytes" : 20288892844
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "image"
+      ],
+      "outputs" : [
+        {
+          "help" : "The generated image.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "registryName" : "flux-3-image-klein-base",
+      "requirements" : {
+        "minimumMemoryBytes" : 18480165643,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged"
+      ],
+      "standIn" : false,
+      "summary" : "A rectified-flow transformer that draws from a prompt, edits from up to ten reference images, and places elements in boxes.",
+      "tasks" : [
+        "text-to-image",
+        "image-to-image"
+      ],
+      "variants" : [
+        {
+          "displayName" : "FLUX 3 Image Klein base",
+          "downloadBytes" : 20300518291,
+          "id" : "default",
+          "isDefault" : true,
+          "measurementNote" : "tensor headers unread: vae/diffusion_pytorch_model.safetensors (HTTP 403), text_encoder/model-00001-of-00002.safetensors (HTTP 403), text_encoder/model-00002-of-00002.safetensors (HTTP 403) and 2 more",
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "checkpoint" : 8875719344
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder"
+              },
+              {
+                "bytesByPrecision" : {
+                  "checkpoint" : 11413173500
+                },
+                "id" : "transformer",
+                "title" : "transformer, vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 18480165643,
+          "peakBytes" : 11413173500,
+          "registryName" : "flux-3-image-klein-base",
+          "residentBytes" : 11413173500,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 805,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2117,
+                "optional" : true,
+                "path" : "modular_model_index.json",
+                "role" : "other"
+              },
+              {
+                "bytes" : 19593,
+                "optional" : true,
+                "path" : "LICENSE.md",
+                "role" : "other"
+              },
+              {
+                "bytes" : 416,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 37747,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 808,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 336213556,
+                "optional" : false,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1505,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 7032403,
+                "optional" : false,
+                "path" : "text_encoder/tokenizer.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 10868,
+                "optional" : false,
+                "path" : "text_encoder/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 5502,
+                "optional" : true,
+                "path" : "text_encoder/chat_template.json",
+                "role" : "other"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : true,
+                "path" : "text_encoder/vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : true,
+                "path" : "text_encoder/merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 269,
+                "optional" : true,
+                "path" : "text_encoder/generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 64742,
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "617a460237d514f6affc64684ca4e7fb2edecd5c",
+            "repository" : "black-forest-labs/flux-3-image-klein-base",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "FLUX.1 [dev] ControlNet Union Pro",
       "engine" : "mlx",
       "family" : "flux",
