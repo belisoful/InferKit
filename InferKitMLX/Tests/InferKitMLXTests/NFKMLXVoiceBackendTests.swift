@@ -10,6 +10,7 @@
 import XCTest
 import InferKit
 import MLX
+import MLXNN
 import MLXRandom
 @testable import InferKitMLX
 
@@ -157,6 +158,32 @@ final class NFKMLXVoiceBackendTests: XCTestCase {
         }
     }
 
+    /// A G2P at the release loader's configuration that reads any text as phoneme id 2 and ends. Every other
+    /// parameter is zero, so its blocks add nothing and each step reads its last id's embedding plus its
+    /// position. The first position
+    /// normalizes to `edges`, which only id 2's row meets. Id 2's row then normalizes toward
+    /// `alternating`, where the end id's larger row outscores it.
+    private func oneSymbolG2P() -> NFKMLXNeuralG2P {
+        let g2p = NFKMLXNeuralG2P()
+        let state = g2p.model.configuration.state, vocabulary = g2p.model.configuration.phonemeVocab
+        let edges = (0 ..< state).map { Float($0 < state / 2 ? -1 : 1) }
+        let alternating = (0 ..< state).map { Float($0 % 2 == 0 ? 1 : -1) }
+        var embedding = [Float](repeating: 0, count: vocabulary * state)
+        for index in 0 ..< state {
+            embedding[g2p.model.configuration.endToken * state + index] = 20 * alternating[index]
+            embedding[2 * state + index] = edges[index] + 10 * alternating[index]
+        }
+        var parameters: [String: MLXArray] = [:]
+        for (key, value) in g2p.model.parameters().flattened() {
+            parameters[key] = MLXArray.zeros(value.shape, dtype: value.dtype)
+        }
+        parameters["phoneme_embedding.weight"] = MLXArray(embedding, [vocabulary, state])
+        parameters["ln.weight"] = MLXArray.ones([state])
+        g2p.model.update(parameters: ModuleParameters.unflattened(parameters.map { ($0.key, $0.value) }))
+        eval(g2p.model)
+        return g2p
+    }
+
     // A G2P checkpoint beside the release phonemizes text.
     func testAReleaseWithAG2PCheckpointPhonemizesText() throws {
         try requireMLXRuntime()
@@ -164,7 +191,7 @@ final class NFKMLXVoiceBackendTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         MLXRandom.seed(43)
-        let trained = NFKMLXNeuralG2P()
+        let trained = oneSymbolG2P()
         try NFKMLXWeights.save(trained.model, to: directory.appendingPathComponent("g2p.safetensors"))
         let voice = smallVoice()
         let names = ["<unk>", "HH", "AH0", "L", "OW1"]
@@ -172,10 +199,7 @@ final class NFKMLXVoiceBackendTests: XCTestCase {
             guard let index = Int(id), index < names.count else { return id }
             return names[index]
         }
-        XCTAssertFalse(symbols.isEmpty)
-        guard !symbols.isEmpty else {
-            return
-        }
+        XCTAssertEqual(symbols, ["AH0"])
 
         let backend = try NFKMLXFastSpeech2.releaseBackend(voice, directoryURL: directory)
         let spoken = try audio(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"], parameters: [:])))

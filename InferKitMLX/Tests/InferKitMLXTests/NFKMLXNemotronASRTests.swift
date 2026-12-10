@@ -23,11 +23,18 @@ final class NFKMLXNemotronASRTests: XCTestCase {
     private func maxGap(_ a: MLXArray, _ b: MLXArray) -> Float { abs(a - b).max().item(Float.self) }
 
     /// A tiny random recognizer whose every parameter moves its output.
-    private func tinyNet() -> NFKMLXNemotronASRNet {
+    private func tinyNet(_ configuration: NFKMLXNemotronASRConfiguration = .tiny) -> NFKMLXNemotronASRNet {
         NFKMLXRandom.seed(21)
-        let net = NFKMLXNemotronASRNet(.tiny)
+        let net = NFKMLXNemotronASRNet(configuration)
         NFKMLXSpeechEnhancerLiveStreamTests.randomize(net, scale: 0.3)
         return net
+    }
+
+    /// The tiny recognizer emitting at most one token a frame, so a decode reads each frame once.
+    private func oneTokenPerFrameNet() -> NFKMLXNemotronASRNet {
+        var configuration = NFKMLXNemotronASRConfiguration.tiny
+        configuration.maxSymbolsPerStep = 1
+        return tinyNet(configuration)
     }
 
     func testTheGeometryFollowsTheRelease() {
@@ -146,9 +153,11 @@ final class NFKMLXNemotronASRTests: XCTestCase {
     /// the clip forward over the same samples: the same encoder frames and the same tokens.
     func testAStreamThatEndsItsAudioAnswersAsTheWholeClip() throws {
         try requireMLXRuntime()
-        let net = tinyNet()
+        let net = oneTokenPerFrameNet()
         let configuration = net.configuration
-        let samples = NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 16000 * 2 + 1517, sampleRate: 16000)
+        // 97 mel frames, 13 encoder frames: past each lookahead's left context, and at lookaheads 1 and 2 the
+        // end leaves a part chunk after the last whole one.
+        let samples = NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 15557, sampleRate: 16000)
         for lookahead in configuration.lookaheads {
             let state = NFKNemotronASRStreamState(configuration, lookahead: lookahead)
             var encoded: [MLXArray] = []
@@ -185,11 +194,12 @@ final class NFKMLXNemotronASRTests: XCTestCase {
 
     func testAnEndOfStreamUnitTranscribesTheTailAndStartsANewTranscription() throws {
         try requireMLXRuntime()
-        let net = tinyNet()
+        let net = oneTokenPerFrameNet()
         let pieces = (0 ..< net.configuration.vocabulary).map { "\u{2581}t\($0)" }
         let backend = NFKMLXNemotronASRBackend(net: net, tokenizer: NFKMLXNemotronASRTokenizer(pieces: pieces, specialIds: [net.configuration.blank]),
                                                identifier: "nemotron-live-test")
-        let wave = NFKMLXWaveFile.data(samples: NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 16000 + 1517, sampleRate: 16000),
+        // 49 mel frames: three whole chunks at lookahead 1 before the end, then a part chunk.
+        let wave = NFKMLXWaveFile.data(samples: NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 7877, sampleRate: 16000),
                                        sampleRate: 16000)
         let samples = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
         let parameters: [String: Any] = [NFKMLXGenerationParameterKey.lookaheadFrames: 1]

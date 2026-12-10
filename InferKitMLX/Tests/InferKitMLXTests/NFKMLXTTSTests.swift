@@ -97,8 +97,8 @@ final class NFKMLXTTSTests: XCTestCase {
 
     func testTheSpeechBackendResamplesItsSpeechToARequestedRate() throws {
         try requireMLXRuntime()
-        let g2p = NFKMLXNeuralG2P(configuration: g2pConfiguration(), phonemeSymbols: symbols)
-        let tts = NFKMLXTTS(phonemizer: g2p, acoustic: acousticConfiguration(), vocoder: vocoderConfiguration(), symbols: symbols)
+        let tts = NFKMLXTTS(phonemizer: NFKFixedPhonemes(symbols: ["p3", "p7", "p12"]), acoustic: acousticConfiguration(),
+                            vocoder: vocoderConfiguration(), symbols: symbols)
         let backend = tts.makeSpeechBackend(sampleRate: 22050)
         func clip(_ parameters: [String: Any]) throws -> (samples: [Float], sampleRate: Int) {
             let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi there"], parameters: parameters)
@@ -137,4 +137,11 @@ final class NFKMLXTTSTests: XCTestCase {
         eval(expected, actual)
         XCTAssertEqual(expected.asArray(Float.self), actual.asArray(Float.self))
     }
+}
+
+/// A phonemizer that reads every text as the same symbols.
+private struct NFKFixedPhonemes: NFKMLXPhonemizer {
+    let symbols: [String]
+
+    func phonemes(for text: String) -> [String] { symbols }
 }

@@ -47,6 +47,13 @@ final class NFKMLXWhisperTests: XCTestCase {
         return configuration
     }
 
+    /// The tiny model reading a window of 50 mel frames, half a second, where a release reads 3000.
+    private func shortWindowConfiguration() -> NFKMLXWhisperConfiguration {
+        var configuration = tinyConfiguration()
+        configuration.nAudioCtx = 25
+        return configuration
+    }
+
     // MARK: WAV round-trip (no MLX)
 
     func testWaveWriteThenReadRecoversTheSamples() {
@@ -112,25 +119,25 @@ final class NFKMLXWhisperTests: XCTestCase {
     // The single-window path reads every clip at 16 kHz and 30 seconds, whatever rate the file is at.
     func testAClipAtAnotherRateIsReadAtSixteenKilohertz() {
         let tone = (0 ..< 48000).map { 0.4 * sinf(Float($0) * 0.05) }          // one second at 48 kHz
-        let prepared = NFKMLXWhisperBackend.thirtySeconds(tone, sampleRate: 48000)
+        let prepared = NFKMLXWhisperBackend.singleWindow(tone, sampleRate: 48000, frames: 3000)
         XCTAssertEqual(prepared.count, 30 * 16000)
         let matched = NFKMLXAudioRate.matched(tone, from: 48000, to: 16000)
         XCTAssertEqual(Double(matched.count), 16000, accuracy: 2)
         XCTAssertEqual(Array(prepared.prefix(matched.count)), matched)
         XCTAssertTrue(prepared.dropFirst(matched.count).allSatisfy { $0 == 0 }, "silence after the clip")
-        XCTAssertEqual(NFKMLXWhisperBackend.thirtySeconds([Float](repeating: 0.1, count: 40 * 16000), sampleRate: 16000).count,
+        XCTAssertEqual(NFKMLXWhisperBackend.singleWindow([Float](repeating: 0.1, count: 40 * 16000), sampleRate: 16000, frames: 3000).count,
                        30 * 16000, "a longer clip is cut")
     }
 
     func testTheBackendTranscribesAClipAtAnotherRateAsItsResampling() throws {
         try requireMLXRuntime()
         let wave = NFKMLXWaveFile.data(samples: (0 ..< 4800).map { 0.4 * sinf(Float($0) * 0.05) }, sampleRate: 48000)
-        let net = NFKMLXWhisper.makeNet(tinyConfiguration())
+        let net = NFKMLXWhisper.makeNet(shortWindowConfiguration())
         let result = try NFKMLXWhisperBackend(net: net, tokenizer: nil)
             .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
         let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
-        let mel = NFKMLXMel.logMel(NFKMLXWhisperBackend.thirtySeconds(clip.samples, sampleRate: clip.sampleRate),
+        let mel = NFKMLXMel.logMel(NFKMLXWhisperBackend.singleWindow(clip.samples, sampleRate: clip.sampleRate, frames: net.windowFrames),
                                    sampleRate: 16000, nMels: net.configuration.nMels)
         XCTAssertEqual(result.text, net.transcribe(mel).map(String.init).joined(separator: " "))
     }
@@ -203,16 +210,17 @@ final class NFKMLXWhisperTests: XCTestCase {
         let wave = NFKMLXWaveFile.data(samples: [Float](repeating: 0.1, count: 1600), sampleRate: 16000)
         let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave])
         let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
-        let mel = NFKMLXMel.logMel(NFKMLXWhisperBackend.thirtySeconds(clip.samples, sampleRate: 16000), sampleRate: 16000, nMels: 80)
+        let net = NFKMLXWhisper.makeNet(shortWindowConfiguration())
+        let mel = NFKMLXMel.logMel(NFKMLXWhisperBackend.singleWindow(clip.samples, sampleRate: 16000, frames: net.windowFrames),
+                                   sampleRate: 16000, nMels: 80)
 
-        let net = NFKMLXWhisper.makeNet(tinyConfiguration())
         let sampled = net.transcribe(mel).count
         let plain = try NFKMLXWhisperBackend(net: net, tokenizer: nil).runInference(for: request)
         XCTAssertEqual(plain.output(forKey: NFKOutputFinishReason) as? String,
                        sampled < net.configuration.maxTokens ? NFKFinishReasonStop : NFKFinishReasonLength)
 
         // With the end of text inside the masked range the decode can only end at its limit.
-        var endless = tinyConfiguration()
+        var endless = shortWindowConfiguration()
         endless.endToken = 49
         endless.suppressFrom = 49
         let cut = try NFKMLXWhisperBackend(net: NFKMLXWhisper.makeNet(endless), tokenizer: nil).runInference(for: request)

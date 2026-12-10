@@ -105,7 +105,12 @@ final class NFKMLXCanaryChunkingTests: XCTestCase {
     func testALongRecordingDecodesEachChunkAndMergesTheirIds() throws {
         try requireMLXRuntime()
         MLXRandom.seed(11)
-        let net = NFKMLXCanaryNet(.tiny)
+        // The chunk plan counts seconds at the model's rate, so at 400 samples a second its 30 to 40 second
+        // chunks are a few thousand samples.
+        var configuration = NFKMLXCanaryConfiguration.tiny
+        configuration.sampleRate = 400
+        configuration.maxDecodeTokens = 4
+        let net = NFKMLXCanaryNet(configuration)
         eval(net.parameters())
         let rate = net.configuration.sampleRate
         let recording = (0 ..< 45 * rate).map { Float(sin(Double($0) * 0.031) * 0.3 + sin(Double($0) * 0.0007) * 0.2) }

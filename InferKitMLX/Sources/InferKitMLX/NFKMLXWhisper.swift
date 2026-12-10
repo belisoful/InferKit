@@ -736,8 +736,9 @@ public final class NFKMLXWhisperNet: Module {
         public var tokens: [Int]
     }
 
-    /// The mel frames a window covers: 30 seconds at the 10 ms hop.
-    static let windowFrames = 3000
+    /// The mel frames a window covers: the encoder's input, two frames per audio position. Every release
+    /// reads 3000, 30 seconds at the 10 ms hop.
+    var windowFrames: Int { 2 * configuration.nAudioCtx }
 
     /// The segments one window's ids make, in seconds from the recording's start (`offset` is the window's
     /// start), and the mel frames `seek` moves by: the reference's reading of a window that covered
@@ -797,20 +798,21 @@ public final class NFKMLXWhisperNet: Module {
                                     progress: ((_ fraction: Double, _ segments: [RecordingSegment], _ tokens: [Int]) -> Bool)? = nil)
         -> (segments: [RecordingSegment], tokens: [Int], language: Int?) {
         let rate = 16_000
-        let mel = NFKMLXMel.logMel(samples + [Float](repeating: 0, count: 30 * rate), sampleRate: rate, nMels: configuration.nMels)
-        let contentFrames = mel.shape[1] - Self.windowFrames
+        let mel = NFKMLXMel.logMel(samples + [Float](repeating: 0, count: windowFrames * 160), sampleRate: rate,
+                                   nMels: configuration.nMels)
+        let contentFrames = mel.shape[1] - windowFrames
         // The reference detects on the recording's first 30 seconds of mel, its padding included.
-        let spoken = language ?? (languageTokens.isEmpty ? nil : detectLanguage(mel[0..., 0 ..< Self.windowFrames, 0...]))
+        let spoken = language ?? (languageTokens.isEmpty ? nil : detectLanguage(mel[0..., 0 ..< windowFrames, 0...]))
         let sequence = promptSequence(language: spoken, translates: translates, timestamps: timestamps)
         var seek = 0
         var allTokens = [Int]()
         var segments = [RecordingSegment]()
         while seek < contentFrames {
             let offset = Double(seek * 160) / 16_000
-            let size = min(Self.windowFrames, contentFrames - seek)
+            let size = min(windowFrames, contentFrames - seek)
             var window = mel[0..., seek ..< (seek + size), 0...]
-            if size < Self.windowFrames {
-                window = padded(window, widths: [.init((0, 0)), .init((0, Self.windowFrames - size)), .init((0, 0))])
+            if size < windowFrames {
+                window = padded(window, widths: [.init((0, 0)), .init((0, windowFrames - size)), .init((0, 0))])
             }
             let decoded = decodeWindow(window, previous: allTokens, sequence: sequence, timestamps: timestamps)
             if decoded.noSpeechProbability > 0.6 && !(decoded.averageLogProbability > -1.0) {
@@ -1087,7 +1089,7 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
             return transcribeRecording(NFKMLXAudioRate.matched(samples, from: sampleRate, to: 16_000), timestamps: timestamps,
                                        language: language, translates: task == NFKMLXWhisper.translateTask, observer: observer)
         }
-        let prepared = Self.thirtySeconds(samples, sampleRate: sampleRate)
+        let prepared = Self.singleWindow(samples, sampleRate: sampleRate, frames: net.windowFrames)
         let mel = NFKMLXMel.logMel(prepared, sampleRate: Self.modelRate, nMels: net.configuration.nMels)
         guard timestamps else {
             let tokens = net.transcribe(mel)
@@ -1146,11 +1148,12 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
     /// The sample rate Whisper's log-mel front end is built for.
     static let modelRate = 16_000
 
-    /// A clip as the single-window path reads it: at 16 kHz, padded with silence or cut to the 30 seconds
-    /// Whisper is trained on, so a short clip is not out of the model's distribution.
-    static func thirtySeconds(_ samples: [Float], sampleRate: Int) -> [Float] {
+    /// A clip as the single-window path reads it: at 16 kHz, padded with silence or cut to the window of
+    /// `frames` mel frames the encoder reads, the 30 seconds Whisper is trained on, so a short clip is not
+    /// out of the model's distribution.
+    static func singleWindow(_ samples: [Float], sampleRate: Int, frames: Int) -> [Float] {
         let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: modelRate)
-        let target = 30 * modelRate
+        let target = frames * 160
         return matched.count < target ? matched + [Float](repeating: 0, count: target - matched.count)
                                       : Array(matched.prefix(target))
     }
