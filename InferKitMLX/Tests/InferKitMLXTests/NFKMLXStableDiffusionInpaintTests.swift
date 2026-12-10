@@ -195,14 +195,14 @@ final class NFKMLXStableDiffusionInpaintTests: XCTestCase {
 
     func testAMaskOfAnotherSizeIsFittedToTheImage() throws {
         try requireMLXRuntime()
-        var configuration = tinyConfiguration()
-        configuration.steps = 1
-        let backend = NFKMLXStableDiffusionInpaint.makeModel(configuration).makeBackend()
-        let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(8, 8, 180, 90, 40),
-                                                   NFKInputMask: Self.leftHalfMask(4, 4)])
-        let output = try Self.cgImage(try backend.runInference(for: request).output(forKey: NFKOutputImage))
-        XCTAssertEqual(output.width, 8)
-        XCTAssertEqual(output.height, 8)
+        let model = NFKMLXStableDiffusionInpaint.makeModel(tinyConfiguration())
+        let leftHalf = MLXArray((0 ..< 16).map { Float($0 % 4 < 2 ? 1 : 0) }, [4, 4, 1])
+        let context = try model.encode(image: MLXArray.ones([8, 8, 3]) * 0.5, mask: leftHalf)
+        let latent = try XCTUnwrap(context.mask)
+        XCTAssertEqual([context.height, context.width], [4, 4], "the latent of the 8 by 8 image")
+        XCTAssertEqual(latent.shape, [4, 4, 1])
+        XCTAssertEqual(latent[0..., 0, 0].asArray(Float.self), [1, 1, 1, 1])
+        XCTAssertEqual(latent[0..., 3, 0].asArray(Float.self), [0, 0, 0, 0])
 
         let fitted = NFKMLXSDInpaintModel.plateMask(MLXArray([Float(1), 0, 1, 0], [2, 2]), height: 4, width: 4)
         XCTAssertEqual(fitted.shape, [1, 4, 4, 1])

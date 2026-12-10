@@ -99,13 +99,12 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         let model = Self.marigold()
         let latent = MLXRandom.normal([2, 3, 4], key: MLXRandom.key(5))
         let decoded = model.pipeline.image(from: latent.reshaped([1, 2, 3, 4]), scale: model.scale)
-        let expected = (clip(decoded.mean(axis: 3), min: -1, max: 1) + 1) / 2
-        let depth = model.depth(latent, geometry: [Int32(decoded.dim(1)), Int32(decoded.dim(2)), 0, 0])
-        XCTAssertEqual(depth.shape, [decoded.dim(1), decoded.dim(2), 1])
+        let (rows, columns) = (decoded.dim(1) - 2, decoded.dim(2) - 1)
+        let unpadded = (clip(decoded.mean(axis: 3, keepDims: true), min: -1, max: 1) + 1) / 2
+        let expected = NFKMLXResample.resizeBilinear(unpadded[0..., 0 ..< rows, 0 ..< columns, 0...], height: 6, width: 10)
+        let depth = model.depth(latent, geometry: [6, 10, 2, 1])
+        XCTAssertEqual(depth.shape, [6, 10, 1], "the padding is removed and the map returns at the input size")
         XCTAssertEqual(abs(depth.squeezed() - expected.squeezed()).max().item(Float.self), 0, accuracy: 1e-6)
-
-        let cropped = model.depth(latent, geometry: [6, 10, 2, 1])
-        XCTAssertEqual(cropped.shape, [6, 10, 1], "the padding is removed and the map returns at the input size")
     }
 
     func testTheUpscalerSamplesTheReleaseVelocitySchedule() {

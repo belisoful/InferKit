@@ -316,16 +316,18 @@ final class NFKMLXCatalogImageVideoTests: XCTestCase {
             (NFKMLXSD3Generator.modelName, 40, 4.5), ("sd3-medium", 28, 7),
             (NFKMLXSDUpscaler.modelName, 75, 9),
         ]
+        let catalog = Dictionary(entries.map { ($0.identifier, $0) }, uniquingKeysWith: { first, _ in first })
         for release in expected {
-            let descriptor = try XCTUnwrap(entry(release.name), release.name).descriptor()
+            let descriptor = try XCTUnwrap(catalog[release.name], release.name).descriptor()
             XCTAssertEqual(descriptor.option(withKey: NFKParameterSteps)?.defaultValue as? Int, release.steps, release.name)
             XCTAssertEqual(descriptor.option(withKey: NFKParameterGuidanceScale)?.defaultValue as? Double, release.guidance,
                            release.name)
+            if release.name == NFKMLXSDUpscaler.modelName {
+                XCTAssertTrue(descriptor.inputs.map(\.key).contains(NFKInputPrompt))
+            }
         }
-        let lcm = try XCTUnwrap(entry("lcm-dreamshaper-v7")).descriptor()
+        let lcm = try XCTUnwrap(catalog["lcm-dreamshaper-v7"]).descriptor()
         XCTAssertEqual(lcm.option(withKey: NFKParameterWidth)?.defaultValue as? Int, 768)
-        let upscaler = try XCTUnwrap(entry(NFKMLXSDUpscaler.modelName)).descriptor()
-        XCTAssertTrue(upscaler.inputs.map(\.key).contains(NFKInputPrompt))
     }
 
     // Both registration paths, the catalog's and the load options', apply these where the files do not say.

@@ -200,7 +200,7 @@ final class NFKMLXTextToImageTests: XCTestCase {
             let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a lighthouse", NFKInputImage: source,
                                                        NFKInputMask: keep],
                                               parameters: [NFKParameterSteps: 2, NFKParameterStrength: strength,
-                                                           NFKParameterSeed: 3])
+                                                           NFKParameterGuidanceScale: 1, NFKParameterSeed: 3])
             let image = try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputImage)) as! CGImage
             return [UInt8](image.dataProvider!.data! as Data)
         }
