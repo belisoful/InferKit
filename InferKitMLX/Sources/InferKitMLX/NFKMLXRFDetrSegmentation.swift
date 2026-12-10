@@ -360,6 +360,9 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
         super.init()
     }
 
+    /// The class names the backend gives its detections, indexed by class id.
+    var labels: [String]? { holder.labels }
+
     @objc public var isReady: Bool { true }
     @objc public var backendIdentifier: String { name }
 

@@ -107,6 +107,10 @@ public final class NFKMLXYOLOGenerationNet: Module {
     let classCount: Int
     let strides: [Int] = [8, 16, 32]
 
+    /// The side of the square ``detect(_:labels:confidenceThreshold:iouThreshold:maxDetections:)``
+    /// letterboxes a frame into: 640, the size every release trains at.
+    var inputResolution = 640
+
     /// The head is the last row, which every graph here ends with.
     var head: NFKYOLOGenerationDetect { model[model.count - 1] as! NFKYOLOGenerationDetect }
 
@@ -435,7 +439,7 @@ extension NFKMLXYOLOGenerationNet {
                 iouThreshold: Float = 0.7, maxDetections: Int = 300) -> [NFKDetection] {
         let batched = image.ndim == 3
             ? image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) : image
-        let (input, box) = NFKMLXYOLONet.letterbox(batched, resolution: 640)
+        let (input, box) = NFKMLXYOLONet.letterbox(batched, resolution: inputResolution)
         let predicted = predictions(input)
         eval(predicted)
         let values = predicted.asArray(Float.self)

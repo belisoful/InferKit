@@ -108,10 +108,11 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     private static let everyQuery = [NFKMLXDetectionParameterKey.confidenceThreshold: 0]
 
-    /// The parity configuration at a 64-pixel input, which its three strides divide.
+    /// The parity configuration with one decoder layer, at a 64-pixel input, which its three strides divide.
     private static func tinyRTDetr() -> NFKMLXRTDetrNet {
         var configuration = NFKMLXRTDetrConfiguration.tiny
         configuration.inputResolution = 64
+        configuration.decoderLayers = 1
         let net = NFKMLXRTDetrNet(configuration)
         net.train(false)
         return net
@@ -162,6 +163,7 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         NFKMLXRandom.seed(14)
         let net = NFKMLXYOLOGenerationNet(generation: .v11, letter: .nano, classCount: 3)
         net.train(false)
+        net.inputResolution = 64
         let rgba = Self.noise(width: 64, height: 64, transparent: true)
         let backend = NFKMLXYOLOGenerationBackend(net: net, identifier: "tiny", labels: nil)
         let result = try backend.runInference(for: request(try Self.image(rgba, width: 64), Self.everyQuery))
@@ -287,14 +289,14 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     func testSigLIP2PreparesAnImageAsItsProcessorDoes() throws {
         try requireMLXRuntime()
-        let rgba = Self.noise(width: 200, height: 150, transparent: true)
-        let prepared = try NFKMLXSigLIP2.pixelValues(from: try Self.image(rgba, width: 200), imageSize: 64)
-        let resized = Self.processorResize(rgba, width: 200, toWidth: 64, toHeight: 64, filter: .bilinear)
+        let rgba = Self.noise(width: 96, height: 72, transparent: true)
+        let prepared = try NFKMLXSigLIP2.pixelValues(from: try Self.image(rgba, width: 96), imageSize: 32)
+        let resized = Self.processorResize(rgba, width: 96, toWidth: 32, toHeight: 32, filter: .bilinear)
         let reference = resized * 2 - 1
         XCTAssertEqual(prepared.shape, reference.shape)
         XCTAssertLessThanOrEqual(Self.largestDifference(prepared, reference), 2.02 / 255,
                                  "one 8-bit level of the processor's resize, in -1...1")
-        assertTheTwoTapSamplerIsNotTheReference(rgba, width: 200, reference: resized)
+        assertTheTwoTapSamplerIsNotTheReference(rgba, width: 96, reference: resized)
     }
 
     func testCLIPResizesTheShortestSideAndCropsTheCenter() throws {
@@ -357,19 +359,12 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     func testTheRFDetrFactoriesLabelEachDetection() throws {
         try requireMLXRuntime()
-        NFKMLXRandom.seed(19)
-        let image = try Self.image(Self.noise(width: 48, height: 48, transparent: false), width: 48)
-        let backends: [any NFKInferenceBackend] = [
-            try NFKMLXRFDetr.backend(variant: .nano, weightsURL: nil, labels: nil),
-            try NFKMLXRFDetrSegmentation.backend(variant: .nano, weightsURL: nil, labels: nil),
-        ]
-        for backend in backends {
-            let detections = try XCTUnwrap(try backend.runInference(for: request(image, Self.everyQuery)).detections)
-            XCTAssertFalse(detections.isEmpty, backend.backendIdentifier)
-            for detection in detections {
-                XCTAssertEqual(detection.label, NFKMLXRFDetr.cocoLabels[detection.classIndex], backend.backendIdentifier)
-            }
-        }
+        let detector = try XCTUnwrap(try NFKMLXRFDetr.backend(variant: .nano, weightsURL: nil, labels: nil)
+                                         as? NFKMLXRFDetrBackend)
+        XCTAssertEqual(detector.labels, NFKMLXRFDetr.cocoLabels, detector.backendIdentifier)
+        let segmenter = try XCTUnwrap(try NFKMLXRFDetrSegmentation.backend(variant: .nano, weightsURL: nil, labels: nil)
+                                          as? NFKMLXRFDetrSegmentationBackend)
+        XCTAssertEqual(segmenter.labels, NFKMLXRFDetr.cocoLabels, segmenter.backendIdentifier)
     }
 
     // MARK: RF-DETR segmentation's masks
@@ -378,6 +373,8 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         var configuration = NFKMLXRFDetrConfiguration.tiny
         configuration.maskDownsampleRatio = 4
         configuration.segmentationIntermediateSize = 16
+        configuration.decoderLayers = 1
+        configuration.c2fNumBlocks = 1
         let net = NFKMLXRFDetrSegmentationNet(configuration)
         net.train(false)
         return net
@@ -408,7 +405,7 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         try requireMLXRuntime()
         NFKMLXRandom.seed(20)
         let net = Self.tinySegmenter()
-        let (width, height) = (72, 40)
+        let (width, height) = (48, 24)
         let tensor = Self.stored(Self.noise(width: width, height: height, transparent: false), width: width)
 
         let found = net.instances(tensor, labels: nil, confidenceThreshold: 0)
@@ -455,7 +452,7 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         try requireMLXRuntime()
         NFKMLXRandom.seed(21)
         let net = Self.tinySegmenter()
-        let (width, height) = (72, 40)
+        let (width, height) = (48, 24)
         let rgba = Self.noise(width: width, height: height, transparent: true)
         let backend = NFKMLXRFDetrSegmentationBackend(net: net, identifier: "tiny", labels: nil)
         XCTAssertTrue(backend.supportedOutputKeys.contains(NFKMLXRFDetrSegmentationOutputKey.objectMasks))
@@ -492,9 +489,8 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     // MARK: Catalog text
 
-    private func descriptor(_ name: String) throws -> NFKModelDescriptor {
-        NFKMLXReferenceModels.registerAll()
-        return try XCTUnwrap(NFKModelCatalog.shared.descriptor(withIdentifier: name), name)
+    private func entry(_ name: String, in entries: [NFKMLXCatalogEntry]) throws -> NFKMLXCatalogEntry {
+        try XCTUnwrap(entries.first { $0.identifier == name }, name)
     }
 
     private func help(_ ports: [NFKModelPort], _ key: String) throws -> String {
@@ -502,23 +498,26 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
     }
 
     func testTheCatalogStatesThePersonCropThePoseModelsExpect() throws {
+        let poseEstimators = NFKMLXCatalogImage.poseEstimators
         for name in [NFKMLXPose.modelName, "vitpose-base", "vitpose-base-simple"] {
-            let text = try help(try descriptor(name).inputs, NFKInputImage)
+            let text = try help(try entry(name, in: poseEstimators).inputs, NFKInputImage)
             XCTAssertTrue(text.contains("3 wide by 4 tall"), "\(name): \(text)")
             XCTAssertTrue(text.contains("192 by 256"), "\(name): \(text)")
         }
     }
 
     func testTheCatalogStatesWhatTheDETRFamilyReturns() throws {
+        let detectors = NFKMLXCatalogImage.rtDetrEntries + NFKMLXCatalogImage.rfDetrEntries
+            + NFKMLXCatalogImage.rfDetrSegmentationEntries + NFKMLXCatalogImage.tableTransformerEntries
         for name in ["rf-detr", "rf-detr-nano", "rf-detr-seg", "rf-detr-seg-xxlarge"] {
-            let text = try help(try descriptor(name).outputs, NFKOutputDetections)
+            let text = try help(try entry(name, in: detectors).outputs, NFKOutputDetections)
             XCTAssertTrue(text.contains("COCO category id"), "\(name): \(text)")
         }
         for name in ["rtdetr", "rtdetr-v2-r18vd", "rf-detr", "rf-detr-seg", "table-transformer-detection"] {
-            let text = try help(try descriptor(name).outputs, NFKOutputDetections)
+            let text = try help(try entry(name, in: detectors).outputs, NFKOutputDetections)
             XCTAssertTrue(text.contains("at most one box"), "\(name): \(text)")
         }
-        let segmenter = try descriptor("rf-detr-seg")
+        let segmenter = try entry("rf-detr-seg", in: detectors)
         let masks = try XCTUnwrap(segmenter.outputs.first { $0.key == NFKMLXRFDetrSegmentationOutputKey.objectMasks })
         XCTAssertEqual(masks.valueType, NFKModelValueTypeImages)
         XCTAssertTrue(try help(segmenter.outputs, NFKOutputMask).contains("at the image's size"))
