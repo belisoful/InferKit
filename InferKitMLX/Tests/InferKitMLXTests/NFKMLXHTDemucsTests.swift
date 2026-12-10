@@ -157,22 +157,49 @@ final class NFKMLXHTDemucsTests: XCTestCase {
         let net = NFKMLXHTDemucs.makeNet(configuration)
         let result = try NFKMLXHTDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
-        let stereo = net.separate(MLXArray(channels[0] + channels[1], [2, 8192]))
+        let forward = { (mix: MLXArray) in net.separate(mix, padsToTrainingSegment: false) }
+        let stereo = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration, forward: forward)
         let mix = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
-        let mono = net.separate(MLXArray(mix + mix, [2, 8192]))
-        eval(stereo, mono)
+        let mono = NFKMLXHTDemucsBackend.separate([mix, mix], configuration: configuration, forward: forward)
         for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
             let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
             let url = try XCTUnwrap(stem.fileURL)
             defer { try? FileManager.default.removeItem(at: url) }
             let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url)))
             XCTAssertEqual(written.channels, 2)
-            let expected = stereo[index].transposed(1, 0).reshaped([-1]).asArray(Float.self)
-            let fromMono = mono[index].transposed(1, 0).reshaped([-1]).asArray(Float.self)
+            let expected = stereo.interleaved(source: index)
+            let fromMono = mono.interleaved(source: index)
             XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written.samples, expected), 2.0 / 32767,
                               "\(name) from the file's channels")
             XCTAssertGreaterThan(NFKMLXDemucsTests.worstDifference(written.samples, fromMono), 16.0 / 32767,
                                  "\(name) is not the mono mix's")
+        }
+    }
+
+    // A track longer than the training segment is separated as `apply_model` separates it: standardized,
+    // in training-length segments every three quarters of a segment, each a forward of the training length
+    // with the track around it, blended by the triangular weight.
+    func testATrackLongerThanTheTrainingSegmentIsSeparatedInSegments() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 20000, sampleRate: 44100)
+        var configuration = Self.tinyConfiguration()
+        configuration.trainingSamples = 8192
+        let net = NFKMLXHTDemucs.makeNet(configuration)
+        let result = try NFKMLXHTDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        var forwards: [Int] = []
+        let stems = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration) { mix in
+            forwards.append(mix.dim(1))
+            return net.separate(mix, padsToTrainingSegment: false)
+        }
+        XCTAssertEqual(forwards, [8192, 8192, 8192, 8192], "segments start at 0, 6144, 12288, and 18432")
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
+            XCTAssertEqual(written.count, 2 * 20000)
+            XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written, stems.interleaved(source: index)), 2.0 / 32767, name)
         }
     }
 

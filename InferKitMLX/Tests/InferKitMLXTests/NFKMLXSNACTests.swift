@@ -77,6 +77,20 @@ final class NFKMLXSNACTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    // The reference's `forward` returns `audio_hat[..., :length]`. A clip off the codebooks' grid comes
+    // back at its own length, without the padding to it.
+    func testTheReconstructionKeepsTheClipsLength() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXSNAC.backend(weightsURL: nil)
+        let wave = NFKMLXWaveFile.data(samples: Self.floats(samples: 4000), sampleRate: 24000)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples.count, 4000)
+        XCTAssertEqual(asset.durationSeconds, 4000.0 / 24000, accuracy: 1e-9)
+    }
+
     static func floats(samples: Int) -> [Float] {
         (0 ..< samples).map { sinf(Float($0) * 0.05) * 0.4 }
     }

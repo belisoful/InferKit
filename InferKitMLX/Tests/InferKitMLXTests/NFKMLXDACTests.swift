@@ -74,6 +74,20 @@ final class NFKMLXDACTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio), "the reconstructed clip is returned")
     }
 
+    // The reference's `forward` returns `audio[..., :length]`. A clip off the hop grid comes back at its
+    // own length, without the padding to a whole hop.
+    func testTheReconstructionKeepsTheClipsLength() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXDAC.backend(weightsURL: nil)
+        let wave = NFKMLXWaveFile.data(samples: Self.floats(samples: 4000), sampleRate: 44100)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples.count, 4000)
+        XCTAssertEqual(asset.durationSeconds, 4000.0 / 44100, accuracy: 1e-9)
+    }
+
     // A stereo file comes back stereo, each channel coded and decoded on its own, as the reference's
     // `compress` folds channels into the batch.
     func testTheBackendCodesEachChannelOfAStereoFile() throws {

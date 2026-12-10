@@ -276,16 +276,41 @@ final class NFKMLXAllInOneTests: XCTestCase {
         let clip = try XCTUnwrap(NFKMLXWaveFile.readChannels(wave))
         let stems = try NFKMLXAllInOneBackend.separate(clip, with: separator, to: 44100)
 
-        let stereo = separator.separate(MLXArray(channels[0] + channels[1], [2, 8192]))
+        let forward = { (mix: MLXArray) in separator.separate(mix, padsToTrainingSegment: false) }
+        let stereo = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration, forward: forward)
         let mix = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
-        let mono = separator.separate(MLXArray(mix + mix, [2, 8192]))
-        eval(stereo, mono)
+        let mono = NFKMLXHTDemucsBackend.separate([mix, mix], configuration: configuration, forward: forward)
         XCTAssertEqual(stems.count, 4)
         for (stem, source) in zip(stems, [1, 0, 2, 3]) {
-            let expected = stereo[source].mean(axis: 0).asArray(Float.self)
-            let fromMono = mono[source].mean(axis: 0).asArray(Float.self)
+            let expected = stereo.mono(source: source)
+            let fromMono = mono.mono(source: source)
             XCTAssertEqual(stem, expected, "source \(source)")
             XCTAssertNotEqual(stem, fromMono, "source \(source) is not the mono mix's")
+        }
+    }
+
+    // The mixture is separated standardized and in segments of the separator's training length, as the
+    // reference's `demucs.separate` separates a track. The network over the whole mixture as given differs.
+    func testAMixtureIsSeparatedInStandardizedSegments() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 12000, sampleRate: 44100)
+        var configuration = NFKMLXHTDemucsTests.tinyConfiguration()
+        configuration.trainingSamples = 8192
+        let separator = NFKMLXHTDemucs.makeNet(configuration)
+        let stems = try NFKMLXAllInOneBackend.separate(try XCTUnwrap(NFKMLXWaveFile.readChannels(wave)), with: separator, to: 44100)
+
+        var forwards: [Int] = []
+        let expected = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration) { mix in
+            forwards.append(mix.dim(1))
+            return separator.separate(mix, padsToTrainingSegment: false)
+        }
+        XCTAssertEqual(forwards, [8192, 8192], "segments start at 0 and 6144")
+        let whole = separator.separate(MLXArray(channels[0] + channels[1], [2, 12000]), padsToTrainingSegment: false)
+        eval(whole)
+        for (stem, source) in zip(stems, [1, 0, 2, 3]) {
+            XCTAssertEqual(stem.count, 12000)
+            XCTAssertEqual(stem, expected.mono(source: source), "source \(source)")
+            XCTAssertNotEqual(stem, whole[source].mean(axis: 0).asArray(Float.self), "source \(source) is not one pass")
         }
     }
 

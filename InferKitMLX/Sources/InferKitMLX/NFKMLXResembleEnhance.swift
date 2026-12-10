@@ -129,7 +129,9 @@ public final class NFKMLXResembleEnhance: Module {
         return x.map { $0 / m }
     }
 
-    /// The `enhance()` inference path. `lambd` blends the denoised mel into the mix mel; `tau` mixes noise
+    /// The `enhance()` inference path over one chunk. The chunk is peak-normalized for the network and the
+    /// output stays at that level; ``NFKMLXResembleChunks`` restores the chunk's level and joins the
+    /// chunks of a long clip. `lambd` blends the denoised mel into the mix mel; `tau` mixes noise
     /// into the encoded prior; `nfe` is the CFM function-evaluation budget. `tauNoise` / `vocoderNoise`
     /// override the two random draws (for reproducible parity); when nil they are drawn from MLX's RNG.
     public func enhance(_ samples: [Float], lambd: Float = 0.5, tau: Float = 0.5, nfe: Int = 32,

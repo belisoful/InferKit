@@ -77,6 +77,72 @@ enum NFKMLXVoiceRestoreSampler {
     }
 }
 
+/// `inference_long.py`'s long-form restoration: overlapping windows restored one at a time and joined by a
+/// weighted overlap-add with a linear crossfade.
+enum NFKMLXVoiceRestoreWindows {
+    /// The script's window, 5 s at 24 kHz.
+    static let windowSamples = 120_000
+    /// The script's `--overlap` default: each window shares half its length with the next.
+    static let overlap = 0.5
+
+    /// Restores `samples` window by window and returns as many samples as it was given.
+    ///
+    /// - Windows of `window` samples start every `window · (1 − overlap)` samples; the last is padded
+    ///   with zeros.
+    /// - `restore` returns each window's restored samples, at most `window` of them.
+    /// - Every window but the first fades in over the shorter of a quarter window and one step, and every
+    ///   window but the last fades out over the same length. The sum is divided by the summed weights.
+    ///
+    /// @discussion The script then scales the result to a peak of 1. That step is not applied, so a long
+    /// clip keeps the level a short one is restored at.
+    static func restored(_ samples: [Float], window: Int, overlap: Double = overlap,
+                         restore: ([Float]) -> [Float]) -> [Float] {
+        let step = max(Int(Double(window) * (1 - overlap)), 1)
+        let total = samples.count
+        let count = max(Int((Double(total - window) / Double(step)).rounded(.up)) + 1, 1)
+        let fade = min(step, window / 4)
+        var output = [Float](repeating: 0, count: (count - 1) * step + window)
+        var weights = [Float](repeating: 0, count: output.count)
+
+        for index in 0 ..< count {
+            let start = index * step
+            let end = min(start + window, total)
+            let chunk = Array(samples[start ..< end]) + [Float](repeating: 0, count: window - (end - start))
+            var restored = Array(restore(chunk).prefix(window))
+            var weight = [Float](repeating: 1, count: restored.count)
+            let ramp = min(fade, restored.count)
+            if index > 0 {
+                for position in 0 ..< ramp {
+                    let gain = fadeIn(position, length: fade)
+                    restored[position] *= gain
+                    weight[position] = gain
+                }
+            }
+            if index < count - 1 {
+                for position in 0 ..< ramp {
+                    let gain = 1 - fadeIn(position, length: fade)
+                    let target = restored.count - ramp + position
+                    restored[target] *= gain
+                    weight[target] = gain
+                }
+            }
+            for position in 0 ..< restored.count {
+                output[start + position] += restored[position]
+                weights[start + position] += weight[position]
+            }
+        }
+        for position in 0 ..< output.count where weights[position] > 0 {
+            output[position] /= weights[position]
+        }
+        return Array(output.prefix(total))
+    }
+
+    /// `torch.linspace(0, 1, length)` at `position`.
+    private static func fadeIn(_ position: Int, length: Int) -> Float {
+        length > 1 ? Float(position) / Float(length - 1) : 0
+    }
+}
+
 // MARK: - Backend
 
 private final class NFKVRRestoreHolder: @unchecked Sendable {
@@ -95,13 +161,16 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
     private let outputDirectory: URL
     private let steps: Int
     private let cfgStrength: Float
+    private let windowSamples: Int
 
     init(net: NFKMLXVoiceRestore, vocoder: NFKMLXBigVGAN, identifier: String, steps: Int, cfgStrength: Float,
+         windowSamples: Int = NFKMLXVoiceRestoreWindows.windowSamples,
          outputDirectory: URL = FileManager.default.temporaryDirectory) {
         holder = NFKVRRestoreHolder(net: net, vocoder: vocoder)
         self.identifier = identifier
         self.steps = steps
         self.cfgStrength = cfgStrength
+        self.windowSamples = windowSamples
         self.outputDirectory = outputDirectory
         super.init()
     }
@@ -122,16 +191,29 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let input = sampleRate == 24000 ? samples : NFKMLXAudioRate.matched(samples, from: sampleRate, to: 24000)
-        let mel = holder.mel(input)
-        let restored = NFKMLXVoiceRestoreSampler.sample(holder.net, processed: mel, steps: steps, cfgStrength: cfgStrength)
-        let wav = holder.vocoder(restored)                            // [1, T·256, 1]
-        eval(wav)
-        let stream = wav[0][0..., 0].asArray(Float.self)
+        let stream = restore(input)
         let url = outputDirectory.appendingPathComponent("voicerestore-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: stream, sampleRate: 24000, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(stream.count) / 24000,
                                   sampleRate: 24000, channelCount: 1)
         return NFKInferenceResult(outputs: [NFKOutputAudio: asset])
+    }
+
+    /// Restores a 24 kHz clip. A clip whose mel fits the transformer's position table runs in one pass, as
+    /// the reference's `forward` runs it. A longer one has no positions for its tail, so it is restored
+    /// in windows (``NFKMLXVoiceRestoreWindows``), each window drawing its own initial noise.
+    func restore(_ samples: [Float]) -> [Float] {
+        let mel = holder.mel(samples)
+        guard mel.dim(1) > holder.net.config.maxSeqLen else { return restoreMel(mel) }
+        return NFKMLXVoiceRestoreWindows.restored(samples, window: windowSamples) { restoreMel(holder.mel($0)) }
+    }
+
+    /// One pass: the degraded mel through the sampler and the vocoder.
+    private func restoreMel(_ mel: MLXArray) -> [Float] {
+        let restored = NFKMLXVoiceRestoreSampler.sample(holder.net, processed: mel, steps: steps, cfgStrength: cfgStrength)
+        let wav = holder.vocoder(restored)                            // [1, T·256, 1]
+        eval(wav)
+        return wav[0][0..., 0].asArray(Float.self)
     }
 
     @objc(submitInferenceJobForRequest:)

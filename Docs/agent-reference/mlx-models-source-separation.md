@@ -20,8 +20,21 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   loader for both. Parity, round-trip, and per-stem stereo WAV tested. The music backend reads the
   file's channels through `NFKMLXWaveFile.converted(_:to:)` (a mono file drives both channels, a stereo
   file its own two) and resamples each to `NFKMLXDemucsConfiguration.sampleRate` (44.1 kHz; the speech
-  denoiser sets 16 kHz, the reference's `sample_rate`), writing the stems at that rate. It does not
-  standardize the mix or split a long file, which the reference's `separate` does.
+  denoiser sets 16 kHz, the reference's `sample_rate`), writing the stems at that rate.
+  **The backend separates a track as the reference's `separate.py` does** (`NFKMLXDemucsTrack`, shared with
+  `NFKMLXHTDemucs` and All-In-One's mixture path).
+  - The track is standardized by the mean and unbiased deviation of its mono mix, and the stems are
+    restored to that level. A track of one value keeps its level; the reference divides by its zero
+    deviation and returns not-a-number.
+  - `apply_model` at `split=True`: chunks of `segmentSamples` (the v2 model's `segment_length`, 40 s at
+    44.1 kHz) start every three quarters of a segment. Each runs at `validLength` with the track's own
+    samples on both sides and zeros past its ends (`TensorChunk.padded`), is center-trimmed to the chunk,
+    and is summed under the triangular weight `[1 … segment/2, segment − segment/2 … 1] / max`.
+  - The reference command line's default random shift of up to half a second (`shifts=1`) is not applied,
+    so a separation is repeatable.
+  - Tested against the reference's `apply_model` and standardization run with a scripted network
+    (`testATrackSeparatesAsTheReferencesApplyModel`: three track lengths, including one shorter than a
+    segment, to 2e-5).
   Demucs v4 (htdemucs) is `NFKMLXHTDemucs`, a separate architecture — `NFKMLXDemucsNet` is the v2
   time-domain U-Net and no v4 checkpoint fits it.
   **Customization ships** at `full` (`NFKMLXDemucsTraining.swift`), measured against the facebookresearch/demucs
@@ -67,7 +80,13 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `NFKHTDemucsSpectrum` is the transform pair; framing and overlap-add run over Swift buffers because
   MLX has no scatter-add, and a round-trip test asserts the inverse. `separate` pads a short clip to
   the release's 7.8-second training segment and trims back, as the reference does; the parity record
-  runs with that off, which is a padding policy rather than a shape. Oracle: `demucs` 4.0.1 is
+  runs with that off, which is a padding policy rather than a shape. The backend and All-In-One's
+  mixture path separate a track through `NFKMLXDemucsTrack` (above): standardized, in chunks of the
+  training segment every three quarters of one, each a forward of `trainingSamples` with the chunk
+  centered in it and the track's own samples around it, as `HTDemucs.valid_length` sets for every chunk.
+  A track shorter than three quarters of a segment is one chunk, centered rather than padded at its end.
+  A track longer than the segment ran as one forward over the whole track before 2026-12-08, a length
+  the reference refuses (`valid_length` raises past the training segment). Oracle: `demucs` 4.0.1 is
   installed and `demucs.states.load_model` builds the network from the checkpoint directly, so
   nothing is vendored — but demucs predates torch 2.6, so `torch.load` must be patched to
   `weights_only=False` first. Checkpoint

@@ -78,6 +78,20 @@ final class NFKMLXStoRMTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    // The reference inverts to the input's length (`to_audio(sample, T_orig)`). A clip off the 128-sample
+    // hop comes back at its own length, not at the last whole hop.
+    func testTheEnhancedClipKeepsTheInputsLength() throws {
+        try requireMLXRuntime()
+        let base = NFKMLXSGMSEConfiguration(reverseSteps: 2, baseChannels: 8)
+        let config = NFKMLXStoRMConfiguration(base: base, condition: .both)
+        let net = NFKMLXStoRMNet(config)
+        let tone = (0 ..< 4037).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 16000) }
+        let enhanced = NFKMLXStoRM.enhance(MLXArray(tone, [1, tone.count]), net: net, config: config)
+        eval(enhanced)
+        XCTAssertEqual(enhanced.shape, [1, 4037])
+        XCTAssertFalse(enhanced.asArray(Float.self).contains { !$0.isFinite })
+    }
+
     func testA44kHzClipIsResampledAndComesBackAt16kHz() throws {
         try requireMLXRuntime()
         let base = NFKMLXSGMSEConfiguration(reverseSteps: 2, baseChannels: 8)

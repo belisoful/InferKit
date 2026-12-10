@@ -68,6 +68,20 @@ final class NFKMLXGTCRNTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio))
     }
 
+    // A clip shorter than half a window frames as the clip followed by silence and returns at its own length.
+    func testAClipShorterThanHalfAWindowReturnsAtItsOwnLength() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXGTCRNFactory.backend(weightsURL: nil)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gtcrn-in-\(UUID()).wav")
+        try NFKMLXWaveFile.write(samples: Self.tone(samples: 100), sampleRate: 16000, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 100.0 / 16000, sampleRate: 16000, channelCount: 1)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
+        let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let written = try XCTUnwrap(NFKMLXWaveFile.read(Data(contentsOf: XCTUnwrap(output.fileURL))))
+        XCTAssertEqual(written.samples.count, 100)
+        XCTAssertTrue(written.samples.allSatisfy(\.isFinite))
+    }
+
     // A clip at another rate is resampled to the model's 16 kHz. The result is the network's on the
     // resampled clip, at 16 kHz and the clip's own duration.
     func testAClipAtAnotherRateIsResampledToTheModelsRate() throws {

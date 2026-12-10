@@ -100,6 +100,19 @@ final class NFKMLXMimiTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputAudio), "the reconstructed clip is returned")
     }
 
+    // The reference's `forward` trims a decode that runs past the input to the input's length.
+    func testTheReconstructionIsNoLongerThanTheClip() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXMimi.backend(weightsURL: nil)
+        let samples = (0 ..< 4000).map { sinf(Float($0) * 0.05) * 0.4 }
+        let wave = NFKMLXWaveFile.data(samples: samples, sampleRate: 24000)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples.count, 4000)
+    }
+
     func testTheRegistryPathBuildsAReadyBackend() throws {
         try requireMLXRuntime()
         NFKMLXMimi.register()

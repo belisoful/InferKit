@@ -179,7 +179,8 @@ public final class NFKMLXStoRM: NSObject {
     /// The stochastic-regeneration enhance path (`model.enhance`): peak-normalize, STFT + amplitude-compress
     /// the input, pad the time axis to a multiple of 64, run the discriminative predictor, then regenerate
     /// with the score net's reverse-SDE sampler re-centered on the denoised estimate (no corrector by
-    /// default — the point is few steps), undo the compression, invert the STFT, and restore the peak.
+    /// default — the point is few steps), undo the compression, invert the STFT to the input length, and
+    /// restore the peak.
     /// `input` is `[1, samples]`.
     public static func enhance(_ input: MLXArray, net: NFKMLXStoRMNet, config: NFKMLXStoRMConfiguration,
                                seed: UInt64 = 0) -> MLXArray {
@@ -217,11 +218,9 @@ public final class NFKMLXStoRM: NSObject {
         let sRe = result.real[0..., 0..., 0 ..< frames]
         let sIm = result.imaginary[0..., 0..., 0 ..< frames]
         let (backRe, backIm) = NFKSGMSESpec.backward(re: sRe, im: sIm, factor: base.specFactor, exponent: base.specAbsExponent)
-        let audio = stft.inverseComplex(real: backRe, imaginary: backIm)
-
-        let produced = audio.shape[audio.ndim - 1]
-        let cropped = produced >= originalLength ? audio[0..., 0 ..< originalLength] : audio
-        return cropped * normFactor
+        // `to_audio(sample, T_orig)`: the inverse runs to the input's length, past the last whole hop.
+        let audio = stft.inverseComplex(real: backRe, imaginary: backIm, length: originalLength)
+        return audio * normFactor
     }
 
     /// Builds a StoRM backend directly from optional local weights (the EMA safetensors carrying both

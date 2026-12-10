@@ -60,6 +60,9 @@ public struct NFKMLXDemucsConfiguration: Sendable {
     public var normalize: Bool = false
     /// Added to the standard deviation before dividing, so a silent input does not blow up.
     public var normalizationFloor: Float = 1e-5
+    /// The samples one forward covers when a backend separates a track, the reference's `segment_length`:
+    /// 40 s at 44.1 kHz. A longer track is separated in overlapping segments. Introduced in InferKit 0.4.0.
+    public var segmentSamples: Int = 1_764_000
     public init() {}
     var stemNames: [String] { ["drums", "bass", "other", "vocals"] }
 }
@@ -372,6 +375,13 @@ public final class NFKMLXDemucsNet: Module {
         return self(x)
     }
 
+    /// The reference's `forward` over one mix `[channels, L]`: `[stems, channels, L']`, without padding or
+    /// trimming. `L'` is shorter than `L` by what the decoder's context consumes, centered on the mix.
+    func estimateStems(_ mix: MLXArray) -> MLXArray {
+        let estimated = estimate(mix.transposed(1, 0).expandedDimensions(axis: 0))[0]       // [L', stems·channels]
+        return estimated.transposed(1, 0).reshaped([configuration.stems, configuration.audioChannels, -1])
+    }
+
     /// Runs a batch `[N, L, channels]` and returns `[N, L, stems·channels]`, each example normalized by
     /// its own deviation where the configuration normalizes. Introduced in InferKit 0.4.0.
     public func callAsFunction(_ input: MLXArray) -> MLXArray {
@@ -502,22 +512,25 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
         // The network is trained at one rate; a clip at another puts every partial at the wrong frequency.
         let sampleRate = net.configuration.sampleRate
         let matched = mix.map { NFKMLXAudioRate.matched($0, from: file.sampleRate, to: sampleRate) }
-        let input = MLXArray(NFKMLXWaveFile.interleaved(matched), [matched[0].count, channels])
-        let stems = net.separate(input)
-        eval(stems)
-        let stemValues = stems[0].asType(Float.self)                // [L, stems]
+        let stems = Self.separate(matched, net: net)
 
         var outputs: [String: Any] = [:]
-        let length = stemValues.shape[0]
+        let length = stems.length
         for (index, name) in net.configuration.stemNames.enumerated() where index < net.configuration.stems {
-            // Each stem owns `channels` consecutive output channels, already interleaved for the file.
-            let stem = stemValues[0..., (index * channels) ..< ((index + 1) * channels)].asArray(Float.self)
+            let stem = stems.interleaved(source: index)
             let url = outputDirectory.appendingPathComponent("demucs-\(name)-\(UUID().uuidString).wav")
             try NFKMLXWaveFile.write(samples: stem, sampleRate: sampleRate, channels: channels, to: url)
             outputs[name] = NFKAudioAsset(fileURL: url, durationSeconds: Double(length) / Double(sampleRate),
                                           sampleRate: Double(sampleRate), channelCount: channels)
         }
         return NFKInferenceResult(outputs: outputs)
+    }
+
+    /// The reference's `separate` over a track's channels at the model's rate: the mix standardized, the
+    /// network applied in overlapping segments of `segmentSamples`, and the level restored on the stems.
+    static func separate(_ channels: [[Float]], net: NFKMLXDemucsNet) -> NFKMLXDemucsStems {
+        NFKMLXDemucsTrack.separate(channels, sources: net.configuration.stems, segment: net.configuration.segmentSamples,
+                                   validLength: { net.validLength($0) }, forward: { net.estimateStems($0) })
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
@@ -527,6 +540,165 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
         }
         if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
         return nil
+    }
+}
+
+/// The stems of a separated track on the host, `[sources, channels, length]` flattened in that order.
+struct NFKMLXDemucsStems {
+    let sources: Int
+    let channels: Int
+    let length: Int
+    let samples: [Float]
+
+    /// One source's channels interleaved frame by frame, the layout a wave file stores.
+    func interleaved(source: Int) -> [Float] {
+        var frames = [Float](repeating: 0, count: channels * length)
+        for channel in 0 ..< channels {
+            let base = (source * channels + channel) * length
+            for index in 0 ..< length {
+                frames[index * channels + channel] = samples[base + index]
+            }
+        }
+        return frames
+    }
+
+    /// One source as the mean of its channels.
+    func mono(source: Int) -> [Float] {
+        var mix = [Float](repeating: 0, count: length)
+        for channel in 0 ..< channels {
+            let base = (source * channels + channel) * length
+            for index in 0 ..< length {
+                mix[index] += samples[base + index]
+            }
+        }
+        let scale = 1 / Float(max(channels, 1))
+        return mix.map { $0 * scale }
+    }
+
+    /// The stems as an array `[sources, channels, length]`.
+    var array: MLXArray { MLXArray(samples, [sources, channels, length]) }
+}
+
+/// The reference's track separation, shared by Demucs, Hybrid Transformer Demucs, and the mixture path of
+/// All-In-One: `separate.py`'s standardization around `apply_model` at `split=True` and `shifts=0`.
+///
+/// @discussion The reference's command line defaults to one random time shift of up to half a second
+/// (`shifts=1`). The shift is not applied, so a separation is repeatable.
+enum NFKMLXDemucsTrack {
+
+    /// The reference's `overlap` default: neighboring segments share a quarter of their length.
+    static let overlap = 0.25
+
+    /// Separates `mix`, one array per channel at the model's rate.
+    ///
+    /// - Parameters:
+    ///   - sources: the stems `forward` returns.
+    ///   - segment: the samples one forward covers, the reference's segment length.
+    ///   - validLength: the input length the network takes for a chunk of a given length (`valid_length`).
+    ///   - forward: the network over `[channels, validLength]`, returning `[sources, channels, L']` with
+    ///     `L'` at least the chunk's length and centered on it.
+    static func separate(_ mix: [[Float]], sources: Int, segment: Int, validLength: (Int) -> Int,
+                         forward: (MLXArray) -> MLXArray) -> NFKMLXDemucsStems {
+        let (mean, deviation) = statistics(mix)
+        let standardized = mix.map { channel in channel.map { ($0 - mean) / deviation } }
+        var stems = applied(standardized, sources: sources, segment: segment, validLength: validLength, forward: forward)
+        stems = stems.map { $0 * deviation + mean }
+        return NFKMLXDemucsStems(sources: sources, channels: mix.count, length: mix.first?.count ?? 0, samples: stems)
+    }
+
+    /// The mean and the unbiased deviation of the mono mix, which `separate.py` standardizes the track by
+    /// and restores on the stems.
+    ///
+    /// @discussion The reference divides by the deviation whatever it is, so a track of one value becomes
+    /// not-a-number. Such a track is left at its own level.
+    static func statistics(_ mix: [[Float]]) -> (mean: Float, deviation: Float) {
+        let length = mix.first?.count ?? 0
+        guard length > 1 else { return (0, 1) }
+        var mono = [Double](repeating: 0, count: length)
+        for channel in mix {
+            for index in 0 ..< length {
+                mono[index] += Double(channel[index])
+            }
+        }
+        let scale = 1 / Double(mix.count)
+        let mean = mono.reduce(0, +) * scale / Double(length)
+        let squares = mono.reduce(0) { $0 + ($1 * scale - mean) * ($1 * scale - mean) }
+        let deviation = (squares / Double(length - 1)).squareRoot()
+        guard deviation > 0, deviation.isFinite else { return (0, 1) }
+        return (Float(mean), Float(deviation))
+    }
+
+    /// `apply_model`'s triangular weight over one segment, 1 at its middle, so the overlap of two segments
+    /// is a linear transition.
+    static func weights(segment: Int) -> [Float] {
+        let half = segment / 2
+        let rising = stride(from: 1, through: half, by: 1).map { Float($0) }
+        let falling = stride(from: segment - half, to: 0, by: -1).map { Float($0) }
+        let peak = Float(segment - half)
+        return (rising + falling).map { $0 / peak }
+    }
+
+    /// `apply_model` at `split=True`: chunks of `segment` samples every three quarters of a segment, each
+    /// run at its valid length with the track's own samples around it (`TensorChunk.padded`), center-trimmed,
+    /// and summed under the triangular weight. Returns `[sources, channels, length]` flattened.
+    static func applied(_ mix: [[Float]], sources: Int, segment: Int, validLength: (Int) -> Int,
+                        forward: (MLXArray) -> MLXArray) -> [Float] {
+        let channels = mix.count
+        let length = mix.first?.count ?? 0
+        let rows = sources * channels
+        var output = [Float](repeating: 0, count: rows * length)
+        var weightSum = [Float](repeating: 0, count: length)
+        let weight = weights(segment: segment)
+        let step = max(Int((1 - overlap) * Double(segment)), 1)
+
+        for offset in stride(from: 0, to: length, by: step) {
+            let chunkLength = min(length - offset, segment)
+            let valid = validLength(chunkLength)
+            let input = padded(mix, offset: offset, chunkLength: chunkLength, to: valid)
+            let estimate = centerTrimmed(forward(MLXArray(input, [channels, valid])), to: chunkLength)
+            eval(estimate)
+            let values = estimate.asArray(Float.self)
+            for row in 0 ..< rows {
+                let outputBase = row * length + offset
+                let chunkBase = row * chunkLength
+                for index in 0 ..< chunkLength {
+                    output[outputBase + index] += weight[index] * values[chunkBase + index]
+                }
+            }
+            for index in 0 ..< chunkLength {
+                weightSum[offset + index] += weight[index]
+            }
+        }
+        for row in 0 ..< rows {
+            for index in 0 ..< length {
+                output[row * length + index] /= weightSum[index]
+            }
+        }
+        return output
+    }
+
+    /// `TensorChunk.padded`: the chunk centered in `target` samples, the track's own samples on both
+    /// sides where it has them and zeros past its ends. Returns `[channels, target]` flattened.
+    static func padded(_ mix: [[Float]], offset: Int, chunkLength: Int, to target: Int) -> [Float] {
+        let length = mix.first?.count ?? 0
+        let start = offset - (target - chunkLength) / 2
+        let from = max(0, start)
+        let through = min(length, start + target)
+        var input = [Float](repeating: 0, count: mix.count * target)
+        for (channel, samples) in mix.enumerated() {
+            let base = channel * target + (from - start)
+            for index in from ..< through {
+                input[base + index - from] = samples[index]
+            }
+        }
+        return input
+    }
+
+    /// The reference's `center_trim` over the last axis: an odd difference drops its extra sample on the right.
+    static func centerTrimmed(_ stems: MLXArray, to length: Int) -> MLXArray {
+        let delta = stems.dim(2) - length
+        guard delta > 0 else { return stems }
+        return stems[0..., 0..., (delta / 2) ..< (stems.dim(2) - (delta - delta / 2))]
     }
 }
 

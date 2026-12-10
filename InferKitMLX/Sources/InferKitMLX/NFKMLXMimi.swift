@@ -566,7 +566,8 @@ public final class NFKMLXMimiBackend: NSObject, NFKInferenceBackend {
         guard let (samples, inputRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let input = inputRate == sampleRate ? samples : NFKMLXAudioRate.matched(samples, from: inputRate, to: sampleRate)
         let x = input.withUnsafeBufferPointer { MLXArray($0, [1, input.count]) }
-        let waveform = holder.net(x)[0].asArray(Float.self)
+        // The reference's `forward` trims a decode that runs past the input to the input's length.
+        let waveform = Array(holder.net(x)[0].asArray(Float.self).prefix(input.count))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mimi-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: waveform, sampleRate: sampleRate, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(waveform.count) / Double(sampleRate),

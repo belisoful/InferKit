@@ -449,13 +449,19 @@ public final class NFKMLXCMGANBackend: NSObject, NFKInferenceBackend {
 
     /// `evaluation.enhance_one_track`'s preparation: scale the clip to unit RMS and pad it to a multiple
     /// of the hop by repeating its first samples. Returns the scale, which the output divides by.
+    ///
+    /// @discussion The reference divides by the clip's energy, so a clip of zeros scales to infinity and
+    /// every sample becomes not-a-number. A clip with no energy keeps a scale of 1. A clip shorter than
+    /// the padding it needs repeats what it has and fills the rest with zeros.
     static func prepared(_ samples: [Float], configuration: NFKMLXCMGANConfiguration) -> (padded: [Float], scale: Float) {
         let energy = samples.reduce(Float(0)) { $0 + $1 * $1 }
-        let scale = (Float(samples.count) / energy).squareRoot()
+        let scale = energy > 0 ? (Float(samples.count) / energy).squareRoot() : 1
         let hop = configuration.hopSize
         let paddedLength = (samples.count + hop - 1) / hop * hop
         let scaled = samples.map { $0 * scale }
-        return (scaled + scaled[0 ..< paddedLength - samples.count], scale)
+        let repeated = Array(scaled.prefix(paddedLength - samples.count))
+        let silence = [Float](repeating: 0, count: paddedLength - samples.count - repeated.count)
+        return (scaled + repeated + silence, scale)
     }
 
     /// The compressed spectrum `[1, T, F, 2]` of the prepared clip.

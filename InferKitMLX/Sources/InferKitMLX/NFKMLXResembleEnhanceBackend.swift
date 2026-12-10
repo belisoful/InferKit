@@ -4,6 +4,113 @@
 import Foundation
 import InferKit
 import MLX
+import MLXFFT
+
+/// The reference's `inference` around the network: `inference_chunk`'s level handling, 30 s chunks that
+/// share 1 s, and `merge_chunks`.
+enum NFKMLXResembleChunks {
+    /// `chunk_seconds` and `overlap_seconds` at the model's 44.1 kHz.
+    static let chunkLength = 44_100 * 30
+    static let overlapLength = 44_100
+
+    /// Enhances `samples` and returns as many samples as it was given, at the level it was given.
+    ///
+    /// - Parameter model: the network over one peak-normalized chunk, which returns a clip at that level
+    ///   and at least as long as its input.
+    static func enhanced(_ samples: [Float], sampleRate: Int = 44_100, chunkLength: Int = chunkLength,
+                         overlapLength: Int = overlapLength, model: ([Float]) -> [Float]) -> [Float] {
+        let hop = chunkLength - overlapLength
+        var chunks: [[Float]] = []
+        for start in stride(from: 0, to: samples.count, by: hop) {
+            let chunk = Array(samples[start ..< min(start + chunkLength, samples.count)])
+            chunks.append(enhancedChunk(chunk, model: model))
+        }
+        return merged(chunks, chunkLength: chunkLength, hop: hop, sampleRate: sampleRate, length: samples.count)
+    }
+
+    /// `inference_chunk`: the chunk is divided by its peak for the network, the output is trimmed to the
+    /// chunk's length, and the peak is multiplied back.
+    static func enhancedChunk(_ samples: [Float], model: ([Float]) -> [Float]) -> [Float] {
+        let peak = max(samples.reduce(Float(0)) { max($0, abs($1)) }, 1e-7)
+        let output = model(samples.map { $0 / peak })
+        return output.prefix(samples.count).map { $0 * peak }
+    }
+
+    /// `merge_chunks`: each chunk is placed a hop after the one before it, moved by the offset that best
+    /// aligns their shared second, and crossfaded linearly over it.
+    static func merged(_ chunks: [[Float]], chunkLength: Int, hop: Int, sampleRate: Int, length: Int) -> [Float] {
+        guard !chunks.isEmpty else { return [] }
+        let overlap = chunkLength - hop
+        var signal = [Float](repeating: 0, count: (chunks.count - 1) * hop + chunkLength)
+        for (index, chunk) in chunks.enumerated() {
+            var padded = chunk + [Float](repeating: 0, count: max(chunkLength - chunk.count, 0))
+            var start = index * hop
+            if index > 0 {
+                start -= offset(Array(chunks[index - 1].suffix(overlap)), Array(padded.prefix(overlap)), sampleRate: sampleRate)
+            }
+            for position in 0 ..< overlap {
+                let rise = overlap > 1 ? Float(position) / Float(overlap - 1) : 0
+                if index > 0 {
+                    padded[position] *= rise
+                }
+                if index < chunks.count - 1 || index == 0 {
+                    padded[hop + position] *= 1 - rise
+                }
+            }
+            for position in 0 ..< chunkLength where start + position >= 0 && start + position < signal.count {
+                signal[start + position] += padded[position]
+            }
+        }
+        return Array(signal.prefix(length))
+    }
+
+    /// `compute_offset`: the shift, in 5 ms steps, at which the two clips' log-mel spectrograms correlate
+    /// best, such that `first` matches `second` moved earlier by it.
+    static func offset(_ first: [Float], _ second: [Float], sampleRate: Int) -> Int {
+        guard first.count == second.count, !first.isEmpty else { return 0 }
+        let hop = sampleRate / 200
+        let a = MLXFFT.fft(logMel(first, sampleRate: sampleRate, hop: hop), axis: 1)
+        let b = MLXFFT.fft(logMel(second, sampleRate: sampleRate, hop: hop), axis: 1)
+        let correlation = MLXFFT.ifft(a * conjugate(b), axis: 1).abs().mean(axis: 0)        // [frames]
+        let frames = correlation.dim(0)
+        var best = correlation.argMax().item(Int.self)
+        if best > frames / 2 {
+            best -= frames
+        }
+        return -best * hop
+    }
+
+    /// torchaudio's `MelSpectrogram(n_mels=80, f_max=sr // 2)` at a window of four hops, then `log1p`:
+    /// `[80, frames]`.
+    private static func logMel(_ samples: [Float], sampleRate: Int, hop: Int) -> MLXArray {
+        let window = hop * 4
+        var size = 1
+        while size < window {
+            size *= 2
+        }
+        let stft = NFKMLXComplexSTFT(nFFT: size, hop: hop, winLength: window)
+        let magnitude = stft.transform(MLXArray(samples, [1, samples.count])).magnitude[0]   // [bins, frames]
+        let filters = htkFilters(bins: size / 2 + 1, bands: 80, maximum: Double(sampleRate / 2))
+        return log1p(matmul(filters, magnitude.square()))
+    }
+
+    /// torchaudio's `melscale_fbanks` on the HTK scale with no normalization, `[bands, bins]`.
+    private static func htkFilters(bins: Int, bands: Int, maximum: Double) -> MLXArray {
+        let top = 2595 * log10(1 + maximum / 700)
+        let points = (0 ..< bands + 2).map { 700 * (pow(10, top * Double($0) / Double(bands + 1) / 2595) - 1) }
+        var bank = [Float](repeating: 0, count: bands * bins)
+        for band in 0 ..< bands {
+            let lower = points[band], center = points[band + 1], upper = points[band + 2]
+            for bin in 0 ..< bins {
+                let frequency = maximum * Double(bin) / Double(bins - 1)
+                let rising = (frequency - lower) / (center - lower)
+                let falling = (upper - frequency) / (upper - center)
+                bank[band * bins + bin] = Float(max(0, min(rising, falling)))
+            }
+        }
+        return MLXArray(bank, [bands, bins])
+    }
+}
 
 private final class NFKResembleHolder: @unchecked Sendable {
     let net: NFKMLXResembleEnhance
@@ -49,10 +156,11 @@ public final class NFKMLXResembleEnhanceBackend: NSObject, NFKInferenceBackend {
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let input = sampleRate == 44100 ? samples : NFKMLXAudioRate.matched(samples, from: sampleRate, to: 44100)
-        let wav = holder.net.enhance(input, lambd: lambd, tau: tau, nfe: nfe)   // [1, samples, 1]
-        eval(wav)
-        var stream = wav[0][0..., 0].asArray(Float.self)
-        if stream.count > input.count { stream = Array(stream[0 ..< input.count]) }   // trim npad, match length
+        let stream = NFKMLXResembleChunks.enhanced(input) { chunk in
+            let wav = holder.net.enhance(chunk, lambd: lambd, tau: tau, nfe: nfe)   // [1, samples, 1]
+            eval(wav)
+            return wav[0][0..., 0].asArray(Float.self)
+        }
         let url = outputDirectory.appendingPathComponent("resemble-enhance-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: stream, sampleRate: 44100, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(stream.count) / 44100,

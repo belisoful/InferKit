@@ -496,7 +496,8 @@ public final class NFKMLXGTCRNBackend: NSObject, NFKInferenceBackend {
         let matched = NFKMLXAudioRate.matched(samples, from: fileRate, to: config.sampleRate)
         let enhanced = Self.enhance(matched, net: holder.net, config: config)
         eval(enhanced)
-        let stream = enhanced.reshaped([enhanced.shape.last!]).asArray(Float.self)
+        // The transform extends a clip shorter than half a window with zeros; the clip's own samples return.
+        let stream = Array(enhanced.reshaped([enhanced.shape.last!]).asArray(Float.self).prefix(matched.count))
 
         let url = outputDirectory.appendingPathComponent("gtcrn-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: stream, sampleRate: config.sampleRate, to: url)

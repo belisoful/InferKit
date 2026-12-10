@@ -297,7 +297,8 @@ public final class NFKMLXDACBackend: NSObject, NFKInferenceBackend {
         // into the batch.
         let decoded = NFKMLXWaveFile.planar(file.samples, channels: file.channels).map { channel in
             let matched = NFKMLXAudioRate.matched(channel, from: file.sampleRate, to: rate)
-            return holder.net.decode(holder.net.encode(matched)).asArray(Float.self)
+            // `forward` returns `audio[..., :length]`: the padding to a whole hop is not part of the clip.
+            return Array(holder.net.decode(holder.net.encode(matched)).asArray(Float.self).prefix(matched.count))
         }
         let waveform = NFKMLXWaveFile.interleaved(decoded)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("dac-\(UUID().uuidString).wav")

@@ -979,7 +979,8 @@ public extension NFKMLXHTDemucs {
 public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
 
     private let configuration: NFKMLXHTDemucsConfiguration
-    private let separate: (MLXArray) -> MLXArray
+    /// One forward over `[channels, trainingSamples]`, returning `[sources, channels, trainingSamples]`.
+    private let forward: (MLXArray) -> MLXArray
     private let identifier: String
     private let outputDirectory: URL
     private let stemNames: [String]
@@ -988,7 +989,7 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
          stemNames: [String] = NFKMLXHTDemucsConfiguration.stemNames,
          outputDirectory: URL = FileManager.default.temporaryDirectory) {
         configuration = net.configuration
-        separate = { net.separate($0) }
+        forward = { net.separate($0, padsToTrainingSegment: false) }
         self.identifier = identifier
         self.stemNames = stemNames
         self.outputDirectory = outputDirectory
@@ -999,7 +1000,7 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
          stemNames: [String] = NFKMLXHTDemucsConfiguration.stemNames,
          outputDirectory: URL = FileManager.default.temporaryDirectory) {
         configuration = bag.configuration
-        separate = { bag.separate($0) }
+        forward = { bag.separate($0, padsToTrainingSegment: false) }
         self.identifier = identifier
         self.stemNames = stemNames
         self.outputDirectory = outputDirectory
@@ -1031,20 +1032,31 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
         // frequency bin, which separates cleanly into the wrong stems.
         let modelRate = configuration.sampleRate
         let matched = source.map { NFKMLXAudioRate.matched($0, from: file.sampleRate, to: modelRate) }
-        let mix = MLXArray(matched.flatMap { $0 }, [channels, matched[0].count])
-        let stems = separate(mix)
-        eval(stems)
+        let stems = Self.separate(matched, configuration: configuration, forward: forward)
 
         var outputs: [String: Any] = [:]
-        let length = stems.shape[2]
+        let length = stems.length
         for (index, name) in stemNames.enumerated() where index < configuration.sources {
-            let stem = stems[index].transposed(1, 0).reshaped([-1]).asArray(Float.self)
+            let stem = stems.interleaved(source: index)
             let url = outputDirectory.appendingPathComponent("htdemucs-\(name)-\(UUID().uuidString).wav")
             try NFKMLXWaveFile.write(samples: stem, sampleRate: modelRate, channels: channels, to: url)
             outputs[name] = NFKAudioAsset(fileURL: url, durationSeconds: Double(length) / Double(modelRate),
                                           sampleRate: Double(modelRate), channelCount: channels)
         }
         return NFKInferenceResult(outputs: outputs)
+    }
+
+    /// The reference's `separate` over a track's channels at the model's rate: the mix standardized, the
+    /// network applied in overlapping segments, and the level restored on the stems.
+    ///
+    /// @discussion The network runs at its training segment and no longer, so every chunk is one forward
+    /// of `trainingSamples`. A chunk shorter than that, the last one or a short track, is centered in it
+    /// with the track's own samples on both sides, where a direct forward pads zeros at the end.
+    static func separate(_ channels: [[Float]], configuration: NFKMLXHTDemucsConfiguration,
+                         forward: (MLXArray) -> MLXArray) -> NFKMLXDemucsStems {
+        let segment = configuration.trainingSamples
+        return NFKMLXDemucsTrack.separate(channels, sources: configuration.sources, segment: segment,
+                                          validLength: { _ in segment }, forward: forward)
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {

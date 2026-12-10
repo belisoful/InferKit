@@ -83,17 +83,17 @@ final class NFKMLXDemucsTests: XCTestCase {
         let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
         let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
-        let stereo = net.separate(MLXArray(NFKMLXWaveFile.interleaved(channels), [1024, 2]))[0]
-        let mono = net.separate(MLXArray(try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples))[0]
-        eval(stereo, mono)
+        let stereo = NFKMLXDemucsBackend.separate(channels, net: net)
+        let mix = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
+        let mono = NFKMLXDemucsBackend.separate([mix, mix], net: net)
         for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
             let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
             let url = try XCTUnwrap(stem.fileURL)
             defer { try? FileManager.default.removeItem(at: url) }
             let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url)))
             XCTAssertEqual(written.channels, 2)
-            let expected = stereo[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
-            let fromMono = mono[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
+            let expected = stereo.interleaved(source: index)
+            let fromMono = mono.interleaved(source: index)
             XCTAssertLessThan(Self.worstDifference(written.samples, expected), 2.0 / 32767, "\(name) from the file's channels")
             XCTAssertGreaterThan(Self.worstDifference(written.samples, fromMono), 16.0 / 32767, "\(name) is not the mono mix's")
         }
@@ -109,8 +109,7 @@ final class NFKMLXDemucsTests: XCTestCase {
         let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
         let matched = channels.map { NFKMLXAudioRate.matched($0, from: 22050, to: 44100) }
-        let stems = net.separate(MLXArray(NFKMLXWaveFile.interleaved(matched), [matched[0].count, 2]))[0]
-        eval(stems)
+        let stems = NFKMLXDemucsBackend.separate(matched, net: net)
         for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
             let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
             let url = try XCTUnwrap(stem.fileURL)
@@ -118,9 +117,81 @@ final class NFKMLXDemucsTests: XCTestCase {
             XCTAssertEqual(stem.sampleRate, 44100)
             XCTAssertEqual(stem.durationSeconds, 1024.0 / 22050, accuracy: 0.001)
             let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
-            let expected = stems[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
+            let expected = stems.interleaved(source: index)
             XCTAssertLessThan(Self.worstDifference(written, expected), 2.0 / 32767, name)
         }
+    }
+
+    // The backend separates the standardized mix, as `separate.py` does, and restores the level on the
+    // stems. The network on the mix as given is a different separation.
+    func testTheBackendSeparatesTheStandardizedMix() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try Self.stereoWave(frames: 1024, sampleRate: 44100)
+        let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
+        let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
+
+        let (mean, deviation) = NFKMLXDemucsTrack.statistics(channels)
+        let standardized = channels.map { channel in channel.map { ($0 - mean) / deviation } }
+        let length = net.validLength(1024)
+        let input = NFKMLXDemucsTrack.padded(standardized, offset: 0, chunkLength: 1024, to: length)
+        let estimate = NFKMLXDemucsTrack.centerTrimmed(net.estimateStems(MLXArray(input, [2, length])), to: 1024)
+        let restored = estimate * deviation + mean
+        let unstandardized = net.separate(MLXArray(NFKMLXWaveFile.interleaved(channels), [1024, 2]))[0]
+        eval(restored, unstandardized)
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
+            let expected = restored[index].transposed(1, 0).reshaped([-1]).asArray(Float.self)
+            let asGiven = unstandardized[0..., (2 * index) ..< (2 * index + 2)].asArray(Float.self)
+            XCTAssertLessThan(Self.worstDifference(written, expected), 2.0 / 32767, name)
+            XCTAssertGreaterThan(Self.worstDifference(written, asGiven), 16.0 / 32767, "\(name) is not the unstandardized mix's")
+        }
+    }
+
+    // `apply_model` at `split=True` and `separate.py`'s standardization, against the reference run with a
+    // scripted network: two sources, source `s` returning `(s + 1) · (x + 0.01 · position)` over the
+    // chunk's valid length. Each row is a track length and the samples the network adds to a chunk; the
+    // values are source 1 channel 0, then source 0 channel 1, at the start, a third, the middle, and the end.
+    func testATrackSeparatesAsTheReferencesApplyModel() throws {
+        try requireMLXRuntime()
+        let cases: [(length: Int, extra: Int, mean: Float, deviation: Float, values: [Float])] = [
+            (2500, 11, 0.1109570, 0.3941719, [-0.071540, -0.037657, 2.544335, 2.838415, 3.673488, 3.670422,
+                                              0.719709, 0.723410, 2.899345, 2.438968, 0.994824, 0.973270]),
+            (700, 6, 0.2105586, 0.3857168, [-0.187416, -0.153702, 1.834734, 0.538914, 5.884448, 5.867688,
+                                            0.711571, 0.715188, 1.405260, 1.489050, 2.434730, 2.433454]),
+            (3000, 0, 0.1068011, 0.3886569, [-0.106801, -0.073029, 2.676818, 6.910906, 7.620581, 7.635775,
+                                             0.700000, 0.703646, 1.629014, 2.697508, 3.236183, 3.254983]),
+        ]
+        for testCase in cases {
+            let length = testCase.length
+            let mix: [[Float]] = [(0 ..< length).map { Float(sin(0.013 * Double($0))) },
+                                  (0 ..< length).map { Float(0.5 * cos(0.031 * Double($0)) + 0.2) }]
+            let statistics = NFKMLXDemucsTrack.statistics(mix)
+            XCTAssertEqual(statistics.mean, testCase.mean, accuracy: 1e-6, "length \(length)")
+            XCTAssertEqual(statistics.deviation, testCase.deviation, accuracy: 1e-6, "length \(length)")
+            let stems = NFKMLXDemucsTrack.separate(mix, sources: 2, segment: 1000, validLength: { $0 + testCase.extra }) { x in
+                let position = MLXArray((0 ..< x.dim(1)).map { Float($0) * 0.01 })
+                return stacked([x + position, (x + position) * 2], axis: 0)
+            }
+            XCTAssertEqual(stems.length, length)
+            let picks = [0, 1, length / 3, length / 2, length - 2, length - 1]
+            let actual = picks.map { stems.samples[(1 * 2 + 0) * length + $0] }
+                + picks.map { stems.samples[(0 * 2 + 1) * length + $0] }
+            for (value, expected) in zip(actual, testCase.values) {
+                XCTAssertEqual(value, expected, accuracy: 2e-5, "length \(length)")
+            }
+        }
+    }
+
+    // The triangular weight rises to 1 at the middle of a segment and falls back, as `apply_model` builds it.
+    func testTheSegmentWeightIsTheReferencesTriangle() {
+        let third = Float(1) / 3, twoThirds = Float(2) / 3
+        let odd: [Float] = [third, twoThirds, 1, twoThirds, third]
+        let even: [Float] = [0.5, 1, 1, 0.5]
+        XCTAssertEqual(NFKMLXDemucsTrack.weights(segment: 5), odd)
+        XCTAssertEqual(NFKMLXDemucsTrack.weights(segment: 4), even)
     }
 
     /// A stereo WAV whose channels differ, and the 16-bit samples a backend reads from it, per channel.

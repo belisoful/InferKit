@@ -14,6 +14,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `bhn = bias_hh[2H:3H]`). The GRU fix lives here: MLX's GRU drops the n-gate hidden bias `b_hn` at
   step 0 where PyTorch keeps it (`n₁ = tanh(W_in x + b_in + r₁·b_hn)`), so the cell adds `bhn` at every
   step; found in GTCRN, it improved MP-SENet too.
+  A clip shorter than the transform's reflection (`minimumLength`: `nFFT/2 + 1` samples when centered,
+  `nFFT` uncentered) is extended with zeros to that length, where `torch.stft` raises and the reflection
+  read out of range. `inverse(length:)` returns the clip's own samples, and GTCRN and MP-SENet cut their
+  output to the clip.
 - `NFKMLXMPSENet` / `NFKMLXMPSENetFactory` (`@objc(NFKMLXMPSENet_Factory)`) — MP-SENet
   (`yxlu-0102/MP-SENet`, MIT), the first speech-restoration port: a time-frequency transformer that
   denoises the compressed magnitude and phase in parallel. A DenseEncoder, four **TS-transformer** blocks
@@ -92,6 +96,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   the transform, as `enhancement.py` does. The 30 s request at 44.1 kHz peaks 10.38 GB above the weights
   under the standing 256 MiB cache cap. Without the cap MLX's cache grew to 25.16 GB beside 10.65 GB active
   and two reverse steps took 266 s against 14.7 s.
+  The inverse STFT runs to the input's length, as `enhance` calls `to_audio(sample, T_orig)`, so the
+  enhanced clip keeps the samples past the last whole hop.
 - `NFKMLXStoRM` (`@objc`) / `NFKMLXStoRMNet` — StoRM (`sp-uhh/storm`, MIT), a few-STEP stochastic-
   regeneration follow-on on SGMSE+. A discriminative predictor produces an initial denoised estimate,
   then the score network regenerates from it: the reverse SDE is re-centered on the denoised estimate and
@@ -112,7 +118,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   native `upfirdn2d` + a leaky-ReLU shim into `sys.modules`. Registered under `storm`.
   Default request (2026-12-05): the backend resamples a clip at another rate to the model's 16 kHz, the
   only rate `enhancement.py` reads. The 30 s request at 44.1 kHz peaks 10.38 GB above the weights, from
-  28.7 GB before.
+  28.7 GB before. The inverse STFT runs to the input's length, as SGMSE+'s does.
 - `NFKMLXMossFormer2SENet` / `NFKMLXMossFormer2Factory` (`@objc(NFKMLXMossFormer2_Factory)`) — MossFormer2
   SE 48K (modelscope/ClearerVoice-Studio, Apache-2.0), full-band speech enhancement, at reference
   parity on the released `last_best_checkpoint.pt`, measured on the M1 at float32: the Kaldi fbank+Δ
@@ -155,6 +161,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     its own, and `NFKMLXClearerVoiceDecoding.stitched` keeps it less `give_up_length = (window − stride) / 2`
     = 24,000 samples at each inner edge. The output is trimmed to the input length, as ClearerVoice's
     caller trims it.
+  - A clip shorter than one 1,920-sample window, on which the reference's decoder raises, is extended
+    with zeros to one window and cut back to its own length.
   - A clip already on the grid (`(t − window) % stride == 0`) gets no padding. No window writes its last
     24,000 samples, so they stay zero in the reference and in the port.
   - The oracle's long-clip case runs the reference's own decoder (`utils/decode.py` of
@@ -164,8 +172,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     output on the same clip is recorded as the control. Measured on the M1 at float32: the windowed
     decode **0.9999999999996** against the reference's, and 0.9951 against the one-pass control.
   **The backend follows ClearerVoice's reader around the decoder** (`NFKMLXMossFormer2Backend.restore`).
-  The training tree's `inference.py` reads each recording through `dataloader.audioread`, and ClearerVoice's
-  package reader returns the same `scalars`.
+  The training tree's `inference.py` reads each recording through `dataloader.audioread`, which normalizes
+  it. ClearerVoice's package reader (`clearvoice/dataloader/dataloader.py`) applies `audio_norm` only for
+  `FRCRN_SE_16K` and `MossFormer2_SS_16K`, so it reads a `MossFormer2_SE_48K` recording at its own level.
+  The backend follows the training tree.
   - The reader normalizes the recording with `audio_norm` at its own rate
     (`NFKMLXTrainingData.speechLevelNormalization`, the training loader's normalization with its returned
     factor `1 / (first · second + 1e-6)`), then resamples it to 48 kHz.
@@ -299,6 +309,16 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `transformer.*` / `proj_in` / `cond_proj` / `to_pred`, loaded through the native torch reader; the
   `abs_pos_emb` is 2000 rows) and `nvidia/bigvgan_v2_24khz_100band_256x/bigvgan_generator.pt`. No offline
   converter.
+  **A clip past 2,000 mel frames restores in windows** (`NFKMLXVoiceRestoreWindows`), since the absolute
+  positional embedding has no rows for a longer sequence. The windows follow `inference_long.py`:
+  - 5 s windows (120,000 samples) starting every half window (`--overlap` 0.5), the last padded with zeros.
+  - Each window's restored samples fade in and out over the shorter of a quarter window and one step
+    (`torch.linspace`), and the weighted sum is divided by the summed weights, then cut to the clip.
+  - Each window draws its own initial noise. The script then scales the result to a peak of 1; the
+    backend does not, so a long clip keeps the level a short one restores at.
+  - A clip within 2,000 frames runs in one pass, as the reference's `forward` runs it.
+  - Tested against the reference's two functions with a scripted restore (three lengths, windows, and
+    overlaps, to 1e-5).
   Customization: untrainable here. skirdey/voicerestore at bfda753 publishes no training code: the class
   defines its prediction heads and a gradient-free `sample`, and no flow-matching loss.
 - `NFKMLXResembleEnhance` / `NFKMLXResembleEnhanceBackend` (`@objc(NFKMLXResembleEnhance_Factory)`) —
@@ -337,6 +357,13 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     applies through a GAU gate), then `conv_post` (LeakyReLU → conv → Tanh). The LVC (dilation 1) is a
     per-segment im2col matmul (MLX has no unfold). The noise is non-deterministic; parity feeds a recorded
     `z`.
+  - **Level and chunks** (`NFKMLXResembleChunks`), as the reference's `inference` runs the network:
+    `inference_chunk` divides each chunk by its peak, trims the output to the chunk, and multiplies the
+    peak back, so the enhanced clip keeps the input's level. A clip runs in 30 s chunks that share 1 s,
+    joined by `merge_chunks`: each chunk moves by `compute_offset` (the circular cross-correlation of the
+    shared second's log-mel spectrograms at 5 ms hops) and crossfades linearly. Before 2026-12-08 the
+    backend ran a clip whole and returned it at a peak of 1. Tested against the reference's
+    `compute_offset` and `merge_chunks` on a scripted signal.
   - **Denoiser** (`NFKMLXResembleDenoiser`): the stage-1 STFT-mask model — a complex STFT (reusing
     `NFKMLXComplexSTFT`, n_fft 1680 / hop 420), a 2-D (frequency × time) UNet predicting a magnitude mask
     and a phase residual, and the inverse STFT.
@@ -408,6 +435,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   divide 100), and the segments join end to end. The reference runs the segments as one batch; here each
   runs after the one before it, which computes the same values. The attention runs over pieces of a few
   sequences. The 30 s request peaks 4.54 GB above the weights; it asked Metal for one 37 GB buffer before.
+  A silent clip keeps a scale of 1: the reference's `c = sqrt(len / Σx²)` is infinite on it, and every
+  sample becomes not-a-number. A clip shorter than its padding repeats its own samples, then zeros.
 - `NFKMLXFRCRN` / `NFKMLXFRCRNNet` / `NFKMLXFRCRNBackend` (`@objc`) — **FRCRN SE 16K**
   (modelscope/ClearerVoice-Studio, `alibabasglab/FRCRN_SE_16K`, Apache-2.0), a frequency-recurrent
   complex CRN: two complex UNets (`unet`, then `unet2` reading the first's raw output) over a
@@ -631,4 +660,5 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   and `torch.istft`'s `length` for it. The network runs each channel on its own; the backend
   restores each channel of the file at 44.1 kHz and writes the file's channel count back, as the
   reference's forward folds `[batch, channels, samples]` into the batch. The `inference.py` chunked overlap-add for long files
-  is not reproduced; a clip runs whole. `+register` under `apollo`.
+  is not reproduced; a clip runs whole, and memory grows with its length. The catalog's input text
+  states both. `+register` under `apollo`.

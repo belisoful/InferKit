@@ -95,6 +95,56 @@ final class NFKMLXSileroVADTests: XCTestCase {
         XCTAssertEqual(span.endSeconds, 0.5, accuracy: 1e-9, "the span ends where the clip does")
     }
 
+    /// The spans, in samples at 16 kHz, that the default timing builds from per-chunk probabilities.
+    private static func spans(_ probabilities: [Float], tail: Int = 0, threshold: Float = 0.5,
+                              minimumSpeech: Double = 0.25, minimumSilence: Double = 0.1) -> [[Int]] {
+        var configuration = NFKMLXSileroVADConfiguration.v6
+        configuration.minimumSpeechSeconds = minimumSpeech
+        configuration.minimumSilenceSeconds = minimumSilence
+        let timing = NFKMLXSileroVADNet(configuration).spanTiming(threshold: threshold)
+        let samples = probabilities.count * 512 - tail
+        let segments = NFKMLXSpeechSpans.hysteresis(probabilities, chunkSamples: 512, audioSamples: samples,
+                                                    sampleRate: 16000, timing: timing, duration: Double(samples) / 16000)
+        return segments.map { [Int(($0.startSeconds * 16000).rounded()), Int(($0.endSeconds * 16000).rounded())] }
+    }
+
+    private static func chunks(_ runs: [(Float, Int)]) -> [Float] {
+        runs.flatMap { [Float](repeating: $0.0, count: $0.1) }
+    }
+
+    // Each expectation is what silero-vad's `get_speech_timestamps` returns for the same per-chunk
+    // probabilities at its defaults, in samples.
+    func testSpansFollowTheReferencesHysteresisDurationsAndPadding() throws {
+        try requireMLXRuntime()
+        // A dip that stays above the exit threshold (0.35) does not end a span.
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 10), (0.9, 20), (0.4, 10), (0.9, 10), (0.1, 10)])), [[4640, 26080]])
+        // A silence shorter than 100 ms does not end a span; one that reaches it ends the span where it began.
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 10), (0.9, 20), (0.1, 4), (0.9, 20), (0.1, 10)])), [[4640, 28128]])
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 10), (0.9, 20), (0.1, 5), (0.9, 20), (0.1, 10)])),
+                       [[4640, 15840], [17440, 28640]])
+        // A span no longer than 250 ms is dropped.
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 10), (0.9, 7), (0.1, 10), (0.9, 9), (0.1, 10)])), [[13344, 18912]])
+        // A span open at the end runs to the clip's end, and a span at the start is not padded before it.
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 3), (0.9, 20)]), tail: 200), [[1056, 11576]])
+        XCTAssertEqual(Self.spans(Self.chunks([(0.9, 12), (0.1, 10)])), [[0, 6624]])
+        // Two spans closer than two pads share the gap between them.
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 4), (0.9, 10), (0.1, 1), (0.9, 10), (0.1, 4)]),
+                                  minimumSpeech: 0, minimumSilence: 0), [[1568, 7424], [7424, 13280]])
+        // The exit threshold follows the speech threshold, 0.15 under it.
+        XCTAssertEqual(Self.spans(Self.chunks([(0.1, 4), (0.35, 12), (0.2, 3), (0.1, 8)]), threshold: 0.3), [[1568, 10208]])
+    }
+
+    // A span's confidence is the mean probability of its own chunks, before padding.
+    func testASpansConfidenceIsTheMeanOfItsChunks() throws {
+        try requireMLXRuntime()
+        let probabilities = Self.chunks([(0.1, 10), (0.9, 10), (0.6, 10), (0.1, 10)])
+        let timing = NFKMLXSileroVADNet(.v6).spanTiming(threshold: 0.5)
+        let segments = NFKMLXSpeechSpans.hysteresis(probabilities, chunkSamples: 512, audioSamples: 40 * 512,
+                                                    sampleRate: 16000, timing: timing, duration: 40 * 512 / 16000.0)
+        XCTAssertEqual(segments.count, 1)
+        XCTAssertEqual(try XCTUnwrap(segments.first).confidence, 0.75, accuracy: 1e-6)
+    }
+
     func testASafetensorsCheckpointLoadsAndReproducesTheForward() throws {
         try requireMLXRuntime()
         let trained = net()

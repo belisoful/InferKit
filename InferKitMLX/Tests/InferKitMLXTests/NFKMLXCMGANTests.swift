@@ -57,6 +57,23 @@ final class NFKMLXCMGANTests: XCTestCase {
         XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 70 * 16_000, cutLength: cut), 5)
     }
 
+    // A silent clip has no energy to scale to unit RMS; it keeps a scale of 1 and stays finite.
+    func testASilentClipPreparesFinite() {
+        let prepared = NFKMLXCMGANBackend.prepared([Float](repeating: 0, count: 1000), configuration: NFKMLXCMGANConfiguration())
+        XCTAssertEqual(prepared.scale, 1)
+        XCTAssertTrue(prepared.padded.allSatisfy { $0 == 0 })
+    }
+
+    // A clip shorter than the padding it needs repeats its own samples, then zeros, up to one hop.
+    func testAClipShorterThanItsPaddingRepeatsWhatItHas() {
+        let configuration = NFKMLXCMGANConfiguration()
+        let clip: [Float] = [1, -1, 1, -1]
+        let prepared = NFKMLXCMGANBackend.prepared(clip, configuration: configuration)
+        XCTAssertEqual(prepared.padded.count, configuration.hopSize)
+        XCTAssertEqual(Array(prepared.padded.prefix(8)), [1, -1, 1, -1, 1, -1, 1, -1])
+        XCTAssertTrue(prepared.padded.dropFirst(8).allSatisfy { $0 == 0 })
+    }
+
     // The evaluation path on a clip past a one-second cut, against the reference's own segmenting of it.
     // The whole clip in one pass is the control: it differs from the segmented reference at the cuts.
     func testASegmentedClipMatchesTheReferencesSegmenting() throws {

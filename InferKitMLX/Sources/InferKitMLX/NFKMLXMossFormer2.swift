@@ -614,7 +614,16 @@ public final class NFKMLXMossFormer2Backend: NSObject, NFKInferenceBackend {
     /// pass, and a longer one in `decodeWindow` windows (`NFKMLXClearerVoiceDecoding.stitched`). The input
     /// GroupNorm and FLASH's linear attention read the whole sequence they are given, so the two paths
     /// differ on a long clip.
+    ///
+    /// @discussion The fbank and the masking STFT frame whole windows, and the reference's decoder raises
+    /// on a clip shorter than one. A shorter clip is extended with zeros to one window, and its own
+    /// samples are returned.
     static func enhance(_ samples: [Float], net: NFKMLXMossFormer2SENet, config: NFKMLXMossFormer2Configuration) -> [Float] {
+        let window = max(config.fftLen, config.winLen)
+        guard samples.count >= window else {
+            let extended = samples + [Float](repeating: 0, count: window - samples.count)
+            return Array(enhanceSegment(extended, net: net, config: config).prefix(samples.count))
+        }
         guard Double(samples.count) > Double(config.sampleRate) * config.oneTimeDecodeSeconds else {
             return enhanceSegment(samples, net: net, config: config)
         }

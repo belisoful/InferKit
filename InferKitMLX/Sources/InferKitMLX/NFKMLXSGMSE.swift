@@ -795,8 +795,8 @@ public final class NFKMLXSGMSE: NSObject {
     @objc public static let modelName = "sgmse"
 
     /// The complete enhance path (`model.enhance`): peak-normalize, STFT + amplitude-compress the input,
-    /// pad the time axis to a multiple of 64, run the PC sampler, undo the compression, invert the STFT,
-    /// crop to the input length, and restore the peak. `input` is `[1, samples]`.
+    /// pad the time axis to a multiple of 64, run the PC sampler, undo the compression, invert the STFT
+    /// to the input length, and restore the peak. `input` is `[1, samples]`.
     public static func enhance(_ input: MLXArray, net: NFKMLXNCSNppNet, config: NFKMLXSGMSEConfiguration,
                                seed: UInt64 = 0) -> MLXArray {
         let originalLength = input.shape[input.ndim - 1]
@@ -821,11 +821,9 @@ public final class NFKMLXSGMSE: NSObject {
         let sRe = result.real[0..., 0..., 0 ..< frames]
         let sIm = result.imaginary[0..., 0..., 0 ..< frames]
         let (backRe, backIm) = NFKSGMSESpec.backward(re: sRe, im: sIm, factor: config.specFactor, exponent: config.specAbsExponent)
-        let audio = stft.inverseComplex(real: backRe, imaginary: backIm)   // [1, samples]
-
-        let produced = audio.shape[audio.ndim - 1]
-        let cropped = produced >= originalLength ? audio[0..., 0 ..< originalLength] : audio
-        return cropped * normFactor
+        // `to_audio(sample, T_orig)`: the inverse runs to the input's length, past the last whole hop.
+        let audio = stft.inverseComplex(real: backRe, imaginary: backIm, length: originalLength)   // [1, samples]
+        return audio * normFactor
     }
 
     /// Builds an SGMSE+ backend directly from optional local weights (the EMA safetensors). A nil

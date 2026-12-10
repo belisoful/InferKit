@@ -708,7 +708,7 @@ extension NFKMLXCatalogAudio {
         model(NFKMLXApollo.modelName, displayName: "Apollo", family: "apollo",
               summary: "A band-split Roformer that restores the high frequencies of lossy-compressed music at 44.1 kHz.",
               tasks: [NFKModelTaskSpeechEnhancement],
-              inputs: [audioInput("A WAV recording of lossy-compressed music. The backend resamples it to 44.1 kHz.")],
+              inputs: [audioInput("A WAV recording of lossy-compressed music. The backend resamples it to 44.1 kHz and restores each channel in one pass over the whole clip, so memory grows with the clip's length.")],
               outputs: [.output(NFKOutputAudio, required: true, title: "Audio", help: "The restored clip.")],
               license: .license("CC-BY-SA-4.0", name: "Creative Commons Attribution-ShareAlike 4.0 International",
                                 url: "https://huggingface.co/JusperLee/Apollo",

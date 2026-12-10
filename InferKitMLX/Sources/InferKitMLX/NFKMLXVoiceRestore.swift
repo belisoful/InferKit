@@ -23,7 +23,7 @@ public struct NFKMLXVoiceRestoreConfiguration: Sendable {
     public var heads: Int                // 16
     public var dimHead: Int              // 64
     public var ffMult: Int               // 4
-    public var maxSeqLen: Int            // 1024 (abs_pos_emb rows)
+    public var maxSeqLen: Int            // 2000 (abs_pos_emb rows): the mel frames one pass can hold
     public var numRegisters: Int         // 32
     public var ropeTheta: Float
     public var softclamp: Float          // attention logit soft-clamp value, 50

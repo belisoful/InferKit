@@ -146,7 +146,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   the strided encoder and the RVQ are what the codec adds. `NFKMLXDAC.encode(_:)` returns the codebook
   tokens `[[Int]]` (codebook × frame) — the codec's product — and `decode(_:)` reconstructs; the
   `NFKMLXDACBackend` runs the round trip (audio → codes → audio under `NFKOutputAudio`), each channel
-  of the file on its own, as the reference's `compress` folds channels into the batch. `+register`
+  of the file on its own, as the reference's `compress` folds channels into the batch. The
+  reconstruction is cut to the input's length, as the reference's `forward` returns `x[..., :length]`;
+  the decoder writes up to one hop of padding past it. `+register`
   under `dac`. The released convolutions are weight-normalized, so the loader **fuses `g·v/‖v‖`** (reusing
   `NFKMLXMusic3.fusedWeightNorm`) and transposes; `remapReferenceKey` translates the reference's nested
   `nn.Sequential` names (`encoder.block.N.block.M.block.K`, `decoder.model.N.block.M`,
@@ -172,7 +174,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Snake activation and the transposed-conv upsample are the shared Music 3 blocks. `NFKMLXSNAC.encode(_:)`
   returns the per-codebook token streams `[[Int]]` at their own rates (the coarser emit fewer),
   `decode(_:deterministic:)` reconstructs, and `NFKMLXSNACBackend` runs the round trip under
-  `NFKOutputAudio`. `+register` under `snac`. The noise block is non-deterministic (`torch.randn`), so
+  `NFKOutputAudio`, cut to the input's length as the reference's `forward` cuts `audio_hat[..., :length]`. `+register` under `snac`. The noise block is non-deterministic (`torch.randn`), so
   a decode is reproducible only with `deterministic: true` (which skips it); parity is measured that way,
   the noise's expected contribution being zero. The release weight-normalizes through torch's
   parametrization API (`parametrizations.weight.original0` = g, `original1` = v), where DAC used the older
@@ -226,7 +228,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   1e-5)`), matches each frame to the nearest entry, and the RVQ codes the residual each codebook leaves.
   A depthwise `upsample` transposed convolution returns 12.5 → 25 Hz. `NFKMLXMimi.encode(_:)` returns the
   per-codebook token streams (codebook 0 semantic), `decode(_:)` reconstructs, and `NFKMLXMimiBackend`
-  runs the round trip (audio → codes → audio under `NFKOutputAudio`). `+register` under `mimi`. The
+  runs the round trip (audio → codes → audio under `NFKOutputAudio`), cut to the input's length as
+  transformers' `MimiModel` cuts the decode to its padding mask. `+register` under `mimi`. The
   released `model.safetensors` loads directly: the loader folds each codebook's EMA state into `embed`,
   squeezes the k1 projection convolutions to `Linear`, and transposes the Conv1d weights to MLX's NLC
   layout. **The transposed convolutions are assembled from a forward convolution** (zero-insertion +

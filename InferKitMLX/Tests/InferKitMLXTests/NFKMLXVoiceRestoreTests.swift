@@ -50,6 +50,40 @@ final class NFKMLXVoiceRestoreTests: XCTestCase {
         }
     }
 
+    // `inference_long.py`'s windowing and weighted overlap-add, against the reference functions run with a
+    // scripted restore that returns `2 · window + 0.25` cut `shrink` samples short. Each row is a clip length,
+    // a window, an overlap, and a shrink; the values sit at the clip's start, inside and past the first
+    // window, at its middle, and at its end.
+    func testALongClipRestoresInWindowsAsTheReferenceJoinsThem() {
+        let cases: [(total: Int, window: Int, overlap: Double, shrink: Int, sum: Double, values: [Float])] = [
+            (1000, 200, 0.5, 8, 1235.64745, [0.250000, 0.301979, -0.508924, 0.507105, 0.105979, 1.117648, 1.576018, 0]),
+            (1130, 200, 0.5, 0, 1558.31800, [0.250000, 0.301979, -0.508924, 0.146595, 0.105979, 1.404331, 2.409492, 2.409492]),
+            (905, 240, 0.25, 16, 1057.92039, [0.250000, 0.301979, 0.210585, -0.292100, 0.193427, 0.582074, 2.431662, 2.996307]),
+        ]
+        for testCase in cases {
+            let clip = (0 ..< testCase.total).map { Float(sin(0.05 * Double($0)) * 0.5 + 0.001 * Double($0)) }
+            var windows = 0
+            let restored = NFKMLXVoiceRestoreWindows.restored(clip, window: testCase.window, overlap: testCase.overlap) { window in
+                XCTAssertEqual(window.count, testCase.window)
+                windows += 1
+                return window.prefix(testCase.window - testCase.shrink).map { $0 * 2 + 0.25 }
+            }
+            let total = testCase.total, window = testCase.window, shrink = testCase.shrink
+            XCTAssertEqual(restored.count, total)
+            XCTAssertEqual(restored.reduce(0) { $0 + Double($1) }, testCase.sum, accuracy: 1e-2, "clip \(total)")
+            let picks = [0, 1, window / 2, window - shrink - 1, window, total / 2, total - shrink - 1, total - 1]
+            for (pick, expected) in zip(picks, testCase.values) {
+                XCTAssertEqual(restored[pick], expected, accuracy: 1e-5, "clip \(total) at \(pick)")
+            }
+        }
+    }
+
+    // The released settings: 5 s windows at 24 kHz, half of each shared with the next.
+    func testTheWindowsAreTheScriptsDefaults() {
+        XCTAssertEqual(NFKMLXVoiceRestoreWindows.windowSamples, 120_000)
+        XCTAssertEqual(NFKMLXVoiceRestoreWindows.overlap, 0.5)
+    }
+
     /// PARITY: the released VoiceRestore transformer against the recorded oracle, seam by seam over the
     /// packed sequence (32 registers + mel frames), then the final velocity.
     func testTransformerParityOnTheReleasedWeights() throws {

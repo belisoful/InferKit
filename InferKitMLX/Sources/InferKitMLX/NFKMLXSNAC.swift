@@ -463,7 +463,9 @@ public final class NFKMLXSNACBackend: NSObject, NFKInferenceBackend {
         }
         let rate = holder.net.configuration.sampleRate
         let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: rate)
-        let waveform = holder.net.decode(holder.net.encode(matched), deterministic: false).asArray(Float.self)
+        let decoded = holder.net.decode(holder.net.encode(matched), deterministic: false).asArray(Float.self)
+        // `forward` returns `audio_hat[..., :length]`: the padding to the codebooks' grid is not part of the clip.
+        let waveform = Array(decoded.prefix(matched.count))
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("snac-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: waveform, sampleRate: rate, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(waveform.count) / Double(rate),

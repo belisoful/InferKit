@@ -928,7 +928,9 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
     /// the reference reads its files, which is alphabetical: bass, drums, other, vocals. Swapping the
     /// first two is silent — the model still runs — so the order is fixed here rather than assumed.
     /// The separator reads the mixture's own channels, and each stem is the mean of its channels, as the
-    /// reference separates a stereo file and reads each stem mono.
+    /// reference separates a stereo file and reads each stem mono. The mixture is separated as the Hybrid
+    /// Transformer Demucs backend separates a track: standardized, in overlapping segments of the
+    /// separator's training length.
     static func separate(_ clip: (samples: [Float], sampleRate: Int, channels: Int), with separator: NFKMLXHTDemucsNet,
                          to rate: Int) throws -> [[Float]] {
         let channels = separator.configuration.audioChannels
@@ -937,14 +939,12 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedInput
         }
         let matched = source.map { NFKMLXAudioRate.matched($0, from: clip.sampleRate, to: rate) }
-        let mix = MLXArray(matched.flatMap { $0 }, [channels, matched[0].count])
-        let separated = separator.separate(mix)                         // [sources, channels, length]
-        eval(separated)
+        let separated = NFKMLXHTDemucsBackend.separate(matched, configuration: separator.configuration) {
+            separator.separate($0, padsToTrainingSegment: false)
+        }
 
         let order = [1, 0, 2, 3]                                        // bass, drums, other, vocals
-        return order.map { source in
-            separated[source].mean(axis: 0).asArray(Float.self)
-        }
+        return order.map { separated.mono(source: $0) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> [(samples: [Float], sampleRate: Int, channels: Int)]? {

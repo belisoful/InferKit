@@ -443,7 +443,9 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
         let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: config.sampleRate)
         let energy = matched.reduce(Float(0)) { $0 + $1 * $1 }
         let scale = (Float(matched.count) / max(energy, .leastNormalMagnitude)).squareRoot()
-        return enhance(matched.map { $0 * scale }, net: net, config: config) / scale
+        let enhanced = enhance(matched.map { $0 * scale }, net: net, config: config) / scale
+        // The transform extends a clip shorter than half a window with zeros; the clip's own samples return.
+        return enhanced[0..., 0 ..< min(enhanced.dim(1), matched.count)]
     }
 
     /// The full front-end + net + back-end path: STFT, magnitude compression, the generator, then

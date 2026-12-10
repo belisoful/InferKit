@@ -404,6 +404,110 @@ enum NFKMLXSpeechSpans {
         close(probabilities.count)
         return segments
     }
+
+    /// The thresholds and durations the reference's `get_speech_timestamps` builds spans with, the
+    /// durations in samples at the model's rate.
+    struct Timing {
+        /// A chunk at or above this probability opens a span.
+        var threshold: Float
+        /// A chunk under this probability counts as silence inside an open span (`neg_threshold`).
+        var exitThreshold: Float
+        /// A span no longer than this is dropped (`min_speech_duration_ms`).
+        var minimumSpeechSamples: Double
+        /// The silence that ends a span (`min_silence_duration_ms`).
+        var minimumSilenceSamples: Double
+        /// What each span grows by on both sides (`speech_pad_ms`).
+        var padSamples: Double
+    }
+
+    /// The reference's `get_speech_timestamps` over per-chunk probabilities, with no maximum speech length.
+    ///
+    /// - A span opens on a chunk at or above `threshold`.
+    /// - An open span ends once the chunks stay under `exitThreshold` for `minimumSilenceSamples`, at the
+    ///   sample that silence began. A chunk back at `threshold` cancels a shorter silence.
+    /// - A span no longer than `minimumSpeechSamples` is dropped. A span open at the end runs to the clip's end.
+    /// - Each span grows by `padSamples` on both sides, and by half the gap where two spans are closer
+    ///   than two pads.
+    ///
+    /// `audioSamples` is the clip's length at `sampleRate`, the model's rate. A span's confidence is the
+    /// mean probability of its chunks before padding, and its end is clamped to `duration` seconds.
+    static func hysteresis(_ probabilities: [Float], chunkSamples: Int, audioSamples: Int, sampleRate: Int,
+                           timing: Timing, duration: Double) -> [NFKAudioSegment] {
+        var spans = unpaddedSpans(probabilities, chunkSamples: chunkSamples, audioSamples: audioSamples, timing: timing)
+        let confidences = spans.map { meanProbability(probabilities, chunkSamples: chunkSamples, start: $0.start, end: $0.end) }
+        pad(&spans, by: timing.padSamples, audioSamples: audioSamples)
+        var segments: [NFKAudioSegment] = []
+        for (span, confidence) in zip(spans, confidences) {
+            let startSeconds = Double(span.start) / Double(sampleRate)
+            let endSeconds = min(Double(span.end) / Double(sampleRate), duration)
+            guard endSeconds > startSeconds else { continue }
+            segments.append(NFKAudioSegment(startSeconds: startSeconds, endSeconds: endSeconds, label: nil,
+                                            confidence: min(max(confidence, 0), 1)))
+        }
+        return segments
+    }
+
+    private static func unpaddedSpans(_ probabilities: [Float], chunkSamples: Int, audioSamples: Int,
+                                      timing: Timing) -> [(start: Int, end: Int)] {
+        var spans: [(start: Int, end: Int)] = []
+        var opened: Int? = nil
+        var silenceStart = 0
+        for (index, probability) in probabilities.enumerated() {
+            let sample = chunkSamples * index
+            if probability >= timing.threshold {
+                silenceStart = 0
+            }
+            guard let start = opened else {
+                if probability >= timing.threshold {
+                    opened = sample
+                }
+                continue
+            }
+            guard probability < timing.exitThreshold else { continue }
+            if silenceStart == 0 {
+                silenceStart = sample
+            }
+            guard Double(sample - silenceStart) >= timing.minimumSilenceSamples else { continue }
+            if Double(silenceStart - start) > timing.minimumSpeechSamples {
+                spans.append((start, silenceStart))
+            }
+            opened = nil
+            silenceStart = 0
+        }
+        if let start = opened, Double(audioSamples - start) > timing.minimumSpeechSamples {
+            spans.append((start, audioSamples))
+        }
+        return spans
+    }
+
+    private static func meanProbability(_ probabilities: [Float], chunkSamples: Int, start: Int, end: Int) -> Double {
+        let first = start / chunkSamples
+        let last = min((end + chunkSamples - 1) / chunkSamples, probabilities.count)
+        guard last > first else { return 0 }
+        let total = probabilities[first ..< last].reduce(Float(0), +)
+        return Double(total) / Double(last - first)
+    }
+
+    private static func pad(_ spans: inout [(start: Int, end: Int)], by pad: Double, audioSamples: Int) {
+        let limit = Double(audioSamples)
+        for index in spans.indices {
+            if index == 0 {
+                spans[0].start = Int(max(0, Double(spans[0].start) - pad))
+            }
+            guard index != spans.count - 1 else {
+                spans[index].end = Int(min(limit, Double(spans[index].end) + pad))
+                continue
+            }
+            let silence = spans[index + 1].start - spans[index].end
+            if Double(silence) < 2 * pad {
+                spans[index].end += silence / 2
+                spans[index + 1].start = max(0, spans[index + 1].start - silence / 2)
+            } else {
+                spans[index].end = Int(min(limit, Double(spans[index].end) + pad))
+                spans[index + 1].start = Int(max(0, Double(spans[index + 1].start) - pad))
+            }
+        }
+    }
 }
 
 /// Holds the network for capture in the backend's `@Sendable` closure.

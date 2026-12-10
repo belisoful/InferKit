@@ -10,8 +10,8 @@ import MLXNN
 
 // Voice activity detection marks where speech occurs in an audio clip. This is Silero VAD v6: a learned
 // STFT front end, a four-layer convolutional encoder, and a single-layer LSTM decoder that scores one
-// speech probability per 512-sample chunk (32 ms at 16 kHz). Consecutive above-threshold chunks merge
-// into spans. The result is an NSArray<NFKAudioSegment *> under NFKOutputSegments.
+// speech probability per 512-sample chunk (32 ms at 16 kHz). The chunks become spans as the reference's
+// `get_speech_timestamps` builds them. The result is an NSArray<NFKAudioSegment *> under NFKOutputSegments.
 //
 // The model streams: each chunk carries a 64-sample look-back context from the previous chunk (so the
 // STFT has proper support at the chunk boundary), and the LSTM state threads across chunks. A whole clip
@@ -41,6 +41,16 @@ public struct NFKMLXSileroVADConfiguration: Sendable {
     public var stftPadRight: Int
     public var hidden: Int
     public var threshold: Float
+    /// The probability under which a chunk counts as silence inside a speech span, the reference's
+    /// `neg_threshold`. Nil is the reference's default: 0.15 under the speech threshold, and at least 0.01.
+    /// Introduced in InferKit 0.4.0.
+    public var exitThreshold: Float? = nil
+    /// A span no longer than this is dropped (`min_speech_duration_ms`, 250). Introduced in InferKit 0.4.0.
+    public var minimumSpeechSeconds: Double = 0.25
+    /// The silence that ends a span (`min_silence_duration_ms`, 100). Introduced in InferKit 0.4.0.
+    public var minimumSilenceSeconds: Double = 0.1
+    /// What each span grows by on both sides (`speech_pad_ms`, 30). Introduced in InferKit 0.4.0.
+    public var speechPadSeconds: Double = 0.03
 
     public init(sampleRate: Int = 16000, filterLength: Int = 256, hopLength: Int = 128,
                 numSamples: Int = 512, contextSamples: Int = 64, stftPadRight: Int = 64,
@@ -208,15 +218,31 @@ public final class NFKMLXSileroVADNet: Module {
         return data.withUnsafeBufferPointer { MLXArray($0, [chunks, rowOut, 1]) }
     }
 
-    /// Detects speech spans, merging consecutive above-threshold chunks. Each chunk spans
-    /// `numSamples / sampleRate` seconds; resampling preserves duration, so the seconds are the caller's.
-    /// The last chunk is zero-padded to a whole chunk, so a span ending there ends at the clip's end, as
-    /// the reference's `get_speech_timestamps` ends it. A nil `threshold` is the configuration's.
+    /// Detects speech spans as the reference's `get_speech_timestamps` builds them
+    /// (``NFKMLXSpeechSpans/hysteresis(_:chunkSamples:audioSamples:sampleRate:timing:duration:)``): a span
+    /// opens at the speech threshold, ends after the configuration's minimum silence under the exit
+    /// threshold, is dropped when no longer than the minimum speech length, and is padded on both sides.
+    /// Resampling preserves duration, so the seconds are the caller's. The last chunk is zero-padded to a
+    /// whole chunk, and a span open there ends at the clip's end. A nil `threshold` is the configuration's.
     func detect(_ samples: [Float], sampleRate: Int, threshold: Float? = nil) -> [NFKAudioSegment] {
-        let probabilities = speechProbabilities(samples, sampleRate: sampleRate)
-        return NFKMLXSpeechSpans.merge(probabilities[...], frameSeconds: configuration.chunkSeconds,
-                                       threshold: threshold ?? configuration.threshold,
-                                       duration: Double(samples.count) / Double(sampleRate))
+        let rate = configuration.sampleRate
+        let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: rate)
+        let probabilities = speechProbabilities(matched, sampleRate: rate)
+        return NFKMLXSpeechSpans.hysteresis(probabilities, chunkSamples: configuration.numSamples,
+                                            audioSamples: matched.count, sampleRate: rate,
+                                            timing: spanTiming(threshold: threshold ?? configuration.threshold),
+                                            duration: Double(samples.count) / Double(sampleRate))
+    }
+
+    /// The reference's span timing at a speech threshold, in samples at the model's rate.
+    func spanTiming(threshold: Float) -> NFKMLXSpeechSpans.Timing {
+        let rate = Double(configuration.sampleRate)
+        return NFKMLXSpeechSpans.Timing(
+            threshold: threshold,
+            exitThreshold: configuration.exitThreshold ?? max(threshold - 0.15, 0.01),
+            minimumSpeechSamples: rate * configuration.minimumSpeechSeconds,
+            minimumSilenceSamples: rate * configuration.minimumSilenceSeconds,
+            padSamples: rate * configuration.speechPadSeconds)
     }
 }
 

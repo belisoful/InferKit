@@ -73,10 +73,33 @@ struct NFKMLXComplexSTFT {
         return take(signal, MLXArray(indices), axis: 1)
     }
 
-    /// `[1, L]` → magnitude and phase, each `[1, nFFT/2 + 1, frames]`. Center-padded by `nFFT/2`.
+    /// The fewest samples the transform is defined for: one more than the reflection reads back over,
+    /// one for zero padding, and a whole window without centering.
+    var minimumLength: Int {
+        guard centered else { return nFFT }
+        return zeroPadded ? 1 : nFFT / 2 + 1
+    }
+
+    /// The padded signal the frames are gathered from, at least `nFFT` samples.
+    ///
+    /// @discussion `torch.stft` refuses a signal no longer than its reflection padding. A signal shorter
+    /// than ``minimumLength`` is extended with zeros to it, so a clip shorter than half a window
+    /// transforms as the clip followed by silence. The inverse's `length` returns the clip's own samples.
+    private func framingSource(_ signal: MLXArray) -> MLXArray {
+        reflectPad(Self.zeroExtended(signal, to: minimumLength), pad: nFFT / 2)
+    }
+
+    private static func zeroExtended(_ signal: MLXArray, to length: Int) -> MLXArray {
+        let missing = length - signal.dim(1)
+        guard missing > 0 else { return signal }
+        guard signal.dim(1) > 0 else { return MLXArray.zeros([signal.dim(0), length], dtype: signal.dtype) }
+        return MLX.padded(signal, widths: [IntOrPair((0, 0)), IntOrPair((0, missing))], mode: .constant)
+    }
+
+    /// `[1, L]` → magnitude and phase, each `[1, nFFT/2 + 1, frames]`. Center-padded by `nFFT/2`. A
+    /// signal shorter than ``minimumLength`` is extended with zeros to it.
     func transform(_ signal: MLXArray) -> (magnitude: MLXArray, phase: MLXArray) {
-        let pad = nFFT / 2
-        let padded = reflectPad(signal, pad: pad)
+        let padded = framingSource(signal)
         let length = padded.dim(1)
         let frames = 1 + (length - nFFT) / hop
         var gather = [Int32]()
@@ -100,8 +123,7 @@ struct NFKMLXComplexSTFT {
     /// framing as `transform`, without the magnitude/phase conversion. This is what the score-based
     /// restoration front ends read (`torch.stft(return_complex=true)` gives them a complex spectrogram).
     func transformComplex(_ signal: MLXArray) -> (real: MLXArray, imaginary: MLXArray) {
-        let pad = nFFT / 2
-        let padded = reflectPad(signal, pad: pad)
+        let padded = framingSource(signal)
         let length = padded.dim(1)
         let frames = 1 + (length - nFFT) / hop
         var gather = [Int32]()
