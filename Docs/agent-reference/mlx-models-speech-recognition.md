@@ -75,7 +75,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   the first 30 s, 64 tokens, no detection. An `NFKMLXWhisperBackend` built straight from a net keeps that
   single window and writes `NFKOutputFinishReason` (`length` when the decode sampled `maxTokens` ids).
   Tests: `NFKMLXWhisperTests.testEveryDirectFactoryBuildsAWholeRecordingBackend`,
-  `testADirectBuildTranscribesPastThirtySecondsInTheLanguageItDetects`,
+  `testADirectBuildTranscribesPastOneWindowInTheLanguageItDetects`,
   `testASingleWindowReportsWhetherItReachedItsTokenLimit`.
   **Long-form** (`transcribesWholeRecording`, on in every factory and catalog build; `NFKMLXWhisperNet.transcribeRecording`)
   follows openai-whisper's `transcribe` at `temperature=0.0` (no fallback, so no compression-ratio test)

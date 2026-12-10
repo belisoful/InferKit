@@ -175,14 +175,19 @@ final class NFKMLXWhisperTests: XCTestCase {
         }
     }
 
-    func testADirectBuildTranscribesPastThirtySecondsInTheLanguageItDetects() throws {
+    func testADirectBuildTranscribesPastOneWindowInTheLanguageItDetects() throws {
         try requireMLXRuntime()
+        var configuration = multilingualConfiguration()
+        configuration.nAudioCtx = 25
+        configuration.maxTokens = 4
         // Most random toy nets repeat `<|notimestamps|>`, which the transcript drops; this seed writes text
         // in both windows and detects a language other than the configuration's English and Spanish.
-        MLXRandom.seed(7)
-        let backend = try NFKMLXWhisper.backend(configuration: multilingualConfiguration(), weightsURL: nil, tokenizer: nil,
+        MLXRandom.seed(0)
+        let backend = try NFKMLXWhisper.backend(configuration: configuration, weightsURL: nil, tokenizer: nil,
                                                 timestamps: false, precision: .checkpoint, identifier: "whisper-test")
-        let wave = NFKMLXWaveFile.data(samples: (0 ..< 40 * 16000).map { 0.1 * sinf(Float($0) * 0.05) }, sampleRate: 16000)
+        XCTAssertEqual(backend.net.windowFrames, 50)
+        // A window and a third: 8000 samples fill the 50-frame window.
+        let wave = NFKMLXWaveFile.data(samples: (0 ..< 10667).map { 0.1 * sinf(Float($0) * 0.05) }, sampleRate: 16000)
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
         let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
