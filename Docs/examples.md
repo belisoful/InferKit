@@ -1952,18 +1952,9 @@ the transformer reads. Through the backend, the boxes go under `NFKMLXFlux3Param
 or as JSON rows, and the schedule's shift under `NFKMLXFlux3ParameterKey.alpha` (6.93 by
 default).
 
-The base release fine-tunes as diffusers' DreamBooth LoRA trainer does: `NFKMLXFlux3.network(directoryURL:quantizationBits:)`
-builds the transformer (4 bits packs it for QLoRA), `trainingExample(image:prompt:)` encodes each image,
-`fineTune(_:examples:steps:)` trains rank-4 adapters on every block's attention and feed-forward projections,
-and `saveAdapters(of:to:)` writes the trainer's file, which `backendWithDirectoryURL:residency:adapterURLs:strengths:error:`
-loads.
-
-```swift
-let net = try NFKMLXFlux3.network(directoryURL: baseDirectory, quantizationBits: 4)
-let example = try flux3.trainingExample(image: photoPixels, prompt: "a photo of sks fox")
-try NFKMLXFlux3.fineTune(net, examples: { _ in [example] }, steps: 500)
-try NFKMLXFlux3.saveAdapters(of: net, to: adapterURL)
-```
+The base release fine-tunes as diffusers' DreamBooth LoRA trainer does; see "Fine-tuning FLUX 3 Image Klein
+on your own images". `backendWithDirectoryURL:residency:adapterURLs:strengths:error:` loads the trainer's
+file.
 
 ### Qwen-Image 2.1 (`NFKMLXQwenImagePipeline`)
 
@@ -6583,6 +6574,34 @@ a linear decay to a tenth of the rate. A batch holds clips of the same latent gr
 are recomputed in the backward pass, as the trainer's low-memory recipe does. A file the trainer wrote loads
 the same way, and `NFKMLXLTXTransformer.holdAdapters(at:strengths:in:)` holds one beside a transformer the
 caller built.
+
+### Fine-tuning FLUX 3 Image Klein on your own images
+
+diffusers' DreamBooth LoRA trainer (`train_dreambooth_lora_flux3_klein.py`) fine-tunes the base release's
+transformer: rank-4 adapters on the query, key, value, and output projections and both feed-forward
+projections of every block, everything else frozen. The distilled release is a flow map and takes no
+recipe. Each image becomes an example through the release's own stages: its pixels through the autoencoder
+and the latent whitening, and its caption through the Qwen3-VL text encoder under the trainer's chat
+template. A 4-bit build packs the transformer, so the adapters train over the packed weights (QLoRA):
+
+```swift
+let flux3 = try NFKMLXFlux3.flux3(directoryURL: baseRelease, residency: .staged)
+let examples = try myImages.map { try flux3.trainingExample(image: $0.pixels, prompt: $0.caption) }
+let net = try NFKMLXFlux3.network(directoryURL: baseRelease, quantizationBits: 4)
+try NFKMLXFlux3.fineTune(net, examples: { _ in [examples.randomElement()!] }, steps: 500)
+
+// The adapters are the whole run; the base stays as the release ships it.
+try NFKMLXFlux3.saveAdapters(of: net, to: adaptersURL)
+let tuned = try NFKMLXFlux3.backend(directoryURL: baseRelease, residency: .staged,
+                                    adapterURLs: [adaptersURL], strengths: [1])
+```
+
+The objective is the trainer's flow matching: a sigma drawn by a uniform index into the scheduler's table at
+shift 6.93, the transformer reading the sigma as its timestep, and the velocity `noise − clean` held to its
+target by the mean squared error. The adapters start from a Gaussian down projection and a zero up projection.
+The optimizer is the trainer's: AdamW at 1e-4 with weight decay 1e-4 and the gradient norm clipped to 1. Each
+block's activations are recomputed in the backward pass. The saved file is the trainer's own layout, with its
+adapter metadata, so a file the trainer wrote loads the same way.
 
 ### Fine-tuning Wan on your own clips
 

@@ -1753,6 +1753,76 @@ arithmetic as before.
   and `klein-9b-kv` at `6c882f3f`, Black Forest Labs' commits of 2026-11-19, which change `README.md` and
   no file the download fetches (`92196c8e`, `32773329`, and `a6dfb36e` before them).
 
+- `NFKMLXFlux3TransformerNet` — the FLUX 3 Image Klein transformer (`Flux3Transformer2DModel`, Black
+  Forest Labs, 5.55B), and `NFKMLXFlux3`, which runs the release end to end. Three token modes share one
+  sequence: the noisy image tokens, the clean reference-image tokens, and the text. Each mode first runs its
+  own stack of mode blocks (`mode_blocks.image`, `mode_blocks.image_cond`, `txt_mode_blocks`), which attend
+  within that mode only. The modes then join as `[text, image, references]` for the single blocks, and only
+  the image tokens reach the output layers. Every block is one parallel block: a modulated LayerNorm feeds a
+  self-attention and a SwiGLU feed-forward, and one gate scales their sum. The modulation is per token: the
+  image tokens take the flow timestep, and the text and reference tokens take timestep 0. Each mode has two
+  modulation heads, one for its mode blocks and one for the single blocks. The distilled release is a flow
+  map: `target_timestep_embedder` embeds the timestep the step lands on and adds it to every mode's
+  embedding, so it samples in 16 steps without guidance. The base release omits `flow_map` and samples 50
+  steps under classifier-free guidance at 3.5. The image ids scale rows and columns by `image_rope_scale`
+  0.5, and each reference takes its own index on the fourth axis.
+
+  The query/key norms and the rotary run in float32 at every precision. The release lists `norm_q` and
+  `norm_k` under `_keep_in_fp32_modules`, and the attention processor widens the queries and keys before the
+  norm, so a bfloat16 norm weight already runs in float32 arithmetic. A bf16 oracle cast with `.to()` warns
+  about those modules and still records the same bytes as one that keeps them at float32
+  (`flux3_bf16`, sha256 5a6d167b).
+
+  Reference parity against diffusers at a tiny random configuration: velocity 0.9999999999999954 with two
+  references, 0.9999999999999933 without them, and the CFG base built from the same weights
+  0.9999999999999931. Oracle `run_flux3`, `IK_PARITY_FLUX3`. On the released weights at bfloat16, whole: the
+  distilled transformer 0.99978829 and the base 0.99950256 (`flux3_real`, `flux3_base_real`). The
+  distilled transformer cut to two blocks of each mode and two single blocks reads 0.99999999999722 at
+  float32. At bfloat16 the cut reads 0.99999487 against the reference's bfloat16 and 0.99994438 against its
+  float32, where the reference's own bfloat16 reads 0.99994218 (`flux3_real_truncated`).
+
+  **The text conditioning.** `NFKMLXFlux3TextEncoder` reads a Qwen3-VL 4B decoder (`NFKMLXQwen3VL`) at
+  layers 4, 8, …, 32 and stacks them per token into the 20480-wide `joint_attention_dim`. The prompt runs
+  through the release's own chat template, pads on the right to a multiple of 80 (8192 tokens at most), and
+  the pads take position id 1. The pad positions reach the transformer, so their ids are load-bearing: at
+  their default ids the tiny control falls to 0.9999999977. Tiny conditioning 1.0000000000000009
+  (`flux3_text`). On the released encoder, against the diffusers trainer's `get_qwen3vl_prompt_embeds`, two
+  prompts of 14 and 48 tokens read 0.99999999999986 at float32 and 0.99998598 at bfloat16 at the lowest
+  (`flux3_text_real`).
+
+  **The autoencoder and the schedule.** The autoencoder is FLUX.2's architecture (`NFKMLXSDAutoencoder`
+  `.flux2` with `NFKMLXFlux2LatentCodec`), stored at float32 in this release, so its file is not FLUX.2's.
+  Released latent 0.99999999999844 and decode 0.99999999998723 (`flux2_vae_real` on the FLUX 3 `vae/`). The
+  schedule is a static shift at α 6.93 (`NFKMLXFlux3Pipeline.schedule(steps:alpha:)`), exact against the
+  reference at 4 and 16 steps and within 2.4e-7 at 50 (`flux3_scheduler`).
+
+  **Layout and the prompt upsampler.** A request carries up to ten reference images (`NFKInputImages`) and
+  boxes (`NFKMLXFlux3Box`, `NFKMLXFlux3ParameterKey.boxes`, as box values or JSON rows); the prompt is
+  followed by the box table the transformer reads. The prompt upsampler `flux-3-image-klein-pup` is a
+  Qwen3.5-9B behind the `@objc` protocol `NFKMLXFlux3PromptUpsampler` (`NFKMLXFlux3PromptUpsampling`). It
+  stops at `<|im_end|>` and `<|endoftext|>`, as BFL's `pup.py` does, and releases its weights before the
+  transformer loads. The Qwen3.5 port has no vision tower, so the upsampler refuses an edit with references;
+  leave `promptUpsampler` nil for one. The released 256-pixel distilled run and a released upsampler caption
+  are checked in `NFKMLXFlux3ReleaseTests`.
+
+  **Runtime.** `NFKMLXResidency` stages the release: the text encoder loads, encodes, and is released before
+  the transformer loads. Both releases take held adapters (`backendWithDirectoryURL:residency:adapterURLs:strengths:error:`).
+  The precision ladder and runtime weight quantization at inference are not wired, as for FLUX.2's
+  generators; the transformer (11 GB at bfloat16) and the encoder (8 GB) each fit a 32 GB machine at the
+  published precision. Streamed layers are not taken for the same reason. The loader reads one release
+  layout, so it lists no `modelTypes` (`model-resolver.md`).
+
+  **Customization (LoRA).** The base release fine-tunes as diffusers' `train_dreambooth_lora_flux3_klein.py`
+  does: rank-4 adapters (alpha 4, Gaussian down projections, zero up projections) on `to_q`, `to_k`, `to_v`,
+  `to_out.0`, `ff.linear_in`, and `ff.linear_out` of every block; a sigma drawn by a uniform index into the
+  scheduler's table at shift 6.93; the sigma as the timestep; the velocity `noise − clean` under the mean
+  squared error; AdamW at 1e-4 with weight decay 1e-4 and the gradient norm clipped to 1
+  (`NFKMLXFlux3.fineTune`, through `NFKMLXFineTune.run`). `saveAdapters(of:to:)` writes the trainer's
+  `save_lora_weights` layout with its `lora_adapter_metadata`. The distilled release is a flow map, which the
+  trainer does not train, so `fineTune` refuses it. Objective parity against the trainer's own functions:
+  `run_reference.py flux3_lora`, `IK_PARITY_FLUX3_LORA` (figures in `Docs/model-parity.md`). A step's memory
+  on the released transformer is unmeasured.
+
 - `NFKMLXSD3Pipeline` / `NFKMLXFluxPipeline` — the SD3 and FLUX text-to-image pipeline glue, chaining
   the transformer (denoised over the rectified-flow schedule) and the autoencoder. The caller supplies
   the joint text embedding and the pooled projection (SD3: T5 + the two CLIP sequences on the sequence

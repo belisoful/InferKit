@@ -315,6 +315,7 @@ The diffusion pipelines are covered in <doc:DiffusionAndSchedulers>.
 | ``NFKMLXFlux`` / ``NFKMLXFluxPipeline`` | ``NFKMLXFluxTransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux`) + CLIP-L/T5 | FLUX.1 text-to-image |
 | ``NFKMLXSD3ControlNetPipeline`` | ``NFKMLXSD3ControlNetNet`` + ``NFKMLXSD3TransformerNet`` + ``NFKMLXSDAutoencoder`` | SD3 ControlNet: a spatial control image steers generation |
 | ``NFKMLXFlux2`` | ``NFKMLXFlux2TransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux2`) + ``NFKMLXFlux2LatentCodec`` + a Qwen3 | FLUX.2 [klein] text-to-image, end to end |
+| ``NFKMLXFlux3`` | ``NFKMLXFlux3TransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux2`) + ``NFKMLXFlux2LatentCodec`` + a Qwen3-VL 4B | FLUX 3 Image Klein text-to-image, editing and layout, end to end |
 | ``NFKMLXFluxControlNetPipeline`` | ``NFKMLXFluxControlNetNet`` + ``NFKMLXFluxTransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux`) | FLUX.1 ControlNet: a spatial control image steers generation |
 
 ## Topics

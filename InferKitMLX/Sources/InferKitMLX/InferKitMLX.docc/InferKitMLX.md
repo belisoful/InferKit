@@ -675,6 +675,18 @@ The figures have three limits:
 - ``NFKMLXFlux2LatentCodec``
 - ``NFKMLXFlux2TextEncoder``
 - ``NFKMLXFlux2ReferenceCache``
+- ``NFKMLXFlux3``
+- ``NFKMLXFlux3TransformerNet``
+- ``NFKMLXFlux3Configuration``
+- ``NFKMLXFlux3Pipeline``
+- ``NFKMLXFlux3TextEncoder``
+- ``NFKMLXFlux3ParameterKey``
+- ``NFKMLXFlux3Box``
+- ``NFKMLXFlux3PromptUpsampler``
+- ``NFKMLXFlux3PromptUpsampling``
+- ``NFKMLXFlux3Objective``
+- ``NFKMLXFlux3Trainable``
+- ``NFKMLXFlux3TrainingExample``
 - ``NFKMLXFluxControlNetPipeline``
 - ``NFKMLXFluxControlNetNet``
 

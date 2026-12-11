@@ -7168,7 +7168,23 @@
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/wantrain-finetrainersvenv && ~/.inferkit-validation/wantrain-finetrainersvenv/bin/pip install torch==2.9.1 torchvision==0.24.1 torchao==0.14.1 diffusers==0.42.1 transformers==5.22.1 peft==0.21.2 accelerate==1.15.0 torchdata==0.11.0 kornia==0.9.0 datasets==5.1.0 safetensors sentencepiece; git clone https://github.com/huggingface/finetrainers $IK_FINETRAINERS_SRC && git -C $IK_FINETRAINERS_SRC checkout 684c0db",
       "modes": [
         "wan_lora_finetrainers",
-        "skyreels_v2_lora_finetrainers"
+        "skyreels_v2_lora_finetrainers",
+        "flux3",
+        "flux3_text",
+        "flux3_scheduler"
+      ]
+    },
+    "flux3": {
+      "interpreter": "~/.inferkit-validation/flux3venv/bin/python",
+      "why": "FLUX 3 Image Klein's LoRA trainer (diffusers' examples/dreambooth/train_dreambooth_lora_flux3_klein.py, its path in IK_FLUX3_TRAINER) and the released-weight oracles. Python 3.12; torch 2.15.0, torchvision 0.29.2, diffusers 0.42.1, transformers 5.22.1, peft 0.21.2, accelerate 1.16.0, and no torchao, because peft 0.21 refuses the torchao 0.14.1 the wantrain-finetrainers environment pins. The tiny flux3, flux3_text, and flux3_scheduler records were recorded under wantrain_finetrainers, whose diffusers is the same 0.42.1.",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/flux3venv && ~/.inferkit-validation/flux3venv/bin/pip install torch==2.15.0 torchvision==0.29.2 diffusers==0.42.1 transformers==5.22.1 peft==0.21.2 accelerate==1.16.0 safetensors pillow",
+      "modes": [
+        "flux3_lora",
+        "flux3_real",
+        "flux3_base_real",
+        "flux3_real_truncated",
+        "flux3_text_real",
+        "flux2_vae_real"
       ]
     },
     "wantrain_diffsynth": {
@@ -7197,6 +7213,11 @@
   },
   "shapes_comment": "Releases held to the module STRUCTURALLY (every parameter's shape against the safetensors headers, no weights downloaded): `python3 shapes.py <repo> <validation root>/shapes/<directory>`; `IK_SHAPES_ROOT` names the parent, and NFKMLXReleasedSizesTests reads each entry by directory name.",
   "shapes": [
+    {
+      "repo": "black-forest-labs/flux-3-image-klein",
+      "directory": "/Volumes/InferKit Models/inferkit-validation/flux3-klein/distilled",
+      "note": "The distilled RELEASE whole (unsloth's mirror at 67662613, 26 files, 20.3 GB), under IK_VAL_FLUX3_KLEIN_ROOT, with the base release's configs and transformer (unsloth at 8d4e67bc, 11.1 GB) under IK_VAL_FLUX3_KLEIN_BASE_ROOT and the prompt upsampler (black-forest-labs/flux-3-image-klein-pup at a5789954, 18.8 GB) under IK_VAL_FLUX3_KLEIN_PUP. They back run_reference.py flux3_real, flux3_base_real, and flux3_real_truncated (--checkpoint <release>/transformer), flux3_text_real (--checkpoint <release>), and flux2_vae_real (--checkpoint <release>/vae), recorded as IK_PARITY_FLUX3_REAL, _BASE_REAL, _REAL_TRUNCATED, _TEXT_REAL, and _VAE_REAL under the flux3 environment. The autoencoder is stored at float32 (336 MB), so it is not FLUX.2's bfloat16 file. The 17.6 GB float32 text encoder is the largest oracle, at a 21.8 GB peak."
+    },
     {
       "repo": "Wan-AI/Wan2.2-Animate-2-14B-Diffusers",
       "subfolder": "transformer",
@@ -7825,6 +7846,11 @@
   ],
   "bf16_records_comment": "The half-precision records NFKMLXBFloat16ParityTests reads from <validation root>/records by file name: each pair is the reference at bf16 and its float32 floor on the same bf16 inputs. Each regenerates with `python3 run_reference.py` under the named oracle environment; the first mode names the bf16 record, the second its floor.",
   "bf16_records": [
+    {
+      "records": "flux3_bf16 / _bf16in",
+      "environment": "wantrain_finetrainers",
+      "command": "IK_DIT_DTYPE=bfloat16 | bfloat16-weights flux3 (norm_q and norm_k re-widened to float32 as from_pretrained keeps them; diffusers' processor widens the queries and keys before the norm, so the record is the same bytes either way)"
+    },
     {
       "records": "granite_speech_bf16 / _bf16in / _bf16_folded",
       "environment": "llm",
@@ -8614,6 +8640,7 @@
       "command": "wan_lora_musubi (musubi-tuner's shift sampling, forward, and loss over its own tiny WanModel under its lora_wan network, attending in float32 with musubi's bfloat16-attention run under as_run.*; adapter gradients, the saved file, its merge_to under fused::, sampler.* 64 shift draws and table.* 64 sigma-mode draws)"
     },
     {"key": "IK_PARITY_NEMOTRON_ASR_STREAMING_LOSS", "record": "records/nemotron-asr-streaming-loss-release.safetensors", "environment": "nemo", "command": "nemotron_asr_streaming_loss (NeMo's RNNTLoss with the numba kernel at the release's FastEmit 0.005 and mean_volume, and RNNTLossPytorch, over fixed logits: each utterance's negative log-likelihood, the loss, and its gradient)"},
+    {"key": "IK_PARITY_FLUX3_LORA", "record": "records/flux3_lora.safetensors", "environment": "flux3", "command": "flux3_lora (IK_FLUX3_TRAINER at diffusers' train_dreambooth_lora_flux3_klein.py, sha256 89cc2ff1: a tiny base Flux3Transformer2DModel under the trainer's LoraConfig at rank 2, alpha 4, Gaussian, its up projections drawn at 0.1; the trainer's step on a batch of two; sampler.* 64 draws and the table; each adapter's gradient; the file save_lora_weights writes with _collate_lora_metadata; the adapted prediction)"},
     {"key": "IK_PARITY_NEMOTRON_ASR_TOKENIZER", "record": "records/nemotron-asr-tokenizer.safetensors", "environment": "nemo", "command": "nemotron_asr_tokenizer --checkpoint $IK_VAL_NEMOTRON_ASR_STREAMING (29 transcripts: their UTF-8 bytes, tokenizers' tokenizer.json ids and normalized text, and NeMo's SentencePieceTokenizer ids from the .nemo's tokenizer.model beside the release)"}
   ]
 }

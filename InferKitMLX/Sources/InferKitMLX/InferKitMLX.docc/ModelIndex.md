@@ -1065,6 +1065,7 @@ let backend = try NFKMLXStableAudioGenerator.backend(directoryURL: dir)
 | FLUX.1 (transformer + sampler) | ``NFKMLXFluxPipeline`` | ``NFKMLXFluxTransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux`) | `NFKMLXFluxConfiguration.dev` / `.schnell`; `NFKMLXFlowMatchConfiguration.flux` / `.fluxSchnell`; text from CLIP-L (pooled) + T5-XXL | Swift API (`generate(promptEmbeds:pooled:…)`) | ``NFKMLXFlowMatchScheduler`` |
 | SD3 ControlNet | ``NFKMLXSD3ControlNetGenerator``, ``NFKMLXSD3ControlNetPipeline`` | ``NFKMLXSD3ControlNetNet`` + ``NFKMLXSD3TransformerNet`` + ``NFKMLXSDAutoencoder`` | `NFKMLXSD3ControlNetConfiguration.instantXMedium` / `.stabilitySD35Large`; a spatial control image | `sd3-controlnet`; `backend(directoryURL:controlNetDirectoryURL:)`, `generator(directoryURL:controlNetDirectoryURL:)`; the pipeline alone takes the embeddings from ``NFKMLXSD3Generator/promptEmbeddings(for:)`` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
 | FLUX.2 [klein] (text-to-image, editing, inpainting) | ``NFKMLXFlux2`` | ``NFKMLXFlux2TransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux2`) + ``NFKMLXFlux2LatentCodec`` + a Qwen3 | `NFKMLXFlux2Configuration.klein4B` / `.klein9B` / `.dev`; `NFKMLXFlowMatchConfiguration.flux2` | `flux.2-klein-4b`; `backend(directoryURL:)`, `flux2(directoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
+| FLUX 3 Image Klein (text-to-image, editing, layout) | ``NFKMLXFlux3`` | ``NFKMLXFlux3TransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux2`) + ``NFKMLXFlux2LatentCodec`` + a Qwen3-VL 4B | `NFKMLXFlux3Configuration.klein` / `.kleinBase`; `NFKMLXFlux3Pipeline.schedule(steps:alpha:)` | `flux-3-image-klein` · `flux-3-image-klein-base`; `backend(directoryURL:)`, `flux3(directoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
 | FLUX.1 ControlNet | ``NFKMLXFluxControlNetGenerator``, ``NFKMLXFluxControlNetPipeline`` | ``NFKMLXFluxControlNetNet`` + ``NFKMLXFluxTransformerNet`` + ``NFKMLXSDAutoencoder`` (`.flux`) | `NFKMLXFluxControlNetConfiguration.unionPro` / `.single`; a spatial control image | `flux.1-controlnet`; `backend(directoryURL:controlNetDirectoryURL:)`, `generator(directoryURL:controlNetDirectoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXFlowMatchScheduler``) |
 | Reference diffusion stand-ins | ``NFKMLXReferenceModels`` | oracle `denoise` closures | — | `diffusion-upscaler` · `diffusion-depth` · `diffusion-inpaint` · `diffusion-controlnet` | ``NFKMLXDiffusionBackend`` |
 
@@ -1108,6 +1109,11 @@ let backend = try NFKMLXFlux2.backend(directoryURL: releaseDirectory)
 // the model:
 let flux2 = try NFKMLXFlux2.flux2(directoryURL: releaseDirectory)
 let image = try flux2.image(forPrompt: "a red fox in the snow", width: 1024, height: 1024, seed: 0)
+// FLUX 3 Image Klein (text-to-image, editing, layout; registered as flux-3-image-klein and flux-3-image-klein-base)
+let backend = try NFKMLXFlux3.backend(directoryURL: releaseDirectory)
+// the model:
+let flux3 = try NFKMLXFlux3.flux3(directoryURL: releaseDirectory)
+let image = try flux3.image(forPrompt: "a red fox in the snow", width: 1024, height: 1024, seed: 0)
 // Z-Image (text-to-image; Turbo by default; registered as z-image)
 let backend = try NFKMLXZImageGenerator.backend(directoryURL: releaseDirectory)
 // the generator:
@@ -1236,6 +1242,10 @@ NFKMLXReferenceModels.registerAll(); let backend = try NFKMLXModelRegistry.backe
 [NFKMLXFlux2 backendWithDirectoryURL:dir error:&error]
 // the model, then imageForPrompt:negativePrompt:width:height:seed:error:
 [NFKMLXFlux2 flux2WithDirectoryURL:dir error:&error]
+// FLUX 3 Image Klein
+[NFKMLXFlux3 backendWithDirectoryURL:dir error:&error]
+// the model, then imageForPrompt:negativePrompt:references:boxes:width:height:seed:error:
+[NFKMLXFlux3 flux3WithDirectoryURL:dir error:&error]
 // Z-Image
 [NFKMLXZImageGenerator backendWithDirectoryURL:dir error:&error]
 // the generator, then imageForPrompt:negativePrompt:width:height:seed:error:

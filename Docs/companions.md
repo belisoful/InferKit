@@ -899,6 +899,19 @@ models.
   text front end ships: [dev] conditions on Mistral-Small 3, carried as
   `NFKMLXLanguageConfiguration.mistralSmall3` and measured at conditioning cosine 1.0. The 9B sizes
   read `NFKMLXFlux2Configuration.klein9B`, held to the released headers by shape.
+- **`NFKMLXFlux3`** — FLUX 3 Image Klein text-to-image end to end, with editing against up to ten
+  reference images and layout under boxes (`NFKMLXFlux3Box`). The distilled release
+  (`flux-3-image-klein`) is a flow map that samples in 16 steps without guidance; the base release
+  (`flux-3-image-klein-base`) samples 50 steps under classifier-free guidance. The transformer runs
+  each token mode (image, references, text) through its own mode blocks before the joint single
+  blocks, with a per-token modulation (velocity 0.9999999999999954; on the released weights at
+  bfloat16, 0.99978829 distilled and 0.99950256 base). The conditioning stacks eight layers of a
+  Qwen3-VL 4B per token (1.0000000000000009; 0.99999999999986 on the released encoder at float32).
+  The autoencoder is FLUX.2's (decode 0.99999999998723 on the release). An optional prompt
+  upsampler, a Qwen3.5-9B (`NFKMLXFlux3PromptUpsampling`), rewrites a short prompt before
+  encoding and is reached through the `@objc` protocol `NFKMLXFlux3PromptUpsampler`. A staged
+  release loads the encoder, encodes, and releases it before the transformer loads. The base
+  release fine-tunes as diffusers' DreamBooth LoRA trainer does (`NFKMLXFlux3.fineTune`).
 - **`NFKMLXFlux`** — the end-to-end FLUX.1 text-to-image path, a prompt string in and an image out.
   It assembles the transformer, the autoencoder, and the two text encoders (`NFKMLXFluxTextEncoder`:
   CLIP-L for the pooled projection, T5-XXL for the sequence) from a diffusers release directory, and

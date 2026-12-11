@@ -12,7 +12,7 @@ import MLXRandom
 
 // FLUX 3 Image Klein from a prompt string to an image. The stages are the transformer
 // (`NFKMLXFlux3TransformerNet`), FLUX.2's autoencoder and latent codec (`NFKMLXSDAutoencoder` in its
-// `.flux2` preset with `NFKMLXFlux2LatentCodec`; the release's autoencoder is byte-identical to FLUX.2's),
+// `.flux2` preset with `NFKMLXFlux2LatentCodec`; the release stores FLUX.2's architecture at float32),
 // the Qwen3-VL text conditioning (`NFKMLXFlux3TextEncoder`), and a static-shift flow schedule. The
 // step-distilled release is a flow map, which also takes the timestep each step lands on and samples
 // without guidance; the base release samples with classifier-free guidance.
