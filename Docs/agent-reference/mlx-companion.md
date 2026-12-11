@@ -933,12 +933,15 @@ Memory facts, load options, and presets (`NFKMLXCatalogOptions.swift`, 2026-10-1
 
 - `measure.py` also writes, per top-level directory, the repeated layers of the largest layer container
   (`NFKMLXMeasuredLayers`: the count, the largest, and their total; T5's two stacks, and FLUX's double and
-  single blocks, count as one container), the routed-expert bytes (`.experts.`, and Granite's two
-  `block_sparse_moe` linears), the quantizable elements (rank-2 `.weight`, input
+  single blocks, count as one container), the output projection's bytes (`lm_head.*`, `headBytes`), the
+  routed-expert bytes (`.experts.`, and Granite's two `block_sparse_moe` linears), the quantizable elements (rank-2 `.weight`, input
   width divisible by 64, no embedding or norm), and the `config.json` geometry (`NFKMLXMeasuredGeometry`,
   root and `text_config`). The fields default to empty, so a row the script wrote before them still
   compiles. A gated repository refuses `config.json` without a token: Gemma 3, Gemma 3n, TranslateGemma,
   and the gated generators have no geometry; a run with `HF_TOKEN` fills it.
+- `NFKMLXLoadProfile.readLayerCounts` names a directory whose load reads only its first N repeated layers
+  and no output projection (FLUX.2's text encoder, 27 of 36). The facts take that directory's bytes and
+  layers less the unread layers, each weighed as the largest, and less its `headBytes`.
 - `NFKMLXLoadProfile` describes what a family's registered factory reads; `familyProfiles` maps a family
   to profiles filtered by the entry's primary task (Qwen3's embedding model and EmbeddingGemma take none),
   and `NFKMLXCatalogEntry.load` overrides it (`gemma4-multimodal` takes `.plain`). The residency option

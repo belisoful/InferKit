@@ -2322,8 +2322,8 @@ public final class NFKMLXLanguage: NSObject {
 
     /// Loads a dense release into `net` with its `streamed` layers left in the release, read in their
     /// turn on every pass (``NFKMLXLanguageNet/layerStream``), and every other tensor `moduleKey` names
-    /// held. `conversion` converts every floating tensor, held or streamed, to that element type in
-    /// place of `precision`'s.
+    /// held; with no layer streamed, every tensor `moduleKey` names is held. `conversion` converts every
+    /// floating tensor, held or streamed, to that element type in place of `precision`'s.
     ///
     /// @discussion A quantized checkpoint is refused: its layers are rebuilt to the stored packing before
     /// a load, and a stream installs the release's tensors into the layers as built.
@@ -2337,20 +2337,20 @@ public final class NFKMLXLanguage: NSObject {
                 "\(directory.lastPathComponent) is a quantized checkpoint, which does not stream; "
                 + "load it with a residency that holds every layer")
         }
-        guard let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.model.layers, prefix: "model.layers.",
-                                                           directory: directory, precision: precision,
-                                                           converting: conversion, layerOf: { key in
+        let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.model.layers, prefix: "model.layers.",
+                                                     directory: directory, precision: precision,
+                                                     converting: conversion, layerOf: { key in
             moduleKey(key).flatMap(streamedLayer(ofModuleKey:))
-        }) else { return }
+        })
         let held: (String) -> String? = { key in
             guard let name = moduleKey(key) else { return nil }
             return streamedLayer(ofModuleKey: name).map { streamed.contains($0.layer) } == true ? nil : name
         }
         let arrays = try conversion.map { try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: $0, remap: held) }
             ?? NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
-        try NFKMLXWeights.apply(arrays + vacated.placeholders, to: net, verifyShapes: true)
-        net.layerStream = vacated.stream
-        vacated.stream.prime()
+        try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
+        net.layerStream = vacated?.stream
+        vacated?.stream.prime()
     }
 
     /// The tokenizer a release directory describes, built without loading the weights.

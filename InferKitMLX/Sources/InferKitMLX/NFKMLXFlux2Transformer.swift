@@ -516,6 +516,11 @@ public final class NFKMLXFlux2TransformerNet: Module {
     public let config: NFKMLXFlux2Configuration
     let rope: NFKFluxRope
 
+    /// The reader of the blocks a streamed load leaves in the release, read in their turn on every pass;
+    /// nil where every block is held. One index runs over both stacks: the double blocks take
+    /// `0 ..< numLayers` and the single blocks follow them from `numLayers`.
+    var layerStream: NFKMLXLayerStream?
+
     public init(_ config: NFKMLXFlux2Configuration) {
         self.config = config
         self.rope = NFKFluxRope(axesDim: config.axesDimsRope, theta: config.ropeTheta)
@@ -629,9 +634,12 @@ public final class NFKMLXFlux2TransformerNet: Module {
 
         var doubleStored = [(key: MLXArray, value: MLXArray)]()
         for (index, block) in transformerBlocks.enumerated() {
-            let (nextContext, nextImage, stored) = block(
-                image, encoder: context, modImage: modImage, modText: modText, cos: cos, sin: sin,
-                reference: blockReference(referenceModImage, cache?.double[index]))
+            guard let (nextContext, nextImage, stored) = NFKMLXLayerStream.run(layerStream, layer: block, index: index, {
+                block(image, encoder: context, modImage: modImage, modText: modText, cos: cos, sin: sin,
+                      reference: blockReference(referenceModImage, cache?.double[index]))
+            }, keeping: { [$0.0, $0.1] + ($0.2.map { [$0.key, $0.value] } ?? []) }) else {
+                continue
+            }
             (context, image) = (nextContext, nextImage)
             if let stored {
                 doubleStored.append(stored)
@@ -642,8 +650,12 @@ public final class NFKMLXFlux2TransformerNet: Module {
         var joined = concatenated([context, image], axis: 1)
         var singleStored = [(key: MLXArray, value: MLXArray)]()
         for (index, block) in singleTransformerBlocks.enumerated() {
-            let (next, stored) = block(joined, mod: modSingle, cos: cos, sin: sin, textCount: textLength,
-                                       reference: blockReference(referenceModSingle, cache?.single[index]))
+            guard let (next, stored) = NFKMLXLayerStream.run(layerStream, layer: block, index: transformerBlocks.count + index, {
+                block(joined, mod: modSingle, cos: cos, sin: sin, textCount: textLength,
+                      reference: blockReference(referenceModSingle, cache?.single[index]))
+            }, keeping: { [$0.0] + ($0.1.map { [$0.key, $0.value] } ?? []) }) else {
+                continue
+            }
             joined = next
             if let stored {
                 singleStored.append(stored)
@@ -745,6 +757,48 @@ public final class NFKMLXFlux2TransformerNet: Module {
                                    precision: NFKMLXWeightPrecision = .float32) throws {
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
         try NFKMLXWeights.apply(arrays, to: net)
+    }
+
+    /// Throws the first failed read of a streamed block, and clears it so the next pass reads every
+    /// block again. Every pass after a failed read skips every block, so a caller holding a streamed
+    /// transformer checks after each image. Nothing is thrown where every block is held.
+    func verifyStream() throws {
+        guard let stream = layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
+    }
+
+    /// The blocks of both stacks in stream-index order: the double blocks, then the single blocks.
+    var streamableBlocks: [Module] {
+        transformerBlocks.map { $0 as Module } + singleTransformerBlocks.map { $0 as Module }
+    }
+
+    /// What a released transformer directory of `configuration`'s geometry holds at `precision`, each block
+    /// of both stacks counted as a repeated layer in stream-index order. The stacks are named as FLUX.1
+    /// names them.
+    static func footprint(directory: URL, configuration: NFKMLXFlux2Configuration,
+                          precision: NFKMLXWeightPrecision) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: precision, includes: { _ in true },
+                                        layerOf: { NFKMLXFluxTransformerNet.block(ofKey: $0, doubleBlocks: configuration.numLayers)?.layer })
+    }
+
+    /// Loads a released transformer directory into `net`, leaving the `streamed` blocks, by stream index,
+    /// in the release to be read in their turn on every pass (``layerStream``).
+    static func loadWeights(into net: NFKMLXFlux2TransformerNet, from directory: URL, precision: NFKMLXWeightPrecision,
+                            streamed: Set<Int>) throws {
+        let doubleBlocks = net.transformerBlocks.count
+        let layerOf = { (key: String) in NFKMLXFluxTransformerNet.block(ofKey: key, doubleBlocks: doubleBlocks) }
+        let vacated = try NFKMLXLayerStream.vacating(
+            streamed, of: net.streamableBlocks,
+            keyPrefix: { NFKMLXFluxTransformerNet.keyPrefix(ofLayer: $0, doubleBlocks: doubleBlocks) },
+            directory: directory, precision: precision, layerOf: layerOf)
+        let held: (String) -> String? = { key in
+            layerOf(key).map { streamed.contains($0.layer) } == true ? nil : key
+        }
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
+        try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
+        net.layerStream = vacated?.stream
+        vacated?.stream.prime()
     }
 }
 
@@ -879,6 +933,9 @@ public final class NFKMLXFlux2TextEncoder {
     /// The length the prompt pads to, the release's `max_sequence_length`.
     public let contextLength: Int
     private let padToken: Int
+    /// Whether the decoder's last state takes the final norm. False for a decoder built only up to the
+    /// deepest layer read, whose last state the reference reads before any norm.
+    var normalizesLastState = true
 
     public init(decoder: NFKMLXLanguageNet, layers: [Int] = [9, 18, 27],
                 contextLength: Int = 512, padToken: Int = 151643) {
@@ -903,9 +960,19 @@ public final class NFKMLXFlux2TextEncoder {
     /// The conditioning for a padded batch whose mask the caller supplies. `keyPadding` is true where
     /// a position may be attended to.
     public func embedding(ids: MLXArray, keyPadding: MLXArray?) -> MLXArray {
-        let states = decoder.layerStates(ids, keyPadding: keyPadding)
+        let states = decoder.layerStates(ids, keyPadding: keyPadding, normalizesLast: normalizesLastState)
         // `[layers][1, length, hidden]` → `[1, length, layers · hidden]`, the reference's stack on a
         // new axis followed by a permute that puts the layer axis beside the channel.
         return concatenated(layers.map { states[$0] }, axis: -1)
     }
+
+    /// Throws the first failed read of a streamed Qwen3 layer. An encoding after a failed read skips every
+    /// streamed layer, so a caller holding a streamed encoder checks after each prompt. Nothing is thrown
+    /// where every layer is held. Introduced in InferKit 0.4.0.
+    public func verifyStream() throws {
+        try decoder.verifyStream()
+    }
+
+    /// The reader of the Qwen3 layers the encoder leaves in the release; nil where every layer is held.
+    var layerStream: NFKMLXLayerStream? { decoder.layerStream }
 }

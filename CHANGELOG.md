@@ -143,6 +143,30 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### FLUX.2 streams its transformer's blocks and its Qwen3 text encoder's layers, so FLUX.2 [klein] 9B fits a 32 GB Mac
+
+- `NFKMLXFlux2TransformerNet` streams blocks from both of its stacks under one index, the double blocks
+  first. A streamed pass computes the held velocity bit for bit, through the 9B KV release's reference
+  cache as well, and a streamed block holds adapters as a held one does.
+- `NFKMLXFlux2` plans each stage with its layers. Where a stage does not fit on its own, `.automatic` and
+  `.streamed` stage the release and hold the first layers of that stage that fit, reading the others from
+  the release on every pass: the transformer's blocks on every step, and the Qwen3 encoder's layers on
+  every prompt. A streamed encoder runs as stored. `.resident` and `.staged` hold each stage whole.
+- `NFKMLXFlux2` reports `streamedLayerCount`, `streamedBytesPerPass`, `streamedTextEncoderLayerCount`, and
+  `streamedTextEncoderBytesPerPass`, and a registry load that streams reports the streamed residency. A
+  failed read throws at the end of the encoding or the image.
+- The catalog offers the streamed residency for every FLUX.2 [klein] release. klein 9B, base 9B, and 9B KV
+  fit a 32 GB Mac at an 18.26 GB peak, and klein 4B and base 4B fit 24 GB at 10.23 GB.
+
+#### FLUX.2's text encoder loads only the layers its conditioning reads
+
+- The conditioning reads the Qwen3 encoder's states after layers 9, 18, and 27 of 36. `NFKMLXFlux2` builds
+  the encoder 27 layers deep with no output projection and leaves the other 9 layers and `lm_head` in the
+  release. The encoding is bit for bit the whole encoder's, and every encode runs a quarter fewer layers.
+- The residency plan and the catalog weigh the encoder stage by what the load reads. `measure.py` records
+  each directory's output-projection bytes. klein 9B's encoder stage drops from 16.39 GB to 11.67 GB and
+  its resident peak from 43.15 GB to 38.43 GB.
+
 #### Qwen3-VL calls tools
 
 - `NFKMLXVisionChatBackend` takes `NFKParameterTools` and `NFKMLXGenerationParameterKey.toolCallFormat` where

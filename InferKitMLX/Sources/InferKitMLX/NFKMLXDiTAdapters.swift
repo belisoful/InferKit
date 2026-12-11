@@ -374,7 +374,8 @@ extension NFKMLXDiTAdapters {
     @discardableResult
     static func hold(_ adapters: [(url: URL, strength: Float)], in transformer: NFKMLXFlux2TransformerNet) throws -> [Float] {
         try hold(adapters, in: transformer, layout: flux2Layout(doubleBlocks: transformer.transformerBlocks.count,
-                                                                singleBlocks: transformer.singleTransformerBlocks.count))
+                                                                singleBlocks: transformer.singleTransformerBlocks.count),
+                 stream: transformer.layerStream)
     }
 
     /// FLUX.2's layout. The final layer's modulation keeps its halves in the original order, as diffusers reads it.

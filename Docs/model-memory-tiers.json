@@ -374,34 +374,34 @@
       "32" : "staged 23950160934 refused"
     },
     "flux.2-klein-4b/default" : {
-      "8" : "staged 16482827264 refused",
-      "16" : "staged 16482827264 refused",
-      "24" : "staged 16482827264 refused",
-      "32" : "staged 16482827264 fits"
+      "8" : "streamed 9977523278 refused",
+      "16" : "streamed 9977523278 refused",
+      "24" : "streamed 10225116672 fits",
+      "32" : "staged 16357072974 fits"
     },
     "flux.2-klein-9b-kv/default" : {
-      "8" : "staged 26763146318 refused",
-      "16" : "staged 26763146318 refused",
-      "24" : "staged 26763146318 refused",
-      "32" : "staged 26763146318 refused"
+      "8" : "streamed 11059653710 refused",
+      "16" : "streamed 11059653710 refused",
+      "24" : "streamed 11059653710 refused",
+      "32" : "streamed 18172201984 fits"
     },
     "flux.2-klein-9b/default" : {
-      "8" : "staged 26763146318 refused",
-      "16" : "staged 26763146318 refused",
-      "24" : "staged 26763146318 refused",
-      "32" : "staged 26763146318 refused"
+      "8" : "streamed 11059653710 refused",
+      "16" : "streamed 11059653710 refused",
+      "24" : "streamed 11059653710 refused",
+      "32" : "streamed 18172201984 fits"
     },
     "flux.2-klein-base-4b/default" : {
-      "8" : "staged 16482827264 refused",
-      "16" : "staged 16482827264 refused",
-      "24" : "staged 16482827264 refused",
-      "32" : "staged 16482827264 fits"
+      "8" : "streamed 9977523278 refused",
+      "16" : "streamed 9977523278 refused",
+      "24" : "streamed 10225116672 fits",
+      "32" : "staged 16357072974 fits"
     },
     "flux.2-klein-base-9b/default" : {
-      "8" : "staged 26763146318 refused",
-      "16" : "staged 26763146318 refused",
-      "24" : "staged 26763146318 refused",
-      "32" : "staged 26763146318 refused"
+      "8" : "streamed 11059653710 refused",
+      "16" : "streamed 11059653710 refused",
+      "24" : "streamed 11059653710 refused",
+      "32" : "streamed 18172201984 fits"
     },
     "frcrn/se-16k" : {
       "8" : "resident 2795076663 refused",

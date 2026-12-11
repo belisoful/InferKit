@@ -2232,7 +2232,7 @@ enum NFKMLXCatalogImage {
                                              defaultValue: false)],
                               license: release.license,
                               source: hubRelease(release.repository, components: NFKMLXFlux2.releaseComponents),
-                              residencies: stagedResidencies)
+                              residencies: streamedStageResidencies)
             entry.takesAdapters(trainedOn: releases.map(\.repository).filter { size($0) == size(release.repository) })
             return entry
         }

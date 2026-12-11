@@ -2083,31 +2083,30 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let arrays = try loadArrays(url: URL(fileURLWithPath: path))
         let root = URL(fileURLWithPath: release)
         let encoderDirectory = root.appendingPathComponent("text_encoder")
-        let decoder: NFKMLXLanguageNet
+        let textEncoder: NFKMLXFlux2TextEncoder
         if cut {
-            var configuration = try NFKMLXLanguage.configuration(
-                fromHuggingFace: encoderDirectory.appendingPathComponent("config.json"))
-            configuration.layerCount = 28
-            configuration.tiesWordEmbeddings = true                     // no head: the conditioning never reads one
-            decoder = NFKMLXLanguage.makeNet(configuration)
-            try NFKMLXWeights.apply(try NFKMLXReleaseWeights.materializedArrays(
-                inDirectory: encoderDirectory, precision: .float32, remap: { name in
-                    if name.hasPrefix("lm_head.") { return nil }
-                    if name.hasPrefix("model.layers.") {
-                        let index = Int(name.dropFirst("model.layers.".count).prefix { $0.isNumber }) ?? .max
-                        return index < 28 ? name : nil
-                    }
-                    return name
-                }), to: decoder)
+            let load = try NFKMLXFlux2.encoderLoad(
+                directory: encoderDirectory,
+                configuration: try NFKMLXLanguage.configuration(
+                    fromHuggingFace: encoderDirectory.appendingPathComponent("config.json")),
+                layers: [9, 18, 27])
+            XCTAssertTrue(load.isTrimmed)
+            XCTAssertEqual(load.configuration.layerCount, 27)
+            let decoder = NFKMLXLanguage.makeNet(load.configuration)
+            try NFKMLXLanguage.loadStreamedWeights(into: decoder, fromDirectory: encoderDirectory, precision: .float32,
+                                                   streamed: [], moduleKey: load.moduleKey)
+            textEncoder = NFKMLXFlux2TextEncoder(decoder: decoder, layers: [9, 18, 27])
+            textEncoder.normalizesLastState = load.normalizesLastState
         } else {
-            decoder = try NFKMLXLanguage.loadedRelease(at: encoderDirectory, precision: .checkpoint).0
+            let decoder = try NFKMLXLanguage.loadedRelease(at: encoderDirectory, precision: .checkpoint).0
+            textEncoder = NFKMLXFlux2TextEncoder(decoder: decoder, layers: [9, 18, 27])
         }
         let tokenizerDirectory = root.appendingPathComponent("tokenizer")
         let flux = NFKMLXFlux2(
             pipeline: NFKMLXFlux2Pipeline(transformer: NFKMLXFlux2TransformerNet(.tiny),
                                           autoencoder: NFKMLXSDAutoencoder(configuration: .flux2),
                                           codec: NFKMLXFlux2LatentCodec()),
-            textEncoder: NFKMLXFlux2TextEncoder(decoder: decoder, layers: [9, 18, 27]),
+            textEncoder: textEncoder,
             tokenizer: try XCTUnwrap(NFKMLXLanguage.releaseTokenizer(inDirectory: tokenizerDirectory)),
             chatTemplate: try String(contentsOf: tokenizerDirectory.appendingPathComponent("chat_template.jinja"),
                                      encoding: .utf8))
@@ -2143,14 +2142,14 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     func testFlux2Klein9BTextEncodingCutMatchesTheReferenceAtFloat32OnReleasedWeights() throws {
         try requireMLXRuntime()
         for (index, result) in try flux2Text9B(record: "IK_PARITY_FLUX2_TEXT_9B_TRUNCATED", cut: true).enumerated() {
-            print("VALIDATION PARITY flux2-text-9b-cut (float32, 28 of 36 layers, the complete conditioning) "
+            print("VALIDATION PARITY flux2-text-9b-cut (float32, the shipped 27-layer trim, the complete conditioning) "
                   + "prompt \(index) (\(result.tokens) tokens): conditioning cosine \(result.cosine)")
             XCTAssertGreaterThan(result.cosine, 0.9999, "prompt \(index): at float32 the 9B conditioning matches")
         }
     }
 
     // FLUX.2 [klein] base 9B end to end through the facade, a prompt string in and an image out. Its
-    // 15.3 GB encoder and 17 GB transformer do not fit a 32 GB machine together, so the facade stages
+    // 11.7 GB trimmed encoder and 17 GB transformer do not fit a 32 GB machine together, so the facade stages
     // them: the placement checked is the plan's for THIS machine's budget, not a written-down one.
     func testFlux2Klein9BRunsEndToEndThroughTheFacadeOnReleasedWeights() throws {
         try requireMLXRuntime()
@@ -2159,15 +2158,17 @@ final class NFKMLXReferenceParityTests: XCTestCase {
             throw XCTSkip("set IK_VAL_FLUX2_KLEIN_BASE_9B_ROOT to a full base 9B release directory")
         }
         let root = URL(fileURLWithPath: release)
-        let expected = try NFKMLXFlux2.plan(
-            encoderStoredBytes: try NFKMLXReleaseWeights.weightBytes(inDirectory: root.appendingPathComponent("text_encoder")),
-            pipelineStoredBytes: try NFKMLXReleaseWeights.weightBytes(inDirectory: root.appendingPathComponent("transformer"))
-                + NFKMLXReleaseWeights.weightBytes(inDirectory: root.appendingPathComponent("vae")),
-            budget: NFKMLXResidencyBudget.current(), residency: .automatic)
+        let configuration = try NFKMLXFlux2TransformerNet.configuration(
+            fromHuggingFace: root.appendingPathComponent("transformer/config.json"))
+        let placement = try NFKMLXFlux2.plan(directoryURL: root, configuration: configuration, heldBesideTransformer: 0,
+                                             residency: .automatic, budget: NFKMLXResidencyBudget.current())
+        let expected = (resident: placement.plan.holdsStagesResident, encoderFloat32: placement.plan.widens(0))
         let start = Date()
         let flux = try NFKMLXFlux2.flux2(directoryURL: root)
         XCTAssertEqual(flux.holdsStagesResident, expected.resident)
         XCTAssertEqual(flux.encodesInFloat32, expected.encoderFloat32)
+        XCTAssertEqual(flux.streamedLayerCount, placement.streamed.count)
+        XCTAssertEqual(flux.streamedTextEncoderLayerCount, placement.streamedTextEncoderLayers.count)
         XCTAssertFalse(flux.isDistilled, "the base release guides")
         flux.steps = 2
         let image = try flux.image(forPrompt: "a red fox in the snow", width: 256, height: 256, seed: 0)
@@ -2179,7 +2180,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
             XCTAssertFalse(flux.isHoldingTextEncoder || flux.isHoldingPipeline, "a staged run holds neither stage after")
         }
         print("VALIDATION flux2-klein-base-9b end to end: \(expected.resident ? "resident" : "staged"), "
-              + "encoder \(expected.encoderFloat32 ? "float32" : "as stored"), 256x256 in 2 guided steps, "
+              + "encoder \(expected.encoderFloat32 ? "float32" : "as stored"), \(flux.streamedTextEncoderLayerCount) "
+              + "Qwen3 layers and \(flux.streamedLayerCount) blocks streamed, 256x256 in 2 guided steps, "
               + String(format: "%.0f s with both loads", seconds))
         NFKMLXGPU.clearCache()
     }

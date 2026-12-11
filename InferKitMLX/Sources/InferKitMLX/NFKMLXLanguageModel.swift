@@ -1563,13 +1563,15 @@ public final class NFKMLXLanguageNet: Module {
     /// batch needs it: a pad position attends to the real tokens and to the pads before it, so masking
     /// the pad keys changes the pad positions' own states. Those states reach a caller that reads the
     /// whole padded sequence, which is why the flag is not an optimization.
-    func layerStates(_ tokens: MLXArray, keyPadding: MLXArray? = nil) -> [MLXArray] {
-        layerStates(fromEmbeddings: model.embedTokens(tokens), keyPadding: keyPadding)
+    func layerStates(_ tokens: MLXArray, keyPadding: MLXArray? = nil, normalizesLast: Bool = true) -> [MLXArray] {
+        layerStates(fromEmbeddings: model.embedTokens(tokens), keyPadding: keyPadding, normalizesLast: normalizesLast)
     }
 
-    /// ``layerStates(_:keyPadding:)`` over already-embedded inputs `[batch, length, hidden]`, such as a
-    /// sequence with image features spliced in.
-    func layerStates(fromEmbeddings embeddings: MLXArray, keyPadding: MLXArray? = nil) -> [MLXArray] {
+    /// ``layerStates(_:keyPadding:normalizesLast:)`` over already-embedded inputs `[batch, length, hidden]`,
+    /// such as a sequence with image features spliced in. `normalizesLast` false leaves the last state
+    /// before the final norm, for a decoder built only up to the layers a caller reads.
+    func layerStates(fromEmbeddings embeddings: MLXArray, keyPadding: MLXArray? = nil,
+                     normalizesLast: Bool = true) -> [MLXArray] {
         var hidden = embeddings
         var states = [hidden]
         var mask = NFKMLXLanguageNet.causalMask(embeddings.shape[1], offset: 0)
@@ -1583,7 +1585,9 @@ public final class NFKMLXLanguageNet: Module {
             } keeping: { [] } ?? hidden
             states.append(hidden)
         }
-        states[states.count - 1] = model.norm(hidden)
+        if normalizesLast {
+            states[states.count - 1] = model.norm(hidden)
+        }
         return states
     }
 

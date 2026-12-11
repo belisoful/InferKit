@@ -368,7 +368,11 @@ enum NFKMLXOptionRegistrations {
         registerDirectoryModels(registryNames(families: ["flux2"]), consumes: adapted) { url, _, options in
             let flux = try NFKMLXFlux2.flux2(directoryURL: url, residency: options.residency,
                                              adapters: options.adapters())
-            report(flux.holdsStagesResident, to: options)
+            if flux.streamedLayerCount + flux.streamedTextEncoderLayerCount > 0 {
+                options.reportResidency(.streamed)
+            } else {
+                report(flux.holdsStagesResident, to: options)
+            }
             return flux.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["stable-diffusion-3"], where: lists(NFKModelTaskTextToImage)),

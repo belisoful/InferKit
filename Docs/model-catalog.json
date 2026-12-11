@@ -9986,19 +9986,27 @@
             },
             {
               "memory" : {
-                "peakBytes" : 24402009166,
-                "residentBytes" : 15964118094
+                "peakBytes" : 22585254478,
+                "residentBytes" : 14147363406
               },
               "title" : "Resident",
               "value" : "resident"
             },
             {
               "memory" : {
-                "peakBytes" : 16482827264,
-                "residentBytes" : 8044936192
+                "peakBytes" : 16357072974,
+                "residentBytes" : 7919181902
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 9977523278,
+                "residentBytes" : 1539632206
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -10043,7 +10051,7 @@
       ],
       "registryName" : "flux.2-klein-4b",
       "requirements" : {
-        "minimumMemoryBytes" : 24444464189,
+        "minimumMemoryBytes" : 24296517965,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -10052,7 +10060,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws, edits from reference images, and inpaints from a prompt.",
@@ -10073,11 +10082,22 @@
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "bfloat16" : 8044936192,
-                  "checkpoint" : 8044936192,
-                  "float32" : 16089872384
+                  "bfloat16" : 6228181504,
+                  "checkpoint" : 6228181504,
+                  "float32" : 12456363008
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 201861632,
+                  "checkpoint" : 201861632,
+                  "float32" : 403723264
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 5450264064,
+                  "checkpoint" : 5450264064,
+                  "float32" : 10900528128
+                },
+                "layerCount" : 27,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -10088,16 +10108,27 @@
                   "float32" : 15838363796
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 490734592,
+                  "checkpoint" : 490734592,
+                  "float32" : 981469184
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 7361018880,
+                  "checkpoint" : 7361018880,
+                  "float32" : 14722037760
+                },
+                "layerCount" : 25,
                 "title" : "transformer, vae"
               }
             ]
           },
-          "minimumMemoryBytes" : 24444464189,
+          "minimumMemoryBytes" : 24296517965,
           "parameterCount" : 7982059044,
-          "peakBytes" : 16482827264,
+          "peakBytes" : 16357072974,
           "precision" : "bfloat16",
           "registryName" : "flux.2-klein-4b",
-          "residentBytes" : 8044936192,
+          "residentBytes" : 7919181902,
           "source" : {
             "files" : [
               {
@@ -10344,8 +10375,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 43144617038,
-                "residentBytes" : 34706725966
+                "peakBytes" : 38426921550,
+                "residentBytes" : 29989030478
               },
               "title" : "Resident",
               "value" : "resident"
@@ -10357,6 +10388,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11059653710,
+                "residentBytes" : 2621762638
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -10410,7 +10449,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws, edits from reference images, and inpaints from a prompt.",
@@ -10431,11 +10471,22 @@
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "bfloat16" : 16381470720,
-                  "checkpoint" : 16381470720,
-                  "float32" : 32762941440
+                  "bfloat16" : 11663775232,
+                  "checkpoint" : 11663775232,
+                  "float32" : 23327550464
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385892864,
+                  "checkpoint" : 385892864,
+                  "float32" : 771785728
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 10419107328,
+                  "checkpoint" : 10419107328,
+                  "float32" : 20838214656
+                },
+                "layerCount" : 27,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -10446,6 +10497,17 @@
                   "float32" : 36650510484
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 872416256,
+                  "checkpoint" : 872416256,
+                  "float32" : 1744832512
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 17448325120,
+                  "checkpoint" : 17448325120,
+                  "float32" : 34896650240
+                },
+                "layerCount" : 32,
                 "title" : "transformer, vae"
               }
             ]
@@ -10701,8 +10763,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 43144617038,
-                "residentBytes" : 34706725966
+                "peakBytes" : 38426921550,
+                "residentBytes" : 29989030478
               },
               "title" : "Resident",
               "value" : "resident"
@@ -10714,6 +10776,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11059653710,
+                "residentBytes" : 2621762638
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -10767,7 +10837,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws, edits from reference images, and inpaints from a prompt.",
@@ -10788,11 +10859,22 @@
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "bfloat16" : 16381470720,
-                  "checkpoint" : 16381470720,
-                  "float32" : 32762941440
+                  "bfloat16" : 11663775232,
+                  "checkpoint" : 11663775232,
+                  "float32" : 23327550464
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385892864,
+                  "checkpoint" : 385892864,
+                  "float32" : 771785728
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 10419107328,
+                  "checkpoint" : 10419107328,
+                  "float32" : 20838214656
+                },
+                "layerCount" : 27,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -10803,6 +10885,17 @@
                   "float32" : 36650510484
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 872416256,
+                  "checkpoint" : 872416256,
+                  "float32" : 1744832512
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 17448325120,
+                  "checkpoint" : 17448325120,
+                  "float32" : 34896650240
+                },
+                "layerCount" : 32,
                 "title" : "transformer, vae"
               }
             ]
@@ -11057,19 +11150,27 @@
             },
             {
               "memory" : {
-                "peakBytes" : 24402009166,
-                "residentBytes" : 15964118094
+                "peakBytes" : 22585254478,
+                "residentBytes" : 14147363406
               },
               "title" : "Resident",
               "value" : "resident"
             },
             {
               "memory" : {
-                "peakBytes" : 16482827264,
-                "residentBytes" : 8044936192
+                "peakBytes" : 16357072974,
+                "residentBytes" : 7919181902
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 9977523278,
+                "residentBytes" : 1539632206
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -11114,7 +11215,7 @@
       ],
       "registryName" : "flux.2-klein-base-4b",
       "requirements" : {
-        "minimumMemoryBytes" : 24444464189,
+        "minimumMemoryBytes" : 24296517965,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -11123,7 +11224,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws, edits from reference images, and inpaints from a prompt.",
@@ -11144,11 +11246,22 @@
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "bfloat16" : 8044936192,
-                  "checkpoint" : 8044936192,
-                  "float32" : 16089872384
+                  "bfloat16" : 6228181504,
+                  "checkpoint" : 6228181504,
+                  "float32" : 12456363008
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 201861632,
+                  "checkpoint" : 201861632,
+                  "float32" : 403723264
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 5450264064,
+                  "checkpoint" : 5450264064,
+                  "float32" : 10900528128
+                },
+                "layerCount" : 27,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -11159,16 +11272,27 @@
                   "float32" : 15838363796
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 490734592,
+                  "checkpoint" : 490734592,
+                  "float32" : 981469184
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 7361018880,
+                  "checkpoint" : 7361018880,
+                  "float32" : 14722037760
+                },
+                "layerCount" : 25,
                 "title" : "transformer, vae"
               }
             ]
           },
-          "minimumMemoryBytes" : 24444464189,
+          "minimumMemoryBytes" : 24296517965,
           "parameterCount" : 7982059044,
-          "peakBytes" : 16482827264,
+          "peakBytes" : 16357072974,
           "precision" : "bfloat16",
           "registryName" : "flux.2-klein-base-4b",
-          "residentBytes" : 8044936192,
+          "residentBytes" : 7919181902,
           "source" : {
             "files" : [
               {
@@ -11415,8 +11539,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 43144617038,
-                "residentBytes" : 34706725966
+                "peakBytes" : 38426921550,
+                "residentBytes" : 29989030478
               },
               "title" : "Resident",
               "value" : "resident"
@@ -11428,6 +11552,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11059653710,
+                "residentBytes" : 2621762638
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -11481,7 +11613,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws, edits from reference images, and inpaints from a prompt.",
@@ -11502,11 +11635,22 @@
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "bfloat16" : 16381470720,
-                  "checkpoint" : 16381470720,
-                  "float32" : 32762941440
+                  "bfloat16" : 11663775232,
+                  "checkpoint" : 11663775232,
+                  "float32" : 23327550464
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385892864,
+                  "checkpoint" : 385892864,
+                  "float32" : 771785728
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 10419107328,
+                  "checkpoint" : 10419107328,
+                  "float32" : 20838214656
+                },
+                "layerCount" : 27,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -11517,6 +11661,17 @@
                   "float32" : 36650510484
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 872416256,
+                  "checkpoint" : 872416256,
+                  "float32" : 1744832512
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 17448325120,
+                  "checkpoint" : 17448325120,
+                  "float32" : 34896650240
+                },
+                "layerCount" : 32,
                 "title" : "transformer, vae"
               }
             ]

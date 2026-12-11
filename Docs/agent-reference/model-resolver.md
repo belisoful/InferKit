@@ -404,7 +404,7 @@ other than `M`, `*`, and `-`, or a `layers_block_type` the reader does not name)
 
 The measurement ports `Tools/catalog/measure.py`'s hub path to Swift: download bytes over the template's
 files plus the shards, safetensors tensor bytes by dtype from the headers, parameters, the repeated
-layers (`NFKMLXTensorStructure`), routed-expert bytes, quantizable elements (rank-2 `.weight`, input width
+layers (`NFKMLXTensorStructure`), the output projection's bytes, routed-expert bytes, quantizable elements (rank-2 `.weight`, input width
 divisible by 64, outside embeddings and norms), and the geometry (`NFKMLXMeasuredGeometry(configuration:)`).
 The resolved entry is the template entry with the new identifier, license, and variant, run through
 `NFKMLXCatalogEntry.measured(by:plan:)`, the path the shipped entries take. The family's load plan and load

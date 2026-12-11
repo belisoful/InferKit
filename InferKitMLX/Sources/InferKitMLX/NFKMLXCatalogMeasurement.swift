@@ -60,6 +60,8 @@ struct NFKMLXMeasuredVariant {
     /// The repeated layers of each top-level directory's largest layer container. T5's two stacks, and
     /// FLUX's double and single blocks, count as one container.
     var layers: [String: NFKMLXMeasuredLayers] = [:]
+    /// The bytes of a decoder's output projection (`lm_head.*`) as stored, by top-level directory and dtype.
+    var headBytes: [String: [String: Int64]] = [:]
     /// The routed-expert tensor bytes as stored (names holding `.experts.`, and Granite's two
     /// `block_sparse_moe` linears), by top-level directory and dtype.
     var expertBytes: [String: [String: Int64]] = [:]
@@ -68,6 +70,40 @@ struct NFKMLXMeasuredVariant {
     var quantizableElements: [String: Int64] = [:]
     /// The geometry the repository's `config.json` states, or nil where it has none or refuses it.
     var geometry: NFKMLXMeasuredGeometry? = nil
+}
+
+extension NFKMLXMeasuredVariant {
+    /// The measurement as a load sees it that reads each named directory's first `counts[directory]`
+    /// repeated layers and no output projection. The unread layers, each weighed as the largest, and the
+    /// output projection leave the directory's tensor bytes and its layers. The download and the
+    /// quantizable elements stay as measured.
+    func reading(leadingLayers counts: [String: Int]) -> NFKMLXMeasuredVariant {
+        var tensors = tensorBytes
+        var layers = self.layers
+        var heads = headBytes
+        for (directory, read) in counts {
+            guard let measured = layers[directory], read < measured.count else { continue }
+            let unread = Int64(measured.count - read)
+            var bytes = tensors[directory] ?? [:]
+            var total = measured.totalBytes
+            for (dtype, largest) in measured.largestBytes {
+                bytes[dtype, default: 0] -= unread * largest
+                if total[dtype] != nil {
+                    total[dtype]! -= unread * largest
+                }
+            }
+            for (dtype, head) in heads[directory] ?? [:] {
+                bytes[dtype, default: 0] -= head
+            }
+            tensors[directory] = bytes
+            layers[directory] = NFKMLXMeasuredLayers(count: read, largestBytes: measured.largestBytes, totalBytes: total)
+            heads[directory] = nil
+        }
+        return NFKMLXMeasuredVariant(model: model, variant: variant, status: status, note: note, commit: commit,
+                                     downloadBytes: downloadBytes, parameterCount: parameterCount, tensorBytes: tensors,
+                                     opaqueBytes: opaqueBytes, layers: layers, headBytes: heads, expertBytes: expertBytes,
+                                     quantizableElements: quantizableElements, geometry: geometry)
+    }
 }
 
 /// The repeated layers of one directory: how many, the bytes of the largest as stored, and the bytes of
@@ -558,6 +594,8 @@ struct NFKMLXFactsRecipe {
     /// The repeated layers a streamed load holds whatever its budget, by streamed directory, where a
     /// directory's count differs from ``heldLayerCount``.
     var heldLayerCounts: [String: Int] = [:]
+    /// The leading repeated layers a directory's load reads, with no output projection, by directory.
+    var readLayerCounts: [String: Int] = [:]
 
     init(stageIdentifier: String = "model", quantizes: Bool = false, pagesExperts: Bool = false,
          streamsLayers: Bool = false, keyValue: NFKMLXKeyValueRule? = nil, widenedStages: [String: String] = [:],
@@ -582,6 +620,7 @@ struct NFKMLXFactsRecipe {
         streamedStages = profile?.streamedStages ?? []
         heldLayerCount = profile?.heldLayerCount ?? 0
         heldLayerCounts = profile?.heldLayerCounts ?? [:]
+        readLayerCounts = profile?.readLayerCounts ?? [:]
     }
 }
 
@@ -598,6 +637,7 @@ struct NFKMLXVariantFacts {
     /// The facts of a measured variant, or nil where the measurement sized no weights.
     init?(_ measurement: NFKMLXMeasuredVariant, plan: NFKMLXLoadPlan, converted: Bool, recipe: NFKMLXFactsRecipe,
           estimatesStoredBytes: Bool) {
+        let measurement = measurement.reading(leadingLayers: recipe.readLayerCounts)
         let directories = Set(measurement.tensorBytes.keys).union(measurement.opaqueBytes.keys)
         guard measurement.downloadBytes != nil, !directories.isEmpty else {
             return nil

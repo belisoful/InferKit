@@ -125,6 +125,9 @@ struct NFKMLXLoadProfile {
     /// The repeated layers a streamed load holds whatever its budget, by streamed directory, where a
     /// directory's count differs from ``heldLayerCount``.
     var heldLayerCounts: [String: Int] = [:]
+    /// The leading repeated layers a directory's network runs, by directory, where its load reads those
+    /// layers and no output projection: a text encoder whose conditioning reads its early layers.
+    var readLayerCounts: [String: Int] = [:]
     /// The identifier of the single stage of a model that does not stage.
     var stageIdentifier = "model"
     /// True where a suggested preset halves the sampling steps.
@@ -172,11 +175,13 @@ struct NFKMLXLoadProfile {
     /// `precisionStage` alone.
     static func diffusionPipeline(widenedStages: [String: String] = [:], precisions: [String] = [],
                                   precisionStage: String? = nil, streamedStages: Set<String> = [],
-                                  heldLayerCounts: [String: Int] = [:]) -> NFKMLXLoadProfile {
+                                  heldLayerCounts: [String: Int] = [:],
+                                  readLayerCounts: [String: Int] = [:]) -> NFKMLXLoadProfile {
         var profile = NFKMLXLoadProfile(precisions: precisions, defaultPrecision: NFKModelPrecisionCheckpoint,
                                         precisionStage: precisionStage, widenedStages: widenedStages,
                                         streamedStages: streamedStages, halvesSteps: true)
         profile.heldLayerCounts = heldLayerCounts
+        profile.readLayerCounts = readLayerCounts
         return profile
     }
 
@@ -301,8 +306,11 @@ struct NFKMLXLoadProfile {
         // blocks past block 0, which carries the relative-position table.
         "flux": [.diffusionPipeline(streamedStages: ["transformer", "text_encoder_2"],
                                     heldLayerCounts: ["text_encoder_2": 1])],
-        // The text encoder and umT5 widen to float32 where the budget holds them.
-        "flux2": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32])],
+        // The Qwen3 text encoder widens to float32 where the budget holds it whole; it and the transformer
+        // stream their layers where a stage does not fit. The conditioning reads the encoder at layers 9,
+        // 18, and 27 of 36, so a load reads its first 27 layers and no output projection.
+        "flux2": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
+                                     readLayerCounts: ["text_encoder": 27])],
         // umT5 widens to float32 where the budget holds it whole, and streams the blocks past block 0 where it
         // does not fit; the transformer streams its blocks.
         "wan": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32],

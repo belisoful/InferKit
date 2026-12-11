@@ -570,6 +570,9 @@ extension NFKMLXRepositoryJudgment {
         if let layers = structure.layers() {
             measurement.layers = ["": layers]
         }
+        if !structure.headBytes.isEmpty {
+            measurement.headBytes = ["": structure.headBytes]
+        }
         if !structure.expertBytes.isEmpty {
             measurement.expertBytes = ["": structure.expertBytes]
         }
@@ -614,6 +617,8 @@ struct NFKMLXHeaderTensor {
 struct NFKMLXTensorStructure {
     /// The bytes of each layer of each repeated-layer container, by dtype.
     private var containers = [String: [Int: [String: Int64]]]()
+    /// The bytes of the output projection (`lm_head.*`), by dtype.
+    private(set) var headBytes = [String: Int64]()
     private(set) var expertBytes = [String: Int64]()
     private(set) var quantizableElements: Int64 = 0
 
@@ -631,6 +636,9 @@ struct NFKMLXTensorStructure {
            let container = Range(match.range(at: 1), in: name), let index = Range(match.range(at: 2), in: name),
            let layer = Int(name[index]) {
             containers[String(name[container]), default: [:]][layer, default: [:]][dtype, default: 0] += bytes
+        }
+        if name.hasPrefix("lm_head.") {
+            headBytes[dtype, default: 0] += bytes
         }
         if name.contains(".experts.") {
             expertBytes[dtype, default: 0] += bytes

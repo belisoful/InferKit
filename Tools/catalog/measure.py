@@ -14,8 +14,8 @@ repository's current head. For a Hugging Face source the script reads the reposi
 records, and, through `/api/models/{repo}/revision/{revision}`, the commit the revision resolves to.
 It reads each safetensors file's header by two HTTP range requests (`shapes.header`) to sum the
 tensor bytes by dtype and count the elements, and from the tensor names and shapes it takes, per
-top-level directory, the repeated layers with the largest of them and their total, the routed-expert
-bytes, and the elements a runtime weight quantization packs. It reads the repository's `config.json` for the
+top-level directory, the repeated layers with the largest of them and their total, the output
+projection's bytes (`lm_head`), the routed-expert bytes, and the elements a runtime weight quantization packs. It reads the repository's `config.json` for the
 geometry the key-value cache follows. A URL source gets a HEAD request for its Content-Length. A Google Drive page serves no size and is recorded as
 unmeasurable; a page source, whose files are downloaded by hand, is not measured. `HF_TOKEN` is sent when set; a repository that refuses the listing without it is
 recorded as gated. The hub answers 401 to every request that carries an expired token, public
@@ -257,6 +257,8 @@ LAYER_PATTERN = re.compile(
 SIBLING_STACK = re.compile(r"(?:(?:encoder|decoder)\.block|(?:single_)?transformer_blocks)$")
 # A routed expert's tensor: one expert per name, or Granite's two tensors that stack every expert.
 EXPERT_PATTERN = re.compile(r"\.experts\.|\.block_sparse_moe\.(?:input|output)_linear\.")
+# A decoder's output projection, at the top of its directory.
+HEAD_PATTERN = re.compile(r"^lm_head\.")
 QUANTIZATION_GROUP = 64
 
 
@@ -270,11 +272,12 @@ def is_quantizable(name, shape):
 
 class Structure:
     """What one top-level directory's tensors hold beyond their bytes: the repeated layers of its
-    largest layer container (sibling stacks count as one), its routed experts, and its quantizable
-    elements."""
+    largest layer container (sibling stacks count as one), its output projection, its routed experts,
+    and its quantizable elements."""
 
     def __init__(self):
         self.containers = {}  # container -> layer -> dtype -> bytes
+        self.head_bytes = {}
         self.expert_bytes = {}
         self.quantizable = 0
 
@@ -287,6 +290,8 @@ class Structure:
             stack = container[:sibling.start()] + "stacks" if sibling else container
             layer = self.containers.setdefault(stack, {}).setdefault(key, {})
             layer[dtype] = layer.get(dtype, 0) + nbytes
+        if HEAD_PATTERN.match(name):
+            self.head_bytes[dtype] = self.head_bytes.get(dtype, 0) + nbytes
         if EXPERT_PATTERN.search(name):
             self.expert_bytes[dtype] = self.expert_bytes.get(dtype, 0) + nbytes
         if is_quantizable(name, shape):
@@ -408,6 +413,7 @@ class Measurement:
         self.tensor_bytes = {}
         self.opaque_bytes = {}
         self.layers = {}
+        self.head_bytes = {}
         self.expert_bytes = {}
         self.quantizable_elements = {}
         self.geometry = None
@@ -547,6 +553,8 @@ def measure_hub_variant(source, rows):
         layers = structure.layers()
         if layers is not None:
             measurement.layers[directory] = layers
+        if structure.head_bytes:
+            measurement.head_bytes[directory] = structure.head_bytes
         if structure.expert_bytes:
             measurement.expert_bytes[directory] = structure.expert_bytes
         if structure.quantizable:
@@ -627,6 +635,8 @@ def swift_structure(m):
                          f"largestBytes: {swift_int_dictionary(largest)}, totalBytes: {swift_int_dictionary(every)})"
                          for directory, (count, largest, every) in sorted(m.layers.items()))
         parts.append(f"layers: [{rows}]")
+    if m.head_bytes:
+        parts.append(f"headBytes: {swift_nested_dictionary(m.head_bytes)}")
     if m.expert_bytes:
         parts.append(f"expertBytes: {swift_nested_dictionary(m.expert_bytes)}")
     if m.quantizable_elements:

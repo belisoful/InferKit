@@ -1569,7 +1569,9 @@ arithmetic as before.
   entry of the reference's hidden-state tuple is taken after the final norm. The installed
   transformers validates that `layer_types` has one entry a layer, so the cut shortens both
   (`_qwen3_cut_config`); changing `num_hidden_layers` alone raises. At float32 the cut reads
-  0.9999999999965 and 0.9999999999971 (`IK_PARITY_FLUX2_TEXT_9B_TRUNCATED`). Since the cut computes
+  0.9999999999965 and 0.9999999999971 (`IK_PARITY_FLUX2_TEXT_9B_TRUNCATED`). The port's side loads
+  through the shipped trim (`NFKMLXFlux2.encoderLoad`): 27 layers, the last state before the final norm.
+  Since the cut computes
   the whole conditioning, that is the full measurement, not an inference from depth. The reference's
   own bfloat16 against its float32 is 0.99993 on both prompts, a larger gap than this port's
   bfloat16 shows.
@@ -1675,6 +1677,51 @@ arithmetic as before.
   itself staged with its encoder as stored and makes a 256x256 image in 2 guided steps in 134 s, both
   loads included (`testFlux2Klein9BRunsEndToEndThroughTheFacadeOnReleasedWeights`), on the 32 GB
   machine that cannot hold the encoder and transformer at once.
+
+  **Layer streaming.** `NFKMLXFlux2.plan(directoryURL:configuration:heldBesideTransformer:residency:budget:)`
+  weighs each stage with its layers: the Qwen3 encoder's decoder layers, and the transformer's blocks of
+  both stacks under one stream index, the double blocks first, named as FLUX.1 names them. Where a stage
+  does not fit on its own, `.automatic` and `.streamed` stage the release, and that stage holds its first
+  layers that fit and reads the others from the release on every pass. `.resident` and `.staged` hold
+  each stage whole and are refused where a stage is known not to fit. A streamed encoder runs as stored;
+  the float32 widening needs the whole encoder to fit. Held adapters count beside the transformer, and a
+  streamed block keeps its detours resident. The encoder reads the release's `lm_head` into its decoder,
+  so the stream plans it as a fixed tensor. The facade reports `streamedLayerCount`,
+  `streamedTextEncoderLayerCount`, and their bytes per pass; a registry load that streams reports the
+  streamed residency, and a failed read throws after the encoding or the image that met it.
+
+  `NFKMLXFlux2StreamingTests` holds the streamed paths to the held ones bit for bit on random releases:
+  the transformer across both stacks at float32 and bfloat16, through the 9B KV reference cache's
+  extracting pass, its cached step, and every cached key and value, with a diffusers adapter at two
+  strengths, and the Qwen3 encoder streaming one, four, and all six layers. The planner tests stream each
+  stage past the layers a budget holds beside it. On released klein 4B, a budget that holds about half
+  of each stage's layers draws the staged facade's 256x256 image to the bit
+  (`testKlein4BDrawsThroughBothStreamedStagesWhatItDrawsThroughHeldOnes`).
+
+  The memory tiers move as the catalog plans them: klein 9B, base 9B, and 9B KV fit a 32 GB Mac
+  streamed at an 18.26 GB peak, where each was refused; klein 4B and base 4B fit 24 GB streamed at
+  10.23 GB. 8 and 16 GB stay refused: the measured 8.4 GB load overhead leaves no room beside a stage's
+  streamed minimum.
+
+  **The encoder loads to its deepest read layer.** The conditioning reads the Qwen3 states after layers 9,
+  18, and 27 of 36, and a state depends only on the layers before it, so
+  `NFKMLXFlux2.encoderLoad(directory:configuration:layers:)` builds the decoder 27 layers deep with no
+  output projection and reads only those layers, the embedding, and the final norm. The last state
+  built takes no final norm (`NFKMLXFlux2TextEncoder.normalizesLastState`), as the reference's
+  `hidden_states[27]` of the 36-layer model takes none. The trim leaves 9 layers and `lm_head` in the
+  release for every klein encoder; a quantized or mixture-of-experts encoder, or a conditioning that
+  reads the last layer, loads whole. The plan weighs the encoder stage by the trimmed tensors, and the
+  catalog does too: `measure.py` records each directory's `lm_head` bytes (`headBytes`), and the flux2
+  profile's `readLayerCounts: ["text_encoder": 27]` drops the unread layers and the head from that
+  stage's facts. klein 9B's encoder stage drops from 16.39 GB to 11.67 GB (9 layers of 385.9 MB and a
+  1.24 GB `lm_head`), its resident peak from 43.15 GB to 38.43 GB, its 32 GB streamed peak from 18.26 GB
+  to 18.18 GB, and its streamed minimum from 11.70 GB to 11.06 GB, which still refuses 24 GB. klein 4B
+  ties its head, so the trim leaves its 9 layers: its 32 GB staged peak drops from 16.49 GB to 16.36 GB.
+  `NFKMLXFlux2EncoderTrimTests` holds the trimmed encoder to the whole one bit for bit
+  on a random release, held and streaming none, two, and all four of its layers, at the checkpoint's
+  types and at float32, and on released klein 4B
+  (`testKlein4BsTrimmedEncoderEncodesAPromptAsTheWholeOneDoes`); a control that normalizes the last
+  state differs.
 
   **Guidance follows the reference's rule.** Both klein pipelines guide where
   `guidance_scale > 1 and not is_distilled`, against an empty negative prompt when none is given.
