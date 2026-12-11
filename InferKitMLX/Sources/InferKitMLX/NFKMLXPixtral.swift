@@ -276,7 +276,7 @@ public final class NFKMLXPixtral: NSObject {
     /// A name for the model the factories produce.
     @objc public static let modelName = "pixtral-12b"
     static let requiredFiles = ["config.json", "tokenizer.json", "tokenizer_config.json"]
-    static let optionalFiles = ["vocab.json", "merges.txt", "added_tokens.json"]
+    static let optionalFiles = ["vocab.json", "merges.txt", "added_tokens.json", "chat_template.json"]
     static let weightFiles = ["model.safetensors", "model.safetensors.index.json"]
 
     /// The `[IMG]` placeholder id the projected vision tokens splice into (`image_token_index`).
@@ -339,11 +339,11 @@ public final class NFKMLXPixtral: NSObject {
     /// Downloads a release into the hub cache and loads the whole model.
     ///
     /// @discussion The download fetches `config.json`, `tokenizer.json`, `tokenizer_config.json`, the
-    /// `vocab.json`, `merges.txt`, and `added_tokens.json` the repo serves, and the weights, single-file
-    /// or sharded. A file the cache already holds is not fetched again. The call blocks on the network
-    /// for about 25 GB on a first download; call it off the render thread. The public release is
-    /// `mistral-experimental/pixtral-12b`, not gated; its former name, `mistral-community/pixtral-12b`,
-    /// redirects there.
+    /// `vocab.json`, `merges.txt`, `added_tokens.json`, and `chat_template.json` the repo serves, and the
+    /// weights, single-file or sharded. A file the cache already holds is not fetched again. The call
+    /// blocks on the network for about 25 GB on a first download; call it off the render thread. The
+    /// public release is `mistral-experimental/pixtral-12b`, not gated; its former name,
+    /// `mistral-community/pixtral-12b`, redirects there.
     ///
     /// Introduced in InferKit 0.4.0.
     @objc(modelWithRepo:revision:cacheDirectoryURL:error:)

@@ -199,8 +199,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   between a 2B and an 8B directory); the default reply is 128 tokens.
 - Tools (2026-12-09): a release whose template shows a tool-call syntax (`NFKMLXToolCallFormat.detected`) calls
   tools; of the three, only Qwen3-VL's does (Hermes `<tool_call>` calls, `<tool_response>` answers in a user turn).
-  Pixtral's and SmolVLM2's templates write no tool syntax, so their backends declare neither `NFKParameterTools`
-  nor `toolCallFormat`, write no tool outputs, and run a tool request as a plain chat, as Gemma 3 and Phi-4-mm do.
+  Pixtral calls tools through a built-in template (the next item). SmolVLM2's template writes no tool syntax, so its
+  backend declares neither `NFKParameterTools` nor `toolCallFormat`, writes no tool outputs, and runs a tool request
+  as a plain chat.
   The keys follow the backend's template (`parameterKeys(holdsAdapters:callsTools:)`, `outputKeys(callsTools:)`),
   and the catalog's Qwen3-VL entries carry `toolsOption()`, `toolCallFormatOption()`, and `toolCallingOutputs`.
   `NFKMLXVisionPrompt.render` prepares every conversation through `NFKMLXToolCalling.templateMessages` before it
@@ -221,6 +222,44 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   conversation as transformers does through the existing record (`IK_VAL_QWEN3_VL#0` in
   `IK_CHAT_TEMPLATE_TOOLS_REF`, `testReleaseTemplatesRenderEveryCaseAsTransformersDoes`). Live:
   `NFKMLXToolCallingLiveTests.testQwen3VLCallsAToolInHermesJSON` on the 2B.
+- Pixtral tools (2026-12-11): the release template renders no tools, and Mistral's documentation never lists
+  Pixtral 12B as a function-calling model (it is retired since 2025-12-31). Its vocabulary holds the tool tokens,
+  so a probe asked whether the weights write them: the decoder alone at 8 bits, greedy, on six prompts that
+  `mistral_common` 1.13.1 encodes for Pixtral-12B-2409's `tekken.json` (v3). It called `get_weather(Paris)`, chose
+  `convert_currency(250, USD, EUR)` over `get_weather`, called `get_weather(Tokyo)` after a system prompt, answered
+  "18°C with clear skies" from a tool result, and made no call without tools. It also called `get_weather(Paris)`
+  for "What is the capital of France?": it reaches for an offered tool when the question merely touches it. Its
+  calls carry no `id`, which `readMistral` does not need; the backend gives each call one.
+  A tool request on a release whose template is a Mistral instruct template before v7 (`[INST]` without
+  `[SYSTEM_PROMPT]`, no call syntax) over a vocabulary holding `[AVAILABLE_TOOLS]`, `[TOOL_CALLS]`, and
+  `[TOOL_RESULTS]` (`takesMistralV3ToolTemplate`; of the shipped releases, Pixtral alone) renders through
+  `NFKMLXToolCalling.mistralV3ToolTemplate`. A plain chat keeps the release template. The v3 encoding
+  (`InstructTokenizerV3` after `InstructRequestNormalizer`):
+  - The system turns join with a blank line into one system prompt, which opens the last run of user turns,
+    before its pictures and its text (`system\n\n[IMG]text`).
+  - `[AVAILABLE_TOOLS]` with the declarations' JSON precedes that run. Consecutive user turns share one
+    `[INST]…[/INST]`, a blank line between adjacent texts; a picture between them takes the blank line's place.
+    A system turn between two user turns keeps them apart.
+  - A conversation that opens on another role takes an empty user turn first.
+  - An assistant turn writes its text, right-trimmed of spaces, or `[TOOL_CALLS]` and a JSON list of
+    `{"name", "arguments", "id"}`, then `</s>`. `mistral_common` refuses a turn with both; the template writes the
+    text and then the calls, as the v7 template does.
+  - An answer renders as `[TOOL_RESULTS]{"content": …, "call_id": …}[/TOOL_RESULTS]`, its content read as JSON
+    where it is JSON (`mistral_content`, set in `templateMessages`) and `{}` where it is empty.
+  - Call ids take `mistralCallIdentifier`, as for v7.
+  `NFKMLXVisionTemplate` carries the release's `eos_token`, which Pixtral's own template writes after each
+  assistant turn; the vision prompt passed none before, so a Pixtral conversation rendered its replies without
+  `</s>`. Qwen3-VL's and SmolVLM2's templates read no `eos_token`. The release keeps its template only in the
+  processor's `chat_template.json`; `NFKMLXReleaseChatTemplate` read `chat_template.jinja` and
+  `tokenizer_config.json` alone and the download skipped the file, so a Pixtral built from its release had no
+  template and refused every conversation (a lone prompt takes the model's own single-turn prompt and never
+  needed one). The reader takes `chat_template.json` last and the download fetches it. In the store, every
+  other release with that file holds the same template in `tokenizer_config.json`. Measured
+  (`NFKMLXPixtralToolPromptTests`, reference `Tools/reference-parity/generate_mistral_v3_tool_prompts.py`): the
+  template renders all seven cases as `mistral_common` encodes them (a picture's tokens recorded as one `[IMG]`),
+  and the release tokenizer reads the six text cases as `mistral_common`'s ids; a tiny Pixtral over the release's
+  tokenizer counts the 308-token tool conversation and the 16-token plain chat. Live:
+  `NFKMLXToolCallingLiveTests.testPixtralCallsAToolInItsJSONList` (the decoder packed to 8 bits as it is read).
 - Conversations: an `NFKMLXPromptCache` per conversation through `NFKMLXConversationKeeper` (key, else the
   unnamed conversation the prompt resumes furthest into; memory budget from `NFKModelInfoKeyValueBytesPerToken`;
   spill). The cache is keyed by the prompt's ids with each image-token position replaced by a negative id from the

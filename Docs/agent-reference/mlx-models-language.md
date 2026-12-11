@@ -1905,7 +1905,10 @@ attention and feed-forward.
   whose own template writes `[TOOL_CALLS]` keeps that template. Reference:
   `Tools/reference-parity/generate_mistral_tool_prompts.py` (run with `mistral_common` 1.13.1) records four
   requests' text and ids; `NFKMLXMistralToolPromptTests` holds the template to the text and the release
-  tokenizer to the tool conversation's 282 ids, which `tokenizers` also reproduces from the text.
+  tokenizer to the tool conversation's 282 ids, which `tokenizers` also reproduces from the text. Pixtral 12B
+  takes the v3 form of the same encoding (`mistralV3ToolTemplate`) through the vision chat backend; its entry
+  is in `mlx-models-vision-language.md`. No language release takes the v3 template: of the stored ones, only
+  Mixtral 8x7B ships a v1-style `[INST]` template, and its vocabulary holds no tool tokens.
 
   **Releases without tools.** `NFKMLXLanguageBackend` declares the tool keys and outputs only where the
   release's template shows a call syntax, takes the Mistral tool template, or the backend has no release

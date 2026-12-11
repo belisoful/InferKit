@@ -100,10 +100,11 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
                            parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: false, callsTools: false),
                            outputs: NFKMLXVisionChatBackend.outputKeys(callsTools: false))
         }
-        // The decoders that hold adapters read their strengths as well, and Qwen3-VL's template renders tools.
+        // The decoders that hold adapters read their strengths as well. Qwen3-VL's template renders tools, and
+        // Pixtral's built-in v3 tool template stands in for its own.
         try assertKeys(of: NFKMLXPixtral.modelName, inputs: NFKMLXVisionChatBackend.inputKeys,
-                       parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: true, callsTools: false),
-                       outputs: NFKMLXVisionChatBackend.outputKeys(callsTools: false))
+                       parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: true, callsTools: true),
+                       outputs: NFKMLXVisionChatBackend.outputKeys(callsTools: true))
         for name in [NFKMLXQwen3VL.modelName, "qwen3-vl-8b", "qwen3-vl-32b", "qwen3-vl-30b-a3b"] {
             try assertKeys(of: name, inputs: NFKMLXVisionChatBackend.inputKeys,
                            parameters: NFKMLXVisionChatBackend.parameterKeys(holdsAdapters: true, callsTools: true),

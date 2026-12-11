@@ -313,7 +313,9 @@ weights:
   furthest, so a follow-up prefills only what it adds, and an image the kept prefix already holds is not encoded
   again; a different image at a kept image's place continues nothing past it. Qwen3-VL calls tools: its template
   renders `NFKParameterTools` beside the images, and its Hermes calls come back under `NFKOutputToolCalls`.
-  Pixtral's and SmolVLM2's templates render no tools, so those backends declare no tool keys.
+  Pixtral calls tools too: its template renders none, so a tool request renders through the built-in
+  `NFKMLXToolCalling.mistralV3ToolTemplate`, and its `[TOOL_CALLS]` lists come back the same way. SmolVLM2's
+  template renders no tools, so its backend declares no tool keys.
 - **`NFKMLXFlorence2`** — Florence-2 (`microsoft/Florence-2-base` and `-large` and their fine-tuned `-ft` releases, Microsoft, MIT; the geometry
   read from the release's `config.json`), a unified
   vision model that reads one image and a task token and writes text: a caption, detected objects, or

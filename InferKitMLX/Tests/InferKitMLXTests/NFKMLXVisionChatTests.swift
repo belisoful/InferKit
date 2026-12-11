@@ -425,7 +425,8 @@ final class NFKMLXVisionChatTests: XCTestCase {
     }
 
     // The backend declares the tool keys where the release's template renders tools, and a release whose template
-    // renders none, as Pixtral's and SmolVLM2's do, declares neither and answers a tool request as a plain chat.
+    // renders none and that has no built-in tool template, as SmolVLM2's, declares neither and answers a tool
+    // request as a plain chat.
     func testTheToolKeysAreDeclaredWhereTheReleaseTemplateRendersTools() throws {
         try requireMLXRuntime()
         let toolModel = try qwen()

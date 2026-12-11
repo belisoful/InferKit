@@ -23,14 +23,16 @@ import MLXNN
 /// `NFKParameterTopK`); `NFKParameterMaxTokens` bounds the reply (128 by default), and `NFKParameterSeed` seeds a
 /// sampled one.
 ///
-/// A release whose chat template renders tools (Qwen3-VL's) calls them. `NFKParameterTools` renders into that
-/// template with the request's images, a lone prompt as one user turn, and a conversation that holds an
-/// assistant turn's `tool_calls` and the `tool` answers renders back through it. The calls the model writes come
-/// back under `NFKOutputToolCalls`, read in the syntax the template shows or the one
-/// `NFKMLXGenerationParameterKey.toolCallFormat` names, with the text around them under `NFKOutputText`, the turn
-/// to append next under `NFKOutputAssistantMessage`, and `tool_calls` as the finish reason. A tool request also
-/// stops at every id the release's `generation_config.json` lists. A release whose template renders no tools
-/// (Pixtral's, SmolVLM2's) declares neither tool key and answers a tool request as a plain chat.
+/// A release whose chat template renders tools (Qwen3-VL's) calls them, and so does Pixtral 12B, whose template
+/// renders none: a tool request on it renders through the built-in Mistral v3 tool template, the encoding
+/// `mistral_common` writes for it. `NFKParameterTools` renders into the template with the request's images, a
+/// lone prompt as one user turn, and a conversation that holds an assistant turn's `tool_calls` and the `tool`
+/// answers renders back through it. The calls the model writes come back under `NFKOutputToolCalls`, read in the
+/// syntax the template shows or the one `NFKMLXGenerationParameterKey.toolCallFormat` names, with the text around
+/// them under `NFKOutputText`, the turn to append next under `NFKOutputAssistantMessage`, and `tool_calls` as the
+/// finish reason. A tool request also stops at every id the release's `generation_config.json` lists. A release
+/// whose template renders no tools and that has no built-in tool template (SmolVLM2's) declares neither tool key
+/// and answers a tool request as a plain chat.
 ///
 /// A request continues the conversation its `NFKParameterConversationKey` names, or, naming none, the kept
 /// conversation its prompt continues furthest, and prefills only what it adds. A conversation is kept under
@@ -45,10 +47,13 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
     private let generationLock = NSLock()
     /// The conversations' caches, read and written under `generationLock`.
     private let conversations = NFKMLXConversationKeeper<NFKMLXPromptCache>(byteBudget: 0)
+    /// The release's special tokens by name, which say whether it reads the built-in Mistral tool template.
+    private let releaseSpecialTokens: [String: Int]
 
     init(model: NFKMLXVisionChatModel, identifier: String) {
         self.model = model
         self.identifier = identifier
+        releaseSpecialTokens = model.chatReleaseDirectoryURL.map(NFKMLXLanguage.specialTokenIDs(inDirectory:)) ?? [:]
         super.init()
     }
 
@@ -104,8 +109,20 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         model.chatTemplate.flatMap { NFKMLXToolCallFormat.detected(inChatTemplate: $0.source) }
     }
 
-    /// Whether the release's chat template renders tools, which a tool request renders through.
-    private var callsTools: Bool { templateToolCallFormat != nil }
+    /// The built-in template a tool request renders through where the release's own renders no tools: the
+    /// Mistral v3 one for Pixtral. Nil where the release's template stands.
+    private var builtInToolTemplate: NFKMLXVisionTemplate? {
+        guard let release = model.chatTemplate,
+              NFKMLXToolCalling.takesMistralV3ToolTemplate(release.source, specialTokens: releaseSpecialTokens) else {
+            return nil
+        }
+        return NFKMLXVisionTemplate(source: NFKMLXToolCalling.mistralV3ToolTemplate, beginToken: release.beginToken,
+                                    endToken: release.endToken)
+    }
+
+    /// Whether a tool request renders its tools: the release's template writes a call syntax, or a built-in
+    /// template stands in for it.
+    private var callsTools: Bool { templateToolCallFormat != nil || builtInToolTemplate != nil }
 
     /// The request parameters the backend reads, with `NFKParameterTools` and
     /// `NFKMLXGenerationParameterKey.toolCallFormat` where the release's chat template renders tools.
@@ -167,17 +184,19 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
     ///
     /// @discussion Where the release's template renders tools, a conversation renders with the request's tools,
     /// and a lone prompt that offers tools renders as one user turn, since only the template writes the tools
-    /// into the prompt. A tool request stops at the generation config's ids as well as the model's end ids. A
+    /// into the prompt. A request that carries tools on a release with a built-in tool template renders through
+    /// that template, and any other request through the release's own. A tool request stops at the generation config's ids as well as the model's end ids. A
     /// reasoning effort is refused, since the models have no way to apply it.
     private func prompt(for request: NFKInferenceRequest) throws
         -> (ids: [Int], images: [NFKMLXVisionImage], format: NFKMLXToolCallFormat?, stops: Set<Int>) {
         try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
         let images = try NFKMLXVisionPrompt.images(of: request).map { model.prepareChatImage($0) }
-        let format = callsTools ? NFKMLXToolCalling.format(for: request, template: model.chatTemplate?.source) : nil
+        let template = NFKMLXToolCalling.carriesTools(request) ? builtInToolTemplate ?? model.chatTemplate : model.chatTemplate
+        let format = callsTools ? NFKMLXToolCalling.format(for: request, template: template?.source) : nil
         let tools = callsTools ? NFKMLXToolCalling.templateTools(for: request) : nil
         let text: String
         if let messages = conversation(of: request, offersTools: tools != nil) {
-            text = try NFKMLXVisionPrompt.render(messages, images: images, model: model, tools: tools,
+            text = try NFKMLXVisionPrompt.render(messages, images: images, model: model, template: template, tools: tools,
                                                  toolCallFormat: format, source: identifier)
         } else if let question = request.prompt {
             text = model.singleTurnPrompt(question: question, images: images)

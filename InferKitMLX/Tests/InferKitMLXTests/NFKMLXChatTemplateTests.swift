@@ -29,6 +29,26 @@ final class NFKMLXChatTemplateTests: XCTestCase {
         try XCTUnwrap(NFKJinjaOrderedJSON.parse(json), json)
     }
 
+    // MARK: Where a release keeps its template
+
+    func testAReleaseTemplateIsReadFromTheJinjaFileThenTheTokenizerConfigThenTheProcessorFile() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NFKMLXChatTemplateTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func write(_ name: String, _ text: String) throws {
+            try text.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        XCTAssertNil(NFKMLXReleaseChatTemplate(inDirectory: directory))
+        try write("chat_template.json", #"{"chat_template": "processor"}"#)
+        XCTAssertEqual(NFKMLXReleaseChatTemplate(inDirectory: directory), "processor",
+                       "a release that keeps its template only beside the processor, as Pixtral 12B does")
+        try write("tokenizer_config.json", #"{"chat_template": [{"name": "tool_use", "template": "tools"}, {"name": "default", "template": "tokenizer"}]}"#)
+        XCTAssertEqual(NFKMLXReleaseChatTemplate(inDirectory: directory), "tokenizer")
+        try write("chat_template.jinja", "jinja")
+        XCTAssertEqual(NFKMLXReleaseChatTemplate(inDirectory: directory), "jinja")
+    }
+
     // MARK: Interpreter constructs
 
     func testAForLoopOverMessagesEmitsEachContent() throws {

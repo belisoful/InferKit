@@ -149,14 +149,22 @@ public final class NFKMLXReasoningFormat: NSObject, @unchecked Sendable {
 }
 
 /// The release's own Jinja `chat_template`: `chat_template.jinja` beside the weights, else the
-/// `chat_template` string in `tokenizer_config.json`, else nil. Both spellings are in use, and a
-/// release picks one.
+/// `chat_template` in `tokenizer_config.json`, else the processor's `chat_template.json`, else nil. Each
+/// spelling is in use. Pixtral 12B ships its template only in `chat_template.json`.
 func NFKMLXReleaseChatTemplate(inDirectory directory: URL) -> String? {
     if let text = try? String(contentsOf: directory.appendingPathComponent("chat_template.jinja"), encoding: .utf8),
        !text.isEmpty {
         return text
     }
-    guard let data = try? Data(contentsOf: directory.appendingPathComponent("tokenizer_config.json")),
+    if let template = NFKMLXChatTemplateValue(inJSON: directory.appendingPathComponent("tokenizer_config.json")) {
+        return template
+    }
+    return NFKMLXChatTemplateValue(inJSON: directory.appendingPathComponent("chat_template.json"))
+}
+
+/// The `chat_template` a JSON file holds, or nil where the file is absent, unreadable, or holds none.
+private func NFKMLXChatTemplateValue(inJSON fileURL: URL) -> String? {
+    guard let data = try? Data(contentsOf: fileURL),
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         return nil
     }

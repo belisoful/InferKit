@@ -4,8 +4,9 @@
 //
 //  Released models calling a tool through NFKToolLoop, one per call syntax the shipped templates
 //  write: Qwen3 (Hermes JSON), Qwen3.5 (XML parameters), gpt-oss (harmony), Qwen3-VL (Hermes JSON)
-//  through the vision chat backend, Phi-4-multimodal (Phi-4-mini's JSON list), and Mistral Small 3
-//  (`[TOOL_CALLS]` and a JSON list, through the built-in v7 tool template). Each test is gated on its
+//  through the vision chat backend, Phi-4-multimodal (Phi-4-mini's JSON list), Mistral Small 3
+//  (`[TOOL_CALLS]` and a JSON list, through the built-in v7 tool template), and Pixtral 12B (the same
+//  syntax through the built-in v3 tool template and the vision chat backend). Each test is gated on its
 //  release's key in ~/.inferkit-validation.json and skips without it.
 //
 
@@ -106,6 +107,26 @@ final class NFKMLXToolCallingLiveTests: XCTestCase {
         let model = try NFKMLXLanguage.backend(directoryURL: try release("IK_VAL_MISTRAL_SMALL"),
                                                loadOptions: NFKMLXLoadOptions([NFKModelLoadOptionQuantizationBits: 4]))
         try assertTheModelCallsTheWeatherTool(model, name: "mistral-small-24b-instruct-2501",
+                                              parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 128])
+    }
+
+    /// The release is 25 GB at bfloat16, so the test packs the decoder to 8 bits as it reads it. The release's
+    /// template renders no tools, so the request renders through the built-in Mistral v3 template.
+    func testPixtralCallsAToolInItsJSONList() throws {
+        let directory = try release("IK_VAL_PIXTRAL")
+        let decoder = NFKMLXLanguageNet(try NFKMLXPixtral.decoderConfiguration(directoryURL: directory))
+        let packing = try NFKMLXReadQuantization.prepare(decoder, bits: 8, groupSize: 64)
+        try NFKMLXWeights.apply(NFKMLXReleaseWeights.materializedArrays(
+            inDirectory: directory, precision: .checkpoint,
+            remap: { $0.hasPrefix("language_model.") ? String($0.dropFirst("language_model.".count)) : nil },
+            expand: { packing.expand($0, $1) }), to: decoder)
+        let model = NFKMLXPixtral(visionNet: try NFKMLXPixtral.visionNet(directoryURL: directory),
+                                  connector: try NFKMLXPixtral.connector(directoryURL: directory), decoder: decoder,
+                                  tokenizer: try XCTUnwrap(NFKMLXLanguage.releaseTokenizer(inDirectory: directory)),
+                                  endTokens: [2], processor: NFKMLXPixtralImageProcessor())
+        model.releaseDirectoryURL = directory
+        model.releaseTemplate = NFKMLXVisionTemplate(directoryURL: directory)
+        try assertTheModelCallsTheWeatherTool(model.inferenceBackend(), name: "pixtral-12b",
                                               parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 128])
     }
 

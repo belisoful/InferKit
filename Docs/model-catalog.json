@@ -40286,6 +40286,66 @@
           "title" : "Conversation key"
         },
         {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the calls are read as Pixtral writes them, \"mistral\".",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
           "key" : "adapterStrengths",
           "kind" : "number-list",
@@ -40364,6 +40424,7 @@
       ],
       "outputModalities" : [
         "text",
+        "tool-calls",
         "json"
       ],
       "outputs" : [
@@ -40373,6 +40434,20 @@
           "required" : true,
           "title" : "Reply",
           "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -40403,14 +40478,14 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "Pixtral 12B, a 2D-rotary vision encoder and a Mistral NeMo decoder answering a question about an image.",
+      "summary" : "Pixtral 12B, a 2D-rotary vision encoder and a Mistral NeMo decoder answering a question about an image and calling tools.",
       "tasks" : [
         "vision-question-answering"
       ],
       "variants" : [
         {
           "displayName" : "Pixtral 12B",
-          "downloadBytes" : 25375056687,
+          "downloadBytes" : 25375058066,
           "id" : "pixtral-12b",
           "isDefault" : true,
           "memoryFacts" : {
@@ -40480,6 +40555,12 @@
                 "optional" : true,
                 "path" : "added_tokens.json",
                 "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1379,
+                "optional" : true,
+                "path" : "chat_template.json",
+                "role" : "config"
               },
               {
                 "optional" : true,

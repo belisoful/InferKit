@@ -152,7 +152,7 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - The backend writes the Hermes calls under `NFKOutputToolCalls`, the turn to append under
   `NFKOutputAssistantMessage`, and `tool_calls` under `NFKOutputFinishReason`. A tool request stops at the
   generation config's ids, and `tokenCount` counts the declarations. Kept conversations and image digests work
-  in a tool conversation. Pixtral and SmolVLM2, whose templates render no tools, declare neither tool key.
+  in a tool conversation. SmolVLM2, whose template renders no tools, declares neither tool key.
 - The four Qwen3-VL catalog entries declare the tool options and outputs.
 
 #### Mistral Small 3 calls tools
@@ -169,6 +169,24 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `NFKOutputToolCalls`, and `NFKOutputAssistantMessage` only where its release's template renders tools, or
   has no release template. Qwen1.5-MoE-A2.7B, Mixtral 8x7B Instruct v0.1, and SmolLM2 135M Instruct (GGUF)
   render none, so their backends and catalog entries no longer offer tools.
+
+#### Pixtral 12B calls tools
+
+- Pixtral 12B's chat template renders no tools, and its tools are encoded by `mistral_common`'s v3 instruct
+  tokenizer. `NFKMLXVisionChatBackend` renders a tool request on that release through
+  `NFKMLXToolCalling.mistralV3ToolTemplate`, written to the v3 encoding: the system turns joined before the last
+  run of user turns, the declarations in `[AVAILABLE_TOOLS]` before that run, calls after `[TOOL_CALLS]`, and each
+  answer in `[TOOL_RESULTS]` as `{"content", "call_id"}`. A picture keeps its place in its turn. The rendered
+  text, and the ids the release's tokenizer reads it as, match `mistral_common`'s.
+- The calls come back through `NFKMLXToolCallFormat.mistral` under `NFKOutputToolCalls`, with the turn to append
+  under `NFKOutputAssistantMessage` and `tool_calls` under `NFKOutputFinishReason`. The catalog entry declares the
+  tool options and outputs.
+- A Pixtral conversation ends each assistant turn with `</s>`, which the release's template writes through
+  `eos_token`.
+- A Pixtral 12B built from its release renders conversations. The release keeps its chat template only in
+  `chat_template.json`, which the template reader now reads after `chat_template.jinja` and
+  `tokenizer_config.json`, and which the download now fetches. Before, every conversation was refused for a
+  missing template.
 
 #### Phi-4-multimodal calls tools
 

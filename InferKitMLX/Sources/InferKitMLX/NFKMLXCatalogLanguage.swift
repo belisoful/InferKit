@@ -1211,12 +1211,13 @@ extension NFKMLXCatalogLanguage {
     /// its release's chat template renders them.
     private static func visionChatEntry(_ release: NFKMLXLanguageRelease, summary: String, files: [NFKModelFile],
                                            residencies: [String] = [NFKModelResidencyResident],
-                                           callsTools: Bool = false) -> NFKMLXCatalogEntry {
+                                           callsTools: Bool = false, toolCallFormatHelp: String? = nil) -> NFKMLXCatalogEntry {
         NFKMLXCatalogEntry(identifier: release.name, displayName: release.displayName, family: release.family,
                            summary: summary, registryName: release.name, tasks: [NFKModelTaskVisionQuestionAnswering],
                            inputs: visionChatInputs,
                            outputs: (callsTools ? toolCallingOutputs : [textOutput]) + [usageOutput, finishReasonOutput],
-                           parameters: visionChatOptions + (callsTools ? [toolsOption(), toolCallFormatOption()] : []),
+                           parameters: visionChatOptions
+                               + (callsTools ? [toolsOption(), toolCallFormatHelp.map(toolCallFormatOption(help:)) ?? toolCallFormatOption()] : []),
                            variants: [variant(release, files: files)],
                            license: license(release.repository), residencies: residencies)
     }
@@ -1261,14 +1262,19 @@ extension NFKMLXCatalogLanguage {
         return entry
     }
 
+    /// The release's template renders no tools, so a tool request renders through the built-in Mistral v3
+    /// template and the backend reads the calls in its syntax by default.
+    private static let pixtralToolCallFormatHelp =
+        "The syntax the model writes a tool call in. Without it the calls are read as Pixtral writes them, \"mistral\"."
+
     fileprivate static var pixtralEntry: NFKMLXCatalogEntry {
         var entry = visionChatEntry(
             NFKMLXLanguageRelease(name: NFKMLXPixtral.modelName, displayName: "Pixtral 12B",
                                   repository: "mistral-experimental/pixtral-12b", family: "pixtral"),
-            summary: "Pixtral 12B, a 2D-rotary vision encoder and a Mistral NeMo decoder answering a question about an image.",
+            summary: "Pixtral 12B, a 2D-rotary vision encoder and a Mistral NeMo decoder answering a question about an image and calling tools.",
             files: releaseFiles(required: NFKMLXPixtral.requiredFiles, optional: NFKMLXPixtral.optionalFiles,
                                 weights: NFKMLXPixtral.weightFiles),
-            residencies: streamedResidencies)
+            residencies: streamedResidencies, callsTools: true, toolCallFormatHelp: pixtralToolCallFormatHelp)
         // The release's former name, which adapters trained before the move name as their base.
         entry.takesAdapters(trainedOn: ["mistral-experimental/pixtral-12b", "mistral-community/pixtral-12b"])
         return entry

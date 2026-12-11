@@ -85,23 +85,24 @@ extension NFKMLXVisionChatModel {
     }
 }
 
-/// A release's chat template and the begin-of-sequence marker it writes through `bos_token`.
+/// A release's chat template and the markers it writes through `bos_token` and `eos_token`.
 struct NFKMLXVisionTemplate {
     let source: String
     let beginToken: String
+    let endToken: String
 
-    init(source: String, beginToken: String = "") {
+    init(source: String, beginToken: String = "", endToken: String = "") {
         self.source = source
         self.beginToken = beginToken
+        self.endToken = endToken
     }
 
     /// The template `directoryURL` ships, or nil where it ships none.
     init?(directoryURL: URL) {
-        guard case .jinja(let source, let begin, _) = NFKMLXLanguage.releaseChatTemplate(inDirectory: directoryURL) else {
+        guard case .jinja(let source, let begin, let end) = NFKMLXLanguage.releaseChatTemplate(inDirectory: directoryURL) else {
             return nil
         }
-        self.source = source
-        beginToken = begin
+        self.init(source: source, beginToken: begin, endToken: end)
     }
 }
 
@@ -131,18 +132,18 @@ enum NFKMLXVisionPrompt {
         return counts
     }
 
-    /// The conversation rendered through `model`'s chat template with each message's images as image parts
-    /// before its text, then each image's marker replaced by the image's expansion, as the release's
-    /// processor does.
+    /// The conversation rendered through `chosen`, or `model`'s chat template where it is nil, with each
+    /// message's images as image parts before its text, then each image's marker replaced by the image's
+    /// expansion, as the release's processor does.
     ///
     /// @discussion The messages are first prepared as ``NFKMLXToolCalling/templateMessages(_:format:source:)``
     /// prepares them, so an assistant turn's `tool_calls` and each `tool` answer reach the template in the shape
     /// it reads. `tools` are the declarations the template renders. A tool format that splits a turn in two
     /// leaves the images no message to belong to, so a conversation with images is refused there.
     static func render(_ messages: [[String: Any]], images: [NFKMLXVisionImage], model: NFKMLXVisionChatModel,
-                       tools: [[String: Any]]? = nil, toolCallFormat: NFKMLXToolCallFormat? = nil,
-                       source: String = "") throws -> String {
-        guard let template = model.chatTemplate else {
+                       template chosen: NFKMLXVisionTemplate? = nil, tools: [[String: Any]]? = nil,
+                       toolCallFormat: NFKMLXToolCallFormat? = nil, source: String = "") throws -> String {
+        guard let template = chosen ?? model.chatTemplate else {
             throw NFKMLXError.unsupportedConfiguration("the release ships no chat template to render a conversation with")
         }
         let counts = try imageCounts(of: messages, total: images.count)
@@ -162,7 +163,8 @@ enum NFKMLXVisionPrompt {
             return withParts
         }
         let rendered = try NFKMLXChatTemplateRenderer.render(template.source, messages: parted,
-                                                             bosToken: template.beginToken, tools: tools)
+                                                             bosToken: template.beginToken,
+                                                             eosToken: template.endToken, tools: tools)
         let pieces = rendered.components(separatedBy: model.chatImageMarker)
         guard pieces.count == images.count + 1 else {
             throw NFKMLXError.unsupportedConfiguration(

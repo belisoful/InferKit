@@ -24,7 +24,8 @@ import InferKit
 /// - ``gemma``: `<|tool_call>call:name{key:<|"|>value<|"|>}<tool_call|>`, Gemma 4.
 /// - ``harmony``: a `commentary` message addressed `to=functions.name`, gpt-oss.
 /// - ``deepSeek``: the `<｜tool▁call▁begin｜>` blocks of DeepSeek V3 and later.
-/// - ``mistral``: `[TOOL_CALLS]` followed by a JSON list, or by `name[ARGS]{…}`, Mistral Small 3.
+/// - ``mistral``: `[TOOL_CALLS]` followed by a JSON list, or by `name[ARGS]{…}`, Mistral Small 3 and
+///   Pixtral 12B.
 /// - ``granite``: `<|tool_call|>` followed by a JSON list, Granite 3.
 /// - ``llama``: a bare `{"name": …, "parameters": {…}}` reply, Llama 3.1 and later.
 /// - ``nemotron``: `<TOOLCALL>[{"name": …, "arguments": {…}}]</TOOLCALL>`, Nemotron Nano 2.
@@ -615,6 +616,140 @@ enum NFKMLXToolCalling {
         return .jinja(template: mistralToolTemplate, bosToken: bosToken, eosToken: eosToken)
     }
 
+    /// The template a Mistral release reads tools through, written to `mistral_common`'s v3 instruct
+    /// encoding (Pixtral's tekken): the system turns joined by a blank line before the text of the last run
+    /// of user turns, the declarations in `[AVAILABLE_TOOLS]` before that run, consecutive user turns in one
+    /// `[INST]` with a blank line between adjacent texts, an empty user turn first where the conversation
+    /// opens on another role, each call list after `[TOOL_CALLS]` as `{"name", "arguments", "id"}` objects,
+    /// and each answer in `[TOOL_RESULTS]` as `{"content", "call_id"}` with its content read as JSON where it
+    /// is JSON. An image part writes `[IMG]`, which the vision prompt replaces with the image's expansion.
+    static let mistralV3ToolTemplate = #"""
+        {%- set ns = namespace(system='', last_user=-1, opens_on_user=false, seen=false, text=false, calls=0) %}
+        {%- for message in messages %}
+            {%- if message.role == 'system' %}
+                {%- if message.content %}
+                    {%- if ns.system %}
+                        {%- set ns.system = ns.system + '\n\n' %}
+                    {%- endif %}
+                    {%- set ns.system = ns.system + message.content %}
+                {%- endif %}
+            {%- else %}
+                {%- if not ns.seen %}
+                    {%- set ns.opens_on_user = message.role == 'user' %}
+                    {%- set ns.seen = true %}
+                {%- endif %}
+                {%- if message.role == 'user' and (loop.first or messages[loop.index0 - 1].role != 'user') %}
+                    {%- set ns.last_user = loop.index0 %}
+                {%- endif %}
+            {%- endif %}
+        {%- endfor %}
+        {{- bos_token }}
+        {%- if not ns.opens_on_user %}
+            {%- if tools and ns.last_user == -1 %}
+                {{- '[AVAILABLE_TOOLS]' + (tools | tojson) + '[/AVAILABLE_TOOLS]' }}
+            {%- endif %}
+            {{- '[INST]' }}
+            {%- if ns.last_user == -1 and ns.system %}
+                {{- ns.system + '\n\n' }}
+            {%- endif %}
+            {{- '[/INST]' }}
+        {%- endif %}
+        {%- for message in messages %}
+            {%- set opens = loop.first or messages[loop.index0 - 1].role != message.role %}
+            {%- set closes = loop.last or messages[loop.index0 + 1].role != message.role %}
+            {%- if message.role == 'user' %}
+                {%- if opens %}
+                    {%- if tools and loop.index0 == ns.last_user %}
+                        {{- '[AVAILABLE_TOOLS]' + (tools | tojson) + '[/AVAILABLE_TOOLS]' }}
+                    {%- endif %}
+                    {{- '[INST]' }}
+                    {%- if loop.index0 == ns.last_user and ns.system %}
+                        {{- ns.system + '\n\n' }}
+                    {%- endif %}
+                    {%- set ns.text = false %}
+                {%- endif %}
+                {%- if message.content is string %}
+                    {%- if message.content %}
+                        {%- if ns.text %}
+                            {{- '\n\n' }}
+                        {%- endif %}
+                        {{- message.content }}
+                        {%- set ns.text = true %}
+                    {%- endif %}
+                {%- else %}
+                    {%- for part in message.content %}
+                        {%- if part.type == 'image' %}
+                            {{- '[IMG]' }}
+                            {%- set ns.text = false %}
+                        {%- elif part.text %}
+                            {%- if ns.text %}
+                                {{- '\n\n' }}
+                            {%- endif %}
+                            {{- part.text }}
+                            {%- set ns.text = true %}
+                        {%- endif %}
+                    {%- endfor %}
+                {%- endif %}
+                {%- if closes %}
+                    {{- '[/INST]' }}
+                {%- endif %}
+            {%- elif message.role == 'assistant' %}
+                {%- if opens %}
+                    {%- set ns.text = false %}
+                    {%- set ns.calls = 0 %}
+                {%- endif %}
+                {%- if message.content %}
+                    {%- if ns.text %}
+                        {{- '\n\n' }}
+                    {%- endif %}
+                    {%- if closes %}
+                        {{- message.content.rstrip(' ') }}
+                    {%- else %}
+                        {{- message.content }}
+                    {%- endif %}
+                    {%- set ns.text = true %}
+                {%- endif %}
+                {%- for call in message.tool_calls or [] %}
+                    {%- if ns.calls == 0 %}
+                        {{- '[TOOL_CALLS][' }}
+                    {%- else %}
+                        {{- ', ' }}
+                    {%- endif %}
+                    {%- set arguments = call.function.arguments %}
+                    {{- '{"name": ' + (call.function.name | tojson) + ', "arguments": ' }}
+                    {%- if arguments is string and not arguments %}
+                        {{- '{}' }}
+                    {%- else %}
+                        {{- arguments | tojson }}
+                    {%- endif %}
+                    {%- if call.id and call.id != 'null' %}
+                        {{- ', "id": ' + (call.id | tojson) }}
+                    {%- endif %}
+                    {{- '}' }}
+                    {%- set ns.calls = ns.calls + 1 %}
+                {%- endfor %}
+                {%- if closes %}
+                    {%- if ns.calls > 0 %}
+                        {{- ']' }}
+                    {%- endif %}
+                    {{- eos_token }}
+                {%- endif %}
+            {%- elif message.role == 'tool' %}
+                {{- '[TOOL_RESULTS]{"content": ' + (message.mistral_content | tojson) + ', "call_id": '
+                    + (message.tool_call_id | tojson) + '}[/TOOL_RESULTS]' }}
+            {%- endif %}
+        {%- endfor %}
+        """#
+
+    /// Whether a release's own template is a Mistral instruct template before v7 (`[INST]` without
+    /// `[SYSTEM_PROMPT]`) that renders no tools while its vocabulary holds the tool tokens: Pixtral 12B, whose
+    /// tools `mistral_common` encodes in its v3 form.
+    static func takesMistralV3ToolTemplate(_ template: String, specialTokens: [String: Int]) -> Bool {
+        template.contains("[INST]") && !template.contains("[SYSTEM_PROMPT]")
+            && NFKMLXToolCallFormat.detected(inChatTemplate: template) == nil
+            && ["[AVAILABLE_TOOLS]", "[TOOL_CALLS]", "[TOOL_RESULTS]"].allSatisfy { specialTokens[$0] != nil }
+    }
+
     /// The id a Mistral release reads for a call: nine letters and digits, the last nine of the id's own,
     /// padded with leading zeros where it has fewer. A call and its answer map to the same id.
     static func mistralCallIdentifier(_ identifier: String) -> String {
@@ -683,7 +818,8 @@ enum NFKMLXToolCalling {
     /// `reasoning_content` and, without content, `thinking`, which gpt-oss reads. harmony renders
     /// one call per assistant message, so a turn with several becomes one message per call, each
     /// followed by its answer. The ``NFKMLXToolCallFormat/mistral`` format takes each id through
-    /// ``mistralCallIdentifier(_:)``.
+    /// ``mistralCallIdentifier(_:)`` and gives each answer its content as JSON under `mistral_content`,
+    /// which ``mistralV3ToolTemplate`` writes.
     static func templateMessages(_ messages: [[String: Any]], format: NFKMLXToolCallFormat?,
                                  source: String) -> [[String: Any]] {
         let prepared = preparedMessages(messages, format: format, source: source)
@@ -694,6 +830,12 @@ enum NFKMLXToolCalling {
         var mapped = message
         if let identifier = message["tool_call_id"] as? String {
             mapped["tool_call_id"] = mistralCallIdentifier(identifier)
+        }
+        if message["role"] as? String == "tool" {
+            // The v3 template writes the answer as `mistral_common` does: an empty answer as `{}`, and one
+            // that is JSON as that value.
+            let content = message["content"] as? String ?? ""
+            mapped["mistral_content"] = NFKJinjaOrderedJSON.parse(content.isEmpty ? "{}" : content) ?? content
         }
         if let calls = message["tool_calls"] as? [[String: Any]] {
             mapped["tool_calls"] = calls.map { call in
