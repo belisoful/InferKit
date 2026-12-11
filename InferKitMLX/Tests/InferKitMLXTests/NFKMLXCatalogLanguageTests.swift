@@ -161,7 +161,8 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
     // Their publishers' later commits change a tokenizer or a chat template the loaders read, so the catalog and
     // the download factories read the measured commits.
     func testGemma4AndQwen4ExpReadTheirMeasuredCommits() throws {
-        for name in ["gemma-4-e2b-it", "gemma-4-e4b-it", "gemma-4-12b-it", NFKMLXGemmaLanguage.gemmaMultimodalModelName] {
+        for name in ["gemma-4-e2b-it", "gemma-4-e4b-it", "gemma-4-12b-it", "gemma-4-26b-a4b-it", "gemma-4-31b-it",
+                     NFKMLXGemmaLanguage.gemmaMultimodalModelName] {
             for variant in try descriptor(name).variants {
                 let source = try XCTUnwrap(variant.source, name)
                 let repository = try XCTUnwrap(source.repository, name)
@@ -171,7 +172,7 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
                                repository)
             }
         }
-        XCTAssertNil(NFKMLXGemmaLanguage.downloadRevision(repo: "google/gemma-4-31B-it", revision: nil))
+        XCTAssertNil(NFKMLXGemmaLanguage.downloadRevision(repo: "google/gemma-3-4b-it", revision: nil))
         XCTAssertEqual(NFKMLXGemmaLanguage.downloadRevision(repo: "google/gemma-4-E2B-it", revision: "main"), "main")
 
         let qwen = try XCTUnwrap(try descriptor(NFKMLXQwen4Exp.modelName).defaultVariant?.source)

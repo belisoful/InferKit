@@ -836,15 +836,18 @@ public extension NFKMLXGemmaLanguage {
     internal static let weightFiles = ["model.safetensors.index.json", "model.safetensors"]
 
     /// The commits the Gemma 4 and MedGemma 2 releases were measured at, by repository: the Gemma 4 E2B,
-    /// E4B, and 12B, and the MedGemma 2 E4B and 26B-A4B.
+    /// E4B, 12B, 26B-A4B, and 31B, and the MedGemma 2 E4B and 26B-A4B.
     ///
     /// @discussion A download that names no revision of one of these repositories reads the commit
-    /// listed here. Each Gemma 4 commit is the one whose `tokenizer.json` drops the merges that built
-    /// Google's glitch tokens. Introduced in InferKit 0.4.0.
+    /// listed here. The Gemma 4 E2B, E4B, and 12B commits are the ones whose `tokenizer.json` drops the
+    /// merges that built Google's glitch tokens. The 26B-A4B and 31B commits are the ones their picture
+    /// records were measured at. Introduced in InferKit 0.4.0.
     @objc static let measuredRevisions: [String: String] = [
         "google/gemma-4-E2B-it": "4adf15748de9e1a0097b6274cee9c15836c41c37",
         "google/gemma-4-E4B-it": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
         "google/gemma-4-12B-it": "43c9d014b231474fa7212dbb48a762566c2b255d",
+        "google/gemma-4-26B-A4B-it": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
+        "google/gemma-4-31B-it": "842da3794eaa0b77d5f08bae87a17459d91ff475",
         "google/medgemma-2-E4B-it": "394ee9f08c07a240872abc64a7b63e0bb8cbc13b",
         "google/medgemma-2-26B-A4B-it": "7b3cfd24a9016d61812993108993b225c840f38e",
     ]

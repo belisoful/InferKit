@@ -1612,14 +1612,14 @@ extension NFKMLXCatalogMeasurements {
     private static let measuredFiles109: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "google/gemma-4-12B-it", revision: "43c9d014b231474fa7212dbb48a762566c2b255d", path: "tokenizer.json", bytes: 32157161, sha256: "9788bdb6a021b3170357cd3587b5d622b1177561ad3c5bf43d73728fd71aeacb"),
         NFKMLXMeasuredFile(location: "google/gemma-4-12B-it", revision: "43c9d014b231474fa7212dbb48a762566c2b255d", path: "tokenizer_config.json", bytes: 3089, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: nil, path: "chat_template.jinja", bytes: 18683, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: nil, path: "config.json", bytes: 3815, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: nil, path: "model.safetensors.index.json", bytes: 103196, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: nil, path: "tokenizer.json", bytes: 32169626, sha256: "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"),
-        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: nil, path: "tokenizer_config.json", bytes: 3082, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-31B-it", revision: nil, path: "chat_template.jinja", bytes: 18683, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-31B-it", revision: nil, path: "config.json", bytes: 4621, sha256: nil),
-        NFKMLXMeasuredFile(location: "google/gemma-4-31B-it", revision: nil, path: "model.safetensors.index.json", bytes: 120246, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", path: "chat_template.jinja", bytes: 18683, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", path: "config.json", bytes: 3815, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", path: "model.safetensors.index.json", bytes: 103196, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", path: "tokenizer.json", bytes: 32169626, sha256: "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f"),
+        NFKMLXMeasuredFile(location: "google/gemma-4-26B-A4B-it", revision: "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", path: "tokenizer_config.json", bytes: 3082, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-31B-it", revision: "842da3794eaa0b77d5f08bae87a17459d91ff475", path: "chat_template.jinja", bytes: 18683, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-31B-it", revision: "842da3794eaa0b77d5f08bae87a17459d91ff475", path: "config.json", bytes: 4621, sha256: nil),
+        NFKMLXMeasuredFile(location: "google/gemma-4-31B-it", revision: "842da3794eaa0b77d5f08bae87a17459d91ff475", path: "model.safetensors.index.json", bytes: 120246, sha256: nil),
     ]
 
     private static let measuredFiles110: [NFKMLXMeasuredFile] = [

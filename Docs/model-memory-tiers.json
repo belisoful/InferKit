@@ -493,6 +493,24 @@
       "24" : "streamed 18954981128 refused",
       "32" : "resident 18116729812 fits"
     },
+    "gemma4-multimodal/gemma-4-12b-it" : {
+      "8" : "resident 47838920896 refused",
+      "16" : "resident 47838920896 refused",
+      "24" : "resident 47838920896 refused",
+      "32" : "resident 47838920896 refused"
+    },
+    "gemma4-multimodal/gemma-4-26b-a4b-it" : {
+      "8" : "resident 103223744824 refused",
+      "16" : "resident 103223744824 refused",
+      "24" : "resident 103223744824 refused",
+      "32" : "resident 103223744824 refused"
+    },
+    "gemma4-multimodal/gemma-4-31b-it" : {
+      "8" : "resident 125092355504 refused",
+      "16" : "resident 125092355504 refused",
+      "24" : "resident 125092355504 refused",
+      "32" : "resident 125092355504 refused"
+    },
     "gemma4-multimodal/gemma-4-e2b-it" : {
       "8" : "resident 28316141452 refused",
       "16" : "resident 28316141452 refused",

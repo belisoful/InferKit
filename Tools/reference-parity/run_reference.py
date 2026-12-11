@@ -10592,7 +10592,7 @@ def run_gemma4_assistant_real(image, checkpoint):
         "round_proposals": proposals.contiguous(),
     })
     globals()["_extra"] = first_call
-    return first_call["draft_logits"]
+    return first_call["draft_logits"].clone()
 
 
 def run_gemma4_audio_real(image, checkpoint):

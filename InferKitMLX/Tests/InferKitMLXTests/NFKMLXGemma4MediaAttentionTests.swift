@@ -48,6 +48,7 @@ final class NFKMLXGemma4MediaAttentionTests: XCTestCase {
 
     // Six positions, a three-token picture at 1 ... 3, and a window of 2: the sliding layers see a picture past
     // their window only under the unified release's attention, and the full layers see one at all only there.
+    // The release's window bounds earlier positions only, so a picture position sees every later one.
     func testThePictureMasksFollowTheReleasesAttention() throws {
         try requireMLXRuntime()
         let blocks = [-1, 0, 0, 0, -1, -1]
@@ -67,7 +68,7 @@ final class NFKMLXGemma4MediaAttentionTests: XCTestCase {
         XCTAssertFalse(sliding.full[1][3], "a full layer stays causal")
         XCTAssertTrue(sliding.sliding[1][2])
         XCTAssertTrue(sliding.sliding[2][3])
-        XCTAssertFalse(sliding.sliding[1][3], "inside the window only")
+        XCTAssertTrue(sliding.sliding[1][3], "the window bounds earlier positions only")
         XCTAssertFalse(sliding.sliding[3][1])
 
         XCTAssertTrue(unified.full[1][3])

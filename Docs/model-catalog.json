@@ -15854,9 +15854,9 @@
             ],
             "kind" : "huggingface",
             "layout" : "directory",
-            "measuredRevision" : "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
             "repository" : "google/gemma-4-26B-A4B-it",
-            "requiresConversion" : false
+            "requiresConversion" : false,
+            "revision" : "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
           }
         }
       ]
@@ -16401,9 +16401,9 @@
             ],
             "kind" : "huggingface",
             "layout" : "directory",
-            "measuredRevision" : "842da3794eaa0b77d5f08bae87a17459d91ff475",
             "repository" : "google/gemma-4-31B-it",
-            "requiresConversion" : false
+            "requiresConversion" : false,
+            "revision" : "842da3794eaa0b77d5f08bae87a17459d91ff475"
           }
         }
       ]
@@ -17829,9 +17829,31 @@
         },
         {
           "displayName" : "Gemma 4 12B IT",
+          "downloadBytes" : 23951732764,
           "id" : "gemma-4-12b-it",
           "isDefault" : false,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 23919460448,
+                  "checkpoint" : 23919460448,
+                  "float32" : 47838920896
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ],
+            "vocabularySize" : 262144
+          },
+          "minimumMemoryBytes" : 61333986109,
+          "parameterCount" : 11959730224,
+          "peakBytes" : 47838920896,
+          "precision" : "bfloat16",
           "registryName" : "gemma4-multimodal",
+          "residentBytes" : 47838920896,
           "source" : {
             "files" : [
               {
@@ -17881,9 +17903,31 @@
         },
         {
           "displayName" : "Gemma 4 26B-A4B IT",
+          "downloadBytes" : 51644308318,
           "id" : "gemma-4-26b-a4b-it",
           "isDefault" : false,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 51611872412,
+                  "checkpoint" : 51611872412,
+                  "float32" : 103223744824
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ],
+            "vocabularySize" : 262144
+          },
+          "minimumMemoryBytes" : 126492602495,
+          "parameterCount" : 25805936206,
+          "peakBytes" : 103223744824,
+          "precision" : "bfloat16",
           "registryName" : "gemma4-multimodal",
+          "residentBytes" : 103223744824,
           "source" : {
             "files" : [
               {
@@ -17926,14 +17970,37 @@
             "kind" : "huggingface",
             "layout" : "directory",
             "repository" : "google/gemma-4-26B-A4B-it",
-            "requiresConversion" : false
+            "requiresConversion" : false,
+            "revision" : "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
           }
         },
         {
           "displayName" : "Gemma 4 31B IT",
+          "downloadBytes" : 62578654506,
           "id" : "gemma-4-31b-it",
           "isDefault" : false,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 62546177752,
+                  "checkpoint" : 62546177752,
+                  "float32" : 125092355504
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ],
+            "vocabularySize" : 262144
+          },
+          "minimumMemoryBytes" : 152220379765,
+          "parameterCount" : 31273088876,
+          "peakBytes" : 125092355504,
+          "precision" : "bfloat16",
           "registryName" : "gemma4-multimodal",
+          "residentBytes" : 125092355504,
           "source" : {
             "files" : [
               {
@@ -17976,7 +18043,8 @@
             "kind" : "huggingface",
             "layout" : "directory",
             "repository" : "google/gemma-4-31B-it",
-            "requiresConversion" : false
+            "requiresConversion" : false,
+            "revision" : "842da3794eaa0b77d5f08bae87a17459d91ff475"
           }
         },
         {
