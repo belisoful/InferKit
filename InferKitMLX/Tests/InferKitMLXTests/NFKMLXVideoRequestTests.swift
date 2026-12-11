@@ -182,9 +182,12 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         XCTAssertGreaterThan(NFKMLXWanDancerGenerator.globalFrameRate(featureFrames: 75), 0)
         // `featureRows` makes one row per frame of the power spectrogram of the track resampled to 15360 Hz
         // (the mel, decibel, and onset stages keep the count, and it preconditions that the other features
-        // agree), so the framing of the resampled track fixes the count the refusal reads.
-        for rate in [15360, 22050, 44100] {
-            let samples = rate / 2 + 1
+        // agree), so the framing of the resampled track fixes the count the refusal reads. The resampler cuts or
+        // pads to ceil(samples · 15360 / rate), so each length leaves a fraction to round up. 16 and 48 kHz reduce
+        // to 24/25 and 8/25, whose 501-tap filters design in milliseconds; 22.05 and 44.1 kHz reduce to x/735,
+        // whose 14,701-tap Kaiser design alone takes about 120 ms unoptimized.
+        for rate in [15360, 16000, 48000] {
+            let samples = rate / 8 + 1
             let tone = (0 ..< samples).map { 0.3 * sin(Double($0) * 2 * .pi * 220 / Double(rate)) }
             let resampled = NFKMLXWanDancerMusic.resampled(tone, from: rate, to: NFKMLXWanDancerMusic.sampleRate)
             let frames = NFKMLXWanDancerMusic.centeredFrames(resampled, fftSize: NFKMLXWanDancerMusic.fftSize,
@@ -306,7 +309,7 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         assertRefuses(try NFKMLXWanFunGenerator.sourceIndices(count: 8, sourceRate: 30, frames: 5, framesPerSecond: 16),
                       mentioning: "the clip needs 5")
         try requireMLXRuntime()
-        let url = try countingClip(5, framesPerSecond: 30)
+        let url = try countingClip(6, framesPerSecond: 30)
         defer { try? FileManager.default.removeItem(at: url) }
         let partial = try NFKMLXWanFunGenerator.preparedVideo(at: url, frames: 3, framesPerSecond: 16, width: 16, height: 16)
         let whole = try NFKMLXWanFunGenerator.preparedVideo(try NFKMLXVideoFile.read(url), frames: 3, framesPerSecond: 16,
