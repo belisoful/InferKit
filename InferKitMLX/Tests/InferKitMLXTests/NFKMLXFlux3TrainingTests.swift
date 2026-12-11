@@ -47,11 +47,13 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         return try MLX.loadArrays(url: URL(fileURLWithPath: path))
     }
 
+    private func section(_ prefix: String, of record: [String: MLXArray]) -> [(String, MLXArray)] {
+        record.compactMap { key, value in key.hasPrefix(prefix) ? (String(key.dropFirst(prefix.count)), value) : nil }
+    }
+
     private func baseNetwork(_ record: [String: MLXArray]) throws -> NFKMLXFlux3TransformerNet {
         let net = NFKMLXFlux3TransformerNet(baseGeometry)
-        try NFKMLXWeights.apply(record.compactMap { key, value in
-            key.hasPrefix("w::") ? (String(key.dropFirst(3)), value) : nil
-        }, to: net, verifyShapes: true)
+        try NFKMLXWeights.apply(section("w::", of: record), to: net, verifyShapes: true)
         return net
     }
 
@@ -77,12 +79,11 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         let sigma = NFKMLXFlux3Objective.sigmas(uniform: try value("u"))
         XCTAssertEqual(sigma.asArray(Float.self), try value("sigma").asArray(Float.self))
 
-        let net = try baseNetwork(record)
+        let net = NFKMLXFlux3TransformerNet(baseGeometry)
         let adapted = try NFKMLXLoRA.apply(to: net, rank: 2, alpha: 4) { path, _ in NFKMLXFlux3Trainable.targets(path) }
-        let adapterKeys = record.keys.filter { $0.hasPrefix("lora::") }
-        XCTAssertEqual(adapted * 2, adapterKeys.count, "one adapter per targeted projection")
-        try NFKMLXWeights.apply(adapterKeys.map { (String($0.dropFirst("lora::".count)), record[$0]!) }, to: net,
-                                verifyShapes: true)
+        let adapterWeights = section("lora::", of: record)
+        XCTAssertEqual(adapted * 2, adapterWeights.count, "one adapter per targeted projection")
+        try NFKMLXWeights.apply(section("w::", of: record) + adapterWeights, to: net, verifyShapes: true)
 
         let (latents, text, noise) = (try value("latents"), try value("text"), try value("noise"))
         let prediction = net(try value("noisy"), encoderHidden: text, timestep: sigma,
@@ -100,7 +101,7 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         for recomputes in [false, true] {
             net.recomputesBlocksInBackward = recomputes
             let gradients = valueAndGrad(model: net) { net, _ in [loss(net)] }(net, []).1.flattened()
-            XCTAssertEqual(gradients.count, adapterKeys.count)
+            XCTAssertEqual(gradients.count, adapterWeights.count)
             for (key, gradient) in gradients {
                 // The reference leaves the reference-mode blocks' adapters, which this batch never reaches,
                 // without a gradient.
