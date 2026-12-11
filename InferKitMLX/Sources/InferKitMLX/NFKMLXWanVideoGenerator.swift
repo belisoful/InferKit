@@ -195,9 +195,9 @@ final class NFKWanTextStage {
 
     /// The ``features(_:)`` of each prompt, throwing the first failed read of a streamed umT5 block.
     func verifiedFeatures(_ prompts: [NFKMLXT5Prompt]) throws -> [MLXArray] {
-        let features = prompts.map { features($0) }
+        let encoded = prompts.map { features($0) }
         try encoder.verifyStream()
-        return features
+        return encoded
     }
 }
 
