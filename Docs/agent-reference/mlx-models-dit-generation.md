@@ -1771,7 +1771,8 @@ arithmetic as before.
   `norm_k` under `_keep_in_fp32_modules`, and the attention processor widens the queries and keys before the
   norm, so a bfloat16 norm weight already runs in float32 arithmetic. A bf16 oracle cast with `.to()` warns
   about those modules and still records the same bytes as one that keeps them at float32
-  (`flux3_bf16`, sha256 5a6d167b).
+  (`flux3_bf16`, sha256 5a6d167b). Held to that record, the bf16 transformer is bit-exact with and without the
+  references.
 
   Reference parity against diffusers at a tiny random configuration: velocity 0.9999999999999954 with two
   references, 0.9999999999999933 without them, and the CFG base built from the same weights
@@ -1820,8 +1821,9 @@ arithmetic as before.
   (`NFKMLXFlux3.fineTune`, through `NFKMLXFineTune.run`). `saveAdapters(of:to:)` writes the trainer's
   `save_lora_weights` layout with its `lora_adapter_metadata`. The distilled release is a flow map, which the
   trainer does not train, so `fineTune` refuses it. Objective parity against the trainer's own functions:
-  `run_reference.py flux3_lora`, `IK_PARITY_FLUX3_LORA` (figures in `Docs/model-parity.md`). A step's memory
-  on the released transformer is unmeasured.
+  `run_reference.py flux3_lora`, `IK_PARITY_FLUX3_LORA`: prediction 0.9999999999999928, loss 4.5289316 against
+  4.5289316, lowest adapter gradient 0.999999999999482, the saved file reloaded to 0.9999999999999928. A step's
+  memory on the released transformer is unmeasured.
 
 - `NFKMLXSD3Pipeline` / `NFKMLXFluxPipeline` — the SD3 and FLUX text-to-image pipeline glue, chaining
   the transformer (denoised over the rectified-flow schedule) and the autoencoder. The caller supplies
