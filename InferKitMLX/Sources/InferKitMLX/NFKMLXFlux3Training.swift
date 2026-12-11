@@ -188,38 +188,40 @@ extension NFKMLXFlux3 {
         let recomputed = net.recomputesBlocksInBackward
         net.recomputesBlocksInBackward = recomputesBlocksInBackward
         defer { net.recomputesBlocksInBackward = recomputed }
-        return try NFKMLXFineTune.run(
-            net,
-            freezing: {
-                switch trainable {
-                case .lora(let rank, let alpha):
-                    try NFKMLXLoRA.apply(to: net, rank: rank, alpha: alpha) { path, _ in
-                        NFKMLXFlux3Trainable.targets(path)
+        return try NFKMLXBlockedAttention.training {
+            try NFKMLXFineTune.run(
+                net,
+                freezing: {
+                    switch trainable {
+                    case .lora(let rank, let alpha):
+                        try NFKMLXLoRA.apply(to: net, rank: rank, alpha: alpha) { path, _ in
+                            NFKMLXFlux3Trainable.targets(path)
+                        }
+                        initializeGaussian(net, rank: rank, key: MLXRandom.key(seed &+ 1))
                     }
-                    initializeGaussian(net, rank: rank, key: MLXRandom.key(seed &+ 1))
-                }
-            },
-            optimizer: optimizer,
-            reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: weightDecay) },
-            referenceSchedule: { .constant },
-            steps: steps,
-            arrays: { step in
-                let batch = examples(step)
-                guard let first = batch.first else { return [] }
-                grid = (first.height, first.width)
-                let latents = MLX.stacked(batch.map(\.latents))
-                let keys = MLXRandom.split(key: key, into: 3)
-                key = keys[0]
-                let sigma = NFKMLXFlux3Objective.sigmas(
-                    uniform: MLXRandom.uniform(low: 0, high: 1, [batch.count], key: keys[1]))
-                return [latents, MLX.stacked(batch.map(\.text)), sigma, MLXRandom.normal(latents.shape, key: keys[2])]
-            },
-            loss: { net, arrays in
-                NFKMLXFlux3Objective.loss(net, latents: arrays[0], text: arrays[1], sigma: arrays[2], noise: arrays[3],
-                                          height: grid.height, width: grid.width)
-            },
-            clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
-            learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed, observer: observer)
+                },
+                optimizer: optimizer,
+                reference: { NFKMLXReferenceOptimizers.adamW(learningRate: learningRate, weightDecay: weightDecay) },
+                referenceSchedule: { .constant },
+                steps: steps,
+                arrays: { step in
+                    let batch = examples(step)
+                    guard let first = batch.first else { return [] }
+                    grid = (first.height, first.width)
+                    let latents = MLX.stacked(batch.map(\.latents))
+                    let keys = MLXRandom.split(key: key, into: 3)
+                    key = keys[0]
+                    let sigma = NFKMLXFlux3Objective.sigmas(
+                        uniform: MLXRandom.uniform(low: 0, high: 1, [batch.count], key: keys[1]))
+                    return [latents, MLX.stacked(batch.map(\.text)), sigma, MLXRandom.normal(latents.shape, key: keys[2])]
+                },
+                loss: { net, arrays in
+                    NFKMLXFlux3Objective.loss(net, latents: arrays[0], text: arrays[1], sigma: arrays[2], noise: arrays[3],
+                                              height: grid.height, width: grid.width)
+                },
+                clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps,
+                learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed, observer: observer)
+        }
     }
 
     /// peft's `init_lora_weights="gaussian"`: every adapter's down projection drawn from a normal of deviation

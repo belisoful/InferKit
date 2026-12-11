@@ -553,6 +553,32 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertLessThan((trained - held).abs().max().item(Float.self), 1e-4, "the saved adapters reload as trained")
     }
 
+    // Docs/examples.md: Fine-tuning FLUX 3 Image Klein on your own images
+    func testExampleFineTuningFlux3OnOwnImages() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let adapters = FileManager.default.temporaryDirectory.appendingPathComponent("flux3-lora-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: adapters) }
+        // A real run builds from the base release with NFKMLXFlux3.network(directoryURL:quantizationBits:) and
+        // makes each example with flux3.trainingExample(image:prompt:); the tiny geometry keeps this free of
+        // downloads.
+        var small = NFKMLXFlux3Configuration.tiny
+        small.flowMap = false
+        let net = NFKMLXFlux3TransformerNet(small)
+        let myImages = [NFKMLXFlux3TrainingExample(latents: MLXRandom.normal([6, 8]), text: MLXRandom.normal([5, 24]),
+                                                   height: 2, width: 3)]
+        let history = try NFKMLXFlux3.fineTune(net, examples: { _ in myImages }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXFlux3.saveAdapters(of: net, to: adapters)
+        XCTAssertEqual(NFKMLXLoRA.adapterArrays(of: net).count, 2 * 6 * 8)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: adapters.path))
+
+        // The distilled release is a flow map, which the trainer does not train.
+        XCTAssertThrowsError(try NFKMLXFlux3.fineTune(NFKMLXFlux3TransformerNet(.tiny), examples: { _ in myImages },
+                                                      steps: 1))
+    }
+
     // Docs/examples.md: Fine-tuning Wan on your own clips
     func testExampleFineTuningWanOnOwnClips() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
