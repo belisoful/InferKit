@@ -232,6 +232,18 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   (`NFKMLXLoadProfile.heldLayerCounts`). Its layer facts wait on a measurement of the gated releases, so the
   memory tiers are unchanged.
 
+#### Wan streams umT5's blocks, so Wan 2.1 T2V 1.3B and 14B and Wan 2.2 TI2V 5B fit a 32 GB Mac
+
+- `NFKMLXWanVideoGenerator` plans umT5's stage with its blocks after block 0 as its layers. Where umT5 does not
+  fit whole, `.automatic` and `.streamed` run it at bfloat16, hold block 0, the embedding, and the blocks that
+  fit, and read the others from the release on every encoding. A streamed encoding computes the held one bit for
+  bit, and a failed block read throws from the call that encoded. `streamedTextEncoderLayerCount` and
+  `streamedTextEncoderBytesPerPass` report the stream. The A14B releases share the loader. A registry load
+  whose umT5 or transformer streams reports the streamed residency.
+- The catalog lists the streamed residency for Wan 2.1 T2V 1.3B and 14B and Wan 2.2 TI2V 5B, and names umT5
+  as a streamed stage of every Wan release with its block 0 held. The three releases move from refused at
+  32 GB to streamed, and Wan 2.2 T2V A14B and I2V A14B fit 16 GB and 24 GB streamed.
+
 #### Z-Image streams its transformer's main layers, so Z-Image and Z-Image-Turbo fit a 32 GB Mac
 
 - The Z-Image transformer streams its 30 main layers the way the SD3 transformer streams its blocks; the

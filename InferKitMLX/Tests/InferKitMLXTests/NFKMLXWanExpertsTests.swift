@@ -208,6 +208,106 @@ final class NFKMLXWanExpertsTests: XCTestCase {
         XCTAssertGreaterThan(cosine(try run(packed), held), 0.999)
     }
 
+    /// The test-dev release with a six-block umT5 in place of its two-block one, so a budget can hold the first
+    /// block after block 0 and stream the rest. Every other component links to the test-dev release.
+    private func streamableTextRelease(_ source: URL) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wan-stream-text-\(UUID().uuidString)", isDirectory: true)
+        let textDirectory = directory.appendingPathComponent("text_encoder")
+        try FileManager.default.createDirectory(at: textDirectory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        for item in try FileManager.default.contentsOfDirectory(atPath: source.path) where item != "text_encoder" {
+            try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent(item),
+                                                       withDestinationURL: source.appendingPathComponent(item))
+        }
+        let configURL = textDirectory.appendingPathComponent("config.json")
+        var config = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: source.appendingPathComponent("text_encoder/config.json"))) as? [String: Any])
+        config["num_layers"] = 6
+        config["d_ff"] = 1024
+        try JSONSerialization.data(withJSONObject: config).write(to: configURL)
+        let configuration = try NFKMLXT5Encoder.configuration(fromHuggingFace: configURL)
+        XCTAssertEqual(configuration.layers, 6)
+        let arrays = NFKMLXT5Encoder.makeNet(configuration).parameters().flattened().enumerated().map { index, entry in
+            (entry.0, (MLXRandom.normal(entry.1.shape, key: MLXRandom.key(UInt64(9 + index))) * 0.05).asType(.bfloat16))
+        }
+        try save(arrays: Dictionary(arrays, uniquingKeysWith: { first, _ in first }),
+                 url: textDirectory.appendingPathComponent("model.safetensors"))
+        return directory
+    }
+
+    /// The text stage the generator weighs for `directory`, umT5 at bfloat16.
+    private func textStage(_ directory: URL) throws -> NFKMLXStageFootprint {
+        let textDirectory = directory.appendingPathComponent("text_encoder")
+        return NFKMLXStageFootprint(
+            bytes: try NFKMLXStageWeights.bytes(inDirectory: textDirectory, holding: .bfloat16),
+            layerBytes: try NFKMLXT5Encoder.footprint(directory: textDirectory, dtype: .bfloat16).layerBytes)
+    }
+
+    private func draw(_ generator: NFKMLXWanVideoGenerator, noise: MLXArray) throws -> MLXArray {
+        generator.steps = 6
+        generator.guidance = 4
+        generator.lowNoiseGuidance = 3
+        return try generator.generate(prompt: prompt, image: nil, lastImage: nil, negativePrompt: negative,
+                                      frames: 9, width: 48, height: 32, seed: 0, noise: noise).latent
+    }
+
+    func testAStreamedUmT5EncodesAndDrawsAsAHeldOne() throws {
+        try requireMLXRuntime()
+        let (source, record) = try release("IK_VAL_WAN22_T2V_A14B_TESTDEV", record: "IK_PARITY_WAN22_T2V_A14B_PIPELINE",
+                                           mode: "wan22_a14b_pipeline")
+        let directory = try streamableTextRelease(source)
+        let held = try NFKMLXWanVideoGenerator.generator(directoryURL: directory, residency: .resident)
+        let streamed = try NFKMLXWanVideoGenerator.generator(directoryURL: directory, residency: .resident,
+                                                             transformerType: nil, streamedTextBlocks: [2, 3, 4, 5])
+        XCTAssertEqual(held.streamedTextEncoderLayerCount, 0)
+        XCTAssertEqual(streamed.streamedTextEncoderLayerCount, 4)
+        let float32Layers = try NFKMLXT5Encoder.footprint(directory: directory.appendingPathComponent("text_encoder"),
+                                                          dtype: .float32).layerBytes
+        XCTAssertTrue(streamed.encodesInFloat32, "the resident plan widens the tiny umT5 to float32")
+        XCTAssertEqual(streamed.streamedTextEncoderBytesPerPass, float32Layers[1...].reduce(0, +))
+        XCTAssertEqual(streamed.streamedLayerCount, 0)
+        XCTAssertEqual(streamed.encodesInFloat32, held.encodesInFloat32)
+        func features(_ generator: NFKMLXWanVideoGenerator) throws -> [MLXArray] {
+            try generator.usingText { try $0.verifiedFeatures([generator.prompt(prompt), generator.prompt(negative)]) }
+        }
+        for (a, b) in zip(try features(streamed), try features(held)) {
+            XCTAssertEqual(abs(a - b).max().item(Float.self), 0, "a streamed block encodes as a held one")
+        }
+        let noise = try XCTUnwrap(record["latents"])
+        XCTAssertEqual(abs(try draw(streamed, noise: noise) - draw(held, noise: noise)).max().item(Float.self), 0)
+    }
+
+    func testThePlanStreamsUmT5sBlocksWhereItsStageDoesNotFitWhole() throws {
+        try requireMLXRuntime()
+        let (source, record) = try release("IK_VAL_WAN22_T2V_A14B_TESTDEV", record: "IK_PARITY_WAN22_T2V_A14B_PIPELINE",
+                                           mode: "wan22_a14b_pipeline")
+        let directory = try streamableTextRelease(source)
+        let text = try textStage(directory)
+        XCTAssertEqual(text.layerBytes.count, 5, "umT5's blocks after block 0")
+        // The budget that holds block 1 beside block 0, the embedding, the final norm, and the two blocks in flight.
+        let tight = NFKMLXResidencyBudget.leastBudget(holding: text.streamedMinimumBytes + text.layerBytes[0])
+        XCTAssertFalse(NFKMLXResidencyBudget.holds(text.bytes, budget: tight), "umT5 does not fit the tight budget whole")
+        let streamed = try NFKMLXWanVideoGenerator.generator(directoryURL: directory, residency: .automatic,
+                                                             transformerType: nil, budget: tight)
+        XCTAssertFalse(streamed.holdsStagesResident)
+        XCTAssertFalse(streamed.encodesInFloat32, "a streamed umT5 runs at bfloat16")
+        XCTAssertEqual(streamed.streamedTextEncoderLayerCount, 4, "blocks 2 to 5")
+        XCTAssertEqual(streamed.streamedTextEncoderBytesPerPass, text.layerBytes[1...].reduce(0, +))
+        XCTAssertEqual(streamed.streamedLayerCount, 0, "the tiny experts fit whole")
+
+        let roomy = NFKMLXResidencyBudget.leastBudget(holding: text.bytes)
+        let held = try NFKMLXWanVideoGenerator.generator(directoryURL: directory, residency: .automatic,
+                                                         transformerType: nil, budget: roomy)
+        XCTAssertFalse(held.holdsStagesResident)
+        XCTAssertFalse(held.encodesInFloat32, "the roomy budget holds umT5 at bfloat16 and not at float32")
+        XCTAssertEqual(held.streamedTextEncoderLayerCount, 0)
+        XCTAssertEqual(held.streamedTextEncoderBytesPerPass, 0)
+        let noise = try XCTUnwrap(record["latents"])
+        XCTAssertEqual(abs(try draw(streamed, noise: noise) - draw(held, noise: noise)).max().item(Float.self), 0,
+                       "the streamed bfloat16 umT5 draws as the held one")
+    }
+
     func testAnImageToVideoExpertFineTunesFromItsRelease() throws {
         try requireMLXRuntime()
         let (directory, _) = try release("IK_VAL_WAN22_I2V_A14B_TESTDEV", record: "IK_PARITY_WAN22_I2V_A14B_PIPELINE",

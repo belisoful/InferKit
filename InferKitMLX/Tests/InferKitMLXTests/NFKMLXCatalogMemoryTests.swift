@@ -113,8 +113,8 @@ final class NFKMLXCatalogMemoryTests: XCTestCase {
     func testEachWanExpertAndAnimateTransformerStreamsItsBlocks() throws {
         let expert = try XCTUnwrap(try descriptor("wan2.2-t2v-a14b").defaultVariant?.memoryFacts)
         XCTAssertEqual(expert.stages.map(\.identifier), ["text_encoder", "vae", "transformer", "transformer_2"])
-        XCTAssertEqual(expert.stages.map(\.layerCount), [0, 0, 40, 40])
-        XCTAssertEqual(expert.stages.map { $0.quantizableElementCount > 0 }, [false, false, true, true])
+        XCTAssertEqual(expert.stages.map(\.layerCount), [23, 0, 40, 40], "umT5-XXL's blocks less block 0")
+        XCTAssertEqual(expert.stages.map { $0.quantizableElementCount > 0 }, [true, false, true, true])
         let animate = try XCTUnwrap(try descriptor("wan2.2-animate-14b").defaultVariant?.memoryFacts)
         XCTAssertEqual(animate.stages.map(\.identifier), ["text_encoder", "transformer"])
         XCTAssertEqual(animate.stages.map(\.layerCount), [0, 40])

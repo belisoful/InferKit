@@ -85051,6 +85051,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11366633472,
+                "residentBytes" : 3257995264
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -85123,7 +85131,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A diffusion transformer that films a clip from a prompt.",
@@ -85147,6 +85156,17 @@
                   "float32" : 22723641344
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385896448,
+                  "checkpoint" : 771792896,
+                  "float32" : 771792896
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 8875618304,
+                  "checkpoint" : 17751236608,
+                  "float32" : 17751236608
+                },
+                "layerCount" : 23,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -85158,6 +85178,17 @@
                   "loaded" : 6183557324
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 92881408,
+                  "checkpoint" : 185762816,
+                  "float32" : 185762816
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 2786442240,
+                  "checkpoint" : 5572884480,
+                  "float32" : 5572884480
+                },
+                "layerCount" : 30,
                 "title" : "transformer, vae"
               }
             ]
@@ -85843,6 +85874,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 12358240460,
+                "residentBytes" : 4249602252
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -85915,7 +85954,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A diffusion transformer that films a clip from a prompt.",
@@ -85939,6 +85979,17 @@
                   "float32" : 22723641344
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385896448,
+                  "checkpoint" : 771792896,
+                  "float32" : 771792896
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 8875618304,
+                  "checkpoint" : 17751236608,
+                  "float32" : 17751236608
+                },
+                "layerCount" : 23,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -85950,6 +86001,17 @@
                   "loaded" : 57661536460
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 702788608,
+                  "checkpoint" : 1405577216,
+                  "float32" : 1405577216
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 28111544320,
+                  "checkpoint" : 56223088640,
+                  "float32" : 56223088640
+                },
+                "layerCount" : 40,
                 "title" : "transformer, vae"
               }
             ]
@@ -89882,8 +89944,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 3743670528,
+                "residentBytes" : 3743670528
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -89925,32 +89987,32 @@
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 10610852096,
+                "residentBytes" : 10610852096
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 8854446336,
+                "residentBytes" : 8854446336
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 7098040576,
+                "residentBytes" : 7098040576
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 5341634816,
+                "residentBytes" : 5341634816
               },
               "title" : "2-bit",
               "value" : 2
@@ -90024,6 +90086,18 @@
                   "float32" : 22723641344
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385896448,
+                  "checkpoint" : 385896448,
+                  "float32" : 771792896
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 8875618304,
+                  "checkpoint" : 8875618304,
+                  "float32" : 17751236608
+                },
+                "layerCount" : 23,
+                "quantizableElements" : 5680709632,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -90820,8 +90894,8 @@
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 3742032128,
+                "residentBytes" : 3742032128
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -90863,32 +90937,32 @@
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 10609213696,
+                "residentBytes" : 10609213696
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 8852807936,
+                "residentBytes" : 8852807936
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 7096402176,
+                "residentBytes" : 7096402176
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 11361820672,
-                "residentBytes" : 11361820672
+                "peakBytes" : 5339996416,
+                "residentBytes" : 5339996416
               },
               "title" : "2-bit",
               "value" : 2
@@ -90962,6 +91036,18 @@
                   "float32" : 22723641344
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385896448,
+                  "checkpoint" : 385896448,
+                  "float32" : 771792896
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 8875618304,
+                  "checkpoint" : 8875618304,
+                  "float32" : 17751236608
+                },
+                "layerCount" : 23,
+                "quantizableElements" : 5680709632,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -91266,6 +91352,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 12596992880,
+                "residentBytes" : 4488354672
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -91311,7 +91405,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A diffusion transformer that films a clip from a prompt, or from a prompt and its first frame.",
@@ -91335,6 +91430,17 @@
                   "float32" : 22723641344
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385896448,
+                  "checkpoint" : 385896448,
+                  "float32" : 771792896
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 8875618304,
+                  "checkpoint" : 8875618304,
+                  "float32" : 17751236608
+                },
+                "layerCount" : 23,
                 "title" : "text_encoder",
                 "widenedPrecision" : "float32"
               },
@@ -91346,6 +91452,17 @@
                   "loaded" : 22817905520
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 327313408,
+                  "checkpoint" : 654626816,
+                  "float32" : 654626816
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 9819402240,
+                  "checkpoint" : 19638804480,
+                  "float32" : 19638804480
+                },
+                "layerCount" : 30,
                 "title" : "transformer, vae"
               }
             ]

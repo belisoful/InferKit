@@ -425,7 +425,7 @@ enum NFKMLXOptionRegistrations {
             let generator = try NFKMLXWanVideoGenerator.generator(
                 directoryURL: url, residency: options.residency,
                 transformerType: try options.bfloat16Cast(of: name, offersBFloat16: name != "wan2.2-ti2v-5b"))
-            report(generator.holdsStagesResident, to: options)
+            reportWan(generator, to: options)
             return generator.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["skyreels-v2"]),
@@ -509,7 +509,7 @@ enum NFKMLXOptionRegistrations {
                 precision: options.precision ?? .checkpoint,
                 bits: (options.quantizationBits ?? 0) == 0 ? nil : options.quantizationBits,
                 groupSize: options.quantizationGroupSize)
-            report(generator.holdsStagesResident, to: options)
+            reportWan(generator, to: options)
             return generator.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["wan-fun-5b", "wan-fun-a14b"]),
@@ -567,6 +567,16 @@ enum NFKMLXOptionRegistrations {
     }
 
     /// Records whether a generator holds its stages as the residency its load resolved to.
+    /// Reports the streamed residency where a Wan generator streams umT5's blocks or a transformer's, and its
+    /// stage residency otherwise.
+    private static func reportWan(_ generator: NFKMLXWanVideoGenerator, to options: NFKMLXLoadOptions) {
+        if generator.streamedLayerCount + generator.streamedTextEncoderLayerCount > 0 {
+            options.reportResidency(.streamed)
+        } else {
+            report(generator.holdsStagesResident, to: options)
+        }
+    }
+
     private static func report(_ holdsStagesResident: Bool, to options: NFKMLXLoadOptions) {
         options.reportResidency(holdsStagesResident ? .resident : .staged)
     }

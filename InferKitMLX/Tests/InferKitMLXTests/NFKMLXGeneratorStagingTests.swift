@@ -161,7 +161,7 @@ final class NFKMLXGeneratorStagingTests: XCTestCase {
         let spread = values.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(values.count)
         XCTAssertGreaterThan(spread, 1e-3, "the clip is not a flat field")
         print("VALIDATION runtime wan21-t2v-1.3b-e2e: resident \(generator.holdsStagesResident), umT5 float32 "
-              + "\(generator.encodesInFloat32), 17x480x832 at 20 steps in \(String(format: "%.1f", seconds)) s")
+              + "\(generator.encodesInFloat32), umT5 blocks streamed \(generator.streamedTextEncoderLayerCount), 17x480x832 at 20 steps in \(String(format: "%.1f", seconds)) s")
         for index in [0, 8, 16] {
             if let image = try? NFKMLXImageBridge.cgImage(from: clip[index], options: NFKMLXImageOptions()),
                let destination = CGImageDestinationCreateWithURL(

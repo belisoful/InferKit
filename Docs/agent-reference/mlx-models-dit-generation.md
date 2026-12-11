@@ -1861,6 +1861,27 @@ release, two 17×480×832 clips (footprint peak / between clips / MLX cache afte
 Every clip's mean was identical. The release alone frees 10.8 GB of working memory (MLX active peak
 23.8 → 17.8 GB) and MLX's cache takes it back; see `mlx-runtime-gotchas.md`.
 
+umT5 streams its blocks where its stage does not fit whole, through the T5 stream FLUX.1's T5-XXL takes
+(`NFKMLXT5Encoder.loadWeights(…streamed:)`): the stage's repeated layers are the blocks from 1 on, block 0,
+the 256,384-token embedding, and the final norm stay held, and a streamed umT5 runs at bfloat16 (the widened
+float32 stage holds whole or not at all). `streamedTextEncoderLayerCount` and `streamedTextEncoderBytesPerPass`
+report the stream, and every encode checks it (`NFKWanTextStage.verifiedFeatures`). The loader is shared by
+every `NFKMLXWanVideoGenerator` release, the A14B experts included. The catalog lists the streamed residency
+for the three single-transformer releases and names umT5's block 0 held (`heldLayerCounts`), and the A14B
+profile names `text_encoder` among its streamed stages. The measured `text_encoder` stage counts umT5-XXL's
+24 blocks less block 0, 23 layers, as FLUX.1's T5-XXL stage does (`testEachWanExpertAndAnimateTransformerStreamsItsBlocks`).
+In the memory tiers, Wan 2.1 T2V 1.3B and 14B and
+Wan 2.2 TI2V 5B move from refused at 32 GB to streamed at an 18.31 GB peak, and Wan 2.2 T2V A14B and I2V
+A14B move from refused at 16 and 24 GB to streamed at 5.19 and 10.20 GB. The 14B and 5B rows borrow the
+1.3B release's measured 8.1 GB load overhead.
+
+- `testAStreamedUmT5EncodesAndDrawsAsAHeldOne` streams four blocks of a six-block umT5 beside the T2V A14B
+  test-dev's other components: the prompt and negative features and the six-step latents equal the held
+  load's exactly.
+- `testThePlanStreamsUmT5sBlocksWhereItsStageDoesNotFitWhole` plans the same release at the budget that holds
+  block 1 beside the streamed minimum: blocks 2 to 5 stream at bfloat16, the experts stay whole, and the
+  latents equal a held bfloat16 umT5's at the budget that holds the stage whole.
+
 Z-Image (`NFKMLXZImageGenerator`, `run_reference.py z_image_pipeline`, key `IK_PARITY_Z_IMAGE_PIPELINE`,
 tokenizer `IK_VAL_QWEN3_4B`): glue exact to double-precision noise (final latents 0.9999999999973, image
 0.9999999999999971; the guided and unguided records are 0.9958 apart, which the test asserts). What the

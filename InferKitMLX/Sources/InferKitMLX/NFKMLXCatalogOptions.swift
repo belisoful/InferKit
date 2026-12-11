@@ -303,7 +303,10 @@ struct NFKMLXLoadProfile {
                                     heldLayerCounts: ["text_encoder_2": 1])],
         // The text encoder and umT5 widen to float32 where the budget holds them.
         "flux2": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32])],
-        "wan": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32])],
+        // umT5 widens to float32 where the budget holds it whole, and streams the blocks past block 0 where it
+        // does not fit; the transformer streams its blocks.
+        "wan": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
+                                   heldLayerCounts: ["text_encoder": 1])],
         "stable-diffusion-3": [.diffusionPipeline(streamedStages: ["transformer"])],
         // The transformer takes the precision option and a runtime weight quantization where it is held
         // whole; the text encoder widens where the budget holds it, and both stream their layers.
@@ -346,7 +349,8 @@ struct NFKMLXLoadProfile {
                                           streamedStages: ["transformer"], halvesSteps: true)],
         "wan-a14b": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint], defaultPrecision: NFKModelPrecisionCheckpoint,
                                        quantizes: true, widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
-                                       streamedStages: ["transformer", "transformer_2"], halvesSteps: true)],
+                                       streamedStages: ["text_encoder", "transformer", "transformer_2"],
+                                       heldLayerCounts: ["text_encoder": 1], halvesSteps: true)],
         // The Wan 2.2 Fun releases widen umT5 where the budget holds it, widen the transformers to float32, stream
         // the blocks of a transformer they cannot hold, or pack the blocks' linear layers to 2 to 8 bits.
         "wan-fun-5b": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],

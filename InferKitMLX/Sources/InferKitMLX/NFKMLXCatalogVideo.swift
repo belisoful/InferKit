@@ -401,13 +401,13 @@ enum NFKMLXCatalogVideo {
                                             license: release.license,
                                             source: NFKMLXCatalogImage.hubRelease(release.repository,
                                                                                   components: NFKMLXWanVideoGenerator.releaseComponents),
-                                            residencies: NFKMLXCatalogImage.stagedResidencies)
+                                            residencies: NFKMLXCatalogImage.streamedStageResidencies)
             // Wan 2.1 stores its transformer at float32, and testWan21TransformerInBFloat16MatchesTheBFloat16Reference
             // holds its bfloat16 load to diffusers' bfloat16 run.
             if release.name != "wan2.2-ti2v-5b" {
                 entry.load = .diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
                                                 precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionBFloat16],
-                                                precisionStage: "transformer")
+                                                precisionStage: "transformer", heldLayerCounts: ["text_encoder": 1])
             }
             return entry
         }

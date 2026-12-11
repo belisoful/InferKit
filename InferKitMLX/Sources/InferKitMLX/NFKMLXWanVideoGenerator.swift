@@ -192,6 +192,13 @@ final class NFKWanTextStage {
         let zeros = MLXArray.zeros([prompt.ids.count - length, encoded.dim(-1)], dtype: encoded.dtype)
         return concatenated([encoded[0 ..< length], zeros], axis: 0)
     }
+
+    /// The ``features(_:)`` of each prompt, throwing the first failed read of a streamed umT5 block.
+    func verifiedFeatures(_ prompts: [NFKMLXT5Prompt]) throws -> [MLXArray] {
+        let features = prompts.map { features($0) }
+        try encoder.verifyStream()
+        return features
+    }
 }
 
 /// Wan text-to-video and image-to-video, assembled from a diffusers release directory.
@@ -271,6 +278,13 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     /// How many transformer blocks are read from the release on every pass, across the experts.
     /// Introduced in InferKit 0.4.0.
     @objc public internal(set) var streamedLayerCount = 0
+
+    /// How many umT5 blocks are read from the release on every encoding. A plan streams umT5 where its
+    /// stage does not fit whole, and a streamed umT5 runs at bfloat16. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderLayerCount = 0
+
+    /// The bytes of umT5 blocks read from the release on every encoding. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderBytesPerPass = 0
 
     /// Whether the text encoder and the transformer stay loaded together between clips.
     @objc public var holdsStagesResident: Bool { staging.resident }
@@ -398,7 +412,9 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     /// transformer and the autoencoder load as stored. A 14B transformer is 28 GB at bfloat16 and the
     /// A14B releases store each expert at float32 (57 GB); ``generator(directoryURL:residency:precision:quantizationBits:)``
     /// packs them. A machine that cannot hold the stages together stages under
-    /// ``NFKMLXResidency/automatic``. The release has no routed experts, so ``NFKMLXResidency/paged``
+    /// ``NFKMLXResidency/automatic``. Where umT5 does not fit whole on its own, it runs at bfloat16 and
+    /// the plan reads the blocks past those that fit from the release on every encoding
+    /// (``streamedTextEncoderLayerCount``). The release has no routed experts, so ``NFKMLXResidency/paged``
     /// holds it as ``NFKMLXResidency/staged`` does.
     @objc(generatorWithDirectoryURL:residency:error:)
     public static func generator(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXWanVideoGenerator {
@@ -424,11 +440,12 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     /// Assembles the model as ``generator(directoryURL:residency:precision:quantizationBits:)`` does, with the
     /// transformers' floating weights converted to `transformerType` as they load (held whole), or held at
     /// `precision` where it is nil. `streamedBlocks`, where given, replaces the blocks the plan streams in
-    /// each transformer.
+    /// each transformer, and `streamedTextBlocks` the umT5 blocks it streams.
     static func generator(directoryURL: URL, residency: NFKMLXResidency, transformerType: DType?,
                           precision: NFKMLXWeightPrecision = .checkpoint, bits: Int? = nil,
                           budget: Int? = nil, groupSize: Int = NFKMLXLoadOptions.defaultQuantizationGroupSize,
-                          streamedBlocks: Set<Int>? = nil) throws -> NFKMLXWanVideoGenerator {
+                          streamedBlocks: Set<Int>? = nil,
+                          streamedTextBlocks: Set<Int>? = nil) throws -> NFKMLXWanVideoGenerator {
         guard transformerType == nil || bits == nil else {
             throw NFKMLXError.unsupportedConfiguration("a transformer is converted to one type or packed, not both")
         }
@@ -451,10 +468,11 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         let startsFromImage = try !imageToVideo && NFKMLXWanRelease.expandsTimesteps(ofDirectory: directoryURL)
 
         // umT5-XXL (stored at float32, 22.7 GB) takes float32 as its wider precision over the bfloat16
-        // the reference pipeline runs it at.
+        // the reference pipeline runs it at. A streamed umT5 runs at bfloat16.
         let text = NFKMLXStageFootprint(
             bytes: try NFKMLXStageWeights.bytes(inDirectory: textDirectory, holding: .bfloat16),
-            widenedBytes: try NFKMLXStageWeights.bytes(inDirectory: textDirectory, holding: .float32))
+            widenedBytes: try NFKMLXStageWeights.bytes(inDirectory: textDirectory, holding: .float32),
+            layerBytes: try NFKMLXT5Encoder.footprint(directory: textDirectory, dtype: .bfloat16).layerBytes)
         let vaeBytes = try NFKMLXStageWeights.bytes(inDirectory: vaeDirectory, precision: .float32)
         let transformers = try transformerDirectories.map {
             try transformerFootprint($0, holding: transformerType, precision: precision, bits: bits, groupSize: groupSize)
@@ -474,6 +492,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
             return Set(plan.heldLayers(stage, of: stages[stage]).upperBound ..< transformers[index].layerBytes.count)
         }
         let textInFloat32 = plan.widens(0)
+        let streamedText = streamedTextBlocks ?? NFKMLXT5Encoder.streamedBlocks(plan, stage: 0, footprint: text)
         let adapters = experts.map { _ in NFKWanAdapterList() }
         func loadExpert(_ index: Int) throws -> NFKMLXWanTransformerNet {
             try loadTransformer(configurations[index], directory: transformerDirectories[index],
@@ -497,7 +516,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
             loadTextEncoder: {
                 let encoder = NFKMLXT5Encoder.makeNet(textConfiguration)
                 try NFKMLXT5Encoder.loadWeights(into: encoder, from: textDirectory,
-                                                dtype: textInFloat32 ? nil : .bfloat16)
+                                                dtype: textInFloat32 ? nil : .bfloat16, streamed: streamedText)
                 return encoder
             },
             loadPipeline: {
@@ -513,6 +532,10 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         generator.encodesInFloat32 = textInFloat32
         generator.quantizationBits = bits ?? 0
         generator.streamedLayerCount = streamed.reduce(0) { $0 + $1.count }
+        generator.streamedTextEncoderLayerCount = streamedText.count
+        let textLayerBytes = textInFloat32 && !streamedText.isEmpty
+            ? try NFKMLXT5Encoder.footprint(directory: textDirectory, dtype: .float32).layerBytes : text.layerBytes
+        generator.streamedTextEncoderBytesPerPass = streamedText.reduce(0) { $0 + textLayerBytes[$1 - 1] }
         if plan.holdsStagesResident {
             try generator.loadResident()
         }
@@ -640,7 +663,9 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         let tokens = NFKMLXT5Prompt(text, segmenter: segmenter, length: sequenceLength)
         return try staging.exclusively {
             let features = try staging.with(textStage) { stage -> MLXArray in
-                preset.keepsPaddedText ? stage.encoder(tokens.tokens)[0] : stage.features(tokens)
+                let features = preset.keepsPaddedText ? stage.encoder(tokens.tokens)[0] : stage.features(tokens)
+                try stage.encoder.verifyStream()
+                return features
             }
             let moments = try staging.with(pipelineStage) { pipeline -> [MLXArray] in
                 let clip = video * 2 - 1
@@ -777,7 +802,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         let guides = guidance > 1
         let prompts = [self.prompt(prompt)] + (guides ? [self.prompt(negativePrompt ?? "")] : [])
         return try staging.exclusively {
-            let features = try staging.with(textStage) { stage in prompts.map { stage.features($0) } }
+            let features = try staging.with(textStage) { try $0.verifiedFeatures(prompts) }
             if releasesTextEncoderAfterEncoding {
                 textStage.release()
             }
@@ -842,7 +867,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
         }
         let encoded = prompts.map { prompt($0) }
         return try staging.exclusively {
-            let features = try staging.with(textStage) { stage in encoded.map { stage.features($0) } }
+            let features = try staging.with(textStage) { try $0.verifiedFeatures(encoded) }
             if releasesTextEncoderAfterEncoding {
                 textStage.release()
             }
