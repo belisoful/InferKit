@@ -353,7 +353,8 @@ weights:
   tracker. Each release's own chat template, end token, and tokenizer (InternLM2's SentencePiece included)
   are read from its directory. At reference parity at float32 against the repos' own code, every seam
   within about 1e-6 of 1 and the mask at IoU 1.0, with token-exact generation and the backend returning
-  the reference's decoded answer. Fine-tunes on the device with the authors' own recipe (LoRA on the
+  the reference's decoded answer. `backend(directoryURL:residency:)` streams a Qwen-VL or LLaVA release's
+  decoder layers where the release does not fit at bfloat16. Fine-tunes on the device with the authors' own recipe (LoRA on the
   language model, the mask decoder and `[SEG]` bridge trained, a language-plus-mask objective):
   `NFKMLXSa2VA.network(directoryURL:)` (or the Qwen-VL and LLaVA nets' `load(directoryURL:)`),
   `fineTune`, `NFKMLXLoRA.merge(into:)`, then `save(_:toDirectoryURL:release:)`, which the same factory

@@ -40,6 +40,7 @@ import MLX
 ///   beside it;
 /// - pplx-decider: residency, precision, and a runtime weight quantization of the decoder;
 /// - Pixtral: residency, precision, and the adapters held beside its decoder;
+/// - Sa2VA: residency;
 /// - DeepSeek V4: residency, and each other value whose key names an ``NFKMLXDeepSeekLoadOptions``
 ///   property, set by key-value coding;
 /// - FLUX.1, FLUX.2, SD3, SANA, Z-Image, LTX-Video, and Stable Audio Open: residency, and the adapters held
@@ -175,7 +176,8 @@ enum NFKMLXOptionRegistrations {
         }
     }
 
-    /// Codestral Mamba, Qwen3.5, Qwen4-Exp, Nemotron Nano 2, Granite 4.0-H, Qwen3-VL, pplx-decider, and Pixtral.
+    /// Codestral Mamba, Qwen3.5, Qwen4-Exp, Nemotron Nano 2, Granite 4.0-H, Qwen3-VL, pplx-decider, Pixtral, and
+    /// Sa2VA.
     private static func registerOtherDecoders() {
         registerDirectoryModels(registryNames(families: ["mamba2"]),
                                 consumes: [NFKModelLoadOptionResidency, NFKModelLoadOptionPrecision,
@@ -245,6 +247,12 @@ enum NFKMLXOptionRegistrations {
                                                 residency: options.residency)
             try model.holdAdapters(options.adapters())
             return model.inferenceBackend()
+        }
+        registerDirectoryModels(registryNames(families: ["sa2va"]), consumes: [NFKModelLoadOptionResidency]) {
+            url, _, options in
+            let backend = try NFKMLXSa2VA.backend(directoryURL: url, residency: options.residency)
+            options.reportResidency(backend.streamedLayerCount > 0 ? .streamed : .resident)
+            return backend
         }
     }
 

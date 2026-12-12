@@ -1412,33 +1412,33 @@
       "32" : "resident 10003121252 fits"
     },
     "sa2va-llava-1.5-7b/default" : {
-      "8" : "resident 22794576996 refused",
-      "16" : "resident 22794576996 refused",
-      "24" : "resident 22794576996 refused",
-      "32" : "resident 22794576996 refused"
+      "8" : "streamed 10651575396 refused",
+      "16" : "streamed 10651575396 refused",
+      "24" : "streamed 10651575396 refused",
+      "32" : "streamed 18342143076 fits"
     },
     "sa2va-qwen2.5-vl-3b/default" : {
-      "8" : "resident 13412197476 refused",
-      "16" : "resident 13412197476 refused",
-      "24" : "resident 13412197476 refused",
+      "8" : "streamed 8170962020 refused",
+      "16" : "streamed 8170962020 refused",
+      "24" : "streamed 10174963812 fits",
       "32" : "resident 13412197476 fits"
     },
     "sa2va-qwen3-vl-2b/default" : {
-      "8" : "resident 9871787108 refused",
-      "16" : "resident 9871787108 refused",
+      "8" : "streamed 7254315108 refused",
+      "16" : "streamed 7254315108 refused",
       "24" : "resident 9871787108 fits",
       "32" : "resident 9871787108 fits"
     },
     "sa2va-qwen3-vl-4b-sam3/default" : {
-      "8" : "resident 18787154180 refused",
-      "16" : "resident 18787154180 refused",
-      "24" : "resident 18787154180 refused",
-      "32" : "resident 18787154180 refused"
+      "8" : "streamed 11923858692 refused",
+      "16" : "streamed 11923858692 refused",
+      "24" : "streamed 11923858692 refused",
+      "32" : "streamed 18383430916 fits"
     },
     "sa2va-qwen3-vl-4b/default" : {
-      "8" : "resident 18288843876 refused",
-      "16" : "resident 18288843876 refused",
-      "24" : "resident 18288843876 refused",
+      "8" : "streamed 11425548388 refused",
+      "16" : "streamed 11425548388 refused",
+      "24" : "streamed 11425548388 refused",
       "32" : "resident 18288843876 fits"
     },
     "sam-vit-b/default" : {

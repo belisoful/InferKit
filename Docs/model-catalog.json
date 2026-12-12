@@ -58302,6 +58302,7 @@
         "url" : "https://ai.meta.com/llama/license/"
       },
       "memoryModel" : {
+        "residency" : "residency",
         "stagePrecisions" : {
           "model" : "bfloat16"
         }
@@ -58317,6 +58318,37 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Maximum tokens"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 22794576996,
+                "residentBytes" : 14610441316
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 10651575396,
+                "residentBytes" : 2467439716
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
         }
       ],
       "outputModalities" : [
@@ -58349,7 +58381,8 @@
         "requiresAppleSilicon" : true
       },
       "residencies" : [
-        "resident"
+        "resident",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A vision-language model that answers about an image and segments what its answer refers to.",
@@ -58374,6 +58407,17 @@
                   "float32" : 29220882632
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 404766720,
+                  "checkpoint" : 809533440,
+                  "float32" : 809533440
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 12952535040,
+                  "checkpoint" : 25905070080,
+                  "float32" : 25905070080
+                },
+                "layerCount" : 32,
                 "title" : "model"
               }
             ],
@@ -58488,6 +58532,7 @@
         "url" : "https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct/blob/main/LICENSE"
       },
       "memoryModel" : {
+        "residency" : "residency",
         "stagePrecisions" : {
           "model" : "bfloat16"
         }
@@ -58503,6 +58548,37 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Maximum tokens"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 13412197476,
+                "residentBytes" : 8587699300
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 8170962020,
+                "residentBytes" : 3346463844
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
         }
       ],
       "outputModalities" : [
@@ -58535,7 +58611,8 @@
         "requiresAppleSilicon" : true
       },
       "residencies" : [
-        "resident"
+        "resident",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A vision-language model that answers about an image and segments what its answer refers to.",
@@ -58560,6 +58637,17 @@
                   "float32" : 17175398600
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 154153984,
+                  "checkpoint" : 308307968,
+                  "float32" : 308307968
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 5549543424,
+                  "checkpoint" : 11099086848,
+                  "float32" : 11099086848
+                },
+                "layerCount" : 36,
                 "title" : "model"
               }
             ],
@@ -58676,6 +58764,7 @@
         "url" : "https://huggingface.co/ByteDance/Sa2VA-Qwen3-VL-2B"
       },
       "memoryModel" : {
+        "residency" : "residency",
         "stagePrecisions" : {
           "model" : "bfloat16"
         }
@@ -58691,6 +58780,37 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Maximum tokens"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 9871787108,
+                "residentBytes" : 5333550180
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 7254315108,
+                "residentBytes" : 2716078180
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
         }
       ],
       "outputModalities" : [
@@ -58723,7 +58843,8 @@
         "requiresAppleSilicon" : true
       },
       "residencies" : [
-        "resident"
+        "resident",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A vision-language model that answers about an image and segments what its answer refers to.",
@@ -58748,6 +58869,17 @@
                   "float32" : 10667100360
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 100672000,
+                  "checkpoint" : 201344000,
+                  "float32" : 201344000
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 2818816000,
+                  "checkpoint" : 5637632000,
+                  "float32" : 5637632000
+                },
+                "layerCount" : 28,
                 "title" : "model"
               }
             ],
@@ -58864,6 +58996,7 @@
         "url" : "https://huggingface.co/ByteDance/Sa2VA-Qwen3-VL-4B"
       },
       "memoryModel" : {
+        "residency" : "residency",
         "stagePrecisions" : {
           "model" : "bfloat16"
         }
@@ -58879,6 +59012,37 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Maximum tokens"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 18288843876,
+                "residentBytes" : 10114145380
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11425548388,
+                "residentBytes" : 3250849892
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
         }
       ],
       "outputModalities" : [
@@ -58911,7 +59075,8 @@
         "requiresAppleSilicon" : true
       },
       "residencies" : [
-        "resident"
+        "resident",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A vision-language model that answers about an image and segments what its answer refers to.",
@@ -58936,6 +59101,17 @@
                   "float32" : 20228290760
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 201861632,
+                  "checkpoint" : 403723264,
+                  "float32" : 403723264
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 7267018752,
+                  "checkpoint" : 14534037504,
+                  "float32" : 14534037504
+                },
+                "layerCount" : 36,
                 "title" : "model"
               }
             ],
@@ -59052,6 +59228,7 @@
         "url" : "https://huggingface.co/facebook/sam3/blob/main/LICENSE"
       },
       "memoryModel" : {
+        "residency" : "residency",
         "stagePrecisions" : {
           "model" : "bfloat16"
         }
@@ -59067,6 +59244,37 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Maximum tokens"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 18787154180,
+                "residentBytes" : 10612455684
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11923858692,
+                "residentBytes" : 3749160196
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
         }
       ],
       "outputModalities" : [
@@ -59099,7 +59307,8 @@
         "requiresAppleSilicon" : true
       },
       "residencies" : [
-        "resident"
+        "resident",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A vision-language model that answers about an image and segments what its answer refers to.",
@@ -59124,6 +59333,17 @@
                   "float32" : 21224911368
                 },
                 "id" : "model",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 201861632,
+                  "checkpoint" : 403723264,
+                  "float32" : 403723264
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 7267018752,
+                  "checkpoint" : 14534037504,
+                  "float32" : 14534037504
+                },
+                "layerCount" : 36,
                 "title" : "model"
               }
             ],

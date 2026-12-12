@@ -704,6 +704,17 @@ public final class NFKMLXQwen3VL: NSObject {
         return net
     }
 
+    /// The decoder's module key for a release tensor: `<outerPrefix>model.language_model.*` → `model.*`, and
+    /// `<outerPrefix>lm_head.weight` for an untied decoder. Nil for a tensor the decoder does not take.
+    static func decoderModuleKey(outerPrefix: String, tied: Bool) -> (String) -> String? {
+        let prefix = outerPrefix + "model.language_model."
+        let head = outerPrefix + "lm_head.weight"
+        return { key in
+            if key.hasPrefix(prefix) { return "model." + String(key.dropFirst(prefix.count)) }
+            return key == head && !tied ? "lm_head.weight" : nil
+        }
+    }
+
     /// Loads the decoder's tensors into `net`, its routed experts held as `residency` plans them and a
     /// dense decoder's layers streamed where it plans a stream. `dtype` converts each tensor as it is
     /// read, so the release's element type is never held whole beside it. `streams` lets a dense decoder
@@ -721,12 +732,7 @@ public final class NFKMLXQwen3VL: NSObject {
                 "a streamed decoder does not quantize at load; load it with a residency that holds every layer")
         }
         let prefix = outerPrefix + "model.language_model."
-        let head = outerPrefix + "lm_head.weight"
-        let untied = !net.configuration.tiesWordEmbeddings
-        let moduleKey: (String) -> String? = { key in
-            if key.hasPrefix(prefix) { return "model." + String(key.dropFirst(prefix.count)) }
-            return key == head && untied ? "lm_head.weight" : nil
-        }
+        let moduleKey = decoderModuleKey(outerPrefix: outerPrefix, tied: net.configuration.tiesWordEmbeddings)
         let dense = try (streams || quantization != nil)
             && NFKMLXExpertInventory.planning(inDirectory: directory, precision: precision, classify: { key, entry in
                 moduleKey(key).map { expertSlices(forModuleKey: $0, entry: entry) } ?? []
@@ -1009,6 +1015,7 @@ public final class NFKMLXQwen3VL: NSObject {
             let lastHidden = hidden[0..., (hidden.dim(1) - 1)...]
             let next = decoder.logits(fromHidden: lastHidden).reshaped([-1]).argMax().item(Int.self)
             if endTokens.contains(next) { return (produced, next) }
+            if decoder.streamFailed { return (produced, nil) }
             produced.append(next)
             let rope = mropeCosSin(positionIds: [[nextPosition], [nextPosition], [nextPosition]],
                                    headDimensions: headDimensions, theta: theta, layout: layout)

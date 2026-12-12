@@ -143,6 +143,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### Sa2VA streams its decoder's layers, so the LLaVA-1.5 7B and Qwen3-VL 4B (SAM 3) releases fit a 32 GB Mac
+
+- `NFKMLXSa2VA` takes a residency: `backendWithDirectoryURL:residency:error:`, and the download factory and
+  its asynchronous form. A Qwen-VL or LLaVA release that does not fit holds the first decoder layers that
+  do and reads the others from the release on every token. A failed read throws at the end of the answer.
+- `NFKMLXSa2VABackend` reports `streamedLayerCount` and `streamedBytesPerPass`, and a registry load that
+  streams reports the streamed residency.
+- The catalog offers the streamed residency for the Qwen-VL and LLaVA releases. LLaVA-1.5 7B fits a
+  32 GB Mac at an 18.35 GB peak and Qwen3-VL 4B (SAM 3) at 18.39 GB, where each was refused, and
+  Qwen2.5-VL 3B fits 24 GB at 10.18 GB.
+
 #### FLUX.2 streams its transformer's blocks and its Qwen3 text encoder's layers, so FLUX.2 [klein] 9B fits a 32 GB Mac
 
 - `NFKMLXFlux2TransformerNet` streams blocks from both of its stacks under one index, the double blocks

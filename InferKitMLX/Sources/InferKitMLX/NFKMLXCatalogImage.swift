@@ -1642,8 +1642,17 @@ enum NFKMLXCatalogImage {
                   parameters: [maximumTokensOption(NFKMLXSa2VA.maximumTokens, help: "The most tokens the answer runs to.")],
                   license: sa2VALicense(release),
                   source: hubRelease(release.repository, required: NFKMLXSa2VA.requiredFiles,
-                                     optional: NFKMLXSa2VA.optionalFiles, weights: NFKMLXSa2VA.weightFiles))
+                                     optional: NFKMLXSa2VA.optionalFiles, weights: NFKMLXSa2VA.weightFiles),
+                  residencies: sa2VAStreams(release) ? [NFKModelResidencyResident, NFKModelResidencyStreamed]
+                      : [NFKModelResidencyResident])
         }
+    }
+
+    /// Whether a Sa2VA release streams its decoder's layers: the Qwen-VL and LLaVA releases, whose decoder
+    /// loads through the shared dense reader. The InternVL releases hold their decoder whole: InternLM2's
+    /// fused projections are split after the whole release is read, and each catalog release fits 32 GB.
+    static func sa2VAStreams(_ release: DirectoryRelease) -> Bool {
+        release.repository.contains("Qwen") || release.repository.contains("LLaVA")
     }
 
     // MARK: - Image generation

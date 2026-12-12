@@ -305,21 +305,79 @@ public final class NFKMLXSa2VA: NSObject {
     /// `Sa2VAChatModelLlava` wraps LLaVA-1.5.
     @objc(backendWithDirectoryURL:error:)
     public static func backend(directoryURL: URL) throws -> NFKMLXSa2VABackend {
-        if try architecture(inDirectory: directoryURL) == "Sa2VAChatModelLlava" {
-            return NFKMLXSa2VABackend(llava: try NFKMLXSa2VALLaVANet.load(directoryURL: directoryURL),
+        try backend(directoryURL: directoryURL, residency: .automatic)
+    }
+
+    /// Builds a backend from a released Sa2VA directory, holding it as `residency` says.
+    ///
+    /// @discussion A Qwen-VL or LLaVA release loads at bfloat16 as one stage, its decoder's layers the
+    /// repeated ones. Where the stage does not fit, ``NFKMLXResidency/automatic`` and
+    /// ``NFKMLXResidency/streamed`` hold the first decoder layers that fit and read the others from the
+    /// release on every token; ``NFKMLXResidency/resident`` refuses. A streamed layer reads the release's
+    /// float32 and converts it, so a token reads twice the bytes it holds. The InternVL releases and a
+    /// saved fine-tune load whole under every residency.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:residency:error:)
+    public static func backend(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXSa2VABackend {
+        try backend(directoryURL: directoryURL, residency: residency, budget: NFKMLXResidencyBudget.current())
+    }
+
+    static func backend(directoryURL: URL, residency: NFKMLXResidency, budget: Int) throws -> NFKMLXSa2VABackend {
+        let architecture = try architecture(inDirectory: directoryURL)
+        if architecture == "Sa2VAChatModelLlava" {
+            let streamed = try streamedLayers(directoryURL: directoryURL, layerOf: llavaLayer,
+                                              residency: residency, budget: budget)
+            return NFKMLXSa2VABackend(llava: try NFKMLXSa2VALLaVANet.load(directoryURL: directoryURL, dtype: .bfloat16,
+                                                                          streamed: streamed),
                                       tokenizer: try NFKMLXInternLM2Tokenizer(directory: directoryURL, decoding: .llamaFast))
         }
         guard let tokenizer = tokenizer(inDirectory: directoryURL) else {
             throw NFKMLXError.unsupportedConfiguration("Sa2VA tokenizer files are missing or unreadable")
         }
-        if try architecture(inDirectory: directoryURL) == "Sa2VAChatModelQwen" {
-            return NFKMLXSa2VABackend(qwen: try NFKMLXSa2VAQwenNet.load(directoryURL: directoryURL, dtype: .bfloat16),
+        if architecture == "Sa2VAChatModelQwen" {
+            let streamed = try streamedLayers(directoryURL: directoryURL, layerOf: qwenLayer,
+                                              residency: residency, budget: budget)
+            return NFKMLXSa2VABackend(qwen: try NFKMLXSa2VAQwenNet.load(directoryURL: directoryURL, parts: .all,
+                                                                        dtype: .bfloat16, streamed: streamed),
                                       tokenizer: tokenizer)
         }
         let configuration = try NFKMLXSa2VANet.configuration(fromDirectory: directoryURL)
         let net = NFKMLXSa2VANet(configuration)
         try net.loadWeights(fromDirectory: directoryURL)
         return NFKMLXSa2VABackend(net: net, tokenizer: tokenizer)
+    }
+
+    /// The decoder layer of a Qwen-VL release's tensor, or nil for a tensor outside the decoder's layers.
+    static func qwenLayer(_ key: String) -> Int? {
+        NFKMLXQwen3VL.decoderModuleKey(outerPrefix: "model.", tied: true)(key)
+            .flatMap(NFKMLXLanguage.streamedLayer(ofModuleKey:))?.layer
+    }
+
+    /// The decoder layer of the LLaVA release's tensor, or nil for a tensor outside the decoder's layers.
+    static func llavaLayer(_ key: String) -> Int? {
+        NFKMLXSa2VALLaVANet.languageModuleKey(key).flatMap(NFKMLXLanguage.streamedLayer(ofModuleKey:))?.layer
+    }
+
+    /// The decoder layers a load of the release at `directoryURL` leaves in the release under `residency`
+    /// and `budget`; empty where it holds them all.
+    ///
+    /// @discussion The stage is every tensor of the release at bfloat16, the decoder's layers (`layerOf`)
+    /// its repeated ones, as the catalog measures it. A directory whose tensors hold no decoder layer, a
+    /// saved fine-tune, loads whole.
+    static func streamedLayers(directoryURL: URL, layerOf: (String) -> Int?, residency: NFKMLXResidency,
+                               budget: Int) throws -> Set<Int> {
+        let stage = try NFKMLXLayerStream.footprint(directory: directoryURL, precision: .float32, converting: .bfloat16,
+                                                    includes: { _ in true }, layerOf: layerOf)
+        guard !stage.layerBytes.isEmpty else {
+            return []
+        }
+        let plan = try NFKMLXResidencyBudget.plan([stage], residency: residency, budget: budget)
+        try NFKMLXResidencyBudget.verifyEachStageLoads([stage], plan: plan, budget: budget, names: ["Sa2VA"])
+        guard plan.streams(0) else {
+            return []
+        }
+        return Set(plan.heldLayers(0, of: stage).upperBound ..< stage.layerBytes.count)
     }
 
     /// The release's tokenizer: its `tokenizer.json`, or an InternLM2 release's SentencePiece model.
@@ -350,10 +408,20 @@ public final class NFKMLXSa2VA: NSObject {
     /// Introduced in InferKit 0.4.0.
     @objc(backendWithRepo:revision:cacheDirectoryURL:error:)
     public static func backend(repo: String, revision: String?, cacheDirectoryURL: URL?) throws -> NFKMLXSa2VABackend {
+        try backend(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL, residency: .automatic)
+    }
+
+    /// Downloads a release into the hub cache and builds the backend, holding it as `residency` says
+    /// (``backend(directoryURL:residency:)``).
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithRepo:revision:cacheDirectoryURL:residency:error:)
+    public static func backend(repo: String, revision: String?, cacheDirectoryURL: URL?,
+                               residency: NFKMLXResidency) throws -> NFKMLXSa2VABackend {
         try NFKMLXBuildHolds.keeping {
             try backend(directoryURL: try NFKMLXReleaseDownload.directory(
                 repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
-                required: requiredFiles, optional: optionalFiles, weights: weightFiles))
+                required: requiredFiles, optional: optionalFiles, weights: weightFiles), residency: residency)
         }
     }
 
@@ -364,8 +432,19 @@ public final class NFKMLXSa2VA: NSObject {
     @objc(backendWithRepo:revision:cacheDirectoryURL:completionHandler:)
     public static func backend(repo: String, revision: String?, cacheDirectoryURL: URL?,
                                completionHandler: @escaping (NFKMLXSa2VABackend?, Error?) -> Void) {
+        backend(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL, residency: .automatic,
+                completionHandler: completionHandler)
+    }
+
+    /// The asynchronous form of ``backend(repo:revision:cacheDirectoryURL:residency:)``. The download and
+    /// the build run at user-initiated quality of service off the calling thread.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:)
+    public static func backend(repo: String, revision: String?, cacheDirectoryURL: URL?, residency: NFKMLXResidency,
+                               completionHandler: @escaping (NFKMLXSa2VABackend?, Error?) -> Void) {
         NFKMLXReleaseDownload.asyncValue(completionHandler) {
-            try backend(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL)
+            try backend(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL, residency: residency)
         }
     }
 }
@@ -401,6 +480,25 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
     init(llava: NFKMLXSa2VALLaVANet, tokenizer: NFKTokenizer) {
         holder = Holder(llava: llava)
         self.tokenizer = tokenizer
+    }
+
+    /// The decoder of a Qwen-VL or LLaVA release, or nil for an InternVL one.
+    private var streamableDecoder: NFKMLXLanguageNet? { holder.qwen?.decoder ?? holder.llava?.language }
+
+    /// The decoder layers read from the release on every token, 0 where every layer is held.
+    /// Introduced in InferKit 0.4.0.
+    @objc public var streamedLayerCount: Int { streamableDecoder?.layerStream?.layers.count ?? 0 }
+
+    /// The bytes one token reads from the release, as stored, 0 where every layer is held.
+    /// Introduced in InferKit 0.4.0.
+    @objc public var streamedBytesPerPass: Int { streamableDecoder?.layerStream?.bytesPerPass ?? 0 }
+
+    /// Throws the first failed read of a streamed layer and clears it, so the next request reads every
+    /// layer again. A token after a failed read skips every layer, so generation stops there.
+    private func verifyStream() throws {
+        guard let stream = streamableDecoder?.layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
     }
 
     public var supportedInputKeys: Set<String> { [NFKInputImage, NFKInputPrompt] }
@@ -484,6 +582,7 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
         let inputIds = tokenizer.encode(text).map { Int(truncating: $0) }
         let generated = net.generate(inputIds: inputIds, features: features, grid: grid,
                                      maximumTokens: NFKMLXSa2VA.maximumTokens(for: request), endTokens: [151_645, 151_643])
+        try verifyStream()
         let answer = Self.answer(generated.tokens, ending: generated.ending, tokenizer: tokenizer)
         var outputs: [String: Any] = [NFKOutputText: answer]
         if let segHidden = generated.segmentationHiddenStates.first {
@@ -506,6 +605,7 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
         let inputIds = tokenizer.encode(text).map { Int(truncating: $0) }
         let generated = net.generate(inputIds: inputIds, imageFeatures: features,
                                      maximumTokens: NFKMLXSa2VA.maximumTokens(for: request), endToken: tokenizer.eosTokenId)
+        try verifyStream()
         let answer = Self.answer(generated.tokens, ending: generated.ending, tokenizer: tokenizer)
         var outputs: [String: Any] = [NFKOutputText: answer]
         if let segHidden = generated.segmentationHiddenStates.first {

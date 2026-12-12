@@ -329,6 +329,8 @@ struct NFKMLXLoadProfile {
         "sana": [.diffusionPipeline()],
         "z-image": [.diffusionPipeline(streamedStages: ["transformer"])],
         "qwen-image": [.diffusionPipeline()],
+        // The Qwen-VL and LLaVA releases list the streamed residency, which streams the decoder's layers.
+        "sa2va": [.plain],
         "ltx-video": [.diffusionPipeline()],
         // Wan Animate streams the transformer's blocks it cannot hold, widens every stage to float32, or
         // packs the blocks' linear layers to 2 to 8 bits.

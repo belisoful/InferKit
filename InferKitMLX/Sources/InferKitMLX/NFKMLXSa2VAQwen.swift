@@ -90,8 +90,10 @@ public final class NFKMLXSa2VAQwenNet: Module {
 
     /// Builds the network, reading only `parts` of a release. A part left out keeps its initialization
     /// unevaluated, which holds no memory, so a float32 4B release's decoder and its SAM 3 grounding can be
-    /// measured one at a time. A saved fine-tune loads whole.
-    static func load(directoryURL: URL, parts: Parts, dtype: DType = .float32) throws -> NFKMLXSa2VAQwenNet {
+    /// measured one at a time. The decoder's `streamed` layers stay in the release, read at `dtype` on
+    /// every pass (``NFKMLXLanguageNet/layerStream``). A saved fine-tune loads whole.
+    static func load(directoryURL: URL, parts: Parts, dtype: DType = .float32,
+                     streamed: Set<Int> = []) throws -> NFKMLXSa2VAQwenNet {
         let data = try Data(contentsOf: directoryURL.appendingPathComponent("config.json"))
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
         let visionJSON = json["vision_config"] as? [String: Any] ?? [:]
@@ -122,9 +124,14 @@ public final class NFKMLXSa2VAQwenNet: Module {
         let decoder = NFKMLXLanguageNet(try NFKMLXQwen3VL.decoderConfiguration(
             directoryURL: directoryURL, outerPrefix: "model.",
             shipsHead: saved.map { $0.arrays["decoder.lm_head.weight"] != nil }))
-        if saved == nil && parts.contains(.language) {
-            // The dense decoder loads whole under any plan; `.resident` would only refuse a float32 4B
-            // release, which exceeds a 32 GB machine's recommended working set.
+        if saved == nil && parts.contains(.language) && !streamed.isEmpty {
+            try NFKMLXLanguage.loadStreamedWeights(
+                into: decoder, fromDirectory: directoryURL, precision: .float32, streamed: streamed, converting: dtype,
+                moduleKey: NFKMLXQwen3VL.decoderModuleKey(outerPrefix: "model.",
+                                                          tied: decoder.configuration.tiesWordEmbeddings))
+        } else if saved == nil && parts.contains(.language) {
+            // The plan is the caller's (`NFKMLXSa2VA.streamedLayers`), sized at `dtype`; the decoder's own
+            // planner sizes a release at its float32 and refuses a 4B release that fits at bfloat16.
             try NFKMLXQwen3VL.loadDecoderWeights(into: decoder, fromDirectory: directoryURL, precision: .float32,
                                                  residency: .automatic, outerPrefix: "model.", dtype: dtype,
                                                  streams: false)

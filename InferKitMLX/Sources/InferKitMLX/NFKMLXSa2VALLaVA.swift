@@ -194,6 +194,12 @@ public final class NFKMLXSa2VALLaVANet: Module {
     /// the release declares, which halves the 7B's resident footprint as the other Sa2VA families load;
     /// float32 computes as the reference's float32 run does.
     public static func load(directoryURL: URL, dtype: DType = .bfloat16) throws -> NFKMLXSa2VALLaVANet {
+        try load(directoryURL: directoryURL, dtype: dtype, streamed: [])
+    }
+
+    /// ``load(directoryURL:dtype:)`` with the decoder's `streamed` layers left in the release, read at
+    /// `dtype` on every pass (``NFKMLXLanguageNet/layerStream``).
+    static func load(directoryURL: URL, dtype: DType, streamed: Set<Int>) throws -> NFKMLXSa2VALLaVANet {
         let data = try Data(contentsOf: directoryURL.appendingPathComponent("config.json"))
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = json["text_config"] as? [String: Any],
@@ -201,7 +207,10 @@ public final class NFKMLXSa2VALLaVANet: Module {
             throw NFKMLXError.unsupportedConfiguration("Sa2VA-LLaVA config.json lacks text_config or vision_config")
         }
         var decoder = try NFKMLXLanguage.configuration(fromJSON: text)
-        decoder.vocabularySize = (json["vocab_size"] as? NSNumber)?.intValue ?? decoder.vocabularySize
+        // The reference builds the decoder from `text_config`, whose vocabulary (32007 in the 7B release) is the
+        // tensors' row count; the top-level `vocab_size` (32064) is not. A strict load refuses the wrong one.
+        decoder.vocabularySize = (text["vocab_size"] as? NSNumber)?.intValue
+            ?? (json["vocab_size"] as? NSNumber)?.intValue ?? decoder.vocabularySize
         decoder.tiesWordEmbeddings = false
         let layer = (json["vision_feature_layer"] as? NSNumber)?.intValue ?? -2
         let net = NFKMLXSa2VALLaVANet(
@@ -209,15 +218,31 @@ public final class NFKMLXSa2VALLaVANet: Module {
             imageTokenId: (json["image_token_index"] as? NSNumber)?.intValue ?? 32_000,
             segmentationTokenId: NFKMLXSa2VAProcessor.tokenId("[SEG]", inDirectory: directoryURL) ?? 32_004,
             featureLayer: layer)
-        try net.loadWeights(fromDirectory: directoryURL, dtype: dtype)
+        try net.loadWeights(fromDirectory: directoryURL, dtype: dtype, streamed: streamed)
         return net
+    }
+
+    /// The release's prefix of the decoder's tensors.
+    static let languagePrefix = "model.model.language_model."
+
+    /// The decoder's module key for a release tensor: `model.model.language_model.*` → `model.*` and
+    /// `model.lm_head.*` → `lm_head.*`. Nil for a tensor outside the decoder.
+    static func languageModuleKey(_ key: String) -> String? {
+        if key.hasPrefix(languagePrefix) {
+            return "model." + key.dropFirst(languagePrefix.count)
+        }
+        return key.hasPrefix("model.lm_head.") ? String(key.dropFirst("model.".count)) : nil
     }
 
     /// The checkpoint's names in this module's: `model.model.vision_tower.vision_model.` → `vision.`,
     /// `model.model.multi_modal_projector.` → `projector.`, `model.model.language_model.` →
     /// `language_model.model.`, `model.lm_head.` → `language_model.lm_head.`, and the bridge and
     /// grounding through Sa2VA-4B's remaps.
-    func loadWeights(fromDirectory directory: URL, dtype: DType = .bfloat16) throws {
+    ///
+    /// The decoder's `streamed` layers stay in the release, read at `dtype` on every pass; the decoder then
+    /// loads through ``NFKMLXLanguage/loadStreamedWeights(into:fromDirectory:precision:streamed:converting:moduleKey:)``
+    /// and the other modules as they load whole.
+    func loadWeights(fromDirectory directory: URL, dtype: DType = .bfloat16, streamed: Set<Int> = []) throws {
         // A directory `NFKMLXSa2VA.save` wrote (a fine-tune) holds this module's own names and layout.
         let saved = directory.appendingPathComponent("model.safetensors")
         if FileManager.default.fileExists(atPath: saved.path),
@@ -227,10 +252,17 @@ public final class NFKMLXSa2VALLaVANet: Module {
         }
         var mapped = [(String, MLXArray)]()
         let grounding = "grounding_encoder.sam2_model."
-        let renames = [("model.model.vision_tower.vision_model.", "vision."),
-                       ("model.model.multi_modal_projector.", "projector."),
-                       ("model.model.language_model.", "language_model.model."),
-                       ("model.lm_head.", "language_model.lm_head.")]
+        var renames = [("model.model.vision_tower.vision_model.", "vision."),
+                       ("model.model.multi_modal_projector.", "projector.")]
+        if streamed.isEmpty {
+            renames += [(Self.languagePrefix, "language_model.model."), ("model.lm_head.", "language_model.lm_head.")]
+        } else {
+            try NFKMLXLanguage.loadStreamedWeights(into: language, fromDirectory: directory, precision: .float32,
+                                                   streamed: streamed, converting: dtype,
+                                                   moduleKey: Self.languageModuleKey)
+            // The strict apply below covers the decoder with the tensors the streamed load installed.
+            mapped = language.parameters().flattened().map { ("language_model." + $0.0, $0.1) }
+        }
         // Read and converted in groups, so a float32 release never sits whole beside its converted copy.
         let arrays = try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: dtype, remap: { key in
             if key.hasPrefix(grounding) {
@@ -299,6 +331,9 @@ public final class NFKMLXSa2VALLaVANet: Module {
                 break
             }
             tokens.append(next)
+            if language.streamFailed {
+                break
+            }
             hidden = language.hiddenStates(fromEmbeddings: language.embed(MLXArray([Int32(next)]).reshaped([1, 1])),
                                            cache: cache)
         }

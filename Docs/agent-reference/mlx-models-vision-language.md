@@ -726,6 +726,30 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     detector's neck and the tracker's memory path dropped. Written before the weights arrived, it
     found two defects: the split projections were named `attention.weightq_proj.weight`, and the
     `lin1`/`lin2` names were unmapped.
+- **Layer streaming** (Qwen-VL and LLaVA releases). `NFKMLXSa2VA.backend(directoryURL:residency:)`
+  plans the release as one stage: every tensor at bfloat16, the decoder's layers the repeated ones
+  (`NFKMLXSa2VA.streamedLayers`), as the catalog measures it. Where the stage does not fit,
+  `.automatic` and `.streamed` hold the first decoder layers that fit and read the rest from the release
+  on every token, converting the stored float32 to bfloat16 (so a token reads twice the bytes it
+  holds); `.resident` refuses. The plan is Sa2VA's own: the decoder's planner
+  (`NFKMLXLanguage.streamedLayers`) checks the whole release at its float32, which refuses a 4B release
+  that fits at bfloat16. The Qwen net loads its streamed decoder through
+  `NFKMLXQwen3VL.decoderModuleKey`; the LLaVA net loads its decoder through
+  `NFKMLXSa2VALLaVANet.languageModuleKey` and the other modules as before, its strict apply covering the
+  decoder with the tensors the streamed load installed. The LLaVA decoder takes its vocabulary from
+  `text_config` (32007 in the 7B release, the tensors' row count) and not the top-level `vocab_size`
+  (32064): the held apply adopts a mismatched embedding's shape, and the streamed load's strict check
+  refuses it. Generation stops at a failed read, and the
+  backend throws it after the answer and clears it. The registry reads `NFKModelLoadOptionResidency`
+  and reports the streamed residency. The InternVL releases hold their decoder whole: InternLM2's fused
+  projections are split after the whole release is read, and each catalog release fits 32 GB.
+  Tiers: LLaVA-1.5 7B fits 32 GB streamed at an 18.35 GB peak (refused at 22.80 GB resident),
+  Qwen3-VL-4B-SAM3 fits 32 GB at 18.39 GB (refused at 18.79 GB), and Qwen2.5-VL-3B fits 24 GB at
+  10.18 GB. 8 and 16 GB stay refused: the measured 4.5 to 8.2 GB load overheads leave no room beside
+  the streamed minimum. `NFKMLXSa2VAStreamingTests` holds a streamed decoder to a held one bit for bit
+  at bfloat16 under both families' names, and on released weights the Qwen3-VL-4B-SAM3 release and the
+  four-layer LLaVA cut answer and segment through a streamed backend as through a held one
+  (`testTheReleasesAnswerThroughAStreamedDecoderAsThroughAHeldOne`).
 - **InternLM2** (`Sa2VA-8B`, `-26B`): `NFKMLXInternLM2` maps the decoder onto the dense one. The fused
   `wqkv` stores, per key-value head, its query heads followed by the key and the value, so the split
   regroups rather than slices. The dynamic-NTK `rope_scaling` changes nothing below 32,768 positions
