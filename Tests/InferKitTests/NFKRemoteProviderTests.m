@@ -9,6 +9,7 @@
 
 #import <XCTest/XCTest.h>
 #import <InferKit/NFKRemoteProvider.h>
+#import <InferKit/NFKRemoteTransport.h>
 #import <InferKit/NFKAnthropicBackend.h>
 #import <InferKit/NFKTypeSafeBackend.h>
 #import <InferKit/NFKRemoteBackend.h>
@@ -229,7 +230,7 @@ static const uint16_t NFKDeadPort = 9;
 {
 	for (NSString *identifier in @[ @"openai", @"anthropic", @"xai", @"gemini", @"groq",
 									@"mistral", @"deepseek", @"together", @"openrouter", @"typesafe",
-									@"perplexity", @"opencode", @"opencode-go", @"modelstudio", @"meta" ]) {
+									@"perplexity", @"opencode", @"opencode-go", @"modelstudio", @"meta", @"bfl", @"elevenlabs" ]) {
 		NFKRemoteProvider *provider = [NFKRemoteProvider providerWithIdentifier:identifier];
 		XCTAssertNotNil(provider, @"%@ is missing", identifier);
 		XCTAssertTrue(provider.requiresAPIKey, @"%@ is hosted", identifier);
@@ -281,6 +282,21 @@ static const uint16_t NFKDeadPort = 9;
 		XCTAssertNotNil(provider.baseURL, @"%@ has no base", provider.identifier);
 		XCTAssertTrue([provider.modelsURL.path hasSuffix:@"/models"], @"%@", provider.identifier);
 	}
+}
+
+// Black Forest Labs and ElevenLabs each take the key under a header of their own, with no Bearer token.
+- (void)testBlackForestLabsAndElevenLabsSendTheKeyUnderTheirOwnHeaders
+{
+	NSDictionary<NSNumber *, NSString *> *headers = @{ @(NFKRemoteAPIStyleBlackForestLabs): @"x-key",
+													   @(NFKRemoteAPIStyleElevenLabs): @"xi-api-key" };
+	for (NSNumber *style in headers) {
+		NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://example.test"]];
+		[NFKRemoteTransport authorizeRequest:request apiKey:@"k" style:(NFKRemoteAPIStyle)style.integerValue];
+		XCTAssertEqualObjects([request valueForHTTPHeaderField:headers[style]], @"k");
+		XCTAssertNil([request valueForHTTPHeaderField:@"Authorization"]);
+	}
+	XCTAssertEqualObjects(NFKRemoteProvider.blackForestLabs.baseURL.absoluteString, @"https://api.bfl.ai/v1");
+	XCTAssertEqualObjects(NFKRemoteProvider.elevenLabs.endpointURL.absoluteString, @"https://api.elevenlabs.io/v1/text-to-speech");
 }
 
 - (void)testURLForPathJoinsWithExactlyOneSlash

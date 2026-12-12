@@ -71,6 +71,7 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 | remote MCP servers the service calls (models, Deep Research, Antigravity) | Interactions `mcp_server` tool | covered (`NFKParameterMCPServers`, 2026-10-13) |
 | service tier, safety settings, webhooks, labels | Interactions top-level fields | covered (by parameter name) |
 | text + images → image (generate and edit, Nano Banana) | Interactions `response_format: image` | covered |
+| hard-masked edit, transparent background, upscale to 8K, SVG layering (`gemini-nano-banana-3`, 2026-12-11) | `image_metadata` annotations / `imageMetadata`, `response_format.background`, `image_config.task` | covered (both backends: `NFKInputMask`, a `background` parameter, `image_config` by name, the SVG source under `NFKOutputText`); unverified live |
 | text → speech (30 voices, two speakers) | Interactions `response_format: audio` | covered (Interactions) |
 | voice library: list, get, design, remix, replicate, delete | `/v1beta/voices` (2026-09-22; remixing 2026-11-04) | covered (`NFKGeminiVoiceLibrary`; `remixVoiceWithIdentifier:` 2026-11-18) |
 | voice editing of a text by spoken instructions | `transcription_config.mode {type: smart, source_text}` on `gemini-3.5-transcribe`; `inputAudioTranscription {mode: SMART, sourceText}` on `-transcribe-live` (2026-11-17) | covered for `gemini-3.5-transcribe` (Interactions, `source_text` parameter, 2026-11-18); the Live model by `extraConfiguration`, with no session support |
@@ -80,7 +81,8 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 | text + images → video | Veo `predictLongRunning` / OpenAI-layer `videos` | covered (`NFKRemoteVideoBackend`) |
 | text + image + audio + video + PDF → embedding | `:embedContent` (`gemini-embedding-2`) | covered (native `embedContent`, the preset's default) |
 | token count | `:countTokens` | covered |
-| live speech ↔ speech, live music | Live `BidiGenerateContent`, `BidiGenerateMusic` WebSockets | covered (`NFKRealtimeSession`; live video input by `appendVideoFrame:mimeType:`) |
+| live speech ↔ speech | Live `BidiGenerateContent` WebSocket | covered (`NFKRealtimeSession`; live video input by `appendVideoFrame:mimeType:`) |
+| live music | `BidiGenerateMusic` WebSocket (`lyria-realtime-exp`) | shut down 2026-12-15 with no successor; the style is kept and has no default model |
 | live speech → speech with background reasoning (`gemini-4-live` at a `thinkingLevel`, `gemini-3.8-live-extended-thinking`) | Live, `interactionStatus` | covered (2026-10-13; `gemini-4-live` 2026-12-04) |
 | live speech → translated speech, live speech → text | Live (`gemini-4-live-translate`, `gemini-3.5-live-translate-preview`, `gemini-3.5-transcribe-live`) | covered (2026-10-13) |
 | live camera or screen frames → unprompted speech (`gemini-4-live` proactive video) | Live `proactivity {proactiveVideo}`, `realtimeInput.video` | covered (2026-12-04): `extraConfiguration` and `appendVideoFrame:mimeType:`; unverified live |
@@ -223,6 +225,40 @@ Model Studio").
 | text → embedding | `/compatible-mode/v1/embeddings` | gap (exists by probe) |
 | audio → text, realtime speech, image, video | native routes | gap; not yet surveyed |
 | batches of chat or embedding requests | `/compatible-mode/v1/files` + `/batches` (window 24h–336h) | covered (`NFKRemoteBatch`, OpenAI style, 2026-10-23) |
+
+### Black Forest Labs (`bfl`)
+
+FLUX at `https://api.bfl.ai/v1`, added 2026-12-11 for FLUX 3.1 Video. One endpoint per model, each a
+job. Detail in `remote-providers.md` ("Black Forest Labs"). No live call has been made (no key).
+
+| Mode | Endpoint | Status |
+|---|---|---|
+| text + images → image, masked edit (FLUX.3, FLUX.2, Kontext, Fill) | `POST /v1/{model}`, poll `polling_url` | covered (`NFKBlackForestLabsBackend`) |
+| image tools: erase, outpaint, upscale, virtual try-on | `/v1/flux-tools/*` | covered (`image`, `mask`; other fields by name) |
+| text + image + video + audio → video (`flux-3.1-video`, `flux-3-video`) | `/v1/flux-3.1-video`, `/v1/flux-3-video` | covered (an `NFKVideoAsset`; audio references pass as a `references` parameter) |
+| video edit and upscale | `/v1/flux-tools/video-edit-v1`, `video-upscale-v1` | covered |
+| webhooks | `webhook_url`, `webhook_secret` | passed through by name; the backend polls regardless |
+| model list | none | the catalog answers the published endpoints |
+| credits | `GET /v1/credits` | gap |
+
+### ElevenLabs (`elevenlabs`)
+
+`https://api.elevenlabs.io/v1`, added 2026-12-11 for the Audio Effects release. Detail in
+`remote-providers.md` ("ElevenLabs"). No live call has been made (no key).
+
+| Mode | Endpoint | Status |
+|---|---|---|
+| text → speech, audio effects on the voice | `/text-to-speech/{voice_id}` | covered (`NFKRemoteSpeechAPIStyleElevenLabs`; `audio_effects` by name) |
+| text → dialogue | `/text-to-dialogue` | covered (an `inputs` parameter) |
+| text → sound effect | `/sound-generation` | covered (an `eleven_text_to_sound` model) |
+| text or composition plan → music | `/music` | covered (a `music_` model) |
+| audio → audio in another voice, audio → isolated voice | `/voice-changer/{voice_id}`, `/audio-isolation` | covered (`NFKInputAudio`, multipart) |
+| audio → text with speakers and word times (Scribe) | `/speech-to-text` | covered (`NFKRemoteTranscriptionAPIStyleElevenLabs`) |
+| voice list | `/v2/voices` | covered (every page) |
+| model list | `/v1/models` | covered (a bare array under `model_id`) |
+| streamed speech bytes, input-streaming speech, realtime speech to text | `/stream`, `wss …/stream-input`, `wss …/speech-to-text/realtime` | gap |
+| usage | `/v1/user` | gap |
+| voice cloning and design, dubbing, agents | — | not built; account and product surfaces |
 
 ### Meta (`meta`)
 

@@ -360,7 +360,7 @@
 		case NFKRealtimeAPIStyleGeminiLive:
 			return @{ @"setup": [self geminiLiveSetup] };
 		case NFKRealtimeAPIStyleGeminiLiveMusic: {
-			NSMutableDictionary *setup = [NSMutableDictionary dictionaryWithObject:[@"models/" stringByAppendingString:self.modelName ?: @"lyria-realtime-exp"] forKey:@"model"];
+			NSMutableDictionary *setup = [NSMutableDictionary dictionaryWithObject:[@"models/" stringByAppendingString:self.modelName ?: @""] forKey:@"model"];
 			[setup addEntriesFromDictionary:self.extraConfiguration ?: @{}];
 			return @{ @"setup": setup };
 		}

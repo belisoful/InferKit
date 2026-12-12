@@ -11,6 +11,8 @@
 #import <InferKit/NFKRemoteInferKitBackend.h>
 #import <InferKit/NFKRemoteResponsesBackend.h>
 #import <InferKit/NFKGeminiGenerateContentBackend.h>
+#import <InferKit/NFKBlackForestLabsBackend.h>
+#import <InferKit/NFKRemoteSpeechBackend.h>
 #import <InferKit/NFKInferenceServer.h>
 #import <InferKit/NFKRemoteTransport.h>
 #import "NFKInferKitDiscovery.h"
@@ -191,6 +193,8 @@ static NFKPinnedServers *NFKRemoteDiscoveryPinnedServers = nil;
 		case NFKRemoteAPIStyleOpenAIResponses: return [self URLForPath:@"responses"];
 		case NFKRemoteAPIStyleGeminiGenerateContent:
 			return [self URLForPath:[NSString stringWithFormat:@"models/%@:generateContent", modelName ?: @""]];
+		case NFKRemoteAPIStyleBlackForestLabs: return modelName.length > 0 ? [self URLForPath:modelName] : self.baseURL;
+		case NFKRemoteAPIStyleElevenLabs: return [self URLForPath:@"text-to-speech"];
 		case NFKRemoteAPIStyleOpenAIChat: break;
 	}
 	return [self URLForPath:@"chat/completions"];
@@ -300,6 +304,20 @@ static NFKPinnedServers *NFKRemoteDiscoveryPinnedServers = nil;
 								  style:NFKRemoteAPIStyleOpenAIChat requiresKey:YES];
 }
 
++ (NFKRemoteProvider *)blackForestLabs
+{
+	return [self providerWithIdentifier:@"bfl" displayName:@"Black Forest Labs"
+								   base:@"https://api.bfl.ai/v1"
+								  style:NFKRemoteAPIStyleBlackForestLabs requiresKey:YES];
+}
+
++ (NFKRemoteProvider *)elevenLabs
+{
+	return [self providerWithIdentifier:@"elevenlabs" displayName:@"ElevenLabs"
+								   base:@"https://api.elevenlabs.io/v1"
+								  style:NFKRemoteAPIStyleElevenLabs requiresKey:YES];
+}
+
 static NSString * const NFKOpenCodeSessionHeader = @"x-opencode-session";
 
 // OpenCode's published endpoint table (opencode.ai/docs/console/models, read 2026-11-20) and each
@@ -399,8 +417,8 @@ static NSString * const NFKOpenCodeSessionHeader = @"x-opencode-session";
 {
 	return @[ self.openAI, self.anthropic, self.xAI, self.googleGemini, self.groq, self.mistral,
 			  self.deepSeek, self.together, self.openRouter, self.typeSafe, self.perplexity, self.openCodeZen,
-			  self.openCodeGo, self.modelStudio, self.meta, self.ollama, self.lmStudio, self.llamaCpp, self.vLLM,
-			  self.inferKit ];
+			  self.openCodeGo, self.modelStudio, self.meta, self.blackForestLabs, self.elevenLabs, self.ollama,
+			  self.lmStudio, self.llamaCpp, self.vLLM, self.inferKit ];
 }
 
 + (nullable NFKRemoteProvider *)providerWithIdentifier:(NSString *)identifier
@@ -630,6 +648,12 @@ static NSString * const NFKOpenCodeSessionHeader = @"x-opencode-session";
 			backend.dialect = NFKRemoteResponsesDialectPerplexityAgent;
 		}
 		return backend;
+	}
+	if (apiStyle == NFKRemoteAPIStyleBlackForestLabs) {
+		return [NFKBlackForestLabsBackend backendForProvider:provider apiKey:apiKey modelName:modelName];
+	}
+	if (apiStyle == NFKRemoteAPIStyleElevenLabs) {
+		return [NFKRemoteSpeechBackend backendForProvider:provider apiKey:apiKey modelName:modelName voice:nil];
 	}
 	if (apiStyle == NFKRemoteAPIStyleGeminiGenerateContent) {
 		NFKGeminiGenerateContentBackend *backend = [NFKGeminiGenerateContentBackend backendWithEndpointURL:[provider URLForPath:@"models"]];

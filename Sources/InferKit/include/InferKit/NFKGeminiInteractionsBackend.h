@@ -27,7 +27,12 @@ extern NSString * const NFKGeminiOutputEnvironmentIdentifier;
 				and NFKInputDocument as content blocks on the last user turn.
 
 				- NFKModalityImage → an image reply (Nano Banana models): NFKParameterAspectRatio,
-				  NFKParameterResolution (image_size, "1K"…"4K"), NFKParameterOutputFormat
+				  NFKParameterResolution (image_size, "1K"…"4K", and 8K for an upscale),
+				  NFKParameterOutputFormat, and a "background" parameter (transparent, opaque, auto),
+				  all on the image response_format. NFKInputMask follows the first image as the mask of a hard-masked
+				  edit, the two blocks annotated base_image and mask. An image_config parameter
+				  carries a task (upscale, svg_layering); an SVG block's source comes back under
+				  NFKOutputText beside the PNG preview.
 				- NFKModalityAudio → speech (the TTS models, voice) or music (the Lyria models)
 				- NFKModalityVideo → a clip (Omni Flash): NFKParameterAspectRatio,
 				  NFKParameterResolution, NFKParameterDurationSeconds (duration in whole seconds, "15s",
@@ -95,7 +100,7 @@ extern NSString * const NFKGeminiOutputEnvironmentIdentifier;
 /*! The Gemini API key, sent as x-goog-api-key. */
 @property (nonatomic, copy, nullable) NSString *apiKey;
 
-/*! The model, for example gemini-4-argon, gemini-3.8-flash, gemini-nano-banana-2.1,
+/*! The model, for example gemini-4-argon, gemini-3.8-flash, gemini-nano-banana-3,
 	gemini-3.8-flash-tts, gemini-3.5-transcribe, lyria-3.5, or gemini-omni-1.2-flash. With agentName set
 	it is the model an Antigravity agent runs on. */
 @property (nonatomic, copy, nullable) NSString *modelName;

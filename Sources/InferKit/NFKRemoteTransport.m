@@ -655,6 +655,15 @@ NFKInferenceResult *NFKResultWithFinishReason(NFKInferenceResult *result, id val
 		[request setValue:NFKAnthropicAPIVersion forHTTPHeaderField:@"anthropic-version"];
 		return;
 	}
+	NSDictionary<NSNumber *, NSString *> *keyHeaders = @{ @(NFKRemoteAPIStyleBlackForestLabs): @"x-key",
+														  @(NFKRemoteAPIStyleElevenLabs): @"xi-api-key" };
+	NSString *keyHeader = keyHeaders[@(style)];
+	if (keyHeader != nil) {
+		if (apiKey.length > 0) {
+			[request setValue:apiKey forHTTPHeaderField:keyHeader];
+		}
+		return;
+	}
 	if (apiKey.length > 0) {
 		[request setValue:[@"Bearer " stringByAppendingString:apiKey] forHTTPHeaderField:@"Authorization"];
 	}

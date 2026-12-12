@@ -30,6 +30,12 @@ NS_ASSUME_NONNULL_BEGIN
 				format, sample_rate, and the service's other options. The reply names a URL that
 				holds the audio for 24 hours, and the backend fetches it. Streamed as SSE frames whose
 				output.audio.data carries base64 audio.
+	@constant   NFKRemoteSpeechAPIStyleElevenLabs ElevenLabs' audio routes beside
+				/v1/text-to-speech, each answered with the audio bytes in the output_format the query
+				names: speech (POST /text-to-speech/{voice_id}), dialogue (/text-to-dialogue), sound
+				effects (/sound-generation), music (/music), voice changing
+				(/voice-changer/{voice_id}), and audio isolation (/audio-isolation). The request picks
+				the route; see the class discussion.
 	Introduced in InferKit 0.4.0.
 */
 typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
@@ -37,6 +43,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
 	NFKRemoteSpeechAPIStyleMistral,
 	NFKRemoteSpeechAPIStyleXAI,
 	NFKRemoteSpeechAPIStyleModelStudio,
+	NFKRemoteSpeechAPIStyleElevenLabs,
 };
 
 /*!
@@ -95,7 +102,25 @@ typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
 				on the job's partialResult under NFKOutputAudio as NSData. A voice is required by
 				every service here except the ones that take a reference clip, and there is no
 				default: the names differ per provider and change. runInferenceForRequest: blocks;
-				run it off the render thread. Introduced in InferKit 0.3.0.
+				run it off the render thread.
+
+				The ElevenLabs style picks its route from the request:
+
+				- an "inputs" parameter (a list of {text, voice_id}) → text to dialogue, with no
+				  prompt or voice
+				- NFKInputAudio and a voice → the voice changer, which speaks the clip in that voice
+				- NFKInputAudio and no voice → audio isolation, which strips the clip's background
+				- a model beginning eleven_text_to_sound → sound effects from the prompt, with
+				  NFKParameterDurationSeconds as duration_seconds
+				- a model beginning music_ → music from the prompt (or a composition_plan parameter),
+				  with NFKParameterDurationSeconds as music_length_ms
+				- otherwise → text to speech in the voice
+
+				The model goes out as model_id and NFKParameterSourceLanguage as language_code.
+				Every other parameter goes out under its own name (voice_settings, audio_effects,
+				seed, previous_text, loop, prompt_influence, force_instrumental); a multipart route
+				sends a list or dictionary as JSON. The style answers bytes rather than events, so
+				streams has no effect on it. Introduced in InferKit 0.3.0.
 */
 @interface NFKRemoteSpeechBackend : NSObject <NFKInferenceBackend>
 
@@ -120,7 +145,11 @@ typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
 	InferKit server, whose hosted backend chooses its own voice. Introduced in InferKit 0.4.0. */
 @property (nonatomic, assign) BOOL requiresVoice;
 
-/*! The container asked for and the file extension written: wav (default), mp3, opus, aac, flac, or pcm. */
+/*! The container asked for and the file extension written: wav (default), mp3, opus, aac, flac, or
+	pcm. The ElevenLabs style sends its own format names: wav → wav_44100, mp3 → mp3_44100_128, pcm →
+	pcm_24000, and opus → opus_48000_128, with NFKParameterSampleRate replacing the rate of wav and pcm.
+	A name with an underscore (mp3_44100_192, ulaw_8000) goes as written, and the file takes the
+	container the bytes begin with. */
 @property (nonatomic, copy) NSString *responseFormat;
 
 /*! The longest text one request carries, or 0 for no limit; longer text is spoken in pieces and
@@ -148,7 +177,8 @@ typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
 	@abstract   A backend pointed at the provider's speech endpoint in its style, or nil for a
 				provider that serves none.
 	@discussion openai, groq, together, openrouter, and inferkit take the OpenAI style; mistral its
-				own; xai its /v1/tts; modelstudio its SpeechSynthesizer path on the preset's host.
+				own; xai its /v1/tts; modelstudio its SpeechSynthesizer path on the preset's host;
+				elevenlabs its own style at /v1/text-to-speech.
 				anthropic, gemini (its OpenAI layer has no audio path), deepseek, typesafe, and the local
 				runners return nil.
 */
@@ -164,8 +194,9 @@ typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
 /*!
 	@method     availableVoicesWithError:
 	@abstract   The voices the service lists, blocking.
-	@discussion xai (GET /v1/tts/voices), mistral (GET /v1/audio/voices), and together
-				(GET /v1/voices for modelName) list theirs; a service with a fixed, documented set
+	@discussion xai (GET /v1/tts/voices), mistral (GET /v1/audio/voices), together
+				(GET /v1/voices for modelName), and elevenlabs (GET /v2/voices, every page) list
+				theirs; a service with a fixed, documented set
 				(OpenAI, Groq, Model Studio) has no listing endpoint and answers kNFKError_InferenceUnsupported.
 				Introduced in InferKit 0.4.0.
 */

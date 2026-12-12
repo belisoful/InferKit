@@ -158,6 +158,10 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	} else if ([identifier isEqualToString:@"meta"]) {
 		backend = [self backendWithEndpointURL:[provider URLForPath:@"asr/transcribe"]];
 		backend.apiStyle = NFKRemoteTranscriptionAPIStyleMeta;
+	} else if ([identifier isEqualToString:@"elevenlabs"]) {
+		backend = [self backendWithEndpointURL:[provider URLForPath:@"speech-to-text"]];
+		backend.apiStyle = NFKRemoteTranscriptionAPIStyleElevenLabs;
+		backend.audioURLFieldName = @"source_url";
 	}
 	NSURLSession *pinned = NFKRemotePinnedSessionForProvider(provider);
 	if (pinned != nil) {
@@ -288,7 +292,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 
 - (BOOL)styleStreams
 {
-	return self.apiStyle != NFKRemoteTranscriptionAPIStyleXAI;
+	return self.apiStyle != NFKRemoteTranscriptionAPIStyleXAI && self.apiStyle != NFKRemoteTranscriptionAPIStyleElevenLabs;
 }
 
 #pragma mark Request
@@ -329,7 +333,8 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	if (streaming) {
 		[urlRequest setValue:@"text/event-stream" forHTTPHeaderField:@"Accept"];
 	}
-	[NFKRemoteTransport authorizeRequest:urlRequest apiKey:self.apiKey style:NFKRemoteAPIStyleOpenAIChat];
+	NFKRemoteAPIStyle style = self.apiStyle == NFKRemoteTranscriptionAPIStyleElevenLabs ? NFKRemoteAPIStyleElevenLabs : NFKRemoteAPIStyleOpenAIChat;
+	[NFKRemoteTransport authorizeRequest:urlRequest apiKey:self.apiKey style:style];
 	return urlRequest;
 }
 
@@ -359,10 +364,11 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	NSArray *vocabulary = [parameters[NFKParameterVocabulary] isKindOfClass:NSArray.class] ? parameters[NFKParameterVocabulary] : nil;
 	NSString *prompt = [request.prompt isKindOfClass:NSString.class] && request.prompt.length > 0 ? request.prompt : nil;
 
+	BOOL elevenLabs = self.apiStyle == NFKRemoteTranscriptionAPIStyleElevenLabs;
 	if (self.modelName.length > 0) {
-		add(@"model", self.modelName);
+		add(elevenLabs ? @"model_id" : @"model", self.modelName);
 	}
-	add(@"language", parameters[NFKParameterSourceLanguage]);
+	add(elevenLabs ? @"language_code" : @"language", parameters[NFKParameterSourceLanguage]);
 	switch (self.apiStyle) {
 		case NFKRemoteTranscriptionAPIStyleOpenAI: {
 			add(@"prompt", prompt);
@@ -413,6 +419,17 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 			break;
 		case NFKRemoteTranscriptionAPIStyleMeta:
 			// The settings travel in the JSON request part, built by metaSettingsForRequest:.
+			break;
+		case NFKRemoteTranscriptionAPIStyleElevenLabs:
+			if (diarizes) {
+				add(@"diarize", @"true");
+			}
+			if (words) {
+				add(@"timestamps_granularity", @"word");
+			}
+			for (NSString *term in vocabulary) {
+				add(@"keyterms", term);
+			}
 			break;
 	}
 	if (streaming) {
@@ -570,7 +587,8 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 		outputs[NFKOutputText] = body[@"text"];
 	}
 	outputs[NFKOutputStructured] = body;
-	NSArray<NFKAudioSegment *> *words = [self spansIn:body[@"words"] textKey:@"word" fallbackTextKey:@"text"];
+	id wordEntries = self.apiStyle == NFKRemoteTranscriptionAPIStyleElevenLabs ? [self elevenLabsWordsIn:body[@"words"]] : body[@"words"];
+	NSArray<NFKAudioSegment *> *words = [self spansIn:wordEntries textKey:@"word" fallbackTextKey:@"text"];
 	if (words.count > 0) {
 		outputs[NFKOutputWords] = words;
 	}
@@ -582,6 +600,24 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 		outputs[NFKOutputSegments] = segments;
 	}
 	return [NFKInferenceResult resultWithOutputs:outputs];
+}
+
+/*! ElevenLabs' words without its spacing and audio-event entries, each with its logprob as a
+	confidence. */
+- (NSArray<NSDictionary *> *)elevenLabsWordsIn:(id)entries
+{
+	NSMutableArray<NSDictionary *> *words = [NSMutableArray array];
+	for (NSDictionary *entry in [entries isKindOfClass:NSArray.class] ? entries : @[]) {
+		if (![entry isKindOfClass:NSDictionary.class] || (entry[@"type"] != nil && ![entry[@"type"] isEqual:@"word"])) {
+			continue;
+		}
+		NSMutableDictionary *word = [entry mutableCopy];
+		if ([entry[@"logprob"] isKindOfClass:NSNumber.class]) {
+			word[@"confidence"] = @(MIN(1.0, exp([entry[@"logprob"] doubleValue])));
+		}
+		[words addObject:word];
+	}
+	return words;
 }
 
 /*! Meta's reply: the transcript, and a turn per stretch of speech timed in milliseconds, with its

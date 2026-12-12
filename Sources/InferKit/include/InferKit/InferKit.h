@@ -117,6 +117,7 @@
 #import <InferKit/NFKServerStatus.h>
 #import <InferKit/NFKBalancedBackend.h>
 #import <InferKit/NFKAsyncGenerationBackend.h>
+#import <InferKit/NFKBlackForestLabsBackend.h>
 #import <InferKit/NFKVisionTextBackend.h>
 #import <InferKit/NFKVisionSegmentationBackend.h>
 #import <InferKit/NFKVisionPoseBackend.h>

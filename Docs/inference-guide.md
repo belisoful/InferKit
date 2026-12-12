@@ -185,8 +185,9 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKGeminiDecisionsBackend` | core | Gemini's Decisions API | The request `NFKTypeSafeBackend` reads, answered by `gemini-decision-1`; images, audio, video, and PDFs ride beside the state as content blocks. |
 | `NFKRemoteTranscriptionBackend` | core | An OpenAI-compatible audio→text (Whisper) endpoint | `NFKInputAudio` in, `NFKOutputText` out. |
 | `NFKRemoteEmbeddingBackend` | core | An OpenAI-compatible embeddings endpoint | `NFKInputPrompt` in, `NFKOutputEmbedding` out; batches through `embeddingsForTexts:error:`. |
-| `NFKRemoteSpeechBackend` | core | An OpenAI-compatible text→speech endpoint | `NFKInputPrompt` in, an `NFKAudioAsset` (WAV by default) under `NFKOutputAudio`. A voice is required. |
+| `NFKRemoteSpeechBackend` | core | An OpenAI-compatible text→speech endpoint, and ElevenLabs' audio routes | `NFKInputPrompt` in, an `NFKAudioAsset` (WAV by default) under `NFKOutputAudio`. A voice is required. On ElevenLabs the request also picks dialogue, sound effects, music, the voice changer, or audio isolation. |
 | `NFKRemoteImageBackend` | core | OpenAI-compatible image generation and edits | Prompt → image; `NFKInputImage` → edit; `+ NFKInputMask` → inpaint. 32BGRA `CVPixelBuffer` under `NFKOutputImage`. |
+| `NFKBlackForestLabsBackend` | core | Black Forest Labs' FLUX API (job-style) | Prompt, images, a mask, or a video → an image under `NFKOutputImage` or an `NFKVideoAsset` under `NFKOutputVideo`; the model name is the endpoint's path (`flux-3.1-image`, `flux-3.1-video`, `flux-tools/erase-v1`). |
 | `NFKRemoteVideoBackend` | core | A hosted video service (job-style): Gemini Veo (Sora-compatible or native), xAI, Together, OpenRouter, OpenAI | Prompt, first and last frame, reference images, or a source clip to edit or extend → an `NFKVideoAsset` under `NFKOutputVideo` (every clip under `NFKOutputVideos`); `apiStyle` picks the service's wire shape; submit, poll, download on `NFKAsyncGenerationBackend`. |
 | `NFKRemoteResponsesBackend` | core | A Responses API endpoint (OpenAI, xAI, Groq, DeepSeek, OpenRouter, local runners) | Text, images, files → text, reasoning summaries, function calls, service-run tools (web search, code, image generation), citations; background jobs and continuation by response id. |
 | `NFKGeminiGenerateContentBackend` | core | Gemini's generateContent API (Google, OpenCode Zen and Go) | Text, images, audio, video, PDFs → text, thought summaries, function calls, structured output, grounding citations; replays its own parts with their thought signatures. |
@@ -706,6 +707,12 @@ name the provider does not know, so it is the cheap check before a request carri
   The two gateways route some names differently (Qwen3.8 Max and the MiniMax models are on
   `/messages` on Go and on chat on Zen). `providerWithAPIStyle:forModelName:` routes a model the
   shipped table does not know.
+- **`bfl`** (Black Forest Labs), served by `NFKBlackForestLabsBackend`: FLUX image and video
+  generation and editing and the FLUX tools, one endpoint per model, each a job the backend polls.
+  The key travels as `x-key`. The service lists no models, so the catalog answers the published ones.
+- **`elevenlabs`**, served by `NFKRemoteSpeechBackend` (speech, dialogue, sound effects, music, the
+  voice changer, audio isolation, and the voice list) and `NFKRemoteTranscriptionBackend` (Scribe). The
+  key travels as `xi-api-key`.
 
 ```objc
 NFKRemoteProvider *provider = [NFKRemoteProvider providerWithIdentifier:@"ollama"];
@@ -763,7 +770,7 @@ under `partialResult`, cancellation), and `deleteModel:error:` removes weights. 
 against Ollama 0.33.
 
 **The other directions have remote backends too.** `NFKRemoteSpeechBackend` (text → an `NFKAudioAsset`
-under `NFKOutputAudio`, `POST /audio/speech`, and Model Studio's own route for the Qwen-Audio voices) and `NFKRemoteImageBackend` (a prompt → image, an image →
+under `NFKOutputAudio`, `POST /audio/speech`, Model Studio's own route for the Qwen-Audio voices, and ElevenLabs' routes) and `NFKRemoteImageBackend` (a prompt → image, an image →
 an edit of it, an image and mask → an inpaint; `POST /images/generations` and `/images/edits`) answer
 with the keys the on-device speech and Stable Diffusion backends use, so a feature built on one engine
 falls back to a hosted one without leaving the contract. Which presets serve each path was verified by

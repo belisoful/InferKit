@@ -192,7 +192,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 
 - (NSSet<NSString *> *)supportedInputKeys
 {
-	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputVideo,
+	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask, NFKInputVideo,
 								  NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
 }
 
@@ -462,7 +462,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 	if (answers.count > 0) {
 		[contents addObject:@{ @"role": @"user", @"parts": [answers copy] }];
 	}
-	NSArray *media = [self mediaPartsFor:attachments];
+	NSArray *media = [self mediaPartsFor:attachments request:request];
 	if (media.count > 0) {
 		NSInteger last = -1;
 		for (NSInteger index = (NSInteger)contents.count - 1; index >= 0; index--) {
@@ -549,11 +549,25 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 	return @{ @"functionResponse": response };
 }
 
-- (NSArray<NSDictionary *> *)mediaPartsFor:(NFKRemoteAttachments *)attachments
+// A mask under NFKInputMask follows the first image, and the two carry the imageMetadata that names
+// them the base and the mask of a hard-masked edit.
+- (NSArray<NSDictionary *> *)mediaPartsFor:(NFKRemoteAttachments *)attachments request:(NFKInferenceRequest *)request
 {
 	NSMutableArray<NSDictionary *> *parts = [NSMutableArray array];
+	id maskImage = [request inputForKey:NFKInputMask];
+	NSData *mask = maskImage != nil && attachments.imagePNGs.count > 0 ? [NFKImageCoding PNGDataForImage:maskImage] : nil;
 	for (NSData *png in attachments.imagePNGs) {
-		[parts addObject:[self inlinePartWithMIMEType:@"image/png" data:png]];
+		NSDictionary *part = [self inlinePartWithMIMEType:@"image/png" data:png];
+		if (mask != nil && parts.count == 0) {
+			NSMutableDictionary *base = [part mutableCopy];
+			base[@"imageMetadata"] = @{ @"referenceType": @"BASE_IMAGE" };
+			[parts addObject:base];
+			NSMutableDictionary *maskPart = [[self inlinePartWithMIMEType:@"image/png" data:mask] mutableCopy];
+			maskPart[@"imageMetadata"] = @{ @"referenceType": @"MASK" };
+			[parts addObject:maskPart];
+			continue;
+		}
+		[parts addObject:part];
 	}
 	if (attachments.audioData != nil) {
 		NSString *format = [attachments.audioFormat isEqualToString:@"mp3"] ? @"mpeg" : attachments.audioFormat ?: @"wav";
@@ -672,6 +686,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 	NSArray *parts = NFKGenerateContentValue(NFKGenerateContentValue(candidate[@"content"], NSDictionary.class)[@"parts"], NSArray.class) ?: @[];
 	NSMutableArray<NSString *> *thoughts = [NSMutableArray array];
 	NSMutableArray *images = [NSMutableArray array];
+	NSMutableArray<NSString *> *vectorSources = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *toolCalls = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *serverTools = [NSMutableArray array];
 	for (NSDictionary *part in parts) {
@@ -686,7 +701,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		} else if ([part[@"functionCall"] isKindOfClass:NSDictionary.class]) {
 			[toolCalls addObject:[self toolCallFor:part[@"functionCall"] index:toolCalls.count]];
 		} else if ([part[@"inlineData"] isKindOfClass:NSDictionary.class]) {
-			[self addImageOf:part[@"inlineData"] to:images];
+			[self addImageOf:part[@"inlineData"] to:images vectorSources:vectorSources];
 		} else if (part[@"executableCode"] != nil || part[@"codeExecutionResult"] != nil) {
 			BOOL code = part[@"executableCode"] != nil;
 			[serverTools addObject:@{ @"name": @"code_execution", @"raw": part,
@@ -695,15 +710,15 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 	}
 	NSString *text = [self textOfParts:parts];
 	NSString *finishReason = NFKGenerateContentValue(candidate[@"finishReason"], NSString.class);
-	if (text.length == 0 && toolCalls.count == 0 && images.count == 0 && [NFKGenerateContentRefusingFinishReasons() containsObject:finishReason ?: @""]) {
+	if (text.length == 0 && toolCalls.count == 0 && images.count == 0 && vectorSources.count == 0 && [NFKGenerateContentRefusingFinishReasons() containsObject:finishReason ?: @""]) {
 		NSString *message = NFKGenerateContentValue(candidate[@"finishMessage"], NSString.class);
 		NSString *reason = message.length > 0 ? [NSString stringWithFormat:@"the reply was withheld (%@): %@", finishReason, message]
 											  : [NSString stringWithFormat:@"the reply was withheld (%@)", finishReason];
 		return [self fail:outError code:kNFKError_InferenceRefused reason:reason];
 	}
 	NSMutableDictionary<NSString *, id> *outputs = [NSMutableDictionary dictionaryWithObject:reply forKey:NFKRemoteBackendRawKey];
-	if (text.length > 0) {
-		outputs[NFKOutputText] = text;
+	if (text.length > 0 || vectorSources.count > 0) {
+		outputs[NFKOutputText] = [text stringByAppendingString:[vectorSources componentsJoinedByString:@""]];
 		if ([request.parameters[NFKParameterJSONSchema] isKindOfClass:NSDictionary.class]) {
 			id structured = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
 			if ([structured isKindOfClass:NSDictionary.class]) {
@@ -768,7 +783,8 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 			  @"argumentsJSON": json != nil ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"{}" };
 }
 
-- (void)addImageOf:(NSDictionary *)inlineData to:(NSMutableArray *)images
+// An SVG (an svg_layering task's answer) is markup, so its source joins the text.
+- (void)addImageOf:(NSDictionary *)inlineData to:(NSMutableArray *)images vectorSources:(NSMutableArray<NSString *> *)vectorSources
 {
 	NSString *mimeType = NFKGenerateContentValue(inlineData[@"mimeType"], NSString.class);
 	NSString *encoded = NFKGenerateContentValue(inlineData[@"data"], NSString.class);
@@ -776,6 +792,13 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		return;
 	}
 	NSData *bytes = [[NSData alloc] initWithBase64EncodedString:encoded options:NSDataBase64DecodingIgnoreUnknownCharacters];
+	if ([mimeType hasPrefix:@"image/svg"]) {
+		NSString *source = bytes != nil ? [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] : nil;
+		if (source != nil) {
+			[vectorSources addObject:source];
+		}
+		return;
+	}
 	CVPixelBufferRef pixelBuffer = bytes != nil ? [NFKImageCoding pixelBufferWithImageData:bytes] : NULL;
 	if (pixelBuffer != NULL) {
 		[images addObject:(__bridge id)pixelBuffer];

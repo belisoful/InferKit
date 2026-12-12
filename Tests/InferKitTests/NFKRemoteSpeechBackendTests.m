@@ -390,4 +390,115 @@
 	XCTAssertNil([NFKRemoteSpeechBackend backendForProvider:NFKRemoteProvider.anthropic apiKey:@"k" modelName:@"m" voice:@"v"]);
 }
 
+#pragma mark ElevenLabs
+
+- (void)testElevenLabsSpeaksInTheVoiceOnItsPathWithAnOutputFormatQuery
+{
+	NFKRemoteSpeechBackend *made = [NFKRemoteSpeechBackend backendForProvider:NFKRemoteProvider.elevenLabs apiKey:@"k" modelName:@"eleven_v4" voice:nil];
+	XCTAssertEqual(made.apiStyle, NFKRemoteSpeechAPIStyleElevenLabs);
+	XCTAssertEqualObjects(made.endpointURL.absoluteString, @"https://api.elevenlabs.io/v1/text-to-speech");
+	XCTAssertTrue([[NFKRemoteProvider backendForProvider:NFKRemoteProvider.elevenLabs apiKey:@"k" modelName:@"eleven_v4"]
+				   isKindOfClass:NFKRemoteSpeechBackend.class]);
+
+	NFKStubSpeechBackend *eleven = [self stubFor:NFKRemoteProvider.elevenLabs model:@"eleven_v4" voice:@"voice1"];
+	eleven.stagedData = [self wavWithSamples:[NSData dataWithBytes:"\x01\x02" length:2]];
+	NSDictionary *settings = @{ @"stability": @0.5 };
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ NFKParameterSourceLanguage: @"en", NFKParameterSampleRate: @16000,
+																			 @"voice_settings": settings }];
+	NSError *error = nil;
+	NFKInferenceResult *result = [eleven runInferenceForRequest:request error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	XCTAssertEqualObjects(eleven.lastRequest.URL.absoluteString,
+						  @"https://api.elevenlabs.io/v1/text-to-speech/voice1?output_format=wav_16000");
+	XCTAssertEqualObjects([eleven.lastRequest valueForHTTPHeaderField:@"xi-api-key"], @"k");
+	XCTAssertNil([eleven.lastRequest valueForHTTPHeaderField:@"Authorization"]);
+	NSDictionary *body = [eleven decodedRequestBody];
+	XCTAssertEqualObjects(body[@"text"], @"Hello");
+	XCTAssertEqualObjects(body[@"model_id"], @"eleven_v4");
+	XCTAssertEqualObjects(body[@"language_code"], @"en");
+	XCTAssertEqualObjects(body[@"voice_settings"], settings);
+	XCTAssertNil(body[@"voice"]);
+	XCTAssertEqualObjects([[result outputForKey:NFKOutputAudio] fileURL].pathExtension, @"wav");
+
+	NFKStubSpeechBackend *silent = [self stubFor:NFKRemoteProvider.elevenLabs model:@"eleven_v4" voice:nil];
+	XCTAssertNil([silent runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }] error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceNotReady);
+	XCTAssertNil(silent.lastRequest, @"refused before any request");
+}
+
+- (void)testElevenLabsPicksTheRouteFromTheRequest
+{
+	NSData *mp3 = [NSData dataWithBytes:"ID3\x04\x00" length:5];
+	NSArray *inputs = @[ @{ @"text": @"Hi", @"voice_id": @"a" }, @{ @"text": @"Hello", @"voice_id": @"b" } ];
+	NFKStubSpeechBackend *dialogue = [self stubFor:NFKRemoteProvider.elevenLabs model:@"eleven_v3" voice:nil];
+	dialogue.responseFormat = @"mp3";
+	dialogue.stagedData = mp3;
+	NSError *error = nil;
+	NFKInferenceResult *spoken = [dialogue runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{} parameters:@{ @"inputs": inputs }]
+															error:&error];
+	XCTAssertNotNil(spoken, @"%@", error);
+	XCTAssertEqualObjects(dialogue.lastRequest.URL.absoluteString, @"https://api.elevenlabs.io/v1/text-to-dialogue?output_format=mp3_44100_128");
+	XCTAssertEqualObjects([dialogue decodedRequestBody][@"inputs"], inputs);
+	XCTAssertEqualObjects([[spoken outputForKey:NFKOutputAudio] fileURL].pathExtension, @"mp3");
+
+	NFKStubSpeechBackend *sound = [self stubFor:NFKRemoteProvider.elevenLabs model:@"eleven_text_to_sound_v3" voice:nil];
+	sound.stagedData = mp3;
+	NFKInferenceRequest *effect = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Rain on a tin roof" }
+															  parameters:@{ NFKParameterDurationSeconds: @4, @"loop": @YES }];
+	XCTAssertNotNil([sound runInferenceForRequest:effect error:&error], @"%@", error);
+	XCTAssertEqualObjects(sound.lastRequest.URL.path, @"/v1/sound-generation");
+	XCTAssertEqualObjects([sound decodedRequestBody][@"text"], @"Rain on a tin roof");
+	XCTAssertEqualObjects([sound decodedRequestBody][@"duration_seconds"], @4);
+	XCTAssertEqualObjects([sound decodedRequestBody][@"loop"], @YES);
+
+	NFKStubSpeechBackend *music = [self stubFor:NFKRemoteProvider.elevenLabs model:@"music_v2" voice:nil];
+	music.stagedData = mp3;
+	XCTAssertNotNil([music runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Lo-fi piano" }
+																			  parameters:@{ NFKParameterDurationSeconds: @30 }]
+											error:&error], @"%@", error);
+	XCTAssertEqualObjects(music.lastRequest.URL.path, @"/v1/music");
+	XCTAssertEqualObjects([music decodedRequestBody][@"prompt"], @"Lo-fi piano");
+	XCTAssertEqualObjects([music decodedRequestBody][@"music_length_ms"], @30000);
+	XCTAssertEqualObjects([music decodedRequestBody][@"model_id"], @"music_v2");
+
+	NSData *clip = [self wavWithSamples:[NSData dataWithBytes:"\x03\x04" length:2]];
+	NFKStubSpeechBackend *changer = [self stubFor:NFKRemoteProvider.elevenLabs model:@"eleven_voice_changer_v2" voice:@"voice1"];
+	changer.stagedData = clip;
+	XCTAssertNotNil([changer runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: clip }
+																				parameters:@{ @"voice_settings": @{ @"stability": @0.5 } }]
+											  error:&error], @"%@", error);
+	XCTAssertEqualObjects(changer.lastRequest.URL.path, @"/v1/voice-changer/voice1");
+	XCTAssertTrue([[changer.lastRequest valueForHTTPHeaderField:@"Content-Type"] hasPrefix:@"multipart/form-data; boundary="]);
+	NSString *form = [[NSString alloc] initWithData:changer.lastRequest.HTTPBody encoding:NSISOLatin1StringEncoding];
+	XCTAssertTrue([form containsString:@"name=\"model_id\"\r\n\r\neleven_voice_changer_v2\r\n"]);
+	XCTAssertTrue([form containsString:@"name=\"voice_settings\"\r\n\r\n{\"stability\":0.5}\r\n"]);
+	XCTAssertTrue([form containsString:@"name=\"audio\"; filename=\"audio.wav\""]);
+
+	NFKStubSpeechBackend *isolation = [self stubFor:NFKRemoteProvider.elevenLabs model:nil voice:nil];
+	isolation.stagedData = clip;
+	XCTAssertNotNil([isolation runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: clip }] error:&error], @"%@", error);
+	XCTAssertEqualObjects(isolation.lastRequest.URL.absoluteString, @"https://api.elevenlabs.io/v1/audio-isolation");
+}
+
+- (void)testElevenLabsListsEveryPageOfVoices
+{
+	NFKStubSpeechBackend *eleven = [self stubFor:NFKRemoteProvider.elevenLabs model:nil voice:nil];
+	eleven.stagedReply = ^NSData *(NSURLRequest *request) {
+		NSString *page = [request.URL.query containsString:@"next_page_token=t2"]
+			? @"{\"voices\":[{\"voice_id\":\"b\",\"name\":\"B\",\"labels\":{\"language\":\"de\"}}],\"has_more\":false}"
+			: @"{\"voices\":[{\"voice_id\":\"a\",\"name\":\"A\",\"verified_languages\":[{\"language\":\"en\"},{\"language\":\"fr\"}]}],"
+			  @"\"has_more\":true,\"next_page_token\":\"t2\"}";
+		return [page dataUsingEncoding:NSUTF8StringEncoding];
+	};
+	NSError *error = nil;
+	NSArray<NFKRemoteVoice *> *voices = [eleven availableVoicesWithError:&error];
+	XCTAssertEqual(voices.count, 2u, @"%@", error);
+	XCTAssertEqualObjects(eleven.requests.firstObject.URL.absoluteString, @"https://api.elevenlabs.io/v2/voices?page_size=100");
+	XCTAssertEqualObjects(eleven.requests.lastObject.URL.absoluteString, @"https://api.elevenlabs.io/v2/voices?page_size=100&next_page_token=t2");
+	XCTAssertEqualObjects([eleven.requests.lastObject valueForHTTPHeaderField:@"xi-api-key"], @"k");
+	XCTAssertEqualObjects(voices.firstObject.languages, (@[ @"en", @"fr" ]));
+	XCTAssertEqualObjects(voices.lastObject.languages, @[ @"de" ]);
+}
+
 @end

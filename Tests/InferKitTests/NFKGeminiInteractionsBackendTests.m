@@ -162,8 +162,8 @@
 - (void)testTheDescriptorOffersTheInputsAndParametersTheAPIReads
 {
 	NFKModelDescriptor *descriptor = [NFKModelDescriptor descriptorWithIdentifier:@"m" derivedFromBackend:self.backend];
-	NSSet *expected = [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputVideo,
-											 NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+	NSSet *expected = [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask,
+											 NFKInputVideo, NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
 	XCTAssertEqualObjects([NSSet setWithArray:[descriptor.inputs valueForKey:@"key"]], expected);
 	NSSet *options = [NSSet setWithArray:[descriptor.options valueForKey:@"key"]];
 	for (NSString *key in @[ NFKParameterTools, NFKParameterJSONSchema, NFKParameterReasoningEffort, NFKParameterTemperature,
@@ -199,6 +199,49 @@
 	XCTAssertEqualObjects(format, (@{ @"type": @"image", @"aspect_ratio": @"16:9", @"image_size": @"2K" }));
 	XCTAssertEqualObjects([self.backend bodyAt:0][@"input"], @"a square", @"a prompt alone goes as a string");
 	XCTAssertNotNil([result outputForKey:NFKOutputImage]);
+}
+
+- (void)testAMaskFollowsTheBaseImageAndTheBackgroundRidesOnTheImageFormat
+{
+	[self.backend stage:[NSString stringWithFormat:@"{\"status\":\"completed\",\"steps\":[{\"type\":\"model_output\",\"content\":["
+						 "{\"type\":\"image\",\"mime_type\":\"image/png\",\"data\":\"%@\"}]}]}", self.squarePNG]];
+	self.backend.modelName = @"gemini-nano-banana-3";
+	XCTAssertTrue([self.backend.supportedInputKeys containsObject:NFKInputMask]);
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a red door",
+																			NFKInputImage: (__bridge id)self.square,
+																			NFKInputMask: (__bridge id)self.square }
+															   parameters:@{ @"background": @"transparent" }
+														   outputModality:NFKModalityImage];
+	NSError *error = nil;
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:&error], @"%@", error);
+	NSDictionary *body = [self.backend bodyAt:0];
+	NSArray *blocks = [body[@"input"] lastObject][@"content"];
+	XCTAssertEqual(blocks.count, 3u);
+	XCTAssertEqualObjects(blocks[1][@"annotations"], (@[ @{ @"type": @"image_metadata", @"reference_type": @"base_image" } ]));
+	XCTAssertEqualObjects(blocks[2][@"annotations"], (@[ @{ @"type": @"image_metadata", @"reference_type": @"mask" } ]));
+	XCTAssertEqualObjects(blocks[2][@"data"], self.squarePNG);
+	XCTAssertEqualObjects(body[@"response_format"][@"background"], @"transparent");
+	XCTAssertNil(body[@"generation_config"][@"background"], @"the background is the image format's, not a generation option");
+}
+
+- (void)testAnSVGBlockComesBackAsTextBesideThePreview
+{
+	NSString *svg = @"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"4\" height=\"4\"/></svg>";
+	NSString *encoded = [[svg dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+	[self.backend stage:[NSString stringWithFormat:@"{\"status\":\"completed\",\"steps\":[{\"type\":\"model_output\",\"content\":["
+						 "{\"type\":\"image\",\"mime_type\":\"image/svg+xml\",\"data\":\"%@\"},"
+						 "{\"type\":\"image\",\"mime_type\":\"image/png\",\"data\":\"%@\"}]}]}", encoded, self.squarePNG]];
+	self.backend.modelName = @"gemini-nano-banana-3";
+	NSDictionary *task = @{ @"image_config": @{ @"task": @"svg_layering" } };
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)self.square }
+															   parameters:task outputModality:NFKModalityImage];
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:request error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	XCTAssertEqualObjects([self.backend bodyAt:0][@"generation_config"][@"image_config"], task[@"image_config"]);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputText], svg);
+	XCTAssertNotNil([result outputForKey:NFKOutputImage], @"the PNG preview");
+	XCTAssertNil([result outputForKey:NFKOutputImages], @"the SVG is not decoded as a second image");
 }
 
 - (void)testTwoSpeakersGoInTheSpeakersObjectAndOverrideTheVoice

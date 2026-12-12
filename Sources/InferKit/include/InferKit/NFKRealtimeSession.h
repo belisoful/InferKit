@@ -72,7 +72,8 @@ NS_ASSUME_NONNULL_BEGIN
 	@constant   NFKRealtimeAPIStyleGeminiLive Gemini's Live API (BidiGenerateContent): setup, realtime
 				input, server content with audio parts and transcriptions, tool calls.
 	@constant   NFKRealtimeAPIStyleGeminiLiveMusic Lyria realtime (BidiGenerateMusic): weighted prompts,
-				a generation config, and playback control; 48 kHz stereo audio out.
+				a generation config, and playback control; 48 kHz stereo audio out. Google shuts its
+				one model, lyria-realtime-exp, down on 2026-12-15, so the style has no default model.
 	@constant   NFKRealtimeAPIStyleMistralTranscription Mistral's realtime transcription
 				(wss …/v1/audio/transcriptions/realtime).
 	@constant   NFKRealtimeAPIStyleTogetherTranscription Together's realtime transcription
@@ -214,7 +215,7 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 /*! The key, sent the way the service reads it. */
 @property (nonatomic, copy, nullable) NSString *apiKey;
 
-/*! The model, for example gpt-realtime-2.1, grok-voice-latest, gemini-4-live, lyria-realtime-exp. */
+/*! The model, for example gpt-realtime-2.1, grok-voice-latest, or gemini-4-live. */
 @property (nonatomic, copy, nullable) NSString *modelName;
 
 /*! The system instructions of a conversation. */

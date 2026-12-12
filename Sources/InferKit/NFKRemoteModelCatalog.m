@@ -31,6 +31,15 @@ static NSArray<NSDictionary<NSString *, id> *> *NFKPerplexityDecisionModelEntrie
 				 @"alias": @"pplx-decider-flash-latest" } ];
 }
 
+/*! The endpoints Black Forest Labs' API reference names (2026-12-11). Its API lists none. */
+static NSArray<NSString *> *NFKBlackForestLabsModelNames(void)
+{
+	return @[ @"flux-3.1-image", @"flux-3-image", @"flux-3.1-video", @"flux-3-video", @"flux-2-max", @"flux-2-pro",
+			  @"flux-2-flex", @"flux-2-klein-9b", @"flux-2-klein-4b", @"flux-kontext-pro", @"flux-pro-1.1-ultra",
+			  @"flux-pro-1.0-fill", @"flux-tools/erase-v1", @"flux-tools/outpainting-v1", @"flux-tools/deblur-v1",
+			  @"flux-tools/vto-v2", @"flux-tools/video-edit-v1", @"flux-tools/video-upscale-v1" ];
+}
+
 @implementation NFKRemoteModelCatalog
 
 @synthesize session = _session;
@@ -65,6 +74,12 @@ static NSArray<NSDictionary<NSString *, id> *> *NFKPerplexityDecisionModelEntrie
 
 - (nullable NSArray<NFKRemoteModel *> *)modelsWithError:(NSError * _Nullable *)outError
 {
+	if (self.provider.apiStyle == NFKRemoteAPIStyleBlackForestLabs) {
+		return self.publishedModels;
+	}
+	if (self.provider.apiStyle == NFKRemoteAPIStyleElevenLabs) {
+		return [self elevenLabsModelsWithError:outError];
+	}
 	NSMutableArray<NFKRemoteModel *> *models = [NSMutableArray array];
 	NSString *afterIdentifier = nil;
 	do {
@@ -104,7 +119,8 @@ static NSArray<NSDictionary<NSString *, id> *> *NFKPerplexityDecisionModelEntrie
 - (nullable NFKRemoteModel *)modelWithIdentifier:(NSString *)identifier
 										   error:(NSError * _Nullable *)outError
 {
-	if (self.provider.apiStyle == NFKRemoteAPIStylePerplexityAgent) {
+	if ([@[ @(NFKRemoteAPIStylePerplexityAgent), @(NFKRemoteAPIStyleBlackForestLabs), @(NFKRemoteAPIStyleElevenLabs) ]
+		 containsObject:@(self.provider.apiStyle)]) {
 		return [self listedModelWithIdentifier:identifier error:outError];
 	}
 	// A colon is legal in a path segment and is how Ollama spells a tag (llama3.2:latest), though
@@ -148,9 +164,16 @@ static NSArray<NSDictionary<NSString *, id> *> *NFKPerplexityDecisionModelEntrie
 #pragma mark Published lists
 
 /*! The models a provider publishes in its reference and its GET /models leaves out: Perplexity's
-	decision models. Empty for every other provider. */
+	decision models, and Black Forest Labs' endpoints. Empty for every other provider. */
 - (NSArray<NFKRemoteModel *> *)publishedModels
 {
+	if (self.provider.apiStyle == NFKRemoteAPIStyleBlackForestLabs) {
+		NSMutableArray<NFKRemoteModel *> *models = [NSMutableArray array];
+		for (NSString *name in NFKBlackForestLabsModelNames()) {
+			[models addObject:[NFKRemoteModel modelWithEntry:@{ @"id": name, @"object": @"model", @"owned_by": @"bfl" }]];
+		}
+		return models;
+	}
 	if (self.provider.apiStyle != NFKRemoteAPIStylePerplexityAgent) {
 		return @[];
 	}
@@ -291,6 +314,38 @@ static NSArray<NSDictionary<NSString *, id> *> *NFKPerplexityDecisionModelEntrie
 		}
 	} while (pageToken != nil);
 	return limits;
+}
+
+/*! ElevenLabs' bare array, each entry under its model_id. */
+- (nullable NSArray<NFKRemoteModel *> *)elevenLabsModelsWithError:(NSError * _Nullable *)outError
+{
+	NSHTTPURLResponse *response = nil;
+	NSError *error = nil;
+	NSData *data = [self sendRequest:[self requestForPageAfter:nil] response:&response error:&error];
+	NSError *failure = data == nil ? error : [NFKRemoteTransport errorForResponse:response data:data];
+	if (failure != nil) {
+		if (outError != NULL) {
+			*outError = failure;
+		}
+		return nil;
+	}
+	id entries = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+	if (![entries isKindOfClass:NSArray.class]) {
+		if (outError != NULL) {
+			*outError = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the model list is not a JSON array"];
+		}
+		return nil;
+	}
+	NSMutableArray<NFKRemoteModel *> *models = [NSMutableArray array];
+	for (NSDictionary *entry in entries) {
+		if (![entry isKindOfClass:NSDictionary.class] || ![entry[@"model_id"] isKindOfClass:NSString.class]) {
+			continue;
+		}
+		NSMutableDictionary *named = [entry mutableCopy];
+		named[@"id"] = entry[@"model_id"];
+		[models addObject:[NFKRemoteModel modelWithEntry:named]];
+	}
+	return models;
 }
 
 #pragma mark Pages

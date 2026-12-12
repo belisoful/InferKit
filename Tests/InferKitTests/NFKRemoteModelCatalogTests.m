@@ -282,6 +282,34 @@
 	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
 }
 
+// Black Forest Labs lists no models, so its published endpoints answer without a request.
+- (void)testBlackForestLabsAnswersItsPublishedEndpointsWithoutARequest
+{
+	NFKStubModelCatalog *catalog = [self catalogFor:NFKRemoteProvider.blackForestLabs pages:@[]];
+	NSError *error = nil;
+	NSArray<NFKRemoteModel *> *models = [catalog modelsWithError:&error];
+	XCTAssertTrue([[models valueForKey:@"identifier"] containsObject:@"flux-3.1-image"], @"%@", error);
+	XCTAssertTrue([[models valueForKey:@"identifier"] containsObject:@"flux-tools/video-edit-v1"]);
+	XCTAssertEqualObjects([catalog modelWithIdentifier:@"flux-2-pro" error:NULL].identifier, @"flux-2-pro");
+	XCTAssertEqual(catalog.requests.count, 0u);
+}
+
+// ElevenLabs answers a bare array and names each model in model_id.
+- (void)testElevenLabsReadsItsBareArrayUnderModelID
+{
+	NSString *page = @"[{\"model_id\":\"eleven_v4\",\"name\":\"Eleven v4\"},{\"model_id\":\"scribe_v2\",\"name\":\"Scribe v2\"},{\"name\":\"none\"}]";
+	NFKStubModelCatalog *catalog = [self catalogFor:NFKRemoteProvider.elevenLabs pages:@[ page, page ]];
+	NSError *error = nil;
+	NSArray<NFKRemoteModel *> *models = [catalog modelsWithError:&error];
+	XCTAssertEqualObjects([models valueForKey:@"identifier"], (@[ @"eleven_v4", @"scribe_v2" ]), @"%@", error);
+	NSURLRequest *request = catalog.requests.firstObject;
+	XCTAssertEqualObjects(request.URL.absoluteString, @"https://api.elevenlabs.io/v1/models");
+	XCTAssertEqualObjects([request valueForHTTPHeaderField:@"xi-api-key"], @"a-key");
+	XCTAssertNil([request valueForHTTPHeaderField:@"Authorization"]);
+	XCTAssertEqualObjects([catalog modelWithIdentifier:@"scribe_v2" error:&error].identifier, @"scribe_v2", @"%@", error);
+	XCTAssertEqualObjects(catalog.requests.lastObject.URL.absoluteString, @"https://api.elevenlabs.io/v1/models");
+}
+
 #pragma mark The two failures a caller tells apart
 
 - (void)testARunnerThatIsNotRunningIsUnreachableNotEmpty

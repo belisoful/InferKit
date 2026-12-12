@@ -1321,6 +1321,23 @@
 	XCTAssertTrue([outputs containsObject:NFKOutputText]);
 }
 
+- (void)testExampleBlackForestLabsAndElevenLabs
+{
+	// FLUX is a job per request; the model name is the endpoint's path.
+	NFKBlackForestLabsBackend *flux = [NFKBlackForestLabsBackend backendForProvider:NFKRemoteProvider.blackForestLabs
+																			 apiKey:@"key" modelName:@"flux-3.1-image"];
+	XCTAssertEqualObjects(flux.submitURL.absoluteString, @"https://api.bfl.ai/v1");
+	XCTAssertTrue([flux.supportedInputKeys containsObject:NFKInputMask]);
+
+	// ElevenLabs answers through the speech backend, whose request picks the route.
+	NFKRemoteSpeechBackend *eleven = [NFKRemoteSpeechBackend backendForProvider:NFKRemoteProvider.elevenLabs
+																		 apiKey:@"key" modelName:@"eleven_v4" voice:@"JBFqnCBsd6RMkjVDRZzb"];
+	XCTAssertEqual(eleven.apiStyle, NFKRemoteSpeechAPIStyleElevenLabs);
+	NFKRemoteTranscriptionBackend *scribe = [NFKRemoteTranscriptionBackend backendForProvider:NFKRemoteProvider.elevenLabs
+																					   apiKey:@"key" modelName:@"scribe_v2"];
+	XCTAssertEqual(scribe.apiStyle, NFKRemoteTranscriptionAPIStyleElevenLabs);
+}
+
 - (void)testExampleMessagesRouteOnMetaAndThePrefixCheck
 {
 	// Meta serves its Muse models on an Anthropic-format Messages route behind a Bearer key.

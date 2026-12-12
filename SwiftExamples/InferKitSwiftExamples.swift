@@ -1272,6 +1272,16 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertEqual(counter?.endpointURL?.absoluteString, "https://api.meta.ai/v1/responses/input_tokens")
     }
 
+    // Black Forest Labs and ElevenLabs from Swift: the same optional factories.
+    func testBlackForestLabsAndElevenLabs() {
+        let flux = NFKBlackForestLabsBackend(for: .blackForestLabs, apiKey: "key", modelName: "flux-3.1-image")
+        XCTAssertEqual(flux?.submitURL?.absoluteString, "https://api.bfl.ai/v1")
+        let eleven = NFKRemoteSpeechBackend(for: .elevenLabs, apiKey: "key", modelName: "eleven_v4", voice: "JBFqnCBsd6RMkjVDRZzb")
+        XCTAssertEqual(eleven?.apiStyle, .elevenLabs)
+        let scribe = NFKRemoteTranscriptionBackend(for: .elevenLabs, apiKey: "key", modelName: "scribe_v2")
+        XCTAssertEqual(scribe?.apiStyle, .elevenLabs)
+    }
+
     // The Messages backend's provider factory and its prefix-check settings from Swift.
     func testMessagesRouteOnMetaAndThePrefixCheck() {
         let museChat = NFKAnthropicBackend(for: .meta, apiKey: "key", modelName: "muse-spark-1.3")

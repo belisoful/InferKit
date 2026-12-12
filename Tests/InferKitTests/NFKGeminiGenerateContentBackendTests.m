@@ -191,8 +191,8 @@
 - (void)testTheDescriptorOffersTheInputsAndParametersTheRouteReads
 {
 	NFKModelDescriptor *descriptor = [NFKModelDescriptor descriptorWithIdentifier:@"m" derivedFromBackend:self.backend];
-	NSSet *expected = [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputVideo,
-											 NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+	NSSet *expected = [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask,
+											 NFKInputVideo, NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
 	XCTAssertEqualObjects([NSSet setWithArray:[descriptor.inputs valueForKey:@"key"]], expected);
 	NSSet *options = [NSSet setWithArray:[descriptor.options valueForKey:@"key"]];
 	for (NSString *key in @[ NFKParameterTools, NFKParameterJSONSchema, NFKParameterReasoningEffort, NFKParameterMaxTokens,
@@ -250,6 +250,37 @@
 	XCTAssertEqualObjects(last[0], (@{ @"text": @"What is this?" }));
 	XCTAssertEqualObjects(last[1][@"inlineData"][@"mimeType"], @"image/png");
 	XCTAssertGreaterThan([last[1][@"inlineData"][@"data"] length], 0u);
+}
+
+- (void)testAMaskFollowsTheBaseImageAndAnSVGPartComesBackAsText
+{
+	CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+	CGContextRef context = CGBitmapContextCreate(NULL, 4, 4, 8, 16, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+	CGColorSpaceRelease(colorSpace);
+	CGImageRef square = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	NSString *png = [[NFKImageCoding PNGDataForImage:(__bridge id)square] base64EncodedStringWithOptions:0];
+	NSString *svg = @"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+	NSString *encoded = [[svg dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+	[self.backend stage:[NSString stringWithFormat:@"{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":["
+						 "{\"inlineData\":{\"mimeType\":\"image/svg+xml\",\"data\":\"%@\"}},"
+						 "{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"%@\"}}]},\"finishReason\":\"STOP\"}]}", encoded, png]];
+	self.backend.modelName = @"gemini-nano-banana-3";
+	XCTAssertTrue([self.backend.supportedInputKeys containsObject:NFKInputMask]);
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a red door",
+																			NFKInputImage: (__bridge id)square,
+																			NFKInputMask: (__bridge id)square }];
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:request error:&error];
+	CGImageRelease(square);
+	XCTAssertNotNil(result, @"%@", error);
+	NSArray *parts = [[self.backend bodyAt:0][@"contents"] lastObject][@"parts"];
+	XCTAssertEqual(parts.count, 3u);
+	XCTAssertEqualObjects(parts[1][@"imageMetadata"], (@{ @"referenceType": @"BASE_IMAGE" }));
+	XCTAssertEqualObjects(parts[2][@"imageMetadata"], (@{ @"referenceType": @"MASK" }));
+	XCTAssertEqualObjects(parts[2][@"inlineData"][@"data"], png);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputText], svg);
+	XCTAssertNotNil([result outputForKey:NFKOutputImage], @"the PNG preview");
 }
 
 - (void)testARequestWithoutAModelOrInputFailsBeforeSending

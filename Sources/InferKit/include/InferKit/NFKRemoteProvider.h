@@ -55,6 +55,14 @@ typedef NS_ENUM(NSInteger, NFKRemoteAPIStyle) {
 		with Perplexity's own spellings, served by NFKRemoteResponsesBackend in its
 		NFKRemoteResponsesDialectPerplexityAgent dialect. Introduced in InferKit 0.4.0. */
 	NFKRemoteAPIStylePerplexityAgent = 7,
+	/*! POST /{model} with an x-key header: Black Forest Labs' FLUX API, a job whose polling_url
+		answers the finished sample, served by NFKBlackForestLabsBackend. Introduced in InferKit
+		0.4.0. */
+	NFKRemoteAPIStyleBlackForestLabs = 8,
+	/*! ElevenLabs' audio API with an xi-api-key header: POST /text-to-speech/{voice_id} and the
+		routes beside it, served by NFKRemoteSpeechBackend and NFKRemoteTranscriptionBackend in their
+		ElevenLabs styles. Introduced in InferKit 0.4.0. */
+	NFKRemoteAPIStyleElevenLabs = 9,
 };
 
 /*!
@@ -306,7 +314,9 @@ typedef NS_ENUM(NSInteger, NFKRemoteAPIStyle) {
 
 				The backend follows apiStyleForModelName:, so on a gateway the model picks it: an
 				NFKRemoteResponsesBackend for the Responses style and an
-				NFKGeminiGenerateContentBackend for the generateContent style.
+				NFKGeminiGenerateContentBackend for the generateContent style. Black Forest Labs gets
+				an NFKBlackForestLabsBackend, and ElevenLabs an NFKRemoteSpeechBackend with no voice
+				set, which a request names under NFKParameterVoice.
 */
 + (id<NFKInferenceBackend>)backendForProvider:(NFKRemoteProvider *)provider
 									   apiKey:(nullable NSString *)apiKey
@@ -381,6 +391,19 @@ typedef NS_ENUM(NSInteger, NFKRemoteAPIStyle) {
 	Voice Transcribe), and NFKRealtimeSession the realtime form of that route. The key is a Bearer
 	token. Introduced in InferKit 0.4.0. */
 @property (class, nonatomic, readonly) NFKRemoteProvider *meta;
+/*! Black Forest Labs' FLUX API at https://api.bfl.ai/v1, which serves FLUX image and video generation
+	and editing and the FLUX tools, each at its own path, through NFKBlackForestLabsBackend. The
+	global base routes a job to any region; https://api.eu.bfl.ai/v1 and https://api.us.bfl.ai/v1
+	keep it in one, through providerWithBaseURL:. The key goes in an x-key header. The service lists
+	no models, so modelsWithAPIKey:error: answers the published list. Introduced in InferKit 0.4.0. */
+@property (class, nonatomic, readonly) NFKRemoteProvider *blackForestLabs;
+/*! ElevenLabs at https://api.elevenlabs.io/v1. NFKRemoteSpeechBackend reaches its text to speech,
+	text to dialogue, sound effects, music, voice changer, and audio isolation routes, and lists its
+	voices; NFKRemoteTranscriptionBackend reaches its speech to text route (Scribe). The key goes in
+	an xi-api-key header. A data-residency base (https://api.eu.residency.elevenlabs.io/v1,
+	https://api.in.residency.elevenlabs.io/v1) is this preset re-pointed with providerWithBaseURL:.
+	Introduced in InferKit 0.4.0. */
+@property (class, nonatomic, readonly) NFKRemoteProvider *elevenLabs;
 
 // Local servers. Each is the project's own default address; nothing is assumed to be running.
 @property (class, nonatomic, readonly) NFKRemoteProvider *ollama;

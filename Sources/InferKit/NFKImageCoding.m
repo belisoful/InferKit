@@ -167,6 +167,8 @@
 												 CVPixelBufferGetBytesPerRow(pixelBuffer), colorSpace,
 												 kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
 	if (context != NULL) {
+		// A new buffer's memory is not guaranteed zeroed, and a transparent image draws over it.
+		CGContextClearRect(context, CGRectMake(0, 0, width, height));
 		CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
 		CGContextRelease(context);
 	}

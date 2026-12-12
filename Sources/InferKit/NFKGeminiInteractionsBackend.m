@@ -157,7 +157,7 @@ static double NFKInteractionsSeconds(id offset)
 
 - (NSSet<NSString *> *)supportedInputKeys
 {
-	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputVideo,
+	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask, NFKInputVideo,
 								  NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
 }
 
@@ -464,17 +464,20 @@ static double NFKInteractionsSeconds(id offset)
 		last = (NSInteger)steps.count - 1;
 	}
 	NSMutableArray *blocks = [steps[last][@"content"] mutableCopy];
-	[blocks addObjectsFromArray:[self mediaBlocksFor:attachments processing:request.parameters[@"processing"]]];
+	[blocks addObjectsFromArray:[self mediaBlocksFor:attachments request:request]];
 	steps[last] = @{ @"type": @"user_input", @"content": blocks };
 	body[@"input"] = steps;
 	return YES;
 }
 
 // A "processing" parameter (agentic) rides on each video block: the model then fetches frames,
-// transcripts, or audio from the video as it needs them.
-- (NSArray<NSDictionary *> *)mediaBlocksFor:(NFKRemoteAttachments *)attachments processing:(nullable id)processing
+// transcripts, or audio from the video as it needs them. A mask under NFKInputMask follows the first
+// image, and the two carry the image_metadata annotations that name them the base and the mask of a
+// hard-masked edit.
+- (NSArray<NSDictionary *> *)mediaBlocksFor:(NFKRemoteAttachments *)attachments request:(NFKInferenceRequest *)request
 {
-	NSArray<NSMutableDictionary<NSString *, id> *> *blocks = NFKGeminiContentBlocks(attachments);
+	NSMutableArray<NSMutableDictionary<NSString *, id> *> *blocks = [NFKGeminiContentBlocks(attachments) mutableCopy];
+	id processing = request.parameters[@"processing"];
 	if ([processing isKindOfClass:NSString.class]) {
 		for (NSMutableDictionary<NSString *, id> *block in blocks) {
 			if ([block[@"type"] isEqual:@"video"]) {
@@ -482,7 +485,20 @@ static double NFKInteractionsSeconds(id offset)
 			}
 		}
 	}
+	NSData *mask = [self maskPNGForRequest:request];
+	if (mask != nil && attachments.imagePNGs.count > 0) {
+		blocks[0][@"annotations"] = @[ @{ @"type": @"image_metadata", @"reference_type": @"base_image" } ];
+		[blocks insertObject:[@{ @"type": @"image", @"mime_type": @"image/png", @"data": [mask base64EncodedStringWithOptions:0],
+								 @"annotations": @[ @{ @"type": @"image_metadata", @"reference_type": @"mask" } ] } mutableCopy]
+					 atIndex:1];
+	}
 	return blocks;
+}
+
+- (nullable NSData *)maskPNGForRequest:(NFKInferenceRequest *)request
+{
+	id mask = [request inputForKey:NFKInputMask];
+	return mask != nil ? [NFKImageCoding PNGDataForImage:mask] : nil;
 }
 
 - (void)addConfigurationForRequest:(NFKInferenceRequest *)request attachments:(NFKRemoteAttachments *)attachments to:(NSMutableDictionary *)body
@@ -495,6 +511,7 @@ static double NFKInteractionsSeconds(id offset)
 			format[@"type"] = @"image";
 			format[@"aspect_ratio"] = parameters[NFKParameterAspectRatio];
 			format[@"image_size"] = parameters[NFKParameterResolution];
+			format[@"background"] = parameters[@"background"];
 			if ([parameters[NFKParameterOutputFormat] isKindOfClass:NSString.class]) {
 				format[@"mime_type"] = [@"image/" stringByAppendingString:parameters[NFKParameterOutputFormat]];
 			}
@@ -558,6 +575,8 @@ static double NFKInteractionsSeconds(id offset)
 	for (NSString *key in parameters) {
 		if ([topLevel containsObject:key]) {
 			body[key] = parameters[key];
+		} else if ([key isEqualToString:@"background"] && format[@"background"] != nil) {
+			continue;
 		} else if (![mapped containsObject:key]) {
 			generation[key] = parameters[key];
 		}
@@ -909,6 +928,13 @@ static double NFKInteractionsSeconds(id offset)
 	if (bytes == nil) {
 		// Only a URI that could not be fetched fails the result; a block without media is skipped.
 		return ![block[@"uri"] isKindOfClass:NSString.class] || [block[@"data"] isKindOfClass:NSString.class];
+	}
+	if ([type isEqualToString:@"image"] && [mimeType hasPrefix:@"image/svg"]) {
+		NSString *source = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+		if (source != nil) {
+			[texts addObject:source];
+		}
+		return YES;
 	}
 	if ([type isEqualToString:@"image"]) {
 		CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:bytes];

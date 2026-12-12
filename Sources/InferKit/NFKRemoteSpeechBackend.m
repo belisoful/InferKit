@@ -63,6 +63,65 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 	[data appendBytes:bytes length:4];
 }
 
+/*! The routes the ElevenLabs style reaches. */
+typedef NS_ENUM(NSInteger, NFKElevenLabsOperation) {
+	NFKElevenLabsOperationSpeech,
+	NFKElevenLabsOperationDialogue,
+	NFKElevenLabsOperationSoundEffect,
+	NFKElevenLabsOperationMusic,
+	NFKElevenLabsOperationVoiceChange,
+	NFKElevenLabsOperationIsolation,
+};
+
+/*! The ElevenLabs output_format for a container name, with the sample rate where the format takes one.
+	A name that already carries an underscore is ElevenLabs' own and goes as written. */
+static NSString *NFKElevenLabsOutputFormat(NSString *format, id _Nullable sampleRate)
+{
+	if ([format containsString:@"_"]) {
+		return format;
+	}
+	NSString *rate = [sampleRate isKindOfClass:NSNumber.class] ? [sampleRate stringValue] : nil;
+	NSString *lowered = format.lowercaseString;
+	if ([lowered isEqualToString:@"wav"]) {
+		return [@"wav_" stringByAppendingString:rate ?: @"44100"];
+	}
+	if ([lowered isEqualToString:@"pcm"]) {
+		return [@"pcm_" stringByAppendingString:rate ?: @"24000"];
+	}
+	NSDictionary<NSString *, NSString *> *names = @{ @"mp3": @"mp3_44100_128", @"opus": @"opus_48000_128",
+													 @"ulaw": @"ulaw_8000", @"alaw": @"alaw_8000" };
+	return names[lowered] ?: format;
+}
+
+/*! The file extension for audio bytes: the container they begin with, or the format name's first part. */
+static NSString *NFKElevenLabsExtension(NSData *audio, NSString *format)
+{
+	const uint8_t *bytes = audio.bytes;
+	if (audio.length >= 4 && memcmp(bytes, "RIFF", 4) == 0) {
+		return @"wav";
+	}
+	if (audio.length >= 4 && memcmp(bytes, "OggS", 4) == 0) {
+		return @"opus";
+	}
+	if ((audio.length >= 3 && memcmp(bytes, "ID3", 3) == 0) || (audio.length >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)) {
+		return @"mp3";
+	}
+	return [format componentsSeparatedByString:@"_"].firstObject.lowercaseString ?: @"pcm";
+}
+
+/*! A multipart field's text: a list or dictionary as JSON, a Boolean as true or false. */
+static NSString *NFKElevenLabsFieldValue(id value)
+{
+	if ([value isKindOfClass:NSArray.class] || [value isKindOfClass:NSDictionary.class]) {
+		NSData *json = [NSJSONSerialization isValidJSONObject:value] ? [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL] : nil;
+		return json != nil ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"";
+	}
+	if ([value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+		return [value boolValue] ? @"true" : @"false";
+	}
+	return [value description];
+}
+
 @implementation NFKRemoteVoice
 
 - (instancetype)initWithIdentifier:(NSString *)identifier
@@ -128,6 +187,9 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 	} else if ([identifier isEqualToString:@"xai"]) {
 		backend = [self backendWithEndpointURL:[provider URLForPath:@"tts"]];
 		backend.apiStyle = NFKRemoteSpeechAPIStyleXAI;
+	} else if ([identifier isEqualToString:@"elevenlabs"]) {
+		backend = [self backendWithEndpointURL:[provider URLForPath:@"text-to-speech"]];
+		backend.apiStyle = NFKRemoteSpeechAPIStyleElevenLabs;
 	} else if ([identifier isEqualToString:@"modelstudio"]) {
 		// The native route sits at the host's root, beside the OpenAI-compatible base.
 		backend = [self backendWithEndpointURL:[NSURL URLWithString:@"/api/v1/services/audio/tts/SpeechSynthesizer"
@@ -187,6 +249,13 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 	if (![self validateRequest:request text:text error:outError]) {
 		return nil;
 	}
+	if (self.apiStyle == NFKRemoteSpeechAPIStyleElevenLabs) {
+		NSData *audio = [self audioForText:text ?: @"" request:request error:outError];
+		if (audio == nil) {
+			return nil;
+		}
+		return [self resultForAudio:audio format:NFKElevenLabsExtension(audio, [self formatForRequest:request]) error:outError];
+	}
 	NSMutableData *joined = [NSMutableData data];
 	NSMutableArray<NSData *> *pieces = [NSMutableArray array];
 	for (NSString *piece in [self piecesOfText:text]) {
@@ -205,7 +274,7 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 {
 	NFKInferenceJob *job = [[NFKInferenceJob alloc] init];
 	NSString *text = [self textForRequest:request];
-	BOOL streamable = self.streams && self.apiStyle != NFKRemoteSpeechAPIStyleXAI
+	BOOL streamable = self.streams && self.apiStyle != NFKRemoteSpeechAPIStyleXAI && self.apiStyle != NFKRemoteSpeechAPIStyleElevenLabs
 		&& (self.maximumInputLength == 0 || text.length <= self.maximumInputLength);
 	if (!streamable) {
 		NFKJobDispatchGuarded(job, ^{
@@ -290,6 +359,9 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 {
 	if (self.endpointURL == nil) {
 		return [self failWithCode:kNFKError_InferenceNotReady reason:@"no endpoint URL is set" error:outError] != nil;
+	}
+	if (self.apiStyle == NFKRemoteSpeechAPIStyleElevenLabs) {
+		return [self validateElevenLabsRequest:request text:text error:outError];
 	}
 	if (text == nil) {
 		return [self failWithCode:kNFKError_InferenceMissingInput
@@ -376,6 +448,8 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 			options = input;
 			break;
 		}
+		case NFKRemoteSpeechAPIStyleElevenLabs:
+			return [self elevenLabsBodyForText:text request:request operation:[self elevenLabsOperationForRequest:request]];
 		case NFKRemoteSpeechAPIStyleXAI: {
 			body[@"text"] = text;
 			body[@"voice_id"] = voice;
@@ -404,6 +478,9 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 										  streaming:(BOOL)streaming
 											  error:(NSError * _Nullable *)outError
 {
+	if (self.apiStyle == NFKRemoteSpeechAPIStyleElevenLabs) {
+		return [self elevenLabsURLRequestForText:text request:request];
+	}
 	NSError *encodeError = nil;
 	NSData *payload = [NSJSONSerialization dataWithJSONObject:[self bodyForText:text request:request streaming:streaming]
 													  options:0 error:&encodeError];
@@ -509,6 +586,183 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 		}
 	}
 	return nil;
+}
+
+#pragma mark ElevenLabs
+
+- (NFKElevenLabsOperation)elevenLabsOperationForRequest:(NFKInferenceRequest *)request
+{
+	if ([request.parameters[@"inputs"] isKindOfClass:NSArray.class]) {
+		return NFKElevenLabsOperationDialogue;
+	}
+	if ([request inputForKey:NFKInputAudio] != nil) {
+		return [self voiceForRequest:request].length > 0 ? NFKElevenLabsOperationVoiceChange : NFKElevenLabsOperationIsolation;
+	}
+	if ([self.modelName hasPrefix:@"eleven_text_to_sound"]) {
+		return NFKElevenLabsOperationSoundEffect;
+	}
+	if ([self.modelName hasPrefix:@"music_"]) {
+		return NFKElevenLabsOperationMusic;
+	}
+	return NFKElevenLabsOperationSpeech;
+}
+
+- (BOOL)validateElevenLabsRequest:(NFKInferenceRequest *)request text:(nullable NSString *)text error:(NSError * _Nullable *)outError
+{
+	switch ([self elevenLabsOperationForRequest:request]) {
+		case NFKElevenLabsOperationDialogue:
+			return YES;
+		case NFKElevenLabsOperationVoiceChange:
+		case NFKElevenLabsOperationIsolation:
+			if ([self audioInputForRequest:request] == nil) {
+				return [self failWithCode:kNFKError_InferenceMissingInput
+								   reason:@"the audio under NFKInputAudio is not NSData or a readable NFKAudioAsset" error:outError] != nil;
+			}
+			return YES;
+		case NFKElevenLabsOperationMusic:
+			if (text == nil && request.parameters[@"composition_plan"] == nil) {
+				return [self failWithCode:kNFKError_InferenceMissingInput
+								   reason:@"the request carries neither a prompt nor a composition_plan" error:outError] != nil;
+			}
+			return YES;
+		case NFKElevenLabsOperationSoundEffect:
+		case NFKElevenLabsOperationSpeech:
+			break;
+	}
+	if (text == nil) {
+		return [self failWithCode:kNFKError_InferenceMissingInput
+						   reason:@"the request carries neither a prompt nor messages" error:outError] != nil;
+	}
+	if ([self elevenLabsOperationForRequest:request] == NFKElevenLabsOperationSpeech && [self voiceForRequest:request].length == 0) {
+		return [self failWithCode:kNFKError_InferenceNotReady reason:@"no voice is set; ElevenLabs speaks in a voice_id" error:outError] != nil;
+	}
+	return YES;
+}
+
+- (nullable NSData *)audioInputForRequest:(NFKInferenceRequest *)request
+{
+	id audio = [request inputForKey:NFKInputAudio];
+	if ([audio isKindOfClass:NSData.class]) {
+		return audio;
+	}
+	NSURL *url = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileURL] : nil;
+	return url.isFileURL ? [NSData dataWithContentsOfURL:url] : nil;
+}
+
+- (NSString *)audioFilenameForRequest:(NFKInferenceRequest *)request
+{
+	id audio = [request inputForKey:NFKInputAudio];
+	NSString *name = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileURL].lastPathComponent : nil;
+	return name.length > 0 ? name : @"audio.wav";
+}
+
+/*! The route's URL below the API root: the text-to-speech endpoint's parent. */
+- (NSURL *)elevenLabsURLForOperation:(NFKElevenLabsOperation)operation request:(NFKInferenceRequest *)request
+{
+	NSURL *root = self.endpointURL.URLByDeletingLastPathComponent;
+	NSString *voice = [self voiceForRequest:request] ?: @"";
+	switch (operation) {
+		case NFKElevenLabsOperationSpeech:
+			return [self.endpointURL URLByAppendingPathComponent:voice];
+		case NFKElevenLabsOperationDialogue:
+			return [root URLByAppendingPathComponent:@"text-to-dialogue"];
+		case NFKElevenLabsOperationSoundEffect:
+			return [root URLByAppendingPathComponent:@"sound-generation"];
+		case NFKElevenLabsOperationMusic:
+			return [root URLByAppendingPathComponent:@"music"];
+		case NFKElevenLabsOperationVoiceChange:
+			return [[root URLByAppendingPathComponent:@"voice-changer"] URLByAppendingPathComponent:voice];
+		case NFKElevenLabsOperationIsolation:
+			return [root URLByAppendingPathComponent:@"audio-isolation"];
+	}
+	return self.endpointURL;
+}
+
+/*! The fields a route takes, with the contract keys under ElevenLabs' names and every other
+	parameter under its own. */
+- (NSDictionary<NSString *, id> *)elevenLabsBodyForText:(nullable NSString *)text
+												request:(NFKInferenceRequest *)request
+											  operation:(NFKElevenLabsOperation)operation
+{
+	NSDictionary *parameters = request.parameters;
+	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
+	if (self.modelName.length > 0 && operation != NFKElevenLabsOperationIsolation) {
+		body[@"model_id"] = self.modelName;
+	}
+	id duration = parameters[NFKParameterDurationSeconds];
+	switch (operation) {
+		case NFKElevenLabsOperationSpeech:
+			body[@"text"] = text;
+			body[@"language_code"] = parameters[NFKParameterSourceLanguage];
+			break;
+		case NFKElevenLabsOperationSoundEffect:
+			body[@"text"] = text;
+			body[@"duration_seconds"] = duration;
+			break;
+		case NFKElevenLabsOperationMusic:
+			body[@"prompt"] = text.length > 0 ? text : nil;
+			body[@"music_length_ms"] = [duration isKindOfClass:NSNumber.class] ? @(llround([duration doubleValue] * 1000.0)) : nil;
+			break;
+		case NFKElevenLabsOperationDialogue:
+		case NFKElevenLabsOperationVoiceChange:
+		case NFKElevenLabsOperationIsolation:
+			break;
+	}
+	NSSet<NSString *> *mapped = [NSSet setWithArray:@[ NFKParameterVoice, @"voice_id", @"response_format", NFKParameterSourceLanguage,
+													   NFKParameterSampleRate, NFKParameterDurationSeconds ]];
+	for (NSString *key in parameters) {
+		if (![mapped containsObject:key]) {
+			body[key] = parameters[key];
+		}
+	}
+	return body;
+}
+
+- (NSMutableURLRequest *)elevenLabsURLRequestForText:(nullable NSString *)text request:(NFKInferenceRequest *)request
+{
+	NFKElevenLabsOperation operation = [self elevenLabsOperationForRequest:request];
+	NSURLComponents *components = [NSURLComponents componentsWithURL:[self elevenLabsURLForOperation:operation request:request]
+											 resolvingAgainstBaseURL:NO];
+	if (operation != NFKElevenLabsOperationIsolation) {
+		NSString *format = NFKElevenLabsOutputFormat([self formatForRequest:request], request.parameters[NFKParameterSampleRate]);
+		components.queryItems = @[ [NSURLQueryItem queryItemWithName:@"output_format" value:format] ];
+	}
+	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:components.URL];
+	urlRequest.HTTPMethod = @"POST";
+	urlRequest.timeoutInterval = self.timeout;
+	NSDictionary<NSString *, id> *body = [self elevenLabsBodyForText:text request:request operation:operation];
+	if (operation == NFKElevenLabsOperationVoiceChange || operation == NFKElevenLabsOperationIsolation) {
+		NSString *boundary = [@"InferKitBoundary-" stringByAppendingString:NSUUID.UUID.UUIDString];
+		urlRequest.HTTPBody = [self multipartBodyWithFields:body audio:[self audioInputForRequest:request] ?: [NSData data]
+												   filename:[self audioFilenameForRequest:request] boundary:boundary];
+		[urlRequest setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
+	} else {
+		urlRequest.HTTPBody = [NSJSONSerialization isValidJSONObject:body] ? [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL] : nil;
+		[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+	}
+	[self authorize:urlRequest];
+	return urlRequest;
+}
+
+// The fields in key order, then the clip as the audio part.
+- (NSData *)multipartBodyWithFields:(NSDictionary<NSString *, id> *)fields
+							  audio:(NSData *)audio
+						   filename:(NSString *)filename
+						   boundary:(NSString *)boundary
+{
+	NSMutableData *body = [NSMutableData data];
+	NSData *dashBoundary = [[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding];
+	for (NSString *name in [fields.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+		[body appendData:dashBoundary];
+		NSString *part = [NSString stringWithFormat:@"Content-Disposition: form-data; name=\"%@\"\r\n\r\n%@\r\n", name, NFKElevenLabsFieldValue(fields[name])];
+		[body appendData:[part dataUsingEncoding:NSUTF8StringEncoding]];
+	}
+	[body appendData:dashBoundary];
+	NSString *fileHeader = [NSString stringWithFormat:@"Content-Disposition: form-data; name=\"audio\"; filename=\"%@\"\r\nContent-Type: application/octet-stream\r\n\r\n", filename];
+	[body appendData:[fileHeader dataUsingEncoding:NSUTF8StringEncoding]];
+	[body appendData:audio];
+	[body appendData:[[NSString stringWithFormat:@"\r\n--%@--\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding]];
+	return body;
 }
 
 #pragma mark Text and audio
@@ -645,32 +899,56 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 		[self failWithCode:kNFKError_InferenceUnsupported reason:@"this service lists no voices; its set is fixed and documented" error:outError];
 		return nil;
 	}
-	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-	request.timeoutInterval = self.timeout;
-	[NFKRemoteTransport authorizeRequest:request apiKey:self.apiKey style:NFKRemoteAPIStyleOpenAIChat];
-	NSHTTPURLResponse *response = nil;
-	NSError *sendError = nil;
-	NSData *data = [self sendRequest:request response:&response error:&sendError];
-	NSError *failure = data == nil ? sendError : [NFKRemoteTransport errorForResponse:response data:data];
-	if (failure != nil) {
-		if (outError != NULL) { *outError = failure; }
-		return nil;
-	}
-	id body = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-	NSArray *entries = [body isKindOfClass:NSArray.class] ? body : nil;
-	for (NSString *key in @[ @"voices", @"data", @"items" ]) {
-		if (entries == nil && [body isKindOfClass:NSDictionary.class] && [body[key] isKindOfClass:NSArray.class]) {
-			entries = body[key];
-		}
-	}
 	NSMutableArray<NFKRemoteVoice *> *voices = [NSMutableArray array];
-	for (NSDictionary *entry in entries) {
-		NFKRemoteVoice *voice = [entry isKindOfClass:NSDictionary.class] ? [self voiceFromEntry:entry] : nil;
-		if (voice != nil) {
-			[voices addObject:voice];
+	NSURL *pageURL = url;
+	while (pageURL != nil) {
+		NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:pageURL];
+		request.timeoutInterval = self.timeout;
+		[self authorize:request];
+		NSHTTPURLResponse *response = nil;
+		NSError *sendError = nil;
+		NSData *data = [self sendRequest:request response:&response error:&sendError];
+		NSError *failure = data == nil ? sendError : [NFKRemoteTransport errorForResponse:response data:data];
+		if (failure != nil) {
+			if (outError != NULL) { *outError = failure; }
+			return nil;
 		}
+		id body = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+		NSArray *entries = [body isKindOfClass:NSArray.class] ? body : nil;
+		for (NSString *key in @[ @"voices", @"data", @"items" ]) {
+			if (entries == nil && [body isKindOfClass:NSDictionary.class] && [body[key] isKindOfClass:NSArray.class]) {
+				entries = body[key];
+			}
+		}
+		for (NSDictionary *entry in entries) {
+			NFKRemoteVoice *voice = [entry isKindOfClass:NSDictionary.class] ? [self voiceFromEntry:entry] : nil;
+			if (voice != nil) {
+				[voices addObject:voice];
+			}
+		}
+		pageURL = [body isKindOfClass:NSDictionary.class] ? [self voicesPageAfter:body listURL:url] : nil;
 	}
 	return voices;
+}
+
+// ElevenLabs pages its list: has_more, and a next_page_token to pass back.
+- (nullable NSURL *)voicesPageAfter:(NSDictionary *)body listURL:(NSURL *)listURL
+{
+	NSString *token = [body[@"next_page_token"] isKindOfClass:NSString.class] ? body[@"next_page_token"] : nil;
+	if (self.apiStyle != NFKRemoteSpeechAPIStyleElevenLabs || ![body[@"has_more"] boolValue] || token.length == 0) {
+		return nil;
+	}
+	NSURLComponents *components = [NSURLComponents componentsWithURL:listURL resolvingAgainstBaseURL:NO];
+	NSMutableArray<NSURLQueryItem *> *items = [components.queryItems mutableCopy] ?: [NSMutableArray array];
+	[items addObject:[NSURLQueryItem queryItemWithName:@"next_page_token" value:token]];
+	components.queryItems = items;
+	return components.URL;
+}
+
+- (void)authorize:(NSMutableURLRequest *)request
+{
+	NFKRemoteAPIStyle style = self.apiStyle == NFKRemoteSpeechAPIStyleElevenLabs ? NFKRemoteAPIStyleElevenLabs : NFKRemoteAPIStyleOpenAIChat;
+	[NFKRemoteTransport authorizeRequest:request apiKey:self.apiKey style:style];
 }
 
 // xAI lists at /tts/voices, Mistral at /audio/voices, Together at /voices?model=.
@@ -683,6 +961,8 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 			return [self.endpointURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"voices"];
 		case NFKRemoteSpeechAPIStyleModelStudio:
 			return nil;
+		case NFKRemoteSpeechAPIStyleElevenLabs:
+			return [NSURL URLWithString:@"/v2/voices?page_size=100" relativeToURL:self.endpointURL].absoluteURL;
 		case NFKRemoteSpeechAPIStyleOpenAI: {
 			if (![self.endpointURL.host containsString:@"together"]) {
 				return nil;
@@ -706,13 +986,16 @@ static void NFKSpeechAppendUInt32(NSMutableData *data, uint32_t value)
 		return nil;
 	}
 	NSMutableArray<NSString *> *languages = [NSMutableArray array];
-	id language = entry[@"languages"] ?: entry[@"language"];
+	NSDictionary *labels = [entry[@"labels"] isKindOfClass:NSDictionary.class] ? entry[@"labels"] : nil;
+	id language = entry[@"languages"] ?: entry[@"language"] ?: entry[@"verified_languages"] ?: labels[@"language"];
 	if ([language isKindOfClass:NSString.class]) {
 		[languages addObject:language];
 	} else if ([language isKindOfClass:NSArray.class]) {
 		for (id each in language) {
-			if ([each isKindOfClass:NSString.class]) {
-				[languages addObject:each];
+			// ElevenLabs lists {language, model_id, accent} per verified language.
+			id name = [each isKindOfClass:NSDictionary.class] ? each[@"language"] : each;
+			if ([name isKindOfClass:NSString.class] && ![languages containsObject:name]) {
+				[languages addObject:name];
 			}
 		}
 	}

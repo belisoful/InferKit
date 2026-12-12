@@ -30,6 +30,11 @@ NS_ASSUME_NONNULL_BEGIN
 				GET /v1/models/{id}, so modelWithIdentifier:error: finds a decision model by either
 				name without a request and any other model in the list.
 
+				Black Forest Labs lists no models, so the bfl preset answers the endpoints its API
+				reference names (2026-12-11) without a request. ElevenLabs answers GET /v1/models with
+				a bare array whose entries name the model in model_id, which becomes the identifier.
+				Neither serves a model by identifier, so modelWithIdentifier:error: finds one in the list.
+
 				A local runner that is not running fails with kNFKError_RemoteUnreachable rather than
 				returning an empty list, because nothing installed and nothing running are different
 				answers. A server that answers with an error fails with

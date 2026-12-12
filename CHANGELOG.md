@@ -11,6 +11,50 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### Black Forest Labs' FLUX API
+
+- `NFKRemoteProvider.blackForestLabs` (`bfl`, `https://api.bfl.ai/v1`, the new
+  `NFKRemoteAPIStyleBlackForestLabs`) reaches FLUX image and video generation and editing and the FLUX
+  tools. The key travels as `x-key`; a regional base is the preset re-pointed with `providerWithBaseURL:`.
+- `NFKBlackForestLabsBackend`, an `NFKAsyncGenerationBackend`, posts to `{base}/{model}`, polls the
+  `polling_url` the submit returns, and fetches `result.sample` without the key. The model name is the
+  endpoint's path (`flux-3.1-image`, `flux-2-pro`, `flux-3.1-video`, `flux-tools/erase-v1`).
+  `NFKInputImage`, `NFKInputImages`, `NFKInputMask`, and `NFKInputVideo` go under each family's field
+  names. An image comes back under `NFKOutputImage` and a video model's clip as an `NFKVideoAsset` under
+  `NFKOutputVideo`. A moderated job fails with the service's reasons.
+- `backendForProvider:apiKey:modelName:` builds it for the preset, and the model catalog answers the
+  published endpoints, since the service lists none.
+
+#### ElevenLabs
+
+- `NFKRemoteProvider.elevenLabs` (`elevenlabs`, `https://api.elevenlabs.io/v1`, the new
+  `NFKRemoteAPIStyleElevenLabs`) sends the key as `xi-api-key`.
+- `NFKRemoteSpeechAPIStyleElevenLabs` speaks in a voice through `/text-to-speech/{voice_id}`, and the
+  request picks the other routes: an `inputs` list is text to dialogue, an `eleven_text_to_sound` model
+  is a sound effect, a `music_` model is music, and audio under `NFKInputAudio` goes to the voice changer
+  with a voice or to audio isolation without one. `responseFormat` maps to ElevenLabs' `output_format`
+  names, and `availableVoicesWithError:` reads every page of `/v2/voices`.
+- `NFKRemoteTranscriptionAPIStyleElevenLabs` transcribes through Scribe (`/speech-to-text`) with
+  diarization, word timing, and key terms. The words come back without the reply's spacing entries.
+- The model catalog reads ElevenLabs' bare model array under each entry's `model_id`.
+
+#### Nano Banana 3 in the Gemini backends
+
+- `NFKGeminiInteractionsBackend` and `NFKGeminiGenerateContentBackend` take a mask under `NFKInputMask`.
+  It follows the first image, and the two carry the annotations that name them the base and the mask of
+  a hard-masked edit.
+- A `background` parameter (`transparent`, `opaque`, `auto`) rides on the Interactions image
+  `response_format`. `image_config` and generateContent's `imageConfig` pass by name, which carries the
+  `upscale` and `svg_layering` tasks.
+- An SVG answer (`image/svg+xml`) comes back as its source under `NFKOutputText`, beside the PNG preview
+  under `NFKOutputImage`.
+- `NFKImageCoding` clears a new pixel buffer before it draws, so a transparent image decodes transparent.
+
+#### Lyria RealTime is shut down
+
+- Google shuts `lyria-realtime-exp` down on 2026-12-15 and names no successor. `NFKRealtimeSession`'s
+  `NFKRealtimeAPIStyleGeminiLiveMusic` no longer defaults to it, so a live music session names its model.
+
 #### The server's HTTPS listener requires TLS 1.3
 
 - `NFKInferenceServer.minimumTLSVersion` is the lowest TLS version the HTTPS listener accepts. It

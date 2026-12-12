@@ -103,6 +103,7 @@ typedef void (^ NS_SWIFT_SENDABLE NFKRemoteStreamCompletion)(NSHTTPURLResponse *
 	@abstract   Adds the credential headers a provider style expects.
 	@discussion An OpenAI-compatible provider takes a Bearer token. Anthropic takes the key as
 				x-api-key and requires an anthropic-version header, set here to NFKAnthropicAPIVersion.
+				Black Forest Labs takes it as x-key, and ElevenLabs as xi-api-key.
 				A nil or empty key adds no credential, which is what a local server wants.
 */
 + (void)authorizeRequest:(NSMutableURLRequest *)request

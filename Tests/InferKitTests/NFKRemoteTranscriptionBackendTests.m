@@ -441,6 +441,45 @@
 	XCTAssertEqualWithAccuracy(turns[1].startSeconds, 1.0, 1e-9);
 }
 
+// ElevenLabs' Scribe names its fields model_id and language_code and lists spacing between words.
+- (void)testElevenLabsSendsItsFieldsAndDropsTheSpacingBetweenWords
+{
+	NFKRemoteTranscriptionBackend *made = [NFKRemoteTranscriptionBackend backendForProvider:NFKRemoteProvider.elevenLabs apiKey:@"k" modelName:@"scribe_v2"];
+	XCTAssertEqualObjects(made.endpointURL.absoluteString, @"https://api.elevenlabs.io/v1/speech-to-text");
+	XCTAssertEqual(made.apiStyle, NFKRemoteTranscriptionAPIStyleElevenLabs);
+	XCTAssertEqualObjects(made.audioURLFieldName, @"source_url");
+
+	StubTranscriptionBackend *eleven = [self stubFor:NFKRemoteProvider.elevenLabs model:@"scribe_v2"];
+	eleven.stagedData = [(@"{\"language_code\":\"eng\",\"text\":\"Hi there.\",\"words\":["
+						   "{\"text\":\"Hi\",\"type\":\"word\",\"start\":0.0,\"end\":0.3,\"speaker_id\":\"speaker_0\",\"logprob\":0.0},"
+						   "{\"text\":\" \",\"type\":\"spacing\",\"start\":0.3,\"end\":0.3,\"speaker_id\":\"speaker_0\"},"
+						   "{\"text\":\"there.\",\"type\":\"word\",\"start\":0.3,\"end\":0.7,\"speaker_id\":\"speaker_0\",\"logprob\":-0.5}]}")
+						 dataUsingEncoding:NSUTF8StringEncoding];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] }
+															   parameters:@{ NFKParameterSpeakerDiarization: @YES,
+																			 NFKParameterWordTimestamps: @YES,
+																			 NFKParameterVocabulary: @[ @"InferKit" ],
+																			 NFKParameterSourceLanguage: @"en" }];
+	NSError *error = nil;
+	NFKInferenceResult *result = [eleven runInferenceForRequest:request error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	XCTAssertEqualObjects([eleven.lastRequest valueForHTTPHeaderField:@"xi-api-key"], @"k");
+	NSString *form = [self formOf:eleven.lastRequest];
+	XCTAssertTrue([form containsString:@"name=\"model_id\"\r\n\r\nscribe_v2"]);
+	XCTAssertTrue([form containsString:@"name=\"language_code\"\r\n\r\nen"]);
+	XCTAssertTrue([form containsString:@"name=\"diarize\"\r\n\r\ntrue"]);
+	XCTAssertTrue([form containsString:@"name=\"timestamps_granularity\"\r\n\r\nword"]);
+	XCTAssertTrue([form containsString:@"name=\"keyterms\"\r\n\r\nInferKit"]);
+	XCTAssertFalse([form containsString:@"name=\"model\"\r\n"]);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputText], @"Hi there.");
+	NSArray<NFKAudioSegment *> *words = [result outputForKey:NFKOutputWords];
+	XCTAssertEqual(words.count, 2u, @"the spacing entry is not a word");
+	XCTAssertEqualObjects(words[1].speaker, @"speaker_0");
+	XCTAssertEqualWithAccuracy(words[1].confidence, exp(-0.5), 1e-9);
+	NSArray<NFKAudioSegment *> *turns = [result outputForKey:NFKOutputSegments];
+	XCTAssertEqualObjects(turns.firstObject.label, @"Hi there.");
+}
+
 // Mistral takes no response_format; it asks for granularities and diarization by field and names
 // the speaker on each segment.
 - (void)testMistralSendsItsOwnFieldsAndReadsTheSpeakerID

@@ -4476,6 +4476,37 @@ NFKInferenceResult *fox = [muse runInferenceForRequest:
                                 parameters:@{ NFKParameterWidth: @1792, NFKParameterHeight: @1024 }] error:&error];
 ```
 
+Black Forest Labs' FLUX API is a job per request, so `NFKBlackForestLabsBackend` submits, polls, and
+fetches the sample the way `NFKRemoteVideoBackend` does. The model name is the endpoint's path. Images
+and a mask go as the family names them, and a video model's sample comes back as an `NFKVideoAsset`:
+
+```objc
+NFKBlackForestLabsBackend *flux =
+    [NFKBlackForestLabsBackend backendForProvider:NFKRemoteProvider.blackForestLabs apiKey:key modelName:@"flux-3.1-image"];
+NFKInferenceRequest *door =                             // images[] and mask on the FLUX.3 models
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a red door",
+                                              NFKInputImage: (__bridge id)photo,
+                                              NFKInputMask: (__bridge id)mask }
+                                parameters:@{ NFKParameterAspectRatio: @"16:9", @"mode": @"quality" }
+                            outputModality:NFKModalityImage];
+CVPixelBufferRef painted = (__bridge CVPixelBufferRef)[[flux runInferenceForRequest:door error:&error]
+                                                        outputForKey:NFKOutputImage];
+```
+
+ElevenLabs answers through the speech backend, whose request picks the route: a prompt and a voice
+are speech, an `inputs` list is dialogue, an `eleven_text_to_sound` model is a sound effect, a `music_`
+model is music, and audio under `NFKInputAudio` is the voice changer, or audio isolation without a voice:
+
+```objc
+NFKRemoteSpeechBackend *eleven =
+    [NFKRemoteSpeechBackend backendForProvider:NFKRemoteProvider.elevenLabs
+                                        apiKey:key modelName:@"eleven_v4" voice:@"JBFqnCBsd6RMkjVDRZzb"];
+NFKAudioAsset *voiceover = [[eleven runInferenceForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Rendering complete." }
+                                parameters:@{ @"voice_settings": @{ @"stability": @0.5 } }] error:&error]
+    outputForKey:NFKOutputAudio];
+```
+
 And an image beside a prompt is a vision question through the ordinary chat backend — no new class.
 `NFKRemoteBackend` puts it on the last user turn as an `image_url` content part (inline, base64 PNG),
 which every OpenAI-compatible vision model reads, local runners included; `NFKAnthropicBackend` puts

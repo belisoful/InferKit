@@ -25,7 +25,9 @@ NS_ASSUME_NONNULL_BEGIN
 				systemInstruction, an assistant turn a "model" turn, and a tool answer a
 				functionResponse part; consecutive answers share one turn. NFKInputImage,
 				NFKInputImages, NFKInputAudio, NFKInputVideo, and NFKInputDocument ride as inlineData
-				parts on the last user turn, and an NFKRemoteFile as a fileData part.
+				parts on the last user turn, and an NFKRemoteFile as a fileData part. A mask under
+				NFKInputMask follows the first image, and the two carry the imageMetadata
+				referenceType BASE_IMAGE and MASK of a hard-masked edit (Nano Banana 3).
 
 				- NFKParameterMaxTokens → maxOutputTokens
 				- NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterSeed →
@@ -45,7 +47,7 @@ NS_ASSUME_NONNULL_BEGIN
 				The reply's text comes back under NFKOutputText, thought summaries under
 				NFKOutputReasoning, function calls under NFKOutputToolCalls, the parsed reply under
 				NFKOutputStructured when a schema was asked for, an image part under NFKOutputImage
-				(every one under NFKOutputImages), grounding and recitation sources under
+				(every one under NFKOutputImages), an SVG part's source joined to the text, grounding and recitation sources under
 				NFKOutputCitations, the token counts under NFKOutputUsage, and the reply body under
 				NFKRemoteBackendRawKey. NFKOutputAssistantMessage records the model's parts with their
 				thought signatures, which the API requires back on the next turn, so the same backend

@@ -1,0 +1,354 @@
+//
+//  NFKBlackForestLabsBackend.m
+//  InferKit
+//
+
+#import <InferKit/NFKBlackForestLabsBackend.h>
+#import <InferKit/NFKRemoteProvider.h>
+#import <InferKit/NFKRemoteTransport.h>
+#import <InferKit/NFKInferenceRequest.h>
+#import <InferKit/NFKInferenceResult.h>
+#import <InferKit/NFKInferenceKeys.h>
+#import <InferKit/NFKImageCoding.h>
+#import <InferKit/NFKVideoAsset.h>
+#import "NFKRemoteMediaSupport.h"
+#import "NFKRemoteTransportPrivate.h"
+
+/*! The contract keys the backend translates; every other parameter goes out under its own name. */
+static NSDictionary<NSString *, NSString *> *NFKBlackForestLabsParameterNames(void)
+{
+	static NSDictionary<NSString *, NSString *> *names;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		names = @{ NFKParameterAspectRatio: @"aspect_ratio", NFKParameterResolution: @"resolution",
+				   NFKParameterWidth: @"width", NFKParameterHeight: @"height", NFKParameterSeed: @"seed",
+				   NFKParameterOutputFormat: @"output_format", NFKParameterDurationSeconds: @"duration",
+				   NFKParameterSteps: @"steps", NFKParameterGuidanceScale: @"guidance" };
+	});
+	return names;
+}
+
+/*! The statuses that end a job without a sample. */
+static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
+{
+	static NSSet<NSString *> *statuses;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		statuses = [NSSet setWithArray:@[ @"Error", @"Failed", @"Request Moderated", @"Content Moderated",
+										  @"Task not found", @"No Card Generated" ]];
+	});
+	return statuses;
+}
+
+@implementation NFKBlackForestLabsBackend
+
++ (nullable instancetype)backendForProvider:(NFKRemoteProvider *)provider
+									 apiKey:(nullable NSString *)apiKey
+								  modelName:(nullable NSString *)modelName
+{
+	if (provider.apiStyle != NFKRemoteAPIStyleBlackForestLabs) {
+		return nil;
+	}
+	NFKBlackForestLabsBackend *backend = [[self alloc] init];
+	backend.submitURL = provider.baseURL;
+	backend.apiKey = apiKey;
+	backend.modelName = modelName;
+	NSURLSession *pinned = NFKRemotePinnedSessionForProvider(provider);
+	if (pinned != nil) {
+		backend.session = pinned;
+	}
+	return backend;
+}
+
+- (instancetype)init
+{
+	self = [super init];
+	if (self != nil) {
+		_timeout = 300.0;
+	}
+	return self;
+}
+
+#pragma mark NFKInferenceBackend
+
+- (BOOL)isReady
+{
+	return self.submitURL != nil && self.modelName.length > 0;
+}
+
+- (NSString *)backendIdentifier
+{
+	return @"black-forest-labs";
+}
+
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputImage, NFKInputImages, NFKInputMask, NFKInputVideo ]];
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	return [NSSet setWithArray:NFKBlackForestLabsParameterNames().allKeys];
+}
+
+#pragma mark Submit
+
+- (NSURLRequest *)submitRequestForRequest:(NFKInferenceRequest *)request
+{
+	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:[self.submitURL URLByAppendingPathComponent:self.modelName ?: @""]];
+	urlRequest.HTTPMethod = @"POST";
+	urlRequest.timeoutInterval = self.timeout;
+	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+	[self authorize:urlRequest];
+	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:[self submitBodyForRequest:request] options:0 error:NULL];
+	return urlRequest;
+}
+
+- (NSDictionary<NSString *, id> *)submitBodyForRequest:(NFKInferenceRequest *)request
+{
+	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
+	if (request.prompt.length > 0) {
+		body[@"prompt"] = request.prompt;
+	}
+	[self addImagesOf:request to:body];
+	NSString *mask = [self base64PNGForImage:[request inputForKey:NFKInputMask]];
+	if (mask != nil) {
+		body[@"mask"] = mask;
+	}
+	[self addVideoOf:request to:body];
+	NSDictionary<NSString *, NSString *> *names = NFKBlackForestLabsParameterNames();
+	NSDictionary *parameters = request.parameters;
+	for (NSString *key in parameters) {
+		body[names[key] ?: key] = parameters[key];
+	}
+	return body;
+}
+
+- (BOOL)isVideoModel
+{
+	return [self.modelName containsString:@"video"];
+}
+
+- (BOOL)modelHasPrefix:(NSString *)prefix
+{
+	return [self.modelName hasPrefix:prefix];
+}
+
+// Each family names its image fields its own way.
+- (void)addImagesOf:(NFKInferenceRequest *)request to:(NSMutableDictionary<NSString *, id> *)body
+{
+	NSMutableArray<NSString *> *images = [NSMutableArray array];
+	NSString *first = [self base64PNGForImage:[request inputForKey:NFKInputImage]];
+	if (first != nil) {
+		[images addObject:first];
+	}
+	NSArray *more = [[request inputForKey:NFKInputImages] isKindOfClass:NSArray.class] ? [request inputForKey:NFKInputImages] : @[];
+	for (id image in more) {
+		NSString *encoded = [self base64PNGForImage:image];
+		if (encoded != nil) {
+			[images addObject:encoded];
+		}
+	}
+	if (images.count == 0) {
+		return;
+	}
+	if (self.isVideoModel) {
+		NSMutableArray<NSString *> *references = [images mutableCopy];
+		if (first != nil) {
+			body[@"start_frame"] = first;
+			[references removeObjectAtIndex:0];
+		}
+		for (NSString *reference in references) {
+			[self addReference:@{ @"type": @"image", @"base64": reference } to:body];
+		}
+		return;
+	}
+	if ([self modelHasPrefix:@"flux-3"]) {
+		body[@"images"] = images;
+		return;
+	}
+	if ([self modelHasPrefix:@"flux-tools/"] || [self modelHasPrefix:@"flux-pro-1.0-fill"]) {
+		body[[self modelHasPrefix:@"flux-tools/outpainting"] ? @"input_image" : @"image"] = images.firstObject;
+		return;
+	}
+	for (NSUInteger index = 0; index < images.count; index++) {
+		NSString *name = index == 0 ? @"input_image" : [NSString stringWithFormat:@"input_image_%lu", (unsigned long)index + 1];
+		body[name] = images[index];
+	}
+}
+
+- (void)addVideoOf:(NFKInferenceRequest *)request to:(NSMutableDictionary<NSString *, id> *)body
+{
+	id video = [request inputForKey:NFKInputVideo];
+	NSURL *url = [video isKindOfClass:NFKVideoAsset.class] ? [(NFKVideoAsset *)video fileURL]
+			   : [video isKindOfClass:NSURL.class] ? video : nil;
+	if (url == nil) {
+		return;
+	}
+	BOOL hosted = [@[ @"https", @"http" ] containsObject:url.scheme.lowercaseString ?: @""];
+	NSData *bytes = hosted ? nil : [NSData dataWithContentsOfURL:url];
+	NSString *encoded = [bytes base64EncodedStringWithOptions:0];
+	NSString *reference = hosted ? url.absoluteString : encoded;
+	if (reference == nil) {
+		return;
+	}
+	if ([self modelHasPrefix:@"flux-tools/video-upscale"]) {
+		body[@"input_video"] = reference;
+	} else if ([self modelHasPrefix:@"flux-tools/"]) {
+		body[@"video"] = reference;
+	} else if ([self modelHasPrefix:@"flux-3-video"]) {
+		body[@"start_video"] = reference;
+	} else {
+		[self addReference:@{ @"type": @"video", hosted ? @"url" : @"base64": reference } to:body];
+	}
+}
+
+- (void)addReference:(NSDictionary *)reference to:(NSMutableDictionary<NSString *, id> *)body
+{
+	NSMutableArray *references = [body[@"references"] mutableCopy] ?: [NSMutableArray array];
+	[references addObject:reference];
+	body[@"references"] = references;
+}
+
+- (nullable NSString *)base64PNGForImage:(nullable id)image
+{
+	NSData *png = image != nil ? [NFKImageCoding PNGDataForImage:image] : nil;
+	return [png base64EncodedStringWithOptions:0];
+}
+
+#pragma mark Polling
+
+// The submit names a polling_url, on a regional host, that the job is read from.
+- (nullable NSString *)jobIdentifierFromResponse:(NSDictionary *)response
+{
+	id pollingURL = response[@"polling_url"];
+	if ([pollingURL isKindOfClass:NSString.class] && [pollingURL length] > 0) {
+		return pollingURL;
+	}
+	return [super jobIdentifierFromResponse:response];
+}
+
+- (nullable NSURL *)statusURLForJobIdentifier:(NSString *)jobIdentifier
+{
+	NSURL *absolute = [NSURL URLWithString:jobIdentifier];
+	if ([@[ @"https", @"http" ] containsObject:absolute.scheme.lowercaseString ?: @""]) {
+		return absolute;
+	}
+	NSURLComponents *components = [NSURLComponents componentsWithURL:[self.submitURL URLByAppendingPathComponent:@"get_result"]
+											 resolvingAgainstBaseURL:NO];
+	components.queryItems = @[ [NSURLQueryItem queryItemWithName:@"id" value:jobIdentifier] ];
+	return components.URL;
+}
+
+// The key goes only to Black Forest Labs' own hosts.
+- (NSURLRequest *)statusRequestForURL:(NSURL *)url
+{
+	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:url];
+	urlRequest.HTTPMethod = @"GET";
+	urlRequest.timeoutInterval = self.timeout;
+	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+	if ([self isServiceHost:url.host]) {
+		[self authorize:urlRequest];
+	}
+	return urlRequest;
+}
+
+- (BOOL)isServiceHost:(nullable NSString *)host
+{
+	NSString *lowered = host.lowercaseString ?: @"";
+	return [lowered isEqualToString:self.submitURL.host.lowercaseString] || [lowered isEqualToString:@"bfl.ai"]
+		|| [lowered hasSuffix:@".bfl.ai"];
+}
+
+- (void)authorize:(NSMutableURLRequest *)request
+{
+	[NFKRemoteTransport authorizeRequest:request apiKey:self.apiKey style:NFKRemoteAPIStyleBlackForestLabs];
+}
+
+- (nullable NSString *)statusInResponse:(NSDictionary *)response
+{
+	return [response[@"status"] isKindOfClass:NSString.class] ? response[@"status"] : nil;
+}
+
+- (BOOL)isSucceededStatusResponse:(NSDictionary *)response
+{
+	return [[self statusInResponse:response] isEqualToString:@"Ready"];
+}
+
+- (BOOL)isFailedStatusResponse:(NSDictionary *)response
+{
+	return [NFKBlackForestLabsFailedStatuses() containsObject:[self statusInResponse:response] ?: @""];
+}
+
+// The status names the outcome; a moderated job lists its reasons under details.
+- (nullable NSString *)failureReasonFromStatusResponse:(NSDictionary *)response
+{
+	NSMutableArray<NSString *> *pieces = [NSMutableArray array];
+	NSString *status = [self statusInResponse:response];
+	if (status != nil) {
+		[pieces addObject:status];
+	}
+	NSDictionary *details = [response[@"details"] isKindOfClass:NSDictionary.class] ? response[@"details"] : nil;
+	id reasons = details[@"Moderation Reasons"];
+	if ([reasons isKindOfClass:NSArray.class] && [reasons count] > 0) {
+		[pieces addObject:[[reasons valueForKey:@"description"] componentsJoinedByString:@", "]];
+	}
+	NSString *message = [super failureReasonFromStatusResponse:response];
+	if (message.length > 0) {
+		[pieces addObject:message];
+	}
+	return pieces.count > 0 ? [pieces componentsJoinedByString:@": "] : nil;
+}
+
+#pragma mark Result
+
+- (nullable NFKInferenceResult *)resultFromStatusResponse:(NSDictionary *)response
+											 outputModality:(NFKModality)outputModality
+{
+	NSDictionary *result = [response[@"result"] isKindOfClass:NSDictionary.class] ? response[@"result"] : @{};
+	NSURL *sampleURL = [result[@"sample"] isKindOfClass:NSString.class] ? [NSURL URLWithString:result[@"sample"]] : nil;
+	if (sampleURL == nil) {
+		return nil;
+	}
+	NSData *bytes = [self fetchSampleAtURL:sampleURL];
+	if (bytes == nil) {
+		return nil;
+	}
+	if (self.isVideoModel || outputModality == NFKModalityVideo) {
+		NSURL *fileURL = NFKRemoteWriteMediaFile(bytes, @"flux", @"mp4", self.outputDirectoryURL, NULL);
+		return fileURL != nil ? [NFKInferenceResult resultWithOutputs:@{ NFKOutputVideo: [NFKVideoAsset videoAssetWithFileURL:fileURL] }] : nil;
+	}
+	CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:bytes];
+	if (pixelBuffer == NULL) {
+		return nil;
+	}
+	NFKInferenceResult *image = [NFKInferenceResult resultWithOutputs:@{ NFKOutputImage: (__bridge id)pixelBuffer }];
+	CVPixelBufferRelease(pixelBuffer);
+	return image;
+}
+
+// The sample sits on a delivery host and is fetched without the key.
+- (nullable NSData *)fetchSampleAtURL:(NSURL *)url
+{
+	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+	request.HTTPMethod = @"GET";
+	request.timeoutInterval = self.timeout;
+	NSHTTPURLResponse *response = nil;
+	NSData *bytes = [self sendRequest:request response:&response error:NULL];
+	if (bytes.length == 0 || [NFKRemoteTransport errorForResponse:response data:bytes] != nil) {
+		return nil;
+	}
+	return bytes;
+}
+
+#pragma mark Transport
+
+- (nullable NSData *)sendRequest:(NSURLRequest *)request
+						response:(NSHTTPURLResponse * _Nullable * _Nullable)outResponse
+						   error:(NSError * _Nullable *)outError
+{
+	return [NFKRemoteTransport sendRequest:request session:self.session response:outResponse error:outError];
+}
+
+@end

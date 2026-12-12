@@ -31,6 +31,10 @@ NS_ASSUME_NONNULL_BEGIN
 				reads WAV only: mono 16-bit PCM at 16 or 24 kHz. When streamed, the reply is SSE
 				events named transcript, speechStart, speechEnd, speechComplete, speaker,
 				audioProgress, and error.
+	@constant   NFKRemoteTranscriptionAPIStyleElevenLabs ElevenLabs' POST /v1/speech-to-text (Scribe):
+				multipart with model_id, language_code, diarize, timestamps_granularity, and keyterms,
+				a file or a source_url, and a reply of the text and words[] whose spacing entries the
+				backend drops. Each word's logprob becomes its confidence as e to that power.
 	Introduced in InferKit 0.4.0.
 */
 typedef NS_ENUM(NSInteger, NFKRemoteTranscriptionAPIStyle) {
@@ -38,6 +42,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteTranscriptionAPIStyle) {
 	NFKRemoteTranscriptionAPIStyleMistral,
 	NFKRemoteTranscriptionAPIStyleXAI,
 	NFKRemoteTranscriptionAPIStyleMeta,
+	NFKRemoteTranscriptionAPIStyleElevenLabs,
 };
 
 /*!
@@ -118,7 +123,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteTranscriptionAPIStyle) {
 
 /*! Asks for the service's event stream when the request is submitted as a job, so the transcript
 	grows on the job's partialResult as it arrives. The OpenAI, Mistral, and Meta styles; the xAI
-	style runs the blocking call. Off by default,
+	and ElevenLabs styles run the blocking call. Off by default,
 	because some models refuse it. Introduced in InferKit 0.4.0. */
 @property (nonatomic, assign) BOOL streams;
 
@@ -135,7 +140,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteTranscriptionAPIStyle) {
 	@abstract   A backend pointed at the provider's speech-to-text endpoint in its style, or nil for a
 				provider that serves none.
 	@discussion openai, groq, together, openrouter, vllm, and inferkit take the OpenAI style; mistral its own;
-				xai its /v1/stt; meta its /v1/asr/transcribe. anthropic, gemini (its OpenAI layer has no audio path), deepseek,
+				xai its /v1/stt; meta its /v1/asr/transcribe; elevenlabs its /v1/speech-to-text. anthropic, gemini (its OpenAI layer has no audio path), deepseek,
 				typesafe, ollama, lmstudio, and llamacpp return nil. Introduced in InferKit 0.3.0.
 */
 + (nullable instancetype)backendForProvider:(NFKRemoteProvider *)provider

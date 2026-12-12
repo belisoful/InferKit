@@ -686,7 +686,7 @@ Anthropic reads `citations[]` on text blocks (and `citations_delta` when streame
   into `generation_config`. Reply steps: `thought` → reasoning, `function_call` (`id`, `name`, object
   `arguments`), `model_output` blocks → text / image / audio (PCM wrapped in a 24 kHz mono WAV unless
   the MIME type names mp3 or wav) / video (`uri` fetched with the key on Google's host); other step types
-  → server tool results. Usage fields are `total_input_tokens`, `total_cached_tokens`,
+  → server tool results. An `image/svg+xml` block is markup, so its source joins the text. Usage fields are `total_input_tokens`, `total_cached_tokens`,
   `total_output_tokens`, `total_thought_tokens`. Background polls `GET /interactions/{id}` until a
   terminal status (`requires_action` included). The stream is `?alt=sse` with `event_type` events;
   `step.delta {delta: {type: text, text}}` grows the text and the finished interaction is read back by
@@ -866,7 +866,28 @@ live-translate, live-transcribe, and ephemeral-token guides, google-genai v2.30.
 - New server fields read through `eventHandler` only: `voiceActivity`, `waitingForInput`,
   `turnCompleteReason`, `setupComplete.sessionId`, `goAway`, `sessionResumptionUpdate`,
   `toolCallCancellation`.
-- Lyria RealTime: still `lyria-realtime-exp` only; `RESET_CONTEXT` applies a bpm or scale change.
+- Lyria RealTime: `lyria-realtime-exp` was its one model, and Google shuts it down on 2026-12-15 with no
+  successor named (the Lyria RealTime page, read 2026-12-11). The music style keeps its protocol and
+  has no default model, so a session names one. `RESET_CONTEXT` applies a bpm or scale change.
+
+Nano Banana 3, 2026-12-11 (`gemini-nano-banana-3`; the model page and the image-generation guide, read
+as their `.md` twins; the guide's examples send `Api-Revision: 2026-05-20`, which the backends do not):
+- Interactions: `response_format.background` is `auto`, `opaque`, or `transparent`. Transparent with a
+  JPEG `mime_type` answers 400, and opaque defaults to JPEG. The backend maps a `background` parameter
+  there for an image request; for any other modality it goes into `generation_config` by name.
+- A hard mask: two image blocks, each with `annotations: [{type: image_metadata, reference_type:
+  base_image | mask}]`. The mask is a PNG the size of the base, white (above 127) where the edit goes.
+  generateContent spells it `Part.imageMetadata.referenceType` `BASE_IMAGE` / `MASK`. `NFKInputMask`
+  follows the first image in both backends; a mask without an image is not sent.
+- `generation_config.image_config.task` (`imageConfig.task` `UPSCALE` / `SVG_LAYERING` on
+  generateContent) passes by name. Upscale takes an image alone, no `aspect_ratio`, and `image_size`
+  2K, 4K, or 8K. SVG layering answers an `image/svg+xml` block and a PNG preview, single turn only; the
+  SVG's source comes back under `NFKOutputText`, the convention `NFKRemoteImageBackend` set for
+  gpt-image's SVG. Layer decomposition and segmentation answer several image blocks, which come back
+  under `NFKOutputImages`.
+- Thinking levels: minimal, medium, high, through `NFKParameterReasoningEffort` or by name.
+- `NFKImageCoding` now clears a new pixel buffer before drawing, so a transparent PNG decodes with zero
+  alpha rather than over whatever the buffer's memory held.
 
 Gemini 4 Live, 2026-12-04 (the `gemini-4-live` and `gemini-4-live-translate` model pages and the Live
 capabilities, thinking, tools, and session-management guides, read as their `.md` twins):
@@ -1879,6 +1900,75 @@ been made with a key.
   `input.language_type`; ASR; realtime; embeddings (`/compatible-mode/v1/embeddings` exists by probe
   and is unchecked against the docs); image and video. Each factory but chat and speech returns nil for
   the preset. The coverage rows are in `remote-provider-capabilities.md`.
+
+**Black Forest Labs (`bfl`, 2026-12-11).** Added for FLUX 3.1 Video. Read from `docs.bfl.ml` (the API
+reference, the polling and regional-endpoint guides, and each endpoint's page) on 2026-12-11. No request
+has been made with a key.
+
+- Bases: `https://api.bfl.ai/v1` (global, routes a job to any region), `api.eu.bfl.ai`, `api.us.bfl.ai`.
+  Auth is an `x-key` header. Every endpoint is `POST /v1/{model}`, so `NFKBlackForestLabsBackend` keeps
+  the base in `submitURL` and is ready only with a model name.
+- Submit answers `{id, polling_url, cost, input_mp, output_mp}`. The `polling_url` is on a regional host
+  (`api.us1.bfl.ai`) and is the one to poll; `GET /v1/get_result?id=` is the fallback when it is absent.
+  The key goes to a poll only on the submit host or a `*.bfl.ai` host.
+- Status strings: `Task not found`, `Pending`, `Reasoning`, `Generating`, `Request Moderated`,
+  `Content Moderated`, `No Card Generated`, `Ready`, `Error`. The backend treats `Ready` as success and
+  the moderated, not-found, no-card, and error statuses (and `Failed`) as failure, with
+  `details["Moderation Reasons"]` in the message.
+- `result.sample` is a signed delivery URL (`delivery-*.bfl.ai`) that expires in 10 minutes for an
+  image and an hour for a video. The guide says not to send the key there, and the fetch never does.
+- Submit errors: 400, 402 (credits), 403, 422, 429, 500, 503, through `NFKRemoteTransport`'s status errors.
+- Field names by family (the backend's mapping):
+  - `flux-3.1-image`, `flux-3-image`: `images[]` (1–10, URL or base64), `mask`, `aspect_ratio`,
+    `resolution`, `width`/`height`, `mode` fast | quality, `safety_tolerance`, `grounding`,
+    `bounding_boxes`, `output_format`, `webhook_url`/`webhook_secret`.
+  - `flux-2-*` (`pro`, `max`, `flex`, `klein-9b`, `klein-4b`) and `flux-kontext-pro`: `input_image`,
+    `input_image_2` … (8 on FLUX.2, 4 on Kontext).
+  - `flux-pro-1.0-fill` and `flux-tools/*`: `image` (`input_image` on `outpainting-v1`), `mask`;
+    `vto-v2` takes `person` and `garment`, which pass by name.
+  - `flux-3.1-video`: `start_frame`, then `references[]` (1–8 `{type: image | video | audio, url |
+    base64}`), `duration` 5–20 or `auto`, `resolution` hd | fhd | qhd | uhd, `mode`; MP4 with audio.
+    `flux-3-video` takes `start_video` for video to video, and `mode` t2v | i2v | v2v | draft_enhance.
+  - `flux-tools/video-edit-v1` takes `video`, `flux-tools/video-upscale-v1` `input_video` (with
+    `creativity` and `upscale_factor` by name). A hosted video goes as its URL; a local one as base64.
+- `GET /v1/credits` answers `{credits}`; it is not wrapped. The service lists no models, so the catalog
+  answers the 18 endpoints the reference names.
+
+**ElevenLabs (`elevenlabs`, 2026-12-11).** Added for the Audio Effects release. Read from
+`elevenlabs.io/docs/api-reference` (text to speech, text to dialogue, sound effects, music, voice
+changer, audio isolation, speech to text, voices, models) on 2026-12-11. No request has been made with
+a key.
+
+- Base `https://api.elevenlabs.io/v1`; data residency at `api.eu.residency.elevenlabs.io` and
+  `api.in.residency.elevenlabs.io`. Auth is an `xi-api-key` header.
+- Speech: `POST /text-to-speech/{voice_id}` (`/stream` and `/with-timestamps` beside it). Query
+  `output_format` (`mp3_44100_128` default, `pcm_*`, `wav_*` (not on `/stream`), `opus_*`,
+  `ulaw_8000`, `alaw_8000`). Body `text`, `model_id` (`eleven_multilingual_v2` default; `eleven_v4`,
+  `eleven_v4_turbo`, `eleven_v3`, `eleven_flash_v2_5`), `language_code`, `voice_settings`, `seed`,
+  `previous_text` / `next_text`, `apply_text_normalization`, and `audio_effects {filter_preset_id,
+  distance, environment_id, background_noise_id, send_level, pan}` (catalog at
+  `GET /v1/audio-effects/catalog`). The reply is the audio bytes.
+- Dialogue `POST /text-to-dialogue` (`inputs [{text, voice_id}]`, `model_id` default `eleven_v3`,
+  `settings`, `audio_effects`); sound effects `POST /sound-generation` (`text`, `duration_seconds`,
+  `loop`, `prompt_influence`, `model_id` `eleven_text_to_sound_v2` / `v3`); music `POST /music`
+  (`prompt` or `composition_plan`, `music_length_ms`, `model_id` `music_v1` / `v2` / `v2_5`,
+  `force_instrumental`); voice changer `POST /voice-changer/{voice_id}` and audio isolation
+  `POST /audio-isolation`, both multipart with the clip as `audio`. The speech backend picks the route
+  from the request (the header names the order) and sends a list or dictionary field of a multipart
+  route as JSON. It names the file by the bytes' container, since a format name such as
+  `mp3_44100_128` is not an extension.
+- Speech to text (Scribe): `POST /speech-to-text`, multipart `model_id` (`scribe_v2`, `scribe_v3`),
+  `file` or `source_url`, `language_code`, `diarize`, `num_speakers`, `timestamps_granularity` word |
+  character, `tag_audio_events`, `keyterms`. Reply `{language_code, text, words [{text, type: word |
+  spacing | audio_event, start, end, speaker_id, logprob}]}`; the backend keeps the `word` entries.
+- Voices: `GET /v2/voices` (`page_size` up to 100, `has_more`, `next_page_token`; entries `voice_id`,
+  `name`, `category`, `labels`, `verified_languages [{language, model_id, accent}]`, `preview_url`),
+  read to the last page. Models: `GET /v1/models`, a bare array keyed by `model_id`. Account:
+  `GET /v1/user` (`subscription.character_count`, `character_limit`), not wrapped.
+- Not built: the realtime speech-to-text socket (`wss://api.elevenlabs.io/v1/speech-to-text/realtime`),
+  the input-streaming speech socket (`/v1/text-to-speech/{voice_id}/stream-input`), the byte-streamed
+  `/stream` route (the speech backend's stream path reads SSE), voice cloning and design, dubbing, and
+  the agents platform. The coverage rows are in `remote-provider-capabilities.md`.
 
 **Deliberately absent.** Midjourney has no official public API (its API host does not resolve), so
 shipping a preset would imply one exists. Codex is OpenAI's coding agent, not a separate endpoint; it
