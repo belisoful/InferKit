@@ -103,6 +103,10 @@ public final class NFKMLXFlux3Pipeline {
     ///     flow map; a flow map ignores it.
     ///   - latentHeight: the pixel height divided by 16 (the autoencoder's 8 and the codec's 2×2 patch).
     ///   - latentWidth: the pixel width divided by 16.
+    ///   - steps: how many sampler steps to run.
+    ///   - guidanceScale: the classifier-free guidance scale on a release that is not a flow map; a flow map
+    ///     ignores it.
+    ///   - seed: seeds the starting noise when `noise` is nil.
     ///   - references: autoencoder latent means `[1, h, w, 32]` of the reference images, each conditioning the
     ///     generation as its own run of tokens.
     ///   - noise: the starting tokens `[1, latentHeight · latentWidth, 128]`; drawn from `seed` when nil.

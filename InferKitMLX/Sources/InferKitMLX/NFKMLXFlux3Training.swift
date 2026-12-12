@@ -152,12 +152,17 @@ extension NFKMLXFlux3 {
     ///   - examples: one batch per step; every example in a batch holds the same latent grid and text length.
     ///   - trainable: the trainer's LoRA (rank 4, alpha 4). Adapters persist on `net`.
     ///   - optimizer: nil uses torch's AdamW at `learningRate` and `weightDecay`.
+    ///   - learningRate: the reference optimizer's learning rate, the trainer's 1e-4 by default.
+    ///   - weightDecay: the reference optimizer's decoupled weight decay, the trainer's 1e-4 by default.
     ///   - steps: how many updates to run.
     ///   - seed: seeds the draws, the noise, and the adapters' initialization.
     ///   - clipGradientNorm: the trainer clips the global norm to 1.
     ///   - recomputesBlocksInBackward: recomputes each block's activations in the backward pass (the trainer's
     ///     `--gradient_checkpointing`); on by default, so a step holds one block's activations at a time.
+    ///   - accumulationSteps: how many batches each update averages; `steps` counts updates.
     ///   - learningRateSchedule: nil runs the trainer's constant rate with the reference optimizer.
+    ///   - checkpoint: writes the network periodically, so a suspended run keeps its progress.
+    ///   - observer: receives each step and can end the run early.
     ///
     /// The trainer runs under mixed-precision autocast; this runs in the type the weights load at. A step is
     /// multi-second; call it off the render thread.
