@@ -489,26 +489,47 @@ final class NFKConv1d: Conv1d {
 
 /// MLXNN's biased `Linear`, rounding once on a half-precision single row as torch's `linear` does.
 /// MLX's `addmm` on one row takes a matrix-vector kernel that rounds the product and then the bias;
-/// from two rows it rounds once. A single row is therefore doubled and the first copy kept, which
-/// reads the weight once. Every other input takes MLXNN's path unchanged. ``NFKMLXWeights/apply(_:to:strict:verifyShapes:)``
-/// puts this in place of every plain biased `Linear` it loads.
+/// from two rows it rounds once. A single row is doubled and the first copy kept, which reads the
+/// weight once. A layer of a language decoder (``takesRowKernel``) instead takes ``rowProduct(_:weight:bias:)``
+/// on a single GPU row, a matrix-vector kernel that rounds once and reads the weight at the matrix-vector
+/// kernel's bandwidth, which is what a decode step reads. Every other input takes MLXNN's path unchanged.
+/// ``NFKMLXWeights/apply(_:to:strict:verifyShapes:)`` puts this in place of every plain biased `Linear`
+/// it loads.
 final class NFKLinear: Linear {
+    /// Whether a single row this layer accepts takes ``rowProduct(_:weight:bias:)``. The kernel sums in
+    /// another order than the doubled row's matrix-matrix kernel, so it moves a sum across a rounding boundary
+    /// in about one output of a hundred; only a language decoder's layers take it.
+    var takesRowKernel = false
+
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
         guard let bias, NFKReferenceRounding.isReduced(x), x.ndim >= 1, x.size == x.dim(-1) else {
             return super.callAsFunction(x)
         }
         let row = x.reshaped([1, -1])
+        let shape = Array(x.shape.dropLast()) + [weight.dim(0)]
+        if takesRowKernel, Self.rowKernelAccepts(row, weight: weight, bias: bias) {
+            return Self.rowProduct(row, weight: weight, bias: bias).reshaped(shape)
+        }
         let doubled = addMM(bias, concatenated([row, row], axis: 0), weight.T)
-        return doubled[0 ..< 1].reshaped(Array(x.shape.dropLast()) + [weight.dim(0)])
+        return doubled[0 ..< 1].reshaped(shape)
     }
 
     /// `module` with each plain biased `Linear` under it replaced by one of these on the same arrays,
     /// keeping its training mode and its frozen parameters frozen. Each is placed through the module
     /// that owns it, since MLX rebuilds a mixed module array wrongly from a whole-tree update. A layer
-    /// reached by two paths gets one replacement, so a shared layer stays shared.
+    /// reached by two paths gets one replacement, so a shared layer stays shared. Each layer under a
+    /// language decoder takes the row kernel (``takesRowKernel``).
     static func adopt(in module: Module) {
+        let decoders = module.namedModules().filter { isDecoderModule($0.1) }.map(\.0)
+        let inDecoder: (String) -> Bool = { path in
+            decoders.contains { $0.isEmpty || path == $0 || path.hasPrefix($0 + ".") }
+        }
         var replaced = [ObjectIdentifier: NFKLinear]()
         for (path, child) in module.leafModules().flattened() {
+            if let adopted = child as? NFKLinear {
+                adopted.takesRowKernel = adopted.takesRowKernel || inDecoder(path)
+                continue
+            }
             guard type(of: child) == Linear.self, let linear = child as? Linear, linear.bias != nil else { continue }
             let replacement = replaced[ObjectIdentifier(linear)] ?? {
                 let made = NFKLinear(weight: linear.weight, bias: linear.bias)
@@ -518,10 +539,17 @@ final class NFKLinear: Linear {
                 if !frozen.isEmpty { made.freeze(recursive: false, keys: frozen) }
                 return made
             }()
+            replacement.takesRowKernel = replacement.takesRowKernel || inDecoder(path)
             replaced[ObjectIdentifier(linear)] = replacement
             // A layer inside an array nested in another cannot be placed; it keeps MLXNN's rounding.
             try? NFKMLXModuleReplacement.place(replacement, at: path, in: module)
         }
+    }
+
+    /// Whether `module` is a language decoder or one of its parts.
+    private static func isDecoderModule(_ module: Module) -> Bool {
+        module is NFKMLXLanguageNet || module is NFKLMCore || module is NFKLMBlock || module is NFKLMAttention
+            || module is NFKLMMLP || module is NFKLMExperts
     }
 }
 

@@ -187,6 +187,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### A language decoder's biased linear layers read their weight at the matrix-vector rate on one row
+
+- A biased `NFKLinear` inside a language decoder computes a single bfloat16 or float16 row through a
+  matrix-vector kernel that accumulates in float32, adds the bias in float32, and rounds once, as torch's
+  `linear` does. The two-row product it used before rounds the same way but reads the weight at less than
+  half the rate. Every decode step's biased projections take it. Every other model keeps the two-row
+  product: the kernel sums in another order, which moved FLUX.1's streamed-adapter parity from 0.99910 to
+  0.99893. On an M1 Max release build, gpt-oss-20b's attention projections go from 12.05 ms to
+  4.72 ms a token, and its decode step from 36.96 ms to 26.81 ms, 27.1 to 37.3 tokens a second.
 #### Sa2VA streams its decoder's layers, so the LLaVA-1.5 7B and Qwen3-VL 4B (SAM 3) releases fit a 32 GB Mac
 
 - `NFKMLXSa2VA` takes a residency: `backendWithDirectoryURL:residency:error:`, and the download factory and

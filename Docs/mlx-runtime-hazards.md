@@ -136,9 +136,22 @@ and 2.14 round once at every row count from 1 to 64. The bfloat16 `matmul` alone
 Every single-row call is affected: a decode step's projections and small heads, such as SAM 2's
 hypernetworks and IoU head.
 
-**Rule:** a single bfloat16 row with a bias goes through the two-row path. `NFKLinear` doubles the row
-and keeps the first copy, which reads the weight once, and `NFKMLXWeights.apply` puts it in place of
-every plain biased `Linear` it loads. The probe is `testASingleRowBiasedLinearRoundsOnceInBFloat16`.
+The two-row path rounds once but reads the weight at less than half the matrix-vector kernel's rate.
+On an M1 Max release build, gpt-oss-20b's 96 attention projections (1.27 GB at bfloat16) take 12.05 ms
+through two rows and 4.76 ms through one, 106 GB/s against 268 GB/s. The one-row kernel below takes
+4.72 ms, 270 GB/s.
+
+**Rule:** a single half-precision row with a bias goes through a kernel that rounds once.
+`NFKMLXWeights.apply` puts `NFKLinear` in place of every plain biased `Linear` it loads and marks the
+ones inside a language decoder (`takesRowKernel`). A marked layer sends a bfloat16 or float16 row on the
+GPU, whose weight and bias share its type, whose width is a multiple of 8, and whose output has at least
+8 values, through `NFKMLXRowLinearKernel.swift`: a matrix-vector kernel that accumulates in float32, adds
+the bias in float32, and rounds once. Any other single row is doubled, and the first copy kept, which
+reads the weight once. The kernel sums in another order than the two-row matrix-matrix kernel, so about
+one output in a hundred lands one unit in the last place away. That moved FLUX.1's streamed-adapter
+parity from 0.99910 to 0.99893 against a 0.999 bar, so only decoders, whose decode steps the kernel
+speeds, take it. The probes are `testASingleRowBiasedLinearRoundsOnceInBFloat16` and
+`NFKMLXRowLinearKernelTests`.
 
 ### A parent's `unfreeze()` makes a `BatchNorm`'s statistics trainable
 
