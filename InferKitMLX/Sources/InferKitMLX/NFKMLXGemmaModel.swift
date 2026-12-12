@@ -781,6 +781,19 @@ public final class NFKMLXGemmaNet: Module {
                        cache: cache, blocks: blocks)[0..., 0]
     }
 
+    /// The final normalized hidden state `[batch, length, hidden]` of the pass ``lastLogits(_:embeddings:blocks:cache:)``
+    /// runs over `tokens` through `cache`.
+    func normalized(_ tokens: MLXArray, cache: NFKMLXGemma3Cache) -> MLXArray {
+        var trace = [MLXArray]()
+        _ = forward(embed(tokens), tokens: tokens, trace: &trace, lastPositionOnly: true, cache: cache)
+        return trace[trace.count - 1]
+    }
+
+    /// The tied projection of `hidden`, before the release's logit soft cap.
+    func uncappedLogits(_ hidden: MLXArray) -> MLXArray {
+        embedTokens.asLinear(hidden)
+    }
+
     /// The pass a drafter reads (``NFKMLXGemma4AssistantNet``): the post-norm hidden state and the logits at every
     /// position of `tokens` `[1, length]`, and the keys and values of the last layer of each kind that computes
     /// its own.

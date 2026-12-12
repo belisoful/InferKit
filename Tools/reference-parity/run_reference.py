@@ -10371,6 +10371,25 @@ def run_gemma4_release_chat_real(image, checkpoint):
     return logits[-16:].float().contiguous()
 
 
+def _gemma4_reply_hidden(model, inputs, continuation):
+    """The post-norm last hidden state at each position of `continuation`, the model run once over the prompt the
+    processor built and the continuation after it, as a decoder holding the prompt in its cache reads each new
+    token. Every per-position input the processor returned is extended: the attention mask with ones, the media
+    token types with text."""
+    import torch
+
+    prompt = inputs["input_ids"]
+    forced = dict(inputs)
+    for key, value in inputs.items():
+        if torch.is_tensor(value) and value.shape == prompt.shape:
+            tail = torch.ones_like(continuation) if key == "attention_mask" else torch.zeros_like(continuation)
+            forced[key] = torch.cat([value, tail[None].to(value.dtype)], 1)
+    forced["input_ids"] = torch.cat([prompt, continuation[None].to(prompt.dtype)], 1)
+    with torch.no_grad():
+        hidden = model(**forced, output_hidden_states=True).hidden_states[-1][0]
+    return hidden[prompt.shape[1]:].float().contiguous()
+
+
 def run_gemma4_media_real(image, checkpoint):
     """A picture, a question, and, where the release reads audio, a clip through a Gemma 4 release's processor and
     chat template and the FULL conditional-generation model at float32: the processor's patches at a 280 budget,
@@ -10385,7 +10404,7 @@ def run_gemma4_media_real(image, checkpoint):
     seeded seconds at 16 kHz, decoded from 16-bit PCM. Records the picture, the samples, the token ids, the
     reference's picture-attention blocks, the patches, the position grid, the soft-token counts, the projected
     picture and clip soft tokens, the post-norm last hidden state at every position, the logits at the last 16
-    positions, and 8 greedy tokens.
+    positions, 8 greedy tokens, and the post-norm last hidden state at each of them (`reply_hidden`).
     """
     import json
     import os
@@ -10445,6 +10464,7 @@ def run_gemma4_media_real(image, checkpoint):
         "image_soft_tokens": torch.cat(list(features), 0).float().contiguous(),
         "hidden": output.hidden_states[-1][0].float().contiguous(),
         "continuation": continuation.to(torch.int32).contiguous(),
+        "reply_hidden": _gemma4_reply_hidden(model, inputs, continuation),
     })
     globals()["_extra"] = extra
     return output.logits[0, -16:].float().contiguous()
@@ -10462,7 +10482,8 @@ def run_gemma4_video_real(image, checkpoint):
     384 x 384 frames at a stated 4 frames a second, a size the 70 budget leaves unresized (64 soft tokens a frame).
     Records the 40 frames, the sampled indices, the token ids, the reference's attention blocks, the frames'
     patches and positions, the soft tokens per frame, the projected frame soft tokens, the post-norm last hidden
-    state at every position, the logits at the last 16 positions, and 8 greedy tokens.
+    state at every position, the logits at the last 16 positions, 8 greedy tokens, and the post-norm last hidden
+    state at each of them (`reply_hidden`).
     """
     import json
     import os
@@ -10511,6 +10532,7 @@ def run_gemma4_video_real(image, checkpoint):
         "video_soft_tokens": soft.float().contiguous(),
         "hidden": output.hidden_states[-1][0].float().contiguous(),
         "continuation": continuation.to(torch.int32).contiguous(),
+        "reply_hidden": _gemma4_reply_hidden(model, inputs, continuation),
     }
     return output.logits[0, -16:].float().contiguous()
 

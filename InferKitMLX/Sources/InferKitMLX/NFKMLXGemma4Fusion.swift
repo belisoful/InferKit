@@ -78,6 +78,11 @@ protocol NFKGemma4SplicingDecoder: Module {
     func logits(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> MLXArray
     /// The final normalized hidden state at every position, and the logits, of that pass.
     func normalized(fromEmbeddings embeddings: MLXArray, tokens: MLXArray, blocks: [Int]?) -> (hidden: MLXArray, logits: MLXArray)
+    /// The final normalized hidden state `[batch, length, hidden]` of the pass a decoding step runs over `tokens`,
+    /// which follow the positions `cache` holds; the cache takes the new positions.
+    func normalized(_ tokens: MLXArray, cache: NFKMLXGemma3Cache) -> MLXArray
+    /// The tied projection of `hidden`, before the release's logit soft cap.
+    func uncappedLogits(_ hidden: MLXArray) -> MLXArray
     /// Generation through the decoder's key-value cache.
     var cachedGeneration: NFKGemmaCachedGeneration { get }
 }

@@ -195,7 +195,9 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
                                                          window: draft.configuration.text.slidingWindow)
         let backbone = draft.configuration.backboneHiddenSize
         let readHidden = cosine(pass.hidden[lengths[0] - 1 + matches[1]], inputs[0..., 0..., backbone...])
-        let readEmbedding = cosine(net.embed(MLXArray([Int32(verified[lengths[1] - 1])]).reshaped([1, 1])),
+        // The second round's newest token is the first round's verified one, which can differ from its draft.
+        let accepted = prompt + continuation
+        let readEmbedding = cosine(net.embed(MLXArray([Int32(accepted[lengths[1] - 1])]).reshaped([1, 1])),
                                    inputs[0..., 0..., ..<backbone])
         let full = try XCTUnwrap(shared[.full]), sliding = try XCTUnwrap(shared[.sliding])
         XCTAssertEqual(full.keys.shape, try batched("draft_full_keys").shape)

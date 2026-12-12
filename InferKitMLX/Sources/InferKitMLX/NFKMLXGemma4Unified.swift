@@ -131,6 +131,19 @@ public final class NFKMLXGemma4UnifiedNet: Module {
                        blocks: blocks)[0..., 0]
     }
 
+    /// The final normalized hidden state `[batch, length, hidden]` of the pass ``lastLogits(_:embeddings:blocks:cache:)``
+    /// runs over `tokens` through `cache`.
+    func normalized(_ tokens: MLXArray, cache: NFKMLXGemma3Cache) -> MLXArray {
+        var trace = [MLXArray]()
+        _ = forward(embed(tokens), length: tokens.dim(1), trace: &trace, cache: cache)
+        return trace[trace.count - 1]
+    }
+
+    /// The tied projection of `hidden`, before the release's logit soft cap.
+    func uncappedLogits(_ hidden: MLXArray) -> MLXArray {
+        embedTokens.asLinear(hidden)
+    }
+
     private func forward(_ tokens: MLXArray, trace: inout [MLXArray], cache: NFKMLXGemma3Cache? = nil) -> MLXArray {
         forward(embed(tokens), length: tokens.dim(1), trace: &trace, cache: cache)
     }
