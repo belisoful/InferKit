@@ -589,7 +589,9 @@ quarter of the floor.
   Both templates render the two weight-free fixtures identically under Python's jinja2 and the port's
   renderer (`testTheReleaseTemplatesReadTheThinkingSwitch`). The released-weight measurement is
   `testTheReleasedDecoderThinksAsTheReferenceDoes` (`run_reference.py gemma4_thinking_real`,
-  `IK_PARITY_GEMMA4_THINKING`, the gemma oracle, the E-series template named by `IK_GEMMA4_CHAT_TEMPLATE`).
+  `IK_PARITY_GEMMA4_THINKING`, the gemma oracle, the E-series template named by `IK_GEMMA4_CHAT_TEMPLATE`):
+  48 prompt tokens and 300 generated, the channel closing at 287; the greedy tokens 300/300, and the worst
+  logit cosine over the 16 recorded steps 0.99999999999822.
 - **Tools on the multimodal backend (2026-12-08).** `gemma4-multimodal` renders a tool request through the
   release's template the way `NFKMLXGemmaBackend` does (`NFKGemmaToolRendering`, shared by both
   `conversationText` paths): the media are placed in the messages first, then
@@ -636,7 +638,20 @@ quarter of the floor.
     `IK_PARITY_GEMMA4_{12B,26B,31B}_MEDIA`, tests `testTheGemma4TwelveBAnswersAPictureAndAClipAsTheReferenceDoes`,
     `testTheGemma4MixtureAnswersAPictureAsTheReferenceDoes`, `testTheGemma4ThirtyOneBAnswersAPictureAsTheReferenceDoes`:
     the patches and positions exactly, the attention blocks against the reference's `mm_token_type_ids`, the
-    soft tokens, the final hidden state at every position, the last 16 logits, and the backend's greedy reply.
+    soft tokens, the final hidden state at every position, the last 16 logits, the argmax before the soft cap,
+    and the reply teacher-forced through the cache.
+    - The cuts' logits reach the release's soft cap of 30, where the reference's own top logit is an exact float32
+      tie at 78 of the 80 compared positions of the five records (4 to 1179 tokens at 30.0). The argmax is taken
+      from the tied projection of each side's final hidden state before the cap (`uncappedLogits`), where the
+      reference's top two stand at least 0.43 apart.
+    - The oracle records the final hidden state at each of its 8 greedy tokens from one pass over the prompt and
+      the reply (`reply_hidden`). The test fills the cache as the backend does and steps each reply token through
+      it (`normalized(_:cache:)`).
+    - Measured: 12B picture and clip, picture soft tokens 0.9999999999998, clip soft tokens 1.0, worst hidden row
+      0.99999999996, logits 0.99999999998, argmax 16/16, cached reply worst row 0.99999999998, reply argmax 8/8
+      (330 tokens); 26B-A4B, picture 0.99999999999, worst hidden row 0.9999988 (the routed mixture), logits
+      0.99999999997, argmax 16/16, reply 0.999999999998, 8/8 (275 tokens); 31B, picture 0.99999999999, worst
+      hidden row 0.9999999997, logits 0.999999999998, argmax 16/16, reply 0.99999999998, 8/8 (275 tokens).
     The 12B cut's `tokenizer.json` differs from the full release's in its `model` section (the release changed
     after the cut); both sides read the cut's. MedGemma 2 26B-A4B runs the 26B-A4B's path unmeasured.
 - **Video (2026-12-08)** (`NFKMLXGemma4Video.swift`), from `video_processing_gemma4.py`,
@@ -659,7 +674,10 @@ quarter of the floor.
     70 budget leaves unresized), records `IK_PARITY_GEMMA4_{12B,31B}_VIDEO`, tests
     `testTheGemma4TwelveBAnswersAVideoAsTheReferenceDoes` and `testTheGemma4ThirtyOneBAnswersAVideoAsTheReferenceDoes`.
     The tests start from the sampled frames, so the H.264 decode is outside the comparison;
-    `testAVideoFileBecomesAReply` covers the file path.
+    `testAVideoFileBecomesAReply` covers the file path. The argmax and the reply are measured as the pictures'
+    are. Measured over 2352 tokens: 12B, frame soft tokens 0.9999999999995, worst hidden row 0.9999999982,
+    logits 0.99999999994, argmax 16/16, cached reply worst row 0.99999998, reply argmax 8/8; 31B, frames
+    0.99999999999, worst hidden row 0.999999999, logits 0.99999999994, argmax 16/16, reply 0.9999999988, 8/8.
 - **Picture and recording probes (2026-12-08)** (`NFKMLXGemma4Probe.swift`): the shared `NFKMLXEmbeddingProbe`
   over the mean of a picture's or a recording's soft tokens (the decoder-width rows the decoder reads),
   L2-normalized. `imageEmbeddings(for:)` and `audioEmbeddings(for:)` cache a training set;
@@ -695,7 +713,10 @@ quarter of the floor.
     offer; that is the speed follow-up.
   - Measurement: `run_reference.py gemma4_assistant_real` (E2B with its drafter, 32 greedy tokens, recording each
     round's proposals and the second round's drafter call), record `IK_PARITY_GEMMA4_ASSISTANT`, test
-    `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`. The drafter is not a model of
+    `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`: the drafter's step on the
+    reference's inputs, logits 0.9999998 and hidden state 1.0 (float32 cosines); the target's hidden state the
+    second round reads 0.9999999, its embedding of the round's newest token (the first round's correction) 1.0,
+    the keys and values 1.0; 18/18 rounds propose the reference's tokens, 13 of 90 accepted. The drafter is not a model of
     its own: it has no registry name, catalog entry, or family judge, since it runs only beside its release. It is
     not trainable here (the reference ships no training code).
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
