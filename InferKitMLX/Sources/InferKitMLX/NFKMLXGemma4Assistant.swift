@@ -423,13 +423,11 @@ public extension NFKMLXGemmaLanguage {
         let net = NFKMLXGemma4AssistantNet(try assistantConfiguration(directoryURL: directoryURL))
         let orderingKey = "masked_embedding.token_ordering"
         var ordering: MLXArray?
-        let arrays = try NFKMLXReleaseWeights.arrays(inDirectory: directoryURL, precision: precision) { key in
-            key == orderingKey ? nil : key
-        }
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directoryURL, precision: precision,
+                                                                 remap: { key in key == orderingKey ? nil : key })
         if let head = net.centroidHead {
-            ordering = try NFKMLXReleaseWeights.arrays(inDirectory: directoryURL, precision: .checkpoint) { key in
-                key == orderingKey ? key : nil
-            }.first?.1
+            ordering = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directoryURL, precision: .checkpoint,
+                                                                   remap: { key in key == orderingKey ? key : nil }).first?.1
             guard let ordering else {
                 throw NFKMLXError.weightsMismatch("the drafter's centroid head has no \(orderingKey)")
             }
