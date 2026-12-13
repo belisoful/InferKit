@@ -404,6 +404,10 @@ public final class NFKMLXQwenImageNet: Module {
     public let configuration: NFKMLXQwenImageConfiguration
     let rope: NFKQwenImageRope
 
+    /// The reader of the blocks a streamed load leaves in the release, read in their turn on every pass;
+    /// nil where every block is held.
+    var layerStream: NFKMLXLayerStream?
+
     public init(_ configuration: NFKMLXQwenImageConfiguration) {
         self.configuration = configuration
         self.rope = NFKQwenImageRope(theta: configuration.ropeTheta,
@@ -578,7 +582,12 @@ public final class NFKMLXQwenImageNet: Module {
 
         var hidden = expanded
         for (index, block) in blocks.enumerated() {
-            hidden = block(hidden, modulation: perToken, cos: cosine, sin: sine, mask: mask)
+            guard let next = NFKMLXLayerStream.run(layerStream, layer: block, index: index, {
+                block(hidden, modulation: perToken, cos: cosine, sin: sine, mask: mask)
+            }, keeping: { [$0] }) else {
+                continue
+            }
+            hidden = next
             observer?("block_\(index)", hidden)
         }
 
@@ -642,8 +651,45 @@ public final class NFKMLXQwenImage: NSObject {
     /// and runs at the precision the weights ship in.
     public static func loadWeights(into net: NFKMLXQwenImageNet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .checkpoint) throws {
+        try loadWeights(into: net, fromDirectory: directory, precision: precision, streamed: [])
+    }
+
+    /// ``loadWeights(into:fromDirectory:precision:)`` leaving the `streamed` blocks in the release, read in
+    /// their turn on every pass (``NFKMLXQwenImageNet/layerStream``).
+    static func loadWeights(into net: NFKMLXQwenImageNet, fromDirectory directory: URL,
+                            precision: NFKMLXWeightPrecision, streamed: Set<Int>) throws {
+        let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.blocks, prefix: "transformer_blocks.",
+                                                     directory: directory, precision: precision, layerOf: block(ofKey:))
+        let held: (String) -> String? = { key in
+            block(ofKey: key).map { streamed.contains($0.layer) } == true ? nil : remapReferenceKey(key)
+        }
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 remap: remapReferenceKey)
-        try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
+                                                                 remap: held)
+        try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
+        net.layerStream = vacated?.stream
+        vacated?.stream.prime()
+    }
+
+    /// The block a released transformer key belongs to and its name inside the block, or nil for a key
+    /// outside `transformer_blocks`.
+    static func block(ofKey key: String) -> (layer: Int, name: String)? {
+        NFKMLXLayerStream.layer(ofDecoderName: key, layersKey: "transformer_blocks")
+    }
+
+    /// What a released transformer directory holds at `precision`, each block counted as a repeated layer.
+    static func footprint(directory: URL, precision: NFKMLXWeightPrecision) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: precision, includes: { _ in true },
+                                        layerOf: { block(ofKey: $0)?.layer })
+    }
+}
+
+extension NFKMLXQwenImageNet {
+    /// Throws the first failed read of a streamed block, and clears it so the next pass reads every block
+    /// again. Every pass after a failed read skips every block, so a caller holding a streamed transformer
+    /// checks after each image. Nothing is thrown where every block is held.
+    func verifyStream() throws {
+        guard let stream = layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
     }
 }

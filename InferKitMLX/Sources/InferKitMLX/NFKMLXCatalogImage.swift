@@ -2411,6 +2411,6 @@ enum NFKMLXCatalogImage {
                                 url: "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE",
                                 restrictsCommercialUse: true, note: "Research and evaluation use only."),
               source: hubRelease(NFKMLXQwenImageGenerator.releaseRepo, components: NFKMLXQwenImageGenerator.releaseComponents),
-              residencies: stagedResidencies)
+              residencies: streamedStageResidencies)
     }
 }

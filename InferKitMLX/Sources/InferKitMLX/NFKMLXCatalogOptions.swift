@@ -328,6 +328,7 @@ struct NFKMLXLoadProfile {
                                          widenedStages: ["text_encoder": NFKModelPrecisionFloat32], halvesSteps: true)],
         "sana": [.diffusionPipeline()],
         "z-image": [.diffusionPipeline(streamedStages: ["transformer"])],
+        // The Qwen3-VL text encoder and the transformer stream their layers where a stage does not fit.
         "qwen-image": [.diffusionPipeline()],
         // The Qwen-VL and LLaVA releases list the streamed residency, which streams the decoder's layers.
         "sa2va": [.plain],

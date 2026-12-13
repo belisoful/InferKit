@@ -739,10 +739,11 @@ Streaming:
   checks the stream after a pass may receive one. The public residency factories stream: the language
   backends, `NFKMLXQwen3VL.model`/`decoder(directoryURL:precision:residency:)`, and
   `NFKMLXPixtral.model`/`decoder(directoryURL:precision:residency:)`. Every other caller holds the
-  release as it did before streaming existed: the Qwen3-VL embedder and reranker, the Qwen-Image and
-  FLUX.2 text encoders (which load inside a stage at generation time, outside any admission budget), the
+  release as it did before streaming existed: the Qwen3-VL embedder and reranker, the
   Sa2VA decoder (whose float32 4B fails the release-wide `verifyFits`, which doubles every stored byte),
   `NFKMLXPixtral.decoder(directoryURL:)`, and every draft.
+  The FLUX.2 and Qwen-Image generators stream their text encoders through their own stage plans
+  (`NFKMLXLanguage.loadStreamedWeights`).
 - From the first failed read on, every layer of every pass is skipped, held ones included, so no
   layer's cache gains rows another lacks and a later multi-token pass never builds a mask too narrow
   for some layer's keys. Generation, plain and speculative, stops there. The backend then throws,

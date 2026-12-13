@@ -773,8 +773,10 @@ models.
   half modulates from timestep zero so its keys and values are the same at every denoising step. The
   text encoder is the Qwen3-VL decoder this package already runs, read one layer before its final
   normalization; the autoencoder is the Wan 2.2 residual VAE specialized to one frame. Every stage is
-  at reference parity against diffusers on its own, and the glue against diffusers' own pipeline. The
-  weights are under the Qwen Research License, which is non-commercial.
+  at reference parity against diffusers on its own, and the glue against diffusers' own pipeline. Where
+  a stage does not fit on its own, the generator holds its first layers and reads the others from the
+  release on every pass, so the release runs on a 32 GB Mac. The weights are under the Qwen Research
+  License, which is non-commercial.
 - **`NFKMLXWanAnimateGenerator`** — Wan 2.2 Animate 2 character animation, a reference image and a
   driving video in and a clip out (`wan2.2-animate-14b`, and the 10-step `wan2.2-animate-14b-distilled`).
   The pipeline letterboxes both inputs into one frame, resamples the video to 24 frames per second, and

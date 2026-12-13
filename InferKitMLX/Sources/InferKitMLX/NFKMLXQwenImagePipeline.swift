@@ -58,6 +58,12 @@ public final class NFKMLXQwenImagePipeline {
         self.schedule = schedule
     }
 
+    /// Throws the first failed read of a streamed transformer block since the last check, and clears it.
+    /// A denoising loop stops at the step that met it, so the image it returns is not the prompt's.
+    func verifyStream() throws {
+        try holder.transformer.verifyStream()
+    }
+
     /// The prompt the text encoder reads, which is a raw template rather than the chat template's
     /// rendering of it: the two tokenize differently and the release expects this one.
     public static func promptText(_ prompt: String) -> String {

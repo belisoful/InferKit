@@ -42265,6 +42265,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11817885152,
+                "residentBytes" : 4413890016
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -42310,7 +42318,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A diffusion transformer conditioned on Qwen3-VL that draws an image from a prompt.",
@@ -42334,6 +42343,17 @@
                   "float32" : 35068494784
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 385892864,
+                  "checkpoint" : 385892864,
+                  "float32" : 771785728
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 13892143104,
+                  "checkpoint" : 13892143104,
+                  "float32" : 27784286208
+                },
+                "layerCount" : 36,
                 "title" : "text_encoder"
               },
               {
@@ -42344,6 +42364,17 @@
                   "loaded" : 15581211088
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 436208128,
+                  "checkpoint" : 436208128,
+                  "float32" : 872416256
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 13958660096,
+                  "checkpoint" : 13958660096,
+                  "float32" : 27917320192
+                },
+                "layerCount" : 32,
                 "title" : "transformer, vae"
               }
             ]

@@ -187,6 +187,17 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### Qwen-Image 2.1 streams its transformer's blocks and its Qwen3-VL text encoder's layers, so it fits a 32 GB Mac
+
+- `NFKMLXQwenImageNet` streams its blocks. A streamed pass computes the held velocity bit for bit.
+- `NFKMLXQwenImageGenerator` plans each stage with its layers. Where a stage does not fit on its own,
+  `.automatic` and `.streamed` stage the release and hold the first layers of that stage that fit, reading
+  the others from the release on every pass: the transformer's blocks on every step, and the Qwen3-VL
+  decoder's layers on every prompt. `.resident` and `.staged` hold each stage whole.
+- `NFKMLXQwenImageGenerator` reports `streamedLayerCount`, `streamedBytesPerPass`,
+  `streamedTextEncoderLayerCount`, and `streamedTextEncoderBytesPerPass`, and a registry load that streams
+  reports the streamed residency. A failed read throws at the end of the encoding or the image.
+- The catalog offers the streamed residency for Qwen-Image 2.1, which fits a 32 GB Mac at an 18.38 GB peak.
 #### A language decoder's biased linear layers read their weight at the matrix-vector rate on one row
 
 - A biased `NFKLinear` inside a language decoder computes a single bfloat16 or float16 row through a

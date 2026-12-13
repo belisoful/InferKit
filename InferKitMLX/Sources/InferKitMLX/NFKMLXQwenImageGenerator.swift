@@ -76,6 +76,22 @@ public final class NFKMLXQwenImageGenerator: NSObject {
     /// transformer and the autoencoder.
     @objc public var holdsStagesResident: Bool { staging.resident }
 
+    /// How many transformer blocks the model leaves in the release, read in their turn on every step; 0
+    /// where every block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedLayerCount = 0
+
+    /// The bytes each transformer pass reads from the release for the streamed blocks; 0 where every
+    /// block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedBytesPerPass = 0
+
+    /// How many Qwen3-VL decoder layers the text encoder leaves in the release, read in their turn on every
+    /// prompt; 0 where every layer is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderLayerCount = 0
+
+    /// The bytes each prompt's decoder pass reads from the release for the streamed layers; 0 where every
+    /// layer is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderBytesPerPass = 0
+
     init(resident: Bool, tokenizer: NFKTokenizer,
          loadTextEncoder: @escaping () throws -> NFKMLXLanguageNet,
          loadPipeline: @escaping () throws -> NFKMLXQwenImagePipeline) {
@@ -109,11 +125,20 @@ public final class NFKMLXQwenImageGenerator: NSObject {
     ///
     /// @discussion The text encoder and the transformer load at the bfloat16 the release stores them
     /// in, about 16 GB and 14 GB; the autoencoder loads at float32. A machine that cannot hold the two
-    /// together stages under ``NFKMLXResidency/automatic``: a 32 GB Mac runs the release staged. The
-    /// release has no routed experts, so ``NFKMLXResidency/paged`` holds it as
-    /// ``NFKMLXResidency/staged`` does.
+    /// together stages under ``NFKMLXResidency/automatic``. Where a stage does not fit on its own,
+    /// ``NFKMLXResidency/automatic`` and ``NFKMLXResidency/streamed`` hold its first layers that fit and
+    /// read the others from the release on every pass: the transformer's blocks on every step
+    /// (``streamedLayerCount``) and the text encoder's decoder layers on every prompt
+    /// (``streamedTextEncoderLayerCount``). The release has no routed experts, so
+    /// ``NFKMLXResidency/paged`` holds it as ``NFKMLXResidency/staged`` does.
     @objc(generatorWithDirectoryURL:residency:error:)
     public static func generator(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXQwenImageGenerator {
+        try generator(directoryURL: directoryURL, residency: residency, budget: NFKMLXResidencyBudget.current())
+    }
+
+    /// ``generator(directoryURL:residency:)`` planned against `budget` bytes.
+    static func generator(directoryURL: URL, residency: NFKMLXResidency,
+                          budget: Int) throws -> NFKMLXQwenImageGenerator {
         let encoderDirectory = directoryURL.appendingPathComponent("text_encoder")
         let transformerDirectory = directoryURL.appendingPathComponent("transformer")
         let vaeDirectory = directoryURL.appendingPathComponent("vae")
@@ -127,32 +152,102 @@ public final class NFKMLXQwenImageGenerator: NSObject {
         let vaeConfiguration = try NFKMLXQwenImageVAE.configuration(fromHuggingFace: vaeConfigURL)
         let statistics = try NFKMLXQwenImageVAE.latentStatistics(fromHuggingFace: vaeConfigURL)
 
-        let plan = try NFKMLXResidencyBudget.plan(
-            [NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: encoderDirectory,
-                                                                        precision: .checkpoint)),
-             NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: transformerDirectory,
-                                                                        precision: .checkpoint)
-                                     + NFKMLXStageWeights.bytes(inDirectory: vaeDirectory, precision: .float32))],
-            residency: residency, budget: NFKMLXResidencyBudget.current())
+        let placement = try plan(directoryURL: directoryURL, residency: residency, budget: budget)
+        let streamedEncoderLayers = placement.streamedTextEncoderLayers
         let generator = NFKMLXQwenImageGenerator(
-            resident: plan.holdsStagesResident, tokenizer: tokenizer,
+            resident: placement.plan.holdsStagesResident, tokenizer: tokenizer,
             loadTextEncoder: {
-                try NFKMLXQwen3VL.decoder(directoryURL: encoderDirectory, precision: .checkpoint, residency: .automatic,
-                                          streams: false)
+                guard !streamedEncoderLayers.isEmpty else {
+                    return try NFKMLXQwen3VL.decoder(directoryURL: encoderDirectory, precision: .checkpoint,
+                                                     residency: .automatic, streams: false)
+                }
+                let decoder = NFKMLXLanguageNet(try NFKMLXQwen3VL.decoderConfiguration(directoryURL: encoderDirectory))
+                try NFKMLXLanguage.loadStreamedWeights(into: decoder, fromDirectory: encoderDirectory, precision: .checkpoint,
+                                                       streamed: streamedEncoderLayers,
+                                                       moduleKey: textEncoderModuleKey(decoder.configuration))
+                return decoder
             },
             loadPipeline: {
                 let transformer = NFKMLXQwenImage.makeNet(configuration)
                 try NFKMLXQwenImage.loadWeights(into: transformer, fromDirectory: transformerDirectory,
-                                                precision: .checkpoint)
+                                                precision: .checkpoint, streamed: placement.streamed)
                 let vae = NFKMLXQwenImageVAE.makeNet(vaeConfiguration)
                 try NFKMLXQwenImageVAE.loadWeights(into: vae, fromDirectory: vaeDirectory)
                 return NFKMLXQwenImagePipeline(transformer: transformer, vae: vae, latentMean: statistics.mean,
                                                latentStandardDeviation: statistics.standardDeviation)
             })
-        if plan.holdsStagesResident {
+        generator.streamedLayerCount = placement.streamed.count
+        generator.streamedBytesPerPass = placement.streamedBytesPerPass
+        generator.streamedTextEncoderLayerCount = streamedEncoderLayers.count
+        generator.streamedTextEncoderBytesPerPass = placement.streamedTextEncoderBytesPerPass
+        if placement.plan.holdsStagesResident {
             try generator.loadResident()
         }
         return generator
+    }
+
+    /// The decoder's module key for a text-encoder release tensor: `model.language_model.*` → `model.*`,
+    /// and `lm_head.weight` where `configuration` does not tie it. Nil for the vision tower's tensors.
+    static func textEncoderModuleKey(_ configuration: NFKMLXLanguageConfiguration) -> (String) -> String? {
+        let prefix = "model.language_model."
+        let untied = !configuration.tiesWordEmbeddings
+        return { key in
+            if key.hasPrefix(prefix) {
+                return "model." + key.dropFirst(prefix.count)
+            }
+            return key == "lm_head.weight" && untied ? key : nil
+        }
+    }
+
+    /// How a Qwen-Image release's two stages are held under `residency` against `budget`, and the layers of
+    /// each stage a load leaves in the release.
+    ///
+    /// @discussion The first stage is the text-encoder directory as stored, its decoder layers its repeated
+    /// layers. The second is the transformer as stored and the autoencoder at float32, the transformer's
+    /// blocks its repeated layers. A plan that streams stages them, so the two load in turn, and each stage's
+    /// stream holds the layers the budget leaves room for beside that stage alone. The encoder stage counts
+    /// the vision tower and the output projection the prompt encoding never reads, as the catalog weighs it.
+    static func plan(directoryURL: URL, residency: NFKMLXResidency, budget: Int) throws -> NFKMLXQwenImagePlacement {
+        let stages = try stageFootprints(directoryURL: directoryURL)
+        return try placement(encoder: stages.encoder, pipeline: stages.pipeline, residency: residency, budget: budget)
+    }
+
+    /// The two stages ``plan(directoryURL:residency:budget:)`` weighs: the text-encoder directory as stored,
+    /// its decoder layers its repeated layers, and the transformer as stored with the autoencoder at
+    /// float32, the transformer's blocks its repeated layers.
+    static func stageFootprints(directoryURL: URL) throws
+        -> (encoder: NFKMLXStageFootprint, pipeline: NFKMLXStageFootprint) {
+        let encoderDirectory = directoryURL.appendingPathComponent("text_encoder")
+        let transformerDirectory = directoryURL.appendingPathComponent("transformer")
+        let moduleKey = textEncoderModuleKey(try NFKMLXQwen3VL.decoderConfiguration(directoryURL: encoderDirectory))
+        let encoder = try NFKMLXLayerStream.footprint(
+            directory: encoderDirectory, precision: .checkpoint, includes: { moduleKey($0) != nil },
+            layerOf: { moduleKey($0).flatMap(NFKMLXLanguage.streamedLayer(ofModuleKey:))?.layer })
+        let transformer = try NFKMLXQwenImage.footprint(directory: transformerDirectory, precision: .checkpoint)
+        return (NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: encoderDirectory, precision: .checkpoint),
+                                     layerBytes: encoder.layerBytes),
+                NFKMLXStageFootprint(bytes: try NFKMLXStageWeights.bytes(inDirectory: transformerDirectory, precision: .checkpoint)
+                                         + NFKMLXStageWeights.bytes(inDirectory: directoryURL.appendingPathComponent("vae"),
+                                                                    precision: .float32),
+                                     layerBytes: transformer.layerBytes))
+    }
+
+    /// The placement of an encoder stage and a pipeline stage under `residency` against `budget`.
+    static func placement(encoder: NFKMLXStageFootprint, pipeline: NFKMLXStageFootprint, residency: NFKMLXResidency,
+                          budget: Int) throws -> NFKMLXQwenImagePlacement {
+        let stages = [encoder, pipeline]
+        let plan = try NFKMLXResidencyBudget.plan(stages, residency: residency, budget: budget)
+        try NFKMLXResidencyBudget.verifyEachStageLoads(stages, plan: plan, budget: budget,
+                                                       names: ["the text encoder", "the transformer"])
+        let streamedEncoder = plan.streams(0)
+            ? Set(plan.heldLayers(0, of: encoder).upperBound ..< encoder.layerBytes.count) : []
+        let streamed = plan.streams(1)
+            ? Set(plan.heldLayers(1, of: pipeline).upperBound ..< pipeline.layerBytes.count) : []
+        return NFKMLXQwenImagePlacement(
+            plan: plan, streamed: streamed,
+            streamedBytesPerPass: streamed.reduce(0) { $0 + pipeline.layerBytes[$1] },
+            streamedTextEncoderLayers: streamedEncoder,
+            streamedTextEncoderBytesPerPass: streamedEncoder.reduce(0) { $0 + encoder.layerBytes[$1] })
     }
 
     /// The component folders a download fetches.
@@ -205,7 +300,9 @@ public final class NFKMLXQwenImageGenerator: NSObject {
     /// encoder for the call and releases it after.
     public func encode(prompt: String) throws -> MLXArray {
         try staging.with(textEncoderStage) { decoder in
-            NFKMLXQwenImagePipeline.promptEmbeddings(prompt, decoder: decoder, tokenizer: tokenizer)
+            let embeddings = NFKMLXQwenImagePipeline.promptEmbeddings(prompt, decoder: decoder, tokenizer: tokenizer)
+            try decoder.verifyStream()
+            return embeddings
         }
     }
 
@@ -223,13 +320,18 @@ public final class NFKMLXQwenImageGenerator: NSObject {
         let guides = guidance > 1 && negativePrompt != nil
         return try staging.exclusively {
             let prompts = guides ? [prompt, negativePrompt ?? ""] : [prompt]
-            let embeddings = try staging.with(textEncoderStage) { decoder in
-                prompts.map { NFKMLXQwenImagePipeline.promptEmbeddings($0, decoder: decoder, tokenizer: tokenizer) }
+            let embeddings = try staging.with(textEncoderStage) { decoder -> [MLXArray] in
+                let embeddings = prompts.map {
+                    NFKMLXQwenImagePipeline.promptEmbeddings($0, decoder: decoder, tokenizer: tokenizer)
+                }
+                try decoder.verifyStream()
+                return embeddings
             }
             return try staging.with(pipelineStage) { stage in
                 let image = stage.pipeline.generate(
                     promptEmbeddings: embeddings[0], negativeEmbeddings: guides ? embeddings[1] : nil,
                     height: height, width: width, steps: steps, guidance: guidance, seed: seed)
+                try stage.pipeline.verifyStream()
                 return clip(image / 2 + 0.5, min: 0, max: 1)
             }
         }
@@ -243,4 +345,18 @@ public final class NFKMLXQwenImageGenerator: NSObject {
                               seed: seed)
         return try NFKMLXImageBridge.cgImage(from: array, options: NFKMLXImageOptions())
     }
+}
+
+/// How a Qwen-Image release is held: the residency plan of its two stages, and the layers of each that a
+/// load leaves in the release.
+struct NFKMLXQwenImagePlacement {
+    let plan: NFKMLXResidencyPlan
+    /// The transformer blocks the pipeline stage leaves in the release.
+    let streamed: Set<Int>
+    /// The bytes each transformer pass reads for ``streamed``.
+    let streamedBytesPerPass: Int
+    /// The decoder layers the text-encoder stage leaves in the release.
+    let streamedTextEncoderLayers: Set<Int>
+    /// The bytes each decoder pass reads for ``streamedTextEncoderLayers``.
+    let streamedTextEncoderBytesPerPass: Int
 }

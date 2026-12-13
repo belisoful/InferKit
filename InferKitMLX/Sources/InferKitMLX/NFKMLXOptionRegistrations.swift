@@ -426,7 +426,11 @@ enum NFKMLXOptionRegistrations {
         }
         registerDirectoryModels(registryNames(families: ["qwen-image"]), consumes: residency) { url, _, options in
             let generator = try NFKMLXQwenImageGenerator.generator(directoryURL: url, residency: options.residency)
-            report(generator.holdsStagesResident, to: options)
+            if generator.streamedLayerCount + generator.streamedTextEncoderLayerCount > 0 {
+                options.reportResidency(.streamed)
+            } else {
+                report(generator.holdsStagesResident, to: options)
+            }
             return generator.inferenceBackend()
         }
     }

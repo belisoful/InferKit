@@ -1076,10 +1076,10 @@
       "32" : "resident 55671321056 refused"
     },
     "qwen-image-2.1/default" : {
-      "8" : "staged 24938242528 refused",
-      "16" : "staged 24938242528 refused",
-      "24" : "staged 24938242528 refused",
-      "32" : "staged 24938242528 refused"
+      "8" : "streamed 11817885152 refused",
+      "16" : "streamed 11817885152 refused",
+      "24" : "streamed 11817885152 refused",
+      "32" : "streamed 18378063840 fits"
     },
     "qwen1.5-moe-a2.7b/qwen1.5-moe-a2.7b" : {
       "8" : "paged 4522708992 refused",

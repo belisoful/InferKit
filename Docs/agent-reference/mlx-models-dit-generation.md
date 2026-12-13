@@ -1101,6 +1101,30 @@ arithmetic as before.
   `sdvenv` carries none of these classes), torch 2.8, transformers 5.17, at
   `~/.inferkit-validation/qwenimagevenv/bin/python3.12`.
 
+  **Layer streaming.** `NFKMLXQwenImageGenerator.plan(directoryURL:residency:budget:)` weighs each stage
+  with its layers: the text-encoder directory as stored with the Qwen3-VL decoder's 36 layers, and the
+  transformer as stored plus the float32 autoencoder with the transformer's 32 blocks. Where a stage does
+  not fit on its own, `.automatic` and `.streamed` stage the release, and that stage holds its first layers
+  that fit and reads the others from the release on every pass: the blocks on every step, the decoder
+  layers on every prompt. `.resident` and `.staged` hold each stage whole and are refused where a stage is
+  known not to fit. A streamed encoder loads the decoder alone (`model.language_model.*` and an untied
+  `lm_head`), and the stage still weighs the vision tower and `lm_head` the prompt encoding never reads,
+  as the catalog does. The generator reports `streamedLayerCount`, `streamedTextEncoderLayerCount`, and
+  their bytes per pass; a registry load that streams reports the streamed residency, and a failed read
+  throws after the encoding or the image that met it.
+
+  `NFKMLXQwenImageStreamingTests` holds a streamed transformer to the held one bit for bit on a random
+  six-block bfloat16 release, streaming one, four, and all six blocks over two passes, and the planner
+  test streams each stage past the layers a budget holds beside it. On the released weights, a budget
+  that holds about half of each stage's layers draws the staged generator's 256x256 image to the bit
+  (`testTheReleaseDrawsThroughBothStreamedStagesWhatItDrawsThroughHeldOnes`).
+
+  The memory tiers move as the catalog plans them: Qwen-Image 2.1 fits a 32 GB Mac streamed at an
+  18.38 GB peak, where it was refused. 24 GB stays refused at an 11.82 GB minimum: the encoder stage's
+  unstreamed 3.64 GB holds the vision tower, the embedding, and `lm_head`. A load that leaves the vision
+  tower and `lm_head` in the release, as FLUX.2's trimmed encoder does, would lower that minimum by about
+  2.4 GB.
+
 - `NFKMLXQwenImageVAE` (`@objc`) — Qwen-Image 2.1's autoencoder (`AutoencoderKLQwenImage21`), which is
   not a new architecture: it is the Wan 2.2 residual VAE `NFKMLXWanVideoVAENet` already runs,
   SPECIALIZED TO ONE FRAME. In the reference its causal 3-D convolution subclasses `nn.Conv2d` — it
