@@ -25,7 +25,7 @@ public struct NFKMLXGemma4ImageProcessor {
     public var poolingKernelSize: Int
     public var maxSoftTokens: Int
     /// Whether a byte is divided by 255, as the released video processor's normalization divides a frame's,
-    /// where a picture's is multiplied by ``rescale``. Introduced in InferKit 0.4.0.
+    /// where a picture's is multiplied by the float32 reciprocal of 255. Introduced in InferKit 0.4.0.
     public var dividesBytes = false
 
     /// The float32 reciprocal of 255 a byte is multiplied by, as the released processor's `rescale_factor`
