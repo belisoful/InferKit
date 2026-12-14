@@ -176,12 +176,17 @@ public struct NFKMLXGemmaConfiguration: Sendable {
 
     /// The released `google/gemma-4-12B-it` unified text decoder: every sixth layer attends globally
     /// through one key-value head whose keys are its values, and no layer takes a per-layer input or
-    /// shares another layer's keys and values.
-    public static let twelveB = NFKMLXGemmaConfiguration(
-        hiddenSize: 3840, layerCount: 48, intermediateSize: 15360, headCount: 16,
-        keyValueHeadCount: 8, globalKeyValueHeadCount: 1, attentionKeyEqualsValue: true,
-        slidingWindow: 1024, perLayerInputSize: 0, sharedKeyValueLayers: 0,
-        layerTypes: (0 ..< 48).map { $0 % 6 == 5 ? .full : .sliding })
+    /// shares another layer's keys and values. A picture's positions attend to each other in both
+    /// directions (``NFKMLXGemmaMediaAttention/blocks``), as the release's `use_bidirectional_attention` states.
+    public static let twelveB: NFKMLXGemmaConfiguration = {
+        var configuration = NFKMLXGemmaConfiguration(
+            hiddenSize: 3840, layerCount: 48, intermediateSize: 15360, headCount: 16,
+            keyValueHeadCount: 8, globalKeyValueHeadCount: 1, attentionKeyEqualsValue: true,
+            slidingWindow: 1024, perLayerInputSize: 0, sharedKeyValueLayers: 0,
+            layerTypes: (0 ..< 48).map { $0 % 6 == 5 ? .full : .sliding })
+        configuration.mediaAttention = .blocks
+        return configuration
+    }()
 
     /// The first layer that shares keys and values with an earlier one.
     var firstSharedLayer: Int { layerCount - sharedKeyValueLayers }
