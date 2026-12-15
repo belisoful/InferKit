@@ -10393,15 +10393,16 @@ def _gemma4_reply_hidden(model, inputs, continuation):
 
 def run_gemma4_media_real(image, checkpoint):
     """A picture, a question, and, where the release reads audio, a clip through a Gemma 4 release's processor and
-    chat template and the FULL conditional-generation model at float32: the processor's patches at a 280 budget,
+    chat template and the FULL conditional-generation model at float32: the processor's patches at its budget,
     the vision path (the tower and pooler, or the 12B's block embedder), the frame embedder of a 12B clip, the
     splice, the decoder over the fused sequence under the release's picture attention
     (`use_bidirectional_attention`), and the greedy continuation.
 
-    `--checkpoint` is a release directory or a cut of one; the 6-layer cuts of the 12B, the 26B-A4B, and the 31B
-    keep every media tensor. `IK_GEMMA4_PROCESSOR` names the directory whose processor_config.json builds the
-    processor where the checkpoint ships none. The tokenizer and the chat template are the checkpoint's. The
-    picture is a seeded uint8 768 x 768, which a 280 budget leaves unresized (256 soft tokens). The clip is two
+    `--checkpoint` is a release directory or a cut of one; the 6-layer cuts of the 12B, the 26B-A4B, the 31B, and
+    MedGemma 2 26B-A4B keep every media tensor. `IK_GEMMA4_PROCESSOR` names the directory whose
+    processor_config.json builds the processor where the checkpoint ships none. The tokenizer and the chat template
+    are the checkpoint's. The picture is a seeded uint8 768 x 768 under a 280 budget (256 soft tokens) and
+    1536 x 1632 under MedGemma 2's 1120 (1088 soft tokens), sizes the budget leaves unresized. The clip is two
     seeded seconds at 16 kHz, decoded from 16-bit PCM. Records the picture, the samples, the token ids, the
     reference's picture-attention blocks, the patches, the position grid, the soft-token counts, the projected
     picture and clip soft tokens, the post-norm last hidden state at every position, the logits at the last 16
@@ -10418,7 +10419,8 @@ def run_gemma4_media_real(image, checkpoint):
     config = json.load(open(os.path.join(checkpoint, "config.json")))
     hears = bool(config.get("audio_config"))
     generator = np.random.default_rng(17)
-    picture = generator.integers(0, 256, size=(768, 768, 3), dtype=np.uint8)
+    unresized = {280: (768, 768), 1120: (1536, 1632)}[processor.image_processor.max_soft_tokens]
+    picture = generator.integers(0, 256, size=(*unresized, 3), dtype=np.uint8)
     content = [{"type": "image"},
                {"type": "text", "text": "Describe this image and the recording." if hears else "Describe this image."}]
     arguments = {"images": [[torch.from_numpy(picture).permute(2, 0, 1)]]}

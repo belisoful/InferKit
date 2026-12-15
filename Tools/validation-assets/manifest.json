@@ -8533,6 +8533,12 @@
       "command": "IK_GEMMA4_PROCESSOR=$IK_VAL_GEMMA4_31B gemma4_media_real --checkpoint $IK_VAL_GEMMA4_31B_CUT6 (a picture and a question through the 31B's vision tower and its six-layer cut at float32, about 20 GB)"
     },
     {
+      "key": "IK_PARITY_MEDGEMMA2_26B_MEDIA",
+      "record": "records/medgemma2_26b_cut6_media.safetensors",
+      "environment": "gemma",
+      "command": "IK_GEMMA4_PROCESSOR=$IK_VAL_MEDGEMMA2_26B_A4B gemma4_media_real --checkpoint $IK_VAL_MEDGEMMA2_26B_CUT6 (a 1536 x 1632 picture and a question through MedGemma 2 26B-A4B's vision tower and its six-layer cut at float32 at the release's 1120 budget, about 26 GB; the release's processor, which the cut does not carry)"
+    },
+    {
       "key": "IK_PARITY_GEMMA4_12B_VIDEO",
       "record": "records/gemma4_12b_cut6_video.safetensors",
       "environment": "gemma",

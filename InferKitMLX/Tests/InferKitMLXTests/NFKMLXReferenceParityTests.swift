@@ -11081,6 +11081,13 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         try measureGemma4Media(record: "IK_PARITY_GEMMA4_31B_MEDIA", release: "IK_VAL_GEMMA4_31B_CUT6", name: "gemma4-31b-media")
     }
 
+    // MedGemma 2 26B-A4B on its six-layer cut at float32, as the Gemma 4 26B-A4B's test runs it, at the release's
+    // picture budget of 1120.
+    func testMedGemma2MixtureAnswersAPictureAsTheReferenceDoes() throws {
+        try measureGemma4Media(record: "IK_PARITY_MEDGEMMA2_26B_MEDIA", release: "IK_VAL_MEDGEMMA2_26B_CUT6",
+                               name: "medgemma2-26b-media")
+    }
+
     // The 12B on its six-layer cut at float32, against Gemma4UnifiedForConditionalGeneration: 32 of 40 frames
     // through the block embedder, each frame's timestamped run of placeholders, and the decoder attending over
     // each frame in both directions.
