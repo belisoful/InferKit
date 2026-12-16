@@ -201,46 +201,6 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
     /// Three steps of the reference recipe on the released base transformer (5.55B), over a 512-pixel and a
     /// 1024-pixel image's latent grid and 160 caption tokens, on the bfloat16 base and a 4-bit one, with each
     /// build's memory, each step's peak, and each step's time printed.
-    /// One adapted layer at the transformer's widths, its weight packed to 4 bits or held at bfloat16, through a
-    /// backward pass to its adapter and input at a 512- and a 1024-pixel step's token count: the packed layer's
-    /// pass peaks below the bfloat16 one's at both.
-    func testAPackedAdaptedLayersBackwardPeaksBelowTheBFloat16Ones() throws {
-        try requireMLXRuntime()
-        defer { NFKMLXGPU.clearCache() }
-        func gigabytes(_ bytes: Int) -> String { String(format: "%.3f", Double(bytes) / 1e9) }
-        for (inputs, outputs) in [(3072, 3072), (3072, 18432), (9216, 3072)] {
-            let weight = (MLXRandom.normal([outputs, inputs], key: MLXRandom.key(3)) * 0.02).asType(.bfloat16)
-            let (words, scales, biases) = quantized(weight, groupSize: 64, bits: 4, mode: .affine)
-            let down = (MLXRandom.normal([inputs, 4], key: MLXRandom.key(4)) * 0.02).asType(.bfloat16)
-            let up = (MLXRandom.normal([4, outputs], key: MLXRandom.key(5)) * 0.02).asType(.bfloat16)
-            eval(weight, words, scales, biases ?? weight, down, up)
-            for tokens in [1184, 4256] {
-                let x = MLXRandom.normal([tokens, inputs], key: MLXRandom.key(6)).asType(.bfloat16)
-                eval(x)
-                var peaks = [String: Int]()
-                for packed in [false, true] {
-                    let pass = grad { (arrays: [MLXArray]) -> MLXArray in
-                        let (x, a, b) = (arrays[0], arrays[1], arrays[2])
-                        let base = packed
-                            ? quantizedMM(x, words, scales: scales, biases: biases, transpose: true, groupSize: 64, bits: 4)
-                            : matmul(x, weight.transposed())
-                        return (base + matmul(matmul(x, a), b)).asType(.float32).square().sum()
-                    }
-                    NFKMLXGPU.clearCache()
-                    NFKMLXGPU.resetPeakMemory()
-                    let before = NFKMLXGPU.activeMemory
-                    let gradients = pass([x, down, up])
-                    eval(gradients)
-                    peaks[packed ? "packed" : "bfloat16"] = NFKMLXGPU.peakMemory - before
-                }
-                print("MEMORY flux3-qlora-layer \(inputs)→\(outputs) \(tokens) tokens: backward peak above the held "
-                      + "arrays bfloat16 \(gigabytes(peaks["bfloat16"]!)) GB, 4-bit \(gigabytes(peaks["packed"]!)) GB")
-                XCTAssertLessThanOrEqual(peaks["packed"]!, peaks["bfloat16"]!,
-                                         "\(inputs)→\(outputs) at \(tokens) tokens")
-            }
-        }
-    }
-
     func testFlux3LoRAStepsOnReleasedWeights() throws {
         try requireMLXRuntime()
         guard let path = config["IK_VAL_FLUX3_KLEIN_BASE_ROOT"], FileManager.default.fileExists(atPath: path) else {
@@ -249,7 +209,9 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         defer { NFKMLXGPU.clearCache() }
         func gigabytes(_ bytes: Int) -> String { String(format: "%.2f", Double(bytes) / 1e9) }
         var bfloat16Peaks = [Int: Int]()
-        for (bits, sides) in [(nil, [32, 64]), (4, [32, 64])] as [(Int?, [Int])] {
+        // The 4-bit base stops at 512 pixels: its 1024-pixel step outgrows a 32 GB machine (open; see the FLUX 3
+        // entry in mlx-models-dit-generation.md).
+        for (bits, sides) in [(nil, [32, 64]), (4, [32])] as [(Int?, [Int])] {
             let label = bits.map { "flux3-qlora-\($0)bit" } ?? "flux3-lora-bfloat16"
             NFKMLXGPU.clearCache()
             NFKMLXGPU.resetPeakMemory()

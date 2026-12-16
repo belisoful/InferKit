@@ -26325,46 +26325,76 @@ def _mlx_affine_round_trip(weight, bits, group_size=64):
 
 
 def run_flux3_real_packed(image, checkpoint):
-    """The released FLUX 3 Image Klein transformer at bfloat16 with every linear layer whose input width is a
-    multiple of 64 packed to 8 and to 4 bits as MLX packs them (`_mlx_affine_round_trip`), from diffusers'
-    `Flux3Transformer2DModel` on `_flux3_real_inputs`: the reference for a transformer packed as it is read.
-    `--checkpoint` is a release's `transformer/` directory. A packed layer multiplies its bfloat16 input by the
+    """The released FLUX 3 Image Klein transformer with every linear layer whose input width is a multiple of 64
+    packed to 8 and to 4 bits as MLX packs them (`_mlx_affine_round_trip`), from diffusers'
+    `Flux3Transformer2DModel` on `_flux3_real_inputs`: the reference for a transformer packed as it is read, at
+    bfloat16 and at float32, so each width carries its own precision floor.
+
+    `--checkpoint` is a release's `transformer/` directory. At bfloat16 a packed layer multiplies its input by the
     float32 round-tripped weight, accumulates at float32, rounds the product to bfloat16, and adds the bias, as
-    MLX's `QuantizedLinear` does; the round trip runs per call from the stored weight, so no second copy is held. Records the unpacked velocity (`output`), the 8-bit one (`output_8`),
-    the 4-bit one (`output_4`), how many layers were packed (`packed_layers`), and the inputs. Runs under the
-    `flux3` oracle env. `image` unused.
+    MLX's `QuantizedLinear` does; an unpacked layer is the stored bfloat16 `Linear`. At float32 nothing rounds. The
+    round trip runs per call from the stored bfloat16 weight, the only copy held; every other parameter widens to
+    float32 for the float32 runs. Records the velocities `output`, `output_8`, `output_4` at bfloat16 and the same
+    with `_f32`, the packed-layer count (`packed_layers`), the first single block's query projection read back at
+    each width (`dequantized_<bits>`), and the inputs. Runs under the `flux3` oracle env. `image` unused.
     """
+    import types
+    import torch.nn.functional as F
     from diffusers import Flux3Transformer2DModel
 
     model = Flux3Transformer2DModel.from_pretrained(checkpoint, torch_dtype=torch.bfloat16).eval()
-    inputs = _flux3_real_inputs(model.config, torch.bfloat16)
-    import types
-    import torch.nn.functional as F
-
     linears = [m for m in model.modules() if isinstance(m, torch.nn.Linear) and m.in_features % 64 == 0]
-    packing = {"bits": None}
+    probe = model.single_transformer_blocks[0].attn.to_q
+    state = {"bits": None, "wide": False}
+    packed_weights = {id(m.weight) for m in linears}
 
     def packed_forward(self, x):
-        if packing["bits"] is None:
+        bits = state["bits"]
+        if state["wide"]:
+            weight = self.weight.float() if bits is None else _mlx_affine_round_trip(self.weight, bits)
+            return F.linear(x.float(), weight, None if self.bias is None else self.bias.float())
+        if bits is None:
             return F.linear(x, self.weight, self.bias)
         # MLX's `QuantizedLinear` rounds the quantized product to the input's type, then adds the bias.
-        product = F.linear(x.float(), _mlx_affine_round_trip(self.weight, packing["bits"])).to(x.dtype)
+        product = F.linear(x.float(), _mlx_affine_round_trip(self.weight, bits)).to(x.dtype)
         return product if self.bias is None else product + self.bias
 
     for m in linears:
         m.forward = types.MethodType(packed_forward, m)
     outputs = {}
+    extra = {}
     with torch.no_grad():
-        outputs["output"] = model(**inputs, return_dict=False)[0].float()
-        for bits in (8, 4):
-            packing["bits"] = bits
-            outputs[f"output_{bits}"] = model(**inputs, return_dict=False)[0].float()
-            a, b = outputs["output"].flatten().double(), outputs[f"output_{bits}"].flatten().double()
-            print(f"  {bits}-bit against unpacked: {float(a @ b / a.norm() / b.norm()):.10f}")
+        for wide in (False, True):
+            if wide:
+                # The linear weights stay the stored bfloat16, which each call widens; everything else widens here.
+                for parameter in model.parameters():
+                    if id(parameter) not in packed_weights:
+                        parameter.data = parameter.data.float()
+                state["wide"] = True
+            inputs = _flux3_real_inputs(model.config, torch.float32 if wide else torch.bfloat16)
+            suffix = "_f32" if wide else ""
+            for bits in (None, 8, 4):
+                state["bits"] = bits
+                name = "output" if bits is None else f"output_{bits}"
+                outputs[name + suffix] = model(**inputs, return_dict=False)[0].float()
+            if not wide:
+                extra = _flux3_record(inputs)
+
+    def similarity(a, b):
+        a, b = a.flatten().double(), b.flatten().double()
+        return float(a @ b / a.norm() / b.norm())
+
+    for bits in (8, 4):
+        for suffix in ("", "_f32"):
+            print(f"  {bits}-bit against unpacked{suffix}: "
+                  f"{similarity(outputs['output' + suffix], outputs[f'output_{bits}' + suffix]):.10f}")
+    for name in ("output", "output_8", "output_4"):
+        print(f"  {name}: bfloat16 against float32 {similarity(outputs[name], outputs[name + '_f32']):.10f}")
     print(f"  packed {len(linears)} linear layers")
-    extra = _flux3_record(inputs)
-    extra.update({f"output_{bits}": outputs[f"output_{bits}"].clone().contiguous() for bits in (8, 4)})
+    extra.update({k: v.clone().contiguous() for k, v in outputs.items() if k != "output"})
     extra["packed_layers"] = torch.tensor([len(linears)], dtype=torch.int32)
+    for bits in (8, 4):
+        extra[f"dequantized_{bits}"] = _mlx_affine_round_trip(probe.weight, bits).contiguous()
     globals()["_extra"] = extra
     return outputs["output"].clone().contiguous()
 
@@ -26497,7 +26527,8 @@ def run_flux3_pup_tower(image, checkpoint):
     bfloat16 and at float32, with every block's output recorded, so a bfloat16 difference is placed at the block
     where it starts. `--checkpoint` is the release's `pup/` directory; only its `model.visual.` tensors are read.
     The patches and grid are those of the `flux3_pup_i2i` record named by `IK_FLUX3_PUP_I2I_RECORD`. Records the
-    patch embedding (`patches`, `patches_f32`), each block's output (`block.<i>`, `block_f32.<i>`), and the
+    patch embedding (`patches`, `patches_f32`), each block's output (`block.<i>`, `block_f32.<i>`), the merger's
+    normalization, first projection, and GELU (`merger_norm`, `merger_fc1`, `merger_act`, each also `_f32`), and the
     merged features (the output at bfloat16, `merged_f32`). The tower attends through SDPA, as `from_pretrained`
     builds it for `flux3_pup_i2i`, and its bfloat16 features must equal that record's `vision`. Runs under the `flux3`
     oracle env. `image` unused.
@@ -26533,10 +26564,15 @@ def run_flux3_pup_tower(image, checkpoint):
         hooks = [block.register_forward_hook(lambda m, i, o: captured.append(o.float().clone()))
                  for block in model.blocks]
         embed_hook = model.patch_embed.register_forward_hook(lambda m, i, o: captured.append(o.float().clone()))
+        merger_steps = []
+        merger_hooks = [getattr(model.merger, name).register_forward_hook(
+            lambda m, i, o: merger_steps.append(o.float().clone())) for name in ("norm", "linear_fc1", "act_fn")]
         with torch.no_grad():
             merged = model(pixels.to(dtype), grid_thw=grid).pooler_output.float()
-        for hook in hooks + [embed_hook]:
+        for hook in hooks + [embed_hook] + merger_hooks:
             hook.remove()
+        for name, value in zip(("merger_norm", "merger_fc1", "merger_act"), merger_steps):
+            extra[f"{name}{suffix}"] = value.contiguous()
         extra[f"patches{suffix}"] = captured[0].contiguous()
         for index, state_ in enumerate(captured[1:]):
             extra[f"block{suffix}.{index}"] = state_.contiguous()

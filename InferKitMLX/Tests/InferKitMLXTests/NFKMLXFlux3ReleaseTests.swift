@@ -229,7 +229,8 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
     /// The distilled transformer on its released weights with half its blocks streamed, and with its linear layers
     /// packed to 8 and to 4 bits, on the `flux3_real` inputs. Streaming changes no value. Each packing is held to
     /// the reference run on the same weights packed and unpacked as MLX packs them (`flux3_real_packed`), within
-    /// twice the unpacked transformer's own distance from the reference.
+    /// twice the distance between that reference's bfloat16 and float32 runs, and a packed layer reads back the
+    /// reference's weights exactly.
     func testTheReleasedTransformerStreamsAndPacks() throws {
         try requireMLXRuntime()
         let arrays = try record("IK_PARITY_FLUX3_REAL_PACKED", "flux3_real_packed --checkpoint <transformer dir>")
@@ -238,12 +239,21 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
             fromHuggingFace: directory.appendingPathComponent("config.json"))
         let reference = try XCTUnwrap(arrays["output"])
         var packedLayers = 0
+        var probeWorst = [Int: Float]()
         func measured(streamed: Set<Int> = [], bits: Int? = nil) throws -> MLXArray {
             let net = NFKMLXFlux3TransformerNet(configuration)
             try NFKMLXFlux3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint,
                                                       streamed: streamed, bits: bits)
-            if bits != nil {
-                packedLayers = net.leafModules().flattened().filter { $0.1 is QuantizedLinear }.count
+            if let bits {
+                let layers = net.leafModules().flattened().compactMap { path, module in
+                    (module as? QuantizedLinear).map { (path, $0) }
+                }
+                packedLayers = layers.count
+                let probe = try XCTUnwrap(layers.first { $0.0 == "single_transformer_blocks.0.attn.to_q" }?.1)
+                let readBack = dequantized(probe.weight, scales: probe.scales.asType(.float32),
+                                           biases: probe.biases?.asType(.float32), groupSize: probe.groupSize,
+                                           bits: probe.bits)
+                probeWorst[bits] = abs(readBack - (try XCTUnwrap(arrays["dequantized_\(bits)"]))).max().item(Float.self)
             }
             let output = try velocity(net, arrays, .bfloat16)
             try net.verifyStream()
@@ -255,19 +265,22 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         let blocks = 3 * configuration.numLayers + configuration.numSingleLayers
         let streamed = try measured(streamed: Set(stride(from: 1, to: blocks, by: 2)))
         XCTAssertEqual(streamed.asArray(Float.self), held.asArray(Float.self), "streaming changes no value")
-        let bar = 1 - 2 * (1 - heldSimilarity)
+        let unpackedFloor = cosine(reference, try XCTUnwrap(arrays["output_f32"]))
         var figures = [String]()
         for bits in [8, 4] {
             let packed = try measured(bits: bits)
             let expected = try XCTUnwrap(arrays["output_\(bits)"])
+            let floor = cosine(expected, try XCTUnwrap(arrays["output_\(bits)_f32"]))
             let similarity = cosine(packed, expected)
-            figures.append("\(bits)-bit \(similarity) against the reference's \(bits)-bit, \(cosine(packed, reference)) "
-                           + "against its unpacked")
-            XCTAssertGreaterThan(similarity, bar, "the \(bits)-bit transformer against the reference packed alike")
+            figures.append("\(bits)-bit \(similarity) against the reference's \(bits)-bit (its floor \(floor)), "
+                           + "\(cosine(packed, reference)) against its unpacked, probe layer worst \(probeWorst[bits] ?? -1)")
+            XCTAssertEqual(probeWorst[bits], 0, "the \(bits)-bit layer reads back the reference's weights")
+            XCTAssertGreaterThan(similarity, 1 - 2 * (1 - floor),
+                                 "the \(bits)-bit transformer within twice the reference's floor")
         }
         XCTAssertEqual(packedLayers, try XCTUnwrap(arrays["packed_layers"]).item(Int.self), "the same layers pack")
-        print("VALIDATION PARITY flux3-klein-real packed: unpacked \(heldSimilarity) (bar \(bar)); "
-              + figures.joined(separator: "; "))
+        print("VALIDATION PARITY flux3-klein-real packed: unpacked \(heldSimilarity) (the reference's floor "
+              + "\(unpackedFloor)); " + figures.joined(separator: "; "))
     }
 
     /// The encoder load the factory makes reads the first 32 of the 36 Qwen3-VL layers, no output projection, and
@@ -466,6 +479,25 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
                   + "\(isolated.map { "\($0)" } ?? "-"), the reference's floor \(floor)")
         }
         let merged = tower.merger(hidden)
+        let last = try input(blocks, "block.\(tower.blocks.count - 1)").asType(.bfloat16)
+        let norm = try input(blocks, "merger_norm").asType(.bfloat16)
+        let fc1 = try input(blocks, "merger_fc1").asType(.bfloat16)
+        let act = try input(blocks, "merger_act").asType(.bfloat16)
+        let mergedSize = tower.configuration.mergedSize
+        let steps: [(String, MLXArray, String)] = [
+            ("norm", tower.merger.norm(last), "merger_norm"),
+            ("fc1", tower.merger.fc1(norm.reshaped([-1, mergedSize])), "merger_fc1"),
+            ("gelu", NFKReferenceRounding.gelu(fc1), "merger_act"),
+            ("fc2", tower.merger.fc2(act), "output"),
+            ("merger", tower.merger(last), "output"),
+        ]
+        for (name, ours, key) in steps {
+            let expected = try input(blocks, key)
+            let wideKey = key == "output" ? "merged_f32" : key + "_f32"
+            print("VALIDATION|SEAM flux3-pup-tower merger \(name) isolated \(cosine(ours, expected)), worst "
+                  + "\(abs(ours.asType(.float32) - expected.reshaped(ours.shape)).max().item(Float.self)), the reference's floor "
+                  + "\(cosine(expected, try input(blocks, wideKey)))")
+        }
         let floor = cosine(try input(blocks, "output"), try input(blocks, "merged_f32"))
         let similarity = cosine(merged, try input(blocks, "output"))
         print("VALIDATION|SEAM flux3-pup-tower merged \(similarity), the reference's floor \(floor), worst block "
