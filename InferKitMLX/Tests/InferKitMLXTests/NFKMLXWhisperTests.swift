@@ -47,10 +47,12 @@ final class NFKMLXWhisperTests: XCTestCase {
         return configuration
     }
 
-    /// The tiny model reading a window of 50 mel frames, half a second, where a release reads 3000.
+    /// The tiny model reading a window of 50 mel frames, half a second, where a release reads 3000, and
+    /// sampling at most four ids.
     private func shortWindowConfiguration() -> NFKMLXWhisperConfiguration {
         var configuration = tinyConfiguration()
         configuration.nAudioCtx = 25
+        configuration.maxTokens = 4
         return configuration
     }
 
@@ -180,9 +182,13 @@ final class NFKMLXWhisperTests: XCTestCase {
         var configuration = multilingualConfiguration()
         configuration.nAudioCtx = 25
         configuration.maxTokens = 4
+        // A text context of 8 samples at most 4 ids a window, and the second window, conditioned on the first,
+        // samples 1.
+        configuration.nTextCtx = 8
         // Most random toy nets repeat `<|notimestamps|>`, which the transcript drops; this seed writes text
-        // in both windows and detects a language other than the configuration's English and Spanish.
-        MLXRandom.seed(0)
+        // in both windows, detects a language other than the configuration's English and Spanish, and writes
+        // other text under Spanish.
+        MLXRandom.seed(45)
         let backend = try NFKMLXWhisper.backend(configuration: configuration, weightsURL: nil, tokenizer: nil,
                                                 timestamps: false, precision: .checkpoint, identifier: "whisper-test")
         XCTAssertEqual(backend.net.windowFrames, 50)

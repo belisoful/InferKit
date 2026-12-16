@@ -655,7 +655,11 @@ public final class NFKMLXWhisperNet: Module {
     ///
     /// Introduced in InferKit 0.4.0.
     public func detectLanguage(_ mel: MLXArray) -> Int {
-        let audio = encoder(typed(mel))
+        detectLanguage(audio: encoder(typed(mel)))
+    }
+
+    /// The language token ``detectLanguage(_:)`` reads from a window's encoder frames.
+    func detectLanguage(audio: MLXArray) -> Int {
         let start = MLXArray([Int32(configuration.promptTokens[0])]).reshaped([1, 1])
         let logits = decoder(start, audio: audio)[0, 0].asType(.float32)
         return languageTokens.lowerBound + logits[languageTokens].argMax().item(Int.self)
@@ -693,7 +697,11 @@ public final class NFKMLXWhisperNet: Module {
     ///
     /// Introduced in InferKit 0.4.0.
     public func decodeWindow(_ mel: MLXArray, previous: [Int], sequence: [Int], timestamps: Bool) -> WindowDecode {
-        let audio = encoder(typed(mel))
+        decodeWindow(audio: encoder(typed(mel)), previous: previous, sequence: sequence, timestamps: timestamps)
+    }
+
+    /// Decodes one window from its encoder frames, as ``decodeWindow(_:previous:sequence:timestamps:)`` does.
+    func decodeWindow(audio: MLXArray, previous: [Int], sequence: [Int], timestamps: Bool) -> WindowDecode {
         let context = Array(previous.suffix(configuration.nTextCtx / 2 - 1))
         var tokens = (context.isEmpty ? [] : [startOfPreviousToken] + context) + sequence
         let sampleBegin = tokens.count
@@ -801,8 +809,10 @@ public final class NFKMLXWhisperNet: Module {
         let mel = NFKMLXMel.logMel(samples + [Float](repeating: 0, count: windowFrames * 160), sampleRate: rate,
                                    nMels: configuration.nMels)
         let contentFrames = mel.shape[1] - windowFrames
-        // The reference detects on the recording's first 30 seconds of mel, its padding included.
-        let spoken = language ?? (languageTokens.isEmpty ? nil : detectLanguage(mel[0..., 0 ..< windowFrames, 0...]))
+        // The reference detects on the recording's first 30 seconds of mel, its padding included. When the
+        // recording fills that window, the first decode reads the same frames, so it reuses their encoding.
+        let detection = language == nil && !languageTokens.isEmpty ? encoder(typed(mel[0..., 0 ..< windowFrames, 0...])) : nil
+        let spoken = language ?? detection.map { detectLanguage(audio: $0) }
         let sequence = promptSequence(language: spoken, translates: translates, timestamps: timestamps)
         var seek = 0
         var allTokens = [Int]()
@@ -814,7 +824,9 @@ public final class NFKMLXWhisperNet: Module {
             if size < windowFrames {
                 window = padded(window, widths: [.init((0, 0)), .init((0, windowFrames - size)), .init((0, 0))])
             }
-            let decoded = decodeWindow(window, previous: allTokens, sequence: sequence, timestamps: timestamps)
+            let audio = seek == 0 && size == windowFrames ? detection : nil
+            let decoded = decodeWindow(audio: audio ?? encoder(typed(window)), previous: allTokens, sequence: sequence,
+                                       timestamps: timestamps)
             if decoded.noSpeechProbability > 0.6 && !(decoded.averageLogProbability > -1.0) {
                 seek += size
                 if let progress, !progress(Double(min(seek, contentFrames)) / Double(contentFrames), segments, allTokens) { break }

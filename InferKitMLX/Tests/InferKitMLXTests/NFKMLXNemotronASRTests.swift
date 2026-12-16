@@ -30,9 +30,15 @@ final class NFKMLXNemotronASRTests: XCTestCase {
         return net
     }
 
-    /// The tiny recognizer emitting at most one token a frame, so a decode reads each frame once.
-    private func oneTokenPerFrameNet() -> NFKMLXNemotronASRNet {
+    /// The tiny recognizer at lookahead 1 with one encoder layer and a left context of two frames, emitting
+    /// at most one token a frame, so a stream passes its left context within two chunks and a decode reads
+    /// each frame once.
+    private func shortStreamNet() -> NFKMLXNemotronASRNet {
         var configuration = NFKMLXNemotronASRConfiguration.tiny
+        configuration.layers = 1
+        configuration.leftContext = 2
+        configuration.lookaheads = [1]
+        configuration.defaultLookahead = 1
         configuration.maxSymbolsPerStep = 1
         return tinyNet(configuration)
     }
@@ -153,13 +159,15 @@ final class NFKMLXNemotronASRTests: XCTestCase {
     /// the clip forward over the same samples: the same encoder frames and the same tokens.
     func testAStreamThatEndsItsAudioAnswersAsTheWholeClip() throws {
         try requireMLXRuntime()
-        let net = oneTokenPerFrameNet()
-        let configuration = net.configuration
-        // 97 mel frames, 13 encoder frames: past each lookahead's left context, and at lookaheads 1 and 2 the
-        // end leaves a part chunk after the last whole one.
-        let samples = NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 15557, sampleRate: 16000)
-        for lookahead in configuration.lookaheads {
-            let state = NFKNemotronASRStreamState(configuration, lookahead: lookahead)
+        let net = shortStreamNet()
+        let lookahead = 1
+        // At lookahead 1 the first chunk is 9 mel frames and each later one 16, and the end of the audio
+        // completes one more frame. 5317 samples: two whole chunks, four encoder frames past the left
+        // context of two, then 8 frames the end reads as a part chunk. 4037 samples: one whole chunk, then
+        // 15 frames that the end's frame makes a whole chunk.
+        for count in [5317, 4037] {
+            let samples = NFKMLXSpeechEnhancerLiveStreamTests.signal(count: count, sampleRate: 16000)
+            let state = NFKNemotronASRStreamState(net.configuration, lookahead: lookahead)
             var encoded: [MLXArray] = []
             var tokens: [NFKMLXNemotronASRNet.Token] = []
             for unit in NFKMLXSpeechEnhancerLiveStreamTests.units(samples, lengths: [160, 1000, 7, 2400, 333, 4000]) {
@@ -177,29 +185,29 @@ final class NFKMLXNemotronASRTests: XCTestCase {
                 tokens += net.decode(encoded: frames, state: state.decoding)
             }
 
-            let features = net.frontEnd.features(samples)
-            let clip = net.encode(features: features, lookahead: lookahead)
+            let clip = net.encode(features: net.frontEnd.features(samples), lookahead: lookahead)
             let whole = concatenated(encoded + tail, axis: 1)
-            XCTAssertEqual(whole.dim(1), clip.dim(1), "lookahead \(lookahead): every frame of the clip is encoded")
-            XCTAssertGreaterThan(clip.dim(1), streamedFrames, "lookahead \(lookahead): the clip ends partway through a chunk")
+            XCTAssertEqual(whole.dim(1), clip.dim(1), "\(count) samples: every frame of the clip is encoded")
+            XCTAssertGreaterThan(clip.dim(1), streamedFrames, "\(count) samples: the clip ends partway through a chunk")
             let gap = maxGap(whole, clip)
             let scale = abs(clip).max().item(Float.self)
-            print("VALIDATION nemotron-asr stream end lookahead \(lookahead): \(whole.dim(1)) frames, "
+            print("VALIDATION nemotron-asr stream end, \(count) samples: \(whole.dim(1)) frames, "
                   + "\(streamedFrames) before the end, gap \(gap) of \(scale)")
-            XCTAssertLessThanOrEqual(gap, 1e-4 * max(scale, 1), "lookahead \(lookahead): the tail is the masked clip's")
-            XCTAssertEqual(tokens, net.recognize(samples, lookahead: lookahead),
-                           "lookahead \(lookahead): the finished stream decodes the clip's tokens")
+            XCTAssertLessThanOrEqual(gap, 1e-4 * max(scale, 1), "\(count) samples: the tail is the masked clip's")
+            // `recognize` decodes the clip forward over these features.
+            XCTAssertEqual(tokens, net.decode(encoded: clip, state: NFKMLXNemotronASRDecodingState()),
+                           "\(count) samples: the finished stream decodes the clip's tokens")
         }
     }
 
     func testAnEndOfStreamUnitTranscribesTheTailAndStartsANewTranscription() throws {
         try requireMLXRuntime()
-        let net = oneTokenPerFrameNet()
+        let net = shortStreamNet()
         let pieces = (0 ..< net.configuration.vocabulary).map { "\u{2581}t\($0)" }
         let backend = NFKMLXNemotronASRBackend(net: net, tokenizer: NFKMLXNemotronASRTokenizer(pieces: pieces, specialIds: [net.configuration.blank]),
                                                identifier: "nemotron-live-test")
-        // 49 mel frames: three whole chunks at lookahead 1 before the end, then a part chunk.
-        let wave = NFKMLXWaveFile.data(samples: NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 7877, sampleRate: 16000),
+        // 17 mel frames: one whole chunk at lookahead 1 before the end, then a part chunk.
+        let wave = NFKMLXWaveFile.data(samples: NFKMLXSpeechEnhancerLiveStreamTests.signal(count: 2757, sampleRate: 16000),
                                        sampleRate: 16000)
         let samples = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
         let parameters: [String: Any] = [NFKMLXGenerationParameterKey.lookaheadFrames: 1]

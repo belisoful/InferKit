@@ -106,10 +106,12 @@ final class NFKMLXCanaryChunkingTests: XCTestCase {
         try requireMLXRuntime()
         MLXRandom.seed(11)
         // The chunk plan counts seconds at the model's rate, so at 400 samples a second its 30 to 40 second
-        // chunks are a few thousand samples.
+        // chunks are a few thousand samples. One encoder and one decoder layer read them.
         var configuration = NFKMLXCanaryConfiguration.tiny
         configuration.sampleRate = 400
         configuration.maxDecodeTokens = 4
+        configuration.encoderLayers = 1
+        configuration.decoderLayers = 1
         let net = NFKMLXCanaryNet(configuration)
         eval(net.parameters())
         let rate = net.configuration.sampleRate
