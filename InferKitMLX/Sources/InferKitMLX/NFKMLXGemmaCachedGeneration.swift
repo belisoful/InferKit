@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import InferKit
 import MLX
 
 /// The masks of one pass over a Gemma 4 decoder.
@@ -104,6 +105,8 @@ struct NFKGemmaCachedGeneration {
     let configuration: NFKMLXGemmaConfiguration
     /// An empty cache for this decoder at its looped depth.
     let makeCache: () -> NFKMLXGemma3Cache
+    /// The looped depth set on the decoder, which a request without loop keys runs at.
+    let loopedDepth: () -> NFKMLXLoopedDepth?
     let pass: (_ tokens: MLXArray, _ embeddings: MLXArray?, _ blocks: [Int]?, _ cache: NFKMLXGemma3Cache) -> MLXArray
 
     /// Fills `cache` with `tokens` and returns the logits `[vocabulary]` after the last.
@@ -149,5 +152,29 @@ struct NFKGemmaCachedGeneration {
     /// The logits `[vocabulary]` after one more token, a scalar that may be unevaluated, through `cache`.
     func step(_ token: MLXArray, cache: NFKMLXGemma3Cache) -> MLXArray {
         pass(token.reshaped([1, 1]), nil, nil, cache)[0]
+    }
+}
+
+extension NFKGemmaCachedGeneration {
+    /// The looped depth `request` runs at (``NFKMLXLoopedDepth/resolved(parameters:model:)``) over the depth set on
+    /// the decoder, checked against its stack, or nil where it runs a single pass. Gemma 4 has no looped core of
+    /// its own, so a request for more than one pass names one under ``NFKMLXGenerationParameterKey/loopCore``.
+    func loopedDepth(for request: NFKInferenceRequest) throws -> NFKMLXLoopedDepth? {
+        guard let depth = try NFKMLXLoopedDepth.resolved(parameters: request.parameters, model: loopedDepth()) else {
+            return nil
+        }
+        try configuration.validate(depth)
+        return depth.isLooped ? depth : nil
+    }
+
+    /// The bytes one run's keys and values take over `positions` positions at `depth`, `elementBytes` each:
+    /// every position for a full slot, the window for a sliding one, the shared tail's slots storing none.
+    static func keyValueBytes(_ c: NFKMLXGemmaConfiguration, positions: Int?, elementBytes: Int,
+                              depth: NFKMLXLoopedDepth?) -> Int {
+        c.storingSlotKinds(depth).reduce(0) { total, kind in
+            guard let kind else { return total }
+            let rows = kind == .full ? (positions ?? 0) : Swift.min(positions ?? 0, c.slidingWindow)
+            return total + 2 * c.keyValueHeadCount(for: kind) * c.headDimensions(for: kind) * rows * elementBytes
+        }
     }
 }

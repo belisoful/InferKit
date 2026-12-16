@@ -235,6 +235,28 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertLessThan(other.cached, 8, "another image parts at its first position")
     }
 
+    func testALoopedConversationKeepsItsDepth() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
+        let picture = NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)
+        typealias Key = NFKMLXGenerationParameterKey
+        let looped: [String: Any] = [Key.loopCount: 2, Key.loopCore: "1-2", NFKParameterConversationKey: "a"]
+        func run(_ messages: [[String: Any]], _ parameters: [String: Any]) throws -> Int {
+            var all: [String: Any] = [NFKParameterMaxTokens: 3, NFKParameterTemperature: 0]
+            all.merge(parameters) { $1 }
+            let result = try backend.runInference(for: NFKInferenceRequest(
+                inputs: [NFKInputMessages: messages, NFKInputImage: picture], parameters: all))
+            let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+            return usage[NFKUsageCachedTokens] ?? -1
+        }
+        let opening: [[String: Any]] = [["role": "user", "content": "what is it"]]
+        let followUp = opening + [["role": "assistant", "content": "x"], ["role": "user", "content": "and the colour"]]
+        XCTAssertEqual(try run(opening, looped), 0)
+        XCTAssertGreaterThan(try run(followUp, looped), 4, "the looped conversation keeps the image's positions")
+        XCTAssertEqual(try run(followUp, [NFKParameterConversationKey: "a"]), 0, "the stock stack starts over")
+        XCTAssertThrowsError(try run(opening, [Key.loopCount: 2, Key.loopCore: "0-3"]), "a core past the stack")
+    }
+
     // The budget sets each image's soft tokens the way the released processor's `max_soft_tokens` does, and a
     // budget it does not accept is refused.
     func testTheImageTokenBudgetSetsEachImagesSoftTokens() throws {

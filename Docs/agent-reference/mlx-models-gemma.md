@@ -736,8 +736,11 @@ quarter of the floor.
     | 4 | 1.78× (84 of 172) | 1.15× (53 of 290) |
     | 6, the release's | 1.91× (91 of 212) | 1.05× (53 of 431); 0.94× in an earlier run |
 
-    The default stays at the release's `num_assistant_tokens` (6), the fastest on code. Kept proposals on the
-    story stop rising past 3 a round, so a caller expecting free prose sets `draftTokens` to 2 or 3.
+    A second run (the landing gate, plain 10.33 and 7.99 tokens a second) measured code 1.26×, 1.53×, 1.76×,
+    1.70×, 1.71× and story 1.26×, 1.48×, 1.34×, 1.30×, 1.17× at 1, 2, 3, 4, 6 a round. On code, 3 to 6 a round
+    lie within run-to-run noise of each other. The default stays at the release's `num_assistant_tokens` (6).
+    Kept proposals on the story stop rising past 3 a round, so a caller expecting free prose sets `draftTokens`
+    to 2 or 3.
   - Measurement: `run_reference.py gemma4_assistant_real` (E2B with its drafter, 32 greedy tokens, recording each
     round's proposals and the second round's drafter call), record `IK_PARITY_GEMMA4_ASSISTANT`, test
     `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`: the drafter's step on the
@@ -756,12 +759,21 @@ quarter of the floor.
   - `NFKMLXGemma3Cache` holds a slot for each of `slotLayers`. Rollback takes each slot's kind, nil for a
     shared-tail slot (`storingSlotKinds(_:)`), since under per-loop caching those slots sit between the stack's
     and the later passes'. A last-loop pass that keeps nothing attends through `peek(slot:keys:values:)`.
-  - `NFKMLXGemma4Conversation` takes the depth; its options signature appends the core, passes, cache mode, and
-    extrapolation, and a stock signature keeps its form.
-  - A drafter refuses a looped decoder: it was trained beside the stock stack.
+  - `NFKMLXGemma4Conversation` takes the depth; its options signature appends `NFKMLXLoopedDepth.signature`, and a
+    stock signature keeps its form.
+  - Both nets read the run's depth (`NFKMLXLoopRun.active(over:)`) over the one set on them. `NFKMLXGemmaBackend`
+    and `NFKMLXGemma4MultimodalBackend` resolve each request's loop keys
+    (`NFKGemmaCachedGeneration.loopedDepth(for:)`: `NFKMLXLoopedDepth.resolved(parameters:model:)`, then the
+    configuration's check) and run inside `NFKMLXLoopRun.$depth`. Gemma 4 has no looped core of its own, so
+    `loopCore` is required for more than one pass and the catalog carries no loop option. A kept conversation
+    computed at another depth starts over, in memory and from the spill directory, and the conversation budget
+    counts each pass's slots.
+  - A drafter refuses a looped decoder: it was trained beside the stock stack. The text backend refuses a drafted
+    request with loop keys before the run, unless it sets `draftTokens` to 0.
   - One pass is the stock stack bit for bit. Per-loop caching matches the uncached looped pass over the whole
     sequence at any chunking and across a rollback (1e-4), and a last-loop prefill from an empty cache matches it
-    in one pass (`NFKMLXGemma4LoopedDepthTests`). No Gemma 4 release is trained looped and no bridge is
+    in one pass (`NFKMLXGemma4LoopedDepthTests`). A request's loop keys run the depth `setLoopedDepth(_:)` sets,
+    and a core off the pattern, into the shared tail, or missing is refused. No Gemma 4 release is trained looped and no bridge is
     published, so more than one pass is unmeasured against any reference and runs only where a caller sets it.
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving

@@ -504,7 +504,11 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try respond(to: request, clip: try Self.clip(of: request))
+        let depth = try model.decoder.cachedGeneration.loopedDepth(for: request)
+        // The decoder reads the run's depth as each pass builds its graph.
+        return try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
+            try respond(to: request, clip: try Self.clip(of: request))
+        }
     }
 
     /// The frames of the video under `NFKInputVideo` (an `NFKVideoAsset` with a file) at the indices
@@ -597,20 +601,24 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
                           stops: Set<Int>) throws -> (produced: [Int], cached: Int) {
         let cached = model.decoder.cachedGeneration
         let c = cached.configuration
+        let depth = NFKMLXLoopRun.active(over: cached.loopedDepth())
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
+        // A conversation's cache computed at another looped depth starts over.
         let (name, state) = conversations.conversation(
             named: NFKMLXConversation.name(of: request), reuses: NFKMLXConversation.reuses(request), prompt: key,
-            signature: "gemma4 sliding \(c.slidingWindow)",
+            signature: NFKMLXGemma4Conversation.optionsSignature(slidingWindow: c.slidingWindow, loopedDepth: depth),
+            usable: { $0.loopedDepth == depth },
             make: { NFKMLXGemma4Conversation(layerTypes: c.layerTypes, slidingWindow: c.slidingWindow,
-                                             storingLayers: c.firstSharedLayer) },
+                                             storingLayers: c.firstSharedLayer, loopedDepth: depth) },
             read: { url, record in
                 try NFKMLXGemma4Conversation.load(from: url, tokens: record.tokens, layerTypes: c.layerTypes,
-                                                  slidingWindow: c.slidingWindow, storingLayers: c.firstSharedLayer)
+                                                  slidingWindow: c.slidingWindow, storingLayers: c.firstSharedLayer,
+                                                  loopedDepth: depth)
             })
         var failed = true
         defer {
             conversations.finish(name, failed: failed, afforded: NFKMLXConversationBudget.afforded(
-                info: modelInfo, runBytes: Self.keyValueBytes(c, positions: model.contextLength)), spills: true)
+                info: modelInfo, runBytes: Self.keyValueBytes(c, positions: model.contextLength, depth: depth)), spills: true)
         }
         let blocks = model.chain.mediaBlocks(of: promptTokens)
         let start = state.resume(for: key) { NFKMLXGemmaCachedPass.opening(of: $0, blocks: blocks) }
@@ -683,14 +691,9 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         }
     }
 
-    /// The bytes one run's keys and values take over `positions` positions: every position for the full
-    /// layers, the window for the sliding ones, the shared tail storing none.
-    static func keyValueBytes(_ c: NFKMLXGemmaConfiguration, positions: Int?) -> Int {
-        (0 ..< c.firstSharedLayer).reduce(0) { total, layer in
-            let kind = c.layerTypes[layer]
-            let rows = kind == .full ? (positions ?? 0) : Swift.min(positions ?? 0, c.slidingWindow)
-            return total + 2 * c.keyValueHeadCount(for: kind) * c.headDimensions(for: kind) * rows * 4
-        }
+    /// The bytes one run's keys and values take over `positions` positions at `depth`, at four bytes each.
+    static func keyValueBytes(_ c: NFKMLXGemmaConfiguration, positions: Int?, depth: NFKMLXLoopedDepth?) -> Int {
+        NFKGemmaCachedGeneration.keyValueBytes(c, positions: positions, elementBytes: 4, depth: depth)
     }
 
     // MARK: Conversation caches

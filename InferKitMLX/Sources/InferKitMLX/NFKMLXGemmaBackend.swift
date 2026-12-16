@@ -307,10 +307,42 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        // The held adapters read the run's strengths as each pass builds its graph.
-        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
-            try run(request)
+        let depth = try loopedDepth(for: request)
+        // The held adapters read the run's strengths, and the decoder its depth, as each pass builds its graph.
+        return try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
+            try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
+                try run(request)
+            }
         }
+    }
+
+    /// The looped depth a request runs at over the depth set on a cached decoder, or nil where it runs a single
+    /// pass. A decoder without a cache runs a single pass only, and a drafted run takes no looped depth: the
+    /// drafter reads hidden states of the stock stack.
+    private func loopedDepth(for request: NFKInferenceRequest) throws -> NFKMLXLoopedDepth? {
+        guard let cached = holder.cached else {
+            guard let depth = try NFKMLXLoopedDepth.resolved(parameters: request.parameters, model: nil), depth.isLooped else {
+                return nil
+            }
+            throw NFKMLXError.unsupportedConfiguration("\(identifier) runs its layers once; it takes no looped depth")
+        }
+        guard let depth = try cached.loopedDepth(for: request) else { return nil }
+        guard draftTokens(for: request) == 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(identifier) drafts through the stock stack; a looped depth runs with "
+                + "\(NFKMLXGenerationParameterKey.draftTokens) set to 0")
+        }
+        return depth
+    }
+
+    /// The tokens a draft proposes each round for `request`: the drafter's own count, or the request's, and 0
+    /// without a draft model.
+    private func draftTokens(for request: NFKInferenceRequest) -> Int {
+        guard hasDraftModel else { return 0 }
+        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
+            return value.intValue
+        }
+        return holder.assistant?.net.configuration.proposals ?? NFKMLXGenerationOptions().draftTokens
     }
 
     private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
@@ -324,11 +356,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             seed = value.uint64Value
         }
-        var draftTokens = hasDraftModel
-            ? holder.assistant?.net.configuration.proposals ?? NFKMLXGenerationOptions().draftTokens : 0
-        if hasDraftModel, let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
-            draftTokens = value.intValue
-        }
+        let draftTokens = draftTokens(for: request)
 
         if let (promptTokens, format) = try toolPrompt(for: request) {
             let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
@@ -497,26 +525,30 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         generationLock.lock(); defer { generationLock.unlock() }
         let c = cached.configuration
         let strengths = NFKMLXAdapterRun.strengths
+        let depth = NFKMLXLoopRun.active(over: cached.loopedDepth())
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
-        // A conversation's cache computed at other adapter strengths starts over.
+        // A conversation's cache computed at other adapter strengths or another looped depth starts over.
         let (name, state) = conversations.conversation(
             named: request.flatMap(NFKMLXConversation.name(of:)), reuses: request.map(NFKMLXConversation.reuses) ?? false,
-            prompt: promptTokens, signature: "gemma4 sliding \(c.slidingWindow)",
-            usable: { $0.adapterStrengths == strengths },
+            prompt: promptTokens,
+            signature: NFKMLXGemma4Conversation.optionsSignature(slidingWindow: c.slidingWindow, loopedDepth: depth),
+            usable: { $0.adapterStrengths == strengths && $0.loopedDepth == depth },
             make: {
                 let made = NFKMLXGemma4Conversation(layerTypes: c.layerTypes, slidingWindow: c.slidingWindow,
-                                                    storingLayers: c.firstSharedLayer)
+                                                    storingLayers: c.firstSharedLayer, loopedDepth: depth)
                 made.adapterStrengths = strengths
                 return made
             },
             read: { url, record in
                 try NFKMLXGemma4Conversation.load(from: url, tokens: record.tokens, layerTypes: c.layerTypes,
-                                                  slidingWindow: c.slidingWindow, storingLayers: c.firstSharedLayer)
+                                                  slidingWindow: c.slidingWindow, storingLayers: c.firstSharedLayer,
+                                                  loopedDepth: depth)
             })
         var failed = true
         defer {
             conversations.finish(name, failed: failed, afforded: NFKMLXConversationBudget.afforded(
-                info: modelInfo, runBytes: keyValueBytes(c, positions: contextLength)), spills: adapterStrengths.isEmpty)
+                info: modelInfo, runBytes: keyValueBytes(c, positions: contextLength, depth: depth)),
+                spills: adapterStrengths.isEmpty)
         }
         let start = state.resume(for: promptTokens)
         let fresh = Array(promptTokens[start...])
@@ -535,16 +567,11 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// The marker a turn opens with, whose last place in a prompt is where its generation prompt begins.
     private var turnMarker: Int? { holder.tokenizer.id(forToken: "<|turn>") ?? startOfTurn }
 
-    /// The bytes one run's keys and values take over `positions` positions: every position for the full
-    /// layers, the window for the sliding ones, at the decoder's activation width, the shared tail storing none.
-    private func keyValueBytes(_ c: NFKMLXGemmaConfiguration, positions: Int?) -> Int {
+    /// The bytes one run's keys and values take over `positions` positions at `depth`, at the decoder's
+    /// activation width.
+    private func keyValueBytes(_ c: NFKMLXGemmaConfiguration, positions: Int?, depth: NFKMLXLoopedDepth?) -> Int {
         let elementBytes = (describedModules.first?.parameters().flattened().first?.1.dtype.size) ?? 4
-        let storing = (0 ..< c.firstSharedLayer)
-        return storing.reduce(0) { total, layer in
-            let kind = c.layerTypes[layer]
-            let rows = kind == .full ? (positions ?? 0) : Swift.min(positions ?? 0, c.slidingWindow)
-            return total + 2 * c.keyValueHeadCount(for: kind) * c.headDimensions(for: kind) * rows * elementBytes
-        }
+        return NFKGemmaCachedGeneration.keyValueBytes(c, positions: positions, elementBytes: elementBytes, depth: depth)
     }
 
     /// Generation through `cache`: the prompt prefills it, pausing at `snapshotAt` for `atSnapshot`, then each
@@ -796,12 +823,14 @@ public extension NFKMLXGemmaLanguage {
     /// Generation through the cache of the E-series, mixture, or 31B decoder.
     internal static func cachedGeneration(_ net: NFKMLXGemmaNet) -> NFKGemmaCachedGeneration {
         NFKGemmaCachedGeneration(configuration: net.configuration, makeCache: net.makeCache,
+                                 loopedDepth: { net.loopedDepth },
                                  pass: { net.lastLogits($0, embeddings: $1, blocks: $2, cache: $3) })
     }
 
     /// Generation through the cache of the 12B unified decoder.
     internal static func cachedGeneration(_ net: NFKMLXGemma4UnifiedNet) -> NFKGemmaCachedGeneration {
         NFKGemmaCachedGeneration(configuration: net.configuration, makeCache: net.makeCache,
+                                 loopedDepth: { net.loopedDepth },
                                  pass: { net.lastLogits($0, embeddings: $1, blocks: $2, cache: $3) })
     }
 

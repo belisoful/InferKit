@@ -153,8 +153,7 @@ extension NFKMLXGemma4Conversation: NFKMLXSpillableConversation {
         guard let depth = loopedDepth else {
             return "gemma4 sliding \(slidingWindow)"
         }
-        return "gemma4 sliding \(slidingWindow)|\(depth.core.lowerBound)-\(depth.core.upperBound)x\(depth.passes):"
-            + "\(depth.cacheMode.rawValue):\(depth.extrapolation):\(depth.extrapolationReference.rawValue)"
+        return "gemma4 sliding \(slidingWindow)|\(depth.signature)"
     }
     var promptLength: Int { lastPromptLength > 0 ? lastPromptLength : tokens.count }
 

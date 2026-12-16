@@ -412,7 +412,12 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   ending before the layers that share earlier keys and values, runs several passes a token, with per-loop or
   last-loop caching. One pass is the stock decoder bit for bit. No Gemma 4 release is trained looped, so a
   looped run is unmeasured against a reference.
-- A Gemma 4 drafter refuses a looped decoder.
+- The Gemma 4 text and multimodal backends read the loop request keys (`NFKMLXGenerationParameterKey.loopCount`,
+  `loopCore`, `loopCacheMode`, `loopExtrapolation`, `loopExtrapolationReference`) for one run. Gemma 4 has no
+  looped core of its own, so a request for more than one pass names one under `loopCore`. A kept conversation
+  continues only at the depth it was computed at.
+- A Gemma 4 drafter refuses a looped decoder, and a drafted request with loop keys is refused unless it sets
+  `draftTokens` to 0.
 
 #### Gemma 4 drafts with its MTP drafters
 

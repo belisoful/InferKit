@@ -734,9 +734,9 @@ public final class NFKMLXGemmaNet: Module {
         loopedDepth = depth
     }
 
-    /// The looped depth a pass runs at, nil where none is set or it runs a single pass: what a cache for this
-    /// decoder is made for.
-    var activeLoopedDepth: NFKMLXLoopedDepth? { loopedDepth?.isLooped == true ? loopedDepth : nil }
+    /// The looped depth a pass runs at, the run's (``NFKMLXLoopRun``) over the net's, nil where it runs a single
+    /// pass: what a cache for this decoder is made for.
+    var activeLoopedDepth: NFKMLXLoopedDepth? { NFKMLXLoopRun.active(over: loopedDepth) }
 
     /// An empty cache for this decoder at its looped depth.
     func makeCache() -> NFKMLXGemma3Cache {

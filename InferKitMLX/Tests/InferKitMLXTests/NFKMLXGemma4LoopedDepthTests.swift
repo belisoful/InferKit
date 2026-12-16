@@ -2,11 +2,12 @@
 //  NFKMLXGemma4LoopedDepthTests.swift
 //  InferKitMLXTests
 //
-//  The Gemma 4 decoders at a looped depth: the core's bounds, the stock stack at one pass, and the cache's
-//  per-pass slots against an uncached pass over the whole sequence.
+//  The Gemma 4 decoders at a looped depth: the core's bounds, the stock stack at one pass, the cache's
+//  per-pass slots against an uncached pass over the whole sequence, and the backend's loop keys.
 //
 
 import XCTest
+import InferKit
 import MLX
 import MLXRandom
 @testable import InferKitMLX
@@ -150,6 +151,104 @@ final class NFKMLXGemma4LoopedDepthTests: XCTestCase {
         XCTAssertEqual(conversation.resume(for: follow), 8, "the held prefix the window still reaches")
         let resumed = net.lastLogits(input([44, 45]), cache: conversation.cache)
         XCTAssertLessThan(largestDifference(resumed, net(input(follow))[0..., follow.count - 1]), 1e-4)
+    }
+
+    // MARK: The backend
+
+    private func tokenizer() throws -> NFKMLXGemmaTokenizer {
+        let markers = ["<eos>": 1, "<bos>": 2]
+        var vocabulary = markers
+        vocabulary["<unk>"] = 3
+        vocabulary["\u{2581}"] = 4
+        for (index, letter) in "abcdefghijklmnopqrstuvwxyz".enumerated() {
+            vocabulary[String(letter)] = 5 + index
+        }
+        let json: [String: Any] = [
+            "model": ["type": "BPE", "vocab": vocabulary, "merges": [] as [Any], "unk_token": "<unk>"],
+            "added_tokens": markers.map { ["content": $0.key, "id": $0.value, "special": true] as [String: Any] },
+        ]
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gemma4-looped-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("tokenizer.json")
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        return try XCTUnwrap(NFKMLXGemmaTokenizer(tokenizerJSON: url))
+    }
+
+    private let loopKeys: [String: Any] = [NFKMLXGenerationParameterKey.loopCount: 2,
+                                           NFKMLXGenerationParameterKey.loopCore: "2-4",
+                                           NFKMLXGenerationParameterKey.loopCacheMode: "per-loop"]
+
+    private func reply(_ backend: NFKMLXGemmaBackend, _ prompt: String,
+                       _ parameters: [String: Any] = [:]) throws -> (text: String, cached: Int) {
+        var all: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 6]
+        all.merge(parameters) { $1 }
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: prompt], parameters: all))
+        let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+        return (result.output(forKey: NFKOutputText) as? String ?? "", usage[NFKUsageCachedTokens] ?? -1)
+    }
+
+    func testARequestsLoopKeysRunTheDepthSetOnTheNet() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(37)
+        let net = NFKMLXGemmaLanguage.makeNet(eSeries)
+        eval(net)
+        let tokenizer = try tokenizer()
+        let prompt = "the quiet harbour town sleeps"
+        let keyed = try reply(NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma",
+                                                 cached: NFKMLXGemmaLanguage.cachedGeneration(net)), prompt, loopKeys)
+        XCTAssertNil(net.loopedDepth, "a request's depth holds for its run alone")
+        try net.setLoopedDepth(NFKMLXLoopedDepth(core: 2 ..< 4, passes: 2, cacheMode: .perLoop))
+        let set = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma",
+                                     cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+        XCTAssertEqual(keyed.text, try reply(set, prompt).text)
+    }
+
+    func testARequestsCoreIsCheckedAgainstTheStack() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(41)
+        let net = NFKMLXGemmaLanguage.makeNet(eSeries)
+        eval(net)
+        let backend = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: try tokenizer(), identifier: "gemma",
+                                         cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+        typealias Key = NFKMLXGenerationParameterKey
+        for (parameters, reason) in [([Key.loopCount: 2, Key.loopCore: "1-4"], "off the layer pattern"),
+                                     ([Key.loopCount: 2, Key.loopCore: "4-8"], "into the shared tail"),
+                                     ([Key.loopCount: 2], "with no core")] as [([String: Any], String)] {
+            XCTAssertThrowsError(try reply(backend, "the town", parameters), reason)
+        }
+        XCTAssertNoThrow(try reply(backend, "the town", [Key.loopCount: 1]))
+    }
+
+    func testAConversationKeptAtOneDepthStartsOverAtAnother() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(43)
+        let net = NFKMLXGemmaLanguage.makeNet(eSeries)
+        eval(net)
+        let backend = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: try tokenizer(), identifier: "gemma",
+                                         cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+        let opening = "tell me about the harbour"
+        let followUp = opening + " and the boats"
+        var looped = loopKeys
+        looped[NFKParameterConversationKey] = "a"
+        XCTAssertEqual(try reply(backend, opening, looped).cached, 0)
+        XCTAssertGreaterThan(try reply(backend, followUp, looped).cached, 0, "the looped conversation continues")
+        XCTAssertEqual(try reply(backend, followUp + " today", [NFKParameterConversationKey: "a"]).cached, 0,
+                       "the stock stack starts over")
+    }
+
+    func testADraftedRequestTakesNoLoopedDepth() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(47)
+        let net = NFKMLXGemmaLanguage.makeNet(eSeries)
+        eval(net)
+        let backend = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: try tokenizer(), identifier: "gemma",
+                                         draft: { net($0) }, cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+        XCTAssertThrowsError(try reply(backend, "the town", loopKeys))
+        var undrafted = loopKeys
+        undrafted[NFKMLXGenerationParameterKey.draftTokens] = 0
+        XCTAssertNoThrow(try reply(backend, "the town", undrafted))
     }
 
     // A cached prefill in two chunks, three one-token steps, and a two-token pass rolled back, each against the
