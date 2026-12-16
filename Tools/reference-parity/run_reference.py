@@ -26573,7 +26573,8 @@ def run_flux3_pup_tower(image, checkpoint):
         for name, module in (("norm1", last.norm1), ("attn", last.attn), ("norm2", last.norm2),
                              ("fc1", last.mlp.linear_fc1), ("mlp", last.mlp)):
             merger_hooks.append(module.register_forward_hook(
-                lambda m, i, o, name=name: last_steps.setdefault(name, o.float().clone())))
+                lambda m, i, o, name=name: last_steps.update({name: o.float().clone()}) if name not in last_steps
+                else None))
         with torch.no_grad():
             merged = model(pixels.to(dtype), grid_thw=grid).pooler_output.float()
         for hook in hooks + [embed_hook] + merger_hooks:
