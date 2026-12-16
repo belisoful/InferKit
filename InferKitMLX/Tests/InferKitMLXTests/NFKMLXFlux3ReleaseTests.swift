@@ -464,6 +464,14 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         let patches = tower.patchEmbed(pixels)
         print("VALIDATION|SEAM flux3-pup-tower patches \(cosine(patches, try input(blocks, "patches"))) "
               + "(the reference's floor \(cosine(try input(blocks, "patches"), try input(blocks, "patches_f32"))))")
+        // The worst token's cosine and its index: the merger normalizes each token, so a few tokens' error
+        // reaches its output undiluted by the rest.
+        func worstToken(_ a: MLXArray, _ b: MLXArray) -> (Double, Int) {
+            let a = a.asType(.float32).reshaped([-1, a.dim(-1)]), b = b.asType(.float32).reshaped([-1, a.dim(-1)])
+            let rows = (a * b).sum(axis: -1) / (sqrt((a * a).sum(axis: -1)) * sqrt((b * b).sum(axis: -1)))
+            let index = argMin(rows).item(Int.self)
+            return (Double(rows[index].item(Float.self)), index)
+        }
         var hidden = patches + tower.interpolatedPositionEmbedding(grid: grid)
         let (cos, sin) = tower.rotaryEmbedding(grid: grid)
         var worstRatio = 0.0
@@ -475,8 +483,11 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
             let previous = index == 0 ? nil : try input(blocks, "block.\(index - 1)").asType(.bfloat16)
             let isolated = previous.map { cosine(block($0, cos: cos, sin: sin), expected) }
             worstRatio = max(worstRatio, (1 - accumulated) / max(1 - floor, 1e-12))
+            let token = worstToken(hidden, expected)
+            let tokenFloor = worstToken(expected, try input(blocks, "block_f32.\(index)"))
             print("VALIDATION|SEAM flux3-pup-tower block \(index): accumulated \(accumulated), isolated "
-                  + "\(isolated.map { "\($0)" } ?? "-"), the reference's floor \(floor)")
+                  + "\(isolated.map { "\($0)" } ?? "-"), the reference's floor \(floor); worst token \(token.0) at "
+                  + "\(token.1), the reference's worst token \(tokenFloor.0) at \(tokenFloor.1)")
         }
         let merged = tower.merger(hidden)
         let last = try input(blocks, "block.\(tower.blocks.count - 1)").asType(.bfloat16)
@@ -500,6 +511,12 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         }
         let floor = cosine(try input(blocks, "output"), try input(blocks, "merged_f32"))
         let similarity = cosine(merged, try input(blocks, "output"))
+        let mergedToken = worstToken(merged, try input(blocks, "output"))
+        let mergedTokenFloor = worstToken(try input(blocks, "output"), try input(blocks, "merged_f32"))
+        let normed = tower.merger.norm(hidden)
+        print("VALIDATION|SEAM flux3-pup-tower merged worst token \(mergedToken.0) at \(mergedToken.1), the reference's "
+              + "\(mergedTokenFloor.0) at \(mergedTokenFloor.1); our block-26 output through the merger's norm "
+              + "\(cosine(normed, try input(blocks, "merger_norm"))), worst token \(worstToken(normed, try input(blocks, "merger_norm")).0)")
         print("VALIDATION|SEAM flux3-pup-tower merged \(similarity), the reference's floor \(floor), worst block "
               + "ratio \(worstRatio)")
         XCTAssertGreaterThan(similarity, 1 - 2 * (1 - floor), "the bf16 tower within twice the reference's floor")
