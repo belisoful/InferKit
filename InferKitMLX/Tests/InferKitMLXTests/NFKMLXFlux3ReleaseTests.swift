@@ -540,6 +540,26 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
                   + "\(channel) (f32 \(lastExpected[channel].item(Float.self))) values \(draws.map(\.1)); the f32 input "
                   + "rounded: merged \(rounded.0), channel \(rounded.1)")
         }
+        // Where the error the last block amplifies enters: the reference's bfloat16 state after block k handed to our
+        // blocks k+1 through the last and the merger, for every k (k = -1 starts from our own embedding), each merged
+        // against the float32 truth with the traced token's largest channel.
+        do {
+            let truth = try input(blocks, "merged_f32")
+            let channel = argMax(abs(try input(blocks, "block_f32.\(tower.blocks.count - 1)")
+                .reshaped([-1, hidden.dim(-1)])[traced])).item(Int.self)
+            var entering = patches + tower.interpolatedPositionEmbedding(grid: grid)
+            var figures = [String]()
+            for start in -1 ..< tower.blocks.count - 1 {
+                if start >= 0 { entering = try input(blocks, "block.\(start)").asType(.bfloat16) }
+                var state = entering
+                for block in tower.blocks[(start + 1)...] { state = block(state, cos: cos, sin: sin) }
+                let value = state.reshaped([-1, hidden.dim(-1)])[traced, channel].asType(.float32).item(Float.self)
+                eval(state)
+                figures.append("from \(start): \(cosine(tower.merger(state), truth)) (\(value))")
+            }
+            print("VALIDATION|SEAM flux3-pup-tower handoff, merged against the f32 truth (token \(traced) channel "
+                  + "\(channel)): " + figures.joined(separator: "; "))
+        }
         // The last block by step, each step fed the reference's own input, at its worst token and at the token
         // the accumulated run puts furthest from the reference.
         let lastIndex = tower.blocks.count - 1
