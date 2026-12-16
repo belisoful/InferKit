@@ -548,6 +548,18 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
             let channel = argMax(abs(try input(blocks, "block_f32.\(tower.blocks.count - 1)")
                 .reshaped([-1, hidden.dim(-1)])[traced])).item(Int.self)
             var entering = patches + tower.interpolatedPositionEmbedding(grid: grid)
+            let referenceEntry = try input(blocks, "entry")
+            let entryDifference = abs(entering.asType(.float32) - referenceEntry)
+            let firstIsolated = tower.blocks[0](referenceEntry.asType(.bfloat16), cos: cos, sin: sin)
+            var fromEntry = referenceEntry.asType(.bfloat16)
+            for block in tower.blocks { fromEntry = block(fromEntry, cos: cos, sin: sin) }
+            print("VALIDATION|SEAM flux3-pup-tower entry: ours against the reference worst "
+                  + "\(entryDifference.max().item(Float.self)), \((entryDifference .> 0).sum().item(Int.self)) of "
+                  + "\(entryDifference.size) differ; the reference's entry against its f32 "
+                  + "\(cosine(referenceEntry, try input(blocks, "entry_f32"))); block 0 on the reference's entry "
+                  + "\(cosine(firstIsolated, try input(blocks, "block.0"))), worst "
+                  + "\(abs(firstIsolated.asType(.float32) - (try input(blocks, "block.0"))).max().item(Float.self)); "
+                  + "from the reference's entry, merged against the f32 truth \(cosine(tower.merger(fromEntry), truth))")
             var figures = [String]()
             for start in -1 ..< tower.blocks.count - 1 {
                 if start >= 0 { entering = try input(blocks, "block.\(start)").asType(.bfloat16) }

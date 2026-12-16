@@ -157,8 +157,8 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
     public var deepstackLayers: [Int]
     public var layerNormEpsilon: Float
     /// Whether the interpolated position embedding sums its corners at float32 and rounds once to the
-    /// table's type, as transformers 5.22's `get_vision_interpolation_indices_and_weights` path does for
-    /// Qwen3.5. False rounds each corner's weight and running sum at the table's type, as Qwen3-VL's
+    /// table's type, each tap weighted one less its distance, as transformers 5.22's
+    /// `get_vision_interpolation_indices_and_weights` path does for Qwen3.5. False rounds each corner's weight and running sum at the table's type, as Qwen3-VL's
     /// `fast_pos_embed_interpolate` did. The two differ only below float32. Introduced in InferKit 0.4.0.
     public var interpolatesPositionsInFloat32 = false
     /// Whether a half-precision tower attends as torch's CPU flash `scaled_dot_product_attention` rounds
@@ -401,16 +401,22 @@ public final class NFKMLXQwen3VLVisionNet: Module {
     func interpolatedPositionEmbedding(grid: (t: Int, h: Int, w: Int)) -> MLXArray {
         let side = configuration.positionGridSide
         let (h, w) = (grid.h, grid.w)
-        func samples(_ count: Int) -> (floor: [Int], ceil: [Int], fraction: [Float]) {
-            var floors = [Int](), ceils = [Int](), fractions = [Float]()
+        // Qwen3.5's path forms each tap's weight as one less the tap's distance, as transformers'
+        // `_interpolation_axis_taps_weights` does: the far tap's `1 - |fraction - 1|` can differ from `fraction` by
+        // an ulp. Qwen3-VL's `fast_pos_embed_interpolate` takes `1 - fraction` and `fraction`.
+        let distanceWeights = configuration.interpolatesPositionsInFloat32
+        func samples(_ count: Int) -> (floor: [Int], ceil: [Int], near: [Float], far: [Float]) {
+            var floors = [Int](), ceils = [Int](), nears = [Float](), fars = [Float]()
             for index in 0 ..< count {
                 let coordinate = count == 1 ? 0 : Float(index) * Float(side - 1) / Float(count - 1)
-                let floor = Int(coordinate)
-                floors.append(floor)
-                ceils.append(Swift.min(floor + 1, side - 1))
-                fractions.append(coordinate - Float(floor))
+                let floor = coordinate.rounded(.down)
+                floors.append(Int(floor))
+                ceils.append(Swift.min(Int(floor) + 1, side - 1))
+                let fraction = coordinate - floor
+                nears.append(distanceWeights ? Swift.max(1 - abs(fraction), 0) : 1 - fraction)
+                fars.append(distanceWeights ? Swift.max(1 - abs(coordinate - floor - 1), 0) : fraction)
             }
-            return (floors, ceils, fractions)
+            return (floors, ceils, nears, fars)
         }
         let rows = samples(h), columns = samples(w)
 
@@ -422,10 +428,10 @@ public final class NFKMLXQwen3VLVisionNet: Module {
                 for intraRow in 0 ..< merge {
                     for intraColumn in 0 ..< merge {
                         let i = blockRow * merge + intraRow, j = blockColumn * merge + intraColumn
-                        let corners = [(rows.floor[i], columns.floor[j], (1 - rows.fraction[i]) * (1 - columns.fraction[j])),
-                                       (rows.floor[i], columns.ceil[j], (1 - rows.fraction[i]) * columns.fraction[j]),
-                                       (rows.ceil[i], columns.floor[j], rows.fraction[i] * (1 - columns.fraction[j])),
-                                       (rows.ceil[i], columns.ceil[j], rows.fraction[i] * columns.fraction[j])]
+                        let corners = [(rows.floor[i], columns.floor[j], rows.near[i] * columns.near[j]),
+                                       (rows.floor[i], columns.ceil[j], rows.near[i] * columns.far[j]),
+                                       (rows.ceil[i], columns.floor[j], rows.far[i] * columns.near[j]),
+                                       (rows.ceil[i], columns.ceil[j], rows.far[i] * columns.far[j])]
                         for (corner, value) in corners.enumerated() {
                             indices[corner].append(Int32(value.0 * side + value.1))
                             weights[corner].append(value.2)
