@@ -303,6 +303,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         }
         if holder.cached != nil {
             keys.insert(NFKParameterConversationKey)
+            keys.formUnion(NFKMLXLoopedDepth.parameterKeys)
         }
         return keys
     }

@@ -80,9 +80,10 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
     }
 
     func testTheGemma4MultimodalEntryDeclaresTheBackendsKeys() throws {
+        // The catalog lists no loop option until a Gemma 4 release has a measured core of its own.
         try assertKeys(of: NFKMLXGemmaLanguage.gemmaMultimodalModelName,
                        inputs: NFKMLXGemmaLanguage.multimodalInputKeys,
-                       parameters: NFKMLXGemmaLanguage.multimodalParameterKeys,
+                       parameters: NFKMLXGemmaLanguage.multimodalParameterKeys.subtracting(NFKMLXLoopedDepth.parameterKeys),
                        outputs: NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason]))
     }
 

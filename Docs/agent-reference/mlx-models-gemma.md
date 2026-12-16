@@ -766,8 +766,10 @@ quarter of the floor.
   - Both nets read the run's depth (`NFKMLXLoopRun.active(over:)`) over the one set on them. `NFKMLXGemmaBackend`
     and `NFKMLXGemma4MultimodalBackend` resolve each request's loop keys
     (`NFKGemmaCachedGeneration.loopedDepth(for:)`: `NFKMLXLoopedDepth.resolved(parameters:model:)`, then the
-    configuration's check) and run inside `NFKMLXLoopRun.$depth`. Gemma 4 has no looped core of its own, so
-    `loopCore` is required for more than one pass and the catalog carries no loop option. A kept conversation
+    configuration's check) and run inside `NFKMLXLoopRun.$depth`. A cached text backend and the multimodal
+    backend list `NFKMLXLoopedDepth.parameterKeys` in `supportedParameterKeys`; an uncached text backend refuses
+    a looped request and lists none. Gemma 4 has no looped core of its own, so `loopCore` is required for more
+    than one pass and the catalog carries no loop option. A kept conversation
     computed at another depth starts over, in memory and from the spill directory, and the conversation budget
     counts each pass's slots.
   - A drafter refuses a looped decoder: it was trained beside the stock stack. The text backend refuses a drafted

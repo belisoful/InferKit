@@ -108,6 +108,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertEqual(backend.supportedInputKeys,
                        [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo])
         XCTAssertTrue(backend.supportedParameterKeys.contains(NFKMLXGenerationParameterKey.imageTokenBudget))
+        XCTAssertTrue(backend.supportedParameterKeys.isSuperset(of: NFKMLXLoopedDepth.parameterKeys))
         let request = NFKInferenceRequest(
             inputs: [NFKInputPrompt: "what is it", NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)],
             parameters: [NFKParameterMaxTokens: 3])

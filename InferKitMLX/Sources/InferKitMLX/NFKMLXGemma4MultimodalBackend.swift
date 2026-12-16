@@ -180,13 +180,14 @@ extension NFKMLXGemmaLanguage {
     static let multimodalInputKeys: Set<String> = [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
                                                     NFKInputAudio, NFKInputVideo]
 
-    /// The request parameters the multimodal backend reads.
-    static let multimodalParameterKeys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                                        NFKParameterSeed, NFKParameterConversationKey,
-                                                        NFKParameterReasoningEffort, NFKParameterTools,
-                                                        NFKMLXGenerationParameterKey.toolCallFormat,
-                                                        NFKMLXGenerationParameterKey.imageTokenBudget,
-                                                        NFKParameterVideoFrameCount]
+    /// The request parameters the multimodal backend reads, the loop keys among them.
+    static let multimodalParameterKeys: Set<String> = Set([NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
+                                                           NFKParameterMaxTokens, NFKParameterSeed,
+                                                           NFKParameterConversationKey, NFKParameterReasoningEffort,
+                                                           NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
+                                                           NFKMLXGenerationParameterKey.imageTokenBudget,
+                                                           NFKParameterVideoFrameCount])
+        .union(NFKMLXLoopedDepth.parameterKeys)
 
     /// The samples an `NFKAudioAsset` or raw WAV bytes carry, resampled to 16 kHz, the rate the audio
     /// tower is trained at.

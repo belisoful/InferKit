@@ -205,6 +205,17 @@ final class NFKMLXGemma4LoopedDepthTests: XCTestCase {
         XCTAssertEqual(keyed.text, try reply(set, prompt).text)
     }
 
+    func testACachedBackendDeclaresTheLoopKeysAndAnUncachedOneDoesNot() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXGemmaLanguage.makeNet(eSeries)
+        let tokenizer = try tokenizer()
+        let cached = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma",
+                                        cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+        XCTAssertTrue(cached.supportedParameterKeys.isSuperset(of: NFKMLXLoopedDepth.parameterKeys))
+        let uncached = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma")
+        XCTAssertTrue(uncached.supportedParameterKeys.isDisjoint(with: NFKMLXLoopedDepth.parameterKeys))
+    }
+
     func testARequestsCoreIsCheckedAgainstTheStack() throws {
         try requireMLXRuntime()
         MLXRandom.seed(41)
