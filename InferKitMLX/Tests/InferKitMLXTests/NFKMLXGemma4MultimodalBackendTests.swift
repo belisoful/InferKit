@@ -49,20 +49,20 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         return try XCTUnwrap(NFKMLXGemmaTokenizer(tokenizerJSON: url))
     }
 
-    /// The tiny decoder and a vision tower whose pooling is 1, so an 8×8 image is four soft tokens; with `audio`,
-    /// an audio tower over the release's 128 mel bins.
-    private func model(audio: Bool = false) throws -> NFKGemma4MultimodalModel {
+    /// The tiny decoder of `layers` sliding layers and a vision tower whose pooling is 1, so an 8×8 image is four
+    /// soft tokens; with `audio`, an audio tower over the release's 128 mel bins.
+    private func model(audio: Bool = false, layers: Int = 2) throws -> NFKGemma4MultimodalModel {
         MLXRandom.seed(59)
         let vision = NFKMLXGemmaLanguage.makeVisionNet(
             NFKMLXGemma4VisionConfiguration(hiddenSize: 32, layerCount: 1, headCount: 4, keyValueHeadCount: 4,
                                             headDimensions: 8, intermediateSize: 48, patchSize: 4,
                                             positionEmbeddingSize: 16, poolingKernelSize: 1))
         let decoder = NFKMLXGemmaLanguage.makeNet(
-            NFKMLXGemmaConfiguration(hiddenSize: 16, layerCount: 2, intermediateSize: 32, vocabularySize: 200,
+            NFKMLXGemmaConfiguration(hiddenSize: 16, layerCount: layers, intermediateSize: 32, vocabularySize: 200,
                                      headCount: 2, keyValueHeadCount: 1, headDimensions: 8,
                                      globalHeadDimensions: 8, slidingWindow: 16, perLayerInputSize: 8,
                                      sharedKeyValueLayers: 0, finalLogitSoftcap: 0,
-                                     layerTypes: [.sliding, .sliding], perLayerVocabularySize: 200))
+                                     layerTypes: Array(repeating: .sliding, count: layers), perLayerVocabularySize: 200))
         let audioTower = audio ? NFKMLXGemmaLanguage.makeAudioNet(
             NFKMLXGemma4AudioConfiguration(hiddenSize: 16, layerCount: 1, headCount: 2, convKernelSize: 3, chunkSize: 4,
                                            contextLeft: 3, contextRight: 0, rmsEpsilon: 1e-6,
@@ -237,7 +237,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
 
     func testALoopedConversationKeepsItsDepth() throws {
         try requireMLXRuntime()
-        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model(layers: 3))
         let picture = NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)
         typealias Key = NFKMLXGenerationParameterKey
         let looped: [String: Any] = [Key.loopCount: 2, Key.loopCore: "1-2", NFKParameterConversationKey: "a"]
