@@ -16,8 +16,9 @@ import MLXNN
 /// without it. ``NFKMLXFlux3`` calls the upsampler before it encodes the prompt and then calls
 /// ``releaseResources()``, so a staged release never holds the upsampler beside the transformer.
 /// `task` is the system prompt the request takes: `t2i`, `i2i`, `t2i_bbox`, or `i2i_bbox`. `text` is the
-/// user turn, already carrying the box table for a `_bbox` task. `references` are the reference images,
-/// each a `CGImage` or an `MTLTexture`. Introduced in InferKit 0.4.0.
+/// request, already carrying the box table for a `_bbox` task; an edit's user turn sets it in the release's
+/// scaffold after the reference images. `references` are the reference images, each a `CGImage` or an
+/// `MTLTexture`. Introduced in InferKit 0.4.0.
 @objc(NFKMLXFlux3PromptUpsampler)
 public protocol NFKMLXFlux3PromptUpsampler: NSObjectProtocol {
     /// The caption for one request.

@@ -10,6 +10,7 @@
 //  (IK_VAL_FLUX3_KLEIN_ROOT, IK_VAL_FLUX3_KLEIN_BASE_ROOT, IK_VAL_FLUX3_KLEIN_PUP) and their records.
 //
 
+import CoreGraphics
 import XCTest
 import InferKit
 import MLX
@@ -330,5 +331,97 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         XCTAssertFalse(caption.isEmpty)
         XCTAssertFalse(caption.contains("<|im_end|>") || caption.contains("<|endoftext|>"), "the stop is not emitted")
         XCTAssertFalse(caption.contains("<think>"), "thinking is off")
+    }
+
+    private func picture(_ array: MLXArray) throws -> CGImage {
+        let (height, width, channels) = (array.dim(0), array.dim(1), array.dim(2))
+        let values = array.asType(.float32).asArray(Float.self).map { UInt8($0) }
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        for pixel in 0 ..< width * height {
+            for channel in 0 ..< channels { rgba[pixel * 4 + channel] = values[pixel * channels + channel] }
+        }
+        return try NFKMLXImageBridge.cgImage(rgba: rgba, width: width, height: height, options: NFKMLXImageOptions())
+    }
+
+    private func rgb(_ image: CGImage) -> MLXArray {
+        let read = NFKMLXImageBridge.rgbaBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return MLXArray(read.bytes.map(Float.init)).reshaped([read.height, read.width, 4])[0..., 0..., 0 ..< 3]
+    }
+
+    /// An edit through the release's prompt upsampler against diffusers' `prepare_reference` and
+    /// `upsample_prompt` at bfloat16: the reference's preparation, the prompt's ids, the vision tower, the 3-D
+    /// rotary positions, and the logits of the first greedy tokens, each step fed the reference's token.
+    func testThePromptUpsamplerReadsAnEditAsTheReferenceDoes() throws {
+        try requireMLXRuntime()
+        let arrays = try record("IK_PARITY_FLUX3_PUP_I2I", "flux3_pup_i2i --checkpoint <pup dir>")
+        let directory = try release("IK_VAL_FLUX3_KLEIN_PUP")
+        func input(_ key: String) throws -> MLXArray { try XCTUnwrap(arrays[key], "the record has no \(key)") }
+
+        let source = try input("source")
+        let resized = rgb(try NFKMLXFlux3PromptUpsampling.resizedReference(
+            rgba: source.asType(.float32).asArray(Float.self).map { UInt8($0) }, width: source.dim(1),
+            height: source.dim(0), referenceCount: 1))
+        let resizeWorst = abs(resized - (try input("resized"))).max().item(Float.self)
+        let reference = try picture(try input("resized"))
+        let jpeg = abs(rgb(try NFKMLXFlux3PromptUpsampling.jpegRoundTrip(reference, quality: 0.92)) - (try input("prepared")))
+        print("VALIDATION|SEAM flux3-pup preparation: resize worst \(resizeWorst), ImageIO JPEG against PIL's worst "
+              + "\(jpeg.max().item(Float.self)) mean \(jpeg.mean().item(Float.self))")
+        XCTAssertLessThanOrEqual(resizeWorst, 1, "the composite and Lanczos resize are PIL's within a level")
+
+        let upsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: directory)
+        let system = try XCTUnwrap(upsampler.systemPrompts["i2i"])
+        let editor = try NFKMLXFlux3EditUpsampler(directoryURL: directory, residency: .automatic)
+        let user = NFKMLXFlux3PromptUpsampling.editScaffold(task: "i2i", request: "make the sky a deep orange sunset")
+        let (ids, images) = try editor.prompt(system: system, user: user, images: [try picture(try input("prepared"))])
+        XCTAssertEqual(ids, try input("input_ids").asArray(Int32.self).map(Int.init), "the prompt's ids")
+        let grid = try input("grid").asArray(Int32.self).map(Int.init)
+        XCTAssertEqual([images[0].grid.t, images[0].grid.h, images[0].grid.w], grid)
+        let pixels = try input("pixel_values")
+        print("VALIDATION|SEAM flux3-pup patches worst \(abs(images[0].pixelValues - pixels).max().item(Float.self))")
+
+        let (vision, _) = editor.tower(pixels, grid: images[0].grid)
+        let visionCosine = cosine(vision, try input("vision"))
+        print("VALIDATION|SEAM flux3-pup tower cosine against bf16 \(visionCosine), against f32 "
+              + "\(cosine(vision, try input("vision_f32")))")
+
+        let positions = NFKMLXQwen3VL.ropePositionIds(inputIds: ids, imageTokenId: editor.imageTokenId,
+                                                      spatialMergeSize: editor.processor.mergeSize) { _ in images[0].grid }
+        XCTAssertEqual(positions.flatMap { $0 }, try input("positions").asArray(Int32.self).map(Int.init))
+        let fed = editor.input(ids: ids, images: [(pixelValues: pixels, grid: images[0].grid)])
+        XCTAssertEqual(fed.delta, try input("rope_delta").item(Int.self))
+
+        let expected = try input("output")
+        let continuation = try input("continuation").asArray(Int32.self).map(Int.init)
+        let cache = NFKMLXHybridCache(configuration: editor.net.configuration)
+        var logits = editor.net.prefill(embeddings: fed.embeddings, rope: fed.rope, cache: cache)
+        cache.ropeDelta = fed.delta
+        var worstCosine = 1.0, agreed = 0
+        for (step, token) in continuation.enumerated() {
+            let c = cosine(logits, expected[step])
+            worstCosine = min(worstCosine, c)
+            if argMax(logits, axis: -1).item(Int.self) == token && agreed == step { agreed += 1 }
+            logits = editor.net.lastLogits(MLXArray([Int32(token)]).reshaped([1, 1]), cache: cache)[0]
+        }
+        try editor.net.verifyStream()
+        print("VALIDATION|SEAM flux3-pup logits worst cosine over \(continuation.count) steps \(worstCosine), "
+              + "greedy agrees for \(agreed) tokens")
+        XCTAssertGreaterThan(visionCosine, 0.99)
+        XCTAssertGreaterThan(worstCosine, 0.99)
+        XCTAssertEqual(agreed, continuation.count, "the greedy tokens are the reference's")
+    }
+
+    /// The release's prompt upsampler captions an edit end to end, from a picture the caller hands it.
+    func testThePromptUpsamplerCaptionsAnEdit() throws {
+        try requireMLXRuntime()
+        let arrays = try record("IK_PARITY_FLUX3_PUP_I2I", "flux3_pup_i2i --checkpoint <pup dir>")
+        let directory = try release("IK_VAL_FLUX3_KLEIN_PUP")
+        let upsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: directory)
+        defer { upsampler.releaseResources() }
+        let source = try picture(try XCTUnwrap(arrays["source"]))
+        let caption = try upsampler.upsampledPrompt(task: "i2i", text: "make the sky a deep orange sunset",
+                                                    references: [source])
+        print("VALIDATION RELEASE flux3-pup edit caption (\(caption.count) characters): \(caption.prefix(400))")
+        XCTAssertFalse(caption.isEmpty)
+        XCTAssertFalse(caption.contains("<|im_end|>") || caption.contains("<think>"))
     }
 }

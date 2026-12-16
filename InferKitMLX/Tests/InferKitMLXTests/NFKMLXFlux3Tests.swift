@@ -428,4 +428,67 @@ final class NFKMLXFlux3Tests: XCTestCase {
         XCTAssertNotEqual(encoder.encode(tokens: tokens).asArray(Float.self), expected.asArray(Float.self),
                           "the final norm on the deepest read state is what the trim leaves off")
     }
+
+    func testAnEditReferenceTakesTheReleasesSizeUnderItsBudget() throws {
+        let cases: [(Int, Int, Int, Int, Int)] = [(300, 200, 1, 288, 192), (4000, 3000, 1, 1152, 864),
+                                                  (1000, 1000, 2, 704, 704), (5000, 30, 3, 4992, 32),
+                                                  (48, 48, 10, 64, 64), (1024, 1024, 1, 1024, 1024),
+                                                  (16, 3000, 1, 32, 3008)]
+        for (width, height, count, expectedWidth, expectedHeight) in cases {
+            let size = try NFKMLXFlux3PromptUpsampling.referenceSize(width: width, height: height, referenceCount: count)
+            XCTAssertEqual(size.width, expectedWidth, "\(width)×\(height), \(count) references")
+            XCTAssertEqual(size.height, expectedHeight, "\(width)×\(height), \(count) references")
+        }
+        XCTAssertThrowsError(try NFKMLXFlux3PromptUpsampling.referenceSize(width: 4020, height: 20, referenceCount: 1))
+        XCTAssertTrue(NFKMLXFlux3PromptUpsampling.editScaffold(task: "i2i", request: "x")
+            .hasSuffix("User request: x\nOutput the caption."))
+        XCTAssertTrue(NFKMLXFlux3PromptUpsampling.editScaffold(task: "i2i_bbox", request: "x")
+            .contains("User editing instruction: x\n"))
+    }
+
+    func testAnUpsamplerRequestCarriesReferencesExactlyWhenItIsAnEdit() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"t2i": "a", "t2i_bbox": "b", "i2i": "c", "i2i_bbox": "d"}"#.utf8)
+            .write(to: directory.appendingPathComponent("system_prompts.json"))
+        let upsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: directory)
+        XCTAssertThrowsError(try upsampler.upsampledPrompt(task: "i2i", text: "x", references: []))
+        XCTAssertThrowsError(try upsampler.upsampledPrompt(task: "t2i", text: "x", references: [NSNull()]))
+    }
+
+    /// A text position is the same on the three rotary axes, so a multimodal pass's tables turn a text prompt as
+    /// the decoder's own rotary turns it, and the cache's shift moves a token as the tables' positions move it.
+    func testTheHybridDecoderTurnsTextByItsTablesAsByItsPositions() throws {
+        try requireMLXRuntime()
+        var configuration = NFKMLXHybridConfiguration(
+            hiddenSize: 64, layerCount: 4, intermediateSize: 128, vocabularySize: 256, headCount: 4,
+            keyValueHeadCount: 2, headDimensions: 32, ropeTheta: 10_000, partialRotaryFactor: 0.25,
+            linearKeyHeadCount: 2, linearKeyHeadDimensions: 8, linearValueHeadCount: 4, linearValueHeadDimensions: 8)
+        configuration.mropeSection = [2, 1, 1]
+        MLXRandom.seed(41)
+        let net = NFKMLXHybridLanguage.makeNet(configuration)
+        eval(net)
+        let tokens = (0 ..< 12).map { ($0 * 37 + 5) % 256 }
+        let shift = 7
+        let positions = (0 ..< 3).map { _ in tokens.indices.map { $0 + shift } }
+        let rope = NFKMLXQwen3VL.mropeCosSin(positionIds: positions, headDimensions: configuration.rotaryDimensions,
+                                             theta: configuration.ropeTheta, section: configuration.mropeSection)
+        let ids = MLXArray(tokens.map(Int32.init)).reshaped([1, tokens.count])
+
+        let tabled = NFKMLXHybridCache(configuration: configuration)
+        let byTables = net.prefill(embeddings: net.model.embedTokens(ids), rope: rope, cache: tabled, limit: 5)
+        let shifted = NFKMLXHybridCache(configuration: configuration)
+        shifted.ropeDelta = shift
+        let byPositions = net.lastLogits(ids, cache: shifted)[0]
+        XCTAssertLessThan(abs(byTables - byPositions).max().item(Float.self), 1e-4)
+
+        tabled.ropeDelta = shift
+        let next = MLXArray([Int32(3)]).reshaped([1, 1])
+        let afterTables = net.lastLogits(next, cache: tabled)[0]
+        let afterPositions = net.lastLogits(next, cache: shifted)[0]
+        XCTAssertLessThan(abs(afterTables - afterPositions).max().item(Float.self), 1e-4)
+        let unshifted = NFKMLXHybridCache(configuration: configuration)
+        let plain = net.lastLogits(ids, cache: unshifted)[0]
+        XCTAssertGreaterThan(abs(plain - byPositions).max().item(Float.self), 1e-3, "the shift moves the logits")
+    }
 }

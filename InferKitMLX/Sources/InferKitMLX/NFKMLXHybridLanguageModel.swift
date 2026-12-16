@@ -93,6 +93,11 @@ public struct NFKMLXHybridConfiguration: Sendable {
     /// The full-attention arithmetic at half precision. Introduced in InferKit 0.4.0.
     public var halfPrecisionAttention: NFKMLXHybridHalfPrecisionAttention = .eager
 
+    /// How many rotary frequency pairs follow the temporal, height, and width positions of a multimodal
+    /// sequence, interleaved as `apply_interleaved_mrope` assigns them (`rope_parameters.mrope_section`). A text
+    /// position is the same on every axis, where the assignment changes nothing. Introduced in InferKit 0.4.0.
+    public var mropeSection: [Int] = [11, 11, 10]
+
     public init(hiddenSize: Int = 5120, layerCount: Int = 64, intermediateSize: Int = 17408,
                 vocabularySize: Int = 248_320, rmsEpsilon: Float = 1e-6,
                 headCount: Int = 24, keyValueHeadCount: Int = 4, headDimensions: Int = 256,
@@ -203,12 +208,19 @@ final class NFKHybridAttention: Module {
     /// The layer over `x` after the positions `cache` holds, its keys and values appended to the cache's
     /// `layer` slot, or only read beside the slot's where `keepsCache` is false; without a cache, the positions
     /// start at 0.
+    ///
+    /// - Parameters:
+    ///   - rope: the cosine and sine tables `[1, length, rotaryDimensions]` of a multimodal pass, whose
+    ///     positions are not the sequence indices; nil turns each position by its index.
+    ///   - positionDelta: what a position's rotary angle adds to its index where `rope` is nil: the shift a
+    ///     multimodal prompt leaves for the text after it (`rope_deltas`).
     func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXKeyValueCache?, layer: Int,
-                        keepsCache: Bool = true) -> MLXArray {
+                        keepsCache: Bool = true, rope table: (cos: MLXArray, sin: MLXArray)? = nil,
+                        positionDelta: Int = 0) -> MLXArray {
         let c = configuration
         let (batch, length) = (x.shape[0], x.shape[1])
         let width = c.headCount * c.headDimensions
-        let offset = cache?.offset ?? 0
+        let offset = (cache?.offset ?? 0) + positionDelta
 
         // The projection is viewed as [.., heads, 2 · headDim] and split on the LAST axis, so each
         // head's queries and gate are interleaved. Splitting the flat width into two halves takes the
@@ -237,7 +249,19 @@ final class NFKHybridAttention: Module {
 
         // Partial rotary: only the leading channels turn, the rest are carried through untouched.
         let turned = c.rotaryDimensions
-        if turned > 0 && NFKReferenceRounding.isReduced(queries) {
+        if let table, turned > 0 {
+            // The tables take the queries' type, as transformers rounds its cosines and sines; the head axis
+            // broadcasts.
+            let cos = table.cos.expandedDimensions(axis: 1).asType(queries.dtype)
+            let sin = table.sin.expandedDimensions(axis: 1).asType(queries.dtype)
+            func turn(_ x: MLXArray) -> MLXArray {
+                let rotated = x[.ellipsis, 0 ..< turned]
+                let result = rotated * cos + NFKLMAttention.rotateHalf(rotated) * sin
+                return turned < c.headDimensions ? concatenated([result, x[.ellipsis, turned...]], axis: -1) : result
+            }
+            queries = turn(queries)
+            keys = turn(keys)
+        } else if turned > 0 && NFKReferenceRounding.isReduced(queries) {
             queries = NFKReferenceRounding.rotary(queries, dimensions: turned, base: c.ropeTheta, offset: offset)
             keys = NFKReferenceRounding.rotary(keys, dimensions: turned, base: c.ropeTheta, offset: offset)
         } else if turned > 0 && turned < c.headDimensions {
@@ -516,7 +540,8 @@ final class NFKHybridBlock: Module {
     /// `layer` is the cache slot the layer reads; where `keepsCache` is false the layer attends through the slot
     /// and leaves it as it was, a looped core pass under ``NFKMLXLoopCacheMode/lastLoop``.
     func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXHybridCache?, layer: Int,
-                        compiles: Bool = false, keepsCache: Bool = true) -> MLXArray {
+                        compiles: Bool = false, keepsCache: Bool = true,
+                        rope: (cos: MLXArray, sin: MLXArray)? = nil) -> MLXArray {
         if compiles, x.dim(1) == 1, linearAttention != nil, let slot = cache?.linear[layer],
            let convolutionInputs = slot.convolutionInputs, let state = slot.state {
             let step = compiledStep.step ?? {
@@ -540,7 +565,8 @@ final class NFKHybridBlock: Module {
         let normalized = inputNorm(x)
         let mixed: MLXArray
         if let attention {
-            mixed = attention(normalized, mask: mask, cache: cache?.attention, layer: layer, keepsCache: keepsCache)
+            mixed = attention(normalized, mask: mask, cache: cache?.attention, layer: layer, keepsCache: keepsCache,
+                              rope: rope, positionDelta: cache?.ropeDelta ?? 0)
         } else if let linearAttention {
             let slot = cache?.linear[layer]
             mixed = linearAttention(normalized, cache: keepsCache ? slot : slot?.scratch())
@@ -669,8 +695,15 @@ public final class NFKMLXHybridLanguageNet: Module {
     /// The logits `[batch, vocabularySize]` of the last of `tokens` `[batch, length]`, which follow the
     /// positions `cache` holds; the cache takes the new positions. Introduced in InferKit 0.4.0.
     func lastLogits(_ tokens: MLXArray, cache: NFKMLXHybridCache) -> MLXArray {
-        let length = tokens.shape[1]
-        var hidden = model.embedTokens(tokens)
+        lastLogits(embeddings: model.embedTokens(tokens), rope: nil, cache: cache)
+    }
+
+    /// ``lastLogits(_:cache:)`` over already-embedded inputs `[batch, length, hidden]`, such as a sequence with
+    /// image features spliced in, turned by `rope`'s tables `[1, length, rotaryDimensions]` where given.
+    func lastLogits(embeddings: MLXArray, rope: (cos: MLXArray, sin: MLXArray)?,
+                    cache: NFKMLXHybridCache) -> MLXArray {
+        let length = embeddings.shape[1]
+        var hidden = embeddings
         let mask: MLXArray? = length > 1
             ? NFKMLXLanguageNet.causalMask(length, offset: cache.maskCacheLength) : nil
         precondition(cache.loopedDepth == activeLoopedDepth, "a cache serves the looped depth it was made for")
@@ -679,7 +712,7 @@ public final class NFKMLXHybridLanguageNet: Module {
             let layer = model.layers[index]
             return NFKMLXLayerStream.run(layerStream, layer: layer, index: index,
                                          { layer(input, mask: mask, cache: cache, layer: slot, compiles: compiles,
-                                                 keepsCache: keepsCache) },
+                                                 keepsCache: keepsCache, rope: rope) },
                                          keeping: { [$0] })
         }
         cache.attention.advance(by: length)
@@ -718,6 +751,30 @@ public final class NFKMLXHybridLanguageNet: Module {
                 eval(logits)                                    // free a pass's activations before the next
             }
         } while start < prompt.count && layerStream?.readFailure == nil && !NFKMLXErrorScope.hasFailed
+        return logits[0]
+    }
+
+    /// Fills `cache` with an embedded multimodal prompt `[1, length, hidden]` whose positions turn by `rope`'s
+    /// tables `[1, length, rotaryDimensions]`, and returns the logits `[vocabularySize]` that follow its last
+    /// position. The prompt runs in passes as ``prefill(_:cache:limit:budget:stops:atStop:)`` splits a token
+    /// prompt. A failed streamed read or MLX error ends the passes.
+    func prefill(embeddings: MLXArray, rope: (cos: MLXArray, sin: MLXArray), cache: NFKMLXHybridCache,
+                 limit: Int = NFKMLXLanguageNet.defaultPrefillChunk,
+                 budget: Int = NFKMLXLanguageNet.prefillScoreBudget) -> MLXArray {
+        let total = embeddings.dim(1)
+        var start = 0
+        var logits: MLXArray
+        repeat {
+            let length = prefillPassLength(cached: cache.maskCacheLength, remaining: total - start, limit: limit,
+                                           budget: budget, position: cache.offset)
+            let range = start ..< start + length
+            logits = lastLogits(embeddings: embeddings[0..., range],
+                                rope: (rope.cos[0..., range], rope.sin[0..., range]), cache: cache)
+            start += length
+            if start < total {
+                eval(logits)                                    // free a pass's activations before the next
+            }
+        } while start < total && layerStream?.readFailure == nil && !NFKMLXErrorScope.hasFailed
         return logits[0]
     }
 
@@ -853,6 +910,10 @@ final class NFKMLXHybridCache {
     /// The positions the cache has seen.
     var offset: Int { attention.offset }
 
+    /// What a position's rotary angle adds to its index after a multimodal prompt: the reference's
+    /// `rope_deltas`, the largest prompt position plus one less the prompt's length. 0 for a text prompt.
+    var ropeDelta = 0
+
     /// How many cached keys a pass of more than one position attends to before its own: what a full-attention
     /// layer retains, after the trim a window makes before the pass.
     var maskCacheLength: Int {
@@ -898,15 +959,17 @@ public final class NFKMLXHybridLanguage: NSObject {
 
         var theta: Float = real("rope_theta", 10_000_000)
         var rotaryFactor: Float = real("partial_rotary_factor", 0.25)
+        var section: [Int]?
         if let rope = text["rope_parameters"] as? [String: Any] {
             theta = (rope["rope_theta"] as? NSNumber)?.floatValue ?? theta
             rotaryFactor = (rope["partial_rotary_factor"] as? NSNumber)?.floatValue ?? rotaryFactor
+            section = (rope["mrope_section"] as? [NSNumber])?.map(\.intValue)
         }
 
         let kinds = (text["layer_types"] as? [String])?
             .compactMap { NFKMLXHybridLayerKind(rawValue: $0) }
 
-        return NFKMLXHybridConfiguration(
+        var configuration = NFKMLXHybridConfiguration(
             hiddenSize: integer("hidden_size", 5120),
             layerCount: integer("num_hidden_layers", 64),
             intermediateSize: integer("intermediate_size", 17408),
@@ -927,6 +990,10 @@ public final class NFKMLXHybridLanguage: NSObject {
             tiesWordEmbeddings: (text["tie_word_embeddings"] as? NSNumber)?.boolValue
                 ?? (json["tie_word_embeddings"] as? NSNumber)?.boolValue ?? false,
             layerTypes: kinds)
+        if let section, section.count == 3 {
+            configuration.mropeSection = section
+        }
+        return configuration
     }
 
     /// Loads a released hybrid decoder from its directory, following the shard index.

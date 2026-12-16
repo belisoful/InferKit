@@ -191,8 +191,10 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
         guard let vision = json["vision_config"] as? [String: Any] else {
             throw NFKMLXError.unsupportedConfiguration("the config carries no vision_config")
         }
+        // Qwen3.5's tower (`qwen3_5_vision`) is Qwen3-VL's without the deepstack mergers, which its empty
+        // `deepstack_visual_indexes` leaves out.
         let kind = (vision["model_type"] as? String) ?? ""
-        guard kind == "qwen3_vl" || kind == "qwen3_vl_moe" else {
+        guard ["qwen3_vl", "qwen3_vl_moe", "qwen3_5_vision"].contains(kind) else {
             throw NFKMLXError.unsupportedConfiguration("this reads a Qwen3-VL vision tower, not \(kind)")
         }
         func integer(_ key: String, _ fallback: Int) -> Int { (vision[key] as? NSNumber)?.intValue ?? fallback }
@@ -841,8 +843,11 @@ public final class NFKMLXQwen3VL: NSObject {
     }
 
     /// ``ropePositionIds(inputIds:gridT:gridH:gridW:)`` over several images, the `n`th image block taking
-    /// `grid(n)`, the reference's `get_rope_index` over a prompt with several images.
-    static func ropePositionIds(inputIds: [Int], grid: (Int) -> (t: Int, h: Int, w: Int)) -> [[Int]] {
+    /// `grid(n)`, the reference's `get_rope_index` over a prompt with several images. `imageTokenId` and
+    /// `spatialMergeSize` are the release's; Qwen3.5 shares the rule under its own image token.
+    static func ropePositionIds(inputIds: [Int], imageTokenId: Int = NFKMLXQwen3VL.imageTokenId,
+                                spatialMergeSize: Int = NFKMLXQwen3VL.spatialMergeSize,
+                                grid: (Int) -> (t: Int, h: Int, w: Int)) -> [[Int]] {
         let sequence = inputIds.count
         var temporal = [Int](), height = [Int](), width = [Int]()
         var start = 0, nextStart = 0, image = 0
@@ -883,12 +888,14 @@ public final class NFKMLXQwen3VL: NSObject {
     ///
     /// `layout` ``NFKMLXMRoPELayout/chunked(_:)`` is Qwen2-VL's and Qwen2.5-VL's older assignment instead:
     /// the frequency pairs split into contiguous temporal, height, and width runs of the section widths.
+    /// `section` is the interleaved layout's `mrope_section`, Qwen3-VL's `[24, 20, 20]` by default.
     static func mropeCosSin(positionIds: [[Int]], headDimensions: Int, theta: Float,
-                            layout: NFKMLXMRoPELayout = .interleaved) -> (cos: MLXArray, sin: MLXArray) {
+                            layout: NFKMLXMRoPELayout = .interleaved,
+                            section: [Int] = NFKMLXQwen3VL.mropeSection) -> (cos: MLXArray, sin: MLXArray) {
         let half = headDimensions / 2
         let sequence = positionIds[0].count
         let inverseFrequencies = (0 ..< half).map { 1 / powf(theta, Float(2 * $0) / Float(headDimensions)) }
-        let lengthHeight = mropeSection[1] * 3, lengthWidth = mropeSection[2] * 3
+        let lengthHeight = section[1] * 3, lengthWidth = section[2] * 3
         var frequencies = [Float](repeating: 0, count: sequence * half)
         for position in 0 ..< sequence {
             for channel in 0 ..< half {

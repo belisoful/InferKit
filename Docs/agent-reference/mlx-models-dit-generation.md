@@ -1853,9 +1853,18 @@ arithmetic as before.
   followed by the box table the transformer reads. The prompt upsampler `flux-3-image-klein-pup` is a
   Qwen3.5-9B behind the `@objc` protocol `NFKMLXFlux3PromptUpsampler` (`NFKMLXFlux3PromptUpsampling`). It
   stops at `<|im_end|>` and `<|endoftext|>`, as BFL's `pup.py` does, and releases its weights before the
-  transformer loads. The Qwen3.5 port has no vision tower, so the upsampler refuses an edit with references;
-  leave `promptUpsampler` nil for one. The released 256-pixel distilled run and a released upsampler caption
-  are checked in `NFKMLXFlux3ReleaseTests`.
+  transformer loads. An edit (`i2i`, `i2i_bbox`) reads its references through the release's vision tower
+  (`qwen3_5_vision`: Qwen3-VL's tower, 27 blocks, without the deepstack mergers, at the release's bfloat16).
+  Each reference is prepared as diffusers' `prepare_reference` prepares it: composited over white, resized
+  with PIL's Lanczos (`NFKMLXPILResample`) to sides of a multiple of 32 under 1024², 724², or 512² for one,
+  two, or three to ten references, and round-tripped through a JPEG at quality 92. The JPEG runs through
+  ImageIO, whose encoder is not PIL's. The user turn is the images and then the release's `I2I_SCAFFOLD`
+  around the request. The tower's merged features take the `<|image_pad|>` tokens' places, the prompt turns
+  by Qwen3.5's interleaved M-RoPE (`mrope_section` [11, 11, 10] over the 64 rotated channels), and the
+  generated tokens turn at their index plus the prompt's `rope_deltas` (`NFKMLXHybridCache.ropeDelta`).
+  The edit decodes greedily without the text-to-image presence penalty. The released 256-pixel distilled run
+  and released upsampler captions are checked in `NFKMLXFlux3ReleaseTests`; the edit's seams are held to
+  `run_reference.py flux3_pup_i2i` (`IK_PARITY_FLUX3_PUP_I2I`).
 
   **Runtime.** `NFKMLXResidency` stages the release: the text encoder loads, encodes, and is released before
   the transformer loads. Both releases take held adapters (`backendWithDirectoryURL:residency:adapterURLs:strengths:error:`).
