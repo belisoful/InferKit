@@ -9417,6 +9417,8 @@
       },
       "memoryModel" : {
         "adapters" : "adapters",
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits",
         "residency" : "residency"
       },
       "options" : [
@@ -9514,6 +9516,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -9523,6 +9533,100 @@
           "kind" : "choice",
           "stage" : "load",
           "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the transformer loads at. As published keeps its own weights; another choice converts them as it loads. The other stages load as their parity records were measured.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11433620972,
+                "residentBytes" : 11433620972
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
         },
         {
           "group" : "Loading",
@@ -9545,6 +9649,26 @@
           "valueType" : "image"
         }
       ],
+      "presets" : [
+        {
+          "help" : "Half the sampling steps, 8 in place of 16: a faster result with less detail.",
+          "id" : "fast",
+          "requestDefaults" : {
+            "steps" : 8
+          },
+          "suggested" : true,
+          "title" : "Fast"
+        },
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
       "registryName" : "flux-3-image-klein",
       "requirements" : {
         "minimumMemoryBytes" : 18504221492,
@@ -9556,7 +9680,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws from a prompt, edits from up to ten reference images, and places elements in boxes.",
@@ -9758,6 +9883,8 @@
       },
       "memoryModel" : {
         "adapters" : "adapters",
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits",
         "residency" : "residency"
       },
       "options" : [
@@ -9855,6 +9982,14 @@
               },
               "title" : "Staged",
               "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
             }
           ],
           "default" : "automatic",
@@ -9864,6 +9999,100 @@
           "kind" : "choice",
           "stage" : "load",
           "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the transformer loads at. As published keeps its own weights; another choice converts them as it loads. The other stages load as their parity records were measured.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11413173500,
+                "residentBytes" : 11413173500
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
         },
         {
           "group" : "Loading",
@@ -9886,6 +10115,26 @@
           "valueType" : "image"
         }
       ],
+      "presets" : [
+        {
+          "help" : "Half the sampling steps, 25 in place of 50: a faster result with less detail.",
+          "id" : "fast",
+          "requestDefaults" : {
+            "steps" : 25
+          },
+          "suggested" : true,
+          "title" : "Fast"
+        },
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
       "registryName" : "flux-3-image-klein-base",
       "requirements" : {
         "minimumMemoryBytes" : 18480165643,
@@ -9897,7 +10146,8 @@
       },
       "residencies" : [
         "resident",
-        "staged"
+        "staged",
+        "streamed"
       ],
       "standIn" : false,
       "summary" : "A rectified-flow transformer that draws from a prompt, edits from up to ten reference images, and places elements in boxes.",

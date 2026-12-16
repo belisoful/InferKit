@@ -2446,7 +2446,7 @@ enum NFKMLXCatalogImage {
                                              defaultValue: 6.93, minimum: 1)],
                               license: release.license,
                               source: hubRelease(release.repository, components: NFKMLXFlux3.releaseComponents),
-                              residencies: stagedResidencies)
+                              residencies: streamedStageResidencies)
             entry.takesAdapters(trainedOn: releases.map(\.repository))
             return entry
         }
