@@ -363,7 +363,7 @@ final class NFKMLXFlux3Tests: XCTestCase {
         let footprint = try NFKMLXFlux3TransformerNet.footprint(directory: directory, configuration: .tiny,
                                                                 precision: .checkpoint)
         XCTAssertEqual(footprint.layerBytes.count, 8, "2 blocks in each of the three mode stacks and 2 single blocks")
-        XCTAssertEqual(footprint.bytes, try NFKMLXReleaseWeights.weightBytes(inDirectory: directory))
+        XCTAssertEqual(footprint.bytes, NFKMLXLanguage.heldBytes(of: held), "the footprint counts the tensors the file holds")
     }
 
     /// A transformer packed as it is read holds every linear layer packed, computes what the held transformer
@@ -457,7 +457,9 @@ final class NFKMLXFlux3Tests: XCTestCase {
     }
 
     /// A text position is the same on the three rotary axes, so a multimodal pass's tables turn a text prompt as
-    /// the decoder's own rotary turns it, and the cache's shift moves a token as the tables' positions move it.
+    /// the decoder's own rotary turns it. After a prompt whose positions run ahead of its indices, a token turns at
+    /// its index plus the cache's shift, as a whole pass over the same positions turns it; without the shift its
+    /// distance to the cached keys changes, and so do its logits.
     func testTheHybridDecoderTurnsTextByItsTablesAsByItsPositions() throws {
         try requireMLXRuntime()
         var configuration = NFKMLXHybridConfiguration(
@@ -468,27 +470,36 @@ final class NFKMLXFlux3Tests: XCTestCase {
         MLXRandom.seed(41)
         let net = NFKMLXHybridLanguage.makeNet(configuration)
         eval(net)
+        func table(_ positions: [Int]) -> (cos: MLXArray, sin: MLXArray) {
+            NFKMLXQwen3VL.mropeCosSin(positionIds: [positions, positions, positions],
+                                      headDimensions: configuration.rotaryDimensions, theta: configuration.ropeTheta,
+                                      section: configuration.mropeSection)
+        }
+        func embedded(_ tokens: [Int]) -> MLXArray {
+            net.model.embedTokens(MLXArray(tokens.map(Int32.init)).reshaped([1, tokens.count]))
+        }
         let tokens = (0 ..< 12).map { ($0 * 37 + 5) % 256 }
-        let shift = 7
-        let positions = (0 ..< 3).map { _ in tokens.indices.map { $0 + shift } }
-        let rope = NFKMLXQwen3VL.mropeCosSin(positionIds: positions, headDimensions: configuration.rotaryDimensions,
-                                             theta: configuration.ropeTheta, section: configuration.mropeSection)
-        let ids = MLXArray(tokens.map(Int32.init)).reshaped([1, tokens.count])
 
         let tabled = NFKMLXHybridCache(configuration: configuration)
-        let byTables = net.prefill(embeddings: net.model.embedTokens(ids), rope: rope, cache: tabled, limit: 5)
-        let shifted = NFKMLXHybridCache(configuration: configuration)
-        shifted.ropeDelta = shift
-        let byPositions = net.lastLogits(ids, cache: shifted)[0]
-        XCTAssertLessThan(abs(byTables - byPositions).max().item(Float.self), 1e-4)
+        let byTables = net.prefill(embeddings: embedded(tokens), rope: table(Array(tokens.indices)), cache: tabled,
+                                   limit: 5)
+        let byIndices = net.lastLogits(MLXArray(tokens.map(Int32.init)).reshaped([1, tokens.count]),
+                                       cache: NFKMLXHybridCache(configuration: configuration))[0]
+        XCTAssertLessThan(abs(byTables - byIndices).max().item(Float.self), 1e-4)
 
-        tabled.ropeDelta = shift
-        let next = MLXArray([Int32(3)]).reshaped([1, 1])
-        let afterTables = net.lastLogits(next, cache: tabled)[0]
-        let afterPositions = net.lastLogits(next, cache: shifted)[0]
-        XCTAssertLessThan(abs(afterTables - afterPositions).max().item(Float.self), 1e-4)
-        let unshifted = NFKMLXHybridCache(configuration: configuration)
-        let plain = net.lastLogits(ids, cache: unshifted)[0]
-        XCTAssertGreaterThan(abs(plain - byPositions).max().item(Float.self), 1e-3, "the shift moves the logits")
+        // A prompt whose last nine positions sit 7 ahead of their indices, as the text after an image does.
+        let shift = 7
+        let positions = tokens.indices.map { $0 < 3 ? $0 : $0 + shift }
+        let next = 3
+        let whole = net.lastLogits(embeddings: embedded(tokens + [next]), rope: table(positions + [tokens.count + shift]),
+                                   cache: NFKMLXHybridCache(configuration: configuration))[0]
+        func continued(_ delta: Int) -> MLXArray {
+            let cache = NFKMLXHybridCache(configuration: configuration)
+            _ = net.prefill(embeddings: embedded(tokens), rope: table(positions), cache: cache)
+            cache.ropeDelta = delta
+            return net.lastLogits(MLXArray([Int32(next)]).reshaped([1, 1]), cache: cache)[0]
+        }
+        XCTAssertLessThan(abs(continued(shift) - whole).max().item(Float.self), 1e-4)
+        XCTAssertGreaterThan(abs(continued(0) - whole).max().item(Float.self), 1e-3, "the shift moves the token")
     }
 }

@@ -156,6 +156,11 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
     public var positionGridSide: Int
     public var deepstackLayers: [Int]
     public var layerNormEpsilon: Float
+    /// Whether the interpolated position embedding sums its corners at float32 and rounds once to the
+    /// table's type, as transformers 5.22's `get_vision_interpolation_indices_and_weights` path does for
+    /// Qwen3.5. False rounds each corner's weight and running sum at the table's type, as Qwen3-VL's
+    /// `fast_pos_embed_interpolate` did. The two differ only below float32. Introduced in InferKit 0.4.0.
+    public var interpolatesPositionsInFloat32 = false
 
     public init(hiddenSize: Int = 1024, depth: Int = 24, headCount: Int = 16, intermediateSize: Int = 4096,
                 patchSize: Int = 16, temporalPatchSize: Int = 2, spatialMergeSize: Int = 2,
@@ -204,12 +209,14 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
             throw NFKMLXError.unsupportedConfiguration("num_position_embeddings \(positions) is not a square grid")
         }
         let deepstack = (vision["deepstack_visual_indexes"] as? [NSNumber])?.map(\.intValue) ?? [5, 11, 17]
-        return NFKMLXQwen3VLVisionConfiguration(
+        var configuration = NFKMLXQwen3VLVisionConfiguration(
             hiddenSize: integer("hidden_size", 1024), depth: integer("depth", 24),
             headCount: integer("num_heads", 16), intermediateSize: integer("intermediate_size", 4096),
             patchSize: integer("patch_size", 16), temporalPatchSize: integer("temporal_patch_size", 2),
             spatialMergeSize: integer("spatial_merge_size", 2), outHiddenSize: integer("out_hidden_size", 2048),
             positionGridSide: side, deepstackLayers: deepstack)
+        configuration.interpolatesPositionsInFloat32 = kind == "qwen3_5_vision"
+        return configuration
     }
 
     var headDimensions: Int { hiddenSize / headCount }
@@ -420,11 +427,13 @@ public final class NFKMLXQwen3VLVisionNet: Module {
         // The corner weights take the table's type and each corner rounds as it adds, as the reference's do.
         let count = h * w
         let type = NFKReferenceRounding.parameterType(of: positionEmbedding)
-        var result = MLXArray.zeros([count, configuration.hiddenSize]).asType(type)
+        let sumType = configuration.interpolatesPositionsInFloat32 ? DType.float32 : type
+        var result = MLXArray.zeros([count, configuration.hiddenSize]).asType(sumType)
         for corner in 0 ..< 4 {
-            let gathered = positionEmbedding(MLXArray(indices[corner]))
-            result = result + gathered * MLXArray(weights[corner]).asType(type).reshaped([count, 1])
+            let gathered = positionEmbedding(MLXArray(indices[corner])).asType(sumType)
+            result = result + gathered * MLXArray(weights[corner]).asType(sumType).reshaped([count, 1])
         }
+        result = result.asType(type)
         return grid.t == 1 ? result : concatenated(Array(repeating: result, count: grid.t), axis: 0)
     }
 

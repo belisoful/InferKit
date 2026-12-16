@@ -208,7 +208,8 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         }
         defer { NFKMLXGPU.clearCache() }
         func gigabytes(_ bytes: Int) -> String { String(format: "%.2f", Double(bytes) / 1e9) }
-        for (bits, sides) in [(nil, [32, 64]), (4, [64])] as [(Int?, [Int])] {
+        var bfloat16Peaks = [Int: Int]()
+        for (bits, sides) in [(nil, [32, 64]), (4, [32, 64])] as [(Int?, [Int])] {
             let label = bits.map { "flux3-qlora-\($0)bit" } ?? "flux3-lora-bfloat16"
             NFKMLXGPU.clearCache()
             NFKMLXGPU.resetPeakMemory()
@@ -241,6 +242,18 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
                 fflush(stdout)
                 XCTAssertEqual(losses.count, 3)
                 XCTAssertTrue(losses.allSatisfy(\.isFinite))
+                let peak = stepPeaks.max() ?? 0
+                guard let bitsValue = bits else {
+                    bfloat16Peaks[side] = peak
+                    continue
+                }
+                // A packed base holds a quarter of the weights, so its step peaks below the bfloat16 step's; a
+                // step above it stops before the larger grid, which would swap the machine.
+                guard peak < bfloat16Peaks[side] ?? .max else {
+                    XCTFail("the \(bitsValue)-bit step at \(side * 16)px peaks at \(gigabytes(peak)) GB, above the "
+                            + "bfloat16 step's \(gigabytes(bfloat16Peaks[side] ?? 0)) GB")
+                    return
+                }
             }
             XCTAssertGreaterThan(NFKMLXLoRA.trainableParameterCount(of: net), 0)
         }
