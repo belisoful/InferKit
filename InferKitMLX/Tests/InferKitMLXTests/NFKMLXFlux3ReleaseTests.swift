@@ -429,6 +429,50 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         XCTAssertEqual(agreed, continuation.count, "the greedy tokens are the reference's")
     }
 
+    /// The release's vision tower at bfloat16 against transformers' own, block by block: each block's output after
+    /// the whole tower's run, and each block fed the reference's input to it, beside the reference's own bfloat16
+    /// against its float32 at that block.
+    func testThePromptUpsamplersTowerFollowsTheReferenceBlockByBlock() throws {
+        try requireMLXRuntime()
+        let blocks = try record("IK_PARITY_FLUX3_PUP_TOWER", "flux3_pup_tower --checkpoint <pup dir>")
+        let edit = try record("IK_PARITY_FLUX3_PUP_I2I", "flux3_pup_i2i --checkpoint <pup dir>")
+        let directory = try release("IK_VAL_FLUX3_KLEIN_PUP")
+        func input(_ arrays: [String: MLXArray], _ key: String) throws -> MLXArray {
+            try XCTUnwrap(arrays[key], "the record has no \(key)")
+        }
+        let configuration = try NFKMLXQwen3VLVisionConfiguration.configuration(
+            fromHuggingFace: directory.appendingPathComponent("config.json"))
+        let tower = NFKMLXQwen3VLVisionNet(configuration)
+        try NFKMLXQwen3VL.loadVisionWeights(into: tower, directoryURL: directory, dtype: .bfloat16)
+        let gridValues = try input(edit, "grid").asArray(Int32.self).map(Int.init)
+        let grid = (t: gridValues[0], h: gridValues[1], w: gridValues[2])
+        let pixels = try input(edit, "pixel_values").asType(.bfloat16)
+
+        let patches = tower.patchEmbed(pixels)
+        print("VALIDATION|SEAM flux3-pup-tower patches \(cosine(patches, try input(blocks, "patches"))) "
+              + "(the reference's floor \(cosine(try input(blocks, "patches"), try input(blocks, "patches_f32"))))")
+        var hidden = patches + tower.interpolatedPositionEmbedding(grid: grid)
+        let (cos, sin) = tower.rotaryEmbedding(grid: grid)
+        var worstRatio = 0.0
+        for (index, block) in tower.blocks.enumerated() {
+            let expected = try input(blocks, "block.\(index)")
+            let floor = cosine(expected, try input(blocks, "block_f32.\(index)"))
+            hidden = block(hidden, cos: cos, sin: sin)
+            let accumulated = cosine(hidden, expected)
+            let previous = index == 0 ? nil : try input(blocks, "block.\(index - 1)").asType(.bfloat16)
+            let isolated = previous.map { cosine(block($0, cos: cos, sin: sin), expected) }
+            worstRatio = max(worstRatio, (1 - accumulated) / max(1 - floor, 1e-12))
+            print("VALIDATION|SEAM flux3-pup-tower block \(index): accumulated \(accumulated), isolated "
+                  + "\(isolated.map { "\($0)" } ?? "-"), the reference's floor \(floor)")
+        }
+        let merged = tower.merger(hidden)
+        let floor = cosine(try input(blocks, "output"), try input(blocks, "merged_f32"))
+        let similarity = cosine(merged, try input(blocks, "output"))
+        print("VALIDATION|SEAM flux3-pup-tower merged \(similarity), the reference's floor \(floor), worst block "
+              + "ratio \(worstRatio)")
+        XCTAssertGreaterThan(similarity, 1 - 2 * (1 - floor), "the bf16 tower within twice the reference's floor")
+    }
+
     /// The release's prompt upsampler captions an edit end to end, from a picture the caller hands it.
     func testThePromptUpsamplerCaptionsAnEdit() throws {
         try requireMLXRuntime()

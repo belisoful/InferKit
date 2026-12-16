@@ -26298,22 +26298,27 @@ def run_flux3_real(image, checkpoint):
 
 
 def _mlx_affine_round_trip(weight, bits, group_size=64):
-    """`weight` packed and unpacked as MLX's `quantize(mode: "affine")` and its quantized matmul read it: per group
-    of `group_size` inputs, the scale and bias from the group's extremes (the edge value kept exact), each word
-    `clip(round((w - bias) / scale), 0, 2^bits - 1)`, the scale and bias rounded to the weight's type, and the
-    weight read back as `word · scale + bias` at float32."""
+    """`weight` packed and unpacked as MLX's Metal `affine_quantize` kernel and its quantized matmul read it: per
+    group of `group_size` inputs, the scale and bias from the group's extremes (the largest taken no lower than 0,
+    the edge value kept exact), each word `min(round((w - bias) / scale), 2^bits - 1)` with Metal's `round`, which
+    rounds half away from zero, the scale and bias rounded to the weight's type, and the weight read back as
+    `word · scale + bias` at float32. A bfloat16 weight lands on a rounding tie often enough that rounding half to
+    even, as the kernel's CPU fallback does, moves 0.2–0.4% of the words."""
+    def round_away(x):
+        return torch.sign(x) * torch.floor(x.abs() + 0.5)
+
     w = weight.float().reshape(weight.shape[0], -1, group_size)
     bins = float(2 ** bits - 1)
-    w_max = w.amax(dim=-1, keepdim=True)
+    w_max = w.amax(dim=-1, keepdim=True).clamp(min=0)
     w_min = w.amin(dim=-1, keepdim=True)
     mask = w_min.abs() > w_max.abs()
     scales = torch.clamp((w_max - w_min) / bins, min=1e-7)
     scales = torch.where(mask, scales, -scales)
     edge = torch.where(mask, w_min, w_max)
-    q0 = torch.round(edge / scales)
+    q0 = round_away(edge / scales)
     scales = torch.where(q0 != 0, edge / q0, scales)
     biases = torch.where(q0 == 0, torch.zeros_like(edge), edge)
-    words = torch.clamp(torch.round((w - biases) / scales), 0, bins)
+    words = torch.clamp(round_away((w - biases) / scales), 0, bins)
     scales = scales.to(weight.dtype).float()
     biases = biases.to(weight.dtype).float()
     return (words * scales + biases).reshape(weight.shape)
@@ -26323,8 +26328,9 @@ def run_flux3_real_packed(image, checkpoint):
     """The released FLUX 3 Image Klein transformer at bfloat16 with every linear layer whose input width is a
     multiple of 64 packed to 8 and to 4 bits as MLX packs them (`_mlx_affine_round_trip`), from diffusers'
     `Flux3Transformer2DModel` on `_flux3_real_inputs`: the reference for a transformer packed as it is read.
-    `--checkpoint` is a release's `transformer/` directory. The round-tripped weights are rounded to bfloat16
-    for the reference's bfloat16 matmul. Records the unpacked velocity (`output`), the 8-bit one (`output_8`),
+    `--checkpoint` is a release's `transformer/` directory. A packed layer multiplies its bfloat16 input by the
+    float32 round-tripped weight, accumulates at float32, rounds the product to bfloat16, and adds the bias, as
+    MLX's `QuantizedLinear` does; the round trip runs per call from the stored weight, so no second copy is held. Records the unpacked velocity (`output`), the 8-bit one (`output_8`),
     the 4-bit one (`output_4`), how many layers were packed (`packed_layers`), and the inputs. Runs under the
     `flux3` oracle env. `image` unused.
     """
@@ -26332,14 +26338,26 @@ def run_flux3_real_packed(image, checkpoint):
 
     model = Flux3Transformer2DModel.from_pretrained(checkpoint, torch_dtype=torch.bfloat16).eval()
     inputs = _flux3_real_inputs(model.config, torch.bfloat16)
+    import types
+    import torch.nn.functional as F
+
     linears = [m for m in model.modules() if isinstance(m, torch.nn.Linear) and m.in_features % 64 == 0]
-    stored = {id(m): m.weight.detach().clone() for m in linears}
+    packing = {"bits": None}
+
+    def packed_forward(self, x):
+        if packing["bits"] is None:
+            return F.linear(x, self.weight, self.bias)
+        # MLX's `QuantizedLinear` rounds the quantized product to the input's type, then adds the bias.
+        product = F.linear(x.float(), _mlx_affine_round_trip(self.weight, packing["bits"])).to(x.dtype)
+        return product if self.bias is None else product + self.bias
+
+    for m in linears:
+        m.forward = types.MethodType(packed_forward, m)
     outputs = {}
     with torch.no_grad():
         outputs["output"] = model(**inputs, return_dict=False)[0].float()
         for bits in (8, 4):
-            for m in linears:
-                m.weight.copy_(_mlx_affine_round_trip(stored[id(m)], bits).to(torch.bfloat16))
+            packing["bits"] = bits
             outputs[f"output_{bits}"] = model(**inputs, return_dict=False)[0].float()
             a, b = outputs["output"].flatten().double(), outputs[f"output_{bits}"].flatten().double()
             print(f"  {bits}-bit against unpacked: {float(a @ b / a.norm() / b.norm()):.10f}")
@@ -26472,6 +26490,67 @@ def run_flux3_pup_i2i(image, checkpoint):
         "continuation": generated.sequences[0, inputs["input_ids"].shape[1]:].to(torch.int32).contiguous(),
     }
     return logits.float().contiguous()
+
+
+def run_flux3_pup_tower(image, checkpoint):
+    """FLUX 3 Image Klein's prompt-upsampler vision tower (`Qwen3_5VisionModel`, transformers' own) alone, at
+    bfloat16 and at float32, with every block's output recorded, so a bfloat16 difference is placed at the block
+    where it starts. `--checkpoint` is the release's `pup/` directory; only its `model.visual.` tensors are read.
+    The patches and grid are those of the `flux3_pup_i2i` record named by `IK_FLUX3_PUP_I2I_RECORD`. Records the
+    patch embedding (`patches`, `patches_f32`), each block's output (`block.<i>`, `block_f32.<i>`), and the
+    merged features (the output at bfloat16, `merged_f32`). The tower attends through SDPA, as `from_pretrained`
+    builds it for `flux3_pup_i2i`, and its bfloat16 features must equal that record's `vision`. Runs under the `flux3`
+    oracle env. `image` unused.
+    """
+    from safetensors import safe_open
+    from safetensors.torch import load_file
+    from transformers import AutoConfig
+    from transformers.models.qwen3_5.modeling_qwen3_5 import Qwen3_5VisionModel
+
+    record = load_file(os.environ["IK_FLUX3_PUP_I2I_RECORD"])
+    pixels, grid = record["pixel_values"], record["grid"].long().reshape(1, 3)
+    config = AutoConfig.from_pretrained(checkpoint).vision_config
+    config._attn_implementation = "sdpa"
+    state = {}
+    for name in sorted(os.listdir(checkpoint)):
+        if name.endswith(".safetensors"):
+            with safe_open(os.path.join(checkpoint, name), framework="pt") as f:
+                for key in f.keys():
+                    if key.startswith("model.visual."):
+                        state[key[len("model.visual."):]] = f.get_tensor(key)
+    extra = {}
+
+    def run(dtype, suffix):
+        # Built under the default type, as `from_pretrained` builds it, so the rotary's float32 buffers stay float32.
+        default = torch.get_default_dtype()
+        torch.set_default_dtype(dtype)
+        try:
+            model = Qwen3_5VisionModel(config).eval()
+        finally:
+            torch.set_default_dtype(default)
+        model.load_state_dict({k: v.to(dtype) for k, v in state.items()}, strict=True)
+        captured = []
+        hooks = [block.register_forward_hook(lambda m, i, o: captured.append(o.float().clone()))
+                 for block in model.blocks]
+        embed_hook = model.patch_embed.register_forward_hook(lambda m, i, o: captured.append(o.float().clone()))
+        with torch.no_grad():
+            merged = model(pixels.to(dtype), grid_thw=grid).pooler_output.float()
+        for hook in hooks + [embed_hook]:
+            hook.remove()
+        extra[f"patches{suffix}"] = captured[0].contiguous()
+        for index, state_ in enumerate(captured[1:]):
+            extra[f"block{suffix}.{index}"] = state_.contiguous()
+        return merged
+
+    merged = run(torch.bfloat16, "")
+    extra["merged_f32"] = run(torch.float32, "_f32").contiguous()
+    same = torch.equal(merged, record["vision"])
+    print(f"  bfloat16 features equal the flux3_pup_i2i record's: {same}")
+    for index in range(config.depth):
+        a, b = extra[f"block.{index}"].flatten().double(), extra[f"block_f32.{index}"].flatten().double()
+        print(f"  block {index}: the reference's bfloat16 against its float32 {float(a @ b / a.norm() / b.norm()):.10f}")
+    globals()["_extra"] = extra
+    return merged.contiguous()
 
 
 def run_flux3_text_real(image, checkpoint):
@@ -28201,7 +28280,7 @@ MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_ll
           "rope_scaling": run_rope_scaling, "silero_vad": run_silero_vad, "dac": run_dac,
           "snac": run_snac, "siglip2_probe": run_siglip2_probe, "clip_probe": run_clip_probe, "siglip2": run_siglip2, "taesd": run_taesd, "ltx_vae": run_ltx_vae, "ltx_transformer": run_ltx_transformer, "sana_adapters": run_sana_adapters, "ltx_t5": run_ltx_t5, "z_image": run_z_image, "glue_rounding": run_glue_rounding, "gelu_rounding": run_gelu_rounding, "sana": run_sana, "sd3": run_sd3, "flux": run_flux, "sd3_controlnet": run_sd3_controlnet, "sd3_controlnet_single": run_sd3_controlnet_single, "flux_controlnet": run_flux_controlnet, "flux_controlnet_hint": run_flux_controlnet_hint, "wan": run_wan, "wan_animate": run_wan_animate, "sam2_video": run_sam2_video, "sam3_vision": run_sam3_vision, "sam3_text": run_sam3_text, "sam3_detector": run_sam3_detector, "sam2_loss": run_sam2_loss, "sam3_loss": run_sam3_loss, "flux_vae": run_flux_vae, "dc_ae": run_dc_ae, "wan_vae": run_wan_vae, "dpm_solver": run_dpm_solver, "unipc": run_unipc, "gemma2": run_gemma2, "gemma3_tiny": run_gemma3_tiny, "gemma3n_tiny": run_gemma3n_tiny, "gemma3n_audio": run_gemma3n_audio, "gemma3_bidirectional_tiny": run_gemma3_bidirectional_tiny, "umt5": run_umt5, "wan_vae_21": run_wan_vae_21, "dc_ae_real": run_dc_ae_real, "ip_adapter": run_ip_adapter, "rtdetr": run_rtdetr, "rtdetr_v2": run_rtdetr_v2, "rf_detr": run_rf_detr,
           "gemma4_shared_kv": run_gemma4_shared_kv}
-CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
+CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux3_pup_tower": run_flux3_pup_tower, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
                      "swinir": run_swinir,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
                      "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
