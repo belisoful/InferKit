@@ -1868,10 +1868,23 @@ arithmetic as before.
 
   **Runtime.** `NFKMLXResidency` stages the release: the text encoder loads, encodes, and is released before
   the transformer loads. Both releases take held adapters (`backendWithDirectoryURL:residency:adapterURLs:strengths:error:`).
-  The precision ladder and runtime weight quantization at inference are not wired, as for FLUX.2's
-  generators; the transformer (11 GB at bfloat16) and the encoder (8 GB) each fit a 32 GB machine at the
-  published precision. Streamed layers are not taken for the same reason. The loader reads one release
-  layout, so it lists no `modelTypes` (`model-resolver.md`).
+  The transformer takes the precision option (`.checkpoint` or `.float32`) and packs its linear layers to 2 to 8
+  bits as they are read (`flux3WithDirectoryURL:residency:precision:quantizationBits:error:`, the
+  `quantizationBits` option), so the stored bfloat16 is never held whole. A packed layer is MLX's affine group-64
+  `QuantizedLinear`; on a tiny transformer it equals one quantized after loading exactly. On the released transformer
+  (`testTheReleasedTransformerStreamsAndPacks`, oracle `flux3_real_packed`, `IK_PARITY_FLUX3_REAL_PACKED`) the
+  reference packs the same 273 layers through a copy of MLX's Metal `affine_quantize` (ties round away from zero,
+  the group maximum clamps at 0), and a packed layer's read-back weights equal the reference's exactly. Measured:
+  unpacked 0.99978829 (the reference's bfloat16 floor 0.99898975); 8-bit 0.99966152 against the reference's 8-bit
+  (floor 0.99891041); 4-bit 0.99806035 against the reference's 4-bit (floor 0.99786262). Against the unpacked
+  reference, 8-bit reads 0.99899011 and 4-bit 0.95947965. Under
+  `NFKMLXResidency.streamed` the transformer streams its blocks in pass order (text, image, and reference mode
+  blocks, then the single blocks) and the text encoder streams its decoder layers. A streamed transformer
+  computes the held one's velocity exactly on the released weights. The 256-pixel distilled run streams 32 blocks
+  at 7.85 GB a pass and 17 encoder layers. A packed transformer is not streamed. The text encoder reads only its
+  first 32 of 36 layers (the deepest the conditioning reads) and no output projection; that trimmed encoder
+  encodes exactly what the whole encoder encodes. The loader reads one release layout, so it lists no
+  `modelTypes` (`model-resolver.md`).
 
   **Customization (LoRA).** The base release fine-tunes as diffusers' `train_dreambooth_lora_flux3_klein.py`
   does: rank-4 adapters (alpha 4, Gaussian down projections, zero up projections) on `to_q`, `to_k`, `to_v`,
@@ -1882,8 +1895,15 @@ arithmetic as before.
   `save_lora_weights` layout with its `lora_adapter_metadata`. The distilled release is a flow map, which the
   trainer does not train, so `fineTune` refuses it. Objective parity against the trainer's own functions:
   `run_reference.py flux3_lora`, `IK_PARITY_FLUX3_LORA`: prediction 0.9999999999999928, loss 4.5289316 against
-  4.5289316, lowest adapter gradient 0.999999999999482, the saved file reloaded to 0.9999999999999928. A step's
-  memory on the released transformer is unmeasured.
+  4.5289316, lowest adapter gradient 0.999999999999482, the saved file reloaded to 0.9999999999999928. A step on
+  the released base transformer (`testFlux3LoRAStepsOnReleasedWeights`, rank 4, 160 text tokens, block recompute
+  on): at bfloat16, 512 pixels peak 13.75 GB at 7.8 s a step and 1024 pixels peak 16.75 GB at 36.4 s, with
+  10,039,296 trainable parameters. Over a 4-bit base packed as it is read (QLoRA, built at a 3.36 GB peak), 512
+  pixels peak 5.32 GB at 8.3 s. At 1024 pixels the 4-bit step outgrows a 32 GB machine (37.9 GB, killed by the
+  swap watchdog) while the bfloat16 one holds 16.75 GB. A one-layer probe holds a further float32
+  `[tokens, 3072]` buffer in each packed 3072-input layer's backward pass (52.3 MB at 4256 tokens), which over the
+  adapted layers matches the growth. The cause is open (follow-up `flux3-qlora-memory`), so the test steps the
+  4-bit base at 512 pixels only.
 
 - `NFKMLXSD3Pipeline` / `NFKMLXFluxPipeline` — the SD3 and FLUX text-to-image pipeline glue, chaining
   the transformer (denoised over the rectified-flow schedule) and the autoencoder. The caller supplies

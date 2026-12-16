@@ -161,6 +161,11 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
     /// Qwen3.5. False rounds each corner's weight and running sum at the table's type, as Qwen3-VL's
     /// `fast_pos_embed_interpolate` did. The two differ only below float32. Introduced in InferKit 0.4.0.
     public var interpolatesPositionsInFloat32 = false
+    /// Whether a half-precision tower attends as torch's CPU flash `scaled_dot_product_attention` rounds
+    /// (``NFKReferenceRounding/flashAttention(queries:keys:values:scale:mask:keyBlock:queryBlock:)``), the
+    /// path transformers builds for Qwen3.5's tower. False takes the eager path's rounding. Introduced in
+    /// InferKit 0.4.0.
+    public var attendsThroughFlashKernel = false
 
     public init(hiddenSize: Int = 1024, depth: Int = 24, headCount: Int = 16, intermediateSize: Int = 4096,
                 patchSize: Int = 16, temporalPatchSize: Int = 2, spatialMergeSize: Int = 2,
@@ -216,6 +221,7 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
             spatialMergeSize: integer("spatial_merge_size", 2), outHiddenSize: integer("out_hidden_size", 2048),
             positionGridSide: side, deepstackLayers: deepstack)
         configuration.interpolatesPositionsInFloat32 = kind == "qwen3_5_vision"
+        configuration.attendsThroughFlashKernel = kind == "qwen3_5_vision"
         return configuration
     }
 
@@ -246,8 +252,10 @@ final class NFKQwen3VLVisionAttention: Module {
     let heads: Int
     let headDimensions: Int
     let scale: Float
+    let flash: Bool
 
     init(_ c: NFKMLXQwen3VLVisionConfiguration) {
+        flash = c.attendsThroughFlashKernel
         heads = c.headCount
         headDimensions = c.headDimensions
         scale = 1 / sqrt(Float(c.headDimensions))
@@ -266,9 +274,11 @@ final class NFKQwen3VLVisionAttention: Module {
         queries = applyRotary(queries, cos: cos, sin: sin)
         keys = applyRotary(keys, cos: cos, sin: sin)
 
-        let attention = NFKReferenceRounding.attention(
-            queries: queries.expandedDimensions(axis: 0), keys: keys.expandedDimensions(axis: 0),
-            values: values.expandedDimensions(axis: 0), scale: scale, mask: nil)[0]
+        let (q, k, v) = (queries.expandedDimensions(axis: 0), keys.expandedDimensions(axis: 0),
+                         values.expandedDimensions(axis: 0))
+        let attention = (flash
+            ? NFKReferenceRounding.flashAttention(queries: q, keys: k, values: v, scale: scale, mask: nil)
+            : NFKReferenceRounding.attention(queries: q, keys: k, values: v, scale: scale, mask: nil))[0]
         return proj(attention.transposed(1, 0, 2).reshaped([length, heads * headDimensions]))
     }
 
