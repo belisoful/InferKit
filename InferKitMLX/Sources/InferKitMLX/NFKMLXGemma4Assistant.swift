@@ -303,21 +303,27 @@ enum NFKMLXGemma4AssistedDrafting {
             let length = tokens.count
             let shared = Self.shared(pass.shared, length: length, firstNew: 0, window: window)
             var hidden = pass.hidden[hiddenIndex].reshaped([1, 1, -1])
-            var fed = tokens[length - 1]
-            var proposals = [Int]()
+            var fed = input([tokens[length - 1]])
+            var drafted = [MLXArray]()
             var distributions = [MLXArray]()
-            while proposals.count < Swift.min(count, limit - produced.count - 1) {
-                let embedded = assistant.embed(input([fed])).asType(hidden.dtype)
+            for _ in 0 ..< Swift.min(count, limit - produced.count - 1) {
+                let embedded = assistant.embed(fed).asType(hidden.dtype)
                 let (logits, next) = assistant.net.step(concatenated([embedded, hidden], axis: -1),
                                                         position: length - 1, shared: shared)
-                let token = logits.argMax().item(Int.self)
+                let token = logits.argMax().asType(.int32)
                 if options.temperature > 0 {
                     distributions.append(softmax(logits.asType(.float32), axis: -1))
                 }
-                proposals.append(token)
+                drafted.append(token)
                 hidden = next
-                fed = token
-                if stops.contains(token) { break }
+                fed = token.reshaped([1, 1])
+            }
+            // The round's steps evaluate together, so the GPU never waits on a step's token; the proposals after a
+            // drafted stop token are dropped, as drafting stopping there would leave them.
+            var proposals = drafted.isEmpty ? [] : stacked(drafted).asArray(Int32.self).map(Int.init)
+            if let stop = proposals.firstIndex(where: { stops.contains($0) }) {
+                proposals = Array(proposals.prefix(through: stop))
+                distributions = Array(distributions.prefix(proposals.count))
             }
             onProposals?(proposals)
             pass = assistant.target(input([tokens[length - 1]] + proposals), cache)
