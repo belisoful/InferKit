@@ -717,6 +717,41 @@ public final class NFKMLXKeyValueCache {
         return true
     }
 
+    /// The keys and values an update of `slot` with `newKeys` and `newValues` would return, without storing
+    /// anything: the retained rows after the trim a window makes, then the new rows. A looped core pass that
+    /// attends through the cache and keeps nothing (``NFKMLXLoopCacheMode/lastLoop``) reads this. A quantized
+    /// cache hands its retained rows back dequantized, as an update does, and the new rows in full precision.
+    func peek(slot: Int, keys newKeys: MLXArray, values newValues: MLXArray) -> (MLXArray, MLXArray) {
+        guard let (heldKeys, heldValues) = retainedSpan(slot: slot) else {
+            return (newKeys, newValues)
+        }
+        let excess = window.map { Swift.max(0, heldKeys.dim(2) - ($0 - 1)) } ?? 0
+        return (concatenated([heldKeys[0..., 0..., excess..., 0...], newKeys.asType(heldKeys.dtype)], axis: 2),
+                concatenated([heldValues[0..., 0..., excess..., 0...], newValues.asType(heldValues.dtype)], axis: 2))
+    }
+
+    /// The rows `slot` retains, in the model's precision, or nil where it holds none.
+    private func retainedSpan(slot: Int) -> (MLXArray, MLXArray)? {
+        guard retainedLength(layer: slot) > 0, let storedValues = values[slot] else {
+            return nil
+        }
+        let span = starts[slot] ..< ends[slot]
+        guard let quantization else {
+            return (keys[slot]![0..., 0..., span, 0...], storedValues[0..., 0..., span, 0...])
+        }
+        let (bits, groupSize) = (quantization.bits, quantization.groupSize)
+        let heldKeys = quantization.groupsKeysAlongTheSequence
+            ? retainedPerChannelKeys(layer: slot, groupSize: groupSize, bits: bits)
+            : dequantized(keys[slot]![0..., 0..., span, 0...], scales: keyScales[slot]![0..., 0..., span, 0...],
+                          biases: keyBiases[slot].map { $0[0..., 0..., span, 0...] },
+                          groupSize: groupSize, bits: bits, dtype: storedDType)
+        let heldValues = dequantized(storedValues[0..., 0..., span, 0...],
+                                     scales: valueScales[slot]![0..., 0..., span, 0...],
+                                     biases: valueBiases[slot].map { $0[0..., 0..., span, 0...] },
+                                     groupSize: groupSize, bits: bits, dtype: storedDType)
+        return (heldKeys, heldValues)
+    }
+
     /// Keeps the batch rows `rows` of every layer, in that order. A row may repeat: a beam search copies
     /// a prompt's one row to every beam, and each step hands the surviving beams their parents' rows.
     /// The cursors, the window, and the position count are unchanged. Introduced in InferKit 0.4.0.

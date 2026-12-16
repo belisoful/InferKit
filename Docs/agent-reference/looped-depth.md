@@ -1,0 +1,101 @@
+# Looped depth
+
+Looped depth (recurrent depth) runs a block of a model's layers more than once per token. The extra
+passes spend compute without adding weights. This note holds InferKit's design and the per-modality
+recommendations. The concept specification of `jasontitus/loopedqwen` is `looped-depth-features.md`
+(clean room: that file is the only input from the repository).
+
+## Sources
+
+- `looped-depth-features.md`: the retrofit approach. A frozen decoder gains a trained bridge adapter;
+  the core block runs T times.
+- Video "Can a Looped 4B Model Beat a 27B?" (Kevin Unk Ai, 2026-12-15): NVIDIA's natively looped
+  Dory 1.0 4B, its loop setting, last-loop caching, and creator measurements.
+- Hugging Face API, 2026-12-15: the release configurations below.
+
+## Two routes to a loop count
+
+| Route | What the loop count means | Training | Evidence |
+|---|---|---|---|
+| Natively looped release | The model was pretrained to run its shared block 1 to T times | None in InferKit | The releases' own tables |
+| Retrofit on a shipped decoder | A frozen model with a trained bridge between passes | A bridge adapter per base model | loopedqwen: robust token compression; accuracy at parity in its controlled study |
+
+Plain repetition of layers with no bridge is a third possibility. Nothing measures it, and the
+retrofit's own design needed a trained bridge to stay stable at T ≥ 3. InferKit measures it as a
+baseline and ships it on a model only where it measures as a gain.
+
+## Natively looped releases
+
+| Release | License | Structure (config.json) | Loop setting |
+|---|---|---|---|
+| `nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16` (`dory`) | OpenMDW 1.1 | 72 entries in `layer_types` (attention and MLP alternate): 16 input, 40 recurrent, 16 output; sliding window 1024 and full attention; normalized-GPT (`ngpt_alpha_init`) | `n_recurrent_loops` (2 by default, 1–4), `recurrent_kv_cache_mode` (`per_loop` or last-loop) |
+| `ByteDance/Ouro-1.4B`, `-2.6B`, and the `-Thinking` releases (`ouro`) | Apache 2.0 | 48 full-attention layers on the 2.6B, the whole stack looped | `total_ut_steps` 4, `early_exit_threshold` 1.0 |
+| `tomg-group-umd/huginn-0125` (`huginn_raven`) | Apache 2.0 | 2 prelude, 4 recurrent, 2 coda layers; linear input injection | `mean_recurrence` 32 |
+
+Video claims for Dory (NVIDIA's table and one creator's measurements on a 16 GB Mac mini):
+
+- The original input is fed back on every loop. Most of the gain comes from the second loop; NVIDIA
+  recommends 2 loops.
+- Looping raises reasoning scores, not knowledge scores (the general-knowledge score stays flat
+  across loop counts).
+- At 32k context the cache took 1.4 / 2.1 / 3.6 GB at 1 / 2 / 4 loops per-loop, and a flat 1.4 GB
+  with last-loop caching.
+- Decode speed 26 / 18 / 15 / 11.6 tok/s at 1–4 loops (Q5_K_M, llama.cpp).
+- Four loops write 1.3–2.5× fewer tokens on agentic suites, yet one math run took 51 minutes
+  against 28.
+- The model failed to close its thinking on 10–16% of prompts.
+
+## Shared runtime design (proposed)
+
+One configuration serves both routes, so a natively looped port and a retrofit expose the same
+option and the same cache behavior.
+
+- `NFKMLXLoopedDepth` (Swift configuration): the prelude, core, and coda layer ranges; the pass
+  count T; the cache mode; the extrapolation (ω and reference pass); the thinking window; the
+  halting rule.
+- Request keys on `NFKMLXGenerationParameterKey`, for Objective-C:
+  - `loopCount` (`NSNumber` integer, 1 to the model's maximum). 1 runs the stock depth.
+  - `loopCacheMode` (`"per-loop"` or `"last-loop"`).
+  - `loopExtrapolation` (`NSNumber` float ω, 0 by default).
+  - `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before
+    the pass count drops to 1; absent, every token).
+- A catalog option on each model that admits looping, with its range and its recommended default.
+- Memory facts: a per-pass cache term in the catalog and the fit predicate, so a loop count that
+  does not fit a machine is refused before the load.
+- Prompt-cache keys carry the pass count, the cache mode, and the adapter identity.
+
+Upgrades over the retrofit's design (each traced in `looped-depth-features.md`):
+
+- **Last-loop caching** (from Dory). One cache per layer, the final pass's keys and values. The
+  cache stays at one-pass size at any T, and the pass count can change per token with no re-prefill.
+  This makes windowed depth (F19) and halting (F17) work in place.
+- **Thinking gate from the generation loop.** The reasoning span is already tracked
+  (`NFKMLXReasoningFormat`); the depth window and the extrapolation read it.
+- **Smooth pass conditioning** (F6) in place of per-pass tables, for a pass count beyond training.
+- **Bridge first, LoRA second** (F5, F12), with RMS-matched deltas.
+- **The d=1 control** (F11) ships with every retrofit, so a loop gain is told apart from an
+  adapter gain.
+- **A measured core range** per model rather than the middle quarter by assumption (F1).
+- **A higher-precision core** under quantization as a precision-ladder rung (F18), measured.
+
+## Recommendations by modality
+
+| Modality | Recommendation | Reason |
+|---|---|---|
+| Reasoning decoders | Yes. Natively looped ports first, retrofit second | All the evidence is here: native releases gain on reasoning suites, and the retrofit compresses thinking tokens |
+| Non-reasoning decoders | The option exists at T=1; no default above 1 | The retrofit's extrapolation hurt direct-answer output; gains concentrate in reasoning |
+| Vision-language models | Through the language tower, after measurement | The loop sits after the image splice; image-token positions loop too, which costs compute |
+| Diffusion and DiT image models | No | The denoising step count already spends test-time compute; a looped block shifts the features the sampler was trained on, with no evidence of gain |
+| Decoders inside image pipelines (prompt upsampling, text encoders) | No | A text encoder's features condition a frozen DiT; changing them is a distribution shift |
+| Autoregressive speech and music decoders | Experimental only, after measurement | Structurally compatible; no evidence; codec tokens are not reasoning, and quality needs an objective speech metric |
+| Speech recognition decoders | No | Short, acoustically grounded decoding; no reasoning phase |
+
+## Retrofit targets in InferKit
+
+- `NFKMLXHybridLanguage` ships Qwen3.8-27B, the retrofit's primary base, and Qwen3.5 2B and 4B.
+  The published bridge `sliderforthewin/Looped-Qwen3.8-27B` (MIT) loads only after a second
+  reading-side pass documents its tensor layout. The 27B trains nowhere on a 32 GB machine (the
+  retrofit's training peaked at 62–70 GB), so local training starts on Qwen3.5 2B and 4B.
+- Qwen3.8-Flash-Next (`qwen4-exp`) is the retrofit's untrained infrastructure target.
+- `NFKMLXLanguageNet` holds the shared dense loop (`hiddenStates`), where the core repeats and the
+  cache gains per-pass slots or last-loop reuse. The hybrid and Gemma stacks have their own loops.

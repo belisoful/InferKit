@@ -60,6 +60,12 @@ file listed here, never back into `AGENTS.md` / `CLAUDE.md`. The Documentation S
 - [mlx-customization-ledger.md](mlx-customization-ledger.md) — every model's customization outcome,
   level, and reachability, with the reference file that decides each unsettled row. Read a model's
   row before picking it up; update it when a recipe ships.
+- [looped-depth.md](looped-depth.md) — looped (recurrent) depth: the natively looped releases, the
+  retrofit route, the shared loop-count runtime design, and the per-modality recommendations.
+  [looped-depth-features.md](looped-depth-features.md) is the clean-room concept specification of
+  `jasontitus/loopedqwen`, the only input taken from that repository, and
+  [looped-depth-adapter-layout.md](looped-depth-adapter-layout.md) holds the interface facts of its
+  published Qwen3.8-27B bridge.
 
 ### Model classes
 

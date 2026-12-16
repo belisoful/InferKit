@@ -45,6 +45,8 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
     let window: Int?
     let quantization: NFKMLXKeyValueCache.Quantization?
     let adapterStrengths: [Float]?
+    /// The looped depth the cache's slots are laid out for, nil for the stock stack.
+    let loopedDepth: NFKMLXLoopedDepth?
     private(set) var cache: NFKMLXHybridCache
     /// The token ids the cache holds positions for, in order.
     private(set) var tokens: [Int] = []
@@ -55,21 +57,27 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
     private let attentionLayers: [Int]
 
     init(configuration: NFKMLXHybridConfiguration, window: Int?, quantization: NFKMLXKeyValueCache.Quantization?,
-         adapterStrengths: [Float]?) {
+         adapterStrengths: [Float]?, loopedDepth: NFKMLXLoopedDepth? = nil) {
         self.configuration = configuration
         self.window = window
         self.quantization = quantization
         self.adapterStrengths = adapterStrengths
-        cache = NFKMLXHybridCache(configuration: configuration, window: window, quantization: quantization)
-        attentionLayers = configuration.layerTypes.indices.filter { configuration.layerTypes[$0] == .fullAttention }
+        self.loopedDepth = loopedDepth
+        cache = NFKMLXHybridCache(configuration: configuration, window: window, quantization: quantization,
+                                  loopedDepth: loopedDepth)
+        let slotLayers = loopedDepth?.slotLayers(layerCount: configuration.layerCount)
+            ?? Array(0 ..< configuration.layerCount)
+        attentionLayers = slotLayers.indices.filter { configuration.layerTypes[slotLayers[$0]] == .fullAttention }
     }
 
     /// The bytes the live cache and the snapshots occupy.
     var allocatedBytes: Int { cache.allocatedBytes + snapshots.reduce(0) { $0 + $1.bytes } }
 
     /// Whether the conversation was built for a run's window, cache quantization, and adapter strengths.
-    func matches(window: Int?, quantization: NFKMLXKeyValueCache.Quantization?, adapterStrengths: [Float]?) -> Bool {
+    func matches(window: Int?, quantization: NFKMLXKeyValueCache.Quantization?, adapterStrengths: [Float]?,
+                 loopedDepth: NFKMLXLoopedDepth? = nil) -> Bool {
         self.window == window && self.quantization == quantization && self.adapterStrengths == adapterStrengths
+            && self.loopedDepth == loopedDepth
     }
 
     /// How many leading tokens `prompt` shares with the held ones, at most one short of the prompt, so at
@@ -139,7 +147,8 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
 
     /// Empties the cache, the tokens, and the snapshots.
     func reset() {
-        cache = NFKMLXHybridCache(configuration: configuration, window: window, quantization: quantization)
+        cache = NFKMLXHybridCache(configuration: configuration, window: window, quantization: quantization,
+                                  loopedDepth: loopedDepth)
         tokens = []
         snapshots = []
     }
@@ -184,15 +193,22 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
     /// The options a conversation was built for, as ``NFKMLXConversationSpill`` compares them before reading
     /// a file.
     var optionsSignature: String {
-        Self.optionsSignature(window: window, quantization: quantization, adapterStrengths: adapterStrengths)
+        Self.optionsSignature(window: window, quantization: quantization, adapterStrengths: adapterStrengths,
+                              loopedDepth: loopedDepth)
     }
 
     static func optionsSignature(window: Int?, quantization: NFKMLXKeyValueCache.Quantization?,
-                                 adapterStrengths: [Float]?) -> String {
+                                 adapterStrengths: [Float]?, loopedDepth: NFKMLXLoopedDepth? = nil) -> String {
         let span = window.map { String($0) } ?? "-"
         let packing = quantization.map { "\($0.bits):\($0.groupSize):\($0.groupsKeysAlongTheSequence)" } ?? "-"
         let strengths = adapterStrengths.map { values in values.map { String($0) }.joined(separator: ",") } ?? "-"
-        return "\(span)|\(packing)|\(strengths)"
+        // A stock signature keeps its earlier form, so conversations spilled before looped depth still read.
+        guard let depth = loopedDepth else {
+            return "\(span)|\(packing)|\(strengths)"
+        }
+        let loop = "\(depth.core.lowerBound)-\(depth.core.upperBound)x\(depth.passes):\(depth.cacheMode.rawValue):"
+            + "\(depth.extrapolation):\(depth.extrapolationReference.rawValue)"
+        return "\(span)|\(packing)|\(strengths)|\(loop)"
     }
 
     /// Writes the live cache and the snapshots to a safetensors file. The token ids are written beside it by
@@ -219,15 +235,17 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
     /// Reads a conversation ``save(to:)`` wrote with `tokens`, or nil where the file holds another format or
     /// was built for other options.
     static func load(from url: URL, tokens: [Int], configuration: NFKMLXHybridConfiguration, window: Int?,
-                     quantization: NFKMLXKeyValueCache.Quantization?, adapterStrengths: [Float]?) throws -> NFKMLXHybridConversation? {
+                     quantization: NFKMLXKeyValueCache.Quantization?, adapterStrengths: [Float]?,
+                     loopedDepth: NFKMLXLoopedDepth? = nil) throws -> NFKMLXHybridConversation? {
         let (arrays, metadata) = try loadArraysAndMetadata(url: url)
         guard metadata[formatKey] == formatVersion,
-              metadata["options"] == optionsSignature(window: window, quantization: quantization, adapterStrengths: adapterStrengths),
+              metadata["options"] == optionsSignature(window: window, quantization: quantization, adapterStrengths: adapterStrengths,
+                                                      loopedDepth: loopedDepth),
               arrays["token_count"].map({ Int($0.item(Int32.self)) }) == tokens.count else {
             return nil
         }
         let restored = NFKMLXHybridConversation(configuration: configuration, window: window, quantization: quantization,
-                                                adapterStrengths: adapterStrengths)
+                                                adapterStrengths: adapterStrengths, loopedDepth: loopedDepth)
         restored.cache.attention.restore(arrays: arrays, offset: tokens.count,
                                          storedDType: NFKMLXConversationSpill.dtype(named: metadata["dtype"] ?? "float32"))
         for (index, slot) in restored.cache.linear.enumerated() {

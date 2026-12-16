@@ -201,8 +201,10 @@ final class NFKHybridAttention: Module {
     }
 
     /// The layer over `x` after the positions `cache` holds, its keys and values appended to the cache's
-    /// `layer` slot; without a cache, the positions start at 0.
-    func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXKeyValueCache?, layer: Int) -> MLXArray {
+    /// `layer` slot, or only read beside the slot's where `keepsCache` is false; without a cache, the positions
+    /// start at 0.
+    func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXKeyValueCache?, layer: Int,
+                        keepsCache: Bool = true) -> MLXArray {
         let c = configuration
         let (batch, length) = (x.shape[0], x.shape[1])
         let width = c.headCount * c.headDimensions
@@ -248,7 +250,9 @@ final class NFKHybridAttention: Module {
             keys = rope(keys, offset: offset)
         }
         if let cache {
-            (keys, values) = cache.update(layer: layer, keys: keys, values: values)
+            (keys, values) = keepsCache
+                ? cache.update(layer: layer, keys: keys, values: values)
+                : cache.peek(slot: layer, keys: keys, values: values)
         }
 
         // A `.checkpoint`-precision load makes this a bf16 module, and the fused attention refuses
@@ -509,8 +513,10 @@ final class NFKHybridBlock: Module {
     /// `compiles` is set, a linear-attention layer runs one position whose cache holds a state through its
     /// compiled step, which fuses the step's elementwise operations; the weights must stay in place, so a
     /// streamed layer does not compile.
+    /// `layer` is the cache slot the layer reads; where `keepsCache` is false the layer attends through the slot
+    /// and leaves it as it was, a looped core pass under ``NFKMLXLoopCacheMode/lastLoop``.
     func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXHybridCache?, layer: Int,
-                        compiles: Bool = false) -> MLXArray {
+                        compiles: Bool = false, keepsCache: Bool = true) -> MLXArray {
         if compiles, x.dim(1) == 1, linearAttention != nil, let slot = cache?.linear[layer],
            let convolutionInputs = slot.convolutionInputs, let state = slot.state {
             let step = compiledStep.step ?? {
@@ -525,16 +531,19 @@ final class NFKHybridBlock: Module {
                 return made
             }()
             let outputs = step([x, convolutionInputs, state])
-            slot.convolutionInputs = outputs[1]
-            slot.state = outputs[2]
+            if keepsCache {
+                slot.convolutionInputs = outputs[1]
+                slot.state = outputs[2]
+            }
             return outputs[0]
         }
         let normalized = inputNorm(x)
         let mixed: MLXArray
         if let attention {
-            mixed = attention(normalized, mask: mask, cache: cache?.attention, layer: layer)
+            mixed = attention(normalized, mask: mask, cache: cache?.attention, layer: layer, keepsCache: keepsCache)
         } else if let linearAttention {
-            mixed = linearAttention(normalized, cache: cache?.linear[layer])
+            let slot = cache?.linear[layer]
+            mixed = linearAttention(normalized, cache: keepsCache ? slot : slot?.scratch())
         } else {
             mixed = normalized
         }
@@ -586,6 +595,42 @@ public final class NFKMLXHybridLanguageNet: Module {
     /// so a cached pass runs uncompiled.
     var holdsAdapters = false
 
+    /// The looped depth every pass runs at, or nil for the stock stack. A cache made for one depth serves only
+    /// that depth. Introduced in InferKit 0.4.0.
+    public internal(set) var loopedDepth: NFKMLXLoopedDepth?
+
+    /// The trained state carried between core passes, or nil to start each pass from the previous one's output.
+    var loopBridge: NFKMLXLoopBridge?
+
+    /// Sets the looped depth, or nil for the stock stack, after checking it against the stack's layers and its
+    /// repeating pattern of linear and full attention. Introduced in InferKit 0.4.0.
+    public func setLoopedDepth(_ depth: NFKMLXLoopedDepth?) throws {
+        try depth?.validate(layerCount: configuration.layerCount, period: configuration.layerPatternPeriod)
+        loopedDepth = depth
+    }
+
+    /// The looped depth a pass runs at, nil where none is set or it runs a single pass: what a cache for this
+    /// decoder is made for.
+    var activeLoopedDepth: NFKMLXLoopedDepth? { loopedDepth?.isLooped == true ? loopedDepth : nil }
+
+    /// The stack's pass over `input`, each layer through `run`, at the looped depth where one is set.
+    private func stack(_ input: MLXArray,
+                       _ run: (_ index: Int, _ slot: Int, _ keepsCache: Bool, _ hidden: MLXArray) -> MLXArray?)
+        -> MLXArray {
+        let layerCount = configuration.layerCount
+        guard let depth = activeLoopedDepth else {
+            var hidden = input
+            for index in 0 ..< layerCount {
+                hidden = run(index, index, true, hidden) ?? hidden
+            }
+            return hidden
+        }
+        return depth.run(input, layerCount: layerCount, bridge: loopBridge) { index, pass, hidden in
+            run(index, depth.slot(layer: index, pass: pass, layerCount: layerCount),
+                !depth.core.contains(index) || depth.keepsCache(pass: pass), hidden)
+        }
+    }
+
     /// Throws the first failed read of a streamed layer. Every pass after a failed read skips every
     /// layer, so a caller holding a streamed decoder checks after each pass. Nothing is thrown where
     /// every layer is held. Introduced in InferKit 0.4.0.
@@ -620,14 +665,14 @@ public final class NFKMLXHybridLanguageNet: Module {
         var hidden = model.embedTokens(tokens)
         let mask: MLXArray? = length > 1
             ? NFKMLXLanguageNet.causalMask(length, offset: cache.maskCacheLength) : nil
-        for (index, layer) in model.layers.enumerated() {
-            guard let next = NFKMLXLayerStream.run(layerStream, layer: layer, index: index,
-                                                   { layer(hidden, mask: mask, cache: cache, layer: index,
-                                                           compiles: layerStream == nil && !holdsAdapters) },
-                                                   keeping: { [$0] }) else {
-                continue
-            }
-            hidden = next
+        precondition(cache.loopedDepth == activeLoopedDepth, "a cache serves the looped depth it was made for")
+        let compiles = layerStream == nil && !holdsAdapters
+        hidden = stack(hidden) { index, slot, keepsCache, input in
+            let layer = model.layers[index]
+            return NFKMLXLayerStream.run(layerStream, layer: layer, index: index,
+                                         { layer(input, mask: mask, cache: cache, layer: slot, compiles: compiles,
+                                                 keepsCache: keepsCache) },
+                                         keeping: { [$0] })
         }
         cache.attention.advance(by: length)
         let last = model.norm(hidden[0..., (length - 1)...])
@@ -730,14 +775,18 @@ public final class NFKMLXHybridLanguageNet: Module {
         trace?.append(hidden)
         let length = tokens.shape[1]
         let mask: MLXArray? = attention == .causal && length > 1 ? NFKMLXLanguageNet.causalMask(length, offset: 0) : nil
-        for (index, layer) in model.layers.enumerated() {
-            guard let next = NFKMLXLayerStream.run(layerStream, layer: layer, index: index, { layer(hidden, mask: mask) },
-                                                   keeping: { [$0] }) else {
-                continue
+        var visited = [MLXArray]()
+        let records = trace != nil
+        hidden = stack(hidden) { index, _, _, input in
+            let layer = model.layers[index]
+            let output = NFKMLXLayerStream.run(layerStream, layer: layer, index: index, { layer(input, mask: mask) },
+                                               keeping: { [$0] })
+            if records, let output {
+                visited.append(output)
             }
-            hidden = next
-            trace?.append(hidden)
+            return output
         }
+        trace?.append(contentsOf: visited)
         hidden = model.norm(hidden)
         if trace != nil {
             trace![trace!.count - 1] = hidden
@@ -754,6 +803,15 @@ final class NFKMLXHybridLinearCache {
     var convolutionInputs: MLXArray?
     /// `[batch, value heads, key width, value width]` in float32, the state after the last position.
     var state: MLXArray?
+
+    /// A cache holding the same inputs and state, which a pass that keeps nothing advances in place of this one.
+    /// A layer replaces both arrays rather than writing into them, so this one is left as it was.
+    func scratch() -> NFKMLXHybridLinearCache {
+        let copy = NFKMLXHybridLinearCache()
+        copy.convolutionInputs = convolutionInputs
+        copy.state = state
+        return copy
+    }
 }
 
 /// The caches of one generation over a hybrid decoder, so each pass runs only its new positions: the
@@ -768,12 +826,18 @@ final class NFKMLXHybridCache {
     /// The first full-attention layer, whose slot states how many keys a pass attends to.
     private let firstAttentionLayer: Int?
 
+    /// The depth the slots were laid out for: a ``NFKMLXLoopCacheMode/perLoop`` depth adds a slot per core layer
+    /// for each extra pass. Nil for the stock stack.
+    let loopedDepth: NFKMLXLoopedDepth?
+
     init(configuration: NFKMLXHybridConfiguration, window: Int? = nil,
-         quantization: NFKMLXKeyValueCache.Quantization? = nil) {
-        attention = NFKMLXKeyValueCache(layerCount: configuration.layerCount, window: window,
-                                        quantization: quantization)
-        linear = configuration.layerTypes.map { $0 == .linearAttention ? NFKMLXHybridLinearCache() : nil }
+         quantization: NFKMLXKeyValueCache.Quantization? = nil, loopedDepth: NFKMLXLoopedDepth? = nil) {
+        let slotLayers = loopedDepth?.slotLayers(layerCount: configuration.layerCount)
+            ?? Array(0 ..< configuration.layerCount)
+        attention = NFKMLXKeyValueCache(layerCount: slotLayers.count, window: window, quantization: quantization)
+        linear = slotLayers.map { configuration.layerTypes[$0] == .linearAttention ? NFKMLXHybridLinearCache() : nil }
         firstAttentionLayer = configuration.layerTypes.firstIndex(of: .fullAttention)
+        self.loopedDepth = loopedDepth
     }
 
     /// The positions the cache has seen.
@@ -1325,5 +1389,15 @@ public final class NFKMLXHybridLanguage: NSObject {
             }
             return try backend(directoryURL: url)
         }
+    }
+}
+
+extension NFKMLXHybridConfiguration {
+    /// The length of the stack's repeating pattern of layer kinds: 4 for three linear-attention layers then one
+    /// full-attention layer. A looped core starts and ends on it.
+    var layerPatternPeriod: Int {
+        (1 ... Swift.max(1, layerTypes.count)).first { period in
+            layerTypes.indices.allSatisfy { layerTypes[$0] == layerTypes[$0 % period] }
+        } ?? layerTypes.count
     }
 }
