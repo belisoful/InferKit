@@ -78,9 +78,9 @@ enum NFKMLXResembleChunks {
     static func offset(_ first: [Float], _ second: [Float], sampleRate: Int) -> Int {
         guard first.count == second.count, !first.isEmpty else { return 0 }
         let hop = sampleRate / 200
-        let a = MLXFFT.fft(logMel(first, sampleRate: sampleRate, hop: hop), axis: 1)
-        let b = MLXFFT.fft(logMel(second, sampleRate: sampleRate, hop: hop), axis: 1)
-        let correlation = MLXFFT.ifft(a * conjugate(b), axis: 1).abs().mean(axis: 0)        // [frames]
+        let spectra = MLXFFT.fft(logMel(MLXArray(first + second, [2, first.count]), sampleRate: sampleRate, hop: hop),
+                                 axis: 2)
+        let correlation = MLXFFT.ifft(spectra[0] * conjugate(spectra[1]), axis: 1).abs().mean(axis: 0)   // [frames]
         let frames = correlation.dim(0)
         var best = correlation.argMax().item(Int.self)
         if best > frames / 2 {
@@ -89,16 +89,16 @@ enum NFKMLXResembleChunks {
         return -best * hop
     }
 
-    /// torchaudio's `MelSpectrogram(n_mels=80, f_max=sr // 2)` at a window of four hops, then `log1p`:
-    /// `[80, frames]`.
-    private static func logMel(_ samples: [Float], sampleRate: Int, hop: Int) -> MLXArray {
+    /// torchaudio's `MelSpectrogram(n_mels=80, f_max=sr // 2)` at a window of four hops, then `log1p`, over
+    /// clips `[clips, samples]`: `[clips, 80, frames]`.
+    private static func logMel(_ clips: MLXArray, sampleRate: Int, hop: Int) -> MLXArray {
         let window = hop * 4
         var size = 1
         while size < window {
             size *= 2
         }
         let stft = NFKMLXComplexSTFT(nFFT: size, hop: hop, winLength: window)
-        let magnitude = stft.transform(MLXArray(samples, [1, samples.count])).magnitude[0]   // [bins, frames]
+        let magnitude = stft.transform(clips).magnitude                    // [clips, bins, frames]
         let filters = htkFilters(bins: size / 2 + 1, bands: 80, maximum: Double(sampleRate / 2))
         return log1p(matmul(filters, magnitude.square()))
     }

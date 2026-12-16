@@ -79,8 +79,8 @@ final class NFKMLXDemucsTests: XCTestCase {
     // separation of those channels, which the file's mono mix does not give.
     func testAStereoFileIsSeparatedFromItsOwnChannels() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try Self.stereoWave(frames: 128, sampleRate: 44100)
-        let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
+        let (wave, channels) = try Self.stereoWave(frames: 32, sampleRate: 44100)
+        let net = NFKMLXDemucs.makeNet(Self.singleRecurrentLayerConfiguration())
         let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
         let stereo = NFKMLXDemucsBackend.separate(channels, net: net)
@@ -103,8 +103,8 @@ final class NFKMLXDemucsTests: XCTestCase {
     // Each stem file holds the network's separation of the resampled channels, at 44.1 kHz.
     func testAFileAtAnotherRateIsResampledToTheModelsRate() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try Self.stereoWave(frames: 128, sampleRate: 22050)
-        let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
+        let (wave, channels) = try Self.stereoWave(frames: 64, sampleRate: 22050)
+        let net = NFKMLXDemucs.makeNet(Self.singleRecurrentLayerConfiguration())
         XCTAssertEqual(net.configuration.sampleRate, 44100)
         let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
@@ -115,7 +115,7 @@ final class NFKMLXDemucsTests: XCTestCase {
             let url = try XCTUnwrap(stem.fileURL)
             defer { try? FileManager.default.removeItem(at: url) }
             XCTAssertEqual(stem.sampleRate, 44100)
-            XCTAssertEqual(stem.durationSeconds, 128.0 / 22050, accuracy: 0.001)
+            XCTAssertEqual(stem.durationSeconds, 64.0 / 22050, accuracy: 0.001)
             let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
             let expected = stems.interleaved(source: index)
             XCTAssertLessThan(Self.worstDifference(written, expected), 2.0 / 32767, name)
@@ -126,17 +126,17 @@ final class NFKMLXDemucsTests: XCTestCase {
     // stems. The network on the mix as given is a different separation.
     func testTheBackendSeparatesTheStandardizedMix() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try Self.stereoWave(frames: 128, sampleRate: 44100)
-        let net = NFKMLXDemucs.makeNet(Self.tinyConfiguration())
+        let (wave, channels) = try Self.stereoWave(frames: 32, sampleRate: 44100)
+        let net = NFKMLXDemucs.makeNet(Self.singleRecurrentLayerConfiguration())
         let result = try NFKMLXDemucsBackend(net: net).runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
 
         let (mean, deviation) = NFKMLXDemucsTrack.statistics(channels)
         let standardized = channels.map { channel in channel.map { ($0 - mean) / deviation } }
-        let length = net.validLength(128)
-        let input = NFKMLXDemucsTrack.padded(standardized, offset: 0, chunkLength: 128, to: length)
-        let estimate = NFKMLXDemucsTrack.centerTrimmed(net.estimateStems(MLXArray(input, [2, length])), to: 128)
+        let length = net.validLength(32)
+        let input = NFKMLXDemucsTrack.padded(standardized, offset: 0, chunkLength: 32, to: length)
+        let estimate = NFKMLXDemucsTrack.centerTrimmed(net.estimateStems(MLXArray(input, [2, length])), to: 32)
         let restored = estimate * deviation + mean
-        let unstandardized = net.separate(MLXArray(NFKMLXWaveFile.interleaved(channels), [128, 2]))[0]
+        let unstandardized = net.separate(MLXArray(NFKMLXWaveFile.interleaved(channels), [32, 2]))[0]
         eval(restored, unstandardized)
         for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
             let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
@@ -215,6 +215,14 @@ final class NFKMLXDemucsTests: XCTestCase {
         var configuration = NFKMLXDemucsConfiguration()
         configuration.baseChannels = 8
         configuration.depth = 2
+        return configuration
+    }
+
+    /// ``tinyConfiguration()`` with one bidirectional recurrent layer, whose steps run one at a time, for the
+    /// tests that separate a track several times.
+    static func singleRecurrentLayerConfiguration() -> NFKMLXDemucsConfiguration {
+        var configuration = tinyConfiguration()
+        configuration.lstmLayers = 1
         return configuration
     }
 

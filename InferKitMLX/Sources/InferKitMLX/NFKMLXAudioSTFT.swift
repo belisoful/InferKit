@@ -96,7 +96,7 @@ struct NFKMLXComplexSTFT {
         return MLX.padded(signal, widths: [IntOrPair((0, 0)), IntOrPair((0, missing))], mode: .constant)
     }
 
-    /// `[1, L]` → magnitude and phase, each `[1, nFFT/2 + 1, frames]`. Center-padded by `nFFT/2`. A
+    /// `[B, L]` → magnitude and phase, each `[B, nFFT/2 + 1, frames]`. Center-padded by `nFFT/2`. A
     /// signal shorter than ``minimumLength`` is extended with zeros to it.
     func transform(_ signal: MLXArray) -> (magnitude: MLXArray, phase: MLXArray) {
         let padded = framingSource(signal)
@@ -106,10 +106,10 @@ struct NFKMLXComplexSTFT {
         for f in 0 ..< frames {
             for k in 0 ..< nFFT { gather.append(Int32(f * hop + k)) }
         }
-        return transform(frames: take(padded, MLXArray(gather), axis: 1).reshaped([1, frames, nFFT]))
+        return transform(frames: take(padded, MLXArray(gather), axis: 1).reshaped([signal.dim(0), frames, nFFT]))
     }
 
-    /// Unwindowed frames `[1, frames, nFFT]` → magnitude and phase, each `[1, nFFT/2 + 1, frames]`. A
+    /// Unwindowed frames `[B, frames, nFFT]` → magnitude and phase, each `[B, nFFT/2 + 1, frames]`. A
     /// stream frames its samples itself and transforms the frames each unit completes.
     func transform(frames: MLXArray) -> (magnitude: MLXArray, phase: MLXArray) {
         let framed = frames * window.reshaped([1, 1, nFFT])

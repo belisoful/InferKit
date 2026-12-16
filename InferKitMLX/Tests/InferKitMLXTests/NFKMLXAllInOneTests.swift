@@ -269,7 +269,7 @@ final class NFKMLXAllInOneTests: XCTestCase {
     // order the model reads them: bass, drums, other, vocals.
     func testAMixtureIsSeparatedFromItsOwnChannels() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 3000, sampleRate: 44100)
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 300, sampleRate: 44100)
         let configuration = NFKMLXHTDemucsTests.segmentedConfiguration()
         let separator = NFKMLXHTDemucs.makeNet(configuration)
         let clip = try XCTUnwrap(NFKMLXWaveFile.readChannels(wave))
@@ -292,7 +292,7 @@ final class NFKMLXAllInOneTests: XCTestCase {
     // reference's `demucs.separate` separates a track. The network over the whole mixture as given differs.
     func testAMixtureIsSeparatedInStandardizedSegments() throws {
         try requireMLXRuntime()
-        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 5000, sampleRate: 44100)
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 700, sampleRate: 44100)
         let configuration = NFKMLXHTDemucsTests.segmentedConfiguration()
         let separator = NFKMLXHTDemucs.makeNet(configuration)
         let stems = try NFKMLXAllInOneBackend.separate(try XCTUnwrap(NFKMLXWaveFile.readChannels(wave)), with: separator, to: 44100)
@@ -302,11 +302,11 @@ final class NFKMLXAllInOneTests: XCTestCase {
             forwards.append(mix.dim(1))
             return separator.separate(mix, padsToTrainingSegment: false)
         }
-        XCTAssertEqual(forwards, [4096, 4096], "segments start at 0 and 3072")
-        let whole = separator.separate(MLXArray(channels[0] + channels[1], [2, 5000]), padsToTrainingSegment: false)
+        XCTAssertEqual(forwards, [512, 512], "segments start at 0 and 384")
+        let whole = separator.separate(MLXArray(channels[0] + channels[1], [2, 700]), padsToTrainingSegment: false)
         eval(whole)
         for (stem, source) in zip(stems, [1, 0, 2, 3]) {
-            XCTAssertEqual(stem.count, 5000)
+            XCTAssertEqual(stem.count, 700)
             XCTAssertEqual(stem, expected.mono(source: source), "source \(source)")
             XCTAssertNotEqual(stem, whole[source].mean(axis: 0).asArray(Float.self), "source \(source) is not one pass")
         }

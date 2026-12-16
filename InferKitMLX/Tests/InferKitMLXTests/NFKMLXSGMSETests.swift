@@ -65,6 +65,13 @@ final class NFKMLXSGMSETests: XCTestCase {
                                  attentionResolutions: [8], imageSize: 16)
     }
 
+    /// One resolution of one residual block over a 64-point transform, sampled in one reverse step. The
+    /// middle attention runs over the whole 33-bin spectrogram.
+    static func singleLevelConfig() -> NFKMLXSGMSEConfiguration {
+        NFKMLXSGMSEConfiguration(reverseSteps: 1, fftSize: 64, hopSize: 16, baseChannels: 8, channelMultipliers: [1],
+                                 residualBlocks: 1, attentionResolutions: [])
+    }
+
     /// The score net produces a finite `[B, F, T, 2]` score for a `[B, F, T, 4]` packed input.
     func testTheScoreNetProducesFiniteOutput() throws {
         try requireMLXRuntime()
@@ -107,18 +114,15 @@ final class NFKMLXSGMSETests: XCTestCase {
     }
 
     // The reference inverts to the input's length (`to_audio(sample, T_orig)`). A clip off the hop comes
-    // back at its own length, not at the last whole hop. The small net reads a 16-bin, 8-sample-hop transform.
+    // back at its own length, not at the last whole hop.
     func testTheEnhancedClipKeepsTheInputsLength() throws {
         try requireMLXRuntime()
-        var config = Self.smallConfig()
-        config.reverseSteps = 2
-        config.fftSize = 30
-        config.hopSize = 8
+        let config = Self.singleLevelConfig()
         let net = NFKMLXNCSNppNet(config)
-        let tone = (0 ..< 101).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 16000) }
+        let tone = (0 ..< 300).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 16000) }
         let enhanced = NFKMLXSGMSE.enhance(MLXArray(tone, [1, tone.count]), net: net, config: config)
         eval(enhanced)
-        XCTAssertEqual(enhanced.shape, [1, 101])
+        XCTAssertEqual(enhanced.shape, [1, 300])
         XCTAssertFalse(enhanced.asArray(Float.self).contains { !$0.isFinite })
     }
 

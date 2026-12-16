@@ -98,7 +98,8 @@ final class NFKMLXMPSENetTests: XCTestCase {
     // through the backend's clip path on a narrow network over a 64-point transform.
     func testAClipShorterThanHalfAWindowReturnsAtItsOwnLength() throws {
         try requireMLXRuntime()
-        let config = NFKMLXMPSENetConfiguration(fftSize: 64, hopSize: 16, winSize: 64, denseChannel: 8, tsBlocks: 1, heads: 2)
+        let config = NFKMLXMPSENetConfiguration(fftSize: 64, hopSize: 16, winSize: 64, denseChannel: 8, tsBlocks: 1, heads: 2,
+                                                denseDepth: 1)
         let net = NFKMLXMPSENetFactory.makeNet(config)
         let enhanced = NFKMLXMPSENetBackend.enhanceClip(Self.tone(samples: 20), sampleRate: 16000, net: net, config: config)
         eval(enhanced)

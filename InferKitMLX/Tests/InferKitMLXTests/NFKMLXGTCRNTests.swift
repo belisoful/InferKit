@@ -21,6 +21,11 @@ final class NFKMLXGTCRNTests: XCTestCase {
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
     }
 
+    /// The released network over a 64-point transform, whose frequency recurrence walks 5 bands instead of 33.
+    private static func smallConfiguration() -> NFKMLXGTCRNConfiguration {
+        NFKMLXGTCRNConfiguration(fftSize: 64, hopSize: 32, erbLowBins: 9, erbBands: 8, width: 5)
+    }
+
     private static func tone(samples: Int, hz: Float = 220, sampleRate: Float = 16000) -> [Float] {
         (0 ..< samples).map { 0.5 * sinf(2 * .pi * hz * Float($0) / sampleRate) }
     }
@@ -71,14 +76,15 @@ final class NFKMLXGTCRNTests: XCTestCase {
     // A clip shorter than half a window frames as the clip followed by silence and returns at its own length.
     func testAClipShorterThanHalfAWindowReturnsAtItsOwnLength() throws {
         try requireMLXRuntime()
-        let backend = try NFKMLXGTCRNFactory.backend(weightsURL: nil)
+        let config = Self.smallConfiguration()
+        let backend = NFKMLXGTCRNBackend(net: NFKMLXGTCRNFactory.makeNet(config), config: config, identifier: "gtcrn-test")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("gtcrn-in-\(UUID()).wav")
-        try NFKMLXWaveFile.write(samples: Self.tone(samples: 100), sampleRate: 16000, to: url)
-        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 100.0 / 16000, sampleRate: 16000, channelCount: 1)
+        try NFKMLXWaveFile.write(samples: Self.tone(samples: 10), sampleRate: 16000, to: url)
+        let asset = NFKAudioAsset(fileURL: url, durationSeconds: 10.0 / 16000, sampleRate: 16000, channelCount: 1)
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
         let output = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
         let written = try XCTUnwrap(NFKMLXWaveFile.read(Data(contentsOf: XCTUnwrap(output.fileURL))))
-        XCTAssertEqual(written.samples.count, 100)
+        XCTAssertEqual(written.samples.count, 10)
         XCTAssertTrue(written.samples.allSatisfy(\.isFinite))
     }
 
@@ -86,16 +92,16 @@ final class NFKMLXGTCRNTests: XCTestCase {
     // resampled clip, at 16 kHz and the clip's own duration.
     func testAClipAtAnotherRateIsResampledToTheModelsRate() throws {
         try requireMLXRuntime()
-        let config = NFKMLXGTCRNConfiguration()
+        let config = Self.smallConfiguration()
         let net = NFKMLXGTCRNFactory.makeNet(config)
-        let wave = NFKMLXWaveFile.data(samples: Self.tone(samples: 4800, sampleRate: 48000), sampleRate: 48000)
+        let wave = NFKMLXWaveFile.data(samples: Self.tone(samples: 480, sampleRate: 48000), sampleRate: 48000)
         let result = try NFKMLXGTCRNBackend(net: net, config: config, identifier: "gtcrn-test")
             .runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
         let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
         let url = try XCTUnwrap(asset.fileURL)
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertEqual(asset.sampleRate, 16000)
-        XCTAssertEqual(asset.durationSeconds, 0.1, accuracy: Double(config.hopSize) / 16000)
+        XCTAssertEqual(asset.durationSeconds, 0.01, accuracy: Double(config.hopSize) / 16000)
 
         let matched = NFKMLXAudioRate.matched(try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples, from: 48000, to: 16000)
         let enhanced = NFKMLXGTCRNBackend.enhance(matched, net: net, config: config)

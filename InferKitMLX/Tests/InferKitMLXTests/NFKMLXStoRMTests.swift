@@ -79,18 +79,15 @@ final class NFKMLXStoRMTests: XCTestCase {
     }
 
     // The reference inverts to the input's length (`to_audio(sample, T_orig)`). A clip off the hop comes
-    // back at its own length, not at the last whole hop. The small nets read a 16-bin, 8-sample-hop transform.
+    // back at its own length, not at the last whole hop.
     func testTheEnhancedClipKeepsTheInputsLength() throws {
         try requireMLXRuntime()
-        let base = NFKMLXSGMSEConfiguration(reverseSteps: 2, fftSize: 30, hopSize: 8, baseChannels: 8,
-                                            channelMultipliers: [1, 2], residualBlocks: 2, attentionResolutions: [8],
-                                            imageSize: 16)
-        let config = NFKMLXStoRMConfiguration(base: base, condition: .both)
+        let config = NFKMLXStoRMConfiguration(base: NFKMLXSGMSETests.singleLevelConfig(), condition: .both)
         let net = NFKMLXStoRMNet(config)
-        let tone = (0 ..< 101).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 16000) }
+        let tone = (0 ..< 300).map { 0.4 * sinf(2 * .pi * 180 * Float($0) / 16000) }
         let enhanced = NFKMLXStoRM.enhance(MLXArray(tone, [1, tone.count]), net: net, config: config)
         eval(enhanced)
-        XCTAssertEqual(enhanced.shape, [1, 101])
+        XCTAssertEqual(enhanced.shape, [1, 300])
         XCTAssertFalse(enhanced.asArray(Float.self).contains { !$0.isFinite })
     }
 
