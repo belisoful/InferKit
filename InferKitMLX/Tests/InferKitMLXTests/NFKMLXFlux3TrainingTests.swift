@@ -197,4 +197,52 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         let distilled = NFKMLXFlux3TransformerNet(.tiny)
         XCTAssertThrowsError(try NFKMLXFlux3.fineTune(distilled, examples: { _ in [] }, steps: 1))
     }
+
+    /// Three steps of the reference recipe on the released base transformer (5.55B), over a 512-pixel and a
+    /// 1024-pixel image's latent grid and 160 caption tokens, on the bfloat16 base and a 4-bit one, with each
+    /// build's memory, each step's peak, and each step's time printed.
+    func testFlux3LoRAStepsOnReleasedWeights() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_VAL_FLUX3_KLEIN_BASE_ROOT"], FileManager.default.fileExists(atPath: path) else {
+            throw XCTSkip("set IK_VAL_FLUX3_KLEIN_BASE_ROOT to the base release's directory")
+        }
+        defer { NFKMLXGPU.clearCache() }
+        func gigabytes(_ bytes: Int) -> String { String(format: "%.2f", Double(bytes) / 1e9) }
+        for (bits, sides) in [(nil, [32, 64]), (4, [64])] as [(Int?, [Int])] {
+            let label = bits.map { "flux3-qlora-\($0)bit" } ?? "flux3-lora-bfloat16"
+            NFKMLXGPU.clearCache()
+            NFKMLXGPU.resetPeakMemory()
+            let buildStart = Date()
+            let net = try NFKMLXFlux3.network(directoryURL: URL(fileURLWithPath: path), quantizationBits: bits)
+            print("MEMORY \(label) build: \(String(format: "%.1f", Date().timeIntervalSince(buildStart))) s, active "
+                  + "\(gigabytes(NFKMLXGPU.activeMemory)) GB, peak \(gigabytes(NFKMLXGPU.peakMemory)) GB")
+            fflush(stdout)
+            for side in sides {
+                let example = NFKMLXFlux3TrainingExample(
+                    latents: MLXRandom.normal([side * side, 128], key: MLXRandom.key(1)).asType(.bfloat16),
+                    text: MLXRandom.normal([160, 20480], key: MLXRandom.key(2)).asType(.bfloat16),
+                    height: side, width: side)
+                NFKMLXGPU.resetPeakMemory()
+                var stepStart = Date()
+                var stepSeconds = [Double](), stepPeaks = [Int]()
+                let losses = try NFKMLXFlux3.fineTune(net, examples: { _ in [example] }, steps: 3, seed: 1) { _ in
+                    stepSeconds.append(Date().timeIntervalSince(stepStart))
+                    stepPeaks.append(NFKMLXGPU.peakMemory)
+                    print("MEMORY \(label) \(side * 16)px step \(stepPeaks.count): "
+                          + "\(String(format: "%.1f", stepSeconds.last!)) s, peak \(gigabytes(stepPeaks.last!)) GB")
+                    fflush(stdout)
+                    NFKMLXGPU.resetPeakMemory()
+                    stepStart = Date()
+                    return true
+                }
+                print("MEMORY \(label) \(side * 16)px steps: losses \(losses), seconds "
+                      + "\(stepSeconds.map { String(format: "%.1f", $0) }), peak \(gigabytes(stepPeaks.max() ?? 0)) GB, "
+                      + "trainable \(NFKMLXLoRA.trainableParameterCount(of: net)) parameters")
+                fflush(stdout)
+                XCTAssertEqual(losses.count, 3)
+                XCTAssertTrue(losses.allSatisfy(\.isFinite))
+            }
+            XCTAssertGreaterThan(NFKMLXLoRA.trainableParameterCount(of: net), 0)
+        }
+    }
 }

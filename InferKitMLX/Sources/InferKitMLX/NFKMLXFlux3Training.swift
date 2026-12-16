@@ -114,8 +114,8 @@ extension NFKMLXFlux3 {
     public static let referenceGradientNorm: Float = 1
 
     /// Builds the base release's transformer from its directory, ready to fine-tune. `quantizationBits` packs
-    /// every linear layer after the load, so the adapters train over the packed weights (QLoRA); the release
-    /// loads at its stored bfloat16 first, 11.1 GB.
+    /// every linear layer as it is read, so the adapters train over the packed weights (QLoRA) and the stored
+    /// bfloat16 (11.1 GB) is never held whole.
     ///
     /// - Throws: `NFKMLXError.unsupportedConfiguration` for the distilled release, whose flow map the trainer
     ///   does not train.
@@ -131,12 +131,8 @@ extension NFKMLXFlux3 {
                 "the trainer fine-tunes the base release; the distilled release's flow map takes no LoRA recipe")
         }
         let net = NFKMLXFlux3TransformerNet(configuration)
-        try NFKMLXFlux3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint)
-        if let quantizationBits {
-            try NFKMLXQuantization.quantize(module: net, bits: quantizationBits, groupSize: quantizationGroupSize)
-            eval(net)
-            NFKMLXGPU.clearCache()
-        }
+        try NFKMLXFlux3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint, streamed: [],
+                                                  bits: quantizationBits, groupSize: quantizationGroupSize)
         return net
     }
 
