@@ -3,7 +3,8 @@
 //  InferKitMLXTests
 //
 //  Looped depth on the hybrid decoder: one pass is the stock stack, a per-loop cache reproduces the looped full
-//  sequence, a last-loop cache stays the size of one pass, and a cache peek reads without storing.
+//  sequence, a last-loop cache stays the size of one pass, a cache peek reads without storing, and a request's
+//  loop keys set the depth one run takes.
 //
 
 import XCTest
@@ -171,5 +172,175 @@ final class NFKMLXLoopedDepthTests: XCTestCase {
         eval(pushed)
         XCTAssertLessThan(worst(rms(pushed), rms(last)), 1e-4)
         XCTAssertGreaterThan(worst(pushed, last), 1e-3)
+    }
+
+    // A per-loop conversation written to disk reads back every slot's snapshots, so a prompt that parts from it
+    // resumes from a snapshot as the held conversation does.
+    func testASavedPerLoopConversationResumesAsTheHeldOne() throws {
+        try requireMLXRuntime()
+        let depth = NFKMLXLoopedDepth(core: 4 ..< 8, passes: 2, cacheMode: .perLoop)
+        let net = try loopedNet(passes: 2, cacheMode: .perLoop)
+        let held = NFKMLXHybridConversation(configuration: small, window: nil, quantization: nil, adapterStrengths: nil,
+                                            loopedDepth: depth)
+        let prompt = tokens(150, seed: 4)
+        // A turn starting at 128 places a snapshot there, inside the 140 positions the parted prompt shares.
+        let stops = NFKMLXHybridConversation.snapshotPositions(start: 0, end: prompt.count, turnStart: 128)
+        _ = net.prefill(prompt, cache: held.cache, limit: 64, stops: stops) { _ in held.snapshot() }
+        held.record(prompt)
+        held.snapshot()
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("looped-spill-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("conversation.safetensors")
+        try held.save(to: url)
+        let loaded = try XCTUnwrap(NFKMLXHybridConversation.load(from: url, tokens: prompt, configuration: small,
+                                                                 window: nil, quantization: nil, adapterStrengths: nil,
+                                                                 loopedDepth: depth))
+
+        let parted = Array(prompt[..<140]) + tokens(12, seed: 9)
+        func continued(_ kept: NFKMLXHybridConversation) -> (start: Int, logits: MLXArray) {
+            let start = kept.resume(for: parted)
+            let logits = net.prefill(Array(parted[start...]), cache: kept.cache, limit: 64)
+            eval(logits)
+            return (start, logits)
+        }
+        let fromMemory = continued(held)
+        let fromDisk = continued(loaded)
+        XCTAssertEqual(fromMemory.start, 128)
+        XCTAssertEqual(fromDisk.start, fromMemory.start)
+        XCTAssertLessThan(worst(fromDisk.logits, fromMemory.logits), 1e-5)
+    }
+
+    // MARK: Request keys
+
+    private typealias Key = NFKMLXGenerationParameterKey
+
+    func testTheRequestKeysReplaceTheModelsDepth() throws {
+        let model = NFKMLXLoopedDepth(core: 4 ..< 8, passes: 2)
+        XCTAssertEqual(try NFKMLXLoopedDepth.resolved(parameters: [:], model: model), model)
+        XCTAssertNil(try NFKMLXLoopedDepth.resolved(parameters: [:], model: nil))
+
+        let asked = try NFKMLXLoopedDepth.resolved(
+            parameters: [Key.loopCount: 3, Key.loopCacheMode: "per-loop", Key.loopExtrapolation: 0.5,
+                         Key.loopExtrapolationReference: "first"], model: model)
+        XCTAssertEqual(asked, NFKMLXLoopedDepth(core: 4 ..< 8, passes: 3, cacheMode: .perLoop, extrapolation: 0.5,
+                                                extrapolationReference: .firstPass))
+        let named = try NFKMLXLoopedDepth.resolved(parameters: [Key.loopCount: 2, Key.loopCore: "8-12"], model: nil)
+        XCTAssertEqual(named, NFKMLXLoopedDepth(core: 8 ..< 12, passes: 2))
+        XCTAssertNil(try NFKMLXLoopedDepth.resolved(parameters: [Key.loopCount: 1], model: nil))
+    }
+
+    func testMorePassesWithoutACoreAndMalformedKeysAreRefused() {
+        XCTAssertThrowsError(try NFKMLXLoopedDepth.resolved(parameters: [Key.loopCount: 2], model: nil))
+        let malformed: [[String: Any]] = [
+            [Key.loopCount: 0], [Key.loopCount: 1.5], [Key.loopCount: "2"],
+            [Key.loopCore: "8"], [Key.loopCore: "8-4"], [Key.loopCore: 8],
+            [Key.loopCacheMode: "every-loop"], [Key.loopExtrapolation: Float.nan],
+            [Key.loopExtrapolationReference: "last"],
+        ]
+        for parameters in malformed {
+            XCTAssertThrowsError(try NFKMLXLoopedDepth.resolved(
+                parameters: parameters, model: NFKMLXLoopedDepth(core: 4 ..< 8, passes: 2)), "\(parameters)")
+        }
+    }
+
+    func testTheSignatureIsTheConversationsSuffix() {
+        let depth = NFKMLXLoopedDepth(core: 4 ..< 8, passes: 3, cacheMode: .perLoop, extrapolation: 0.25)
+        XCTAssertEqual(depth.signature, "4-8x3:per-loop:0.25:previous")
+        XCTAssertEqual(NFKMLXHybridConversation.optionsSignature(window: nil, quantization: nil, adapterStrengths: nil,
+                                                                 loopedDepth: depth),
+                       "-|-|-|4-8x3:per-loop:0.25:previous")
+        XCTAssertEqual(NFKMLXHybridConversation.optionsSignature(window: nil, quantization: nil, adapterStrengths: nil),
+                       "-|-|-")
+    }
+
+    func testAPerLoopConversationBudgetsItsExtraSlots() {
+        let stock = NFKMLXHybridConversation.bytes(positions: 1024, configuration: small, quantization: nil,
+                                                   elementBytes: 2)
+        let lastLoop = NFKMLXHybridConversation.bytes(positions: 1024, configuration: small, quantization: nil,
+                                                      elementBytes: 2,
+                                                      loopedDepth: NFKMLXLoopedDepth(core: 4 ..< 8, passes: 3))
+        let perLoop = NFKMLXHybridConversation.bytes(positions: 1024, configuration: small, quantization: nil,
+                                                     elementBytes: 2,
+                                                     loopedDepth: NFKMLXLoopedDepth(core: 4 ..< 8, passes: 3,
+                                                                                    cacheMode: .perLoop))
+        XCTAssertEqual(lastLoop, stock)
+        // The core's four layers are one full-attention layer and three linear ones, and each of the two extra
+        // passes copies them.
+        let attention = 2 * small.keyValueHeadCount * small.headDimensions * 2 * 1024 * 2
+        let states = NFKMLXHybridConversation.stateBytes(configuration: small, elementBytes: 2) / 9 * 3
+        XCTAssertEqual(perLoop - stock, attention + (NFKMLXHybridConversation.keptSnapshots + 1) * 2 * states)
+    }
+
+    func testARunsDepthOverridesTheNets() throws {
+        try requireMLXRuntime()
+        let net = try loopedNet(passes: 2, cacheMode: .lastLoop)
+        let sequence = tokens(40, seed: 3)
+        let looped = fullLastLogits(net, sequence)
+        let stock = NFKMLXLoopRun.$depth.withValue(.some(nil)) { fullLastLogits(net, sequence) }
+        try net.setLoopedDepth(nil)
+        XCTAssertEqual(worst(stock, fullLastLogits(net, sequence)), 0)
+        let asked = NFKMLXLoopRun.$depth.withValue(.some(NFKMLXLoopedDepth(core: 4 ..< 8, passes: 2))) {
+            fullLastLogits(net, sequence)
+        }
+        XCTAssertEqual(worst(asked, looped), 0)
+    }
+
+    // MARK: The backend
+
+    private let template = "{% for m in messages %}<{{ m.role }}>{{ m.content }}\n{% endfor %}"
+        + "{% if add_generation_prompt %}<assistant>{% endif %}"
+
+    private func backend(_ net: NFKMLXHybridLanguageNet) -> NFKMLXDecoderBackend {
+        NFKMLXDecoderBackend(logits: { net($0) }, tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 256),
+                             identifier: "qwen3.5", chatTemplate: template, stopTokens: [], modules: [net],
+                             cached: net.cachedGeneration)
+    }
+
+    private func run(_ backend: NFKMLXDecoderBackend, _ messages: [[String: Any]],
+                     _ parameters: [String: Any] = [:]) throws -> (text: String, cached: Int) {
+        var all: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 6]
+        all.merge(parameters) { $1 }
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputMessages: messages],
+                                                                       parameters: all))
+        let usage = result.output(forKey: NFKOutputUsage) as? [String: Any]
+        return (result.output(forKey: NFKOutputText) as? String ?? "", (usage?[NFKUsageCachedTokens] as? Int) ?? -1)
+    }
+
+    // A request's loop keys run the decoder at the depth set on a net, and a follow-up at the same depth continues
+    // the conversation while one at another depth starts it over.
+    func testALoopRequestRunsAtTheDepthItNames() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXHybridLanguage.makeNet(small)
+        eval(net)
+        let opening: [[String: Any]] = [["role": "system", "content": String(repeating: "Think twice. ", count: 8)],
+                                        ["role": "user", "content": "hi"]]
+        let loopKeys: [String: Any] = [Key.loopCount: 2, Key.loopCore: "4-8"]
+        let served = backend(net)
+        let asked = try run(served, opening, loopKeys)
+
+        try net.setLoopedDepth(NFKMLXLoopedDepth(core: 4 ..< 8, passes: 2))
+        let modelDepth = try run(backend(net), opening)
+        XCTAssertEqual(asked.text, modelDepth.text)
+        try net.setLoopedDepth(nil)
+
+        let followUp = opening + [["role": "assistant", "content": asked.text], ["role": "user", "content": "more"]]
+        XCTAssertGreaterThan(try run(served, followUp, loopKeys).cached, 0)
+        let deeper = followUp + [["role": "assistant", "content": "ok"], ["role": "user", "content": "again"]]
+        XCTAssertEqual(try run(served, deeper, [Key.loopCount: 3, Key.loopCore: "4-8"]).cached, 0)
+    }
+
+    func testALoopRequestTheStackCannotTakeIsRefused() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXHybridLanguage.makeNet(small)
+        eval(net)
+        let served = backend(net)
+        let messages: [[String: Any]] = [["role": "user", "content": "hi"]]
+        XCTAssertThrowsError(try run(served, messages, [Key.loopCount: 2]))
+        XCTAssertThrowsError(try run(served, messages, [Key.loopCount: 2, Key.loopCore: "5-8"]))
+        XCTAssertThrowsError(try run(served, messages, [Key.loopCount: 2, Key.loopCore: "0-8"]))
+        XCTAssertEqual(served.conversationCacheCount, 0)
     }
 }

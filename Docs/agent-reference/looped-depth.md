@@ -45,24 +45,44 @@ Video claims for Dory (NVIDIA's table and one creator's measurements on a 16 GB 
   against 28.
 - The model failed to close its thinking on 10–16% of prompts.
 
-## Shared runtime design (proposed)
+## Shared runtime
 
 One configuration serves both routes, so a natively looped port and a retrofit expose the same
 option and the same cache behavior.
 
-- `NFKMLXLoopedDepth` (Swift configuration): the prelude, core, and coda layer ranges; the pass
-  count T; the cache mode; the extrapolation (ω and reference pass); the thinking window; the
-  halting rule.
-- Request keys on `NFKMLXGenerationParameterKey`, for Objective-C:
-  - `loopCount` (`NSNumber` integer, 1 to the model's maximum). 1 runs the stock depth.
-  - `loopCacheMode` (`"per-loop"` or `"last-loop"`).
+Shipped:
+
+- `NFKMLXLoopedDepth` (`NFKMLXLoopedDepth.swift`): the core range, the pass count T, the cache mode,
+  and the extrapolation (ω and reference pass). `validate(layerCount:period:)` keeps the core strictly
+  inside the stack and on its layer pattern. `signature` is the `start-endxT:mode:ω:reference` text
+  every conversation appends to its options signature; a stock conversation keeps its earlier form.
+- The hybrid stack (`NFKMLXHybridLanguageNet`) runs prelude, core, and coda through `depth.run`. Its
+  cache sizes by `slotLayers`; a last-loop pass that keeps nothing attends through
+  `NFKMLXKeyValueCache.peek`.
+- Request keys on `NFKMLXGenerationParameterKey`, read by `NFKMLXLoopedDepth.resolved(parameters:model:)`:
+  - `loopCount` (`NSNumber` integer of at least 1). 1 runs the stock depth.
+  - `loopCore` (`NSString` `"start-end"`, end excluded).
+  - `loopCacheMode` (`"per-loop"` or `"last-loop"`, the default).
   - `loopExtrapolation` (`NSNumber` float ω, 0 by default).
-  - `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before
-    the pass count drops to 1; absent, every token).
-- A catalog option on each model that admits looping, with its range and its recommended default.
+  - `loopExtrapolationReference` (`"previous"`, the default, or `"first"`).
+- The depth a request runs at: the net's `loopedDepth` (the model's own; a loader sets it from a
+  native release's config or a bridge's sidecar) with each key replacing its field. A request that
+  sets no key runs at the model's depth. A model without a depth has no core, so more than one pass
+  needs `loopCore`; no default core is guessed.
+- `NFKMLXLoopRun.$depth` carries the depth through one run as a task-local value, so concurrent runs
+  of one decoder each read their own. `NFKMLXDecoderBackend` resolves, validates, and runs each
+  request inside it. A decoder without a cache (Qwen4-Exp) refuses more than one pass.
+- The conversation byte estimate counts a per-loop depth's extra slots, so the conversation budget
+  shrinks with T under per-loop caching.
+
+Planned:
+
+- `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before the
+  pass count drops to 1; absent, every token). The key name is reserved.
+- A catalog option on each model with a core of its own (a native release or a loaded bridge), with
+  its range and recommended T. A model without one lists no loop option.
 - Memory facts: a per-pass cache term in the catalog and the fit predicate, so a loop count that
   does not fit a machine is refused before the load.
-- Prompt-cache keys carry the pass count, the cache mode, and the adapter identity.
 
 Upgrades over the retrofit's design (each traced in `looped-depth-features.md`):
 

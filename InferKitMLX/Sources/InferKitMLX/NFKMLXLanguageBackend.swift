@@ -85,6 +85,24 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     /// float; 0 by default. The prompt's tokens are not penalized. A decoder release backend reads it
     /// (``NFKMLXDecoderBackend``) without a draft model proposing tokens. Introduced in InferKit 0.4.0.
     @objc public static let presencePenalty = "NFKMLXParameterPresencePenalty"
+    /// How many times a looped decoder runs its core layers per token, as an `NSNumber` integer of at least 1;
+    /// 1 runs the stock stack. Absent, the pass count the model runs at. A model without a looped core of its
+    /// own takes ``loopCore`` beside it. See ``NFKMLXLoopedDepth``. Introduced in InferKit 0.4.0.
+    @objc public static let loopCount = "NFKMLXParameterLoopCount"
+    /// The layers a looped decoder repeats, as an `NSString` `"start-end"` with the end excluded, such as
+    /// `"24-40"`. The range lies strictly inside the stack and starts and ends on its layer pattern. Absent,
+    /// the model's own core. Introduced in InferKit 0.4.0.
+    @objc public static let loopCore = "NFKMLXParameterLoopCore"
+    /// How a looped decoder keeps its repeated passes' caches, as an `NSString`: `"last-loop"` (the default)
+    /// keeps the last pass's, the size of one pass, and `"per-loop"` keeps one per pass. See
+    /// ``NFKMLXLoopCacheMode``. Introduced in InferKit 0.4.0.
+    @objc public static let loopCacheMode = "NFKMLXParameterLoopCacheMode"
+    /// The extrapolation strength ω applied where a looped core ends, as an `NSNumber` float; 0 by default,
+    /// for none. See ``NFKMLXLoopedDepth/extrapolation``. Introduced in InferKit 0.4.0.
+    @objc public static let loopExtrapolation = "NFKMLXParameterLoopExtrapolation"
+    /// The pass the extrapolation contrasts the last against, as an `NSString`: `"previous"` (the default) or
+    /// `"first"`. See ``NFKMLXLoopExtrapolationReference``. Introduced in InferKit 0.4.0.
+    @objc public static let loopExtrapolationReference = "NFKMLXParameterLoopExtrapolationReference"
 }
 
 /// The template that turns a message list into prompt text.

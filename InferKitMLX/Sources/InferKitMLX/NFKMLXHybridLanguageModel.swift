@@ -609,9 +609,9 @@ public final class NFKMLXHybridLanguageNet: Module {
         loopedDepth = depth
     }
 
-    /// The looped depth a pass runs at, nil where none is set or it runs a single pass: what a cache for this
-    /// decoder is made for.
-    var activeLoopedDepth: NFKMLXLoopedDepth? { loopedDepth?.isLooped == true ? loopedDepth : nil }
+    /// The looped depth a pass runs at, the run's (``NFKMLXLoopRun``) over the net's, nil where it runs a single
+    /// pass: what a cache for this decoder is made for.
+    var activeLoopedDepth: NFKMLXLoopedDepth? { NFKMLXLoopRun.active(over: loopedDepth) }
 
     /// The stack's pass over `input`, each layer through `run`, at the looped depth where one is set.
     private func stack(_ input: MLXArray,
@@ -719,7 +719,8 @@ public final class NFKMLXHybridLanguageNet: Module {
         NFKDecoderCachedGeneration(
             configuration: configuration, elementBytes: model.norm.weight.dtype.size,
             prefill: { [self] prompt, cache, stops, atStop in prefill(prompt, cache: cache, stops: stops, atStop: atStop) },
-            step: { [self] token, cache in lastLogits(token.reshaped([1, 1]), cache: cache)[0] })
+            step: { [self] token, cache in lastLogits(token.reshaped([1, 1]), cache: cache)[0] },
+            loopedDepth: { [self] in loopedDepth })
     }
 
     /// The tokens the next prefill pass runs: the smaller of `remaining` and `limit`, halved while the scores

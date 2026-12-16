@@ -166,20 +166,29 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
     }
 
     /// The bytes one conversation of `positions` positions takes at most: the keys and values of the
-    /// full-attention layers, stored at `elementBytes` each or packed under `quantization`, and the
-    /// snapshots it keeps beside the live state.
+    /// full-attention layers' cache slots, stored at `elementBytes` each or packed under `quantization`, and the
+    /// snapshots it keeps beside the live state. A per-loop `loopedDepth` adds the slots of its extra core passes.
     static func bytes(positions: Int, configuration c: NFKMLXHybridConfiguration,
-                      quantization: NFKMLXKeyValueCache.Quantization?, elementBytes: Int) -> Int {
-        let attentionLayers = c.layerTypes.filter { $0 == .fullAttention }.count
+                      quantization: NFKMLXKeyValueCache.Quantization?, elementBytes: Int,
+                      loopedDepth: NFKMLXLoopedDepth? = nil) -> Int {
+        let attentionLayers = slotTypes(c, loopedDepth).filter { $0 == .fullAttention }.count
         let elements = attentionLayers * c.keyValueHeadCount * c.headDimensions * 2 * positions
         let keyValues = quantization.map { q in elements * q.bits / 8 + elements / q.groupSize * 2 * elementBytes }
             ?? elements * elementBytes
-        return keyValues + (keptSnapshots + 1) * stateBytes(configuration: c, elementBytes: elementBytes)
+        return keyValues + (keptSnapshots + 1) * stateBytes(configuration: c, elementBytes: elementBytes,
+                                                            loopedDepth: loopedDepth)
+    }
+
+    /// The layer type of each cache slot a decoder at `loopedDepth` holds.
+    private static func slotTypes(_ c: NFKMLXHybridConfiguration, _ loopedDepth: NFKMLXLoopedDepth?)
+        -> [NFKMLXHybridLayerKind] {
+        loopedDepth.map { depth in depth.slotLayers(layerCount: c.layerCount).map { c.layerTypes[$0] } } ?? c.layerTypes
     }
 
     /// The bytes of one copy of the recurrence layers' states and convolution inputs.
-    static func stateBytes(configuration c: NFKMLXHybridConfiguration, elementBytes: Int) -> Int {
-        let linearLayers = c.layerTypes.filter { $0 == .linearAttention }.count
+    static func stateBytes(configuration c: NFKMLXHybridConfiguration, elementBytes: Int,
+                           loopedDepth: NFKMLXLoopedDepth? = nil) -> Int {
+        let linearLayers = slotTypes(c, loopedDepth).filter { $0 == .linearAttention }.count
         let state = c.linearValueHeadCount * c.linearKeyHeadDimensions * c.linearValueHeadDimensions * 4
         let width = 2 * c.linearKeyHeadCount * c.linearKeyHeadDimensions + c.linearValueHeadCount * c.linearValueHeadDimensions
         return linearLayers * (state + (c.linearConvolutionKernel - 1) * width * elementBytes)
@@ -206,9 +215,7 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
         guard let depth = loopedDepth else {
             return "\(span)|\(packing)|\(strengths)"
         }
-        let loop = "\(depth.core.lowerBound)-\(depth.core.upperBound)x\(depth.passes):\(depth.cacheMode.rawValue):"
-            + "\(depth.extrapolation):\(depth.extrapolationReference.rawValue)"
-        return "\(span)|\(packing)|\(strengths)|\(loop)"
+        return "\(span)|\(packing)|\(strengths)|\(depth.signature)"
     }
 
     /// Writes the live cache and the snapshots to a safetensors file. The token ids are written beside it by
@@ -255,8 +262,8 @@ final class NFKMLXHybridConversation: NFKMLXConversationState {
         let positions = (metadata["snapshots"] ?? "").split(separator: ",").compactMap { Int($0) }
         restored.snapshots = positions.enumerated().map { number, position in
             NFKMLXHybridSnapshot(position: position,
-                                 convolutionInputs: configuration.layerTypes.indices.map { arrays["snapshot.\(number).\($0).convolution"] },
-                                 states: configuration.layerTypes.indices.map { arrays["snapshot.\(number).\($0).state"] })
+                                 convolutionInputs: restored.cache.linear.indices.map { arrays["snapshot.\(number).\($0).convolution"] },
+                                 states: restored.cache.linear.indices.map { arrays["snapshot.\(number).\($0).state"] })
         }
         restored.tokens = tokens
         return restored

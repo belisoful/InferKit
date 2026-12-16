@@ -33,21 +33,25 @@ final class NFKDecoderBackendHolder: @unchecked Sendable {
 /// Generation over a hybrid decoder that keeps its state between passes: `prefill` runs tokens through a
 /// cache, pausing at each of a list of positions for a callback, and returns the logits `[vocabulary]` after
 /// the last; `step` runs one more token, a scalar that may be unevaluated, and returns the logits after it.
-/// `elementBytes` is the size of an activation, which the cache stores keys and values at.
+/// `elementBytes` is the size of an activation, which the cache stores keys and values at. `loopedDepth` reads the
+/// depth set on the decoder, which a request without loop keys runs at.
 struct NFKDecoderCachedGeneration {
     let configuration: NFKMLXHybridConfiguration
     let elementBytes: Int
     let prefill: (_ tokens: [Int], _ cache: NFKMLXHybridCache, _ stops: [Int],
                   _ atStop: (NFKMLXHybridCache) -> Void) -> MLXArray
     let step: (_ token: MLXArray, _ cache: NFKMLXHybridCache) -> MLXArray
+    let loopedDepth: () -> NFKMLXLoopedDepth?
 }
 
 /// What a run asks of the kept conversations: whether it keeps one at all, the conversation its request
-/// names, and the position its generation prompt begins at, which the conversation snapshots before.
+/// names, the position its generation prompt begins at, which the conversation snapshots before, and the
+/// looped depth its passes run at, nil for the stock stack.
 struct NFKDecoderConversationRun {
     let reuses: Bool
     let name: String?
     let turnStart: Int?
+    var loopedDepth: NFKMLXLoopedDepth? = nil
 }
 
 /// A prefill-only text-generation backend over a decoder whose forward maps token ids to logits.
@@ -267,20 +271,23 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
 
         let (promptTokens, format, turnStart) = try prompt(for: request, findsTurnStart: isCached)
         let reuses = (request.parameter(forKey: NFKMLXGenerationParameterKey.reusesPromptCache) as? NSNumber)?.boolValue ?? true
+        let loopedDepth = try loopedDepth(for: request)
         let continued = NFKDecoderConversationRun(reuses: reuses, name: NFKMLXConversation.name(of: request),
-                                                   turnStart: turnStart)
+                                                   turnStart: turnStart, loopedDepth: loopedDepth)
         let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0.map { NSNumber(value: $0) }) }
         let reasoningFormat = request.messages != nil ? chatTemplate.flatMap(NFKMLXReasoningFormat.detected(inChatTemplate:)) : nil
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
-        // The held adapters read the run's strengths as each pass builds its graph.
-        let (produced, limit, cachedTokens) = try NFKMLXAdapterRun.$strengths.withValue(strengths) {
-            try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens, seed: seed,
-                         draftTokens: draftTokens, cacheOptions: cacheOptions, strengths: strengths,
-                         conversation: continued) { limit in
-                job.map { job in
-                    NFKMLXLanguageBackend.partialReporter(job, prompt: promptTokens, limit: limit, format: reasoningFormat,
-                                                          callMarkers: NFKMLXToolCalling.templateTools(for: request) != nil ? format?.markers ?? [] : [],
-                                                          decode: decode)
+        // The held adapters read the run's strengths, and the decoder its depth, as each pass builds its graph.
+        let (produced, limit, cachedTokens) = try NFKMLXLoopRun.$depth.withValue(.some(loopedDepth)) {
+            try NFKMLXAdapterRun.$strengths.withValue(strengths) {
+                try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens, seed: seed,
+                             draftTokens: draftTokens, cacheOptions: cacheOptions, strengths: strengths,
+                             conversation: continued) { limit in
+                    job.map { job in
+                        NFKMLXLanguageBackend.partialReporter(job, prompt: promptTokens, limit: limit, format: reasoningFormat,
+                                                              callMarkers: NFKMLXToolCalling.templateTools(for: request) != nil ? format?.markers ?? [] : [],
+                                                              decode: decode)
+                    }
                 }
             }
         }
@@ -295,6 +302,23 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
                                                       outputTokens: produced.count, reasoningTokens: reasoningTokens)
         return NFKInferenceResult(outputs: outputs)
+    }
+
+    /// The looped depth a request runs at (``NFKMLXLoopedDepth/resolved(parameters:model:)``) over the depth set on
+    /// a cached decoder, checked against its stack, or nil where it runs a single pass. A decoder without a cache
+    /// runs a single pass only.
+    private func loopedDepth(for request: NFKInferenceRequest) throws -> NFKMLXLoopedDepth? {
+        guard let cached = holder.cached else {
+            guard let depth = try NFKMLXLoopedDepth.resolved(parameters: request.parameters, model: nil), depth.isLooped else {
+                return nil
+            }
+            throw NFKMLXError.unsupportedConfiguration("\(identifier) runs its layers once; it takes no looped depth")
+        }
+        guard let depth = try NFKMLXLoopedDepth.resolved(parameters: request.parameters, model: cached.loopedDepth()) else {
+            return nil
+        }
+        try depth.validate(layerCount: cached.configuration.layerCount, period: cached.configuration.layerPatternPeriod)
+        return depth.isLooped ? depth : nil
     }
 
     /// The input tokens a run of the request costs: its prompt rendered through the chat template,
@@ -422,7 +446,8 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
                 if !finished {
                     conversations.states.remove(name)
                 }
-                conversations.states.byteBudget = setConversationByteBudget ?? affordedConversationBytes(cached, options: options)
+                conversations.states.byteBudget = setConversationByteBudget
+                    ?? affordedConversationBytes(cached, options: options, loopedDepth: conversation.loopedDepth)
                 conversations.states.evict(keeping: name, releasing: spillConversation)
             }
             conversations.refresh()
@@ -476,18 +501,21 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     private func conversationState(for run: NFKDecoderConversationRun, prompt: [Int], cached: NFKDecoderCachedGeneration,
                                    options: NFKMLXGenerationOptions,
                                    strengths: [Float]?) -> (name: String?, state: NFKMLXHybridConversation) {
+        let depth = run.loopedDepth
         let make = {
             NFKMLXHybridConversation(configuration: cached.configuration, window: options.contextWindow,
-                                     quantization: options.cacheQuantization, adapterStrengths: strengths)
+                                     quantization: options.cacheQuantization, adapterStrengths: strengths,
+                                     loopedDepth: depth)
         }
         let usable = { (state: NFKMLXHybridConversation) in
-            state.matches(window: options.contextWindow, quantization: options.cacheQuantization, adapterStrengths: strengths)
+            state.matches(window: options.contextWindow, quantization: options.cacheQuantization, adapterStrengths: strengths,
+                          loopedDepth: depth)
         }
         let spilled = { [spill] (name: String) in
             spill?.take(name) { url, record in
                 try NFKMLXHybridConversation.load(from: url, tokens: record.tokens, configuration: cached.configuration,
                                                   window: options.contextWindow, quantization: options.cacheQuantization,
-                                                  adapterStrengths: strengths)
+                                                  adapterStrengths: strengths, loopedDepth: depth)
             }
         }
         guard run.reuses else { return (nil, make()) }
@@ -501,7 +529,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         let inMemory = NFKMLXConversation.furthest(candidates)
         let signature = NFKMLXHybridConversation.optionsSignature(window: options.contextWindow,
                                                                   quantization: options.cacheQuantization,
-                                                                  adapterStrengths: strengths)
+                                                                  adapterStrengths: strengths, loopedDepth: depth)
         let onDisk = spill?.resumable(for: prompt, prefix: Self.unnamedPrefix, options: signature)
         if let onDisk, onDisk.kept > inMemory?.kept ?? 0, let state = spilled(onDisk.name) {
             return (onDisk.name, conversations.states.state(for: onDisk.name, isUsable: usable) { state })
@@ -524,12 +552,14 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     /// The bytes the conversations may hold where no budget is set: the planned working set less the weights
     /// the model holds, the reserve beside them, and the cache one run takes at the window, or at the
     /// release's context length without one. The conversation a run just used is kept beyond it.
-    private func affordedConversationBytes(_ cached: NFKDecoderCachedGeneration, options: NFKMLXGenerationOptions) -> Int {
+    private func affordedConversationBytes(_ cached: NFKDecoderCachedGeneration, options: NFKMLXGenerationOptions,
+                                           loopedDepth: NFKMLXLoopedDepth? = nil) -> Int {
         let budget = NFKMLXResidencyBudget.current()
         let weights = modelInfo[NFKModelInfoWeightBytes] as? Int ?? 0
         let run = NFKMLXHybridConversation.bytes(positions: options.contextWindow ?? contextLength ?? 0,
                                                  configuration: cached.configuration,
-                                                 quantization: options.cacheQuantization, elementBytes: cached.elementBytes)
+                                                 quantization: options.cacheQuantization, elementBytes: cached.elementBytes,
+                                                 loopedDepth: loopedDepth)
         return max(0, budget - weights - NFKMLXResidencyBudget.reserve(forBudget: budget) - run)
     }
 

@@ -171,3 +171,104 @@ protocol NFKMLXLoopBridge: AnyObject {
     /// Core step `step`'s input `x` on pass `pass`, mixed with the previous pass's core output `previous`.
     func mix(_ x: MLXArray, step: Int, previous: MLXArray, pass: Int, passes: Int) -> MLXArray
 }
+
+extension NFKMLXLoopedDepth {
+    /// The depth as a conversation's options signature records it: `start-endxT:mode:ω:reference`.
+    /// Introduced in InferKit 0.4.0.
+    public var signature: String {
+        "\(core.lowerBound)-\(core.upperBound)x\(passes):\(cacheMode.rawValue):\(extrapolation):"
+            + "\(extrapolationReference.rawValue)"
+    }
+
+    /// The depth a request runs at: `model`, the depth the model runs at where a request sets none, with each
+    /// loop key of `parameters` replacing its field (``NFKMLXGenerationParameterKey/loopCount``,
+    /// ``NFKMLXGenerationParameterKey/loopCore``, ``NFKMLXGenerationParameterKey/loopCacheMode``,
+    /// ``NFKMLXGenerationParameterKey/loopExtrapolation``,
+    /// ``NFKMLXGenerationParameterKey/loopExtrapolationReference``).
+    ///
+    /// @discussion A request that sets no loop key runs at `model`. A model without a depth has no core of
+    /// its own, so a request that asks it for more than one pass names the core. The result is not checked
+    /// against a stack; the caller validates it. Introduced in InferKit 0.4.0.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a value of the wrong type or out of range, or more
+    ///   than one pass with no core.
+    public static func resolved(parameters: [String: Any], model: NFKMLXLoopedDepth?) throws -> NFKMLXLoopedDepth? {
+        typealias Key = NFKMLXGenerationParameterKey
+        let passes = try integer(parameters[Key.loopCount], key: Key.loopCount).map { count in
+            guard count >= 1 else {
+                throw NFKMLXError.unsupportedConfiguration("\(Key.loopCount) takes a pass count of at least 1, not \(count)")
+            }
+            return count
+        }
+        let core = try parameters[Key.loopCore].map { try coreRange($0) }
+        let cacheMode = try parameters[Key.loopCacheMode].map { value in
+            guard let text = value as? String, let mode = NFKMLXLoopCacheMode(rawValue: text) else {
+                throw NFKMLXError.unsupportedConfiguration("\(Key.loopCacheMode) takes \"per-loop\" or \"last-loop\"")
+            }
+            return mode
+        }
+        let extrapolation = try parameters[Key.loopExtrapolation].map { value in
+            guard let number = value as? NSNumber, number.floatValue.isFinite else {
+                throw NFKMLXError.unsupportedConfiguration("\(Key.loopExtrapolation) takes a finite number")
+            }
+            return number.floatValue
+        }
+        let reference = try parameters[Key.loopExtrapolationReference].map { value in
+            guard let text = value as? String, let reference = NFKMLXLoopExtrapolationReference(rawValue: text) else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "\(Key.loopExtrapolationReference) takes \"previous\" or \"first\"")
+            }
+            return reference
+        }
+        guard passes != nil || core != nil || cacheMode != nil || extrapolation != nil || reference != nil else {
+            return model
+        }
+        guard let resolvedCore = core ?? model?.core else {
+            guard (passes ?? 1) > 1 else { return nil }
+            throw NFKMLXError.unsupportedConfiguration(
+                "the model has no looped core of its own; name the layers to repeat under \(Key.loopCore)")
+        }
+        var depth = model ?? NFKMLXLoopedDepth(core: resolvedCore, passes: 1)
+        depth.core = resolvedCore
+        depth.passes = passes ?? depth.passes
+        depth.cacheMode = cacheMode ?? depth.cacheMode
+        depth.extrapolation = extrapolation ?? depth.extrapolation
+        depth.extrapolationReference = reference ?? depth.extrapolationReference
+        return depth
+    }
+
+    private static func integer(_ value: Any?, key: String) throws -> Int? {
+        guard let value else { return nil }
+        guard let number = value as? NSNumber, Double(number.intValue) == number.doubleValue else {
+            throw NFKMLXError.unsupportedConfiguration("\(key) takes an integer")
+        }
+        return number.intValue
+    }
+
+    /// The half-open layer range `"start-end"` names.
+    private static func coreRange(_ value: Any) throws -> Range<Int> {
+        let key = NFKMLXGenerationParameterKey.loopCore
+        let bounds = (value as? String)?.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+        guard let bounds, bounds.count == 2, let start = bounds[0], let end = bounds[1], start < end else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(key) takes the layers to repeat as \"start-end\", end excluded, such as \"24-40\"")
+        }
+        return start ..< end
+    }
+}
+
+/// The looped depth a run sets for its own task.
+///
+/// @discussion A backend resolves each request's depth and runs the request inside `$depth.withValue(.some(depth))`;
+/// a decoder's pass reads it over the depth set on the net, and `.some(nil)` runs the stock stack. The value is
+/// task-local, so two runs of one decoder in flight at once each read their own.
+enum NFKMLXLoopRun {
+    @TaskLocal static var depth: NFKMLXLoopedDepth?? = nil
+
+    /// The depth a pass of a decoder set to `own` runs at: the run's where it sets one, else `own`, and nil where
+    /// that depth runs a single pass.
+    static func active(over own: NFKMLXLoopedDepth?) -> NFKMLXLoopedDepth? {
+        let depth = Self.depth ?? own
+        return depth?.isLooped == true ? depth : nil
+    }
+}
