@@ -72,6 +72,9 @@ Shipped:
 - `NFKMLXLoopRun.$depth` carries the depth through one run as a task-local value, so concurrent runs
   of one decoder each read their own. `NFKMLXDecoderBackend` resolves, validates, and runs each
   request inside it. A decoder without a cache (Qwen4-Exp) refuses more than one pass.
+- A backend that runs looped decoders lists `NFKMLXLoopedDepth.parameterKeys` in its
+  `supportedParameterKeys`. The catalog lists no loop option until a model has a core of its own
+  (Planned, below), so an app offers looping only where a measured core exists.
 - The conversation byte estimate counts a per-loop depth's extra slots, so the conversation budget
   shrinks with T under per-loop caching.
 

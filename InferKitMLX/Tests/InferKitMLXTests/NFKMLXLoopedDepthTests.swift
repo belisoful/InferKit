@@ -332,6 +332,15 @@ final class NFKMLXLoopedDepthTests: XCTestCase {
         XCTAssertEqual(try run(served, deeper, [Key.loopCount: 3, Key.loopCore: "4-8"]).cached, 0)
     }
 
+    func testACachedDecoderDeclaresTheLoopKeysAndAnUncachedOneDoesNot() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXHybridLanguage.makeNet(small)
+        XCTAssertTrue(backend(net).supportedParameterKeys.isSuperset(of: NFKMLXLoopedDepth.parameterKeys))
+        let uncached = NFKMLXDecoderBackend(logits: { net($0) }, tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 256),
+                                           identifier: "qwen4-exp", chatTemplate: template, stopTokens: [])
+        XCTAssertTrue(uncached.supportedParameterKeys.isDisjoint(with: NFKMLXLoopedDepth.parameterKeys))
+    }
+
     func testALoopRequestTheStackCannotTakeIsRefused() throws {
         try requireMLXRuntime()
         let net = NFKMLXHybridLanguage.makeNet(small)

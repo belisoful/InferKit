@@ -173,6 +173,13 @@ protocol NFKMLXLoopBridge: AnyObject {
 }
 
 extension NFKMLXLoopedDepth {
+    /// The request keys ``resolved(parameters:model:)`` reads, which a backend that runs looped decoders declares.
+    static let parameterKeys: Set<String> = [
+        NFKMLXGenerationParameterKey.loopCount, NFKMLXGenerationParameterKey.loopCore,
+        NFKMLXGenerationParameterKey.loopCacheMode, NFKMLXGenerationParameterKey.loopExtrapolation,
+        NFKMLXGenerationParameterKey.loopExtrapolationReference,
+    ]
+
     /// The depth as a conversation's options signature records it: `start-endxT:mode:ω:reference`.
     /// Introduced in InferKit 0.4.0.
     public var signature: String {

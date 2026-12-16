@@ -203,6 +203,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
                             NFKMLXGenerationParameterKey.cacheQuantizationGroupSize,
                             NFKMLXGenerationParameterKey.cacheQuantizationPerChannelKeys,
                             NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache])
+            keys.formUnion(NFKMLXLoopedDepth.parameterKeys)
         }
         return keys
     }
