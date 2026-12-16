@@ -26530,8 +26530,9 @@ def run_flux3_pup_tower(image, checkpoint):
     patch embedding (`patches`, `patches_f32`), each block's output (`block.<i>`, `block_f32.<i>`), the merger's
     normalization, first projection, and GELU (`merger_norm`, `merger_fc1`, `merger_act`, each also `_f32`), the last
     block's steps (`last_norm1`, `last_attn`, `last_norm2`, `last_fc1`, `last_mlp`, each also `_f32`), the
-    first block's input, the patches with the position embedding added (`entry`, also `_f32`), and the
-    merged features (the output at bfloat16, `merged_f32`). The tower attends through SDPA, as `from_pretrained`
+    first block's input, the patches with the position embedding added (`entry`, also `_f32`), the
+    reference's own spread (its float32 entry with noise of its own bfloat16 entry drift, rounded and run through
+    its bfloat16 blocks over 16 draws: `faithful_entry_merged`, `faithful_entry_channel`), and the merged features (the output at bfloat16, `merged_f32`). The tower attends through SDPA, as `from_pretrained`
     builds it for `flux3_pup_i2i`, and its bfloat16 features must equal that record's `vision`. Runs under the `flux3`
     oracle env. `image` unused.
     """
@@ -26593,10 +26594,41 @@ def run_flux3_pup_tower(image, checkpoint):
         extra[f"patches{suffix}"] = captured[0].contiguous()
         for index, state_ in enumerate(captured[1:]):
             extra[f"block{suffix}.{index}"] = state_.contiguous()
+        models[suffix] = model
         return merged
 
+    models = {}
     merged = run(torch.bfloat16, "")
     extra["merged_f32"] = run(torch.float32, "_f32").contiguous()
+
+    # The reference's own spread: its float32 entry with Gaussian noise of the size of its own bfloat16 entry
+    # drift, rounded to bfloat16 and handed to its bfloat16 blocks in place of the entry, over 16 draws.
+    model = models[""]
+    truth = extra["merged_f32"].flatten().double()
+    channel_row = extra["block_f32.%d" % (config.depth - 1)]
+    token = int(os.environ.get("IK_FLUX3_PUP_TOWER_TOKEN", "65"))
+    channel = int(channel_row[token].abs().argmax())
+    spread = (extra["entry"] - extra["entry_f32"]).pow(2).mean().sqrt()
+    generator = torch.Generator().manual_seed(0)
+    similarities, values = [], []
+    for _ in range(16):
+        noisy = (extra["entry_f32"] + torch.randn(extra["entry_f32"].shape, generator=generator) * spread).to(torch.bfloat16)
+        captured_last = []
+        swap = model.blocks[0].register_forward_pre_hook(
+            lambda m, args, kwargs: ((noisy,) + tuple(args[1:]), kwargs), with_kwargs=True)
+        tap = model.blocks[-1].register_forward_hook(lambda m, i, o: captured_last.append(o.float().clone()))
+        with torch.no_grad():
+            out = model(pixels.to(torch.bfloat16), grid_thw=grid).pooler_output.float().flatten().double()
+        swap.remove()
+        tap.remove()
+        similarities.append(float(out @ truth / out.norm() / truth.norm()))
+        values.append(float(captured_last[0][token, channel]))
+    extra["faithful_entry_merged"] = torch.tensor(similarities, dtype=torch.float64)
+    extra["faithful_entry_channel"] = torch.tensor(values)
+    ordered = sorted(similarities)
+    print(f"  the reference's own spread from faithful entries (drift rms {float(spread):.9f}): merged against its "
+          f"float32 min {ordered[0]:.10f}, median {ordered[8]:.10f}, max {ordered[-1]:.10f}; token {token} "
+          f"channel {channel} values {values}")
     same = torch.equal(merged, record["vision"])
     print(f"  bfloat16 features equal the flux3_pup_i2i record's: {same}")
     for index in range(config.depth):
