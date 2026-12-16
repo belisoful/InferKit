@@ -651,9 +651,13 @@ quarter of the floor.
       0.99999999996, logits 0.99999999998, argmax 16/16, cached reply worst row 0.99999999998, reply argmax 8/8
       (330 tokens); 26B-A4B, picture 0.99999999999, worst hidden row 0.9999988 (the routed mixture), logits
       0.99999999997, argmax 16/16, reply 0.999999999998, 8/8 (275 tokens); 31B, picture 0.99999999999, worst
-      hidden row 0.9999999997, logits 0.999999999998, argmax 16/16, reply 0.99999999998, 8/8 (275 tokens).
+      hidden row 0.9999999997, logits 0.999999999998, argmax 16/16, reply 0.99999999998, 8/8 (275 tokens);
+      MedGemma 2 26B-A4B (`IK_VAL_MEDGEMMA2_26B_CUT6`, the release's processor at its 1120-token budget, so the
+      oracle's picture is 1536 × 1632 and patches to 1088 soft tokens), picture 0.99999999998, worst hidden row
+      0.9999999974, logits 0.99999999993, argmax 16/16 (smallest reference gap 0.29), reply 0.9999999998, 8/8
+      (1107 tokens).
     The 12B cut's `tokenizer.json` differs from the full release's in its `model` section (the release changed
-    after the cut); both sides read the cut's. MedGemma 2 26B-A4B runs the 26B-A4B's path unmeasured.
+    after the cut); both sides read the cut's.
 - **Video (2026-12-08)** (`NFKMLXGemma4Video.swift`), from `video_processing_gemma4.py`,
   `video_processing_gemma4_unified.py`, `processing_gemma4*.py` `replace_video_token`, and `video_utils.py`:
   - Sampling: `torch.arange(0, total, total / num_frames).int()` with `num_frames` 32 on every release
@@ -792,8 +796,8 @@ quarter of the floor.
 - **Open in the Gemma 4 family (2026-12-08, against the published cards and repositories).** The four
   architectures, both towers' full forwards (the optional vision standardization included), the input
   adapters, the fusion, and the conditional-generation chain are at reference parity on the released
-  weights, and the text decoders generate through `NFKMLXGemmaBackend`. Not yet ported or measured:
-  - Pictures on MedGemma 2 26B-A4B, which runs the 26B-A4B's path with no record of its own.
+  weights, and the text decoders generate through `NFKMLXGemmaBackend`. Nothing in the family remains
+  unported or unmeasured.
   E4B is measured too, at the precision it ships in: its 16 GB of bf16 weights double past this
   machine's RAM at float32, so both sides run bf16 (`IK_GEMMA_DTYPE=bfloat16` for the oracle,
   `.checkpoint` here) — logit cosine 0.9998 with the same argmax at every position, and the strict

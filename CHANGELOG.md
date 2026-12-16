@@ -461,6 +461,8 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   and the greedy reply token for token.
 - The 26B-A4B, cut to its first six layers, matches the reference at float32 to 0.9999999999973 and reads
   0.074 of the bf16 floor at worst, routed as the reference routed.
+- The 26B-A4B answers a picture at its release's 1120-token budget at reference parity on that cut: picture
+  soft tokens 0.99999999998, logits 0.99999999993, argmax 16/16, and the 8-token greedy reply token for token.
 - `NFKMLXGemmaLanguage` reads a full-attention key-value head count from `per_layer_config`, where the
   MedGemma 2 26B-A4B release states it. It read only the head width there and refused that release.
 - `NFKMLXGemma4MultimodalBackend` places a clip after the text of the first user turn, where the Gemma 4 and
