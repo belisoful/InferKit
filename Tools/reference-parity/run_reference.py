@@ -26528,7 +26528,8 @@ def run_flux3_pup_tower(image, checkpoint):
     where it starts. `--checkpoint` is the release's `pup/` directory; only its `model.visual.` tensors are read.
     The patches and grid are those of the `flux3_pup_i2i` record named by `IK_FLUX3_PUP_I2I_RECORD`. Records the
     patch embedding (`patches`, `patches_f32`), each block's output (`block.<i>`, `block_f32.<i>`), the merger's
-    normalization, first projection, and GELU (`merger_norm`, `merger_fc1`, `merger_act`, each also `_f32`), and the
+    normalization, first projection, and GELU (`merger_norm`, `merger_fc1`, `merger_act`, each also `_f32`), the last
+    block's steps (`last_norm1`, `last_attn`, `last_norm2`, `last_fc1`, `last_mlp`, each also `_f32`), and the
     merged features (the output at bfloat16, `merged_f32`). The tower attends through SDPA, as `from_pretrained`
     builds it for `flux3_pup_i2i`, and its bfloat16 features must equal that record's `vision`. Runs under the `flux3`
     oracle env. `image` unused.
@@ -26567,12 +26568,20 @@ def run_flux3_pup_tower(image, checkpoint):
         merger_steps = []
         merger_hooks = [getattr(model.merger, name).register_forward_hook(
             lambda m, i, o: merger_steps.append(o.float().clone())) for name in ("norm", "linear_fc1", "act_fn")]
+        last = model.blocks[-1]
+        last_steps = {}
+        for name, module in (("norm1", last.norm1), ("attn", last.attn), ("norm2", last.norm2),
+                             ("fc1", last.mlp.linear_fc1), ("mlp", last.mlp)):
+            merger_hooks.append(module.register_forward_hook(
+                lambda m, i, o, name=name: last_steps.setdefault(name, o.float().clone())))
         with torch.no_grad():
             merged = model(pixels.to(dtype), grid_thw=grid).pooler_output.float()
         for hook in hooks + [embed_hook] + merger_hooks:
             hook.remove()
         for name, value in zip(("merger_norm", "merger_fc1", "merger_act"), merger_steps):
             extra[f"{name}{suffix}"] = value.contiguous()
+        for name, value in last_steps.items():
+            extra[f"last_{name}{suffix}"] = value.contiguous()
         extra[f"patches{suffix}"] = captured[0].contiguous()
         for index, state_ in enumerate(captured[1:]):
             extra[f"block{suffix}.{index}"] = state_.contiguous()

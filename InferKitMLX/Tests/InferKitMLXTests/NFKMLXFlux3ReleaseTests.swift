@@ -489,6 +489,37 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
                   + "\(isolated.map { "\($0)" } ?? "-"), the reference's floor \(floor); worst token \(token.0) at "
                   + "\(token.1), the reference's worst token \(tokenFloor.0) at \(tokenFloor.1)")
         }
+        // The last block by step, each step fed the reference's own input, at its worst token and at the token
+        // the accumulated run puts furthest from the reference.
+        let lastIndex = tower.blocks.count - 1
+        let lastBlock = tower.blocks[lastIndex]
+        let enteringLast = try input(blocks, "block.\(lastIndex - 1)").asType(.bfloat16)
+        let token = worstToken(hidden, try input(blocks, "block.\(lastIndex)")).1
+        func reference(_ key: String) throws -> MLXArray { try input(blocks, key).asType(.bfloat16) }
+        let midway = enteringLast + (try reference("last_attn"))
+        let lastSteps: [(String, MLXArray, String)] = [
+            ("norm1", lastBlock.norm1(enteringLast), "last_norm1"),
+            ("attn", lastBlock.attention(try reference("last_norm1"), cos: cos, sin: sin), "last_attn"),
+            ("norm2", lastBlock.norm2(midway), "last_norm2"),
+            ("fc1", lastBlock.mlp.fc1(try reference("last_norm2")), "last_fc1"),
+            ("mlp", lastBlock.mlp(try reference("last_norm2")), "last_mlp"),
+            ("block", midway + (try reference("last_mlp")), "block.\(lastIndex)"),
+        ]
+        func row(_ x: MLXArray, _ index: Int) -> MLXArray { x.reshaped([-1, x.dim(-1)])[index].asType(.float32) }
+        func norm(_ x: MLXArray) -> Double { Double(sqrt((x * x).sum()).item(Float.self)) }
+        for (name, ours, key) in lastSteps {
+            let expected = try input(blocks, key)
+            let wideKey = key.hasPrefix("block.") ? "block_f32.\(lastIndex)" : key + "_f32"
+            let wide = try input(blocks, wideKey)
+            let worst = worstToken(ours, expected)
+            let rowNorms = sqrt((expected.reshaped([-1, expected.dim(-1)]) ** 2).sum(axis: -1))
+            let median = Double(sorted(rowNorms)[rowNorms.dim(0) / 2].item(Float.self))
+            print("VALIDATION|SEAM flux3-pup-tower last block \(name) isolated \(cosine(ours, expected)); worst token "
+                  + "\(worst.0) at \(worst.1); token \(token): ours \(cosine(row(ours, token), row(expected, token))) "
+                  + "against the reference, \(cosine(row(ours, token), row(wide, token))) against its f32, the reference's "
+                  + "own \(cosine(row(expected, token), row(wide, token))), norm \(norm(row(expected, token))) against the "
+                  + "median \(median)")
+        }
         let merged = tower.merger(hidden)
         let last = try input(blocks, "block.\(tower.blocks.count - 1)").asType(.bfloat16)
         let norm = try input(blocks, "merger_norm").asType(.bfloat16)
