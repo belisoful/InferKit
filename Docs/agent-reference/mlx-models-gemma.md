@@ -719,6 +719,25 @@ quarter of the floor.
     reads are the two layers' cached rows after the pass, before the rollback, which are the reference's cuts: the
     full layer's from the first position, the sliding layer's from `sliding_window` − 1 before the pass's first new
     position (`testACachedRoundReadsWhatAWholePassComputes` holds them to a whole-sequence pass across a rollback).
+  - A round's drafter steps evaluate together, with one read of the proposals per round; the proposals after a
+    drafted stop token are dropped.
+  - The drafter is held at the release's `precision` whatever `draftBits` asks. It holds 79 million parameters
+    (157 MB at bfloat16), and 4 bits lowers the E2B drafter's kept proposals on the story prompt below from
+    53 of 431 (12%) to 11 of 675 (1.6%), at 0.45× plain.
+  - Speed (`testTheReleasedDrafterDecodesThePlainReplyThroughTheCache`, E2B and its drafter at float32, 128 greedy
+    tokens after a warm-up, the drafted reply equal to the plain one at every length), drafted rate against plain
+    by proposals a round:
+
+    | A round | Code (plain 10.48 tokens a second) | Story (plain 9.33) |
+    |---|---|---|
+    | 1 | 1.29× (55 of 72 kept) | 1.15× (38 of 88) |
+    | 2 | 1.63× (70 of 112) | 1.34× (51 of 150) |
+    | 3 | 1.80× (81 of 136) | 1.23× (52 of 221) |
+    | 4 | 1.78× (84 of 172) | 1.15× (53 of 290) |
+    | 6, the release's | 1.91× (91 of 212) | 1.05× (53 of 431); 0.94× in an earlier run |
+
+    The default stays at the release's `num_assistant_tokens` (6), the fastest on code. Kept proposals on the
+    story stop rising past 3 a round, so a caller expecting free prose sets `draftTokens` to 2 or 3.
   - Measurement: `run_reference.py gemma4_assistant_real` (E2B with its drafter, 32 greedy tokens, recording each
     round's proposals and the second round's drafter call), record `IK_PARITY_GEMMA4_ASSISTANT`, test
     `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`: the drafter's step on the
