@@ -249,6 +249,23 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### FLUX 3 Image Klein packs and streams its transformer, and its prompt upsampler reads an edit's references
+
+- `NFKMLXFlux3` takes the precision option and packs the transformer's linear layers to 2 to 8 bits as they
+  are read (`flux3WithDirectoryURL:residency:precision:quantizationBits:error:`), so the stored bfloat16 is
+  never held whole. On the released transformer the 8-bit velocity reads 0.99966152 and the 4-bit 0.99806035
+  against the reference packed as MLX packs, each within twice that width's own bfloat16 floor.
+- Under the streamed residency the transformer streams its blocks in pass order and the text encoder streams
+  its decoder layers. A streamed pass computes the held velocity exactly. The text encoder reads only the
+  32 of 36 layers its conditioning reads.
+- The prompt upsampler (`flux-3-image-klein-pup`, Qwen3.5 9B) rewrites an edit's prompt with its reference
+  images, as diffusers' pipeline does: each reference composited on white, resized under the release's
+  budget, and read through the release's vision tower, with the decoder's multimodal rotary positions.
+  `NFKMLXHybridConfiguration.mropeSection` and `NFKMLXQwen3VLVisionConfiguration`'s
+  `interpolatesPositionsInFloat32` and `attendsThroughFlashKernel` carry Qwen3.5's tower and rotary.
+- A LoRA step on the released base transformer peaks at 13.75 GB at 512 pixels and 16.75 GB at 1024 at
+  bfloat16, and at 5.32 GB at 512 pixels over a 4-bit base.
+
 #### EAGLE-3 drafts for the dense decoders
 
 - `NFKMLXEagle3Draft` reads an EAGLE-3 draft release, in the speculators layout (`Eagle3Speculator`) or
