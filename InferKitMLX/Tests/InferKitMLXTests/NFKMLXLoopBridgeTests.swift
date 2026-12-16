@@ -307,4 +307,106 @@ final class NFKMLXLoopBridgeTests: XCTestCase {
             XCTAssertLessThan(worst(step, full[0, position]), 1e-4, "position \(position)")
         }
     }
+
+    // MARK: The published Qwen3.8-27B bridge
+
+    // A measurement of `sliderforthewin/Looped-Qwen3.8-27B` (`ckpt_final`), run where `IK_VAL_LOOPED_QWEN3_8_27B` names
+    // its safetensors file and `IK_VAL_QWEN3_8_27B` the base release. It checks the file's structure, records the gate
+    // statistics the tensors give, holds one pass with the bridge to the stock decoder exactly, and prints the logits'
+    // movement and a greedy reply with its rate at each pass count and cache mode, the decoder at 4 bits.
+    func testThePublishedQwen3_8_27BBridge() throws {
+        try requireMLXRuntime()
+        let environment = NFKMLXValidationConfig.environment
+        guard let bridgePath = environment["IK_VAL_LOOPED_QWEN3_8_27B"], let release = environment["IK_VAL_QWEN3_8_27B"] else {
+            throw XCTSkip("set IK_VAL_LOOPED_QWEN3_8_27B and IK_VAL_QWEN3_8_27B to measure the published bridge")
+        }
+        let bridgeURL = URL(fileURLWithPath: bridgePath)
+        func line(_ text: String) { print("VALIDATION LOOP qwen3.8-27b \(text)") }
+
+        try autoreleasepool {
+            let arrays = try MLX.loadArrays(url: bridgeURL)
+            XCTAssertEqual(arrays.count, 682)
+            XCTAssertEqual(arrays.values.reduce(0) { $0 + $1.size }, 62_853_632)
+            XCTAssertTrue(arrays.values.allSatisfy { $0.dtype == .float32 })
+            let groups = ["workspace_entry.": 10, ".mixer.": 144, ".layer.": 384, "coda.": 144]
+            for (marker, count) in groups {
+                XCTAssertEqual(arrays.keys.filter { $0.contains(marker) || $0.hasPrefix(marker) }.count, count, marker)
+            }
+            func effective(_ base: String, _ pass: String, _ remaining: String) -> MLXArray {
+                arrays[base]! + arrays[pass]![0] + arrays[remaining]![0]
+            }
+            let e = "workspace_entry."
+            let state = abs(tanh(effective(e + "g_state_base", e + "g_state_pass", e + "g_state_rem")))
+            let mix = abs(effective(e + "g_mix_base", e + "g_mix_pass", e + "g_mix_rem"))
+            let gammas = (0 ..< 16).map { step -> MLXArray in
+                let m = "core_steps.\(step).mixer."
+                return abs(effective(m + "gamma", m + "gamma_pass", m + "gamma_rem")).mean()
+            }
+            let ups = arrays.filter { $0.key.hasSuffix(".lora_b") }.values.map { sqrt(($0 * $0).mean()) }
+            line(String(format: "gates at slots (0, 0): |tanh g_state| mean %.6f max %.6f, |g_mix| mean %.6f, "
+                        + "mixers' |gamma| mean %.6f; lora_b RMS mean %.6f",
+                        state.mean().item(Float.self), state.max().item(Float.self), mix.mean().item(Float.self),
+                        stacked(gammas).mean().item(Float.self), stacked(ups).mean().item(Float.self)))
+        }
+        MLX.Memory.clearCache()
+
+        NFKMLXGPU.applyStandingLimits()
+        let directory = URL(fileURLWithPath: release)
+        let net = NFKMLXHybridLanguage.makeNet(
+            try NFKMLXHybridLanguage.configuration(fromHuggingFace: directory.appendingPathComponent("config.json")))
+        try NFKMLXHybridLanguage.loadQuantizedWeights(into: net, fromDirectory: directory, bits: 4, includeEmbeddings: true)
+        try NFKMLXQuantization.quantize(module: net, bits: 4, groupSize: 64)
+        eval(net)
+        let tokenizer = try XCTUnwrap(NFKMLXLanguage.releaseTokenizer(inDirectory: directory))
+        let prompt = "<|im_start|>user\nA train leaves at 3:40 pm and arrives at 6:15 pm. How many minutes is the trip?"
+            + "<|im_end|>\n<|im_start|>assistant\n<think>\n"
+        let tokens = tokenizer.encode(prompt).map(\.intValue)
+        let input = MLXArray(tokens.map(Int32.init)).reshaped([1, tokens.count])
+        func lastLogits() -> MLXArray {
+            let logits = net(input)[0, tokens.count - 1].asType(.float32)
+            eval(logits)
+            return logits
+        }
+        let stock = lastLogits()
+
+        let bridge = try NFKMLXGatedWorkspaceBridge.attach(contentsOf: bridgeURL, to: net)
+        XCTAssertEqual(bridge.sidecar.core, 24 ..< 40)
+        XCTAssertEqual(bridge.sidecar.passes, 4)
+        XCTAssertEqual(bridge.sidecar.maximumPasses, 8)
+        XCTAssertEqual(net.loopedDepth, NFKMLXLoopedDepth(core: 24 ..< 40, passes: 4, cacheMode: .perLoop))
+        try net.setLoopedDepth(NFKMLXLoopedDepth(core: 24 ..< 40, passes: 1, cacheMode: .perLoop))
+        XCTAssertEqual(abs(lastLogits() - stock).max().item(Float.self), 0, "one pass with the bridge is the stock decoder")
+
+        func cosine(_ a: MLXArray, _ b: MLXArray) -> Float {
+            ((a * b).sum() / (sqrt((a * a).sum()) * sqrt((b * b).sum()))).item(Float.self)
+        }
+        for passes in 2 ... 4 {
+            try net.setLoopedDepth(NFKMLXLoopedDepth(core: 24 ..< 40, passes: passes, cacheMode: .perLoop))
+            let looped = lastLogits()
+            XCTAssertTrue(looped.max().item(Float.self).isFinite)
+            line(String(format: "T=%d: last-position logits cosine to T=1 %.6f, top token %d (T=1 %d)", passes,
+                        cosine(looped, stock), looped.argMax().item(Int.self), stock.argMax().item(Int.self)))
+        }
+
+        let replyLength = 160
+        let runs: [(Int, NFKMLXLoopCacheMode)] = [(1, .perLoop), (2, .perLoop), (3, .perLoop), (4, .perLoop), (3, .lastLoop)]
+        for (passes, mode) in runs {
+            let depth = NFKMLXLoopedDepth(core: 24 ..< 40, passes: passes, cacheMode: mode)
+            try net.setLoopedDepth(depth)
+            let cache = NFKMLXHybridCache(configuration: net.configuration, loopedDepth: net.activeLoopedDepth)
+            var token = net.prefill(tokens, cache: cache).argMax()
+            var reply = [Int]()
+            let decoding = Date()
+            for _ in 0 ..< replyLength {
+                eval(token)
+                reply.append(token.item(Int.self))
+                token = net.lastLogits(token.reshaped([1, 1]), cache: cache)[0].argMax()
+            }
+            let seconds = Date().timeIntervalSince(decoding)
+            let text = tokenizer.decode(reply.map { NSNumber(value: $0) }).replacingOccurrences(of: "\n", with: " ")
+            line(String(format: "T=%d %@: %.2f tokens/s, cache %.1f MiB, reply: ", passes, mode.rawValue,
+                        Double(replyLength) / seconds, Double(cache.allocatedBytes) / 1_048_576) + text)
+            MLX.Memory.clearCache()
+        }
+    }
 }
