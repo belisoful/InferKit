@@ -512,6 +512,34 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
                   + "isolated \(largest(isolatedOutputs[index])); the reference's own against f32 \(own[ownChannel].item(Float.self)) "
                   + "at channel \(ownChannel) (f32 \(wide[ownChannel].item(Float.self))); row max \(abs(expected).max().item(Float.self))")
         }
+        // How far the last block and the merger carry a bfloat16 input as faithful as the reference's own: the
+        // reference's float32 block-25 output with Gaussian noise of the size of the reference's own bfloat16 drift,
+        // rounded to bfloat16, over 16 draws, and the float32 output rounded alone; each merged against the float32
+        // truth, with the traced token's largest channel.
+        do {
+            let wideEntering = try input(blocks, "block_f32.\(tower.blocks.count - 2)")
+            let drift = try input(blocks, "block.\(tower.blocks.count - 2)") - wideEntering
+            let spread = sqrt((drift * drift).mean()).item(Float.self)
+            let truth = try input(blocks, "merged_f32")
+            let lastExpected = try input(blocks, "block_f32.\(tower.blocks.count - 1)").reshaped([-1, hidden.dim(-1)])[traced]
+            let channel = argMax(abs(lastExpected)).item(Int.self)
+            func carried(_ entering: MLXArray) -> (Double, Float) {
+                let out = tower.blocks[tower.blocks.count - 1](entering, cos: cos, sin: sin)
+                let value = out.reshaped([-1, hidden.dim(-1)])[traced, channel].asType(.float32).item(Float.self)
+                return (cosine(tower.merger(out), truth), value)
+            }
+            let rounded = carried(wideEntering.asType(.bfloat16))
+            var draws = [(Double, Float)]()
+            for seed in 0 ..< 16 {
+                let noise = MLXRandom.normal(wideEntering.shape, key: MLXRandom.key(UInt64(100 + seed))) * spread
+                draws.append(carried((wideEntering + noise).asType(.bfloat16)))
+            }
+            let sims = draws.map(\.0).sorted()
+            print("VALIDATION|SEAM flux3-pup-tower faithful inputs (drift rms \(spread)): merged against the f32 truth "
+                  + "min \(sims.first!), median \(sims[sims.count / 2]), max \(sims.last!); token \(traced) channel "
+                  + "\(channel) (f32 \(lastExpected[channel].item(Float.self))) values \(draws.map(\.1)); the f32 input "
+                  + "rounded: merged \(rounded.0), channel \(rounded.1)")
+        }
         // The last block by step, each step fed the reference's own input, at its worst token and at the token
         // the accumulated run puts furthest from the reference.
         let lastIndex = tower.blocks.count - 1
