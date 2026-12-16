@@ -560,6 +560,27 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
                   + "\(cosine(firstIsolated, try input(blocks, "block.0"))), worst "
                   + "\(abs(firstIsolated.asType(.float32) - (try input(blocks, "block.0"))).max().item(Float.self)); "
                   + "from the reference's entry, merged against the f32 truth \(cosine(tower.merger(fromEntry), truth))")
+            // The same chain from inputs as faithful as the reference's own at the entry and at early depths: the
+            // reference's float32 state there with Gaussian noise of the size of its own bfloat16 drift, rounded to
+            // bfloat16, over 16 draws.
+            for start in [-1, 0, 1, 2, 5] {
+                let key = start < 0 ? "entry" : "block.\(start)"
+                let wideState = start < 0 ? try input(blocks, "entry_f32") : try input(blocks, "block_f32.\(start)")
+                let drift = try input(blocks, key) - wideState
+                let spread = sqrt((drift * drift).mean()).item(Float.self)
+                var draws = [Double](), values = [Float]()
+                for seed in 0 ..< 16 {
+                    let noise = MLXRandom.normal(wideState.shape, key: MLXRandom.key(UInt64(500 + seed))) * spread
+                    var state = (wideState + noise).asType(.bfloat16)
+                    for block in tower.blocks[(start + 1)...] { state = block(state, cos: cos, sin: sin) }
+                    values.append(state.reshaped([-1, hidden.dim(-1)])[traced, channel].asType(.float32).item(Float.self))
+                    draws.append(cosine(tower.merger(state), truth))
+                }
+                let sorted = draws.sorted()
+                print("VALIDATION|SEAM flux3-pup-tower faithful from \(start < 0 ? "entry" : "block \(start)") (drift rms "
+                      + "\(spread)): merged against the f32 truth min \(sorted.first!), median \(sorted[8]), max "
+                      + "\(sorted.last!); token \(traced) channel \(channel) values \(values)")
+            }
             var figures = [String]()
             for start in -1 ..< tower.blocks.count - 1 {
                 if start >= 0 { entering = try input(blocks, "block.\(start)").asType(.bfloat16) }
