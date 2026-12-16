@@ -189,7 +189,10 @@ final class NFKMLXTextToImageTests: XCTestCase {
     // Black keeps the source everywhere, so the last step lands on the source latent whatever the strength.
     func testABlackMaskKeepsTheSourceAtEveryStrength() throws {
         try requireMLXRuntime()
-        let backend = NFKMLXTextToImage.backend(configuration: .tiny)
+        // The mask is held in the sampling loop whatever the denoiser is, so only the mid block attends.
+        var configuration = NFKMLXSDTextToImageConfiguration.tiny
+        configuration.unet.attends = [false, false]
+        let backend = NFKMLXTextToImage.backend(configuration: configuration)
         let source = NFKMLXDiffusionBackendTests.pixelsImage(
             8, 8, (0 ..< 64).map { (index: Int) -> [UInt8] in
                 let level = UInt8(index * 4)

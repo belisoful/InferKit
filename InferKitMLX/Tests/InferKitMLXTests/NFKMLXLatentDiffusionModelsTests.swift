@@ -96,7 +96,12 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
 
     func testMarigoldDepthIsTheClippedChannelMeanOfTheDecode() throws {
         try requireMLXRuntime()
-        let model = Self.marigold()
+        // The depth read-out does not depend on the autoencoder's depth, so two narrow levels stand in.
+        var vae = NFKMLXSDVAEConfiguration.stableDiffusion
+        vae.blockChannels = [8, 16]
+        vae.layersPerBlock = 1
+        vae.normalizationGroups = 4
+        let model = NFKMLXMarigoldModel(unet: Self.tinyUNet(.marigold), vae: vae, steps: 1, processingResolution: 16)
         let latent = MLXRandom.normal([2, 3, 4], key: MLXRandom.key(5))
         let decoded = model.pipeline.image(from: latent.reshaped([1, 2, 3, 4]), scale: model.scale)
         let (rows, columns) = (decoded.dim(1) - 2, decoded.dim(2) - 1)
