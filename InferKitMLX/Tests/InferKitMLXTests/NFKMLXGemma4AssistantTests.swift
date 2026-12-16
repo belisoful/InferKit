@@ -188,7 +188,7 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
 
     // The released E2B and its drafter at float32: a drafted greedy reply, verified through the target's cache, is
     // the plain cached reply at every round length. The figures are each path's decode rate after a warm-up and the
-    // drafter's acceptance at each round length.
+    // drafter's acceptance at each round length, on a story (few proposals kept) and on code (many kept).
     func testTheReleasedDrafterDecodesThePlainReplyThroughTheCache() throws {
         try requireMLXRuntime()
         let environment = NFKMLXValidationConfig.environment
@@ -197,31 +197,36 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
         }
         let backend = try NFKMLXGemmaLanguage.backend(directoryURL: URL(fileURLWithPath: release),
                                                       draftDirectoryURL: URL(fileURLWithPath: drafterPath))
-        func reply(draftTokens: Int) throws -> (text: String, rate: Double) {
-            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "Write a short story about a lighthouse keeper."],
-                                              parameters: [NFKParameterMaxTokens: 128, NFKParameterTemperature: 0,
-                                                           NFKMLXGenerationParameterKey.draftTokens: draftTokens,
-                                                           NFKMLXGenerationParameterKey.reusesPromptCache: false])
-            let start = Date()
-            let result = try backend.runInference(for: request)
-            let seconds = Date().timeIntervalSince(start)
-            let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
-            return (try XCTUnwrap(result.output(forKey: NFKOutputText) as? String),
-                    Double(try XCTUnwrap(usage[NFKUsageOutputTokens])) / seconds)
+        let prompts = ["story": "Write a short story about a lighthouse keeper.",
+                       "code": "Write a Python function that returns the n-th Fibonacci number, with a docstring and tests."]
+        for name in prompts.keys.sorted() {
+            let prompt = try XCTUnwrap(prompts[name])
+            func reply(draftTokens: Int) throws -> (text: String, rate: Double) {
+                let request = NFKInferenceRequest(inputs: [NFKInputPrompt: prompt],
+                                                  parameters: [NFKParameterMaxTokens: 128, NFKParameterTemperature: 0,
+                                                               NFKMLXGenerationParameterKey.draftTokens: draftTokens,
+                                                               NFKMLXGenerationParameterKey.reusesPromptCache: false])
+                let start = Date()
+                let result = try backend.runInference(for: request)
+                let seconds = Date().timeIntervalSince(start)
+                let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+                return (try XCTUnwrap(result.output(forKey: NFKOutputText) as? String),
+                        Double(try XCTUnwrap(usage[NFKUsageOutputTokens])) / seconds)
+            }
+            _ = try reply(draftTokens: 0)
+            let plain = try reply(draftTokens: 0)
+            _ = try reply(draftTokens: 2)
+            var rates = ["plain \(plain.rate)"]
+            for draftTokens in [1, 2, 3, 4, 6] {
+                let drafted = try reply(draftTokens: draftTokens)
+                let report = backend.lastSpeculativeReport
+                rates.append("\(draftTokens) a round \(drafted.rate) (accepted \(report.accepted)/\(report.proposed) over "
+                             + "\(report.rounds) rounds)")
+                XCTAssertEqual(drafted.text, plain.text, "the drafted greedy \(name) is the plain one at \(draftTokens) a round")
+                XCTAssertGreaterThan(report.rounds, 0)
+            }
+            print("VALIDATION SPEED gemma4-e2b-assistant \(name) (tokens a second): " + rates.joined(separator: ", "))
         }
-        _ = try reply(draftTokens: 0)
-        let plain = try reply(draftTokens: 0)
-        _ = try reply(draftTokens: 2)
-        var rates = ["plain \(plain.rate)"]
-        for draftTokens in [1, 2, 3, 4, 6] {
-            let drafted = try reply(draftTokens: draftTokens)
-            let report = backend.lastSpeculativeReport
-            rates.append("\(draftTokens) a round \(drafted.rate) (accepted \(report.accepted)/\(report.proposed) over "
-                         + "\(report.rounds) rounds)")
-            XCTAssertEqual(drafted.text, plain.text, "the drafted greedy reply is the plain one at \(draftTokens) a round")
-            XCTAssertGreaterThan(report.rounds, 0)
-        }
-        print("VALIDATION SPEED gemma4-e2b-assistant (tokens a second): " + rates.joined(separator: ", "))
     }
 
     // The released E2B drafter (google/gemma-4-E2B-it-assistant) beside the E2B at float32, against transformers'
