@@ -257,17 +257,27 @@ final class NFKGemma3Block: Module {
 /// @discussion A sliding layer never reads further back than its window, so retaining more than the
 /// window costs memory for nothing; the full layers keep everything. Both advance together, so the
 /// rotary offset is one number. A layer index addresses the cache of its own kind; the other cache's
-/// slot for that index is never touched.
+/// slot for that index is never touched. A looped decoder's cache holds a slot for each of
+/// ``NFKMLXLoopedDepth/slotLayers(layerCount:)``.
 public final class NFKMLXGemma3Cache {
     let full: NFKMLXKeyValueCache
     let sliding: NFKMLXKeyValueCache
     /// The sliding cache's window, which is the configuration's.
     let window: Int
+    /// The looped depth the cache serves, or nil for the stock stack.
+    let loopedDepth: NFKMLXLoopedDepth?
 
-    public init(layerCount: Int, slidingWindow: Int) {
+    public convenience init(layerCount: Int, slidingWindow: Int) {
+        self.init(layerCount: layerCount, slidingWindow: slidingWindow, loopedDepth: nil)
+    }
+
+    /// A cache for a stack of `layerCount` layers run at `loopedDepth`.
+    init(layerCount: Int, slidingWindow: Int, loopedDepth: NFKMLXLoopedDepth?) {
+        let slots = loopedDepth?.slotCount(layerCount: layerCount) ?? layerCount
         window = Swift.max(slidingWindow, 2)
-        full = NFKMLXKeyValueCache(layerCount: layerCount)
-        sliding = NFKMLXKeyValueCache(layerCount: layerCount, window: window)
+        full = NFKMLXKeyValueCache(layerCount: slots)
+        sliding = NFKMLXKeyValueCache(layerCount: slots, window: window)
+        self.loopedDepth = loopedDepth
     }
 
     /// Positions appended so far, which is the rotary offset of the next one.
@@ -282,20 +292,21 @@ public final class NFKMLXGemma3Cache {
         sliding.advance(by: count)
     }
 
-    /// Discards the newest `count` positions from both caches, each over the layers of its kind.
-    /// Returns false, and changes nothing, when the sliding cache would be left holding fewer than the
-    /// `min(offset, window - 1)` positions its masks read: the window has already dropped the
-    /// positions a rollback that far would need back.
-    func rollback(by count: Int, kinds: [NFKMLXGemmaAttentionKind]) -> Bool {
+    /// Discards the newest `count` positions from both caches, each over the slots of its kind; `kinds`
+    /// names each slot's kind from the first, nil for a slot that stores no rows. Returns false, and changes
+    /// nothing, when the sliding cache would be left holding fewer than the `min(offset, window - 1)`
+    /// positions its masks read: the window has already dropped the positions a rollback that far would
+    /// need back.
+    func rollback(by count: Int, kinds: [NFKMLXGemmaAttentionKind?]) -> Bool {
         guard canRollback(by: count, kinds: kinds) else { return false }
         return full.rollback(by: count, layers: kinds.indices.filter { kinds[$0] == .full })
-            && sliding.rollback(by: count, layers: kinds.indices.filter { kinds[$0] != .full })
+            && sliding.rollback(by: count, layers: kinds.indices.filter { kinds[$0] == .sliding })
     }
 
     /// Whether ``rollback(by:kinds:)`` would succeed, without moving anything.
-    func canRollback(by count: Int, kinds: [NFKMLXGemmaAttentionKind]) -> Bool {
+    func canRollback(by count: Int, kinds: [NFKMLXGemmaAttentionKind?]) -> Bool {
         let fullLayers = kinds.indices.filter { kinds[$0] == .full }
-        let slidingLayers = kinds.indices.filter { kinds[$0] != .full }
+        let slidingLayers = kinds.indices.filter { kinds[$0] == .sliding }
         let needed = Swift.min(offset - count, window - 1)
         return full.canRollback(by: count, layers: fullLayers)
             && sliding.canRollback(by: count, layers: slidingLayers)

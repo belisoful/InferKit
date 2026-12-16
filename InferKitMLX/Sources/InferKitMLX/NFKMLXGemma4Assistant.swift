@@ -245,6 +245,8 @@ struct NFKGemma4AssistedDraft {
     let net: NFKMLXGemma4AssistantNet
     /// The target's configuration, which shapes its cache.
     let configuration: NFKMLXGemmaConfiguration
+    /// An empty cache for the target at its looped depth.
+    let makeCache: () -> NFKMLXGemma3Cache
     /// The target's pass over tokens `[1, length]` that follow the positions the cache holds.
     let target: (MLXArray, NFKMLXGemma3Cache) -> NFKGemma4TargetPass
     /// The target's scaled embedding of tokens `[1, length]`.
@@ -291,7 +293,11 @@ enum NFKMLXGemma4AssistedDrafting {
             return onToken?(token) ?? true
         }
         let target = assistant.configuration
-        let cache = NFKMLXGemma3Cache(layerCount: target.layerCount, slidingWindow: target.slidingWindow)
+        let cache = assistant.makeCache()
+        guard cache.loopedDepth == nil else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a Gemma 4 drafter reads the stock stack it was trained beside; it drafts for no looped depth")
+        }
         let storingKinds = Array(target.layerTypes.prefix(target.firstSharedLayer))
         var pass = assistant.target(input(tokens), cache)
         eval(pass.logits, pass.hidden)

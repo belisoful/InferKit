@@ -102,12 +102,9 @@ enum NFKMLXGemmaCachedPass {
 /// last (``NFKMLXGemmaCachedPass/masks(length:cache:window:blocks:media:)``).
 struct NFKGemmaCachedGeneration {
     let configuration: NFKMLXGemmaConfiguration
+    /// An empty cache for this decoder at its looped depth.
+    let makeCache: () -> NFKMLXGemma3Cache
     let pass: (_ tokens: MLXArray, _ embeddings: MLXArray?, _ blocks: [Int]?, _ cache: NFKMLXGemma3Cache) -> MLXArray
-
-    /// An empty cache for this decoder.
-    func makeCache() -> NFKMLXGemma3Cache {
-        NFKMLXGemma3Cache(layerCount: configuration.layerCount, slidingWindow: configuration.slidingWindow)
-    }
 
     /// Fills `cache` with `tokens` and returns the logits `[vocabulary]` after the last.
     ///

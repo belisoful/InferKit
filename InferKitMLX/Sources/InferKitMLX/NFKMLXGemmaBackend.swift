@@ -752,6 +752,7 @@ public extension NFKMLXGemmaLanguage {
                                          expertStore: decoder.expertStore, layerStream: decoder.layerStream,
                                          modules: [decoder.module], releaseDirectoryURL: directoryURL, cached: decoder.cached,
                                          assistant: NFKGemma4AssistedDraft(net: net, configuration: decoder.configuration,
+                                                                           makeCache: decoder.cached.makeCache,
                                                                            target: decoder.assisted, embed: decoder.embed))
         backend.adapterStrengths = try holdAdapters(adapters, in: decoder.module, layerStream: decoder.layerStream)
         return backend
@@ -794,16 +795,14 @@ public extension NFKMLXGemmaLanguage {
 
     /// Generation through the cache of the E-series, mixture, or 31B decoder.
     internal static func cachedGeneration(_ net: NFKMLXGemmaNet) -> NFKGemmaCachedGeneration {
-        NFKGemmaCachedGeneration(configuration: net.configuration) { tokens, embeddings, blocks, cache in
-            net.lastLogits(tokens, embeddings: embeddings, blocks: blocks, cache: cache)
-        }
+        NFKGemmaCachedGeneration(configuration: net.configuration, makeCache: net.makeCache,
+                                 pass: { net.lastLogits($0, embeddings: $1, blocks: $2, cache: $3) })
     }
 
     /// Generation through the cache of the 12B unified decoder.
     internal static func cachedGeneration(_ net: NFKMLXGemma4UnifiedNet) -> NFKGemmaCachedGeneration {
-        NFKGemmaCachedGeneration(configuration: net.configuration) { tokens, embeddings, blocks, cache in
-            net.lastLogits(tokens, embeddings: embeddings, blocks: blocks, cache: cache)
-        }
+        NFKGemmaCachedGeneration(configuration: net.configuration, makeCache: net.makeCache,
+                                 pass: { net.lastLogits($0, embeddings: $1, blocks: $2, cache: $3) })
     }
 
     /// The Objective-C entry: builds a Gemma text-generation backend from a release directory.

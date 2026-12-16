@@ -41,9 +41,10 @@ final class NFKGemma4UnifiedBlock: Module {
 
     func callAsFunction(_ x: MLXArray, mask: MLXArray?,
                         shared: (keys: MLXArray, values: MLXArray)?,
-                        cache: NFKMLXKeyValueCache? = nil, layer: Int = 0)
+                        cache: NFKMLXKeyValueCache? = nil, layer: Int = 0, keepsCache: Bool = true)
         -> (output: MLXArray, keys: MLXArray, values: MLXArray) {
-        let (mixed, keys, values) = attention(inputNorm(x), mask: mask, shared: shared, cache: cache, layer: layer)
+        let (mixed, keys, values) = attention(inputNorm(x), mask: mask, shared: shared, cache: cache, layer: layer,
+                                              keepsCache: keepsCache)
         let attended = x + postAttentionNorm(mixed)
         let lifted = attended + postFeedForwardNorm(feedForward(preFeedForwardNorm(attended)))
         return (lifted * layerScalar, keys, values)
@@ -61,6 +62,28 @@ public final class NFKMLXGemma4UnifiedNet: Module {
     /// The layers a streamed load leaves in the release, read in their turn on every pass; nil where
     /// every layer is held. Introduced in InferKit 0.4.0.
     public internal(set) var layerStream: NFKMLXLayerStream?
+
+    /// The looped depth every pass runs at, or nil for the stock stack. A cache made for one depth serves only
+    /// that depth. Introduced in InferKit 0.4.0.
+    public internal(set) var loopedDepth: NFKMLXLoopedDepth?
+
+    /// Sets the looped depth, or nil for the stock stack. Throws unless the core starts and ends on whole
+    /// periods of the layer kinds and ends before the first layer that shares earlier keys and values.
+    /// Introduced in InferKit 0.4.0.
+    public func setLoopedDepth(_ depth: NFKMLXLoopedDepth?) throws {
+        try depth.map(configuration.validate)
+        loopedDepth = depth
+    }
+
+    /// The looped depth a pass runs at, nil where none is set or it runs a single pass: what a cache for this
+    /// decoder is made for.
+    var activeLoopedDepth: NFKMLXLoopedDepth? { loopedDepth?.isLooped == true ? loopedDepth : nil }
+
+    /// An empty cache for this decoder at its looped depth.
+    func makeCache() -> NFKMLXGemma3Cache {
+        NFKMLXGemma3Cache(layerCount: configuration.layerCount, slidingWindow: configuration.slidingWindow,
+                          loopedDepth: activeLoopedDepth)
+    }
 
     /// Throws the first failed read of a streamed layer, as ``NFKMLXGemmaNet/verifyStream()`` does.
     /// Introduced in InferKit 0.4.0.
@@ -181,22 +204,26 @@ public final class NFKMLXGemma4UnifiedNet: Module {
 
         let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache, window: c.slidingWindow,
                                                 blocks: blocks, media: c.mediaAttention)
+        let depth = activeLoopedDepth
+        precondition(cache == nil || cache?.loopedDepth == depth, "a cache serves the looped depth it was made for")
         // A sharing layer reuses the keys and values of the last non-sharing layer OF ITS OWN KIND.
         var latest = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
-        for (index, layer) in layers.enumerated() {
+        hidden = c.stack(hidden, depth: depth) { index, slot, keepsCache, input in
+            let layer = layers[index]
             let kind = c.layerTypes[index]
             let shared = index >= c.firstSharedLayer ? latest[kind] : nil
             guard let (next, keys, values) = NFKMLXLayerStream.run(layerStream, layer: layer, index: index, {
-                layer(hidden, mask: masks.mask(for: kind), shared: shared, cache: cache?.cache(for: kind), layer: index)
+                layer(input, mask: masks.mask(for: kind), shared: shared, cache: cache?.cache(for: kind), layer: slot,
+                      keepsCache: keepsCache)
             }, keeping: { [$0.output, $0.keys, $0.values] }) else {
-                trace.append(hidden)
-                continue
+                trace.append(input)
+                return nil
             }
-            hidden = next
-            trace.append(hidden)
+            trace.append(next)
             if index < c.firstSharedLayer {
                 latest[kind] = (keys, values)
             }
+            return next
         }
         cache?.advance(by: length)
         keeping?(latest)

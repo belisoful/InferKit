@@ -144,7 +144,7 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
             var rounds = [[Int]]()
             let produced = try NFKMLXGemma4AssistedDrafting.generate(
                 prompt: prompt,
-                assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration,
+                assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration, makeCache: net.makeCache,
                                                   target: { net.assistedPass($0, cache: $1) }, embed: { net.embed($0) }),
                 verify: {}, proposals: 3, sampling: NFKMLXStepSampling(release: nil), limit: 12, seed: nil, stops: [],
                 report: &report, onProposals: { rounds.append($0) })
@@ -153,6 +153,26 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
             XCTAssertTrue(rounds.allSatisfy { $0.count <= 3 })
             XCTAssertEqual(report.proposed, rounds.map(\.count).reduce(0, +))
         }
+    }
+
+    func testTheDrafterRefusesALoopedDecoder() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(29)
+        var c = target
+        c.layerCount = 6
+        c.layerTypes = (0 ..< 6).map { $0 % 2 == 1 ? .full : .sliding }
+        let net = NFKMLXGemmaLanguage.makeNet(c)
+        let draft = drafter(orderedEmbeddings: false)
+        eval(net, draft)
+        try net.setLoopedDepth(NFKMLXLoopedDepth(core: 2 ..< 4, passes: 2))
+        var report = NFKMLXSpeculativeReport()
+        XCTAssertThrowsError(try NFKMLXGemma4AssistedDrafting.generate(
+            prompt: [2, 17, 23], assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration,
+                                                                   makeCache: net.makeCache,
+                                                                   target: { net.assistedPass($0, cache: $1) },
+                                                                   embed: { net.embed($0) }),
+            verify: {}, proposals: 3, sampling: NFKMLXStepSampling(release: nil), limit: 4, seed: nil, stops: [],
+            report: &report))
     }
 
     func testTheConfigurationReaderReadsADrafterRelease() throws {
@@ -289,6 +309,7 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
         var proposed = [[Int]]()
         let produced = try NFKMLXGemma4AssistedDrafting.generate(
             prompt: prompt, assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration,
+                                                              makeCache: net.makeCache,
                                                               target: { net.assistedPass($0, cache: $1) },
                                                               embed: { net.embed($0) }),
             verify: {}, proposals: draft.configuration.proposals, sampling: NFKMLXStepSampling(release: nil),

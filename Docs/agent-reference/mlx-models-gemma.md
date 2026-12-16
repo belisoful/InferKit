@@ -746,6 +746,23 @@ quarter of the floor.
     the keys and values 1.0; 18/18 rounds propose the reference's tokens, 13 of 90 accepted. The drafter is not a model of
     its own: it has no registry name, catalog entry, or family judge, since it runs only beside its release. It is
     not trainable here (the reference ships no training code).
+- **Looped depth (2026-12-15)** (`NFKMLXLoopedDepth`, `Docs/agent-reference/looped-depth.md`): `NFKMLXGemmaNet` and
+  `NFKMLXGemma4UnifiedNet` take `setLoopedDepth(_:)`, and their layer loops run through the shared schedule
+  (`NFKMLXGemmaConfiguration.stack(_:depth:_:)`).
+  - The core starts and ends on whole periods of `layer_types` (`layerPatternPeriod`: E2B 5, 12B 6) and ends by
+    `firstSharedLayer` (E2B 15, E4B 24), so the shared tail reads the donors the core's last pass writes.
+  - Each layer reads its own per-layer input slice on every pass. The masks are built once a pass from the
+    offset, which every slot shares.
+  - `NFKMLXGemma3Cache` holds a slot for each of `slotLayers`. Rollback takes each slot's kind, nil for a
+    shared-tail slot (`storingSlotKinds(_:)`), since under per-loop caching those slots sit between the stack's
+    and the later passes'. A last-loop pass that keeps nothing attends through `peek(slot:keys:values:)`.
+  - `NFKMLXGemma4Conversation` takes the depth; its options signature appends the core, passes, cache mode, and
+    extrapolation, and a stock signature keeps its form.
+  - A drafter refuses a looped decoder: it was trained beside the stock stack.
+  - One pass is the stock stack bit for bit. Per-loop caching matches the uncached looped pass over the whole
+    sequence at any chunking and across a rollback (1e-4), and a last-loop prefill from an empty cache matches it
+    in one pass (`NFKMLXGemma4LoopedDepthTests`). No Gemma 4 release is trained looped and no bridge is
+    published, so more than one pass is unmeasured against any reference and runs only where a caller sets it.
 - `NFKMLXGemma4ImageProcessor` (`NFKMLXGemma4ImageProcessor.swift`) — the vision **image processor**:
   a `CGImage` to the flattened patches and `(x, y)` positions the tower reads. It resizes preserving
   aspect ratio to fit a patch budget (both sides a multiple of `poolingKernelSize · patchSize`),

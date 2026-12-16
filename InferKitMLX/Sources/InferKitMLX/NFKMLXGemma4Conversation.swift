@@ -28,9 +28,11 @@ final class NFKMLXGemma4Conversation: NFKMLXConversationState {
 
     let layerTypes: [NFKMLXGemmaAttentionKind]
     let slidingWindow: Int
-    /// The kinds of the layers that store rows: those before the shared tail, which reads its donors' and
-    /// stores none, so a rollback moves these alone.
-    private let storingKinds: [NFKMLXGemmaAttentionKind]
+    /// The looped depth the cache serves, or nil for the stock stack.
+    let loopedDepth: NFKMLXLoopedDepth?
+    /// The kind of the rows each cache slot stores, nil for a slot of the shared tail, which reads its donors'
+    /// and stores none, so a rollback moves the others alone.
+    private let storingKinds: [NFKMLXGemmaAttentionKind?]
     private(set) var cache: NFKMLXGemma3Cache
     /// The token ids the cache holds positions for, in order.
     private(set) var tokens: [Int] = []
@@ -43,11 +45,15 @@ final class NFKMLXGemma4Conversation: NFKMLXConversationState {
     /// The strengths of the held adapters the cached rows were computed at, or nil for a model that holds none.
     var adapterStrengths: [Float]?
 
-    init(layerTypes: [NFKMLXGemmaAttentionKind], slidingWindow: Int, storingLayers: Int) {
+    init(layerTypes: [NFKMLXGemmaAttentionKind], slidingWindow: Int, storingLayers: Int,
+         loopedDepth: NFKMLXLoopedDepth? = nil) {
         self.layerTypes = layerTypes
         self.slidingWindow = slidingWindow
-        storingKinds = Array(layerTypes.prefix(storingLayers))
-        cache = NFKMLXGemma3Cache(layerCount: layerTypes.count, slidingWindow: slidingWindow)
+        self.loopedDepth = loopedDepth
+        storingKinds = (loopedDepth?.slotLayers(layerCount: layerTypes.count) ?? Array(layerTypes.indices)).map {
+            $0 < storingLayers ? layerTypes[$0] : nil
+        }
+        cache = NFKMLXGemma3Cache(layerCount: layerTypes.count, slidingWindow: slidingWindow, loopedDepth: loopedDepth)
     }
 
     private var fullLayers: [Int] { storingKinds.indices.filter { storingKinds[$0] == .full } }
@@ -117,7 +123,7 @@ final class NFKMLXGemma4Conversation: NFKMLXConversationState {
 
     /// Empties the cache, the tokens, and the snapshots.
     func reset() {
-        cache = NFKMLXGemma3Cache(layerCount: layerTypes.count, slidingWindow: slidingWindow)
+        cache = NFKMLXGemma3Cache(layerCount: layerTypes.count, slidingWindow: slidingWindow, loopedDepth: loopedDepth)
         tokens = []
         snapshots = []
         sharedPrefixLength = 0
@@ -139,7 +145,17 @@ final class NFKMLXGemma4Conversation: NFKMLXConversationState {
 
 extension NFKMLXGemma4Conversation: NFKMLXSpillableConversation {
     var resumablePositions: [Int]? { snapshots.map(\.position) }
-    var optionsSignature: String { "gemma4 sliding \(slidingWindow)" }
+    var optionsSignature: String { Self.optionsSignature(slidingWindow: slidingWindow, loopedDepth: loopedDepth) }
+
+    /// The options a conversation's rows were computed under. A stock signature keeps its earlier form, so
+    /// conversations spilled before looped depth still read.
+    static func optionsSignature(slidingWindow: Int, loopedDepth: NFKMLXLoopedDepth?) -> String {
+        guard let depth = loopedDepth else {
+            return "gemma4 sliding \(slidingWindow)"
+        }
+        return "gemma4 sliding \(slidingWindow)|\(depth.core.lowerBound)-\(depth.core.upperBound)x\(depth.passes):"
+            + "\(depth.cacheMode.rawValue):\(depth.extrapolation):\(depth.extrapolationReference.rawValue)"
+    }
     var promptLength: Int { lastPromptLength > 0 ? lastPromptLength : tokens.count }
 
     /// Without moving anything, the position a prompt continues from: the shared prefix where the live cache
@@ -161,11 +177,12 @@ extension NFKMLXGemma4Conversation: NFKMLXSpillableConversation {
 
     /// Reads what ``save(to:)`` wrote for `tokens`, or nil where the file holds another count.
     static func load(from url: URL, tokens: [Int], layerTypes: [NFKMLXGemmaAttentionKind],
-                     slidingWindow: Int, storingLayers: Int) throws -> NFKMLXGemma4Conversation? {
+                     slidingWindow: Int, storingLayers: Int,
+                     loopedDepth: NFKMLXLoopedDepth? = nil) throws -> NFKMLXGemma4Conversation? {
         let (arrays, metadata) = try loadArraysAndMetadata(url: url)
         guard arrays["token_count"].map({ Int($0.item(Int32.self)) }) == tokens.count else { return nil }
         let restored = NFKMLXGemma4Conversation(layerTypes: layerTypes, slidingWindow: slidingWindow,
-                                                storingLayers: storingLayers)
+                                                storingLayers: storingLayers, loopedDepth: loopedDepth)
         let dtype = NFKMLXConversationSpill.dtype(named: metadata["dtype"] ?? "float32")
         func part(_ prefix: String) -> [String: MLXArray] {
             Dictionary(uniqueKeysWithValues: arrays.filter { $0.key.hasPrefix(prefix) }

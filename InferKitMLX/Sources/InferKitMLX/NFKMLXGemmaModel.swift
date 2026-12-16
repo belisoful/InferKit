@@ -196,6 +196,51 @@ public struct NFKMLXGemmaConfiguration: Sendable {
         layer >= firstSharedLayer ? sharedLayerIntermediateSize : intermediateSize
     }
 
+    /// The length of the stack's repeating pattern of layer kinds: 5 for four sliding layers then one full. A
+    /// looped core starts and ends on it.
+    var layerPatternPeriod: Int {
+        (1 ... Swift.max(1, layerTypes.count)).first { period in
+            layerTypes.indices.allSatisfy { layerTypes[$0] == layerTypes[$0 % period] }
+        } ?? layerTypes.count
+    }
+
+    /// Throws unless `depth`'s core lies inside the stack on whole periods of its layer pattern
+    /// (``NFKMLXLoopedDepth/validate(layerCount:period:)``) and ends before the first layer that shares
+    /// another's keys and values, whose donors the core's last pass writes.
+    func validate(_ depth: NFKMLXLoopedDepth) throws {
+        try depth.validate(layerCount: layerCount, period: layerPatternPeriod)
+        guard depth.core.upperBound <= firstSharedLayer else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the looped core \(depth.core) must end by layer \(firstSharedLayer), where the layers sharing "
+                + "earlier keys and values begin")
+        }
+    }
+
+    /// The kind of the rows each slot of a cache for `depth` stores, nil for a slot of the shared tail, which
+    /// stores none: what ``NFKMLXGemma3Cache/rollback(by:kinds:)`` moves.
+    func storingSlotKinds(_ depth: NFKMLXLoopedDepth?) -> [NFKMLXGemmaAttentionKind?] {
+        (depth?.slotLayers(layerCount: layerCount) ?? Array(0 ..< layerCount)).map {
+            $0 < firstSharedLayer ? layerTypes[$0] : nil
+        }
+    }
+
+    /// The stack's pass from `input`, at `depth` where one is set: `run` runs layer `index` through cache slot
+    /// `slot`, keeping what it writes where `keepsCache` is true, and returns nil where a streamed read failed.
+    func stack(_ input: MLXArray, depth: NFKMLXLoopedDepth?,
+               _ run: (_ index: Int, _ slot: Int, _ keepsCache: Bool, _ hidden: MLXArray) -> MLXArray?) -> MLXArray {
+        guard let depth else {
+            var hidden = input
+            for index in 0 ..< layerCount {
+                hidden = run(index, index, true, hidden) ?? hidden
+            }
+            return hidden
+        }
+        return depth.run(input, layerCount: layerCount) { index, pass, hidden in
+            run(index, depth.slot(layer: index, pass: pass, layerCount: layerCount),
+                !depth.core.contains(index) || depth.keepsCache(pass: pass), hidden)
+        }
+    }
+
     /// The rotary base a layer of this kind uses.
     func ropeTheta(for kind: NFKMLXGemmaAttentionKind) -> Float {
         kind == .full ? globalRopeTheta : ropeTheta
@@ -319,10 +364,13 @@ final class NFKGemmaAttention: Module {
     ///   - shared: keys and values from an earlier layer, for a layer that shares them.
     ///   - cache: the cache of this layer's kind, whose position count is the rotary offset; a layer that
     ///     computes its own keys and values writes them there and attends over everything it retains.
+    ///   - layer: the cache slot the layer reads and writes.
+    ///   - keepsCache: false for a looped pass that attends through the slot's rows without writing its own
+    ///     (``NFKMLXKeyValueCache/peek(slot:keys:values:)``).
     /// - Returns: the attention output and the keys and values this layer used.
     func callAsFunction(_ x: MLXArray, mask: MLXArray?,
                         shared: (keys: MLXArray, values: MLXArray)?,
-                        cache: NFKMLXKeyValueCache? = nil, layer: Int = 0)
+                        cache: NFKMLXKeyValueCache? = nil, layer: Int = 0, keepsCache: Bool = true)
         -> (output: MLXArray, keys: MLXArray, values: MLXArray) {
         let c = configuration
         let (batch, length) = (x.shape[0], x.shape[1])
@@ -355,7 +403,9 @@ final class NFKGemmaAttention: Module {
             v = NFKReferenceRounding.scaledNorm(v, weight: nil, eps: valueEpsilon)
             values = v.transposed(0, 2, 1, 3)
             if let cache {
-                (keys, values) = cache.update(layer: layer, keys: keys, values: values)
+                (keys, values) = keepsCache
+                    ? cache.update(layer: layer, keys: keys, values: values)
+                    : cache.peek(slot: layer, keys: keys, values: values)
             }
         }
 
@@ -425,9 +475,10 @@ final class NFKGemmaBlock: Module {
 
     func callAsFunction(_ x: MLXArray, perLayerInput: MLXArray?, mask: MLXArray?,
                         shared: (keys: MLXArray, values: MLXArray)?,
-                        cache: NFKMLXKeyValueCache? = nil, layer: Int = 0)
+                        cache: NFKMLXKeyValueCache? = nil, layer: Int = 0, keepsCache: Bool = true)
         -> (output: MLXArray, keys: MLXArray, values: MLXArray) {
-        let (mixed, keys, values) = attention(inputNorm(x), mask: mask, shared: shared, cache: cache, layer: layer)
+        let (mixed, keys, values) = attention(inputNorm(x), mask: mask, shared: shared, cache: cache, layer: layer,
+                                              keepsCache: keepsCache)
         let attended = x + postAttentionNorm(mixed)
         let dense = feedForward(preFeedForwardNorm(attended))
         let combined = mixtureBranch(dense: dense, residual: attended) ?? dense
@@ -671,6 +722,28 @@ public final class NFKMLXGemmaNet: Module {
     /// every layer is held. Introduced in InferKit 0.4.0.
     public internal(set) var layerStream: NFKMLXLayerStream?
 
+    /// The looped depth every pass runs at, or nil for the stock stack. A cache made for one depth serves only
+    /// that depth. Introduced in InferKit 0.4.0.
+    public internal(set) var loopedDepth: NFKMLXLoopedDepth?
+
+    /// Sets the looped depth, or nil for the stock stack. Throws unless the core starts and ends on whole
+    /// periods of the layer kinds and ends before the first layer that shares earlier keys and values.
+    /// Introduced in InferKit 0.4.0.
+    public func setLoopedDepth(_ depth: NFKMLXLoopedDepth?) throws {
+        try depth.map(configuration.validate)
+        loopedDepth = depth
+    }
+
+    /// The looped depth a pass runs at, nil where none is set or it runs a single pass: what a cache for this
+    /// decoder is made for.
+    var activeLoopedDepth: NFKMLXLoopedDepth? { loopedDepth?.isLooped == true ? loopedDepth : nil }
+
+    /// An empty cache for this decoder at its looped depth.
+    func makeCache() -> NFKMLXGemma3Cache {
+        NFKMLXGemma3Cache(layerCount: configuration.layerCount, slidingWindow: configuration.slidingWindow,
+                          loopedDepth: activeLoopedDepth)
+    }
+
     /// Throws the first failed read of a streamed layer. Every pass after a failed read skips every
     /// layer, so a caller holding a streamed decoder checks after each pass. Nothing is thrown where
     /// every layer is held. Introduced in InferKit 0.4.0.
@@ -834,24 +907,27 @@ public final class NFKMLXGemmaNet: Module {
         trace.append(hidden)
         let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache, window: c.slidingWindow,
                                                 blocks: blocks, media: c.mediaAttention)
+        let depth = activeLoopedDepth
+        precondition(cache == nil || cache?.loopedDepth == depth, "a cache serves the looped depth it was made for")
         // The sharing layers reuse the keys and values of the LAST non-sharing layer OF THEIR OWN
         // KIND: a sliding layer shares with the last sliding one, a full layer with the last full one.
         var latest = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
-        for (index, layer) in layers.enumerated() {
+        hidden = c.stack(hidden, depth: depth) { index, slot, keepsCache, input in
+            let layer = layers[index]
             let kind = c.layerTypes[index]
             let shared = index >= c.firstSharedLayer ? latest[kind] : nil
             guard let (next, keys, values) = NFKMLXLayerStream.run(layerStream, layer: layer, index: index, {
-                layer(hidden, perLayerInput: normalized?[0..., 0..., index], mask: masks.mask(for: kind), shared: shared,
-                      cache: cache?.cache(for: kind), layer: index)
+                layer(input, perLayerInput: normalized?[0..., 0..., index], mask: masks.mask(for: kind), shared: shared,
+                      cache: cache?.cache(for: kind), layer: slot, keepsCache: keepsCache)
             }, keeping: { [$0.output, $0.keys, $0.values] }) else {
-                trace.append(hidden)
-                continue
+                trace.append(input)
+                return nil
             }
-            hidden = next
-            trace.append(hidden)
+            trace.append(next)
             if index < c.firstSharedLayer {
                 latest[kind] = (keys, values)
             }
+            return next
         }
         cache?.advance(by: length)
         keeping?(latest)

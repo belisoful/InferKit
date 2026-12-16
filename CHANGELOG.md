@@ -406,6 +406,14 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `NFKMLXEmbeddingProbeBackend` reads the input its embedder names, `NFKInputAudio` for a recording probe.
 - The synchronous `gemmaMultimodalBackend…` factories return `NFKMLXGemma4MultimodalBackend`.
 
+#### Gemma 4 decoders run at a looped depth
+
+- `NFKMLXGemmaNet` and `NFKMLXGemma4UnifiedNet` take `setLoopedDepth(_:)`: a core of whole layer-pattern periods,
+  ending before the layers that share earlier keys and values, runs several passes a token, with per-loop or
+  last-loop caching. One pass is the stock decoder bit for bit. No Gemma 4 release is trained looped, so a
+  looped run is unmeasured against a reference.
+- A Gemma 4 drafter refuses a looped decoder.
+
 #### Gemma 4 drafts with its MTP drafters
 
 - `NFKMLXGemmaLanguage.backend(directoryURL:draftDirectoryURL:...)` takes a `gemma-4-*-it-assistant` release as
