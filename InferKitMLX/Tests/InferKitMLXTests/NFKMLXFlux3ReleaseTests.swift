@@ -180,6 +180,7 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
             tokenizer: tokenizer, chatTemplate: template, isFlowMap: true, steps: 16, guidance: 1, alpha: 6.93)
         }
         var lowest = (float32: 1.0, bfloat16: 1.0)
+        var wholeEncoder = [String: [Float]]()
         for (precision, label) in [(NFKMLXWeightPrecision.float32, "float32"), (.checkpoint, "bfloat16")] {
             let flux = facade(precision)
             var index = 0
@@ -198,6 +199,7 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
                     XCTAssertGreaterThan(similarity, 0.9999, "prompt \(index) at float32")
                 } else {
                     lowest.bfloat16 = min(lowest.bfloat16, similarity)
+                    wholeEncoder[prompt] = embedding.asType(.float32).asArray(Float.self)
                     let floor = cosine(reference, try XCTUnwrap(arrays["embedding_float32.\(index)"]))
                     let againstF32 = cosine(embedding, try XCTUnwrap(arrays["embedding_float32.\(index)"]))
                     print("  the reference's own bfloat16 against its float32 \(floor); ours against its float32 \(againstF32)")
@@ -208,7 +210,96 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
             XCTAssertGreaterThan(index, 0, "the record carries prompts")
             NFKMLXGPU.clearCache()
         }
+        // The factory reads the encoder only up to its deepest read layer; its conditioning is the whole encoder's.
+        let load = try NFKMLXFlux3.encoderLoad(directory: encoderDirectory, layers: [4, 8, 12, 16, 20, 24, 28, 32])
+        let trimmed = NFKMLXFlux3(resident: false, loadTextEncoder: {
+            let encoder = NFKMLXFlux3TextEncoder(decoder: try load.decoder(directory: encoderDirectory, streamed: []))
+            encoder.normalizesLastState = !load.isTrimmed
+            return encoder
+        }, loadPipeline: { throw NFKMLXError.unsupportedConfiguration("the text path reads no transformer") },
+        tokenizer: tokenizer, chatTemplate: template, isFlowMap: true, steps: 16, guidance: 1, alpha: 6.93)
+        for (prompt, expected) in wholeEncoder {
+            XCTAssertEqual(try trimmed.encode(prompt: prompt).asType(.float32).asArray(Float.self), expected,
+                           "the trimmed encoder's conditioning for \(prompt.prefix(24))")
+        }
         print("VALIDATION PARITY flux3-text-real: lowest float32 \(lowest.float32), lowest bfloat16 \(lowest.bfloat16)")
+    }
+
+    /// The distilled transformer on its released weights with half its blocks streamed, and with its linear layers
+    /// packed to 8 and to 4 bits, on the `flux3_real` inputs: streaming changes no value, and each packing is
+    /// measured against the reference's bfloat16 velocity beside the unpacked transformer's.
+    func testTheReleasedTransformerStreamsAndPacks() throws {
+        try requireMLXRuntime()
+        let arrays = try record("IK_PARITY_FLUX3_REAL", "flux3_real --checkpoint <transformer dir>")
+        let directory = try release("IK_VAL_FLUX3_KLEIN_ROOT").appendingPathComponent("transformer")
+        let configuration = try NFKMLXFlux3TransformerNet.configuration(
+            fromHuggingFace: directory.appendingPathComponent("config.json"))
+        let reference = try XCTUnwrap(arrays["output"])
+        func measured(streamed: Set<Int> = [], bits: Int? = nil) throws -> MLXArray {
+            let net = NFKMLXFlux3TransformerNet(configuration)
+            try NFKMLXFlux3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint,
+                                                      streamed: streamed, bits: bits)
+            let output = try velocity(net, arrays, .bfloat16)
+            try net.verifyStream()
+            NFKMLXGPU.clearCache()
+            return output
+        }
+        let held = try measured()
+        let heldSimilarity = cosine(held, reference)
+        let blocks = 3 * configuration.numLayers + configuration.numSingleLayers
+        let streamed = try measured(streamed: Set(stride(from: 1, to: blocks, by: 2)))
+        XCTAssertEqual(streamed.asArray(Float.self), held.asArray(Float.self), "streaming changes no value")
+        let eight = cosine(try measured(bits: 8), reference)
+        let four = cosine(try measured(bits: 4), reference)
+        print("VALIDATION PARITY flux3-klein-real packed: unpacked \(heldSimilarity), 8-bit \(eight), 4-bit \(four)")
+        XCTAssertGreaterThan(eight, 0.999, "the 8-bit transformer against the reference's bfloat16")
+        XCTAssertGreaterThan(four, 0.99, "the 4-bit transformer against the reference's bfloat16")
+    }
+
+    /// The encoder load the factory makes reads the first 32 of the 36 Qwen3-VL layers, no output projection, and
+    /// no vision tower.
+    func testTheFactoryReadsTheEncoderUpToItsDeepestReadLayer() throws {
+        let directory = try release("IK_VAL_FLUX3_KLEIN_ROOT").appendingPathComponent("text_encoder")
+        let load = try NFKMLXFlux3.encoderLoad(directory: directory, layers: [4, 8, 12, 16, 20, 24, 28, 32])
+        XCTAssertTrue(load.isTrimmed)
+        XCTAssertEqual(load.configuration.layerCount, 32)
+        XCTAssertEqual(load.moduleKey("model.language_model.layers.31.mlp.up_proj.weight"), "model.layers.31.mlp.up_proj.weight")
+        XCTAssertNil(load.moduleKey("model.language_model.layers.32.mlp.up_proj.weight"))
+        XCTAssertNil(load.moduleKey("lm_head.weight"))
+        XCTAssertNil(load.moduleKey("model.visual.patch_embed.proj.weight"))
+        XCTAssertEqual(load.moduleKey("model.language_model.norm.weight"), "model.norm.weight")
+    }
+
+    /// The distilled release through its public factory with both stages streamed under an 8 GiB plan draws the
+    /// held release's image exactly, and with its transformer packed to 4 bits draws a picture.
+    func testTheDistilledReleaseStreamsAndPacksThroughItsFactory() throws {
+        try requireMLXRuntime()
+        let root = try release("IK_VAL_FLUX3_KLEIN_ROOT")
+        func draw(_ flux: NFKMLXFlux3) throws -> MLXArray {
+            let image = try flux.image(forPrompt: "a red fox in the snow", negativePrompt: nil, width: 256, height: 256,
+                                       seed: 0, references: [], referenceImages: [], boxes: []).asType(.float32)
+            eval(image)
+            NFKMLXGPU.clearCache()
+            return image
+        }
+        let held = try draw(try NFKMLXFlux3.flux3(directoryURL: root, residency: .staged))
+        let streamedFlux = try NFKMLXFlux3.flux3(directoryURL: root, residency: .streamed, adapters: [],
+                                                 budget: 8 << 30)
+        print("VALIDATION RELEASE flux3-klein streamed: \(streamedFlux.streamedLayerCount) blocks "
+              + "(\(streamedFlux.streamedBytesPerPass) bytes a pass), \(streamedFlux.streamedTextEncoderLayerCount) encoder layers")
+        XCTAssertGreaterThan(streamedFlux.streamedLayerCount, 0)
+        XCTAssertGreaterThan(streamedFlux.streamedTextEncoderLayerCount, 0)
+        XCTAssertEqual(try draw(streamedFlux).asArray(Float.self), held.asArray(Float.self), "streaming changes no value")
+
+        let packedFlux = try NFKMLXFlux3.flux3(directoryURL: root, residency: .staged, precision: .checkpoint,
+                                               quantizationBits: 4)
+        XCTAssertEqual(packedFlux.quantizationBits, 4)
+        let packed = try draw(packedFlux)
+        XCTAssertFalse(isNaN(packed).any().item(Bool.self), "no NaN")
+        let spread = packed.variance().item(Float.self)
+        print("VALIDATION RELEASE flux3-klein 4-bit 256px: pixel variance \(spread), "
+              + "mean absolute difference from the unpacked image \(abs(packed - held).mean().item(Float.self))")
+        XCTAssertGreaterThan(spread, 1e-3, "a picture, not a flat field")
     }
 
     /// The distilled release end to end through its public factory, staged: a 256-pixel image in its 16 steps.

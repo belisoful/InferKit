@@ -328,6 +328,13 @@ struct NFKMLXLoadProfile {
         // 18, and 27 of 36, so a load reads its first 27 layers and no output projection.
         "flux2": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32],
                                      readLayerCounts: ["text_encoder": 27])],
+        // The transformer takes the precision option and packs its linear layers to 2 to 8 bits; it and the
+        // Qwen3-VL text encoder stream their layers where a stage does not fit. The conditioning reads the
+        // encoder at layers 4 to 32 of 36, so a load reads its first 32 layers and no output projection.
+        "flux3": [NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],
+                                    defaultPrecision: NFKModelPrecisionCheckpoint, precisionStage: "transformer",
+                                    quantizes: true, streamedStages: ["transformer", "text_encoder"],
+                                    readLayerCounts: ["text_encoder": 32], halvesSteps: true)],
         // umT5 widens to float32 where the budget holds it whole, and streams the blocks past block 0 where it
         // does not fit; the transformer streams its blocks.
         "wan": [.diffusionPipeline(widenedStages: ["text_encoder": NFKModelPrecisionFloat32],

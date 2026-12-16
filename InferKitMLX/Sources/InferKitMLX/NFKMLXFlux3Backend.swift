@@ -140,6 +140,16 @@ extension NFKMLXFlux3 {
         try flux3(directoryURL: directoryURL, residency: residency).inferenceBackend()
     }
 
+    /// ``backend(directoryURL:residency:)`` with the transformer at `precision` and its linear layers packed to
+    /// `quantizationBits` (2 to 8; 0 packs nothing), as ``flux3(directoryURL:residency:precision:quantizationBits:)``
+    /// reads them. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:residency:precision:quantizationBits:error:)
+    public static func backend(directoryURL: URL, residency: NFKMLXResidency, precision: NFKMLXWeightPrecision,
+                               quantizationBits: Int) throws -> any NFKInferenceBackend {
+        try flux3(directoryURL: directoryURL, residency: residency, precision: precision,
+                  quantizationBits: quantizationBits).inferenceBackend()
+    }
+
     /// ``backend(directoryURL:residency:)`` with LoRA adapters held beside the transformer: each a diffusers
     /// safetensors file, at the strength in `strengths` at its index. The adapters stay unmerged, so they stack,
     /// and a request sets each one's strength through `NFKParameterAdapterStrengths`, an array in the order of

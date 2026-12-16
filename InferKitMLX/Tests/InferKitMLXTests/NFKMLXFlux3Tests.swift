@@ -292,4 +292,140 @@ final class NFKMLXFlux3Tests: XCTestCase {
         XCTAssertThrowsError(try NFKMLXFlux3.boxes([["desc": "nowhere"]]))
         XCTAssertThrowsError(try NFKMLXFlux3.boxes([["bbox": [0, 1]]]))
     }
+
+    // MARK: The runtime: streamed blocks, packed layers, and the trimmed encoder
+
+    /// A geometry whose every linear layer packs in groups of 32.
+    private static let packableGeometry = NFKMLXFlux3Configuration(
+        inChannels: 32, conditionInChannels: 32, numLayers: 2, numSingleLayers: 2, attentionHeadDim: 32,
+        numAttentionHeads: 2, jointAttentionDim: 64, timestepChannels: 32, axesDimsRope: [8, 8, 8, 8], flowMap: true)
+
+    /// A `transformer/` directory holding a random transformer of `geometry` at bfloat16, as a release stores it.
+    private func writtenTransformer(_ geometry: NFKMLXFlux3Configuration) throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("flux3-runtime-\(UUID().uuidString)/transformer")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        MLXRandom.seed(7)
+        let net = NFKMLXFlux3TransformerNet(geometry)
+        let arrays = Dictionary(uniqueKeysWithValues: net.parameters().flattened().map { ($0.0, $0.1.asType(.bfloat16)) })
+        try MLX.save(arrays: arrays, url: directory.appendingPathComponent("diffusion_pytorch_model.safetensors"))
+        return directory
+    }
+
+    /// The velocity of `net` over seeded inputs with one reference, so every stack runs.
+    private func velocity(_ net: NFKMLXFlux3TransformerNet) -> MLXArray {
+        let geometry = net.config
+        MLXRandom.seed(11)
+        let hidden = MLXRandom.normal([1, 6, geometry.inChannels]).asType(.bfloat16)
+        let encoder = MLXRandom.normal([1, 5, geometry.jointAttentionDim]).asType(.bfloat16)
+        let references = MLXRandom.normal([1, 4, geometry.conditionInChannels]).asType(.bfloat16)
+        let output = net(hidden, encoderHidden: encoder, timestep: MLXArray([Float(0.7)]).asType(.bfloat16),
+                         imageIds: NFKMLXFlux3TransformerNet.imageIds(height: 2, width: 3),
+                         textIds: NFKMLXFlux3TransformerNet.textIds(length: 5), conditionHidden: references,
+                         conditionIds: NFKMLXFlux3TransformerNet.referenceImageIds(height: 2, width: 2, index: 0),
+                         targetTimestep: MLXArray([Float(0.4)]).asType(.bfloat16)).asType(.float32)
+        eval(output)
+        return output
+    }
+
+    /// The four stacks share one stream index in the order a pass runs them, and the keys round-trip.
+    func testTheStreamIndexRunsOverTheFourStacksInPassOrder() {
+        let blocks = [("txt_mode_blocks.1.attn.to_q.weight", 1), ("mode_blocks.image.0.ff.linear_in.weight", 5),
+                      ("mode_blocks.image_cond.4.attn.norm_q.weight", 14), ("single_transformer_blocks.27.attn.to_k.weight", 42)]
+        for (key, index) in blocks {
+            let found = NFKMLXFlux3TransformerNet.block(ofKey: key, modeLayers: 5)
+            XCTAssertEqual(found?.layer, index, key)
+            XCTAssertEqual(NFKMLXFlux3TransformerNet.keyPrefix(ofLayer: index, modeLayers: 5) + (found?.name ?? ""), key)
+        }
+        XCTAssertNil(NFKMLXFlux3TransformerNet.block(ofKey: "context_embedder.weight", modeLayers: 5))
+        XCTAssertNil(NFKMLXFlux3TransformerNet.block(ofKey: "single_stream_modulations.image.linear.weight", modeLayers: 5))
+    }
+
+    /// A transformer that leaves blocks of every stack in the release computes the held transformer's velocity
+    /// exactly, and its footprint counts each block once.
+    func testAStreamedTransformerMatchesTheHeldOneExactly() throws {
+        try requireMLXRuntime()
+        let directory = try writtenTransformer(.tiny)
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let held = NFKMLXFlux3TransformerNet(.tiny)
+        try NFKMLXFlux3TransformerNet.loadWeights(into: held, from: directory, precision: .checkpoint, streamed: [])
+        XCTAssertNil(held.layerStream)
+        let expected = velocity(held)
+
+        let streamed = NFKMLXFlux3TransformerNet(.tiny)
+        try NFKMLXFlux3TransformerNet.loadWeights(into: streamed, from: directory, precision: .checkpoint,
+                                                  streamed: [1, 2, 4, 5, 7])
+        XCTAssertNotNil(streamed.layerStream)
+        let output = velocity(streamed)
+        try streamed.verifyStream()
+        XCTAssertEqual(output.asArray(Float.self), expected.asArray(Float.self), "streaming changes no value")
+
+        let footprint = try NFKMLXFlux3TransformerNet.footprint(directory: directory, configuration: .tiny,
+                                                                precision: .checkpoint)
+        XCTAssertEqual(footprint.layerBytes.count, 8, "2 blocks in each of the three mode stacks and 2 single blocks")
+        XCTAssertEqual(footprint.bytes, try NFKMLXReleaseWeights.weightBytes(inDirectory: directory))
+    }
+
+    /// A transformer packed as it is read holds every linear layer packed, computes what the held transformer
+    /// packed after loading computes, and stays close to the unpacked velocity.
+    func testAPackedTransformerPacksEveryLinearLayerAsItIsRead() throws {
+        try requireMLXRuntime()
+        let geometry = Self.packableGeometry
+        let directory = try writtenTransformer(geometry)
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let held = NFKMLXFlux3TransformerNet(geometry)
+        try NFKMLXFlux3TransformerNet.loadWeights(into: held, from: directory, precision: .checkpoint, streamed: [])
+        let unpacked = velocity(held)
+        let linearCount = held.leafModules().flattened().filter { $0.1 is Linear }.count
+
+        let packed = NFKMLXFlux3TransformerNet(geometry)
+        try NFKMLXFlux3TransformerNet.loadWeights(into: packed, from: directory, precision: .checkpoint, streamed: [],
+                                                  bits: 8, groupSize: 32)
+        XCTAssertEqual(packed.leafModules().flattened().filter { $0.1 is QuantizedLinear }.count, linearCount,
+                       "every linear layer packs")
+        try NFKMLXQuantization.quantize(module: held, bits: 8, groupSize: 32)
+        let output = velocity(packed)
+        XCTAssertEqual(output.asArray(Float.self), velocity(held).asArray(Float.self),
+                       "packing as it reads equals packing after the load")
+        let similarity = cosine(output, unpacked)
+        print("SEAM flux3 8-bit packed velocity against unpacked: cosine \(similarity)")
+        XCTAssertGreaterThan(similarity, 0.999)
+
+        let footprint = try NFKMLXFlux3TransformerNet.packedFootprint(directory: directory, precision: .checkpoint,
+                                                                      bits: 8, groupSize: 32)
+        XCTAssertLessThan(footprint.bytes, try NFKMLXReleaseWeights.weightBytes(inDirectory: directory))
+        XCTAssertThrowsError(try NFKMLXFlux3TransformerNet.loadWeights(
+            into: NFKMLXFlux3TransformerNet(geometry), from: directory, precision: .checkpoint, streamed: [1], bits: 8,
+            groupSize: 32), "a packed transformer does not stream")
+    }
+
+    /// An encoder built only up to the deepest layer the conditioning reads, its last state left before the final
+    /// norm, encodes exactly what the whole encoder encodes.
+    func testATrimmedEncoderEncodesWhatTheWholeEncoderEncodes() throws {
+        try requireMLXRuntime()
+        var geometry = NFKMLXLanguageConfiguration(
+            hiddenSize: 32, layerCount: 4, headCount: 4, keyValueHeadCount: 2, headDimensions: 8,
+            intermediateSize: 64, vocabularySize: 128, ropeTheta: 5_000_000, rmsEpsilon: 1e-6,
+            tiesWordEmbeddings: true, normalizesQueryAndKey: true, attentionBias: false)
+        geometry.modelType = "qwen3_vl_text"
+        MLXRandom.seed(3)
+        let whole = NFKMLXLanguageNet(geometry)
+        eval(whole)
+        var trimmedGeometry = geometry
+        trimmedGeometry.layerCount = 2
+        let trimmed = NFKMLXLanguageNet(trimmedGeometry)
+        try NFKMLXWeights.apply(whole.parameters().flattened().filter {
+            NFKMLXLanguage.streamedLayer(ofModuleKey: $0.0).map { $0.layer < 2 } ?? true
+        }, to: trimmed, verifyShapes: true)
+
+        let tokens = [5, 9, 17, 33, 2, 64, 101]
+        let expected = NFKMLXFlux3TextEncoder(decoder: whole, layers: [1, 2], padMultiple: 8).encode(tokens: tokens)
+        let encoder = NFKMLXFlux3TextEncoder(decoder: trimmed, layers: [1, 2], padMultiple: 8)
+        encoder.normalizesLastState = false
+        let output = encoder.encode(tokens: tokens)
+        XCTAssertEqual(output.asArray(Float.self), expected.asArray(Float.self))
+        encoder.normalizesLastState = true
+        XCTAssertNotEqual(encoder.encode(tokens: tokens).asArray(Float.self), expected.asArray(Float.self),
+                          "the final norm on the deepest read state is what the trim leaves off")
+    }
 }

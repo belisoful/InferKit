@@ -30,6 +30,9 @@ public final class NFKMLXFlux3TextEncoder {
     public let padMultiple: Int
     public let maxLength: Int
     public let padId: Int
+    /// Whether the decoder's last state takes the final norm. False for a decoder built only up to the deepest
+    /// layer read, whose last state the reference reads before any norm.
+    var normalizesLastState = true
 
     public init(decoder: NFKMLXLanguageNet, layers: [Int] = [4, 8, 12, 16, 20, 24, 28, 32],
                 padMultiple: Int = 80, maxLength: Int = 8192, padId: Int = 151643) {
@@ -58,8 +61,16 @@ public final class NFKMLXFlux3TextEncoder {
                                              headDimensions: decoder.configuration.headDimensions,
                                              theta: decoder.configuration.ropeTheta)
         let embeddings = decoder.embed(MLXArray(ids.map(Int32.init)).reshaped([1, length]))
-        let states = decoder.layerStates(fromEmbeddings: embeddings, keyPadding: MLXArray(keep), rope: rope)
+        let states = decoder.layerStates(fromEmbeddings: embeddings, keyPadding: MLXArray(keep), rope: rope,
+                                         normalizesLast: normalizesLastState)
         return concatenated(layers.map { states[$0] }, axis: -1)
+    }
+
+    /// Throws the first failed read of a streamed decoder layer. An encoding after a failed read skips every
+    /// layer, so a caller holding a streamed encoder checks after each prompt. Nothing is thrown where every
+    /// layer is held. Introduced in InferKit 0.4.0.
+    public func verifyStream() throws {
+        try decoder.verifyStream()
     }
 }
 
@@ -80,6 +91,12 @@ public final class NFKMLXFlux3Pipeline {
         self.codec = codec
         self.alpha = alpha
         self.imageRopeScale = imageRopeScale
+    }
+
+    /// Throws the first failed read of a streamed transformer block since the last check, and clears it. A
+    /// denoising loop that met one returns an image that is not the prompt's. Introduced in InferKit 0.4.0.
+    public func verifyStream() throws {
+        try transformer.verifyStream()
     }
 
     /// The schedule of `steps` steps: the timesteps on the thousand scale, and the sigmas with a final 0.

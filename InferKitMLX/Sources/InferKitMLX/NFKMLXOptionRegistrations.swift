@@ -399,10 +399,18 @@ enum NFKMLXOptionRegistrations {
             }
             return flux.inferenceBackend()
         }
-        registerDirectoryModels(registryNames(families: ["flux3"]), consumes: adapted) { url, _, options in
+        registerDirectoryModels(registryNames(families: ["flux3"]),
+                                consumes: adapted.union([NFKModelLoadOptionPrecision]).union(quantizationKeys)) {
+            url, _, options in
             let flux = try NFKMLXFlux3.flux3(directoryURL: url, residency: options.residency,
-                                             adapters: options.adapters())
-            report(flux.holdsStagesResident, to: options)
+                                             adapters: options.adapters(), precision: options.precision ?? .checkpoint,
+                                             bits: (options.quantizationBits ?? 0) == 0 ? nil : options.quantizationBits,
+                                             groupSize: options.quantizationGroupSize)
+            if flux.streamedLayerCount + flux.streamedTextEncoderLayerCount > 0 {
+                options.reportResidency(.streamed)
+            } else {
+                report(flux.holdsStagesResident, to: options)
+            }
             return flux.inferenceBackend()
         }
         registerDirectoryModels(registryNames(families: ["stable-diffusion-3"], where: lists(NFKModelTaskTextToImage)),

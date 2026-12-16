@@ -269,6 +269,10 @@ public final class NFKMLXFlux3TransformerNet: Module {
 
     public let config: NFKMLXFlux3Configuration
     let rope: NFKFluxRope
+    /// The reader of the blocks a streamed load leaves in the release, read in their turn on every pass; nil
+    /// where every block is held. One index runs over the four stacks in the order a pass runs them: the text
+    /// mode blocks, the image mode blocks, the reference mode blocks, then the single blocks.
+    var layerStream: NFKMLXLayerStream?
     /// Whether each block's activations are recomputed in the backward pass instead of held from the forward
     /// pass (gradient checkpointing), so a training step holds one block's activations at a time.
     public var recomputesBlocksInBackward = false
@@ -344,11 +348,14 @@ public final class NFKMLXFlux3TransformerNet: Module {
         var image = xEmbedders.image(hiddenStates)
         let imageRope = rope.table(ids: imageIds)
 
-        for block in textModeBlocks {
-            text = run(block, [text]) { [block($0[0], modulation: textEarly, cos: textRope.cos, sin: textRope.sin)] }[0]
+        let modeLayers = config.numLayers
+        for (index, block) in textModeBlocks.enumerated() {
+            text = run(block, index, [text]) {
+                [block($0[0], modulation: textEarly, cos: textRope.cos, sin: textRope.sin)]
+            }[0]
         }
-        for block in modeBlocks.image {
-            image = run(block, [image]) {
+        for (index, block) in modeBlocks.image.enumerated() {
+            image = run(block, modeLayers + index, [image]) {
                 [block($0[0], modulation: imageEarly, cos: imageRope.cos, sin: imageRope.sin)]
             }[0]
         }
@@ -361,8 +368,8 @@ public final class NFKMLXFlux3TransformerNet: Module {
             let conditionSingle = NFKFlux3Modulated(singleModulations.imageCondition(zeroActivated))
             var condition = xEmbedders.imageCondition(conditionHidden)
             let conditionRope = rope.table(ids: conditionIds)
-            for block in modeBlocks.imageCondition {
-                condition = run(block, [condition]) {
+            for (index, block) in modeBlocks.imageCondition.enumerated() {
+                condition = run(block, 2 * modeLayers + index, [condition]) {
                     [block($0[0], modulation: conditionEarly, cos: conditionRope.cos, sin: conditionRope.sin)]
                 }[0]
             }
@@ -374,8 +381,8 @@ public final class NFKMLXFlux3TransformerNet: Module {
 
         // The joint table is the per-mode tables concatenated, since every row depends only on its own id.
         let jointRope = rope.table(ids: concatenated([textIds, contentIds], axis: 0))
-        for block in singleTransformerBlocks {
-            let joined = run(block, [text, content]) {
+        for (index, block) in singleTransformerBlocks.enumerated() {
+            let joined = run(block, 3 * modeLayers + index, [text, content]) {
                 let output = block.joint(text: $0[0], content: $0[1], textModulation: textSingle,
                                          contentModulation: contentModulation, cos: jointRope.cos, sin: jointRope.sin)
                 return [output.text, output.content]
@@ -391,10 +398,76 @@ public final class NFKMLXFlux3TransformerNet: Module {
         return projOut(sd3AffineFreeLayerNorm(image, eps: config.eps) * (1 + scale) + shift)
     }
 
-    /// `body` over `inputs`, recomputed in the backward pass where ``recomputesBlocksInBackward`` says so.
-    private func run(_ block: NFKFlux3Block, _ inputs: [MLXArray],
+    /// `body` over `inputs`, recomputed in the backward pass where ``recomputesBlocksInBackward`` says so. A
+    /// streamed block, by stream index `index`, is read in first and let go after; a pass that met a failed
+    /// read returns `inputs` unchanged, and ``verifyStream()`` reports it.
+    private func run(_ block: NFKFlux3Block, _ index: Int, _ inputs: [MLXArray],
                      _ body: @escaping ([MLXArray]) -> [MLXArray]) -> [MLXArray] {
-        recomputesBlocksInBackward ? NFKMLXCustomFunction.recomputed(block, body)(inputs) : body(inputs)
+        guard layerStream != nil else {
+            return recomputesBlocksInBackward ? NFKMLXCustomFunction.recomputed(block, body)(inputs) : body(inputs)
+        }
+        return NFKMLXLayerStream.run(layerStream, layer: block, index: index, { body(inputs) }, keeping: { $0 }) ?? inputs
+    }
+
+    /// Throws the first failed read of a streamed block, and clears it so the next pass reads every block
+    /// again. Every pass after a failed read skips every block, so a caller holding a streamed transformer
+    /// checks after each image. Nothing is thrown where every block is held.
+    func verifyStream() throws {
+        guard let stream = layerStream, let failure = stream.readFailure else { return }
+        stream.clearFailure()
+        throw failure
+    }
+
+    /// The blocks of the four stacks in stream-index order.
+    var streamableBlocks: [Module] {
+        (textModeBlocks + modeBlocks.image + modeBlocks.imageCondition + singleTransformerBlocks).map { $0 as Module }
+    }
+
+    /// The stacks' key prefixes in stream-index order.
+    private static let stackKeys = ["txt_mode_blocks", "mode_blocks.image", "mode_blocks.image_cond",
+                                    "single_transformer_blocks"]
+
+    /// The stream index of a released key's block and its name inside the block, in a transformer of
+    /// `modeLayers` blocks per mode; nil for a key outside the blocks.
+    static func block(ofKey key: String, modeLayers: Int) -> (layer: Int, name: String)? {
+        for (stack, stackKey) in stackKeys.enumerated() {
+            if let found = NFKMLXLayerStream.layer(ofDecoderName: key, layersKey: stackKey) {
+                return (stack * modeLayers + found.layer, found.name)
+            }
+        }
+        return nil
+    }
+
+    /// The key prefix of stream index `index` in a transformer of `modeLayers` blocks per mode.
+    static func keyPrefix(ofLayer index: Int, modeLayers: Int) -> String {
+        let stack = min(index / modeLayers, stackKeys.count - 1)
+        return "\(stackKeys[stack]).\(index - stack * modeLayers)."
+    }
+
+    /// What a released transformer directory of `configuration`'s geometry holds at `precision`, each block
+    /// of the four stacks counted as a repeated layer in stream-index order.
+    static func footprint(directory: URL, configuration: NFKMLXFlux3Configuration,
+                          precision: NFKMLXWeightPrecision) throws -> NFKMLXStageFootprint {
+        try NFKMLXLayerStream.footprint(directory: directory, precision: precision, includes: { _ in true },
+                                        layerOf: { block(ofKey: $0, modeLayers: configuration.numLayers)?.layer })
+    }
+
+    /// What a released transformer directory holds with its linear layers packed to `bits` in groups of
+    /// `groupSize`: each packed matrix as its words plus a scale and a bias per group, everything else at
+    /// `precision`. Every 2-D tensor of the release is a linear layer's weight. A packed transformer streams
+    /// nothing.
+    static func packedFootprint(directory: URL, precision: NFKMLXWeightPrecision, bits: Int,
+                                groupSize: Int) throws -> NFKMLXStageFootprint {
+        var bytes = 0
+        for url in try NFKMLXReleaseWeights.files(inDirectory: directory) {
+            for (_, entry) in try NFKMLXSafetensors.entries(inFile: url) {
+                let element = NFKMLXExpertInventory.residentBytes(entry, precision: precision) / max(1, entry.shape.reduce(1, *))
+                let count = entry.shape.reduce(1, *)
+                let packs = entry.shape.count == 2 && entry.shape[1] % groupSize == 0
+                bytes += packs ? count * bits / 8 + 2 * (count / groupSize) * element : count * element
+            }
+        }
+        return NFKMLXStageFootprint(bytes: bytes)
     }
 
     /// The `(0, row · scale, column · scale, l)` rotary ids of a packed latent `height`×`width` in patch
@@ -461,5 +534,36 @@ public final class NFKMLXFlux3TransformerNet: Module {
                                    precision: NFKMLXWeightPrecision = .float32) throws {
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
+    }
+
+    /// Loads a released transformer directory into `net`, leaving the `streamed` blocks, by stream index, in
+    /// the release to be read in their turn on every pass (``layerStream``), or packing every linear layer to
+    /// `bits` in groups of `groupSize` as it is read, so the unpacked weights are never held whole.
+    static func loadWeights(into net: NFKMLXFlux3TransformerNet, from directory: URL, precision: NFKMLXWeightPrecision,
+                            streamed: Set<Int>, bits: Int? = nil,
+                            groupSize: Int = NFKMLXLoadOptions.defaultQuantizationGroupSize) throws {
+        if let bits {
+            guard streamed.isEmpty else {
+                throw NFKMLXError.unsupportedConfiguration("a packed transformer holds every block; it does not stream")
+            }
+            let packing = try NFKMLXReadQuantization.prepare(net, bits: bits, groupSize: groupSize)
+            let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
+                                                                     expand: { packing.expand($0, $1) })
+            try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
+            NFKMLXGPU.clearCache()
+            return
+        }
+        let modeLayers = net.config.numLayers
+        let layerOf = { (key: String) in block(ofKey: key, modeLayers: modeLayers) }
+        let vacated = try NFKMLXLayerStream.vacating(
+            streamed, of: net.streamableBlocks, keyPrefix: { keyPrefix(ofLayer: $0, modeLayers: modeLayers) },
+            directory: directory, precision: precision, layerOf: layerOf)
+        let held: (String) -> String? = { key in
+            layerOf(key).map { streamed.contains($0.layer) } == true ? nil : key
+        }
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
+        try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
+        net.layerStream = vacated?.stream
+        vacated?.stream.prime()
     }
 }

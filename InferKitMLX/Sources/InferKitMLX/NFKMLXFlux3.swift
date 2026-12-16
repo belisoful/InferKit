@@ -593,6 +593,26 @@ public final class NFKMLXFlux3: NSObject {
     /// Whether the text encoder and the transformer stay loaded together between images.
     @objc public var holdsStagesResident: Bool { staging.resident }
 
+    /// The bits the transformer's linear layers are packed to; 0 where they hold the release's values.
+    /// Introduced in InferKit 0.4.0.
+    @objc public internal(set) var quantizationBits = 0
+
+    /// How many transformer blocks the model leaves in the release, read in their turn on every step; 0 where
+    /// every block is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedLayerCount = 0
+
+    /// The bytes each transformer pass reads from the release for the streamed blocks; 0 where every block is
+    /// held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedBytesPerPass = 0
+
+    /// How many Qwen3-VL layers the text encoder leaves in the release, read in their turn on every prompt; 0
+    /// where every layer is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderLayerCount = 0
+
+    /// The bytes each prompt's encoder pass reads from the release for the streamed layers; 0 where every
+    /// layer is held. Introduced in InferKit 0.4.0.
+    @objc public internal(set) var streamedTextEncoderBytesPerPass = 0
+
     var adapterStrengths: [Float] = []
     private let imageRopeScale: Float
 
@@ -655,14 +675,36 @@ public final class NFKMLXFlux3: NSObject {
     /// @discussion The text encoder runs once per image and the transformer on every step. A resident
     /// release holds both; a staged one loads the encoder, encodes, releases it, and loads the transformer
     /// and autoencoder. ``NFKMLXResidency/automatic`` plans against the machine's working set: the 11.1 GB
-    /// transformer and the 8.9 GB encoder stage on a 32 GB machine.
+    /// transformer and the 8.9 GB encoder stage on a 32 GB machine. Where a stage does not fit on its own,
+    /// ``NFKMLXResidency/automatic`` and ``NFKMLXResidency/streamed`` hold its first layers that fit and read
+    /// the others from the release on every pass: the transformer's blocks in the order a pass runs them
+    /// (``streamedLayerCount``), and the encoder's layers on every prompt (``streamedTextEncoderLayerCount``).
     @objc(flux3WithDirectoryURL:residency:error:)
     public static func flux3(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXFlux3 {
         try flux3(directoryURL: directoryURL, residency: residency, adapters: [])
     }
 
-    static func flux3(directoryURL: URL, residency: NFKMLXResidency,
-                      adapters: [(url: URL, strength: Float)]) throws -> NFKMLXFlux3 {
+    /// Assembles the model holding it as `residency` says, the transformer at `precision`, and its linear
+    /// layers packed to `quantizationBits` (2 to 8; 0 packs nothing) in groups of 64 as they are read.
+    ///
+    /// @discussion ``NFKMLXWeightPrecision/checkpoint`` runs the transformer at the release's bfloat16 and
+    /// ``NFKMLXWeightPrecision/float32`` widens it to 22 GB. A packed transformer holds every block, so only
+    /// the text encoder streams. The text encoder and the autoencoder load as stored at every setting.
+    /// Introduced in InferKit 0.4.0.
+    @objc(flux3WithDirectoryURL:residency:precision:quantizationBits:error:)
+    public static func flux3(directoryURL: URL, residency: NFKMLXResidency, precision: NFKMLXWeightPrecision,
+                             quantizationBits: Int) throws -> NFKMLXFlux3 {
+        try flux3(directoryURL: directoryURL, residency: residency, adapters: [], precision: precision,
+                  bits: quantizationBits == 0 ? nil : quantizationBits)
+    }
+
+    static func flux3(directoryURL: URL, residency: NFKMLXResidency, adapters: [(url: URL, strength: Float)],
+                      precision: NFKMLXWeightPrecision = .checkpoint, bits: Int? = nil,
+                      groupSize: Int = NFKMLXLoadOptions.defaultQuantizationGroupSize,
+                      budget: Int? = nil) throws -> NFKMLXFlux3 {
+        if let bits, !(2 ... 8).contains(bits) {
+            throw NFKMLXError.unsupportedConfiguration("a FLUX 3 transformer packs to 2 to 8 bits, not \(bits)")
+        }
         let transformerDirectory = directoryURL.appendingPathComponent("transformer")
         let vaeDirectory = directoryURL.appendingPathComponent("vae")
         let encoderDirectory = directoryURL.appendingPathComponent("text_encoder")
@@ -675,28 +717,31 @@ public final class NFKMLXFlux3: NSObject {
         let template = chatTemplate(inDirectory: encoderDirectory)
         let endOfText = tokenizer.encode("<|endoftext|>").map(\.intValue)
         let padId = endOfText.count == 1 ? endOfText[0] : 151643
+        let encoderLoad = try Self.encoderLoad(directory: encoderDirectory, layers: sampler.layers)
 
-        let encoderBytes = try NFKMLXReleaseWeights.weightBytes(inDirectory: encoderDirectory)
-        let pipelineBytes = try NFKMLXReleaseWeights.weightBytes(inDirectory: transformerDirectory)
-            + NFKMLXReleaseWeights.weightBytes(inDirectory: vaeDirectory)
-        let stages = [NFKMLXStageFootprint(bytes: encoderBytes), NFKMLXStageFootprint(bytes: pipelineBytes)]
-        let budget = NFKMLXResidencyBudget.current()
-        let placement = try NFKMLXResidencyBudget.plan(stages, residency: residency, budget: budget)
-        try NFKMLXResidencyBudget.verifyEachStageLoads(stages, plan: placement, budget: budget,
-                                                       names: ["the text encoder", "the transformer"])
+        let adapterBytes = adapters.isEmpty ? 0 : NFKMLXDiTAdapters.heldBytes(
+            adapters, dtype: precision == .float32 ? .float32 : try NFKMLXFlux.storedFloatingType(inDirectory: transformerDirectory))
+        let placement = try plan(directoryURL: directoryURL, configuration: configuration, encoderLoad: encoderLoad,
+                                 precision: precision, bits: bits, groupSize: groupSize,
+                                 heldBesideTransformer: adapterBytes, residency: residency,
+                                 budget: budget ?? NFKMLXResidencyBudget.current())
+        let streamedEncoderLayers = placement.streamedTextEncoderLayers
+        let streamedBlocks = placement.streamed
         let flux = NFKMLXFlux3(
-            resident: placement.holdsStagesResident,
+            resident: placement.plan.holdsStagesResident,
             loadTextEncoder: {
-                let decoder = try NFKMLXQwen3VL.decoder(directoryURL: encoderDirectory, precision: .checkpoint,
-                                                        residency: .resident, streams: false)
-                return NFKMLXFlux3TextEncoder(decoder: decoder, layers: sampler.layers,
-                                              padMultiple: sampler.padMultiple, maxLength: sampler.maxTokens,
-                                              padId: padId)
+                let decoder = try encoderLoad.decoder(directory: encoderDirectory, streamed: streamedEncoderLayers)
+                let encoder = NFKMLXFlux3TextEncoder(decoder: decoder, layers: sampler.layers,
+                                                     padMultiple: sampler.padMultiple, maxLength: sampler.maxTokens,
+                                                     padId: padId)
+                encoder.normalizesLastState = !encoderLoad.isTrimmed
+                return encoder
             },
             loadPipeline: {
                 let transformer = NFKMLXFlux3TransformerNet(configuration)
                 try NFKMLXFlux3TransformerNet.loadWeights(into: transformer, from: transformerDirectory,
-                                                          precision: .checkpoint)
+                                                          precision: precision, streamed: streamedBlocks, bits: bits,
+                                                          groupSize: groupSize)
                 try NFKMLXDiTAdapters.hold(adapters, in: transformer)
                 let autoencoder = NFKMLXSDAutoencoder(configuration: .flux2)
                 try NFKMLXStableDiffusionModels.loadVAEWeights(
@@ -710,10 +755,85 @@ public final class NFKMLXFlux3: NSObject {
             tokenizer: tokenizer, chatTemplate: template, isFlowMap: configuration.flowMap, steps: sampler.steps,
             guidance: sampler.guidance ?? 1, alpha: sampler.alpha, imageRopeScale: sampler.imageRopeScale)
         flux.adapterStrengths = adapters.map(\.strength)
-        if placement.holdsStagesResident {
+        flux.quantizationBits = bits ?? 0
+        flux.streamedLayerCount = streamedBlocks.count
+        flux.streamedBytesPerPass = placement.streamedBytesPerPass
+        flux.streamedTextEncoderLayerCount = streamedEncoderLayers.count
+        flux.streamedTextEncoderBytesPerPass = placement.streamedTextEncoderBytesPerPass
+        if placement.plan.holdsStagesResident {
             try flux.loadResident()
         }
         return flux
+    }
+
+    /// How the Qwen3-VL text encoder loads from `directory` for a conditioning that reads `layers`.
+    ///
+    /// @discussion A dense encoder whose deepest read layer comes before its last runs only the layers up to
+    /// that one: the decoder is built at that depth with no output projection, and the load reads those
+    /// layers' tensors, the embedding, and the final norm. The states the conditioning reads are the same,
+    /// since a layer's state depends only on the layers before it, and the last state built takes no final
+    /// norm, as the reference's state at that index takes none. The release reads a 36-layer encoder at 4, 8,
+    /// …, 32, so its last 4 layers stay in the release. A mixture-of-experts encoder loads whole.
+    static func encoderLoad(directory: URL, layers: [Int]) throws -> NFKMLXFlux3EncoderLoad {
+        let configuration = try NFKMLXQwen3VL.decoderConfiguration(directoryURL: directory)
+        let base = NFKMLXQwen3VL.decoderModuleKey(outerPrefix: "", tied: configuration.tiesWordEmbeddings)
+        let deepest = layers.max() ?? configuration.layerCount
+        guard deepest < configuration.layerCount, !configuration.isMixtureOfExperts else {
+            return NFKMLXFlux3EncoderLoad(configuration: configuration, moduleKey: base, isTrimmed: false)
+        }
+        var trimmed = configuration
+        trimmed.layerCount = deepest
+        trimmed.tiesWordEmbeddings = true
+        return NFKMLXFlux3EncoderLoad(configuration: trimmed, moduleKey: { key in
+            guard let name = base(key), !name.hasPrefix("lm_head.") else { return nil }
+            if let layer = NFKMLXLanguage.streamedLayer(ofModuleKey: name)?.layer, layer >= deepest {
+                return nil
+            }
+            return name
+        }, isTrimmed: true)
+    }
+
+    /// How a FLUX 3 release's two stages are held under `residency` against `budget`, and the layers of each
+    /// stage a load leaves in the release.
+    ///
+    /// @discussion The first stage is the text encoder as stored, the tensors `encoderLoad` reads, its decoder
+    /// layers its repeated layers. The second is the transformer at `precision` (its linear layers packed to
+    /// `bits` where given), the autoencoder, and `heldBesideTransformer` bytes (held adapters); an unpacked
+    /// transformer's blocks are its repeated layers, and a packed one has none. A plan that streams stages
+    /// them, so the two load in turn, and each stage's stream holds the layers the budget leaves room for
+    /// beside that stage alone.
+    static func plan(directoryURL: URL, configuration: NFKMLXFlux3Configuration, encoderLoad: NFKMLXFlux3EncoderLoad,
+                     precision: NFKMLXWeightPrecision, bits: Int?, groupSize: Int, heldBesideTransformer: Int,
+                     residency: NFKMLXResidency, budget: Int) throws -> NFKMLXFlux3Placement {
+        let encoderDirectory = directoryURL.appendingPathComponent("text_encoder")
+        let transformerDirectory = directoryURL.appendingPathComponent("transformer")
+        let encoder = try NFKMLXLayerStream.footprint(
+            directory: encoderDirectory, precision: .checkpoint, includes: { encoderLoad.moduleKey($0) != nil },
+            layerOf: { encoderLoad.moduleKey($0).flatMap(NFKMLXLanguage.streamedLayer(ofModuleKey:))?.layer })
+        let encoderStage = NFKMLXStageFootprint(bytes: encoder.bytes,
+                                                layerBytes: encoderLoad.isMixture ? [] : encoder.layerBytes)
+        let transformer = try bits.map {
+            try NFKMLXFlux3TransformerNet.packedFootprint(directory: transformerDirectory, precision: precision,
+                                                          bits: $0, groupSize: groupSize)
+        } ?? NFKMLXFlux3TransformerNet.footprint(directory: transformerDirectory, configuration: configuration,
+                                                 precision: precision)
+        let pipelineStage = NFKMLXStageFootprint(
+            bytes: transformer.bytes + (try NFKMLXReleaseWeights.weightBytes(inDirectory: directoryURL.appendingPathComponent("vae")))
+                + heldBesideTransformer,
+            layerBytes: transformer.layerBytes)
+        let stages = [encoderStage, pipelineStage]
+        let plan = try NFKMLXResidencyBudget.plan(stages, residency: residency, budget: budget)
+        try NFKMLXResidencyBudget.verifyEachStageLoads(stages, plan: plan, budget: budget,
+                                                       names: ["the text encoder", "the transformer"])
+        let streamedEncoder = plan.streams(0) && !encoderStage.layerBytes.isEmpty
+            ? Set(plan.heldLayers(0, of: encoderStage).upperBound ..< encoderStage.layerBytes.count) : []
+        let streamed = plan.streams(1) && !pipelineStage.layerBytes.isEmpty
+            ? Set(plan.heldLayers(1, of: pipelineStage).upperBound ..< pipelineStage.layerBytes.count) : []
+        return NFKMLXFlux3Placement(
+            plan: plan, streamed: streamed,
+            streamedBytesPerPass: streamed.reduce(0) { $0 + transformer.layerBytes[$1] },
+            streamedTextEncoderLayers: streamedEncoder,
+            streamedTextEncoderBytesPerPass: streamedEncoder.reduce(0) { $0 + encoder.layerBytes[$1] })
     }
 
     /// The release's chat template: `chat_template.jinja`, or the `chat_template` of `chat_template.json`.
@@ -800,7 +920,11 @@ public final class NFKMLXFlux3: NSObject {
     /// The conditioning for a prompt, without upsampling. A staged release loads the text encoder for the call.
     public func encode(prompt: String) throws -> MLXArray {
         let tokens = try tokens(forPrompt: prompt)
-        return try staging.with(textEncoderStage) { [$0.encode(tokens: tokens)] }[0]
+        return try staging.with(textEncoderStage) { encoder -> [MLXArray] in
+            let embeds = encoder.encode(tokens: tokens)
+            try encoder.verifyStream()
+            return [embeds]
+        }[0]
     }
 
     /// The caption the transformer is conditioned on.
@@ -847,13 +971,19 @@ public final class NFKMLXFlux3: NSObject {
             let guides = !isFlowMap && guidance > 1
             let texts = guides ? [caption, negativePrompt ?? ""] : [caption]
             let tokens = try texts.map { try self.tokens(forPrompt: $0) }
-            let embeds = try staging.with(textEncoderStage) { encoder in tokens.map { encoder.encode(tokens: $0) } }
+            let embeds = try staging.with(textEncoderStage) { encoder -> [MLXArray] in
+                let embeds = tokens.map { encoder.encode(tokens: $0) }
+                try encoder.verifyStream()
+                return embeds
+            }
             return try staging.with(pipelineStage) { pipeline in
                 pipeline.alpha = alpha
                 let latents = references.map { pipeline.encodedMean(Self.cropped($0) * 2 - 1) }
-                return pipeline.generate(promptEmbeds: embeds[0], negativeEmbeds: guides ? embeds[1] : nil,
-                                         latentHeight: height / 16, latentWidth: width / 16, steps: steps,
-                                         guidanceScale: guidance, seed: seed, references: latents)
+                let image = pipeline.generate(promptEmbeds: embeds[0], negativeEmbeds: guides ? embeds[1] : nil,
+                                              latentHeight: height / 16, latentWidth: width / 16, steps: steps,
+                                              guidanceScale: guidance, seed: seed, references: latents)
+                try pipeline.verifyStream()
+                return image
             }
         }
     }
@@ -904,4 +1034,37 @@ public final class NFKMLXFlux3: NSObject {
         return NFKMLXResample.resizeBilinear(batched, height: Int(Double(height) * scale),
                                              width: Int(Double(width) * scale))
     }
+}
+
+/// How the FLUX 3 text encoder loads: the decoder geometry it is built at, the module key of each release
+/// tensor it reads (nil for one it skips), and whether it stops at the deepest layer the conditioning reads.
+struct NFKMLXFlux3EncoderLoad {
+    let configuration: NFKMLXLanguageConfiguration
+    let moduleKey: (String) -> String?
+    let isTrimmed: Bool
+
+    var isMixture: Bool { configuration.isMixtureOfExperts }
+
+    /// The decoder from `directory`, its `streamed` layers left in the release. A mixture loads whole through
+    /// the Qwen3-VL loader.
+    func decoder(directory: URL, streamed: Set<Int>) throws -> NFKMLXLanguageNet {
+        guard !isMixture else {
+            return try NFKMLXQwen3VL.decoder(directoryURL: directory, precision: .checkpoint, residency: .resident,
+                                             streams: false)
+        }
+        let net = NFKMLXLanguageNet(configuration)
+        try NFKMLXLanguage.loadStreamedWeights(into: net, fromDirectory: directory, precision: .checkpoint,
+                                               streamed: streamed, moduleKey: moduleKey)
+        return net
+    }
+}
+
+/// How a FLUX 3 release is held: the residency plan of its two stages, and the layers of each that a load
+/// leaves in the release.
+struct NFKMLXFlux3Placement {
+    let plan: NFKMLXResidencyPlan
+    let streamed: Set<Int>
+    let streamedBytesPerPass: Int
+    let streamedTextEncoderLayers: Set<Int>
+    let streamedTextEncoderBytesPerPass: Int
 }
