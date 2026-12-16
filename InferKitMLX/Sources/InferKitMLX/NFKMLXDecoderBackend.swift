@@ -34,7 +34,8 @@ final class NFKDecoderBackendHolder: @unchecked Sendable {
 /// cache, pausing at each of a list of positions for a callback, and returns the logits `[vocabulary]` after
 /// the last; `step` runs one more token, a scalar that may be unevaluated, and returns the logits after it.
 /// `elementBytes` is the size of an activation, which the cache stores keys and values at. `loopedDepth` reads the
-/// depth set on the decoder, which a request without loop keys runs at.
+/// depth set on the decoder, which a request without loop keys runs at, and `validateLoopedDepth` throws for a
+/// depth the decoder cannot run.
 struct NFKDecoderCachedGeneration {
     let configuration: NFKMLXHybridConfiguration
     let elementBytes: Int
@@ -42,6 +43,7 @@ struct NFKDecoderCachedGeneration {
                   _ atStop: (NFKMLXHybridCache) -> Void) -> MLXArray
     let step: (_ token: MLXArray, _ cache: NFKMLXHybridCache) -> MLXArray
     let loopedDepth: () -> NFKMLXLoopedDepth?
+    let validateLoopedDepth: (NFKMLXLoopedDepth) throws -> Void
 }
 
 /// What a run asks of the kept conversations: whether it keeps one at all, the conversation its request
@@ -318,7 +320,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         guard let depth = try NFKMLXLoopedDepth.resolved(parameters: request.parameters, model: cached.loopedDepth()) else {
             return nil
         }
-        try depth.validate(layerCount: cached.configuration.layerCount, period: cached.configuration.layerPatternPeriod)
+        try cached.validateLoopedDepth(depth)
         return depth.isLooped ? depth : nil
     }
 

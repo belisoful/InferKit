@@ -43,12 +43,24 @@ enum NFKMLXAdapterRun {
     }
 }
 
+/// What a gated detour multiplies its rank-r path by on the current call.
+enum NFKMLXRankFactor {
+    /// The detour computes nothing.
+    case off
+    /// The detour runs ungated.
+    case unit
+    /// The rank-r path is multiplied elementwise by this `[rank]` vector.
+    case vector(MLXArray)
+}
+
 /// One adapter's low-rank detour beside a layer: `strength · scale · up(down(x))`, as PEFT's LoRA
 /// layer adds `lora_B(lora_A(x)) · scaling` to the base layer's output.
 ///
 /// @discussion `down` is `[rank, inputs]` for a linear layer and the kernel `[rank, kH, kW, inputs]` for
 /// a convolution, applied with the base convolution's stride, padding, and dilation. `up` is
-/// `[outputs, rank]`, a 1×1 projection in either case.
+/// `[outputs, rank]`, a 1×1 projection in either case. A `gate`, where one is set, decides on each call
+/// whether a linear detour runs and what its rank-r path is multiplied by: a looped bridge's LoRA runs
+/// only on some passes, conditioned on the pass.
 final class NFKMLXLowRankDetour {
     let down: MLXArray
     let up: MLXArray
@@ -58,13 +70,17 @@ final class NFKMLXLowRankDetour {
     let adapter: Int
     /// The strength the adapter was loaded at.
     let strength: Float
+    /// The factor on the rank-r path for the current call, or nil for an ungated detour.
+    let gate: (() -> NFKMLXRankFactor)?
 
-    init(down: MLXArray, up: MLXArray, scale: Double, adapter: Int, strength: Float) {
+    init(down: MLXArray, up: MLXArray, scale: Double, adapter: Int, strength: Float,
+         gate: (() -> NFKMLXRankFactor)? = nil) {
         self.down = down
         self.up = up
         self.scale = scale
         self.adapter = adapter
         self.strength = strength
+        self.gate = gate
     }
 
     /// The strength this run gives the adapter.
@@ -86,7 +102,12 @@ final class NFKMLXLowRankDetour {
     func linear(_ x: MLXArray) -> MLXArray? {
         let strength = runStrength
         guard strength != 0 else { return nil }
-        let reduced = matmul(x, down.asType(x.dtype).transposed(1, 0))
+        let rankFactor = gate?() ?? .unit
+        if case .off = rankFactor { return nil }
+        var reduced = matmul(x, down.asType(x.dtype).transposed(1, 0))
+        if case .vector(let factor) = rankFactor {
+            reduced = reduced * factor.asType(x.dtype)
+        }
         return matmul(reduced, up.asType(x.dtype).transposed(1, 0)) * factor(strength)
     }
 

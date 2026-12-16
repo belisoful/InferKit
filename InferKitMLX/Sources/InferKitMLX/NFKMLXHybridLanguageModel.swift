@@ -602,11 +602,19 @@ public final class NFKMLXHybridLanguageNet: Module {
     /// The trained state carried between core passes, or nil to start each pass from the previous one's output.
     var loopBridge: NFKMLXLoopBridge?
 
-    /// Sets the looped depth, or nil for the stock stack, after checking it against the stack's layers and its
-    /// repeating pattern of linear and full attention. Introduced in InferKit 0.4.0.
+    /// Sets the looped depth, or nil for the stock stack, after checking it against the stack's layers, its
+    /// repeating pattern of linear and full attention, and the bridge the decoder holds. Introduced in InferKit 0.4.0.
     public func setLoopedDepth(_ depth: NFKMLXLoopedDepth?) throws {
-        try depth?.validate(layerCount: configuration.layerCount, period: configuration.layerPatternPeriod)
+        if let depth {
+            try validateLoopedDepth(depth)
+        }
         loopedDepth = depth
+    }
+
+    /// Throws unless `depth` fits the stack's layers and pattern and the bridge the decoder holds.
+    func validateLoopedDepth(_ depth: NFKMLXLoopedDepth) throws {
+        try depth.validate(layerCount: configuration.layerCount, period: configuration.layerPatternPeriod)
+        try loopBridge?.validate(depth)
     }
 
     /// The looped depth a pass runs at, the run's (``NFKMLXLoopRun``) over the net's, nil where it runs a single
@@ -720,7 +728,8 @@ public final class NFKMLXHybridLanguageNet: Module {
             configuration: configuration, elementBytes: model.norm.weight.dtype.size,
             prefill: { [self] prompt, cache, stops, atStop in prefill(prompt, cache: cache, stops: stops, atStop: atStop) },
             step: { [self] token, cache in lastLogits(token.reshaped([1, 1]), cache: cache)[0] },
-            loopedDepth: { [self] in loopedDepth })
+            loopedDepth: { [self] in loopedDepth },
+            validateLoopedDepth: { [self] depth in try validateLoopedDepth(depth) })
     }
 
     /// The tokens the next prefill pass runs: the smaller of `remaining` and `limit`, halved while the scores
@@ -1286,6 +1295,24 @@ public final class NFKMLXHybridLanguage: NSObject {
                     budget: NFKMLXResidencyBudget.current(), draftDirectoryURL: draftDirectoryURL, draftBits: draftBits)
     }
 
+    /// The release looped by a trained bridge: its decoder's core layers run more than once per token, each later
+    /// pass entered and mixed by the bridge at `loopBridgeURL` (a gated-workspace bridge's safetensors file, with its
+    /// JSON sidecar of the same name beside it), such as the published bridge for Qwen3.8 27B.
+    ///
+    /// @discussion The decoder runs at the pass count the bridge was saved at, under per-loop caching; a request
+    /// sets another through ``NFKMLXGenerationParameterKey/loopCount``, up to the most passes the bridge covers, and
+    /// may take ``NFKMLXGenerationParameterKey/loopCacheMode`` and the extrapolation keys. The bridge's core is
+    /// fixed. `quantizationBits` packs the decoder's weights at that width (0 holds them at `precision`), which
+    /// is how a 27B decoder fits a 32 GB machine; the bridge holds its layers resident, so a decoder that would
+    /// stream its layers is refused. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:loopBridgeURL:precision:quantizationBits:error:)
+    public static func backend(directoryURL: URL, loopBridgeURL: URL, precision: NFKMLXWeightPrecision,
+                               quantizationBits: Int) throws -> NFKMLXDecoderBackend {
+        try backend(directoryURL: directoryURL, precision: precision, residency: .automatic,
+                    budget: NFKMLXResidencyBudget.current(), quantizationBits: quantizationBits > 0 ? quantizationBits : nil,
+                    loopBridgeURL: loopBridgeURL)
+    }
+
     /// The Objective-C entry for a release with a smaller release drafting for it, the draft at 4 bits;
     /// see ``backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``. Introduced in
     /// InferKit 0.4.0.
@@ -1301,7 +1328,7 @@ public final class NFKMLXHybridLanguage: NSObject {
                         draftBits: Int? = 4, quantizationBits: Int? = nil,
                         quantizationGroupSize: Int = NFKMLXLoadOptions.defaultQuantizationGroupSize,
                         generation: NFKMLXGenerationOptions = NFKMLXGenerationOptions(),
-                        adapters: [(url: URL, strength: Float)] = []) throws -> NFKMLXDecoderBackend {
+                        adapters: [(url: URL, strength: Float)] = [], loopBridgeURL: URL? = nil) throws -> NFKMLXDecoderBackend {
         if quantizationBits != nil && residency == .streamed {
             throw NFKMLXError.unsupportedConfiguration(
                 "\(identifier) holds a quantized decoder resident: a streamed layer is read from the release as "
@@ -1339,8 +1366,16 @@ public final class NFKMLXHybridLanguage: NSObject {
             throw NFKMLXError.unsupportedConfiguration(
                 "\(identifier) holds adapters beside layers held in memory; load it with a residency that holds every layer")
         }
+        if loopBridgeURL != nil && net.layerStream != nil {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(identifier) holds a looped-depth bridge beside layers it streams; load it quantized or on a machine "
+                + "that holds every layer")
+        }
         let strengths = try NFKMLXDecoderAdapters.hold(adapters, in: net)
         net.holdsAdapters = !strengths.isEmpty
+        if let loopBridgeURL {
+            try NFKMLXGatedWorkspaceBridge.attach(contentsOf: loopBridgeURL, to: net)
+        }
         let backend = try NFKMLXDecoderBackend.release(directoryURL: directoryURL, identifier: identifier, modules: [net],
                                                        layerStream: net.layerStream,
                                                        draft: draft.map { draft in { draft($0) } },

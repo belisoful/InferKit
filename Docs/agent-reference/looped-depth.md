@@ -78,7 +78,22 @@ Shipped:
 - The conversation byte estimate counts a per-loop depth's extra slots, so the conversation budget
   shrinks with T under per-loop caching.
 
+- The gated-workspace bridge (`NFKMLXLoopBridge.swift`, `NFKMLXGatedWorkspaceBridge`) reads a sidecar
+  `version` 2 bridge, the format of `sliderforthewin/Looped-Qwen3.8-27B`, written from
+  `looped-depth-adapter-layout.md` alone. It sets the net's bridge, its depth (the saved pass count,
+  per-loop), and its adapters. The core and coda adapters are held detours with a rank gate
+  (`NFKMLXRankFactor`) that reads the layer's place in the loop from `NFKMLXLoopRun.position`, so a
+  single-pass run reads no adapter tensor. A request may change the pass count (up to `max_passes`),
+  the cache mode, and the extrapolation; another core is refused. A sidecar of another version or
+  mode, RMS-matched deltas, or float32 adapters are refused. A decoder that streams its layers is
+  refused, so the 27B on a 32 GB machine loads quantized
+  (`backendWithDirectoryURL:loopBridgeURL:precision:quantizationBits:error:`).
+
 Planned:
+
+- The 27B bridge measured through the LMC: verification steps 1 to 4 of the layout file, the T sweep,
+  and per-loop against last-loop.
+- A load option and a catalog entry for the bridge, so the registry and an app reach it.
 
 - `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before the
   pass count drops to 1; absent, every token). The key name is reserved.

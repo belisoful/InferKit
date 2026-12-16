@@ -123,6 +123,7 @@ public struct NFKMLXLoopedDepth: Sendable, Equatable {
         var first: MLXArray?
         var previous: MLXArray?
         for pass in 0 ..< passes {
+            let position = NFKMLXLoopRun.Position(pass: pass, passes: passes)
             let message = hidden
             if pass > 0 {
                 previous = message
@@ -135,7 +136,7 @@ public struct NFKMLXLoopedDepth: Sendable, Equatable {
                     hidden = bridge.mix(hidden, step: index - core.lowerBound, previous: message, pass: pass,
                                         passes: passes)
                 }
-                hidden = layer(index, pass, hidden) ?? hidden
+                hidden = NFKMLXLoopRun.$position.withValue(position) { layer(index, pass, hidden) } ?? hidden
             }
             if pass == 0 {
                 first = hidden
@@ -145,8 +146,9 @@ public struct NFKMLXLoopedDepth: Sendable, Equatable {
         if passes > 1, extrapolation != 0, let reference {
             hidden = Self.extrapolated(hidden, from: reference, strength: extrapolation)
         }
+        let coda = NFKMLXLoopRun.Position(pass: nil, passes: passes)
         for index in core.upperBound ..< layerCount {
-            hidden = layer(index, 0, hidden) ?? hidden
+            hidden = NFKMLXLoopRun.$position.withValue(coda) { layer(index, 0, hidden) } ?? hidden
         }
         return hidden
     }
@@ -170,6 +172,8 @@ protocol NFKMLXLoopBridge: AnyObject {
     func enter(anchor: MLXArray, previous: MLXArray, pass: Int, passes: Int) -> MLXArray
     /// Core step `step`'s input `x` on pass `pass`, mixed with the previous pass's core output `previous`.
     func mix(_ x: MLXArray, step: Int, previous: MLXArray, pass: Int, passes: Int) -> MLXArray
+    /// Throws unless the bridge runs at `depth`: its own core, at most the passes its tables cover.
+    func validate(_ depth: NFKMLXLoopedDepth) throws
 }
 
 extension NFKMLXLoopedDepth {
@@ -271,6 +275,16 @@ extension NFKMLXLoopedDepth {
 /// task-local, so two runs of one decoder in flight at once each read their own.
 enum NFKMLXLoopRun {
     @TaskLocal static var depth: NFKMLXLoopedDepth?? = nil
+
+    /// Where a layer of a looped stack runs: on core pass `pass` of `passes`, or on the coda where `pass` is nil.
+    struct Position: Sendable {
+        let pass: Int?
+        let passes: Int
+    }
+
+    /// The position of the layer a looped stack is running, which a bridge's pass-conditioned adapters read; nil
+    /// outside a looped core or coda, including every layer of a single-pass stack.
+    @TaskLocal static var position: Position?
 
     /// The depth a pass of a decoder set to `own` runs at: the run's where it sets one, else `own`, and nil where
     /// that depth runs a single pass.
