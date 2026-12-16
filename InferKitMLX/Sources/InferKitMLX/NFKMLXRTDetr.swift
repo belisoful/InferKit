@@ -1062,8 +1062,9 @@ extension NFKMLXRTDetrNet {
         let batched = image.ndim == 3
             ? image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) : image
         let detection = self(Self.pixelValues(batched, resolution: config.inputResolution))
-        let scores = sigmoid(detection.logits); eval(scores)              // [Q, num_labels]
-        let boxes = detection.boxes; eval(boxes)                          // [Q, 4] cxcywh normalized
+        let scores = sigmoid(detection.logits)                            // [Q, num_labels]
+        let boxes = detection.boxes                                       // [Q, 4] cxcywh normalized
+        eval(scores, boxes)
         let scoreValues = scores.asArray(Float.self)
         let boxValues = boxes.asArray(Float.self)
         let queries = detection.logits.dim(0)

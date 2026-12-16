@@ -202,13 +202,18 @@ extension NFKMLXRFDetrSegmentationNet {
                                  maskThreshold: Float = 0) throws -> [NFKMLXMaskedDetection] {
         let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold)
         let (height, width) = image.ndim == 3 ? (image.dim(0), image.dim(1)) : (image.dim(1), image.dim(2))
+        guard !found.detections.isEmpty else {
+            return []
+        }
+        let resized = NFKMLXResample.resizeBilinear(found.maskLogits.expandedDimensions(axis: 3),
+                                                    height: height, width: width)        // [K, H, W, 1]
+        let binary = (resized .> maskThreshold).asType(.uint8) * UInt8(255)
+        eval(binary)
+        let pixels = binary.asArray(UInt8.self)
+        let area = height * width
         var objects = [NFKMLXMaskedDetection]()
         for (index, detection) in found.detections.enumerated() {
-            let logits = found.maskLogits[index].expandedDimensions(axes: [0, 3])            // [1, h, w, 1]
-            let resized = NFKMLXResample.resizeBilinear(logits, height: height, width: width)
-            let binary = (resized .> maskThreshold).asType(.uint8) * UInt8(255)
-            eval(binary)
-            let gray = binary.asArray(UInt8.self)
+            let gray = Array(pixels[(index * area) ..< ((index + 1) * area)])
             guard gray.contains(255) else {
                 continue
             }
@@ -231,8 +236,9 @@ extension NFKMLXRFDetrSegmentationNet {
         let std = MLXArray([Float(0.229), 0.224, 0.225]).reshaped([1, 1, 1, 3])
         let out = self((resized - mean) / std)
 
-        let scores = sigmoid(out.logits); eval(scores)
-        let boxes = out.boxes; eval(boxes)
+        let scores = sigmoid(out.logits)
+        let boxes = out.boxes
+        eval(scores, boxes, out.masks)
         let scoreValues = scores.asArray(Float.self)
         let boxValues = boxes.asArray(Float.self)
         let classes = config.numLabels

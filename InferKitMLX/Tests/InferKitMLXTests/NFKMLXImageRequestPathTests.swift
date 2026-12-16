@@ -109,21 +109,23 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
     private static let everyQuery = [NFKMLXDetectionParameterKey.confidenceThreshold: 0]
 
     /// The parity configuration with one decoder layer, at a 64-pixel input, which its three strides divide.
-    private static func tinyRTDetr() -> NFKMLXRTDetrNet {
+    /// Built once for the class, its parameters evaluated.
+    private static let tinyRTDetr: NFKMLXRTDetrNet = {
+        NFKMLXRandom.seed(11)
         var configuration = NFKMLXRTDetrConfiguration.tiny
         configuration.inputResolution = 64
         configuration.decoderLayers = 1
         let net = NFKMLXRTDetrNet(configuration)
         net.train(false)
+        eval(net.parameters())
         return net
-    }
+    }()
 
     // MARK: The color under transparency
 
     func testRTDetrReadsTheStoredColorOfATransparentPixel() throws {
         try requireMLXRuntime()
-        NFKMLXRandom.seed(11)
-        let net = Self.tinyRTDetr()
+        let net = Self.tinyRTDetr
         let side = net.config.inputResolution
         let rgba = Self.noise(width: side, height: side, transparent: true)
         let backend = NFKMLXRTDetrBackend(net: net, identifier: "tiny", labels: nil)
@@ -259,8 +261,7 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     func testRTDetrDetectsOnTheProcessorsPixels() throws {
         try requireMLXRuntime()
-        NFKMLXRandom.seed(17)
-        let net = Self.tinyRTDetr()
+        let net = Self.tinyRTDetr
         let side = net.config.inputResolution
         let rgba = Self.noise(width: side * 3, height: side * 2, transparent: false)
         let tensor = Self.stored(rgba, width: side * 3)
@@ -366,16 +367,10 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
                                           as? NFKMLXRFDetrSegmentationBackend)
         XCTAssertEqual(segmenter.labels, NFKMLXRFDetr.cocoLabels, segmenter.backendIdentifier)
 
-        NFKMLXRandom.seed(19)
-        var configuration = NFKMLXRFDetrConfiguration.tiny
-        configuration.decoderLayers = 1
-        configuration.c2fNumBlocks = 1
-        let net = NFKMLXRFDetrNet(configuration)
-        net.train(false)
         let image = try Self.image(Self.noise(width: 48, height: 24, transparent: false), width: 48)
         let backends: [any NFKInferenceBackend] = [
-            NFKMLXRFDetrBackend(net: net, identifier: "tiny", labels: NFKMLXRFDetr.cocoLabels),
-            NFKMLXRFDetrSegmentationBackend(net: Self.tinySegmenter(), identifier: "tiny-seg",
+            NFKMLXRFDetrBackend(net: Self.tinyDetector, identifier: "tiny", labels: NFKMLXRFDetr.cocoLabels),
+            NFKMLXRFDetrSegmentationBackend(net: Self.tinySegmenter, identifier: "tiny-seg",
                                             labels: NFKMLXRFDetr.cocoLabels),
         ]
         for backend in backends {
@@ -389,16 +384,34 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     // MARK: RF-DETR segmentation's masks
 
-    private static func tinySegmenter() -> NFKMLXRFDetrSegmentationNet {
+    /// The tiny configuration with one decoder layer and one C2f block.
+    private static var smallRFDetr: NFKMLXRFDetrConfiguration {
         var configuration = NFKMLXRFDetrConfiguration.tiny
-        configuration.maskDownsampleRatio = 4
-        configuration.segmentationIntermediateSize = 16
         configuration.decoderLayers = 1
         configuration.c2fNumBlocks = 1
+        return configuration
+    }
+
+    /// A detector of ``smallRFDetr``, built once for the class, its parameters evaluated.
+    private static let tinyDetector: NFKMLXRFDetrNet = {
+        NFKMLXRandom.seed(19)
+        let net = NFKMLXRFDetrNet(smallRFDetr)
+        net.train(false)
+        eval(net.parameters())
+        return net
+    }()
+
+    /// A segmenter of ``smallRFDetr``, built once for the class, its parameters evaluated.
+    private static let tinySegmenter: NFKMLXRFDetrSegmentationNet = {
+        NFKMLXRandom.seed(20)
+        var configuration = smallRFDetr
+        configuration.maskDownsampleRatio = 4
+        configuration.segmentationIntermediateSize = 16
         let net = NFKMLXRFDetrSegmentationNet(configuration)
         net.train(false)
+        eval(net.parameters())
         return net
-    }
+    }()
 
     /// `F.interpolate(mode="bilinear", align_corners=False)` of one `height × width` map at one output pixel.
     private static func interpolated(_ map: [Float], height: Int, width: Int, toHeight: Int, toWidth: Int,
@@ -423,9 +436,8 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     func testRFDetrSegmentationMasksEachObjectAtTheImagesSize() throws {
         try requireMLXRuntime()
-        NFKMLXRandom.seed(20)
-        let net = Self.tinySegmenter()
-        let (width, height) = (48, 24)
+        let net = Self.tinySegmenter
+        let (width, height) = (32, 16)
         let tensor = Self.stored(Self.noise(width: width, height: height, transparent: false), width: width)
 
         let found = net.instances(tensor, labels: nil, confidenceThreshold: 0)
@@ -470,9 +482,8 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
 
     func testTheRFDetrSegmentationBackendReturnsEachObjectsMask() throws {
         try requireMLXRuntime()
-        NFKMLXRandom.seed(21)
-        let net = Self.tinySegmenter()
-        let (width, height) = (48, 24)
+        let net = Self.tinySegmenter
+        let (width, height) = (32, 16)
         let rgba = Self.noise(width: width, height: height, transparent: true)
         let backend = NFKMLXRFDetrSegmentationBackend(net: net, identifier: "tiny", labels: nil)
         XCTAssertTrue(backend.supportedOutputKeys.contains(NFKMLXRFDetrSegmentationOutputKey.objectMasks))

@@ -1138,8 +1138,9 @@ extension NFKMLXRFDetrNet {
         let mean = MLXArray([Float(0.485), 0.456, 0.406]).reshaped([1, 1, 1, 3])
         let std = MLXArray([Float(0.229), 0.224, 0.225]).reshaped([1, 1, 1, 3])
         let detection = self((resized - mean) / std)
-        let scores = sigmoid(detection.logits); eval(scores)
-        let boxes = detection.boxes; eval(boxes)
+        let scores = sigmoid(detection.logits)
+        let boxes = detection.boxes
+        eval(scores, boxes)
         let scoreValues = scores.asArray(Float.self)
         let boxValues = boxes.asArray(Float.self)
         let queries = detection.logits.dim(0)
