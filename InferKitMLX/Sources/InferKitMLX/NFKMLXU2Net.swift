@@ -214,10 +214,15 @@ public final class NFKMLXU2Net: NSObject {
     ///   per-channel mean and deviation.
     /// - `normPRED` stretches the fused output so its minimum reads 0 and its maximum 1.
     /// - `save_output` resizes the 8-bit saliency back to the plate's size with Pillow's bilinear filter.
-    ///
-    /// `side` is the reference's 320 unless a caller names another.
-    static func matte(_ plate: MLXArray, net: NFKMLXU2NetNet, side: Int = inputSize) -> MLXArray {
+    static func matte(_ plate: MLXArray, net: NFKMLXU2NetNet) -> MLXArray {
+        matte(plate, saliency: net.saliency)
+    }
+
+    /// ``matte(_:net:)`` over `saliency`, which stands where the network's fused output does: a
+    /// normalized `[1, 320, 320, 3]` in, a `[1, 320, 320, 1]` saliency out.
+    static func matte(_ plate: MLXArray, saliency: (MLXArray) -> MLXArray) -> MLXArray {
         let (height, width) = (plate.shape[0], plate.shape[1])
+        let side = inputSize
         var resized = plate.reshaped([1, height, width, 3])
         if height != side || width != side {
             resized = NFKMLXImagePreparation.resampled(
@@ -227,8 +232,8 @@ public final class NFKMLXU2Net: NSObject {
         let mean = MLXArray([Float(0.485), 0.456, 0.406])
         let std = MLXArray([Float(0.229), 0.224, 0.225])
         let scaled = resized / maximum(resized.max(), MLXArray(Float(1e-8)))
-        let saliency = net.saliency((scaled - mean) / std).reshaped([side, side, 1])
-        return NFKMLXImagePreparation.pillowResized(map: normalizedPrediction(saliency), height: height,
+        let fused = saliency((scaled - mean) / std).reshaped([side, side, 1])
+        return NFKMLXImagePreparation.pillowResized(map: normalizedPrediction(fused), height: height,
                                                     width: width, filter: .bilinear)
     }
 

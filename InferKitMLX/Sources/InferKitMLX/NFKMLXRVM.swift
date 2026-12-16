@@ -536,6 +536,10 @@ final class NFKMLXRVMNet: Module {
 
     static var initialState: State { [nil, nil, nil, nil] }
 
+    /// The shape of ``forward(_:state:downsampleRatio:)``: a batched frame, the state, and the ratio in;
+    /// the foreground, the alpha, and the next state out.
+    typealias Forward = (MLXArray, State, Float) -> (foreground: MLXArray, alpha: MLXArray, state: State)
+
     /// Mattes one frame `[1, H, W, 3]` (`0...1`), threading and returning the recurrent state. Returns
     /// the straight foreground `[1, H, W, 3]`, the alpha `[1, H, W, 1]`, and the next state.
     ///
@@ -581,8 +585,13 @@ final class NFKMLXRVMNet: Module {
     /// foreground plus alpha as `[H, W, 4]`. The frame runs at the reference's automatic downsample
     /// ratio, `min(512 / max(H, W), 1)`, as a clip's frames do.
     func matte(_ image: MLXArray) -> MLXArray {
-        var state = Self.initialState
-        let (foreground, alpha) = NFKMLXRVM.matteFrame(image, net: self, state: &state)
+        Self.matte(image) { self.forward($0, state: $1, downsampleRatio: $2) }
+    }
+
+    /// ``matte(_:)`` over `forward`, which stands where the network's forward does.
+    static func matte(_ image: MLXArray, forward: Forward) -> MLXArray {
+        var state = initialState
+        let (foreground, alpha) = NFKMLXRVM.matteFrame(image, state: &state, forward: forward)
         return concatenated([foreground, alpha], axis: 3).reshaped([image.shape[0], image.shape[1], 4])
     }
 }

@@ -244,32 +244,46 @@ final class NFKMLXImagePreparationTests: XCTestCase {
 
     func testMODNetsForegroundIsThePlateStraight() throws {
         try requireMLXRuntime()
-        MLXRandom.seed(3)
-        let net = NFKMLXMODNetNet(.tiny)
         let image = Self.image(height: 40, width: 56)
-        let matted = net.matte(image, reference: 64)
+        var seen: [Int]?
+        let matted = NFKMLXMODNetNet.matte(image) { input in
+            seen = input.shape
+            return input[0..., 0..., 0..., 0 ..< 1]
+        }
+        XCTAssertEqual(seen, [1, 512, 704, 3])
         XCTAssertEqual(matted.shape, [40, 56, 4])
         XCTAssertEqual(Self.maximumDifference(matted[0..., 0..., 0 ..< 3], image), 0)
     }
 
     func testRVMMattesASingleFrameAtTheAutomaticRatio() throws {
         try requireMLXRuntime()
-        MLXRandom.seed(5)
-        let net = NFKMLXRVMNet(.tiny)
         let image = Self.image(height: 24, width: 640)
-        let (foreground, alpha, _) = net.forward(image.expandedDimensions(axis: 0), state: NFKMLXRVMNet.initialState,
-                                                 downsampleRatio: 0.8)
-        let expected = concatenated([foreground, alpha], axis: 3)[0]
-        XCTAssertLessThan(Self.maximumDifference(net.matte(image), expected), 1e-5)
+        let alpha = MLXArray.ones([1, 24, 640, 1]) * 0.25
+        var seen: (shape: [Int], ratio: Float)?
+        let matted = NFKMLXRVMNet.matte(image) { frame, state, ratio in
+            seen = (frame.shape, ratio)
+            return (frame * 0.5, alpha, state)
+        }
+        XCTAssertEqual(seen?.shape, [1, 24, 640, 3])
+        XCTAssertEqual(seen?.ratio, 0.8)
+        let expected = concatenated([image * 0.5, MLXArray.ones([24, 640, 1]) * 0.25], axis: 2)
+        XCTAssertLessThan(Self.maximumDifference(matted, expected), 1e-6)
+        _ = NFKMLXRVMNet.matte(Self.image(height: 8, width: 12)) { frame, state, ratio in
+            seen = (frame.shape, ratio)
+            return (frame, frame[0..., 0..., 0..., 0 ..< 1], state)
+        }
+        XCTAssertEqual(seen?.ratio, 1)
     }
 
     func testU2NetStretchesItsSaliencyAsNormPREDDoes() throws {
         try requireMLXRuntime()
-        MLXRandom.seed(11)
-        let net = NFKMLXU2Net.makeNet(light: true)
-        net.train(false)
-        let side = 64
-        let matte = NFKMLXU2Net.matte(Self.image(height: side, width: side), net: net, side: side)
+        let side = NFKMLXU2Net.inputSize
+        var seen: [Int]?
+        let matte = NFKMLXU2Net.matte(Self.image(height: side, width: side)) { input in
+            seen = input.shape
+            return input.mean(axis: -1, keepDims: true) * 0.01 + 0.5
+        }
+        XCTAssertEqual(seen, [1, side, side, 3])
         XCTAssertEqual(matte.shape, [side, side, 1])
         XCTAssertEqual(matte.min().item(Float.self), 0)
         XCTAssertEqual(matte.max().item(Float.self), 1)

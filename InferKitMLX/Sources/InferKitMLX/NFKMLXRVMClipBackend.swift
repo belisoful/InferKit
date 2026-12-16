@@ -70,10 +70,16 @@ extension NFKMLXRVM {
     /// and `[1, H, W, 1]`.
     static func matteFrame(_ frame: MLXArray, net: NFKMLXRVMNet,
                            state: inout NFKMLXRVMNet.State) -> (foreground: MLXArray, alpha: MLXArray) {
+        matteFrame(frame, state: &state) { net.forward($0, state: $1, downsampleRatio: $2) }
+    }
+
+    /// ``matteFrame(_:net:state:)`` over `forward`, which takes the batched frame, the state, and the
+    /// downsample ratio as the network's forward does.
+    static func matteFrame(_ frame: MLXArray, state: inout NFKMLXRVMNet.State,
+                           forward: NFKMLXRVMNet.Forward) -> (foreground: MLXArray, alpha: MLXArray) {
         let (height, width) = (frame.dim(0), frame.dim(1))
         let ratio = Swift.min(512 / Float(Swift.max(height, width)), 1)
-        let (foreground, alpha, next) = net.forward(frame.reshaped([1, height, width, 3]), state: state,
-                                                    downsampleRatio: ratio)
+        let (foreground, alpha, next) = forward(frame.reshaped([1, height, width, 3]), state, ratio)
         state = next
         return (foreground, alpha)
     }
