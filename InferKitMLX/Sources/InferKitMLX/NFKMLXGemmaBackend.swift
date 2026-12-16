@@ -678,8 +678,11 @@ public extension NFKMLXGemmaLanguage {
     /// temperature 0 the reply is the release's greedy reply. The draft loads held at its release's own
     /// precision and is quantized to `draftBits` (4 by default; nil keeps it at that precision), its
     /// embeddings included, since a draft's precision moves how many proposals are kept and never the
-    /// reply: the E2B's per-layer embedding alone is 4.7 GB at bfloat16. The release is held as
-    /// `residency` plans it against what the draft leaves of the working set. Introduced in InferKit 0.4.0.
+    /// reply: the E2B's per-layer embedding alone is 4.7 GB at bfloat16. A release drafter
+    /// (`gemma-4-*-it-assistant`) verifies through the release's cache each round and is held at `precision`
+    /// whatever `draftBits` asks: it holds 79 million parameters, and 4 bits lowers the E2B drafter's kept
+    /// proposals from 12% to 1.6%. The release is held as `residency` plans it against what the draft leaves
+    /// of the working set. Introduced in InferKit 0.4.0.
     static func backend(directoryURL: URL, draftDirectoryURL: URL, precision: NFKMLXWeightPrecision = .float32,
                         residency: NFKMLXResidency = .automatic, draftBits: Int? = 4) throws -> NFKMLXGemmaBackend {
         try backend(directoryURL: directoryURL, draftDirectoryURL: draftDirectoryURL, precision: precision,
@@ -701,8 +704,8 @@ public extension NFKMLXGemmaLanguage {
         }
         if isAssistant(directoryURL: draftDirectoryURL) {
             return try assistedBackend(directoryURL: directoryURL, assistantDirectoryURL: draftDirectoryURL,
-                                       precision: precision, residency: residency, draftBits: draftBits,
-                                       tokenizer: tokenizer, adapters: adapters)
+                                       precision: precision, residency: residency, tokenizer: tokenizer,
+                                       adapters: adapters)
         }
         let draft = try textDecoder(directoryURL: draftDirectoryURL, precision: draftBits == nil ? precision : .checkpoint,
                                     residency: .resident, streams: false)
@@ -730,17 +733,11 @@ public extension NFKMLXGemmaLanguage {
         return backend
     }
 
-    /// The release with its drafter (`gemma-4-*-it-assistant`) beside it, the drafter quantized to `draftBits`
-    /// where that is set.
+    /// The release with its drafter (`gemma-4-*-it-assistant`) beside it, both at `precision`.
     private static func assistedBackend(directoryURL: URL, assistantDirectoryURL: URL, precision: NFKMLXWeightPrecision,
-                                        residency: NFKMLXResidency, draftBits: Int?, tokenizer: NFKMLXGemmaTokenizer,
+                                        residency: NFKMLXResidency, tokenizer: NFKMLXGemmaTokenizer,
                                         adapters: [(url: URL, strength: Float)]) throws -> NFKMLXGemmaBackend {
-        let net = try assistant(directoryURL: assistantDirectoryURL, precision: draftBits == nil ? precision : .checkpoint)
-        if let draftBits {
-            try NFKMLXQuantization.quantize(module: net, bits: draftBits, includeEmbeddings: true)
-            eval(net)
-            NFKMLXGPU.clearCache()
-        }
+        let net = try assistant(directoryURL: assistantDirectoryURL, precision: precision)
         let draftBytes = NFKMLXLanguage.heldBytes(of: net)
         let budget = NFKMLXResidencyBudget.current()
         let decoder = try textDecoder(directoryURL: directoryURL, precision: precision, residency: residency, streams: true,
@@ -760,7 +757,8 @@ public extension NFKMLXGemmaLanguage {
         return backend
     }
 
-    /// The Objective-C entry for a release with a smaller release drafting for it, the draft at 4 bits;
+    /// The Objective-C entry for a release with a smaller release drafting for it at 4 bits, or with its
+    /// drafter at `precision`;
     /// see ``backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``. Introduced in
     /// InferKit 0.4.0.
     @objc(gemmaBackendWithDirectoryURL:draftDirectoryURL:precision:residency:error:)
