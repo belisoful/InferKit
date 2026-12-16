@@ -227,19 +227,24 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
     }
 
     /// The distilled transformer on its released weights with half its blocks streamed, and with its linear layers
-    /// packed to 8 and to 4 bits, on the `flux3_real` inputs: streaming changes no value, and each packing is
-    /// measured against the reference's bfloat16 velocity beside the unpacked transformer's.
+    /// packed to 8 and to 4 bits, on the `flux3_real` inputs. Streaming changes no value. Each packing is held to
+    /// the reference run on the same weights packed and unpacked as MLX packs them (`flux3_real_packed`), within
+    /// twice the unpacked transformer's own distance from the reference.
     func testTheReleasedTransformerStreamsAndPacks() throws {
         try requireMLXRuntime()
-        let arrays = try record("IK_PARITY_FLUX3_REAL", "flux3_real --checkpoint <transformer dir>")
+        let arrays = try record("IK_PARITY_FLUX3_REAL_PACKED", "flux3_real_packed --checkpoint <transformer dir>")
         let directory = try release("IK_VAL_FLUX3_KLEIN_ROOT").appendingPathComponent("transformer")
         let configuration = try NFKMLXFlux3TransformerNet.configuration(
             fromHuggingFace: directory.appendingPathComponent("config.json"))
         let reference = try XCTUnwrap(arrays["output"])
+        var packedLayers = 0
         func measured(streamed: Set<Int> = [], bits: Int? = nil) throws -> MLXArray {
             let net = NFKMLXFlux3TransformerNet(configuration)
             try NFKMLXFlux3TransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint,
                                                       streamed: streamed, bits: bits)
+            if bits != nil {
+                packedLayers = net.leafModules().flattened().filter { $0.1 is QuantizedLinear }.count
+            }
             let output = try velocity(net, arrays, .bfloat16)
             try net.verifyStream()
             NFKMLXGPU.clearCache()
@@ -250,13 +255,19 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         let blocks = 3 * configuration.numLayers + configuration.numSingleLayers
         let streamed = try measured(streamed: Set(stride(from: 1, to: blocks, by: 2)))
         XCTAssertEqual(streamed.asArray(Float.self), held.asArray(Float.self), "streaming changes no value")
-        let packedEight = try measured(bits: 8), packedFour = try measured(bits: 4)
-        let eight = cosine(packedEight, reference), four = cosine(packedFour, reference)
-        print("VALIDATION PARITY flux3-klein-real packed: unpacked \(heldSimilarity), 8-bit \(eight), 4-bit \(four); "
-              + "against the unpacked transformer 8-bit \(cosine(packedEight, held)), 4-bit \(cosine(packedFour, held))")
-        // The packing's own rounding: a tiny transformer packed as it is read equals one quantized after loading.
-        XCTAssertGreaterThan(eight, 0.9989, "the 8-bit transformer against the reference's bfloat16")
-        XCTAssertGreaterThan(four, 0.9594, "the 4-bit transformer against the reference's bfloat16")
+        let bar = 1 - 2 * (1 - heldSimilarity)
+        var figures = [String]()
+        for bits in [8, 4] {
+            let packed = try measured(bits: bits)
+            let expected = try XCTUnwrap(arrays["output_\(bits)"])
+            let similarity = cosine(packed, expected)
+            figures.append("\(bits)-bit \(similarity) against the reference's \(bits)-bit, \(cosine(packed, reference)) "
+                           + "against its unpacked")
+            XCTAssertGreaterThan(similarity, bar, "the \(bits)-bit transformer against the reference packed alike")
+        }
+        XCTAssertEqual(packedLayers, try XCTUnwrap(arrays["packed_layers"]).item(Int.self), "the same layers pack")
+        print("VALIDATION PARITY flux3-klein-real packed: unpacked \(heldSimilarity) (bar \(bar)); "
+              + figures.joined(separator: "; "))
     }
 
     /// The encoder load the factory makes reads the first 32 of the 36 Qwen3-VL layers, no output projection, and
