@@ -696,7 +696,8 @@ quarter of the floor.
   - Reached through the existing draft factory: `backend(directoryURL:draftDirectoryURL:...)` (and its `@objc`
     peer) builds the drafter when the draft directory's `model_type` is `gemma4_assistant` or
     `gemma4_unified_assistant`, and refuses a drafter whose `backbone_hidden_size` or vocabulary differs from the
-    release's. `NFKMLXGenerationParameterKey.draftTokens` defaults to the drafter's `num_assistant_tokens` (6).
+    release's. `NFKMLXGenerationParameterKey.draftTokens` defaults to the backend's `defaultDraftTokens`, 3 for
+    a release drafter; `releaseDraftTokens` reads the drafter's `num_assistant_tokens` (6).
   - A step: `pre_projection(cat(target.embed(token), hidden))`, four query-only layers (no `k_proj`/`v_proj`; every
     layer is key-value shared, `num_kv_shared_layers` = 4) at the newest token's position, the final norm, then the
     tied token table or, on the E2B and E4B, the centroid head (top 32 of 2048 centroids, 4096 tokens scored, the
@@ -738,9 +739,10 @@ quarter of the floor.
 
     A second run (the landing gate, plain 10.33 and 7.99 tokens a second) measured code 1.26×, 1.53×, 1.76×,
     1.70×, 1.71× and story 1.26×, 1.48×, 1.34×, 1.30×, 1.17× at 1, 2, 3, 4, 6 a round. On code, 3 to 6 a round
-    lie within run-to-run noise of each other. The default stays at the release's `num_assistant_tokens` (6).
-    Kept proposals on the story stop rising past 3 a round, so a caller expecting free prose sets `draftTokens`
-    to 2 or 3.
+    lie within run-to-run noise of each other (3: 1.80× and 1.76×; 6: 1.91× and 1.71×). On the story, 3 a round
+    beats 6 in both runs (1.23× and 1.34× against 1.05× and 1.17×), and kept proposals stop rising past 3 a
+    round. The backend's `defaultDraftTokens` is therefore 3 for a release drafter; a caller
+    sets it to `releaseDraftTokens` for the release's 6, or sets `draftTokens` per request.
   - Measurement: `run_reference.py gemma4_assistant_real` (E2B with its drafter, 32 greedy tokens, recording each
     round's proposals and the second round's drafter call), record `IK_PARITY_GEMMA4_ASSISTANT`, test
     `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`: the drafter's step on the

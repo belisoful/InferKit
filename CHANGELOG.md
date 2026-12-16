@@ -423,13 +423,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 - `NFKMLXGemmaLanguage.backend(directoryURL:draftDirectoryURL:...)` takes a `gemma-4-*-it-assistant` release as
   the draft: the multi-token-prediction drafter (`NFKMLXGemma4AssistantNet`) reads the release's hidden state and
-  two of its layers' keys and values, proposes `num_assistant_tokens` (6) tokens a round, and the release
-  verifies them in one pass. At temperature 0 the reply is the release's greedy reply.
+  two of its layers' keys and values, proposes tokens a round, and the release verifies them in one pass. At temperature 0 the reply is the release's greedy reply.
 - The release verifies a round through its key-value cache and rolls back the rejected proposals. The E2B with
   its drafter decodes code at 1.91× its plain rate and a story at 1.05× at 6 proposals a round, and the story at
   1.34× at 2 a round.
 - The drafter is held at the release's precision; `draftBits` quantizes a draft release only. At 4 bits the E2B
   drafter kept 1.6% of its proposals where float32 keeps 12%.
+- A release drafter proposes 3 tokens a round by default (`NFKMLXGemmaBackend.defaultDraftTokens`), which matched
+  the release's 6 on code and outran it on prose. `releaseDraftTokens` reads the release's own count, and
+  `NFKMLXGenerationParameterKey.draftTokens` still sets a request's.
 
 #### Gemma 4 answers about a video
 

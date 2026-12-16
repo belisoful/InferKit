@@ -35,7 +35,7 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
         return c
     }
 
-    private func drafter(orderedEmbeddings: Bool) -> NFKMLXGemma4AssistantNet {
+    private func drafter(orderedEmbeddings: Bool, proposals: Int = 3) -> NFKMLXGemma4AssistantNet {
         let text = NFKMLXGemmaConfiguration(
             hiddenSize: 32, layerCount: 2, intermediateSize: 48, vocabularySize: 128, headCount: 2,
             keyValueHeadCount: 2, headDimensions: 16, globalHeadDimensions: 32, slidingWindow: 4,
@@ -43,7 +43,28 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
             layerTypes: [.sliding, .full])
         return NFKMLXGemma4AssistantNet(NFKMLXGemma4AssistantConfiguration(
             text: text, backboneHiddenSize: 64, usesOrderedEmbeddings: orderedEmbeddings, centroidCount: 8,
-            centroidTopK: 2, proposals: 3))
+            centroidTopK: 2, proposals: proposals))
+    }
+
+    private func tokenizer() throws -> NFKMLXGemmaTokenizer {
+        let markers = ["<eos>": 1, "<bos>": 2]
+        var vocabulary = markers
+        vocabulary["<unk>"] = 3
+        vocabulary["\u{2581}"] = 4
+        for (index, letter) in "abcdefghijklmnopqrstuvwxyz".enumerated() {
+            vocabulary[String(letter)] = 5 + index
+        }
+        let json: [String: Any] = [
+            "model": ["type": "BPE", "vocab": vocabulary, "merges": [] as [Any], "unk_token": "<unk>"],
+            "added_tokens": markers.map { ["content": $0.key, "id": $0.value, "special": true] as [String: Any] },
+        ]
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gemma4-assistant-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("tokenizer.json")
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        return try XCTUnwrap(NFKMLXGemmaTokenizer(tokenizerJSON: url))
     }
 
     func testTheSlidingLayersReadTheLastWindowAndOne() throws {
@@ -173,6 +194,36 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
                                                                    embed: { net.embed($0) }),
             verify: {}, proposals: 3, sampling: NFKMLXStepSampling(release: nil), limit: 4, seed: nil, stops: [],
             report: &report))
+    }
+
+    func testAReleaseDrafterProposesThreeARoundUnlessSetOtherwise() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(53)
+        let net = NFKMLXGemmaLanguage.makeNet(target)
+        let draft = drafter(orderedEmbeddings: false, proposals: 6)
+        eval(net, draft)
+        let backend = NFKMLXGemmaBackend(
+            logits: { net($0) }, tokenizer: try tokenizer(), identifier: "gemma",
+            cached: NFKMLXGemmaLanguage.cachedGeneration(net),
+            assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration, makeCache: net.makeCache,
+                                              target: { net.assistedPass($0, cache: $1) }, embed: { net.embed($0) }))
+        XCTAssertEqual(backend.defaultDraftTokens, 3)
+        XCTAssertEqual(backend.releaseDraftTokens, 6)
+        func run(_ parameters: [String: Any] = [:]) throws -> NFKMLXSpeculativeReport {
+            var all: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 16]
+            all.merge(parameters) { $1 }
+            _ = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "the quiet harbour"],
+                                                                  parameters: all))
+            return backend.lastSpeculativeReport
+        }
+        let byDefault = try run()
+        XCTAssertGreaterThan(byDefault.rounds, 0)
+        XCTAssertLessThanOrEqual(byDefault.proposed, 3 * byDefault.rounds)
+        backend.defaultDraftTokens = backend.releaseDraftTokens
+        let released = try run()
+        XCTAssertGreaterThan(released.proposed, 3 * released.rounds, "the release's count drafts past 3 a round")
+        let requested = try run([NFKMLXGenerationParameterKey.draftTokens: 2])
+        XCTAssertLessThanOrEqual(requested.proposed, 2 * requested.rounds, "a request's count wins over the default")
     }
 
     func testTheConfigurationReaderReadsADrafterRelease() throws {

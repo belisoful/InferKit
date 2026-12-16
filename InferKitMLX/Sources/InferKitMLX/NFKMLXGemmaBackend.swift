@@ -111,6 +111,22 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public var hasDraftModel: Bool { holder.draft != nil || holder.assistant != nil }
 
+    /// The tokens a draft proposes each round where a request sets no `NFKMLXGenerationParameterKey.draftTokens`;
+    /// 0 decodes without the draft.
+    ///
+    /// @discussion A release drafter starts at 3. On the E2B drafter, 3 a round matched the release's
+    /// ``releaseDraftTokens`` (6) on code and outran it on prose, where 6 a round keeps one proposal in eight.
+    /// Setting this to ``releaseDraftTokens`` drafts as the release's configuration does. A draft release starts
+    /// at 4, and a backend without a draft at 0. Introduced in InferKit 0.4.0.
+    @objc public var defaultDraftTokens: Int
+
+    /// The tokens a round the release drafter's configuration proposes (`num_assistant_tokens`), or 0 without a
+    /// release drafter. Introduced in InferKit 0.4.0.
+    @objc public var releaseDraftTokens: Int { holder.assistant?.net.configuration.proposals ?? 0 }
+
+    /// The tokens a release drafter proposes each round by default.
+    static let assistedDraftTokens = 3
+
     /// What the last request that drafted did: its verifying passes and its kept proposals.
     /// Introduced in InferKit 0.4.0.
     public private(set) var lastSpeculativeReport = NFKMLXSpeculativeReport()
@@ -140,6 +156,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         templateStopTokens = stopTokens
             .union([tokenizer.id(forToken: "<turn|>"), tokenizer.id(forToken: "<|tool_response>")].compactMap { $0 })
             .union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
+        defaultDraftTokens = assistant != nil ? Self.assistedDraftTokens
+            : draft != nil ? NFKMLXGenerationOptions().draftTokens : 0
         super.init()
     }
 
@@ -335,14 +353,14 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         return depth
     }
 
-    /// The tokens a draft proposes each round for `request`: the drafter's own count, or the request's, and 0
-    /// without a draft model.
+    /// The tokens a draft proposes each round for `request`: the request's count, else ``defaultDraftTokens``, and
+    /// 0 without a draft model.
     private func draftTokens(for request: NFKInferenceRequest) -> Int {
         guard hasDraftModel else { return 0 }
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
             return value.intValue
         }
-        return holder.assistant?.net.configuration.proposals ?? NFKMLXGenerationOptions().draftTokens
+        return defaultDraftTokens
     }
 
     private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
@@ -701,7 +719,8 @@ public extension NFKMLXGemmaLanguage {
     /// @discussion A plain run decodes through the release's key-value cache, one pass of the release per
     /// token, and a streamed one reads every layer it does not hold on each. With a draft, a round re-runs the
     /// growing sequence: one pass of the draft per proposal and one pass of the release over every proposal
-    /// (`NFKMLXGenerationParameterKey.draftTokens` a round, 4 by default, 0 to decode without it). At
+    /// (`NFKMLXGenerationParameterKey.draftTokens` a round, ``NFKMLXGemmaBackend/defaultDraftTokens`` by default,
+    /// 0 to decode without it). At
     /// temperature 0 the reply is the release's greedy reply. The draft loads held at its release's own
     /// precision and is quantized to `draftBits` (4 by default; nil keeps it at that precision), its
     /// embeddings included, since a draft's precision moves how many proposals are kept and never the
