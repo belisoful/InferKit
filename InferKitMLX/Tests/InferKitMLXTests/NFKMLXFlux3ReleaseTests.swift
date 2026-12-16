@@ -475,19 +475,42 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         var hidden = patches + tower.interpolatedPositionEmbedding(grid: grid)
         let (cos, sin) = tower.rotaryEmbedding(grid: grid)
         var worstRatio = 0.0
+        var accumulatedOutputs = [MLXArray](), isolatedOutputs = [MLXArray?]()
         for (index, block) in tower.blocks.enumerated() {
             let expected = try input(blocks, "block.\(index)")
             let floor = cosine(expected, try input(blocks, "block_f32.\(index)"))
             hidden = block(hidden, cos: cos, sin: sin)
             let accumulated = cosine(hidden, expected)
             let previous = index == 0 ? nil : try input(blocks, "block.\(index - 1)").asType(.bfloat16)
-            let isolated = previous.map { cosine(block($0, cos: cos, sin: sin), expected) }
+            let isolatedOutput = previous.map { block($0, cos: cos, sin: sin) }
+            let isolated = isolatedOutput.map { cosine($0, expected) }
+            accumulatedOutputs.append(hidden)
+            isolatedOutputs.append(isolatedOutput)
             worstRatio = max(worstRatio, (1 - accumulated) / max(1 - floor, 1e-12))
             let token = worstToken(hidden, expected)
             let tokenFloor = worstToken(expected, try input(blocks, "block_f32.\(index)"))
             print("VALIDATION|SEAM flux3-pup-tower block \(index): accumulated \(accumulated), isolated "
                   + "\(isolated.map { "\($0)" } ?? "-"), the reference's floor \(floor); worst token \(token.0) at "
                   + "\(token.1), the reference's worst token \(tokenFloor.0) at \(tokenFloor.1)")
+        }
+        // The worst token's residual block by block in absolute terms: its largest channel difference against the
+        // reference, accumulated and with the block fed the reference's input, the channel, and the reference's
+        // value there, beside the reference's own difference from float32.
+        let traced = worstToken(hidden, try input(blocks, "block.\(tower.blocks.count - 1)")).1
+        for index in tower.blocks.indices {
+            let expected = try input(blocks, "block.\(index)").reshaped([-1, hidden.dim(-1)])[traced]
+            let wide = try input(blocks, "block_f32.\(index)").reshaped([-1, hidden.dim(-1)])[traced]
+            func largest(_ ours: MLXArray?) -> String {
+                guard let ours else { return "-" }
+                let difference = abs(ours.reshaped([-1, hidden.dim(-1)])[traced].asType(.float32) - expected)
+                let channel = argMax(difference).item(Int.self)
+                return "\(difference[channel].item(Float.self)) at channel \(channel) (reference \(expected[channel].item(Float.self)))"
+            }
+            let own = abs(expected - wide)
+            let ownChannel = argMax(own).item(Int.self)
+            print("VALIDATION|SEAM flux3-pup-tower token \(traced) block \(index): accumulated \(largest(accumulatedOutputs[index])); "
+                  + "isolated \(largest(isolatedOutputs[index])); the reference's own against f32 \(own[ownChannel].item(Float.self)) "
+                  + "at channel \(ownChannel) (f32 \(wide[ownChannel].item(Float.self))); row max \(abs(expected).max().item(Float.self))")
         }
         // The last block by step, each step fed the reference's own input, at its worst token and at the token
         // the accumulated run puts furthest from the reference.
@@ -542,6 +565,8 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         }
         let floor = cosine(try input(blocks, "output"), try input(blocks, "merged_f32"))
         let similarity = cosine(merged, try input(blocks, "output"))
+        print("VALIDATION|SEAM flux3-pup-tower merged against the f32 truth: ours \(cosine(merged, try input(blocks, "merged_f32"))), "
+              + "the reference's bf16 \(cosine(try input(blocks, "output"), try input(blocks, "merged_f32")))")
         let mergedToken = worstToken(merged, try input(blocks, "output"))
         let mergedTokenFloor = worstToken(try input(blocks, "output"), try input(blocks, "merged_f32"))
         let normed = tower.merger.norm(hidden)
