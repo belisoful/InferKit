@@ -67,6 +67,41 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(prompt[.sliding]).keys.dim(2), 9)
     }
 
+    // A round verified through the cache, after an earlier round's rejected proposals rolled back out of it, reads
+    // what a pass over the whole sequence computes: the rows of its new positions, and the keys and values cut as
+    // the reference's caches return them, the sliding layer's past its window.
+    func testACachedRoundReadsWhatAWholePassComputes() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(41)
+        let net = NFKMLXGemmaLanguage.makeNet(target)
+        eval(net)
+        let c = net.configuration
+        func input(_ sequence: [Int]) -> MLXArray { MLXArray(sequence.map(Int32.init)).reshaped([1, sequence.count]) }
+        let cache = NFKMLXGemma3Cache(layerCount: c.layerCount, slidingWindow: c.slidingWindow)
+        let prompt = [2, 17, 23, 40, 9, 61, 5, 88]
+        _ = net.assistedPass(input(prompt), cache: cache)
+        _ = net.assistedPass(input([30, 12, 7, 99]), cache: cache)
+        XCTAssertTrue(cache.rollback(by: 2, kinds: Array(c.layerTypes.prefix(c.firstSharedLayer))),
+                      "the two rejected proposals roll back")
+        let held = prompt + [30, 12]
+        let round = [64, 44, 3]
+        let cached = net.assistedPass(input(round), cache: cache)
+        let whole = net.assistedPass(input(held + round))
+        let newRows = held.count ..< (held.count + round.count)
+        XCTAssertLessThan(abs(cached.logits - whole.logits[newRows]).max().item(Float.self), 1e-4, "the new rows' logits")
+        XCTAssertLessThan(abs(cached.hidden - whole.hidden[newRows]).max().item(Float.self), 1e-4, "the new rows' hidden state")
+        let length = held.count + 2
+        let fromCache = NFKMLXGemma4AssistedDrafting.shared(cached.shared, length: length, firstNew: 0, window: c.slidingWindow)
+        let fromWhole = NFKMLXGemma4AssistedDrafting.shared(whole.shared, length: length, firstNew: held.count,
+                                                            window: c.slidingWindow)
+        for kind in [NFKMLXGemmaAttentionKind.full, .sliding] {
+            let read = try XCTUnwrap(fromCache[kind]), expected = try XCTUnwrap(fromWhole[kind])
+            XCTAssertEqual(read.keys.shape, expected.keys.shape, "\(kind)")
+            XCTAssertLessThan(abs(read.keys - expected.keys).max().item(Float.self), 1e-4, "\(kind) keys")
+            XCTAssertLessThan(abs(read.values - expected.values).max().item(Float.self), 1e-4, "\(kind) values")
+        }
+    }
+
     func testTheCentroidHeadScoresTheBestCentroidsTokens() throws {
         try requireMLXRuntime()
         MLXRandom.seed(5)
@@ -109,7 +144,8 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
             var rounds = [[Int]]()
             let produced = try NFKMLXGemma4AssistedDrafting.generate(
                 prompt: prompt,
-                assistant: NFKGemma4AssistedDraft(net: draft, target: { net.assistedPass($0) }, embed: { net.embed($0) }),
+                assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration,
+                                                  target: { net.assistedPass($0, cache: $1) }, embed: { net.embed($0) }),
                 verify: {}, proposals: 3, sampling: NFKMLXStepSampling(release: nil), limit: 12, seed: nil, stops: [],
                 report: &report, onProposals: { rounds.append($0) })
             XCTAssertEqual(produced, Array(plain[prompt.count...]), "ordered embeddings \(ordered)")
@@ -148,6 +184,40 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
         XCTAssertEqual(c.text.intermediateSize(atLayer: 0), 2048)
         XCTAssertEqual(c.text.finalLogitSoftcap, 0)
         XCTAssertEqual(c.text.headDimensions(for: .full), 512)
+    }
+
+    // The released E2B and its drafter at float32: a drafted greedy reply, verified through the target's cache, is
+    // the plain cached reply. The figures are each path's decode rate after a warm-up and the drafter's acceptance.
+    func testTheReleasedDrafterDecodesThePlainReplyThroughTheCache() throws {
+        try requireMLXRuntime()
+        let environment = NFKMLXValidationConfig.environment
+        guard let release = environment["IK_VAL_GEMMA4"], let drafterPath = environment["IK_VAL_GEMMA4_E2B_ASSISTANT"] else {
+            throw XCTSkip("set IK_VAL_GEMMA4 and IK_VAL_GEMMA4_E2B_ASSISTANT")
+        }
+        let backend = try NFKMLXGemmaLanguage.backend(directoryURL: URL(fileURLWithPath: release),
+                                                      draftDirectoryURL: URL(fileURLWithPath: drafterPath))
+        func reply(draftTokens: Int) throws -> (text: String, rate: Double) {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "Write a short story about a lighthouse keeper."],
+                                              parameters: [NFKParameterMaxTokens: 128, NFKParameterTemperature: 0,
+                                                           NFKMLXGenerationParameterKey.draftTokens: draftTokens,
+                                                           NFKMLXGenerationParameterKey.reusesPromptCache: false])
+            let start = Date()
+            let result = try backend.runInference(for: request)
+            let seconds = Date().timeIntervalSince(start)
+            let usage = try XCTUnwrap(result.output(forKey: NFKOutputUsage) as? [String: Int])
+            return (try XCTUnwrap(result.output(forKey: NFKOutputText) as? String),
+                    Double(try XCTUnwrap(usage[NFKUsageOutputTokens])) / seconds)
+        }
+        _ = try reply(draftTokens: 0)
+        let plain = try reply(draftTokens: 0)
+        _ = try reply(draftTokens: 6)
+        let drafted = try reply(draftTokens: 6)
+        let report = backend.lastSpeculativeReport
+        print("VALIDATION SPEED gemma4-e2b-assistant: plain \(plain.rate) tokens a second, drafted "
+              + "\(drafted.rate) tokens a second, accepted \(report.accepted)/\(report.proposed) "
+              + "over \(report.rounds) rounds")
+        XCTAssertEqual(drafted.text, plain.text, "the drafted greedy reply is the plain one")
+        XCTAssertGreaterThan(report.rounds, 0)
     }
 
     // The released E2B drafter (google/gemma-4-E2B-it-assistant) beside the E2B at float32, against transformers'
@@ -209,7 +279,8 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
         var report = NFKMLXSpeculativeReport()
         var proposed = [[Int]]()
         let produced = try NFKMLXGemma4AssistedDrafting.generate(
-            prompt: prompt, assistant: NFKGemma4AssistedDraft(net: draft, target: { net.assistedPass($0) },
+            prompt: prompt, assistant: NFKGemma4AssistedDraft(net: draft, configuration: net.configuration,
+                                                              target: { net.assistedPass($0, cache: $1) },
                                                               embed: { net.embed($0) }),
             verify: {}, proposals: draft.configuration.proposals, sampling: NFKMLXStepSampling(release: nil),
             limit: continuation.count, seed: nil, stops: [1, 106], report: &report, onProposals: { proposed.append($0) })

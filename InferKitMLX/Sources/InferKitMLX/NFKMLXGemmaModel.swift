@@ -809,6 +809,16 @@ public final class NFKMLXGemmaNet: Module {
         return NFKGemma4TargetPass(hidden: trace[trace.count - 1][0], logits: logits[0], shared: shared)
     }
 
+    /// ``assistedPass(_:)`` over `tokens` that follow the positions `cache` holds: the cache takes the new
+    /// positions, the hidden state and logits cover them alone, and the keys and values are what each layer's
+    /// cache holds after the pass.
+    func assistedPass(_ tokens: MLXArray, cache: NFKMLXGemma3Cache) -> NFKGemma4TargetPass {
+        var trace = [MLXArray]()
+        var shared = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
+        let logits = forward(embed(tokens), tokens: tokens, trace: &trace, cache: cache, keeping: { shared = $0 })
+        return NFKGemma4TargetPass(hidden: trace[trace.count - 1][0], logits: logits[0], shared: shared)
+    }
+
     private func forward(_ embeddings: MLXArray, tokens: MLXArray, trace: inout [MLXArray],
                          lastPositionOnly: Bool = false, cache: NFKMLXGemma3Cache? = nil,
                          blocks: [Int]? = nil,

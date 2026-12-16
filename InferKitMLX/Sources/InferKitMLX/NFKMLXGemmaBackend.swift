@@ -444,8 +444,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         return ids
     }
 
-    /// Generation. With a draft and `draftTokens` above 0, each round of proposals runs the whole growing
-    /// sequence through the decoder. Otherwise a cached decoder continues the conversation `request` names or
+    /// Generation. With `draftTokens` above 0, a release drafter's proposals verify through the decoder's cache
+    /// each round, and a draft model's run the whole growing sequence through the decoder. Otherwise a cached decoder continues the conversation `request` names or
     /// its prompt's prefix finds, prefills the rest, and runs each new token alone, and a decoder without a
     /// cache runs the whole growing sequence each step. A step whose streamed layer could not be read throws,
     /// and the next request reads the release again. Answers the tokens produced, the limit, and how many of
@@ -754,7 +754,8 @@ public extension NFKMLXGemmaLanguage {
         let backend = NFKMLXGemmaBackend(logits: decoder.logits, tokenizer: tokenizer, identifier: modelName,
                                          expertStore: decoder.expertStore, layerStream: decoder.layerStream,
                                          modules: [decoder.module], releaseDirectoryURL: directoryURL, cached: decoder.cached,
-                                         assistant: NFKGemma4AssistedDraft(net: net, target: decoder.assisted, embed: decoder.embed))
+                                         assistant: NFKGemma4AssistedDraft(net: net, configuration: decoder.configuration,
+                                                                           target: decoder.assisted, embed: decoder.embed))
         backend.adapterStrengths = try holdAdapters(adapters, in: decoder.module, layerStream: decoder.layerStream)
         return backend
     }
@@ -776,20 +777,21 @@ public extension NFKMLXGemmaLanguage {
                                      streams: Bool, budget: Int = NFKMLXResidencyBudget.current(), reserving reserved: Int = 0)
         throws -> (logits: (MLXArray) -> MLXArray, module: Module, layerStream: NFKMLXLayerStream?,
                    expertStore: NFKMLXExpertStore?, vocabularySize: Int, cached: NFKGemmaCachedGeneration,
-                   hiddenSize: Int, assisted: (MLXArray) -> NFKGemma4TargetPass, embed: (MLXArray) -> MLXArray) {
+                   hiddenSize: Int, configuration: NFKMLXGemmaConfiguration,
+                   assisted: (MLXArray, NFKMLXGemma3Cache) -> NFKGemma4TargetPass, embed: (MLXArray) -> MLXArray) {
         let configURL = directoryURL.appendingPathComponent("config.json")
         if try isUnified(configURL) {
             let net = makeUnifiedNet(try unifiedConfiguration(fromHuggingFace: configURL))
             try loadUnifiedWeights(into: net, fromDirectory: directoryURL, precision: precision, residency: residency,
                                    streams: streams, budget: budget, reserving: reserved)
             return ({ net($0) }, net, net.layerStream, nil, net.configuration.vocabularySize, cachedGeneration(net),
-                    net.configuration.hiddenSize, { net.assistedPass($0) }, { net.embed($0) })
+                    net.configuration.hiddenSize, net.configuration, { net.assistedPass($0, cache: $1) }, { net.embed($0) })
         }
         let net = makeNet(try configuration(fromHuggingFace: configURL))
         try loadWeights(into: net, fromDirectory: directoryURL, precision: precision, residency: residency,
                         streams: streams, budget: budget, reserving: reserved)
         return ({ net($0) }, net, net.layerStream, net.expertStore, net.configuration.vocabularySize, cachedGeneration(net),
-                net.configuration.hiddenSize, { net.assistedPass($0) }, { net.embed($0) })
+                net.configuration.hiddenSize, net.configuration, { net.assistedPass($0, cache: $1) }, { net.embed($0) })
     }
 
     /// Generation through the cache of the E-series, mixture, or 31B decoder.

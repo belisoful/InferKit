@@ -708,9 +708,13 @@ quarter of the floor.
     `window` − 1 before the last pass's new positions, uncut past the sequence). Sampled verification uses the
     reference's ratio against the drafter's raw softmax (`verifyBySampling`), which is not exactly lossless;
     greedy is exact.
-  - The target runs prefill-only, as the draft-model path does: each round's verifying pass reads the whole
-    sequence. A cached round needs the two layers' cache contents and a cache rollback the Gemma 4 cache does not
-    offer; that is the speed follow-up.
+  - The target verifies through its cache (`assistedPass(_:cache:)`): the prompt prefills it, and each round's pass
+    appends the newest token and the proposals, after which the rejected proposals roll back over the layers that
+    store rows (the shared tail stores none). The rollback always succeeds: a sliding layer trims to `sliding_window`
+    − 1 rows before a pass appends, so it holds every row a rejection removes. The keys and values the next round
+    reads are the two layers' cached rows after the pass, before the rollback, which are the reference's cuts: the
+    full layer's from the first position, the sliding layer's from `sliding_window` − 1 before the pass's first new
+    position (`testACachedRoundReadsWhatAWholePassComputes` holds them to a whole-sequence pass across a rollback).
   - Measurement: `run_reference.py gemma4_assistant_real` (E2B with its drafter, 32 greedy tokens, recording each
     round's proposals and the second round's drafter call), record `IK_PARITY_GEMMA4_ASSISTANT`, test
     `NFKMLXGemma4AssistantTests.testTheReleasedDrafterProposesAsTheReferenceDoes`: the drafter's step on the

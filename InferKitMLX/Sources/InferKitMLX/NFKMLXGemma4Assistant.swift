@@ -243,8 +243,10 @@ struct NFKGemma4TargetPass {
 /// A drafter beside the target whose passes it reads.
 struct NFKGemma4AssistedDraft {
     let net: NFKMLXGemma4AssistantNet
-    /// The target's pass over a sequence `[1, length]`.
-    let target: (MLXArray) -> NFKGemma4TargetPass
+    /// The target's configuration, which shapes its cache.
+    let configuration: NFKMLXGemmaConfiguration
+    /// The target's pass over tokens `[1, length]` that follow the positions the cache holds.
+    let target: (MLXArray, NFKMLXGemma3Cache) -> NFKGemma4TargetPass
     /// The target's scaled embedding of tokens `[1, length]`.
     let embed: (MLXArray) -> MLXArray
 }
@@ -259,11 +261,13 @@ enum NFKMLXGemma4AssistedDrafting {
     /// `count` tokens, greedily, at the position of the newest token: the first step reads the target's
     /// embedding of that token and the target's hidden state at the position the last verification accepted
     /// through (the prompt's first position after the prompt pass, as the reference reads it), and each later
-    /// step the drafter's own hidden state and its last proposal. One pass of the target over the sequence and
-    /// the proposals verifies them: greedily, the leading proposals equal to the target's argmax and the target's
-    /// token after them; sampled, the reference's rejection test against the drafter's raw distributions. The
-    /// keys and values a round reads are the last pass's, cut as the reference's cache returns them: the full
-    /// layer's to the sequence's length, the sliding layer's from `sliding_window` − 1 positions before the last
+    /// step the drafter's own hidden state and its last proposal. One pass of the target over the newest token and
+    /// the proposals, through its cache, verifies them: greedily, the leading proposals equal to the target's
+    /// argmax and the target's token after them; sampled, the reference's rejection test against the drafter's
+    /// raw distributions. The rejected proposals then roll back out of the cache, which always succeeds: the
+    /// sliding layers trim to their window before a pass appends. The keys and values a round reads are what the
+    /// last pass left in the cache, cut to the sequence's length as the reference's cache returns them: the full
+    /// layer's from the first position, the sliding layer's from `sliding_window` − 1 positions before the last
     /// pass's first new position. At temperature 0 the reply is the target's greedy reply.
     static func generate(prompt: [Int], assistant: NFKGemma4AssistedDraft, verify: () throws -> Void,
                          proposals count: Int, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
@@ -286,16 +290,18 @@ enum NFKMLXGemma4AssistedDrafting {
             tokens.append(token)
             return onToken?(token) ?? true
         }
-        var pass = assistant.target(input(tokens))
+        let target = assistant.configuration
+        let cache = NFKMLXGemma3Cache(layerCount: target.layerCount, slidingWindow: target.slidingWindow)
+        let storingKinds = Array(target.layerTypes.prefix(target.firstSharedLayer))
+        var pass = assistant.target(input(tokens), cache)
         eval(pass.logits, pass.hidden)
         try verify()
         guard emit(NFKMLXLanguageNet.sample(pass.logits[tokens.count - 1], options: options)) else { return produced }
         var hiddenIndex = 0
-        var firstNew = 0
 
         while produced.count < limit {
             let length = tokens.count
-            let shared = Self.shared(pass.shared, length: length, firstNew: firstNew, window: window)
+            let shared = Self.shared(pass.shared, length: length, firstNew: 0, window: window)
             var hidden = pass.hidden[hiddenIndex].reshaped([1, 1, -1])
             var fed = tokens[length - 1]
             var proposals = [Int]()
@@ -314,8 +320,8 @@ enum NFKMLXGemma4AssistedDrafting {
                 if stops.contains(token) { break }
             }
             onProposals?(proposals)
-            pass = assistant.target(input(tokens + proposals))
-            let rows = pass.logits[(length - 1)...]
+            pass = assistant.target(input([tokens[length - 1]] + proposals), cache)
+            let rows = pass.logits
             eval(rows, pass.hidden)
             try verify()
             let (accepted, following) = options.temperature > 0
@@ -325,8 +331,11 @@ enum NFKMLXGemma4AssistedDrafting {
             report.rounds += 1
             report.proposed += proposals.count
             report.accepted += accepted
-            firstNew = length - 1
-            hiddenIndex = length - 1 + accepted
+            guard cache.rollback(by: proposals.count - accepted, kinds: storingKinds) else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "the cache could not roll back \(proposals.count - accepted) rejected proposals")
+            }
+            hiddenIndex = accepted
             for token in proposals.prefix(accepted) + [following] {
                 guard emit(token) else { return produced }
             }

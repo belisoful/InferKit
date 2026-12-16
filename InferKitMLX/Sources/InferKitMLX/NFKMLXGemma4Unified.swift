@@ -158,10 +158,21 @@ public final class NFKMLXGemma4UnifiedNet: Module {
         return NFKGemma4TargetPass(hidden: trace[trace.count - 1][0], logits: logits[0], shared: shared)
     }
 
+    /// ``assistedPass(_:)`` over `tokens` that follow the positions `cache` holds: the cache takes the new
+    /// positions, the hidden state and logits cover them alone, and the keys and values are what each layer's
+    /// cache holds after the pass.
+    func assistedPass(_ tokens: MLXArray, cache: NFKMLXGemma3Cache) -> NFKGemma4TargetPass {
+        var trace = [MLXArray]()
+        var shared = [NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]()
+        let logits = forward(embed(tokens), length: tokens.dim(1), trace: &trace, cache: cache, everyPosition: true,
+                             keeping: { shared = $0 })
+        return NFKGemma4TargetPass(hidden: trace[trace.count - 1][0], logits: logits[0], shared: shared)
+    }
+
     /// The pass over `embeddings`, through `cache` where one is given; a cached pass projects only its last
-    /// position.
+    /// position unless `everyPosition` is set.
     private func forward(_ embeddings: MLXArray, length: Int, trace: inout [MLXArray], cache: NFKMLXGemma3Cache? = nil,
-                         blocks: [Int]? = nil,
+                         blocks: [Int]? = nil, everyPosition: Bool = false,
                          keeping: (([NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]) -> Void)? = nil) -> MLXArray {
         let c = configuration
 
@@ -191,7 +202,7 @@ public final class NFKMLXGemma4UnifiedNet: Module {
         keeping?(latest)
         hidden = norm(hidden)
         if !trace.isEmpty { trace[trace.count - 1] = hidden }
-        if cache != nil {
+        if cache != nil, !everyPosition {
             hidden = hidden[0..., (length - 1) ..< length]
         }
 
