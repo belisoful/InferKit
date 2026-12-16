@@ -89,10 +89,37 @@ Shipped:
   refused, so the 27B on a 32 GB machine loads quantized
   (`backendWithDirectoryURL:loopBridgeURL:precision:quantizationBits:error:`).
 
+Measured (`NFKMLXLoopBridgeTests.testThePublishedQwen3_8_27BBridge`, 2026-12-16, the bridge at
+revision `47c13e12`, the 27B at 4 bits with a 4-bit embedding, 32 GB M-series, peak 18 GB). The test
+runs where `IK_VAL_LOOPED_QWEN3_8_27B` names `ckpt_final.safetensors`.
+
+- Structure: 682 float32 tensors, 62,853,632 parameters, in the groups the layout file names.
+- One pass with the bridge equals the stock decoder exactly (maximum logit difference 0).
+- Gates at slots (0, 0): mean |tanh g_state| 0.0152 (maximum 0.0710), mean |g_mix| 0.0141, mean mixer
+  |gamma| 0.0138; mean `lora_b` RMS 0.00219.
+- Last-position logits on one reasoning prompt, cosine to T=1: T=2 0.7839, T=3 0.7918, T=4 0.7830.
+  The top token changes at T ≥ 2 and stays the same across T=2 to 4.
+- Greedy replies of 160 tokens to a time-difference question: every T reaches the correct answer
+  (155 minutes). T=2, 3, and 4 open with the same text; T=1 opens differently.
+- Decode rate and cache over the 160-token reply:
+
+  | T | Cache | Rate | Cache size |
+  |---|---|---|---|
+  | 1 | per-loop | 4.24 tokens/s | 162.8 MiB |
+  | 2 | per-loop | 3.59 tokens/s | 203.5 MiB |
+  | 3 | per-loop | 2.46 tokens/s | 244.2 MiB |
+  | 4 | per-loop | 1.84 tokens/s | 284.9 MiB |
+  | 3 | last-loop | 2.36 tokens/s | 162.8 MiB |
+
+  Each pass adds 40.7 MiB of per-loop state here. Last-loop caching at T=3 keeps the
+  one-pass cache and gives the same reply as per-loop, 4% slower.
+
+One prompt measures the mechanism, not a quality gain. A gain on reasoning needs a benchmark run
+(planned below) with the d=1 control.
+
 Planned:
 
-- The 27B bridge measured through the LMC: verification steps 1 to 4 of the layout file, the T sweep,
-  and per-loop against last-loop.
+- A reasoning benchmark across T, with the d=1 control, before any T above 1 is recommended.
 - A load option and a catalog entry for the bridge, so the registry and an app reach it.
 
 - `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before the
@@ -131,8 +158,8 @@ Upgrades over the retrofit's design (each traced in `looped-depth-features.md`):
 ## Retrofit targets in InferKit
 
 - `NFKMLXHybridLanguage` ships Qwen3.8-27B, the retrofit's primary base, and Qwen3.5 2B and 4B.
-  The published bridge `sliderforthewin/Looped-Qwen3.8-27B` (MIT) loads only after a second
-  reading-side pass documents its tensor layout. The 27B trains nowhere on a 32 GB machine (the
+  The published bridge `sliderforthewin/Looped-Qwen3.8-27B` (MIT) loads through
+  `NFKMLXGatedWorkspaceBridge` (measured above). The 27B trains nowhere on a 32 GB machine (the
   retrofit's training peaked at 62–70 GB), so local training starts on Qwen3.5 2B and 4B.
 - Qwen3.8-Flash-Next (`qwen4-exp`) is the retrofit's untrained infrastructure target.
 - `NFKMLXLanguageNet` holds the shared dense loop (`hiddenStates`), where the core repeats and the
