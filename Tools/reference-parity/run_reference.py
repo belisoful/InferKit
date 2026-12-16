@@ -10620,6 +10620,95 @@ def run_gemma4_assistant_real(image, checkpoint):
     return first_call["draft_logits"].clone()
 
 
+def run_eagle3_draft_real(image, checkpoint):
+    """An EAGLE-3 draft release (the speculators layout, `Eagle3Speculator`) at float64, written from the
+    scheme its release describes: `fc` folds three target states into one, the first layer attends over
+    `input_layernorm(embed(token))` beside `hidden_norm(state)` with the normalized state as its residual
+    (`norm_before_residual`), and `lm_head` scores the draft vocabulary after `norm`; a draft id maps to the
+    target's as `id + d2t[id]`.
+
+    `--checkpoint` is the draft release directory. Two passes share one key-value cache: an opening pass
+    over 8 positions with seeded normal target states (`states`, scaled by 4) and real Qwen3 token ids, then
+    one chained step at position 8 that feeds the target id of the opening pass's last argmax and the
+    opening pass's last output state. Records the inputs, both passes' logits and the state each hands
+    on (`carried`, the residual stream before `norm`), and the chained token. `image` unused.
+    """
+    import json
+    import torch
+    from safetensors.torch import load_file
+
+    config = json.load(open(os.path.join(checkpoint, "config.json")))
+    layer = config["transformer_layer_config"]
+    if config.get("norm_before_fc") or config.get("fc_norm") or config.get("norm_output"):
+        raise SystemExit("this oracle covers the plain speculators layout")
+    if not config.get("norm_before_residual"):
+        raise SystemExit("this oracle covers norm_before_residual releases")
+    weights = {}
+    for name in sorted(f for f in os.listdir(checkpoint) if f.endswith(".safetensors")):
+        weights.update(load_file(os.path.join(checkpoint, name)))
+    # The embedding stays stored; only the rows the passes read widen, which keeps the peak near 8 GB.
+    w = {k: (v.double() if v.is_floating_point() and k != "embed_tokens.weight" else v) for k, v in weights.items()}
+    hidden, heads, kv_heads = layer["hidden_size"], layer["num_attention_heads"], layer["num_key_value_heads"]
+    head_dim, eps, theta = layer["head_dim"], layer["rms_norm_eps"], float(layer["rope_theta"])
+
+    def rms(x, weight):
+        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * weight
+
+    def rotate(x, positions):
+        inverse = 1.0 / theta ** (torch.arange(0, head_dim, 2, dtype=torch.float64) / head_dim)
+        angles = positions[:, None].double() * inverse[None, :]
+        cos, sin = torch.cat([angles.cos()] * 2, -1), torch.cat([angles.sin()] * 2, -1)
+        half = head_dim // 2
+        rotated = torch.cat([-x[..., half:], x[..., :half]], -1)
+        return x * cos + rotated * sin
+
+    cache = {"k": [], "v": []}
+
+    def step(tokens, states, start):
+        length = tokens.shape[0]
+        positions = torch.arange(start, start + length)
+        state = states @ w["fc.weight"].T if states.shape[-1] != hidden else states
+        normed = rms(state, w["layers.0.hidden_norm.weight"])
+        embedded = w["embed_tokens.weight"][tokens].double()
+        x = torch.cat([rms(embedded, w["layers.0.input_layernorm.weight"]), normed], -1)
+        q = (x @ w["layers.0.self_attn.q_proj.weight"].T).view(length, heads, head_dim).transpose(0, 1)
+        k = (x @ w["layers.0.self_attn.k_proj.weight"].T).view(length, kv_heads, head_dim).transpose(0, 1)
+        v = (x @ w["layers.0.self_attn.v_proj.weight"].T).view(length, kv_heads, head_dim).transpose(0, 1)
+        q, k = rotate(q, positions), rotate(k, positions)
+        cache["k"].append(k)
+        cache["v"].append(v)
+        keys = torch.cat(cache["k"], 1).repeat_interleave(heads // kv_heads, 0)
+        values = torch.cat(cache["v"], 1).repeat_interleave(heads // kv_heads, 0)
+        scores = q @ keys.transpose(1, 2) / head_dim ** 0.5
+        key_positions = torch.arange(keys.shape[1])
+        scores = scores.masked_fill(key_positions[None, :] > positions[:, None], float("-inf"))
+        attended = (scores.softmax(-1) @ values).transpose(0, 1).reshape(length, heads * head_dim)
+        out = normed + attended @ w["layers.0.self_attn.o_proj.weight"].T
+        mlp_in = rms(out, w["layers.0.post_attention_layernorm.weight"])
+        gate = torch.nn.functional.silu(mlp_in @ w["layers.0.mlp.gate_proj.weight"].T)
+        out = out + (gate * (mlp_in @ w["layers.0.mlp.up_proj.weight"].T)) @ w["layers.0.mlp.down_proj.weight"].T
+        return rms(out, w["norm.weight"]) @ w["lm_head.weight"].T, out
+
+    torch.manual_seed(0)
+    tokens = torch.tensor([785, 6722, 315, 9625, 374, 12095, 13, 576])
+    states = torch.randn(tokens.shape[0], 3 * hidden, dtype=torch.float64) * 4
+    logits, carried = step(tokens, states, 0)
+    draft_id = int(logits[-1].argmax())
+    chained_token = draft_id + int(w["d2t"][draft_id])
+    chained_logits, chained_carried = step(torch.tensor([chained_token]), carried[-1:], tokens.shape[0])
+    print(f"  opening argmax (draft ids) {logits.argmax(-1).tolist()}, chained token {chained_token}, "
+          f"chained argmax {int(chained_logits[0].argmax())}")
+    globals()["_extra"] = {
+        "tokens": tokens.to(torch.int32).contiguous(),
+        "states": states.float().contiguous(),
+        "carried": carried.float().contiguous(),
+        "chained_token": torch.tensor([chained_token], dtype=torch.int32),
+        "chained_logits": chained_logits[0].float().contiguous(),
+        "chained_carried": chained_carried[0].float().contiguous(),
+    }
+    return logits.float().contiguous()
+
+
 def run_gemma4_audio_real(image, checkpoint):
     """The Gemma 4 audio path on the RELEASED weights: the audio Conformer and its multimodal embedder,
     loaded selectively from the tri-modal checkpoint. Random mel features are fed to both sides, so the
@@ -38016,6 +38105,7 @@ CHECKPOINT_MODELS["gemma4_thinking_real"] = run_gemma4_thinking_real
 CHECKPOINT_MODELS["gemma4_media_real"] = run_gemma4_media_real
 CHECKPOINT_MODELS["gemma4_video_real"] = run_gemma4_video_real
 CHECKPOINT_MODELS["gemma4_assistant_real"] = run_gemma4_assistant_real
+CHECKPOINT_MODELS["eagle3_draft_real"] = run_eagle3_draft_real
 
 CHECKPOINT_MODELS["nemotron_h_conversation"] = run_nemotron_h_conversation
 

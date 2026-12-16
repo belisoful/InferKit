@@ -960,7 +960,9 @@ final class NFKLMAttention: Module {
     /// The sliding window this layer attends within, or nil for full attention.
     let slidingWindow: Int?
 
-    init(_ c: NFKMLXLanguageConfiguration, layer: Int = 0) {
+    /// `inputWidth` is the width the projections read, the hidden size unless a caller widens the input,
+    /// as an EAGLE-3 draft's first layer does.
+    init(_ c: NFKMLXLanguageConfiguration, layer: Int = 0, inputWidth: Int? = nil) {
         heads = c.headCount
         keyValueHeads = c.keyValueHeadCount
         headDimensions = c.headDimensions
@@ -970,11 +972,11 @@ final class NFKLMAttention: Module {
         slidingWindow = layer < c.slidingWindows.count ? c.slidingWindows[layer] : nil
         _sinks.wrappedValue = c.attentionSinks ? MLXArray.zeros([c.headCount]) : nil
 
-        _queryProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.headCount * c.headDimensions,
+        _queryProjection.wrappedValue = NFKTrainingLinear(inputWidth ?? c.hiddenSize, c.headCount * c.headDimensions,
                                                bias: c.attentionBias)
-        _keyProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _keyProjection.wrappedValue = NFKTrainingLinear(inputWidth ?? c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                              bias: c.attentionBias)
-        _valueProjection.wrappedValue = NFKTrainingLinear(c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
+        _valueProjection.wrappedValue = NFKTrainingLinear(inputWidth ?? c.hiddenSize, c.keyValueHeadCount * c.headDimensions,
                                                bias: c.attentionBias)
         _outputProjection.wrappedValue = NFKTrainingLinear(c.headCount * c.headDimensions, c.hiddenSize,
                                                 bias: c.outputProjectionBias)
@@ -1565,6 +1567,18 @@ public final class NFKMLXLanguageNet: Module {
                       cache: NFKMLXKeyValueCache? = nil,
                       multimodal: NFKLMMultimodal? = nil,
                       applyFinalNorm: Bool = true) -> MLXArray {
+        hiddenStates(fromEmbeddings: embeddings, cache: cache, multimodal: multimodal, applyFinalNorm: applyFinalNorm,
+                     capturing: []).hidden
+    }
+
+    /// ``hiddenStates(fromEmbeddings:cache:multimodal:applyFinalNorm:)`` that also returns the residual
+    /// stream entering each layer in `layers`, in that order: index k is the state after k layers, 0 the
+    /// embeddings and ``NFKMLXLanguageConfiguration/layerCount`` the last layer's output before the final norm.
+    /// An EAGLE-3 draft reads these states.
+    func hiddenStates(fromEmbeddings embeddings: MLXArray, cache: NFKMLXKeyValueCache?,
+                      multimodal: NFKLMMultimodal? = nil, applyFinalNorm: Bool = true,
+                      capturing layers: [Int]) -> (hidden: MLXArray, captured: [MLXArray]) {
+        var captured = [Int: MLXArray]()
         var hidden = embeddings
         let length = embeddings.shape[1]
         // A single token attends to everything cached, so it needs no mask; a prefill does. The mask
@@ -1574,6 +1588,9 @@ public final class NFKMLXLanguageNet: Module {
             ? NFKMLXLanguageNet.causalMask(length, offset: cache?.maskCacheLength ?? 0)
             : nil
         for (index, layer) in model.layers.enumerated() {
+            if layers.contains(index) {
+                captured[index] = hidden
+            }
             hidden = run(layer, index) {
                 layer(hidden, mask: mask, cache: cache, layer: index, rope: multimodal?.rope, maskIsCausal: true)
             } keeping: { cache?.arrays(layer: index) ?? [] } ?? hidden
@@ -1588,7 +1605,8 @@ public final class NFKMLXLanguageNet: Module {
             }
         }
         cache?.advance(by: length)
-        return applyFinalNorm ? model.norm(hidden) : hidden
+        captured[model.layers.count] = hidden
+        return (applyFinalNorm ? model.norm(hidden) : hidden, layers.compactMap { captured[$0] })
     }
 
     /// The state entering the stack and the state each layer produces, with the final norm applied

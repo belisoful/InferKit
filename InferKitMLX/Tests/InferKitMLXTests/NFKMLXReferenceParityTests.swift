@@ -9132,6 +9132,117 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         NFKMLXGPU.clearCache()
     }
 
+    // The released Qwen3-14B EAGLE-3 draft at float32 against the float64 oracle written from the scheme its
+    // release describes (`run_reference.py eagle3_draft_real`): an opening pass over eight positions with
+    // seeded target states, then one chained step on the draft's own token and output state.
+    func testEagle3DraftMatchesTheReferenceOnQwen3_14B() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_EAGLE3_QWEN3_14B"], let directory = config["IK_VAL_QWEN3_14B_EAGLE3"] else {
+            throw XCTSkip("set IK_PARITY_EAGLE3_QWEN3_14B and IK_VAL_QWEN3_14B_EAGLE3")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let draft = try NFKMLXEagle3Draft.load(directoryURL: URL(fileURLWithPath: directory), precision: .float32)
+        let tokens = try XCTUnwrap(arrays["tokens"])
+        let cache = draft.makeCache(window: nil)
+        let opening = draft(tokens: tokens.reshaped([1, -1]), states: try XCTUnwrap(arrays["states"]).expandedDimensions(axis: 0),
+                            cache: cache)
+        let chainedToken = draft.targetToken(ofDraftLogits: opening.logits[0, -1])
+        XCTAssertEqual(chainedToken, Int(try XCTUnwrap(arrays["chained_token"]).asArray(Int32.self)[0]),
+                       "the opening pass's last proposal is the reference's")
+        let chained = draft(tokens: MLXArray([Int32(chainedToken)]).reshaped([1, 1]),
+                            states: opening.carried[0..., (-1)...], cache: cache)
+        func doubles(_ x: MLXArray) -> [Double] { x.asType(.float32).reshaped([-1]).asArray(Float.self).map(Double.init) }
+        let seams: [(String, MLXArray, String)] = [
+            ("opening logits", opening.logits, "output"), ("opening state", opening.carried, "carried"),
+            ("chained logits", chained.logits, "chained_logits"), ("chained state", chained.carried, "chained_carried"),
+        ]
+        for (name, mine, key) in seams {
+            let similarity = cosine(doubles(mine), doubles(try XCTUnwrap(arrays[key])))
+            print("VALIDATION PARITY eagle3 qwen3-14b \(name): cosine \(similarity)")
+            XCTAssertGreaterThan(similarity, 0.99999, name)
+        }
+        XCTAssertEqual(opening.logits[0].argMax(axis: -1).asArray(Int32.self),
+                       try XCTUnwrap(arrays["output"]).argMax(axis: -1).asArray(Int32.self))
+    }
+
+    // The released Qwen3-14B, quantized to 8 bits at load, drafted by its released EAGLE-3 draft at bf16: the
+    // drafted run is the target's own greedy run, and the draft's acceptance is what its card reports for
+    // three proposals. Plain and drafted runs are timed after a warm-up, the better of two kept.
+    func testEagle3DraftingReproducesTheTargetsGreedyRunOnQwen3_14B() throws {
+        try requireMLXRuntime()
+        guard let targetDirectory = config["IK_VAL_QWEN3_14B"], let draftDirectory = config["IK_VAL_QWEN3_14B_EAGLE3"] else {
+            throw XCTSkip("set IK_VAL_QWEN3_14B and IK_VAL_QWEN3_14B_EAGLE3")
+        }
+        let (target, tokenizer) = try NFKMLXLanguage.loadedRelease(at: URL(fileURLWithPath: targetDirectory),
+                                                                   precision: .checkpoint, quantization: (8, 64))
+        let draft = try NFKMLXLanguage.loadedEagleDraft(at: URL(fileURLWithPath: draftDirectory), precision: .checkpoint,
+                                                        target: target)
+        let text = "<|im_start|>user\nExplain why the sky is blue in a short paragraph.<|im_end|>\n<|im_start|>assistant\n"
+        let prompt = try XCTUnwrap(tokenizer).encode(text).map(\.intValue)
+        var options = NFKMLXGenerationOptions()
+        options.temperature = 0
+        options.maxTokens = 96
+        options.draftTokens = 3
+
+        var warm = options
+        warm.maxTokens = 4
+        var ignored = NFKMLXSpeculativeReport()
+        _ = target.generate(prompt: prompt, options: warm)
+        _ = target.generate(prompt: prompt, options: warm, eagleDraft: draft, report: &ignored)
+        func timed(_ body: () -> [Int]) -> ([Int], Double) {
+            let started = Date()
+            let result = body()
+            return (result, Date().timeIntervalSince(started))
+        }
+        var plainBest = Double.infinity, draftedBest = Double.infinity
+        var plain = [Int](), drafted = [Int]()
+        var report = NFKMLXSpeculativeReport()
+        for _ in 0 ..< 2 {
+            let (p, plainSeconds) = timed { target.generate(prompt: prompt, options: options) }
+            plain = p
+            plainBest = Swift.min(plainBest, plainSeconds)
+            var round = NFKMLXSpeculativeReport()
+            let (d, draftedSeconds) = timed { target.generate(prompt: prompt, options: options, eagleDraft: draft,
+                                                              report: &round) }
+            drafted = d
+            draftedBest = Swift.min(draftedBest, draftedSeconds)
+            report = round
+        }
+        let perRound = Double(report.accepted + report.rounds) / Double(Swift.max(report.rounds, 1))
+        print(String(format: "VALIDATION eagle3 qwen3-14B(8-bit)←draft(bf16): %d tokens, %d rounds, acceptance %.3f, "
+                     + "%.2f tokens a round, plain %.2f s (%.1f tok/s), drafted %.2f s (%.1f tok/s), ratio %.2fx",
+                     plain.count, report.rounds, report.acceptanceRate, perRound, plainBest,
+                     Double(plain.count) / plainBest, draftedBest, Double(drafted.count) / draftedBest,
+                     plainBest / draftedBest))
+
+        // The batched verification pass and the single-token pass round differently, so the runs can part at
+        // a near-tie; where they part, the two tokens are the target's own top two by a small margin.
+        let shared = zip(drafted, plain).prefix { $0 == $1 }.count
+        if shared < Swift.min(drafted.count, plain.count) {
+            let prefix = (prompt + plain.prefix(shared)).map { Int32($0) }
+            let row = target(MLXArray(prefix).reshaped([1, prefix.count]))[0, -1].asType(.float32).asArray(Float.self)
+            let ranked = row.indices.sorted { row[$0] > row[$1] }
+            let margin = row[ranked[0]] - row[ranked[1]]
+            print("VALIDATION eagle3 divergence at token \(shared): plain \(plain[shared]) vs drafted \(drafted[shared]); "
+                  + "the target's top two there are \(ranked[0]) and \(ranked[1]) with margin \(margin)")
+            XCTAssertEqual(Set([plain[shared], drafted[shared]]), Set(ranked.prefix(2)))
+            XCTAssertLessThan(margin, 0.5, "a near-tie, not a wrong token")
+            XCTAssertGreaterThan(shared, 16)
+        } else {
+            XCTAssertEqual(drafted, plain)
+        }
+        XCTAssertGreaterThan(perRound, 2, "a draft trained for this model keeps most of its proposals")
+
+        let backend = NFKMLXLanguageBackend(net: target, tokenizer: tokenizer, identifier: "qwen3-14b", eagleDraft: draft)
+        XCTAssertTrue(backend.hasDraftModel)
+        let result = try backend.runInference(for: NFKInferenceRequest(
+            inputs: [NFKInputPrompt: text],
+            parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 16,
+                         NFKMLXGenerationParameterKey.draftTokens: 3]))
+        XCTAssertNotNil(result.output(forKey: NFKOutputText) as? String)
+        XCTAssertGreaterThan(backend.lastSpeculativeReport.rounds, 0, "a request with draft tokens drafts")
+    }
+
     // Follow-on to the music embedding win: the SMALLER Qwen3 releases are TIED, so their input
     // embedding IS the logit head — `logits(fromHidden:)` routes through `embedTokens.asLinear`, which
     // becomes a QuantizedEmbedding.asLinear once the embedding is packed. So quantizing the embedding

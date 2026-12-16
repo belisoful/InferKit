@@ -198,6 +198,21 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### EAGLE-3 drafts for the dense decoders
+
+- `NFKMLXEagle3Draft` reads an EAGLE-3 draft release, in the speculators layout (`Eagle3Speculator`) or
+  the EAGLE layout (`midlayer.*`). The draft proposes a decoder's next tokens from that decoder's own
+  hidden states: the residual stream entering three of its layers, layers 2, L/2, and L − 3 unless the
+  release names them.
+- `NFKMLXLanguageNet.generate(prompt:options:eagleDraft:promptCache:report:onToken:)` drafts with it.
+  A greedy run is the decoder's own greedy run; a sampled run keeps the decoder's distribution.
+- The draft factories detect a draft release from its `config.json`:
+  `backend(directoryURL:draftDirectoryURL:)` and the `NFKModelLoadOptionDraftModel` load option, so
+  Objective-C reaches it through the same keys. The release's `speculative_tokens` becomes the default
+  `draftTokens`.
+- `NFKMLXLanguageBackend.lastSpeculativeReport` reports the last drafted request's rounds and kept
+  proposals.
+
 #### Qwen-Image 2.1 streams its transformer's blocks and its Qwen3-VL text encoder's layers, so it fits a 32 GB Mac
 
 - `NFKMLXQwenImageNet` streams its blocks. A streamed pass computes the held velocity bit for bit.

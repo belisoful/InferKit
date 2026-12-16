@@ -333,6 +333,38 @@ attention and feed-forward.
   exactness holds at float32 and up to that rounding at bf16, which the test asserts rather than
   assumes (an earlier 1.44× reading was a warm-up artifact: the plain run went first and paid the
   kernel compilation).
+  **EAGLE-3 drafts** (`NFKMLXEagle3Draft.swift`, `NFKMLXEagle3Decoding.swift`, 2026-12-16; RedHatAI's
+  Apache-2.0 speculators releases, `Eagle3Speculator`, and the EAGLE layout's `midlayer.*`):
+  - The draft reads the target's residual stream entering three layers, concatenated: layers 2, L/2, and
+    L − 3 unless `eagle_aux_hidden_state_layer_ids` names them (Qwen3-14B 2, 20, 37; 32B 2, 32, 61).
+    `hiddenStates(fromEmbeddings:cache:multimodal:applyFinalNorm:capturing:)` and
+    `prefill(_:cache:chunkSize:capturing:)` return them from the decoder's own pass.
+  - Draft position t reads `embed(token t + 1)` beside a state for position t and predicts token t + 2.
+    A position the target scored gets `fc` of its three states; a position the draft proposed gets the
+    draft's own output before `norm`. The first layer attends over `[input_layernorm(embed),
+    hidden_norm(state)]` (q, k, v read twice the hidden width), and with `norm_before_residual` its
+    residual is the normalized state. `lm_head` scores the draft vocabulary, mapped to the target's as
+    `id + d2t[id]`; `t2d` is not read. `norm_before_fc`, `fc_norm`, and `norm_output` are read.
+  - A round: one draft pass over every position the target scored since the last round gives the first
+    proposal, and each further proposal is one chained step. The target verifies `[next] + proposals` and
+    returns its states, the draft's cache drops the positions it proposed, and the next round's opening
+    pass replays the kept ones with the target's states. A prompt cache's reused prefix carries no states,
+    so the draft attends over the positions the run scores.
+  - Reached through `backend(directoryURL:draftDirectoryURL:)` and `NFKModelLoadOptionDraftModel`, which
+    detect the release from `config.json` (`speculators_model_type` `eagle3` or the architectures). The draft
+    loads after the target, which is planned against the bytes the draft's headers declare, and is refused
+    where the target's vocabulary, hidden width, or layer count does not fit it. The release's
+    `speculative_tokens` (3) replaces the stock `draftTokens` default. The draft is not a model of its own:
+    it has no registry name, catalog entry, or family judge.
+  - Measurement: `run_reference.py eagle3_draft_real` (float64, the draft release alone), record
+    `IK_PARITY_EAGLE3_QWEN3_14B`, release `IK_VAL_QWEN3_14B_EAGLE3`.
+    `testEagle3DraftMatchesTheReferenceOnQwen3_14B`, float32: opening logits 0.999999999998, opening state
+    0.999999999998, chained logits 0.999999999999, chained state 0.999999999999, the chained token the
+    reference's. `testEagle3DraftingReproducesTheTargetsGreedyRunOnQwen3_14B` (Qwen3-14B quantized to 8 bits
+    at load, the draft at bf16, 3 proposals, 96 greedy tokens, best of two after a warm-up): the drafted
+    reply equals plain greedy up to token 25, where the target's top two tie exactly (margin 0.0); 46
+    rounds, acceptance 0.377, 2.13 tokens a round; plain 12.7 tokens a second, drafted 13.4, 1.06×.
+  - The draft is trainable (the speculators release ships its training code); its recipe is not built.
   **The routed feed-forward** (`NFKLMMixtureFeedForward`: a router `gate`, experts stacked as one
   `[E, out, in]` tensor per projection in `NFKLMSwitchLinear`, dispatched through `gatherMM` /
   `gatherQuantizedMM`; `NFKLMQuantizedSwitchLinear` conforms to `Quantized` so `save` records it and

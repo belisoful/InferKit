@@ -339,10 +339,13 @@ private final class NFKLMHolder: @unchecked Sendable {
     let net: NFKMLXLanguageNet
     let tokenizer: NFKTokenizer?
     let draft: NFKMLXLanguageNet?
-    init(_ net: NFKMLXLanguageNet, _ tokenizer: NFKTokenizer?, draft: NFKMLXLanguageNet? = nil) {
+    let eagleDraft: NFKMLXEagle3Draft?
+    init(_ net: NFKMLXLanguageNet, _ tokenizer: NFKTokenizer?, draft: NFKMLXLanguageNet? = nil,
+         eagleDraft: NFKMLXEagle3Draft? = nil) {
         self.net = net
         self.tokenizer = tokenizer
         self.draft = draft
+        self.eagleDraft = eagleDraft
     }
 }
 
@@ -442,19 +445,33 @@ public extension NFKMLXLanguageNet {
     /// a reduced-precision layer's reference attention holds them whole, and a single pass over 23 000
     /// tokens on a 16-head decoder asks Metal for one 34 GB buffer. A failed evaluation ends the passes.
     func prefill(_ prompt: [Int], cache: NFKMLXKeyValueCache, chunkSize: Int?) -> MLXArray {
+        prefill(prompt, cache: cache, chunkSize: chunkSize, capturing: []).logits
+    }
+
+    /// ``prefill(_:cache:chunkSize:)`` that also returns the residual stream entering each layer in `layers`
+    /// at every prompt position, concatenated in that order along the last axis: `[1, prompt, layers · hidden]`,
+    /// or nil where `layers` is empty.
+    func prefill(_ prompt: [Int], cache: NFKMLXKeyValueCache, chunkSize: Int?,
+                 capturing layers: [Int]) -> (logits: MLXArray, captured: MLXArray?) {
         let limit = chunkSize.flatMap { $0 > 0 ? $0 : nil } ?? NFKMLXLanguageNet.defaultPrefillChunk
         var start = 0
         var hidden: MLXArray
+        var captured = [MLXArray]()
         repeat {
             let length = prefillPassLength(cached: cache.maskCacheLength, remaining: prompt.count - start, limit: limit)
             let slice = prompt[start ..< start + length].map { Int32($0) }
-            hidden = hiddenStates(fromEmbeddings: embed(MLXArray(slice).reshaped([1, length])), cache: cache)
+            let pass = hiddenStates(fromEmbeddings: embed(MLXArray(slice).reshaped([1, length])), cache: cache,
+                                    capturing: layers)
+            hidden = pass.hidden
+            if !layers.isEmpty {
+                captured.append(concatenated(pass.captured, axis: -1))
+            }
             start += length
             if start < prompt.count {
-                eval(hidden)                                    // free a pass's activations before the next
+                eval([hidden] + captured)                      // free a pass's activations before the next
             }
         } while start < prompt.count && !streamFailed && !NFKMLXErrorScope.hasFailed
-        return logits(fromHidden: hidden)
+        return (logits(fromHidden: hidden), captured.isEmpty ? nil : concatenated(captured, axis: 1))
     }
 
     /// The most prompt tokens one prefill pass runs when the options set no chunk size: mlx_lm's
@@ -591,18 +608,24 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
 
     init(net: NFKMLXLanguageNet, tokenizer: NFKTokenizer?, identifier: String,
          options: NFKMLXGenerationOptions = NFKMLXGenerationOptions(),
-         draft: NFKMLXLanguageNet? = nil, releaseURL: URL? = nil, releaseTemplate: NFKMLXChatTemplate? = nil,
-         adapterStrengths: [Float] = []) {
+         draft: NFKMLXLanguageNet? = nil, eagleDraft: NFKMLXEagle3Draft? = nil, releaseURL: URL? = nil,
+         releaseTemplate: NFKMLXChatTemplate? = nil, adapterStrengths: [Float] = []) {
         self.adapterStrengths = adapterStrengths
-        self.lifecycle = NFKMLXLifecycle(NFKLMHolder(net, tokenizer, draft: draft))
+        self.lifecycle = NFKMLXLifecycle(NFKLMHolder(net, tokenizer, draft: draft, eagleDraft: eagleDraft))
         self.hasTokenizer = tokenizer != nil
         self.countingTokenizer = tokenizer
-        self.holdsDraft = draft != nil
+        self.holdsDraft = draft != nil || eagleDraft != nil
         self.pagesExpertsAtLoad = net.expertStore != nil
         self.streamedLayersAtLoad = net.layerStream?.layers.count ?? 0
         self.streamedBytesAtLoad = net.layerStream?.bytesPerPass ?? 0
         self.identifier = identifier
-        self.defaults = options
+        var defaults = options
+        // An EAGLE-3 release names the proposals a round it was published with, which replaces the stock count.
+        if let published = eagleDraft?.configuration.proposalsPerRound,
+           options.draftTokens == NFKMLXGenerationOptions().draftTokens {
+            defaults.draftTokens = published
+        }
+        self.defaults = defaults
         self.releaseURL = releaseURL
         self.releaseTemplate = releaseTemplate ?? releaseURL.flatMap(NFKMLXLanguage.releaseChatTemplate(inDirectory:))
         self.releaseStops = NFKMLXToolCalling.generationConfigStops(directoryURL: releaseURL)
@@ -740,6 +763,10 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
 
     /// Whether the backend holds a draft model, so requests can decode speculatively.
     @objc public var hasDraftModel: Bool { holdsDraft }
+
+    /// What the last request that drafted did: its verifying passes and its kept proposals.
+    /// Introduced in InferKit 0.4.0.
+    public private(set) var lastSpeculativeReport = NFKMLXSpeculativeReport()
 
     // MARK: Unloading
 
@@ -1215,7 +1242,15 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         }
         let produced: [Int]
         if let draft = holder.draft, options.draftTokens > 0, options.constraint == nil {
-            produced = net.generate(prompt: tokens, options: options, draft: draft, promptCache: cache, onToken: onToken)
+            var report = NFKMLXSpeculativeReport()
+            produced = net.generate(prompt: tokens, options: options, draft: draft, promptCache: cache,
+                                    report: &report, onToken: onToken)
+            lastSpeculativeReport = report
+        } else if let draft = holder.eagleDraft, options.draftTokens > 0, options.constraint == nil {
+            var report = NFKMLXSpeculativeReport()
+            produced = net.generate(prompt: tokens, options: options, eagleDraft: draft, promptCache: cache,
+                                    report: &report, onToken: onToken)
+            lastSpeculativeReport = report
         } else {
             produced = net.generate(prompt: tokens, options: options, promptCache: cache, onToken: onToken)
         }
@@ -2093,17 +2128,25 @@ public final class NFKMLXLanguage: NSObject {
                                      options: options, releaseURL: directoryURL)
     }
 
-    /// Builds from a release directory together with a smaller release of the same family as the
-    /// draft for speculative decoding.
+    /// Builds from a release directory together with a draft for speculative decoding: a smaller release
+    /// of the same family, or an EAGLE-3 draft trained for this model (``NFKMLXEagle3Draft``).
     ///
     /// @discussion The draft proposes ``NFKMLXGenerationOptions/draftTokens`` tokens per round and
     /// the main model verifies them in one pass, producing the sequence it would have produced
     /// alone. The two must share a vocabulary, which is checked here; a Qwen3 0.6B drafting for a
     /// Qwen3 4B is the intended pairing. The draft loads at the same precision as the main model, and
-    /// first, so the main model is planned against what the draft leaves of the working set.
+    /// the main model is planned against what the draft leaves of the working set.
     public static func backend(directoryURL: URL, draftDirectoryURL: URL,
                                options: NFKMLXGenerationOptions = NFKMLXGenerationOptions())
         throws -> any NFKInferenceBackend {
+        if NFKMLXEagle3Draft.isRelease(at: draftDirectoryURL) {
+            let (net, tokenizer) = try loadedReleaseWithTokenizer(
+                at: directoryURL, streams: true,
+                reserving: try NFKMLXEagle3Draft.releaseBytes(at: draftDirectoryURL, precision: .float32))
+            let draft = try loadedEagleDraft(at: draftDirectoryURL, precision: .float32, target: net)
+            return NFKMLXLanguageBackend(net: net, tokenizer: tokenizer, identifier: modelName,
+                                         options: options, eagleDraft: draft, releaseURL: directoryURL)
+        }
         let (draft, _) = try loadedRelease(at: draftDirectoryURL)
         let (net, tokenizer) = try loadedReleaseWithTokenizer(at: directoryURL, streams: true,
                                                               reserving: heldBytes(of: draft))
@@ -2120,9 +2163,10 @@ public final class NFKMLXLanguage: NSObject {
     /// with it. Introduced in InferKit 0.4.0.
     static func backend(directoryURL: URL, loadOptions: NFKMLXLoadOptions) throws -> any NFKInferenceBackend {
         let precision = loadOptions.precision ?? .checkpoint
+        let eagleURL = loadOptions.draftURL.flatMap { NFKMLXEagle3Draft.isRelease(at: $0) ? $0 : nil }
         // The draft loads first, so the model is planned against what the draft leaves of the working set.
         var draft: NFKMLXLanguageNet?
-        if let draftURL = loadOptions.draftURL {
+        if let draftURL = loadOptions.draftURL, eagleURL == nil {
             // A draft quantized at load reads the release as stored; widening it first only raises the peak.
             let draftPrecision = loadOptions.draftBits == nil ? precision : .checkpoint
             let (drafter, _) = try loadedRelease(at: draftURL, precision: draftPrecision)
@@ -2130,12 +2174,24 @@ public final class NFKMLXLanguage: NSObject {
                 .applyWeightQuantization(to: drafter)
             draft = drafter
         }
+        // An EAGLE-3 draft reads the model's geometry, so it loads after the model, which is planned against
+        // the bytes its release declares.
+        let eagleBytes = try eagleURL.map {
+            try NFKMLXEagle3Draft.releaseBytes(at: $0, precision: loadOptions.draftBits == nil ? precision : .checkpoint)
+        }
         let (net, tokenizer) = try loadedReleaseWithTokenizer(at: directoryURL, precision: precision,
                                                               residency: loadOptions.residency, streams: true,
-                                                              reserving: draft.map(heldBytes(of:)) ?? 0,
+                                                              reserving: eagleBytes ?? draft.map(heldBytes(of:)) ?? 0,
                                                               quantization: loadOptions.readQuantization)
         if let draft {
             try verifyDraft(draft, sharesVocabularyWith: net)
+        }
+        let eagleDraft = try eagleURL.map { url in
+            let drafter = try loadedEagleDraft(at: url, precision: loadOptions.draftBits == nil ? precision : .checkpoint,
+                                               target: net)
+            try NFKMLXLoadOptions([NFKModelLoadOptionQuantizationBits: loadOptions.draftBits ?? 0])
+                .applyWeightQuantization(to: drafter)
+            return drafter
         }
         if loadOptions.quantizationBits != nil {
             try net.requireHeldLayers(for: "quantize at load")
@@ -2148,13 +2204,21 @@ public final class NFKMLXLanguage: NSObject {
         }
         let strengths = try NFKMLXDecoderAdapters.hold(adapters, in: net)
         return NFKMLXLanguageBackend(net: net, tokenizer: tokenizer, identifier: modelName,
-                                     options: loadOptions.generationOptions(), draft: draft, releaseURL: directoryURL,
-                                     adapterStrengths: strengths)
+                                     options: loadOptions.generationOptions(), draft: draft, eagleDraft: eagleDraft,
+                                     releaseURL: directoryURL, adapterStrengths: strengths)
     }
 
     /// The bytes `module`'s parameters hold.
     static func heldBytes(of module: Module) -> Int {
         module.parameters().flattened().reduce(0) { $0 + $1.1.nbytes }
+    }
+
+    /// Loads the EAGLE-3 draft at `url` for `target`, refusing one trained for a different geometry.
+    static func loadedEagleDraft(at url: URL, precision: NFKMLXWeightPrecision,
+                                 target: NFKMLXLanguageNet) throws -> NFKMLXEagle3Draft {
+        let draft = try NFKMLXEagle3Draft.load(directoryURL: url, precision: precision, target: target)
+        try draft.verifyFits(target)
+        return draft
     }
 
     /// Refuses a draft whose vocabulary differs from the model's: a draft proposes the model's own token
