@@ -62,7 +62,7 @@ extension NFKMLXLanguage {
     /// metadata, which carries no flag for either: a model is tied when it ships no `output.weight`
     /// (it reuses the token embedding as the logit head), and it normalizes queries and keys when it
     /// ships `blk.0.attn_q_norm.weight` (Qwen3 does, Qwen2 and Llama do not). The rotary scaling is
-    /// read from both places a converter writes it (``ropeScaling(fromGGUF:architecture:pairs:)``).
+    /// read from both places a converter writes it (`ropeScaling(fromGGUF:architecture:pairs:)`).
     ///
     /// - Throws: `NFKMLXError.unsupportedConfiguration` for an architecture outside that set, a file
     ///   without its geometry, or a rotary scaling this does not reproduce.

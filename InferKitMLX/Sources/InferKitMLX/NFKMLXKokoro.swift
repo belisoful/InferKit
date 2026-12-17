@@ -1012,9 +1012,9 @@ extension NFKMLXKokoroNet {
     /// `vocab` (per Unicode scalar, as the reference iterates), wrapped in the boundary token 0, and the
     /// style is the voicepack row for the phoneme count.
     ///
-    /// @discussion The model reads at most ``NFKMLXKokoro/phonemeLimit(positions:)`` phonemes at once: its
+    /// @discussion The model reads at most `NFKMLXKokoro/phonemeLimit(positions:)` phonemes at once: its
     /// position table holds that many and the two boundary tokens. A longer string is spoken in the
-    /// pieces ``NFKMLXKokoro/phonemeChunks(_:limit:)`` cuts, each with the style row of its own length,
+    /// pieces `NFKMLXKokoro/phonemeChunks(_:limit:)` cuts, each with the style row of its own length,
     /// and the pieces' waveforms are joined in order.
     public func synthesize(phonemes: String, voice: MLXArray, vocab: [String: Int]) -> MLXArray {
         let limit = NFKMLXKokoro.phonemeLimit(positions: config.maxPositions)

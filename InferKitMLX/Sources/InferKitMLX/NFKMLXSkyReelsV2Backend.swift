@@ -78,8 +78,8 @@ extension NFKMLXSkyReelsV2Generator {
     /// ``NFKMLXGenerationParameterKey/causalBlockSize`` (``causalBlockSize``),
     /// ``NFKMLXGenerationParameterKey/baseFrameCount`` (``baseFrames``),
     /// ``NFKMLXGenerationParameterKey/overlapFrameCount`` (``overlapHistory``; for an extension where it is 0,
-    /// ``extensionOverlapHistory``), and ``NFKMLXGenerationParameterKey/prefixNoiseCondition`` (``addNoiseCondition``;
-    /// for an extension where it is 0, ``extensionNoiseCondition``). A request's values apply to
+    /// `extensionOverlapHistory`), and ``NFKMLXGenerationParameterKey/prefixNoiseCondition`` (``addNoiseCondition``;
+    /// for an extension where it is 0, `extensionNoiseCondition`). A request's values apply to
     /// that request only. Introduced in InferKit 0.4.0.
     @objc(inferenceBackend)
     public func inferenceBackend() -> any NFKInferenceBackend {

@@ -277,7 +277,7 @@ public final class NFKMLXCosmosTokenizer: NSObject {
 
     /// Encodes frames (`CGImage`s of one size: a clip whose count is one more than a multiple of the temporal
     /// compression, or one image) to the latent or token grid. The sides are multiples of the spatial
-    /// compression; another size or count throws (``checkShape(width:height:frames:configuration:)``).
+    /// compression; another size or count throws (`checkShape(width:height:frames:configuration:)`).
     @objc(codeForFrames:error:)
     public func code(forFrames images: [Any]) throws -> NFKMLXCosmosTokenizerCode {
         let net = holder.net

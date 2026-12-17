@@ -330,9 +330,9 @@ public final class NFKMLXCanaryNet: Module {
     /// file.
     ///
     /// @discussion A recording under 40 seconds is one pass, ``recognize(_:prompt:)``. A longer one is cut
-    /// into chunks of 30 to 40 seconds that overlap by one second (``NFKMLXCanaryChunking/chunks(totalSamples:sampleRate:)``),
+    /// into chunks of 30 to 40 seconds that overlap by one second (`NFKMLXCanaryChunking/chunks(totalSamples:sampleRate:)`),
     /// each chunk is decoded under the same prompt, and the chunks' ids are joined where their overlaps
-    /// agree (``NFKMLXCanaryChunking/merged(_:subsamplingFactor:)``). A recording over an hour is read in
+    /// agree (`NFKMLXCanaryChunking/merged(_:subsamplingFactor:)`). A recording over an hour is read in
     /// hours without overlap, and each hour answers its own ids. The last chunk runs at its own length,
     /// where the reference pads it to the chunk's and masks the padding. Introduced in InferKit 0.4.0.
     public func recognizeRecording(_ samples: [Float], prompt: [Int]) -> [[Int]] {

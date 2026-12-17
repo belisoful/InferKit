@@ -91,7 +91,7 @@ public enum NFKMLXVJEPA2Processor {
     }
 
     /// Assembles a normalized clip `[1, frames, cropSize, cropSize, 3]` from raw `[H, W, 3]` frames in
-    /// `0…1`. The clip is the first `frameCount` frames (``sampleIndices(available:want:tubeletSize:)``); a
+    /// `0…1`. The clip is the first `frameCount` frames (`sampleIndices(available:want:tubeletSize:)`); a
     /// shorter clip is padded by repeating its last frame to a whole tubelet, matching the reference's frame
     /// duplication for still images.
     public static func clip(from frames: [MLXArray], frameCount: Int, cropSize: Int, tubeletSize: Int,

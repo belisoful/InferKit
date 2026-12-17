@@ -87,7 +87,7 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     /// The flow shift, 5 by the released scripts.
     @objc public var shift: Float = 5
     /// The clip's width and height, 720 × 1280 by the released scripts. A side off the 16-pixel grid rounds up
-    /// to it, as the reference pipeline's `check_resize_height_width` rounds it (``clipSize()``).
+    /// to it, as the reference pipeline's `check_resize_height_width` rounds it (`clipSize()`).
     @objc public var width: Int = 720
     @objc public var height: Int = 1280
     /// Whether the unconditional pass skips block 9, as both released scripts set it.
@@ -361,7 +361,7 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     static let minimumFeatureFrames = (framesPerClip + 1) / 2
 
     /// The global stage's frame rate for `featureFrames` music frames: 30 over the whole frames per keyframe
-    /// clip frame, rounded half up, at four decimals. `featureFrames` is at least ``minimumFeatureFrames``.
+    /// clip frame, rounded half up, at four decimals. `featureFrames` is at least `minimumFeatureFrames`.
     static func globalFrameRate(featureFrames: Int) -> Double {
         let rate = framesPerSecond / Double(Int(Double(featureFrames) / Double(framesPerClip) + 0.5))
         return (rate * 10000).rounded(.toNearestOrEven) / 10000
@@ -393,7 +393,7 @@ public final class NFKMLXWanDancerGenerator: NSObject {
         }
     }
 
-    /// Throws where `featureFrames` music rows are fewer than ``minimumFeatureFrames``.
+    /// Throws where `featureFrames` music rows are fewer than `minimumFeatureFrames`.
     static func checkMusicLength(featureFrames: Int) throws {
         guard featureFrames >= minimumFeatureFrames else {
             throw NFKMLXError.unsupportedConfiguration(
@@ -458,7 +458,7 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     /// The global stage (`gen_video_global.py`): the reference image as the first keyframe of one 149-frame clip at
     /// the track's reduced frame rate, its prompt ending in that rate (`帧率是…`), each latent frame decoded alone.
     ///
-    /// - Throws: `NFKMLXError.unsupportedConfiguration` for music shorter than ``minimumFeatureFrames`` feature
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for music shorter than `minimumFeatureFrames` feature
     ///   rows (about 2.5 seconds), which plans no keyframe clip.
     public func keyframeVideo(prompt: String, negativePrompt: String? = nil, reference: NFKMLXWanDancerPicture,
                               music: [Float], sampleRate: Int, seed: UInt64) throws -> NFKMLXWanDancerKeyframeVideo {

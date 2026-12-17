@@ -192,7 +192,7 @@ public final class NFKMLXSa2VAQwenNet: Module {
 
     /// The image processor the reference's `predict_forward` runs: the release family's patch size and
     /// normalization at `512·28²` to `2048·28²` pixels. `predict_forward` hands it the picture
-    /// `process_vision_info` resized (``NFKMLXSa2VAQwen/process(rgb:width:height:processor:)``).
+    /// `process_vision_info` resized (`NFKMLXSa2VAQwen/process(rgb:width:height:processor:)`).
     public var imageProcessor: NFKMLXQwen3VLImageProcessor {
         switch tower {
         case .qwen3: return NFKMLXSa2VAQwen.imageProcessor

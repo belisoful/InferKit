@@ -283,7 +283,7 @@ public final class NFKMLXFlux2: NSObject {
     private let chatTemplate: String?
 
     /// The default number of denoising steps: the release's own, 4 for a step-distilled release and 50
-    /// for a base one (``releaseSteps(isDistilled:)``).
+    /// for a base one (`releaseSteps(isDistilled:)`).
     @objc public var steps: Int
     /// The classifier-free guidance scale: 1 for a step-distilled release and 4 for a base one, as their
     /// cards run them. It applies where the release is not step distilled and the scale is above 1, which
@@ -770,7 +770,7 @@ public final class NFKMLXFlux2: NSObject {
     /// @discussion Each reference is a `CGImage` or an `MTLTexture`; Objective-C passes a
     /// `CGImageRef` as `(__bridge id)image`, since an array of a Core Foundation type is not an
     /// Objective-C collection. Each is prepared as the reference pipeline prepares it
-    /// (``referencePixels(_:)``). A `width` or `height` of 0 takes the first reference's prepared size,
+    /// (`referencePixels(_:)`). A `width` or `height` of 0 takes the first reference's prepared size,
     /// which is the reference pipeline's default, or 1024 without a reference.
     @objc(imageForPrompt:negativePrompt:references:width:height:seed:error:)
     public func cgImage(forPrompt prompt: String, negativePrompt: String?, references: [Any],

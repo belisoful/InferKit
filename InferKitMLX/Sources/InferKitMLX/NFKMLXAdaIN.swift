@@ -296,7 +296,7 @@ public final class NFKMLXAdaIN: NSObject {
     }
 
     /// Registers `adain` with `NFKMLXModelRegistry`. The registry hands over one URL, which is the
-    /// decoder. The encoder is the released normalized VGG, which ``encoderURL(forDecoderAt:)`` locates;
+    /// decoder. The encoder is the released normalized VGG, which `encoderURL(forDecoderAt:)` locates;
     /// a build that cannot locate it throws, since a decoder over a random encoder stylizes nothing.
     /// With no URL both networks keep their random initialization.
     @objc public static func register() {

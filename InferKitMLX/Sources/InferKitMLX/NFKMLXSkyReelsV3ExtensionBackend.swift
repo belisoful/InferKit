@@ -50,7 +50,7 @@ extension NFKMLXSkyReelsV3ExtensionGenerator {
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, and the source video under
     /// ``NFKMLXVideoInputKey/sourceVideo`` (required, an `NFKVideoAsset` with a file URL), and returns the continuation
     /// as an `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`. It reads the
-    /// source's last ``sourceFramesRead`` frames, all an extension conditions on. Parameters:
+    /// source's last `sourceFramesRead` frames, all an extension conditions on. Parameters:
     /// ``NFKMLXGenerationParameterKey/extensionMode`` (0, the same shot), `NFKParameterDurationSeconds` (5, whole seconds),
     /// `NFKParameterFramesPerSecond` (``framesPerSecond``), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``guidance``), ``NFKMLXGenerationParameterKey/flowShift`` (``flowShift``), and

@@ -120,7 +120,7 @@ public struct NFKDiffusionContext {
 /// (with `NFKParameterStrength`); a source latent and a mask run inpainting, compositing the kept
 /// region back each step. The result carries the decoded image under `configuration.outputKey`.
 ///
-/// A run executes inside ``NFKMLXErrorScope``: an MLX error an `encode`, `denoise`, or `decode` closure
+/// A run executes inside `NFKMLXErrorScope`: an MLX error an `encode`, `denoise`, or `decode` closure
 /// raises, such as a shape the network does not take, fails the job with
 /// `NFKMLXError.runtimeFailure` and leaves the process running.
 ///
@@ -182,12 +182,22 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
                   contextDecode: { latent, _ in decode(latent) })
     }
 
-    /// The initializer for a model whose decode reads the run's context. The other parameters are those
-    /// of ``init(identifier:isReady:configuration:scheduler:encodedInputKeys:encodedParameterKeys:schedulerForRequest:encode:denoise:decode:)``.
-    /// Introduced in InferKit 0.4.0.
+    /// The initializer for a model whose decode reads the run's context. Introduced in InferKit 0.4.0.
     ///
-    /// - Parameter contextDecode: Maps the final latent and the context `encode` returned to an image
-    ///   tensor.
+    /// - Parameters:
+    ///   - identifier: The backend identifier it reports.
+    ///   - isReady: Whether the backend has what it needs to run; `false` for random weights.
+    ///   - configuration: The step count, guidance, and output key a request starts from.
+    ///   - scheduler: The noise schedule the loop steps through.
+    ///   - encodedInputKeys: The request inputs `encode` reads beyond the image and the mask. They join
+    ///     `supportedInputKeys`.
+    ///   - encodedParameterKeys: The request parameters `encode` reads beyond the sampling keys the
+    ///     loop itself reads. They join `supportedParameterKeys`.
+    ///   - schedulerForRequest: A sampler built for one request from its parameters; nil, or a nil
+    ///     return, runs `scheduler`.
+    ///   - encode: Maps the request and its bridged image and mask to the diffusion context.
+    ///   - denoise: The model forward for one step.
+    ///   - contextDecode: Maps the final latent and the context `encode` returned to an image tensor.
     public init(identifier: String = "mlx-diffusion",
                 isReady: Bool = true,
                 configuration: NFKDiffusionConfiguration = NFKDiffusionConfiguration(),
@@ -197,7 +207,7 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
                 schedulerForRequest: ((NFKInferenceRequest) -> (any NFKDiffusionScheduler)?)? = nil,
                 encode: @escaping Encode,
                 denoise: @escaping Denoise,
-                contextDecode decode: @escaping ContextDecode) {
+                contextDecode: @escaping ContextDecode) {
         self.identifier = identifier
         self.ready = isReady
         self.configuration = configuration
@@ -207,7 +217,7 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
         self.encodedParameterKeys = encodedParameterKeys
         self.encode = encode
         self.denoise = denoise
-        self.decode = decode
+        self.decode = contextDecode
         super.init()
     }
 

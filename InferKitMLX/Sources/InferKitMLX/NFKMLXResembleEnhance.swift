@@ -130,7 +130,7 @@ public final class NFKMLXResembleEnhance: Module {
     }
 
     /// The `enhance()` inference path over one chunk. The chunk is peak-normalized for the network and the
-    /// output stays at that level; ``NFKMLXResembleChunks`` restores the chunk's level and joins the
+    /// output stays at that level; `NFKMLXResembleChunks` restores the chunk's level and joins the
     /// chunks of a long clip. `lambd` blends the denoised mel into the mix mel; `tau` mixes noise
     /// into the encoded prior; `nfe` is the CFM function-evaluation budget. `tauNoise` / `vocoderNoise`
     /// override the two random draws (for reproducible parity); when nil they are drawn from MLX's RNG.

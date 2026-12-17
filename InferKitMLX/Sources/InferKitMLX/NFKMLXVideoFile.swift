@@ -363,8 +363,11 @@ public enum NFKMLXVideoFile {
     /// are unevenly spaced (``Clip/hasUnevenTiming``).
     ///
     /// - Parameters:
-    ///   - presentationTimes: one time per frame in seconds, increasing.
-    ///   - duration: the time the last frame ends at, past its presentation time.
+    ///   - frames: The frames, in order.
+    ///   - presentationTimes: One time per frame in seconds, increasing.
+    ///   - duration: The time the last frame ends at, past its presentation time.
+    ///   - soundtrack: The clip's audio track, 16-bit linear PCM at its own rate; nil writes none.
+    ///   - url: The file the clip is written to.
     ///
     /// Introduced in InferKit 0.4.0.
     public static func write(_ frames: [CGImage], presentationTimes: [Double], duration: Double,

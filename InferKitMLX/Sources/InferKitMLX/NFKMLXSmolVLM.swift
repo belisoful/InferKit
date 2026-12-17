@@ -377,7 +377,7 @@ public final class NFKMLXSmolVLMNet {
 /// differ slightly and a caption may not be token-identical to the reference; the tile geometry and the
 /// prompt structure match exactly, and the network is at reference parity on the reference's own pixel
 /// values. The image's longest edge is scaled to 2048, split into the reference's grid of 512×512
-/// sub-tiles (``tileGrid(width:height:tileSize:longestEdge:)``), and the whole image is resized to one
+/// sub-tiles (`tileGrid(width:height:tileSize:longestEdge:)`), and the whole image is resized to one
 /// 512×512 global tile appended last. An image with alpha is first
 /// composited onto white, as the reference's `convert_to_rgb` composites it.
 public enum NFKMLXSmolVLMImageProcessor {

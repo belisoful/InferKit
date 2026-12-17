@@ -243,7 +243,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     /// Whether a transformer merges an adapter only as it loads: a packed or streamed one.
     private let mergesOnLoad: Bool
 
-    /// The denoising steps, the release's own (``NFKMLXWanReleaseDefaults``): 40 for a Wan 2.2 A14B release,
+    /// The denoising steps, the release's own (`NFKMLXWanReleaseDefaults`): 40 for a Wan 2.2 A14B release,
     /// 50 for Wan 2.1 and Wan 2.2 TI2V-5B.
     @objc public var steps: Int
     /// The classifier-free guidance scale, the release's own: 4 for Wan 2.2 T2V-A14B, 3.5 for I2V-A14B, 5 for

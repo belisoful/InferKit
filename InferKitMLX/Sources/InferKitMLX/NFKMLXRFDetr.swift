@@ -1325,7 +1325,7 @@ public final class NFKMLXRFDetr: NSObject {
     /// Builds a detection backend directly from optional local weights. A nil `weightsURL` builds random
     /// weights (`isReady` is true). Run inference off the render thread.
     ///
-    /// Nil `labels` take the release's class names (``resolvedLabels(_:classCount:weightsURL:)``).
+    /// Nil `labels` take the release's class names (`resolvedLabels(_:classCount:weightsURL:)`).
     @objc(backendWithWeightsURL:labels:error:)
     public static func backend(weightsURL: URL?, labels: [String]?) throws -> any NFKInferenceBackend {
         try backend(variant: .base, weightsURL: weightsURL, labels: labels)
