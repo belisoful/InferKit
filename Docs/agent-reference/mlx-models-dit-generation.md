@@ -1866,6 +1866,16 @@ arithmetic as before.
   and released upsampler captions are checked in `NFKMLXFlux3ReleaseTests`; the edit's seams are held to
   `run_reference.py flux3_pup_i2i` (`IK_PARITY_FLUX3_PUP_I2I`).
 
+  **The tower's bar.** `run_reference.py flux3_pup_tower` (`IK_PARITY_FLUX3_PUP_TOWER`) records every block,
+  the merger's steps, and the reference's own spread. Each block fed the reference's input matches it to 1 or 2
+  bfloat16 ulps, and block 0 on the reference's entry scores 0.99999920. The 27-block bfloat16 chain amplifies
+  one rounding at the entry: token 65 cancels at block 26 (norm 199 against a median of 3399), and its channel
+  514 ranges from 152 to 1360 across draws. The reference's float32 entry, perturbed by its own bfloat16 entry
+  drift (rms 0.001105) over 16 draws (`faithful_entry_merged`), gives merged features 0.99197 to 0.99925
+  against its float32 (median 0.99830). Its unperturbed run, 0.99941, lies above every draw. The port's
+  merged features score 0.99562 against the float32 truth. The tower and edit tests hold that cosine to the
+  least draw, truncated to five places (the user's decision, 2026-12-17).
+
   **Runtime.** `NFKMLXResidency` stages the release: the text encoder loads, encodes, and is released before
   the transformer loads. Both releases take held adapters (`backendWithDirectoryURL:residency:adapterURLs:strengths:error:`).
   The transformer takes the precision option (`.checkpoint` or `.float32`) and packs its linear layers to 2 to 8

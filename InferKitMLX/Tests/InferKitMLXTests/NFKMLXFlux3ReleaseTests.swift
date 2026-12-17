@@ -437,7 +437,9 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         try editor.net.verifyStream()
         print("VALIDATION|SEAM flux3-pup logits worst cosine over \(continuation.count) steps \(worstCosine), "
               + "greedy agrees for \(agreed) tokens")
-        XCTAssertGreaterThan(visionCosine, 1 - 2 * (1 - towerFloor), "the bf16 tower within twice the reference's floor")
+        let spreadBar = try towerSpreadBar()
+        XCTAssertGreaterThanOrEqual(cosine(vision, try input("vision_f32")), spreadBar,
+                                    "the bf16 tower inside the reference's own spread against its float32")
         XCTAssertGreaterThan(worstCosine, 0.9996)
         XCTAssertEqual(agreed, continuation.count, "the greedy tokens are the reference's")
     }
@@ -654,9 +656,24 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         print("VALIDATION|SEAM flux3-pup-tower merged worst token \(mergedToken.0) at \(mergedToken.1), the reference's "
               + "\(mergedTokenFloor.0) at \(mergedTokenFloor.1); our block-26 output through the merger's norm "
               + "\(cosine(normed, try input(blocks, "merger_norm"))), worst token \(worstToken(normed, try input(blocks, "merger_norm")).0)")
+        let againstTruth = cosine(merged, try input(blocks, "merged_f32"))
+        let spreadBar = try towerSpreadBar()
         print("VALIDATION|SEAM flux3-pup-tower merged \(similarity), the reference's floor \(floor), worst block "
-              + "ratio \(worstRatio)")
-        XCTAssertGreaterThan(similarity, 1 - 2 * (1 - floor), "the bf16 tower within twice the reference's floor")
+              + "ratio \(worstRatio); against the f32 truth \(againstTruth), the reference's own spread's least \(spreadBar)")
+        XCTAssertGreaterThanOrEqual(againstTruth, spreadBar,
+                                    "the bf16 tower inside the reference's own spread against its float32")
+    }
+
+    /// The least of the reference's own merged-against-float32 cosines over its 16 faithful entries
+    /// (`faithful_entry_merged`), truncated to five places. The tower's bfloat16 chain amplifies an input
+    /// difference of one rounding into a spread of 0.992 to 0.9993, so the reference's single unperturbed run is
+    /// one draw from that spread and a port is held to the spread.
+    private func towerSpreadBar() throws -> Double {
+        let blocks = try record("IK_PARITY_FLUX3_PUP_TOWER", "flux3_pup_tower --checkpoint <pup dir>")
+        let draws = try XCTUnwrap(blocks["faithful_entry_merged"], "the record has no faithful_entry_merged")
+            .asType(.float32).asArray(Float.self).map(Double.init)
+        XCTAssertEqual(draws.count, 16, "the reference's spread has its 16 draws")
+        return (try XCTUnwrap(draws.min()) * 1e5).rounded(.down) / 1e5
     }
 
     /// The release's prompt upsampler captions an edit end to end, from a picture the caller hands it.
