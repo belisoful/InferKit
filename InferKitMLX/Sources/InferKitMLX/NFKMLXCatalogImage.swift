@@ -157,10 +157,17 @@ enum NFKMLXCatalogImage {
                      extensions: nil)
     }
 
-    /// One file at `address`, the original download, loaded as a single checkpoint.
-    static func download(_ address: String, requiresConversion: Bool) -> NFKModelSource {
+    /// One file at `address`, the original download, loaded as a single checkpoint. Each address in
+    /// `alongside` is a further file of the release that the download fetches and the loader finds.
+    static func download(_ address: String, alongside: [String] = [], requiresConversion: Bool) -> NFKModelSource {
         let url = URL(string: address)
-        let files = url.map { [file($0.lastPathComponent)] } ?? []
+        let first: [NFKModelFile] = url.map { [file($0.lastPathComponent)] } ?? []
+        let further: [NFKModelFile] = alongside.compactMap { URL(string: $0) }.map { addressed in
+            NFKModelFile(path: addressed.lastPathComponent, byteCount: nil, sha256: nil,
+                         role: role(of: addressed.lastPathComponent), optional: false, repository: nil, revision: nil,
+                         url: addressed, extensions: nil)
+        }
+        let files = first + further
         return NFKModelSource(kind: NFKModelSourceKindURL, repository: nil, revision: nil, url: url,
                               layout: NFKModelSourceLayoutFile, files: files,
                               requiresConversion: requiresConversion, extensions: nil)
@@ -751,7 +758,7 @@ enum NFKMLXCatalogImage {
               parameters: [strengthOption(1, help: "The blend between the content's features (0) and the style's (1).")],
               license: .mit(url: "https://github.com/naoto0804/pytorch-AdaIN/blob/master/LICENSE"),
               source: download("https://github.com/naoto0804/pytorch-AdaIN/releases/download/v0.0.0/decoder.pth",
-                               requiresConversion: false))
+                               alongside: [NFKMLXAdaIN.encoderAddress], requiresConversion: false))
     }
 
     // MARK: - Depth

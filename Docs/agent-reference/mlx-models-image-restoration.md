@@ -150,8 +150,10 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   the core's `NFKParameterStrength` blends the normalized features against the content's own. Both images
   are resized as `test.py`'s `transforms.Resize(512)` resizes them (the shorter side to 512, Pillow's
   bilinear filter), so the output's shorter side is 512. The registry hands over the decoder's URL alone;
-  `encoderURL(forDecoderAt:)` finds `vgg_normalised.pth` beside it or in the URL cache and throws when
-  neither holds it, since a random encoder stylizes nothing. The catalog's source lists only the decoder. The plate
+  `encoderURL(forDecoderAt:)` finds `vgg_normalised.pth` beside it, then in the cache that holds the
+  decoder's URL download, then in the default cache, and throws when none holds it, since a random
+  encoder stylizes nothing. The catalog's source is the decoder's URL with the encoder as a second file
+  carrying its own URL, so a catalog download fetches both. The plate
   reaches the encoder unnormalized because the released VGG's first 1×1 convolution carries the
   normalization. The seam that decides parity is the variance: the reference reads `Tensor.var`, whose
   default correction is 1, so a population variance shifts every feature by `sqrt(n / (n − 1))`.

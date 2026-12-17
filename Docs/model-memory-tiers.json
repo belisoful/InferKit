@@ -2,10 +2,10 @@
   "kind" : "inferkit.catalog-memory-tiers",
   "variants" : {
     "adain/default" : {
-      "8" : "resident 4358273826 refused",
-      "16" : "resident 4358273826 fits",
-      "24" : "resident 4358273826 fits",
-      "32" : "resident 4358273826 fits"
+      "8" : "resident 4438376307 refused",
+      "16" : "resident 4438376307 fits",
+      "24" : "resident 4438376307 fits",
+      "32" : "resident 4438376307 fits"
     },
     "allin1/harmonix-fold0" : {
       "8" : "resident 862281467 fits",

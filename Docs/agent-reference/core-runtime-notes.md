@@ -681,6 +681,11 @@ added 2026-10-15, InferKit 0.4.0). The transfer is `NFKHFHubTransfer` (private).
   in the in-use registry and fetches into. The plan's `localURL` and `snapshotURL` stay the source's.
   An optional URL file the server answers 404 is left out. No completion record is written: every
   part is a listed-file plan.
+- A URL source's first file is the source's URL; each later file that names its own `URL` is a part
+  of its own, and a later file without one is left out. Such a source plans through
+  `planURLParts:error:` (every URL checked before the first request), reads complete only when every
+  part's required file is present, and removes every part. The plan's and the status's `localURL` stay
+  the first file's, so a build reads the file it read before. AdaIN's row lists its encoder this way.
 - Status of such a source reads each part in its own snapshot and joins present and missing paths:
   complete only when no required file of any part is missing. Removal makes one `NFKRemovalPlan` per
   part, joined under the internal `parts`; `removeFilesInPlan:` refuses when any part's snapshot is in

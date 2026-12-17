@@ -152,15 +152,21 @@ public final class NFKMLXHub: NSObject {
 /// per-model `backendWithRepo:…` / `backendWithVariant:repo:…` factories so the download logic lives in
 /// one place.
 enum NFKMLXDownload {
-    /// The local copy of `download`, a URL file of a release whose Hugging Face snapshot is `directory`:
-    /// where the model cache holding the snapshot keeps it, else where the default cache keeps it, else nil.
+    /// The local copy of `download`, a URL file of a release whose Hugging Face snapshot or URL download
+    /// folder is `directory`: where the model cache holding that folder keeps it, else where the default
+    /// cache keeps it, else nil.
     static func cachedURLFile(_ download: URL, besideSnapshot directory: URL, repository: String?) -> URL? {
-        // The cache keeps a repository's snapshot at <cache>/<org>/<name>/<revision>.
+        // The cache keeps a repository's snapshot at <cache>/<org>/<name>/<revision> and a URL
+        // download at <cache>/@url/<host>/<digest>.
         var roots = [URL]()
         if let repository {
             var root = directory.deletingLastPathComponent()
             for _ in repository.split(separator: "/") { root = root.deletingLastPathComponent() }
             roots.append(root)
+        }
+        let urlFolder = directory.deletingLastPathComponent().deletingLastPathComponent()
+        if urlFolder.lastPathComponent == "@url" {
+            roots.append(urlFolder.deletingLastPathComponent())
         }
         roots.append(NFKHFHub.defaultCacheDirectoryURL())
         let source = NFKModelSource(kind: NFKModelSourceKindURL, repository: nil, revision: nil, url: download,

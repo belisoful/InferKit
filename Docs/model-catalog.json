@@ -59,7 +59,7 @@
       ],
       "registryName" : "adain",
       "requirements" : {
-        "minimumMemoryBytes" : 10180283673,
+        "minimumMemoryBytes" : 10274521886,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -77,7 +77,7 @@
       "variants" : [
         {
           "displayName" : "AdaIN Style Transfer",
-          "downloadBytes" : 14023458,
+          "downloadBytes" : 94125939,
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
@@ -86,17 +86,17 @@
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "checkpoint" : 14023458
+                  "checkpoint" : 94125939
                 },
                 "id" : "model",
                 "title" : "model"
               }
             ]
           },
-          "minimumMemoryBytes" : 10180283673,
-          "peakBytes" : 4358273826,
+          "minimumMemoryBytes" : 10274521886,
+          "peakBytes" : 4438376307,
           "registryName" : "adain",
-          "residentBytes" : 14023458,
+          "residentBytes" : 94125939,
           "source" : {
             "files" : [
               {
@@ -104,6 +104,13 @@
                 "optional" : false,
                 "path" : "decoder.pth",
                 "role" : "weights"
+              },
+              {
+                "bytes" : 80102481,
+                "optional" : false,
+                "path" : "vgg_normalised.pth",
+                "role" : "weights",
+                "url" : "https://github.com/naoto0804/pytorch-AdaIN/releases/download/v0.0.0/vgg_normalised.pth"
               }
             ],
             "kind" : "url",

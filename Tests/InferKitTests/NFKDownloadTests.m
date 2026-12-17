@@ -873,6 +873,52 @@ static NSString * const NFKTestRepo = @"org/model";
 	XCTAssertEqual([self.hub downloadStatusForModelSource:source].presence, NFKDownloadPresenceComplete);
 }
 
+- (void)testAURLSourcesLaterFileDownloadsFromItsOwnURL
+{
+	NSData *encoder = [@"encoder" dataUsingEncoding:NSUTF8StringEncoding];
+	[NFKStubHubProtocol setResponse:[NFKStubHubResponse responseWithStatus:200 body:self.weights] forPath:@"/files/decoder.pth"];
+	[NFKStubHubProtocol setResponse:[NFKStubHubResponse responseWithStatus:200 body:encoder] forPath:@"/other/encoder.pth"];
+	NSURL *URL = [NSURL URLWithString:@"http://hub.test/files/decoder.pth"];
+	NSURL *encoderURL = [NSURL URLWithString:@"http://hub.test/other/encoder.pth"];
+	NFKModelFile *decoderFile = [NFKModelFile fileWithPath:@"decoder.pth" role:NFKModelFileRoleWeights];
+	NFKModelFile *encoderFile = [[NFKModelFile alloc] initWithPath:@"encoder.pth" byteCount:nil sha256:nil
+															  role:NFKModelFileRoleWeights optional:NO repository:nil
+														  revision:nil URL:encoderURL extensions:nil];
+	NFKModelSource *source = [[NFKModelSource alloc] initWithKind:NFKModelSourceKindURL repository:nil revision:nil URL:URL
+														   layout:NFKModelSourceLayoutFile files:@[ decoderFile, encoderFile ]
+											   requiresConversion:NO extensions:nil];
+	NSURL *decoderLocal = [self.hub localURLForURL:URL fileName:@"decoder.pth"];
+	NSURL *encoderLocal = [self.hub localURLForURL:encoderURL fileName:@"encoder.pth"];
+
+	NSError *error = nil;
+	NFKDownloadPlan *plan = [self.hub planDownloadOfModelSource:source error:&error];
+	XCTAssertNotNil(plan, @"%@", error);
+	XCTAssertEqual(plan.files.count, (NSUInteger)2, @"the later file joins the plan");
+	XCTAssertEqual(plan.totalByteCount, (long long)(self.weights.length + encoder.length));
+	XCTAssertEqualObjects(plan.localURL.path, decoderLocal.path, @"a build reads the first file");
+
+	NFKDownload *download = nil;
+	[self runDownloadOfPlan:plan download:&download error:&error];
+	XCTAssertEqual(download.state, NFKDownloadStateCompleted, @"%@", error);
+	XCTAssertEqualObjects([NSData dataWithContentsOfURL:decoderLocal], self.weights);
+	XCTAssertEqualObjects([NSData dataWithContentsOfURL:encoderLocal], encoder, @"the later file lands in its own URL's folder");
+	NFKDownloadStatus *status = [self.hub downloadStatusForModelSource:source];
+	XCTAssertEqual(status.presence, NFKDownloadPresenceComplete);
+	XCTAssertEqualObjects(status.localURL.path, decoderLocal.path);
+
+	XCTAssertTrue([NSFileManager.defaultManager removeItemAtURL:encoderLocal error:&error], @"%@", error);
+	status = [self.hub downloadStatusForModelSource:source];
+	XCTAssertEqual(status.presence, NFKDownloadPresencePartial, @"complete only while every file is present");
+	XCTAssertEqualObjects(status.missingPaths, @[ @"encoder.pth" ]);
+
+	XCTAssertTrue([encoder writeToURL:encoderLocal atomically:YES]);
+	NFKRemovalPlan *removal = [self.hub removalPlanForModelSource:source error:&error];
+	XCTAssertNotNil(removal, @"%@", error);
+	XCTAssertNotNil([self.hub removeFilesInPlan:removal error:&error], @"%@", error);
+	XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:decoderLocal.path]);
+	XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:encoderLocal.path], @"removal takes every file");
+}
+
 #pragma mark Collecting work
 
 - (void)testACurrentDownloadCollectsTheHubsFetches

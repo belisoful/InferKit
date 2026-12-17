@@ -72,6 +72,12 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   wherever an image is taken. It was refused with a message saying it was not a pixel buffer; the
   message for a format still refused now names the accepted ones.
 
+#### A URL source downloads each file that names its own URL
+
+- A later file of an `NFKModelSourceKindURL` source that sets its own `URL` downloads from that URL into
+  its own cache folder. `NFKHFHub` plans, checks, and removes every such file with the first, a status
+  reads complete only when each is present, and a build still reads the first file.
+
 #### Class indexes, Vision geometry, and the Apple engines' outputs
 
 - `classIndex` is the model's class id on every core engine: the label's index in a Core ML model's
@@ -587,7 +593,9 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   its downsampling does not divide and averages hints down to its grid by area.
 - CodeFormer skips faces whose eyes are closer together than the reference's threshold, detects on a copy
   scaled to 640, and fills outside the photo with the reference's gray. AdaIN resizes the shorter side to
-  512, and its registry build refuses a release without the encoder file.
+  512, and its registry build refuses a release without the encoder file. The catalog row lists the
+  encoder, `vgg_normalised.pth`, so a catalog download fetches it beside the decoder and the build
+  finds it in the same cache.
 
 #### Vision-language models follow their release processors
 

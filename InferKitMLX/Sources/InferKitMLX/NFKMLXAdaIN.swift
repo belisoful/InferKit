@@ -298,6 +298,7 @@ public final class NFKMLXAdaIN: NSObject {
     /// Registers `adain` with `NFKMLXModelRegistry`. The registry hands over one URL, which is the
     /// decoder. The encoder is the released normalized VGG, which `encoderURL(forDecoderAt:)` locates;
     /// a build that cannot locate it throws, since a decoder over a random encoder stylizes nothing.
+    /// The catalog row lists the encoder beside the decoder, so a catalog download fetches both.
     /// With no URL both networks keep their random initialization.
     @objc public static func register() {
         NFKMLXModelRegistry.register(name: modelName) { weightsURL in
@@ -315,7 +316,8 @@ public final class NFKMLXAdaIN: NSObject {
     ///
     /// @discussion
     /// - A file named as ``encoderFileNames`` beside the decoder → that file.
-    /// - Else the model cache's download of ``encoderAddress`` → that file.
+    /// - Else the download of ``encoderAddress`` in the cache that holds the decoder's download, then in
+    ///   the default cache → that file.
     /// - Else → `NFKMLXError.unsupportedConfiguration` naming both places.
     static func encoderURL(forDecoderAt decoderURL: URL) throws -> URL {
         let directory = decoderURL.deletingLastPathComponent()

@@ -580,6 +580,10 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 	}
 	BOOL singleFile = [source.layout isEqualToString:NFKModelSourceLayoutFile];
 	if ([source.kind isEqualToString:NFKModelSourceKindURL]) {
+		NSArray<NFKHFHubSourcePart *> *parts = [self partsOfModelSource:source];
+		if (parts.count > 1) {
+			return [self planURLParts:parts error:outError];
+		}
 		NFKModelFile *file = source.files.firstObject;
 		return [self planDownloadOfURL:source.URL
 								sha256:file.sha256
@@ -602,7 +606,8 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 
 /*! The places a source's files come from, in the order of the first file from each. A file names its
 	own place through its repository, revision, or URL; the rest come from the source. A URL file is a
-	place of its own. */
+	place of its own. A URL source's first file comes from the source's URL, and each later file from
+	its own URL; a later file without one has no place and is left out. */
 - (NSArray<NFKHFHubSourcePart *> *)partsOfModelSource:(NFKModelSource *)source
 {
 	if ([self modelSourceHoldsNoFiles:source] || [source.kind isEqualToString:NFKModelSourceKindPage]) {
@@ -615,7 +620,21 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 		NFKHFHubSourcePart *part = [[NFKHFHubSourcePart alloc] init];
 		part.URL = source.URL;
 		part.files = source.files.count > 0 ? [NSMutableArray arrayWithObject:source.files.firstObject] : [NSMutableArray array];
-		return @[ part ];
+		NSMutableArray<NFKHFHubSourcePart *> *parts = [NSMutableArray arrayWithObject:part];
+		NSMutableSet<NSString *> *keys = [NSMutableSet set];
+		for (NSUInteger index = 1; index < source.files.count; index += 1) {
+			NFKModelFile *file = source.files[index];
+			NSString *key = [NSString stringWithFormat:@"%@\n%@", file.URL.absoluteString, file.path];
+			if (file.URL == nil || [keys containsObject:key]) {
+				continue;
+			}
+			[keys addObject:key];
+			NFKHFHubSourcePart *filePart = [[NFKHFHubSourcePart alloc] init];
+			filePart.URL = file.URL;
+			filePart.files = [NSMutableArray arrayWithObject:file];
+			[parts addObject:filePart];
+		}
+		return parts;
 	}
 	if (source.files.count == 0) {
 		NFKHFHubSourcePart *part = [[NFKHFHubSourcePart alloc] init];
@@ -760,6 +779,37 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 	plan.snapshotURL = sourceSnapshotURL;
 	plan.cacheRepository = source.repository;
 	plan.absentOptionalFiles = absentOptionalFiles;
+	return plan;
+}
+
+/*! Plans a URL source whose later files name URLs of their own. Every URL is checked before the first
+	request. The plan's localURL is the first file's, the one a build reads; each file lands in its own
+	URL's folder. */
+- (nullable NFKDownloadPlan *)planURLParts:(NSArray<NFKHFHubSourcePart *> *)parts error:(NSError **)outError
+{
+	for (NFKHFHubSourcePart *part in parts) {
+		NSError *refusal = [self refusalOfPart:part];
+		if (refusal != nil) {
+			[self propagateError:refusal to:outError];
+			return nil;
+		}
+	}
+	NSMutableArray<NFKDownloadPlanFile *> *files = [NSMutableArray array];
+	NSMutableArray<NSDictionary<NSString *, id> *> *absentOptionalFiles = [NSMutableArray array];
+	for (NFKHFHubSourcePart *part in parts) {
+		NSArray<NFKDownloadPlanFile *> *partFiles = [self planFilesOfPart:part absentOptionalFiles:absentOptionalFiles
+																	 error:outError];
+		if (partFiles == nil) {
+			return nil;
+		}
+		[files addObjectsFromArray:partFiles];
+	}
+	NSURL *sourceURL = parts.firstObject.URL;
+	NFKDownloadPlanFile *first = files.firstObject;
+	NFKDownloadPlan *plan = [[NFKDownloadPlan alloc] initWithRepository:nil revision:nil sourceURL:sourceURL files:files
+															   localURL:first.localURL];
+	plan.snapshotURL = first.snapshotURL;
+	plan.cacheRepository = [self URLCacheRepositoryForURL:sourceURL error:NULL];
 	return plan;
 }
 
@@ -1261,6 +1311,10 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 											  missingPaths:@[] localURL:nil];
 	}
 	if ([source.kind isEqualToString:NFKModelSourceKindURL] && source.URL != nil) {
+		NSArray<NFKHFHubSourcePart *> *parts = [self partsOfModelSource:source];
+		if (parts.count > 1) {
+			return [self statusOfParts:parts localURL:[self localURLOfURLPart:parts.firstObject error:NULL]];
+		}
 		return [self downloadStatusForURL:source.URL fileName:source.files.firstObject.path];
 	}
 	if (source.repository.length == 0) {
@@ -1271,6 +1325,19 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 		return [self statusInSnapshotURL:snapshotURL requiredPaths:nil optionalPaths:@[] localURL:nil];
 	}
 	NSArray<NFKHFHubSourcePart *> *parts = [self partsOfModelSource:source];
+	NSURL *localURL = snapshotURL;
+	if ([source.layout isEqualToString:NFKModelSourceLayoutFile] && source.files.count == 1 && parts.count == 1) {
+		NFKHFHubSourcePart *part = parts.firstObject;
+		localURL = part.URL != nil ? [self localURLOfURLPart:part error:NULL]
+								   : [self localURLForRepo:part.repository revision:part.revision path:part.files.firstObject.path];
+	}
+	return [self statusOfParts:parts localURL:snapshotURL != nil ? localURL : nil];
+}
+
+/*! The joined status of a source's parts, each read in its own snapshot: complete only when no part
+	misses a required file. */
+- (NFKDownloadStatus *)statusOfParts:(NSArray<NFKHFHubSourcePart *> *)parts localURL:(nullable NSURL *)localURL
+{
 	NSMutableOrderedSet<NSString *> *present = [NSMutableOrderedSet orderedSet];
 	NSMutableArray<NSString *> *missing = [NSMutableArray array];
 	NSMutableArray<NSString *> *partial = [NSMutableArray array];
@@ -1286,12 +1353,6 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 		bytes += status.byteCount;
 		partialBytes += status.partialByteCount;
 	}
-	NSURL *localURL = snapshotURL;
-	if ([source.layout isEqualToString:NFKModelSourceLayoutFile] && source.files.count == 1 && parts.count == 1) {
-		NFKHFHubSourcePart *part = parts.firstObject;
-		localURL = part.URL != nil ? [self localURLOfURLPart:part error:NULL]
-								   : [self localURLForRepo:part.repository revision:part.revision path:part.files.firstObject.path];
-	}
 	NFKDownloadPresence presence = NFKDownloadPresenceAbsent;
 	if (present.count > 0 || partial.count > 0) {
 		presence = missing.count == 0 && unchecked.count == 0 ? NFKDownloadPresenceComplete : NFKDownloadPresencePartial;
@@ -1303,7 +1364,7 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 										  partialPaths:partial
 									  partialByteCount:partialBytes
 								uncheckedOptionalPaths:unchecked
-											  localURL:snapshotURL != nil ? localURL : nil];
+											  localURL:localURL];
 }
 
 /*! Whether one part's files are in the cache, read in its own repository's or URL's snapshot. */
@@ -1799,7 +1860,9 @@ static NSString *NFKHFHubHexDigest(NSData *data)
 	if (parts.count == 1) {
 		return [self removalPlanForTarget:[self removalTargetForPart:parts.firstObject] error:outError];
 	}
-	NSURL *sourceSnapshotURL = [self snapshotURLForRepo:source.repository revision:source.revision error:outError];
+	NSURL *sourceSnapshotURL = [source.kind isEqualToString:NFKModelSourceKindURL]
+		? [self URLSnapshotURLForURL:source.URL error:outError]
+		: [self snapshotURLForRepo:source.repository revision:source.revision error:outError];
 	if (sourceSnapshotURL == nil) {
 		return nil;
 	}

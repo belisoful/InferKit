@@ -500,6 +500,30 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         XCTAssertEqual(try NFKMLXAdaIN.encoderURL(forDecoderAt: decoder).standardizedFileURL, encoder.standardizedFileURL)
     }
 
+    func testAdaINsCatalogRowDownloadsTheEncoderBesideTheDecoder() throws {
+        let source = try XCTUnwrap(NFKMLXCatalogImage.adaIN.variants.first?.source)
+        XCTAssertEqual(source.kind, NFKModelSourceKindURL)
+        XCTAssertEqual(source.files.map(\.path), ["decoder.pth", "vgg_normalised.pth"])
+        let encoder = try XCTUnwrap(source.files.last)
+        XCTAssertEqual(encoder.url?.absoluteString, NFKMLXAdaIN.encoderAddress)
+        XCTAssertFalse(encoder.isOptional)
+    }
+
+    func testAdaINFindsTheEncoderInTheCacheThatHoldsTheDecoder() throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("adain-cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let hub = NFKHFHub(cacheDirectoryURL: cache)
+        let decoderAddress = try XCTUnwrap(URL(string: "https://github.com/naoto0804/pytorch-AdaIN/releases/download/v0.0.0/decoder.pth"))
+        let decoder = try XCTUnwrap(hub.localURL(for: decoderAddress, fileName: "decoder.pth"))
+        let encoder = try XCTUnwrap(hub.localURL(for: try XCTUnwrap(URL(string: NFKMLXAdaIN.encoderAddress)),
+                                                 fileName: "vgg_normalised.pth"))
+        for file in [decoder, encoder] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([0]).write(to: file)
+        }
+        XCTAssertEqual(try NFKMLXAdaIN.encoderURL(forDecoderAt: decoder).standardizedFileURL, encoder.standardizedFileURL)
+    }
+
     // MARK: Depth Anything 3
 
     func testDepthAnything3PreparesTheReferencesSizes() {

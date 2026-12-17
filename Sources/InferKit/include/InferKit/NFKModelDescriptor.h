@@ -405,7 +405,9 @@ NS_ASSUME_NONNULL_BEGIN
 	@abstract   Where a variant's files come from and how they are laid out.
 	@discussion kind is one of the NFKModelSourceKind* strings and layout one of the
 				NFKModelSourceLayout* strings. A Hugging Face source names its repository and, for a
-				reproducible download, the revision. A URL source names the URL. Introduced in
+				reproducible download, the revision. A URL source names its first file's URL. A later
+				file of a URL source that names a URL of its own downloads from that URL, and the source
+				is complete when every such file is present; a build reads the first file. Introduced in
 				InferKit 0.4.0.
 */
 @interface NFKModelSource : NSObject <NSCopying>
