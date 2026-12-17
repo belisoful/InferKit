@@ -221,6 +221,24 @@ final class NFKMLXVisionLanguageInputTests: XCTestCase {
                                                                    sampleRate: 16_000))
     }
 
+    func testPhi4ReadsAClipAtAnyRateAsTheSameClipAt16Kilohertz() throws {
+        try requireMLXRuntime()
+        func tone(rate: Int) -> [Float] {
+            (0 ..< rate / 2).map { Float(sin(2 * Double.pi * 1000 * Double($0) / Double(rate))) * 0.5 }
+        }
+        func strongestBands(_ features: MLXArray) -> [Int] {
+            let middle = features[5 ..< (features.dim(0) - 5)]
+            return argMax(middle, axis: 1).asArray(Int32.self).map(Int.init)
+        }
+        let reference = try NFKMLXPhi4MMAudioFeatures.logMel(tone(rate: 16_000), sampleRate: 16_000)
+        XCTAssertEqual(reference.dim(0), 48, "half a second in 10 ms hops")
+        for rate in [44_100, 22_050, 24_000, 11_025] {
+            let features = try NFKMLXPhi4MMAudioFeatures.logMel(tone(rate: rate), sampleRate: rate)
+            XCTAssertEqual(features.shape, reference.shape, "\(rate) Hz frame count")
+            XCTAssertEqual(strongestBands(features), strongestBands(reference), "\(rate) Hz reads the 1 kHz tone")
+        }
+    }
+
     func testTheGemmaAudioFrontEndsReadTheFirstThirtySeconds() throws {
         try requireMLXRuntime()
         var gemma3n = NFKMLXGemma3nAudioFeatures()

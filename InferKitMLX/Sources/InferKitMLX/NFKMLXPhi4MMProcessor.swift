@@ -73,13 +73,18 @@ public enum NFKMLXPhi4MMAudioFeatures {
         magnitudes(samples, window: window, hop: hop, fftSize: fftSize, bins: fftSize / 2 + 1).logMel
     }
 
-    /// The log-mel features `[frames, 80]` of mono samples at `sampleRate`, handling the rate the way the
-    /// reference processor does.
+    /// The log-mel features `[frames, 80]` of mono samples at `sampleRate`, read at their true speed.
     ///
-    /// @discussion The reference decimates by a whole factor and reads the result as 16 kHz or 8 kHz, so a
-    /// rate that is not a whole multiple of either is read at the wrong speed: 44.1 kHz becomes 22.05 kHz
-    /// read as 16 kHz. A caller holding such a clip resamples it to 16 kHz first. A clip shorter than one
-    /// 25 ms frame is refused, where the reference fails on its empty frame list.
+    /// @discussion The rate decides the path:
+    /// - A whole multiple of 16 kHz → decimated by that factor, as the reference processor decimates it.
+    /// - 8 kHz → the reference's 8 kHz filterbank, whose spectrum fills the lower half of the 16 kHz one.
+    /// - Any other rate from 8 kHz up → resampled to 16 kHz first (`NFKMLXAudioRate`).
+    /// - Below 8 kHz → refused.
+    ///
+    /// The reference processor decimates every rate by a whole factor, so it reads 44.1 kHz as 22.05 kHz
+    /// played at 16 kHz and 24 kHz without any change. The resample gives those rates the frame count and
+    /// the spectrum of the same clip recorded at 16 kHz. A clip shorter than one 25 ms frame is refused,
+    /// where the reference fails on its empty frame list.
     public static func logMel(_ samples: [Float], sampleRate rate: Int) throws -> MLXArray {
         let features = try unguardedLogMel(samples, sampleRate: rate)
         guard features.dim(0) > 0 else {
@@ -90,6 +95,25 @@ public enum NFKMLXPhi4MMAudioFeatures {
     }
 
     private static func unguardedLogMel(_ samples: [Float], sampleRate rate: Int) throws -> MLXArray {
+        guard rate >= 8000 else {
+            throw NFKMLXError.unsupportedConfiguration("Phi-4-multimodal reads audio at 8 kHz or above, not \(rate) Hz")
+        }
+        if rate == 16000 { return logMel(samples) }
+        if rate % 16000 == 0 {
+            return logMel(resampledByDecimation(samples, factor: rate / 16000))
+        }
+        if rate == 8000 {
+            // 25 ms every 10 ms at 8 kHz over a 256-point transform; the bins below Nyquist fill the lower
+            // half of the 16 kHz spectrum, the rest stay zero.
+            return magnitudes(samples, window: 200, hop: 80, fftSize: 256, bins: 128).logMel
+        }
+        return logMel(NFKMLXAudioRate.matched(samples, from: rate, to: 16000))
+    }
+
+    /// The reference processor's own rate handling: every rate decimated by a whole factor and read as
+    /// 16 kHz, or as 8 kHz below 16 kHz. The released-weight parity test measures the filterbank against
+    /// the reference at rates this reads at the wrong speed (44.1 and 11.025 kHz).
+    static func referenceLogMel(_ samples: [Float], sampleRate rate: Int) throws -> MLXArray {
         if rate > 16000 {
             return logMel(resampledByDecimation(samples, factor: rate / 16000))
         }
@@ -98,8 +122,6 @@ public enum NFKMLXPhi4MMAudioFeatures {
             throw NFKMLXError.unsupportedConfiguration("Phi-4-multimodal reads audio at 8 kHz or above, not \(rate) Hz")
         }
         let eightKilohertz = rate == 8000 ? samples : resampledByDecimation(samples, factor: rate / 8000)
-        // 25 ms every 10 ms at 8 kHz over a 256-point transform; the bins below Nyquist fill the lower
-        // half of the 16 kHz spectrum, the rest stay zero.
         return magnitudes(eightKilohertz, window: 200, hop: 80, fftSize: 256, bins: 128).logMel
     }
 

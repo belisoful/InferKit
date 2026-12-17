@@ -611,6 +611,9 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - Gemma 3n and Gemma 4 read the first 30 seconds of a clip. Gemma 3n follows the release's chat layout and
   refuses audio it cannot decode. Gemma 3n and Phi-4 refuse a clip shorter than one frame, where Phi-4
   trapped and Gemma 3n read past the clip's end.
+- Phi-4-multimodal reads a clip at its true speed: a rate other than 8 kHz or a whole multiple of 16 kHz is
+  resampled to 16 kHz. Its processor's whole-number decimation read 44.1 kHz as 22.05 kHz, and 22.05, 24,
+  and 11.025 kHz unchanged.
 
 #### Language models render prompts and stops as their releases do
 

@@ -947,14 +947,20 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (max |Δ| 0.0) for the photo and for the padded 2×3 picture, with the same image-token counts. Audio
   takes SpeechLib's filterbank: 25 ms frames every 10 ms with no centering, pre-emphasis within each
   frame, a symmetric Hamming window, and SpeechLib's own 80-band mel scale to 7690 Hz; 0.999999999999802
-  at 16 kHz. The reference's sample-rate handling is reproduced as written: above 16 kHz it decimates by
-  the integer `rate / 16000` with SciPy's Kaiser `resample_poly` and reads the result as 16 kHz, and
-  between 8 and 16 kHz by `rate / 8000`, read as 8 kHz, whose spectrum fills the lower half of the 16 kHz
-  one. 44.1 kHz therefore becomes 22.05 kHz read as 16 kHz, the reference's own behavior. Measured at
-  44.1 kHz 0.9999999999993252, 48 kHz 0.9999999999998265, 8 kHz 0.9999999999999564, and 11.025 kHz
-  0.9999999999999464, each with the reference's token count. The catalog's audio help names the rates
-  read at the right speed (16 kHz, 8 kHz, and their whole multiples) and asks a caller to resample a
-  44.1 kHz clip first. A clip shorter than one 400-sample frame yields no frames and
+  at 16 kHz. The reference's sample-rate handling decimates by a whole factor: above 16 kHz by the
+  integer `rate / 16000` with SciPy's Kaiser `resample_poly`, read as 16 kHz, and between 8 and 16 kHz by
+  `rate / 8000`, read as 8 kHz, whose spectrum fills the lower half of the 16 kHz one. It therefore reads
+  44.1 kHz as 22.05 kHz at 16 kHz, and 22.05, 24, and 11.025 kHz unchanged at the wrong speed.
+  `logMel(_:sampleRate:)` keeps the reference's path where it is right (16 kHz and its whole multiples by
+  decimation, 8 kHz through the 8 kHz filterbank) and resamples every other rate from 8 kHz up to a true
+  16 kHz with the shared polyphase resampler (`NFKMLXAudioRate.matched`); below 8 kHz it refuses. A clip at
+  44.1, 22.05, 24, or 11.025 kHz then takes the frame count and the strongest bands of the same clip at
+  16 kHz (`NFKMLXVisionLanguageInputTests.testPhi4ReadsAClipAtAnyRateAsTheSameClipAt16Kilohertz`). The
+  filterbank is measured against the reference at every branch of its handling: 48 kHz 0.9999999999998265
+  and 8 kHz 0.9999999999999564 through `logMel(_:sampleRate:)`, and 44.1 kHz 0.9999999999993252 and
+  11.025 kHz 0.9999999999999464 through `referenceLogMel(_:sampleRate:)`, which keeps the reference's
+  wrong-speed handling for that measurement; each with the reference's token count. A clip shorter
+  than one 400-sample frame yields no frames and
   `logMel(_:sampleRate:)` refuses it, where the reference fails on its empty frame list.
 - **The oracle** is `run_reference.py phi4mm`, the release's remote code run with `trust_remote_code`,
   eager attention, float32, on the CPU. The remote code targets transformers 4.46.1, which the llm

@@ -41723,7 +41723,7 @@
           "valueType" : "images"
         },
         {
-          "help" : "A recording the reply is about, at 16 kHz, 8 kHz, or a whole multiple of either. Another rate, 44.1 kHz among them, is read at the wrong speed, as the release's processor reads it; resample such a recording to 16 kHz first.",
+          "help" : "A recording the reply is about, at 8 kHz or above. A rate other than 8 kHz or a whole multiple of 16 kHz, 44.1 kHz among them, is resampled to 16 kHz.",
           "key" : "audio",
           "required" : false,
           "title" : "Audio",

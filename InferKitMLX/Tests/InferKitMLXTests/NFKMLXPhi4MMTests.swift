@@ -252,13 +252,17 @@ final class NFKMLXPhi4MMTests: XCTestCase {
     // The filterbank at every branch of the reference's sample-rate handling, on the same 16-bit samples:
     // 44.1 kHz (decimated by two, then read as 16 kHz), 48 kHz (decimated by three), 8 kHz (the 8 kHz
     // spectrum zero-filled to 16 kHz), and 11.025 kHz (read as 8 kHz), with the audio-token counts.
+    // The backend resamples 44.1 and 11.025 kHz to 16 kHz instead, so those two are read through the
+    // reference's own handling (`referenceLogMel`).
     func testAudioFeaturesMatchTheReferenceAtEveryRate() throws {
         try requireMLXRuntime()
         let arrays = try record()
         for rate in [44100, 48000, 8000, 11025] {
             let samples = arrays["rate\(rate)_waveform"]!.asArray(Float.self)
             let reference = arrays["rate\(rate)_features"]!
-            let features = try NFKMLXPhi4MMAudioFeatures.logMel(samples, sampleRate: rate)
+            let features = [44100, 11025].contains(rate)
+                ? try NFKMLXPhi4MMAudioFeatures.referenceLogMel(samples, sampleRate: rate)
+                : try NFKMLXPhi4MMAudioFeatures.logMel(samples, sampleRate: rate)
             XCTAssertEqual(features.shape, reference.shape, "\(rate) Hz frame count")
             let similarity = cosine(features, reference)
             let largest = abs(features - reference).max().item(Float.self)

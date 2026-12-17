@@ -373,7 +373,9 @@ weights:
   Conformer speech tower, and the release's per-modality LoRAs ride on the decoder as a mixture, one
   adapter active per request. At reference parity against the release's own code in all four of its
   modes, with token-exact answers from raw inputs; both preprocessors match the reference processor
-  (the image pixels exactly), including its handling of 44.1, 48, 8, and 11.025 kHz audio; a multi-turn
+  (the image pixels exactly), including its handling of 44.1, 48, 8, and 11.025 kHz audio. A clip at a
+  rate the reference decimates to the wrong speed (44.1, 22.05, 24, or 11.025 kHz) is resampled to a true
+  16 kHz first. A multi-turn
   conversation over two pictures and two clips, and a clip past 40 seconds, answer as the reference does.
   Loads from a release directory or the hub, at the released bfloat16 or float32; offline-only to
   customize (5.6 billion parameters).

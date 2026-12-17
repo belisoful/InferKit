@@ -1304,9 +1304,8 @@ extension NFKMLXCatalogLanguage {
         "The syntax the model writes a tool call in. Without it the calls are read as Phi-4-mini writes them, \"phi\"."
 
     /// The release's processor decimates by a whole factor and reads the result as 16 kHz or 8 kHz.
-    private static let phi4MMAudioHelp = "A recording the reply is about, at 16 kHz, 8 kHz, or a whole multiple "
-        + "of either. Another rate, 44.1 kHz among them, is read at the wrong speed, as the release's processor "
-        + "reads it; resample such a recording to 16 kHz first."
+    private static let phi4MMAudioHelp = "A recording the reply is about, at 8 kHz or above. A rate other than "
+        + "8 kHz or a whole multiple of 16 kHz, 44.1 kHz among them, is resampled to 16 kHz."
 
     fileprivate static var phi4MMEntry: NFKMLXCatalogEntry {
         let name = NFKMLXPhi4MM.modelName
