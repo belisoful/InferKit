@@ -265,6 +265,9 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `interpolatesPositionsInFloat32` and `attendsThroughFlashKernel` carry Qwen3.5's tower and rotary.
 - A LoRA step on the released base transformer peaks at 13.75 GB at 512 pixels and 16.75 GB at 1024 at
   bfloat16, and at 5.32 GB at 512 pixels over a 4-bit base.
+- A Qwen3.5 decoder whose recurrence layers compiled their one-position step is released with its last
+  reference. Each such layer held itself through its compiled step before, so a released decoder kept
+  most of its weights for the life of the process.
 
 #### EAGLE-3 drafts for the dense decoders
 

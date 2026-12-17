@@ -545,7 +545,7 @@ final class NFKHybridBlock: Module {
         if compiles, x.dim(1) == 1, linearAttention != nil, let slot = cache?.linear[layer],
            let convolutionInputs = slot.convolutionInputs, let state = slot.state {
             let step = compiledStep.step ?? {
-                let made = compile(inputs: [self]) { [unowned self] arrays in
+                let made = compile(inputs: [NFKWeaklyHeldState(self)]) { [unowned self] arrays in
                     let scratch = NFKMLXHybridLinearCache()
                     scratch.convolutionInputs = arrays[1]
                     scratch.state = arrays[2]
@@ -587,6 +587,21 @@ final class NFKHybridBlock: Module {
 /// A layer's compiled step, held outside the module's reflected properties.
 final class NFKHybridCompiledStep {
     var step: (@Sendable ([MLXArray]) -> [MLXArray])?
+}
+
+/// A module's parameters as a compiled function's state, the module held weakly. A compiled function keeps
+/// its inputs, and the block keeps its compiled step, so a block passed itself would keep itself and its
+/// weights alive after the net is released.
+final class NFKWeaklyHeldState: Updatable {
+    private weak var module: Module?
+
+    init(_ module: Module) {
+        self.module = module
+    }
+
+    func innerState() -> [MLXArray] {
+        module?.innerState() ?? []
+    }
 }
 
 /// The hybrid decoder, under the `model.language_model.` prefix the releases use.

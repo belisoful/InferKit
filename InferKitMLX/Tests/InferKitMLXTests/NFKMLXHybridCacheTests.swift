@@ -103,6 +103,23 @@ final class NFKMLXHybridCacheTests: XCTestCase {
         XCTAssertGreaterThan(cache.allocatedBytes, 0)
     }
 
+    // A recurrence block that compiled its one-position step is released with its net.
+    func testARecurrenceBlockIsReleasedAfterItsCompiledStepRuns() throws {
+        try requireMLXRuntime()
+        weak var released: NFKHybridBlock?
+        do {
+            let net = NFKMLXHybridLanguage.makeNet(small)
+            eval(net)
+            let cache = NFKMLXHybridCache(configuration: small)
+            _ = net.prefill(tokens(8, seed: 5), cache: cache)
+            for token in tokens(2, seed: 6) {
+                eval(net.lastLogits(MLXArray([Int32(token)]).reshaped([1, 1]), cache: cache))
+            }
+            released = try XCTUnwrap(net.model.layers.first { $0.linearAttention != nil })
+        }
+        XCTAssertNil(released, "the compiled steps keep no recurrence block alive")
+    }
+
     // Running several tokens through the cache at once is a pass like the prefill's: it gives what one
     // token at a time gives.
     func testAMultiTokenPassContinuesTheCache() throws {
