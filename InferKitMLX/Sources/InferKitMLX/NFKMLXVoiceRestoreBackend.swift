@@ -93,8 +93,9 @@ enum NFKMLXVoiceRestoreWindows {
     /// - Every window but the first fades in over the shorter of a quarter window and one step, and every
     ///   window but the last fades out over the same length. The sum is divided by the summed weights.
     ///
-    /// @discussion The script then scales the result to a peak of 1. That step is not applied, so a long
-    /// clip keeps the level a short one is restored at.
+    /// @discussion The script then scales the result to a peak of 1 (``peakNormalized(_:)``). A backend
+    /// applies that step only when a request sets ``NFKMLXVoiceRestoreParameterKey/normalizesPeak``, so by
+    /// default a long clip keeps the level a short one is restored at.
     static func restored(_ samples: [Float], window: Int, overlap: Double = overlap,
                          restore: ([Float]) -> [Float]) -> [Float] {
         let step = max(Int(Double(window) * (1 - overlap)), 1)
@@ -137,6 +138,13 @@ enum NFKMLXVoiceRestoreWindows {
         return Array(output.prefix(total))
     }
 
+    /// `inference_long.py`'s last step: the samples divided by their largest magnitude, or by 1e-6 when that
+    /// is smaller.
+    static func peakNormalized(_ samples: [Float]) -> [Float] {
+        let peak = max(samples.reduce(0) { max($0, abs($1)) }, 1e-6)
+        return samples.map { $0 / peak }
+    }
+
     /// `torch.linspace(0, 1, length)` at `position`.
     private static func fadeIn(_ position: Int, length: Int) -> Float {
         length > 1 ? Float(position) / Float(length - 1) : 0
@@ -152,8 +160,20 @@ private final class NFKVRRestoreHolder: @unchecked Sendable {
     init(net: NFKMLXVoiceRestore, vocoder: NFKMLXBigVGAN) { self.net = net; self.vocoder = vocoder }
 }
 
+/// The request parameters the VoiceRestore backend reads.
+///
+/// Introduced in InferKit 0.4.0.
+@objc(NFKMLXVoiceRestoreParameterKey)
+public final class NFKMLXVoiceRestoreParameterKey: NSObject {
+    /// Whether the restored audio is scaled to a peak of 1, as `inference_long.py` writes it, as a Boolean
+    /// `NSNumber` (default false). The default keeps the level the restoration produces. Introduced in
+    /// InferKit 0.4.0.
+    @objc public static let normalizesPeak = "NFKMLXParameterVoiceRestoreNormalizesPeak"
+}
+
 /// A VoiceRestore speech-restoration backend: `NFKInputAudio` (a degraded clip, resampled to 24 kHz) →
-/// the restored `NFKAudioAsset` under `NFKOutputAudio`.
+/// the restored `NFKAudioAsset` under `NFKOutputAudio`. A request scales the result to a peak of 1 under
+/// ``NFKMLXVoiceRestoreParameterKey/normalizesPeak``.
 @objc(NFKMLXVoiceRestoreBackend)
 public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKVRRestoreHolder
@@ -179,7 +199,7 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
     @objc public var backendIdentifier: String { identifier }
 
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
-    @objc public var supportedParameterKeys: Set<String> { [] }
+    @objc public var supportedParameterKeys: Set<String> { [NFKMLXVoiceRestoreParameterKey.normalizesPeak] }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio] }
@@ -191,7 +211,9 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let input = sampleRate == 24000 ? samples : NFKMLXAudioRate.matched(samples, from: sampleRate, to: 24000)
-        let stream = restore(input)
+        let restored = restore(input)
+        let normalizesPeak = (request.parameter(forKey: NFKMLXVoiceRestoreParameterKey.normalizesPeak) as? NSNumber)?.boolValue ?? false
+        let stream = normalizesPeak ? NFKMLXVoiceRestoreWindows.peakNormalized(restored) : restored
         let url = outputDirectory.appendingPathComponent("voicerestore-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: stream, sampleRate: 24000, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(stream.count) / 24000,

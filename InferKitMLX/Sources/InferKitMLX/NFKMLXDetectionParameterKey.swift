@@ -31,7 +31,10 @@ public final class NFKMLXDetectionParameterKey: NSObject {
     }
 }
 
-/// The request parameters the voice activity detectors read: Silero VAD and MarbleNet.
+/// The request parameters the voice activity detectors read. Silero VAD and MarbleNet read the speech
+/// threshold. Silero VAD also reads the span options, which shape the spans it forms over a clip as the
+/// reference's `get_speech_timestamps` does. A live stream reports chunks, forms no spans, and reads the
+/// speech threshold alone.
 ///
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXVoiceActivityParameterKey)
@@ -40,4 +43,19 @@ public final class NFKMLXVoiceActivityParameterKey: NSObject {
     /// 0.5). Consecutive frames at or above it form one span. It overrides the configuration's
     /// `threshold` for one request. Introduced in InferKit 0.4.0.
     @objc public static let speechThreshold = "NFKMLXParameterVoiceActivitySpeechThreshold"
+    /// The probability under which a chunk counts as silence inside a speech span, as an `NSNumber` in
+    /// `0...1` (the reference's `neg_threshold`). The default is 0.15 under the speech threshold, and at
+    /// least 0.01. Silero VAD reads it. Introduced in InferKit 0.4.0.
+    @objc public static let exitThreshold = "NFKMLXParameterVoiceActivityExitThreshold"
+    /// The length in seconds a span must exceed to be kept, as an `NSNumber` (default 0.25, the reference's
+    /// `min_speech_duration_ms`). Silero VAD reads it. Introduced in InferKit 0.4.0.
+    @objc public static let minimumSpeechSeconds = "NFKMLXParameterVoiceActivityMinimumSpeechSeconds"
+    /// The silence in seconds that ends a span, as an `NSNumber` (default 0.1, the reference's
+    /// `min_silence_duration_ms`). A shorter silence stays inside the span. Silero VAD reads it. Introduced
+    /// in InferKit 0.4.0.
+    @objc public static let minimumSilenceSeconds = "NFKMLXParameterVoiceActivityMinimumSilenceSeconds"
+    /// The seconds each span grows by on both sides, as an `NSNumber` (default 0.03, the reference's
+    /// `speech_pad_ms`). Two spans closer than two pads share the gap. Silero VAD reads it. Introduced in
+    /// InferKit 0.4.0.
+    @objc public static let speechPadSeconds = "NFKMLXParameterVoiceActivitySpeechPadSeconds"
 }

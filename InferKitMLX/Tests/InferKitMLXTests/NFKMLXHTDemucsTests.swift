@@ -201,6 +201,91 @@ final class NFKMLXHTDemucsTests: XCTestCase {
         }
     }
 
+    // `apply_model` with `shifts` against the v4 reference, run with scripted models at a rate of 400
+    // (`max_shift` 200), a 1,000-sample segment, and `random.randint` replaced by the listed draws. Model
+    // `m` returns `scales · (x + 0.01 · position)` over the segment. Each shifted pass covers the whole
+    // track, and each model of a bag draws its own shifts in turn. The values are source 1 channel 0, then
+    // source 0 channel 1, at the start, a third, the middle, and the end.
+    func testShiftedPassesAverageAsTheV4ReferencesApplyModel() throws {
+        try requireMLXRuntime()
+        var configuration = NFKMLXHTDemucsConfiguration.htdemucs
+        configuration.sources = 2
+        configuration.sampleRate = 400
+        configuration.trainingSamples = 1000
+        func scripted(_ scales: [Float], _ weights: [Float]) -> NFKMLXHTDemucsModel {
+            NFKMLXHTDemucsModel(forward: { x in
+                let position = MLXArray((0 ..< x.dim(1)).map { Float($0) * 0.01 })
+                return stacked([(x + position) * scales[0], (x + position) * scales[1]], axis: 0)
+            }, weights: weights)
+        }
+        let single = [scripted([1, 2], [1, 1])]
+        let bag = [scripted([1, 2], [1, 0.5]), scripted([3, -1], [0.25, 1])]
+        let cases: [(models: [NFKMLXHTDemucsModel], length: Int, shifts: Int, draws: [Int], values: [Float])] = [
+            (single, 2500, 2, [37, 200], [0.531543, 0.565426, 1.227597, 3.441498, 6.874306, 6.888907,
+                                          1.021250, 1.024952, 2.240976, 2.740510, 2.595231, 2.582513]),
+            (single, 700, 3, [0, 199, 120], [1.306594, 1.340308, 3.328744, 2.032924, 6.694617, 6.670174,
+                                             1.458576, 1.462193, 2.152265, 2.236055, 2.839815, 2.834696]),
+            (bag, 1700, 2, [150, 3, 64, 200], [0.292643, 0.292643, 0.238260, 0.030956, 0.122729, 0.122729,
+                                               1.465111, 1.470235, 3.975102, 2.604737, 3.349802, 3.336336]),
+        ]
+        for testCase in cases {
+            let length = testCase.length
+            let mix: [[Float]] = [(0 ..< length).map { Float(sin(0.013 * Double($0))) },
+                                  (0 ..< length).map { Float(0.5 * cos(0.031 * Double($0)) + 0.2) }]
+            var taken = 0
+            let shifts = NFKMLXDemucsShifts(count: testCase.shifts, sampleRate: 400, scope: .wholeTrack) { maximum in
+                XCTAssertEqual(maximum, 200)
+                defer { taken += 1 }
+                return testCase.draws[taken]
+            }
+            let stems = NFKMLXHTDemucsBackend.separate(mix, configuration: configuration, models: testCase.models,
+                                                       shifts: shifts)
+            XCTAssertEqual(taken, testCase.draws.count, "length \(length)")
+            let picks = [0, 1, length / 3, length / 2, length - 2, length - 1]
+            let actual = picks.map { stems.samples[(1 * 2 + 0) * length + $0] }
+                + picks.map { stems.samples[(0 * 2 + 1) * length + $0] }
+            for (value, expected) in zip(actual, testCase.values) {
+                XCTAssertEqual(value, expected, accuracy: 2e-5, "length \(length)")
+            }
+        }
+    }
+
+    // A request's shift count reaches the separation: the stems are those of the track averaged over the
+    // drawn shifts. A rate of 400 keeps the shifts to 200 samples, and a draw of 150 keeps the shifted
+    // track inside one segment.
+    func testTheShiftsParameterAveragesShiftedSeparations() throws {
+        try requireMLXRuntime()
+        var configuration = Self.segmentedConfiguration()
+        configuration.sampleRate = 400
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 300, sampleRate: 400)
+        let net = NFKMLXHTDemucs.makeNet(configuration)
+        var taken = 0
+        let backend = NFKMLXHTDemucsBackend(net: net) { _ in
+            taken += 1
+            return 150
+        }
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave], parameters: [NFKMLXDemucsParameterKey.shifts: 1])
+        let result = try backend.runInference(for: request)
+        XCTAssertEqual(taken, 1)
+
+        var forwards: [Int] = []
+        let model = NFKMLXHTDemucsModel(forward: { mix in
+            forwards.append(mix.dim(1))
+            return net.separate(mix, padsToTrainingSegment: false)
+        }, weights: [1, 1, 1, 1])
+        let shifts = NFKMLXDemucsShifts(count: 1, maximum: 200, scope: .wholeTrack) { _ in 150 }
+        let stems = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration, models: [model], shifts: shifts)
+        XCTAssertEqual(forwards, [512], "the shifted track spans 350 samples, one segment")
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
+            XCTAssertEqual(written.count, 2 * 300)
+            XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(written, stems.interleaved(source: index)), 2.0 / 32767, name)
+        }
+    }
+
     /// The released geometry at a size a test can run: the same two branches, cross-transformer, and
     /// four depths, over a short transform and narrow channels.
     static func tinyConfiguration() -> NFKMLXHTDemucsConfiguration {

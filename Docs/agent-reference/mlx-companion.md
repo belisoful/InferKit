@@ -527,7 +527,9 @@ New request and result keys from the closure:
 - `NFKMLXControlNetParameterKey` (`conditioningScale`, `controlMode`), `NFKMLXSAM3ParameterKey`,
   `NFKMLXSAM2ParameterKey.box`, `NFKMLXChatterboxParameterKey.exaggeration`, `NFKMLXQwen3TTSParameterKey`, `NFKMLXFlux2ParameterKey`,
   `NFKMLXTextToImageInputKey.imageEmbedding`, `NFKMLXDetectionParameterKey` (`confidenceThreshold`,
-  `overlapThreshold`), `NFKMLXVoiceActivityParameterKey.speechThreshold`.
+  `overlapThreshold`), `NFKMLXVoiceActivityParameterKey` (`speechThreshold`, and Silero VAD's `exitThreshold`,
+  `minimumSpeechSeconds`, `minimumSilenceSeconds`, `speechPadSeconds`), `NFKMLXDemucsParameterKey.shifts`,
+  `NFKMLXVoiceRestoreParameterKey.normalizesPeak`.
 - `NFKMLXPhonemizing`: the Objective-C phonemizer protocol. `NFKMLXNeuralG2P` adopts it; a caller's own object
   can supply phonemes to the FastSpeech2 voice and the hand-chained TTS.
 

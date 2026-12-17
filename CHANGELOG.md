@@ -656,7 +656,13 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - MossFormer2 SE takes a clip shorter than one window, and CMGAN enhances a silent clip to silence where it
   returned NaN.
 - Silero VAD builds spans as `get_speech_timestamps` does, with an exit threshold, minimum speech and
-  silence durations, and padding, each an `NFKMLXSileroVADConfiguration` option.
+  silence durations, and padding, each an `NFKMLXSileroVADConfiguration` option. A request sets each under
+  `NFKMLXVoiceActivityParameterKey.exitThreshold`, `.minimumSpeechSeconds`, `.minimumSilenceSeconds`, and
+  `.speechPadSeconds`, and the catalog lists them as Silero VAD's options.
+- `NFKMLXDemucsParameterKey.shifts` sets the random time shifts Demucs and HT Demucs average, as the
+  reference's `--shifts` does. The default, 0, runs the network once, so a separation repeats.
+- `NFKMLXVoiceRestoreParameterKey.normalizesPeak` scales VoiceRestore's output to a peak of 1, as
+  `inference_long.py` writes it. The default keeps the restoration's level.
 - DAC, SNAC, and Mimi return a reconstruction at the input's length.
 
 #### Image generators sample at their releases' settings

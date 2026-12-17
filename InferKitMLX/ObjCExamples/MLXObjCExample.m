@@ -2497,7 +2497,8 @@
 	XCTAssertEqualObjects([cloned inputForKey:NFKInputVoiceReference], clip);
 }
 
-// A request sets a detector's thresholds and a reader's length; the catalog lists each as an option.
+// A request sets a detector's thresholds, Silero VAD's span options, and a reader's length; the catalog
+// lists each as an option.
 - (void)testObjectiveCSetsThresholdsAndLengths
 {
 	CGImageRef plate = [self examplePlate];
@@ -2508,8 +2509,16 @@
 	XCTAssertEqualObjects(strict.parameters[NFKMLXDetectionParameterKey.confidenceThreshold], @0.6);
 	NFKModelDescriptor *yolo = [NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"yolo"];
 	XCTAssertEqualObjects([yolo optionWithKey:NFKMLXDetectionParameterKey.overlapThreshold].defaultValue, @0.7);
+	NFKInferenceRequest *spans = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"unused" }
+															 parameters:@{ NFKMLXVoiceActivityParameterKey.exitThreshold: @0.3,
+																		   NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds: @0.5,
+																		   NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds: @0.3,
+																		   NFKMLXVoiceActivityParameterKey.speechPadSeconds: @0.1 }];
+	XCTAssertEqualObjects(spans.parameters[NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds], @0.3);
 	NFKModelDescriptor *silero = [NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"silero-vad"];
 	XCTAssertNotNil([silero optionWithKey:NFKMLXVoiceActivityParameterKey.speechThreshold]);
+	XCTAssertEqualObjects([silero optionWithKey:NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds].defaultValue, @0.25);
+	XCTAssertEqualObjects([silero optionWithKey:NFKMLXVoiceActivityParameterKey.speechPadSeconds].defaultValue, @0.03);
 	NFKModelDescriptor *trocr = [NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"trocr-base-printed"];
 	XCTAssertEqualObjects([trocr optionWithKey:NFKParameterMaxTokens].defaultValue, @64);
 }

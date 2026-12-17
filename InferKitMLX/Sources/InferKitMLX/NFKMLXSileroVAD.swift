@@ -225,24 +225,35 @@ public final class NFKMLXSileroVADNet: Module {
     /// Resampling preserves duration, so the seconds are the caller's. The last chunk is zero-padded to a
     /// whole chunk, and a span open there ends at the clip's end. A nil `threshold` is the configuration's.
     func detect(_ samples: [Float], sampleRate: Int, threshold: Float? = nil) -> [NFKAudioSegment] {
+        detect(samples, sampleRate: sampleRate, timing: spanTiming(threshold: threshold ?? configuration.threshold))
+    }
+
+    /// ``detect(_:sampleRate:threshold:)`` with spans formed under `timing`.
+    func detect(_ samples: [Float], sampleRate: Int, timing: NFKMLXSpeechSpans.Timing) -> [NFKAudioSegment] {
         let rate = configuration.sampleRate
         let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: rate)
         let probabilities = speechProbabilities(matched, sampleRate: rate)
         return NFKMLXSpeechSpans.hysteresis(probabilities, chunkSamples: configuration.numSamples,
-                                            audioSamples: matched.count, sampleRate: rate,
-                                            timing: spanTiming(threshold: threshold ?? configuration.threshold),
+                                            audioSamples: matched.count, sampleRate: rate, timing: timing,
                                             duration: Double(samples.count) / Double(sampleRate))
     }
 
     /// The reference's span timing at a speech threshold, in samples at the model's rate.
     func spanTiming(threshold: Float) -> NFKMLXSpeechSpans.Timing {
-        let rate = Double(configuration.sampleRate)
+        configuration.spanTiming(threshold: threshold)
+    }
+}
+
+extension NFKMLXSileroVADConfiguration {
+    /// The reference's span timing at a speech threshold, in samples at the model's rate.
+    func spanTiming(threshold: Float) -> NFKMLXSpeechSpans.Timing {
+        let rate = Double(sampleRate)
         return NFKMLXSpeechSpans.Timing(
             threshold: threshold,
-            exitThreshold: configuration.exitThreshold ?? max(threshold - 0.15, 0.01),
-            minimumSpeechSamples: rate * configuration.minimumSpeechSeconds,
-            minimumSilenceSamples: rate * configuration.minimumSilenceSeconds,
-            padSamples: rate * configuration.speechPadSeconds)
+            exitThreshold: exitThreshold ?? max(threshold - 0.15, 0.01),
+            minimumSpeechSamples: rate * minimumSpeechSeconds,
+            minimumSilenceSamples: rate * minimumSilenceSeconds,
+            padSamples: rate * speechPadSeconds)
     }
 }
 
@@ -288,7 +299,8 @@ private final class NFKSileroVADHolder: @unchecked Sendable {
 
 /// Silero voice activity detection as an InferKit backend. Reads `NFKInputAudio`; returns speech spans
 /// under `NFKOutputSegments`. A request sets the speech threshold under
-/// ``NFKMLXVoiceActivityParameterKey/speechThreshold``.
+/// ``NFKMLXVoiceActivityParameterKey/speechThreshold``, and the exit threshold, minimum speech, minimum
+/// silence, and padding the spans are formed with under the other ``NFKMLXVoiceActivityParameterKey`` keys.
 @objc(NFKMLXSileroVADBackend)
 public final class NFKMLXSileroVADBackend: NSObject, NFKInferenceBackend {
 
@@ -305,7 +317,11 @@ public final class NFKMLXSileroVADBackend: NSObject, NFKInferenceBackend {
     @objc public var backendIdentifier: String { identifier }
 
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
-    @objc public var supportedParameterKeys: Set<String> { [NFKMLXVoiceActivityParameterKey.speechThreshold] }
+    @objc public var supportedParameterKeys: Set<String> {
+        [NFKMLXVoiceActivityParameterKey.speechThreshold, NFKMLXVoiceActivityParameterKey.exitThreshold,
+         NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds, NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds,
+         NFKMLXVoiceActivityParameterKey.speechPadSeconds]
+    }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio] }
@@ -318,10 +334,31 @@ public final class NFKMLXSileroVADBackend: NSObject, NFKInferenceBackend {
         guard let (samples, sampleRate) = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
-        let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXVoiceActivityParameterKey.speechThreshold,
-                                                              default: holder.net.configuration.threshold)
-        let segments = holder.net.detect(samples, sampleRate: sampleRate, threshold: threshold)
+        let timing = Self.spanTiming(request, configuration: holder.net.configuration)
+        let segments = holder.net.detect(samples, sampleRate: sampleRate, timing: timing)
         return NFKInferenceResult(outputs: [NFKOutputSegments: segments])
+    }
+
+    /// The span timing for `request`: each option the request sets in place of the configuration's value.
+    /// A negative duration counts as 0.
+    static func spanTiming(_ request: NFKInferenceRequest,
+                           configuration: NFKMLXSileroVADConfiguration) -> NFKMLXSpeechSpans.Timing {
+        var configuration = configuration
+        func seconds(_ key: String, _ fallback: Double) -> Double {
+            max(NFKMLXGenerationBackend.number(request, key)?.doubleValue ?? fallback, 0)
+        }
+        if let exit = NFKMLXGenerationBackend.number(request, NFKMLXVoiceActivityParameterKey.exitThreshold) {
+            configuration.exitThreshold = exit.floatValue
+        }
+        configuration.minimumSpeechSeconds = seconds(NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds,
+                                                     configuration.minimumSpeechSeconds)
+        configuration.minimumSilenceSeconds = seconds(NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds,
+                                                      configuration.minimumSilenceSeconds)
+        configuration.speechPadSeconds = seconds(NFKMLXVoiceActivityParameterKey.speechPadSeconds,
+                                                 configuration.speechPadSeconds)
+        let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXVoiceActivityParameterKey.speechThreshold,
+                                                              default: configuration.threshold)
+        return configuration.spanTiming(threshold: threshold)
     }
 
     @objc(submitInferenceJobForRequest:)

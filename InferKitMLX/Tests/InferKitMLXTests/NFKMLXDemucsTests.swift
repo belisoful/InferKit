@@ -185,6 +185,80 @@ final class NFKMLXDemucsTests: XCTestCase {
         }
     }
 
+    // `apply_model` at `split=True` and `shifts=2` against the v2 reference, run with the scripted network
+    // above at a rate of 400 (`max_shift` 200) and its `random.randint` replaced by the listed draws. Each
+    // segment draws its own two shifts, in order.
+    func testShiftedSegmentsAverageAsTheV2ReferencesApplyModel() throws {
+        try requireMLXRuntime()
+        let cases: [(length: Int, extra: Int, draws: [Int], values: [Float])] = [
+            (2500, 11, [37, 200, 0, 150, 91, 3, 120, 64],
+             [0.570960, 0.604843, 3.301600, 3.823845, 4.527727, 4.523248,
+              1.040959, 1.044660, 3.277978, 2.931683, 1.421942, 1.399683]),
+            (700, 6, [0, 199], [0.587875, 0.621589, 2.610025, 1.314205, 6.659739, 6.642979,
+                                1.099217, 1.102834, 1.792906, 1.876695, 2.822376, 2.821099]),
+            (180, 0, [200, 5], [-0.248905, -0.221023, 1.270630, 1.762061, 1.558868, 1.543034,
+                                0.791793, 0.792495, 0.205687, -0.092887, 0.820002, 0.831505]),
+        ]
+        for testCase in cases {
+            let length = testCase.length
+            let mix: [[Float]] = [(0 ..< length).map { Float(sin(0.013 * Double($0))) },
+                                  (0 ..< length).map { Float(0.5 * cos(0.031 * Double($0)) + 0.2) }]
+            var taken = 0
+            let shifts = NFKMLXDemucsShifts(count: 2, sampleRate: 400, scope: .eachSegment) { maximum in
+                XCTAssertEqual(maximum, 200)
+                defer { taken += 1 }
+                return testCase.draws[taken]
+            }
+            let stems = NFKMLXDemucsTrack.separate(mix, sources: 2, segment: 1000, validLength: { $0 + testCase.extra },
+                                                   shifts: shifts) { x in
+                let position = MLXArray((0 ..< x.dim(1)).map { Float($0) * 0.01 })
+                return stacked([x + position, (x + position) * 2], axis: 0)
+            }
+            XCTAssertEqual(taken, testCase.draws.count, "length \(length)")
+            let picks = [0, 1, length / 3, length / 2, length - 2, length - 1]
+            let actual = picks.map { stems.samples[(1 * 2 + 0) * length + $0] }
+                + picks.map { stems.samples[(0 * 2 + 1) * length + $0] }
+            for (value, expected) in zip(actual, testCase.values) {
+                XCTAssertEqual(value, expected, accuracy: 2e-5, "length \(length)")
+            }
+        }
+    }
+
+    // A request's shift count reaches the separation: the stems are those of the track averaged over the
+    // drawn shifts, which differ from the unshifted separation. A rate of 64 keeps the shifts to 32 samples.
+    func testTheShiftsParameterAveragesShiftedSeparations() throws {
+        try requireMLXRuntime()
+        var configuration = Self.singleRecurrentLayerConfiguration()
+        configuration.sampleRate = 64
+        let (wave, channels) = try Self.stereoWave(frames: 32, sampleRate: 64)
+        let net = NFKMLXDemucs.makeNet(configuration)
+        let draws = [5, 30]
+        var taken = 0
+        let backend = NFKMLXDemucsBackend(net: net) { _ in
+            defer { taken += 1 }
+            return draws[taken]
+        }
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave], parameters: [NFKMLXDemucsParameterKey.shifts: 2])
+        let result = try backend.runInference(for: request)
+        XCTAssertEqual(taken, 2)
+
+        var replayed = 0
+        let shifts = NFKMLXDemucsShifts(count: 2, maximum: 32, scope: .eachSegment) { _ in
+            defer { replayed += 1 }
+            return draws[replayed]
+        }
+        let shifted = NFKMLXDemucsBackend.separate(channels, net: net, shifts: shifts)
+        let unshifted = NFKMLXDemucsBackend.separate(channels, net: net)
+        XCTAssertGreaterThan(zip(shifted.samples, unshifted.samples).map { abs($0 - $1) }.max() ?? 0, 1e-4)
+        for (index, name) in ["drums", "bass", "other", "vocals"].enumerated() {
+            let stem = try XCTUnwrap(result.output(forKey: name) as? NFKAudioAsset, "\(name) stem")
+            let url = try XCTUnwrap(stem.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let written = try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
+            XCTAssertLessThan(Self.worstDifference(written, shifted.interleaved(source: index)), 2.0 / 32767, name)
+        }
+    }
+
     // The triangular weight rises to 1 at the middle of a segment and falls back, as `apply_model` builds it.
     func testTheSegmentWeightIsTheReferencesTriangle() {
         let third = Float(1) / 3, twoThirds = Float(2) / 3

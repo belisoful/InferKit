@@ -78,6 +78,59 @@ final class NFKMLXVoiceRestoreTests: XCTestCase {
         }
     }
 
+    // `inference_long.py`'s last step divides the restored audio by its largest magnitude, and by 1e-6 when
+    // that is smaller.
+    func testPeakNormalizationDividesByTheLargestMagnitude() {
+        let cases: [(samples: [Float], expected: [Float])] = [
+            ([0.2, -0.5, 0.25], [0.4, -1, 0.5]),
+            ([1.5, -3, 0], [0.5, -1, 0]),
+            ([1e-7, -2e-7], [0.1, -0.2]),
+            ([0, 0], [0, 0]),
+        ]
+        for testCase in cases {
+            let normalized = NFKMLXVoiceRestoreWindows.peakNormalized(testCase.samples)
+            XCTAssertEqual(normalized.count, testCase.expected.count)
+            for (value, expected) in zip(normalized, testCase.expected) {
+                XCTAssertEqual(value, expected, accuracy: 1e-6, "\(testCase.samples)")
+            }
+        }
+    }
+
+    // A request that sets the peak normalization gets the restored audio scaled to a peak of 1, as
+    // `inference_long.py` writes it. The same draw restored without it keeps the restoration's own level.
+    func testThePeakNormalizationParameterScalesTheRestoredAudio() throws {
+        try requireMLXRuntime()
+        let backend = Self.tinyBackend()
+        let wave = NFKMLXWaveFile.data(samples: (0 ..< 1200).map { 0.3 * sinf(Float($0) * 0.07) }, sampleRate: 24000)
+        let input = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave],
+                                          parameters: [NFKMLXVoiceRestoreParameterKey.normalizesPeak: true])
+        NFKMLXRandom.seed(11)
+        let result = try backend.runInference(for: request)
+        NFKMLXRandom.seed(11)
+        let restored = backend.restore(input)
+
+        let peak = restored.reduce(0) { max($0, abs($1)) }
+        XCTAssertGreaterThan(abs(peak - 1), 1e-3, "the restoration's own level is not a peak of 1")
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let written = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples
+        XCTAssertEqual(written.count, restored.count)
+        let worst = zip(written, restored).map { abs($0 - $1 / peak) }.max() ?? .infinity
+        XCTAssertLessThan(worst, 2.0 / 32767)
+    }
+
+    /// A backend at a size a test can run: a two-block transformer, a two-stage vocoder, and two sampler steps.
+    static func tinyBackend() -> NFKMLXVoiceRestoreBackend {
+        let net = NFKMLXVoiceRestoreFactory.makeNet(NFKMLXVoiceRestoreConfiguration(dim: 16, depth: 2, heads: 1, dimHead: 8,
+                                                                                     maxSeqLen: 64, numRegisters: 2))
+        let vocoder = NFKMLXBigVGANFactory.makeNet(NFKMLXBigVGANConfiguration(upsampleRates: [16, 16], upsampleKernels: [32, 32],
+                                                                              initialChannel: 8, resblockKernels: [3],
+                                                                              resblockDilations: [[1]]))
+        return NFKMLXVoiceRestoreBackend(net: net, vocoder: vocoder, identifier: "voicerestore", steps: 2, cfgStrength: 0.5)
+    }
+
     // The released settings: 5 s windows at 24 kHz, half of each shared with the next.
     func testTheWindowsAreTheScriptsDefaults() {
         XCTAssertEqual(NFKMLXVoiceRestoreWindows.windowSamples, 120_000)

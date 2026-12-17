@@ -6698,7 +6698,16 @@
         "url" : "https://github.com/facebookresearch/demucs/blob/main/LICENSE"
       },
       "options" : [
-
+        {
+          "default" : 0,
+          "help" : "The random time shifts of up to half a second averaged. Each shift runs the network once more, and the result varies from run to run. At 0 the network runs once and the result repeats.",
+          "key" : "NFKMLXParameterDemucsShifts",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Shifts"
+        }
       ],
       "outputModalities" : [
         "audio"
@@ -21287,7 +21296,16 @@
         "url" : "https://github.com/facebookresearch/demucs/blob/main/LICENSE"
       },
       "options" : [
-
+        {
+          "default" : 0,
+          "help" : "The random time shifts of up to half a second averaged. Each shift runs the network once more, and the result varies from run to run. At 0 the network runs once and the result repeats.",
+          "key" : "NFKMLXParameterDemucsShifts",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Shifts"
+        }
       ],
       "outputModalities" : [
         "audio"
@@ -21405,7 +21423,16 @@
         "url" : "https://github.com/facebookresearch/demucs/blob/main/LICENSE"
       },
       "options" : [
-
+        {
+          "default" : 0,
+          "help" : "The random time shifts of up to half a second averaged. Each shift runs the network once more, and the result varies from run to run. At 0 the network runs once and the result repeats.",
+          "key" : "NFKMLXParameterDemucsShifts",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Shifts"
+        }
       ],
       "outputModalities" : [
         "audio"
@@ -73009,6 +73036,46 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Speech threshold"
+        },
+        {
+          "help" : "The speech probability under which a frame counts as silence inside a span. Unset, it is 0.15 under the speech threshold.",
+          "key" : "NFKMLXParameterVoiceActivityExitThreshold",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Exit threshold"
+        },
+        {
+          "default" : 0.25,
+          "help" : "The seconds a span must exceed to be kept.",
+          "key" : "NFKMLXParameterVoiceActivityMinimumSpeechSeconds",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Minimum speech"
+        },
+        {
+          "default" : 0.10000000000000001,
+          "help" : "The seconds of silence that end a span. A shorter silence stays inside it.",
+          "key" : "NFKMLXParameterVoiceActivityMinimumSilenceSeconds",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Minimum silence"
+        },
+        {
+          "default" : 0.029999999999999999,
+          "help" : "The seconds each span grows by on both sides.",
+          "key" : "NFKMLXParameterVoiceActivitySpeechPadSeconds",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.01,
+          "title" : "Padding"
         }
       ],
       "outputModalities" : [
@@ -89775,7 +89842,14 @@
         "url" : "https://huggingface.co/jadechoghari/VoiceRestore/blob/main/LICENSE"
       },
       "options" : [
-
+        {
+          "default" : false,
+          "help" : "Scales the restored audio to a peak of 1, as the reference's long-form script writes it. Off keeps the restoration's own level.",
+          "key" : "NFKMLXParameterVoiceRestoreNormalizesPeak",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Normalize peak"
+        }
       ],
       "outputModalities" : [
         "audio"

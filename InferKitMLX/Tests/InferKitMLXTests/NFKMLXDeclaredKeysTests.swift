@@ -104,11 +104,26 @@ final class NFKMLXDeclaredKeysTests: XCTestCase {
         XCTAssertEqual(backend.supportedInputKeys?.contains(NFKInputImage), true)
     }
 
-    // A backend that reads one input and one parameter declares exactly those.
-    func testAnAudioBackendDeclaresItsAudioInputAndItsThreshold() throws {
+    // A backend that reads one input and its span options declares exactly those.
+    func testAnAudioBackendDeclaresItsAudioInputAndItsSpanOptions() throws {
         try requireMLXRuntime()
         let backend = try NFKMLXSileroVAD.backend(weightsURL: nil)
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputAudio])
-        XCTAssertEqual(backend.supportedParameterKeys, [NFKMLXVoiceActivityParameterKey.speechThreshold])
+        XCTAssertEqual(backend.supportedParameterKeys,
+                       [NFKMLXVoiceActivityParameterKey.speechThreshold, NFKMLXVoiceActivityParameterKey.exitThreshold,
+                        NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds,
+                        NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds,
+                        NFKMLXVoiceActivityParameterKey.speechPadSeconds])
+    }
+
+    // The source separators declare their shift count, and VoiceRestore its peak normalization.
+    func testTheAudioRestorersDeclareTheirOptions() throws {
+        try requireMLXRuntime()
+        let demucs = NFKMLXDemucsBackend(net: NFKMLXDemucs.makeNet(NFKMLXDemucsTests.tinyConfiguration()))
+        XCTAssertEqual(demucs.supportedParameterKeys, [NFKMLXDemucsParameterKey.shifts])
+        let htDemucs = NFKMLXHTDemucsBackend(net: NFKMLXHTDemucs.makeNet(NFKMLXHTDemucsTests.segmentedConfiguration()))
+        XCTAssertEqual(htDemucs.supportedParameterKeys, [NFKMLXDemucsParameterKey.shifts])
+        let restorer = NFKMLXVoiceRestoreTests.tinyBackend()
+        XCTAssertEqual(restorer.supportedParameterKeys, [NFKMLXVoiceRestoreParameterKey.normalizesPeak])
     }
 }

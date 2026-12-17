@@ -414,7 +414,7 @@ extension NFKMLXCatalogAudio {
               tasks: [NFKModelTaskVoiceActivityDetection],
               inputs: [audioInput("A WAV recording.")],
               outputs: [speechSpans],
-              parameters: [speechThreshold],
+              parameters: [speechThreshold] + speechSpanOptions,
               license: .mit(url: "https://github.com/snakers4/silero-vad/blob/master/LICENSE"),
               release: "v6",
               source: urlSource("https://raw.githubusercontent.com/snakers4/silero-vad/master/src/silero_vad/data/silero_vad.jit",
@@ -441,6 +441,20 @@ extension NFKMLXCatalogAudio {
         .option(NFKMLXVoiceActivityParameterKey.speechThreshold, kind: NFKModelOptionKindNumber, title: "Speech threshold",
                 help: "The speech probability a frame must reach to count as speech. Consecutive such frames form one span.",
                 defaultValue: 0.5, minimum: 0, maximum: 1, step: 0.05)
+    }
+
+    /// The options Silero VAD forms spans with, at `get_speech_timestamps`' defaults.
+    static var speechSpanOptions: [NFKModelOption] {
+        [.option(NFKMLXVoiceActivityParameterKey.exitThreshold, kind: NFKModelOptionKindNumber, title: "Exit threshold",
+                 help: "The speech probability under which a frame counts as silence inside a span. Unset, it is 0.15 under the speech threshold.",
+                 minimum: 0, maximum: 1, step: 0.05),
+         .option(NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds, kind: NFKModelOptionKindNumber, title: "Minimum speech",
+                 help: "The seconds a span must exceed to be kept.", defaultValue: 0.25, minimum: 0, step: 0.05),
+         .option(NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds, kind: NFKModelOptionKindNumber, title: "Minimum silence",
+                 help: "The seconds of silence that end a span. A shorter silence stays inside it.", defaultValue: 0.1,
+                 minimum: 0, step: 0.05),
+         .option(NFKMLXVoiceActivityParameterKey.speechPadSeconds, kind: NFKModelOptionKindNumber, title: "Padding",
+                 help: "The seconds each span grows by on both sides.", defaultValue: 0.03, minimum: 0, step: 0.01)]
     }
 
     static var audioTagger: NFKMLXCatalogEntry {
@@ -473,6 +487,7 @@ extension NFKMLXCatalogAudio {
                      tasks: [NFKModelTaskSourceSeparation],
                      inputs: [audioInput("A WAV recording of music. The backend resamples it to 44.1 kHz.")],
                      outputs: stemOutputs(Array(configuration.stemNames.prefix(configuration.stems))),
+                     parameters: [demucsShifts],
                      license: demucsLicense,
                      release: "demucs-e07c671f",
                      source: urlSource("https://dl.fbaipublicfiles.com/demucs/v3.0/demucs-e07c671f.th", requiresConversion: false))
@@ -490,10 +505,18 @@ extension NFKMLXCatalogAudio {
                          tasks: [NFKModelTaskSourceSeparation],
                          inputs: [audioInput("A WAV recording of music. The backend resamples it to 44.1 kHz.")],
                          outputs: stemOutputs(stems),
+                         parameters: [demucsShifts],
                          license: demucsLicense,
                          release: sixStems ? "htdemucs_6s" : "htdemucs",
                          source: urlSource(htDemucsURL(variant), requiresConversion: false))
         }
+    }
+
+    /// The random time shifts the Demucs separators average.
+    static var demucsShifts: NFKModelOption {
+        .option(NFKMLXDemucsParameterKey.shifts, kind: NFKModelOptionKindInteger, title: "Shifts",
+                help: "The random time shifts of up to half a second averaged. Each shift runs the network once more, and the result varies from run to run. At 0 the network runs once and the result repeats.",
+                defaultValue: 0, minimum: 0, step: 1)
     }
 
     static var convTasNet: NFKMLXCatalogEntry {
@@ -668,6 +691,10 @@ extension NFKMLXCatalogAudio {
               tasks: [NFKModelTaskSpeechEnhancement],
               inputs: [audioInput("A WAV recording of degraded speech. The backend resamples it to 24 kHz.")],
               outputs: [enhancedAudio],
+              parameters: [.option(NFKMLXVoiceRestoreParameterKey.normalizesPeak, kind: NFKModelOptionKindBoolean,
+                                   title: "Normalize peak",
+                                   help: "Scales the restored audio to a peak of 1, as the reference's long-form script writes it. Off keeps the restoration's own level.",
+                                   defaultValue: false)],
               license: .mit(url: "https://huggingface.co/jadechoghari/VoiceRestore/blob/main/LICENSE",
                             note: "The vocoder, bigvgan_generator.pt from nvidia/bigvgan_v2_24khz_100band_256x, is MIT too."),
               release: "voicerestore",

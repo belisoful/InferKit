@@ -30,8 +30,15 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     44.1 kHz) start every three quarters of a segment. Each runs at `validLength` with the track's own
     samples on both sides and zeros past its ends (`TensorChunk.padded`), is center-trimmed to the chunk,
     and is summed under the triangular weight `[1 … segment/2, segment − segment/2 … 1] / max`.
-  - The reference command line's default random shift of up to half a second (`shifts=1`) is not applied,
-    so a separation is repeatable.
+  - Random time shifts are opt-in under `NFKMLXDemucsParameterKey.shifts` (default 0, so a separation
+    repeats; v2's `--shifts` defaults to 0 as well, v4's to 1). `NFKMLXDemucsShifts` follows each
+    `apply_model`: `max_shift = int(0.5 · samplerate)`, the span padded by it on both sides from the track,
+    each pass reading `length + max_shift − d` samples from a drawn `d` and keeping its output from
+    `max_shift − d`, the passes averaged. v2 (`.eachSegment`) shifts inside each segment; v4
+    (`.wholeTrack`, HT Demucs) shifts the whole track and splits each pass, and each model of a bag draws
+    its own shifts. Tested against both references with scripted networks and replaced `random.randint`
+    draws (`testShiftedSegmentsAverageAsTheV2ReferencesApplyModel`,
+    `testShiftedPassesAverageAsTheV4ReferencesApplyModel`, a bag included, to 2e-5).
   - Tested against the reference's `apply_model` and standardization run with a scripted network
     (`testATrackSeparatesAsTheReferencesApplyModel`: three track lengths, including one shorter than a
     segment, to 2e-5).

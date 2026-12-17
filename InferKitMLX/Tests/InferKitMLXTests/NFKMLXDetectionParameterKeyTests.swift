@@ -125,7 +125,7 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
         let clip = try toneClip()
         let key = NFKMLXVoiceActivityParameterKey.speechThreshold
         for backend in [try NFKMLXSileroVAD.backend(weightsURL: nil), try NFKMLXVAD.backend(weightsURL: nil)] {
-            XCTAssertEqual(backend.supportedParameterKeys, [key], backend.backendIdentifier)
+            XCTAssertEqual(backend.supportedParameterKeys?.contains(key), true, backend.backendIdentifier)
             func spans(_ threshold: Double) throws -> [NFKAudioSegment] {
                 let request = NFKInferenceRequest(inputs: [NFKInputAudio: clip], parameters: [key: threshold])
                 return try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputSegments) as? [NFKAudioSegment])
@@ -135,6 +135,20 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
             XCTAssertEqual(everything.first?.endSeconds ?? 0, 1, accuracy: 0.05, backend.backendIdentifier)
             XCTAssertEqual(try spans(1.01).count, 0, "no frame is speech above 1: \(backend.backendIdentifier)")
         }
+    }
+
+    // At threshold 0 every chunk is speech, which one span covers. A minimum speech length past the clip's
+    // drops that span.
+    func testTheMinimumSpeechLengthDropsAShorterSpan() throws {
+        try requireMLXRuntime()
+        NFKMLXRandom.seed(34)
+        let clip = try toneClip()
+        let backend = try NFKMLXSileroVAD.backend(weightsURL: nil)
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: clip],
+                                          parameters: [NFKMLXVoiceActivityParameterKey.speechThreshold: 0,
+                                                       NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds: 1.5])
+        let spans = try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputSegments) as? [NFKAudioSegment])
+        XCTAssertEqual(spans.count, 0)
     }
 
     // MARK: Output length
@@ -171,6 +185,11 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
         for name in [NFKMLXSileroVAD.modelName, NFKMLXVAD.modelName] {
             XCTAssertTrue(try parameterKeys(name).contains(NFKMLXVoiceActivityParameterKey.speechThreshold), name)
         }
+        XCTAssertEqual(try parameterKeys(NFKMLXSileroVAD.modelName),
+                       [NFKMLXVoiceActivityParameterKey.speechThreshold, NFKMLXVoiceActivityParameterKey.exitThreshold,
+                        NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds,
+                        NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds,
+                        NFKMLXVoiceActivityParameterKey.speechPadSeconds])
         for name in ["trocr-base-printed", "sa2va-1b"] {
             XCTAssertTrue(try parameterKeys(name).contains(NFKParameterMaxTokens), name)
         }

@@ -680,7 +680,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `.jit` too. The parity oracle (`run_reference.py silero_vad`, llm env, needs `silero-vad`+`torchaudio`)
   streams the JIT chunk by chunk. Resampled to 16 kHz through `NFKMLXAudioRate.matched`. The last
   chunk is zero-padded to 512 samples, so a span that reaches it ends at the clip's duration, as the
-  reference's `get_speech_timestamps` sets the last end to `audio_length_samples`.
+  reference's `get_speech_timestamps` sets the last end to `audio_length_samples`. A clip request sets
+  the span options under `NFKMLXVoiceActivityParameterKey` (`speechThreshold`, `exitThreshold`,
+  `minimumSpeechSeconds`, `minimumSilenceSeconds`, `speechPadSeconds`), each replacing its
+  configuration value for that request (`NFKMLXSileroVADBackend.spanTiming(_:configuration:)`); the
+  catalog lists all five. A live stream forms no spans and reads the speech threshold alone.
   **Customization is a HEAD RETARGET of the decoder and it ships** (`NFKMLXSileroVADTraining.swift`),
   following snakers4's own `tuning/` at v6.2.1: `NFKMLXSileroVAD.network(weightsURL:)` builds the net,
   `NFKMLXSileroVADTrainable` picks `.decoder` (the STFT and encoder frozen, as `tune.py` freezes them)

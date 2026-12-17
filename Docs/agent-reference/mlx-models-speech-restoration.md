@@ -314,8 +314,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   - 5 s windows (120,000 samples) starting every half window (`--overlap` 0.5), the last padded with zeros.
   - Each window's restored samples fade in and out over the shorter of a quarter window and one step
     (`torch.linspace`), and the weighted sum is divided by the summed weights, then cut to the clip.
-  - Each window draws its own initial noise. The script then scales the result to a peak of 1; the
-    backend does not, so a long clip keeps the level a short one restores at.
+  - Each window draws its own initial noise. The script then scales the result to a peak of 1
+    (`peakNormalized`, `max(|x|.max, 1e-6)`). The backend does that only under
+    `NFKMLXVoiceRestoreParameterKey.normalizesPeak` (default off), so by default a long clip keeps the
+    level a short one restores at.
   - A clip within 2,000 frames runs in one pass, as the reference's `forward` runs it.
   - Tested against the reference's two functions with a scripted restore (three lengths, windows, and
     overlaps, to 1e-5).

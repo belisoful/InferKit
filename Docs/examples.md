@@ -2824,9 +2824,11 @@ checkpoint fits only its own size.
 
 The detectors read their score threshold under `NFKMLXDetectionParameterKey.confidenceThreshold`, and
 the ones that run non-max suppression (YOLOv8, YOLOv9, YOLO11, YOLO12, RetinaFace) their overlap under
-`.overlapThreshold`. The voice activity detectors read `NFKMLXVoiceActivityParameterKey.speechThreshold`,
-and TrOCR and Sa2VA read their output length under `NFKParameterMaxTokens`. Each applies to one request,
-and the catalog declares each as an option at the model's default.
+`.overlapThreshold`. The voice activity detectors read `NFKMLXVoiceActivityParameterKey.speechThreshold`.
+Silero VAD also reads the options it forms spans with, as `get_speech_timestamps` does: `.exitThreshold`,
+`.minimumSpeechSeconds`, `.minimumSilenceSeconds`, and `.speechPadSeconds`. TrOCR and Sa2VA read their
+output length under `NFKParameterMaxTokens`. Each applies to one request, and the catalog declares each as
+an option at the model's default.
 
 ```swift
 let confident = NFKInferenceRequest(inputs: [NFKInputImage: photo],
@@ -2835,6 +2837,11 @@ let confident = NFKInferenceRequest(inputs: [NFKInputImage: photo],
 let boxes = try detector.runInference(for: confident).detections ?? []
 let speech = NFKInferenceRequest(inputs: [NFKInputAudio: clip],
                                  parameters: [NFKMLXVoiceActivityParameterKey.speechThreshold: 0.7])
+let spans = NFKInferenceRequest(inputs: [NFKInputAudio: clip],
+                                parameters: [NFKMLXVoiceActivityParameterKey.exitThreshold: 0.3,
+                                             NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds: 0.5,
+                                             NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds: 0.3,
+                                             NFKMLXVoiceActivityParameterKey.speechPadSeconds: 0.1])
 let longLine = NFKInferenceRequest(inputs: [NFKInputImage: lineCrop], parameters: [NFKParameterMaxTokens: 128])
 ```
 

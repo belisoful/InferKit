@@ -974,22 +974,38 @@ public extension NFKMLXHTDemucs {
 
 // MARK: Backend
 
-/// Reads audio under `NFKInputAudio` and returns one `NFKAudioAsset` per stem, under its name.
+/// One model of a Hybrid Transformer Demucs bag: its forward and its weight for each source.
+struct NFKMLXHTDemucsModel {
+    let forward: (MLXArray) -> MLXArray
+    let weights: [Float]
+}
+
+/// Reads audio under `NFKInputAudio` and returns one `NFKAudioAsset` per stem, under its name. A request
+/// sets the random time shifts averaged under ``NFKMLXDemucsParameterKey/shifts``.
 @objc(NFKMLXHTDemucsBackend)
 public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
 
     private let configuration: NFKMLXHTDemucsConfiguration
     /// One forward over `[channels, trainingSamples]`, returning `[sources, channels, trainingSamples]`.
     private let forward: (MLXArray) -> MLXArray
+    /// The bag's models, each a forward and its weight per source. A single network is one model of weight 1.
+    private let models: [NFKMLXHTDemucsModel]
+    /// Draws one random time shift in `0 ... maximum`.
+    private let shiftDraw: (Int) -> Int
     private let identifier: String
     private let outputDirectory: URL
     private let stemNames: [String]
 
     init(net: NFKMLXHTDemucsNet, identifier: String = "htdemucs",
          stemNames: [String] = NFKMLXHTDemucsConfiguration.stemNames,
-         outputDirectory: URL = FileManager.default.temporaryDirectory) {
+         outputDirectory: URL = FileManager.default.temporaryDirectory,
+         shiftDraw: @escaping (Int) -> Int = { Int.random(in: 0 ... $0) }) {
+        self.shiftDraw = shiftDraw
         configuration = net.configuration
-        forward = { net.separate($0, padsToTrainingSegment: false) }
+        let separate = { (mix: MLXArray) in net.separate(mix, padsToTrainingSegment: false) }
+        forward = separate
+        models = [NFKMLXHTDemucsModel(forward: separate,
+                                      weights: [Float](repeating: 1, count: net.configuration.sources))]
         self.identifier = identifier
         self.stemNames = stemNames
         self.outputDirectory = outputDirectory
@@ -998,9 +1014,14 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
 
     init(bag: NFKMLXHTDemucsBag, identifier: String = "htdemucs-ft",
          stemNames: [String] = NFKMLXHTDemucsConfiguration.stemNames,
-         outputDirectory: URL = FileManager.default.temporaryDirectory) {
+         outputDirectory: URL = FileManager.default.temporaryDirectory,
+         shiftDraw: @escaping (Int) -> Int = { Int.random(in: 0 ... $0) }) {
+        self.shiftDraw = shiftDraw
         configuration = bag.configuration
         forward = { bag.separate($0, padsToTrainingSegment: false) }
+        models = zip(bag.nets, bag.weights).map { net, weights in
+            NFKMLXHTDemucsModel(forward: { net.separate($0, padsToTrainingSegment: false) }, weights: weights)
+        }
         self.identifier = identifier
         self.stemNames = stemNames
         self.outputDirectory = outputDirectory
@@ -1011,7 +1032,7 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
     @objc public var backendIdentifier: String { identifier }
 
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
-    @objc public var supportedParameterKeys: Set<String> { [] }
+    @objc public var supportedParameterKeys: Set<String> { [NFKMLXDemucsParameterKey.shifts] }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio] }
@@ -1032,7 +1053,11 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
         // frequency bin, which separates cleanly into the wrong stems.
         let modelRate = configuration.sampleRate
         let matched = source.map { NFKMLXAudioRate.matched($0, from: file.sampleRate, to: modelRate) }
-        let stems = Self.separate(matched, configuration: configuration, forward: forward)
+        let shifts = NFKMLXDemucsShifts(count: NFKMLXDemucsShifts.count(request), sampleRate: modelRate,
+                                        scope: .wholeTrack, draw: shiftDraw)
+        let stems = shifts.count == 0
+            ? Self.separate(matched, configuration: configuration, forward: forward)
+            : Self.separate(matched, configuration: configuration, models: models, shifts: shifts)
 
         var outputs: [String: Any] = [:]
         let length = stems.length
@@ -1057,6 +1082,38 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
         let segment = configuration.trainingSamples
         return NFKMLXDemucsTrack.separate(channels, sources: configuration.sources, segment: segment,
                                           validLength: { _ in segment }, forward: forward)
+    }
+
+    /// The reference's `separate` with random time shifts. Each model of the bag separates the track over
+    /// its own shifted passes, as `apply_model` runs a bag, and each stem is the mean of the models'
+    /// estimates under their weights for it.
+    static func separate(_ channels: [[Float]], configuration: NFKMLXHTDemucsConfiguration,
+                         models: [NFKMLXHTDemucsModel], shifts: NFKMLXDemucsShifts) -> NFKMLXDemucsStems {
+        let segment = configuration.trainingSamples
+        let sources = configuration.sources
+        return NFKMLXDemucsTrack.standardizing(channels, sources: sources) { mix in
+            let stemLength = mix.count * (mix.first?.count ?? 0)
+            var total = [Float](repeating: 0, count: sources * stemLength)
+            var totalWeight = [Float](repeating: 0, count: sources)
+            for model in models {
+                let estimate = NFKMLXDemucsTrack.applied(mix, sources: sources, segment: segment,
+                                                         validLength: { _ in segment }, shifts: shifts,
+                                                         forward: model.forward)
+                for source in 0 ..< sources {
+                    let weight = model.weights[source]
+                    totalWeight[source] += weight
+                    for index in (source * stemLength) ..< ((source + 1) * stemLength) {
+                        total[index] += weight * estimate[index]
+                    }
+                }
+            }
+            for source in 0 ..< sources {
+                for index in (source * stemLength) ..< ((source + 1) * stemLength) {
+                    total[index] /= totalWeight[source]
+                }
+            }
+            return total
+        }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {

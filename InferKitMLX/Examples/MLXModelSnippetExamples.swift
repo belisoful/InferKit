@@ -43,6 +43,14 @@ final class MLXModelSnippetExamples: XCTestCase {
         let speech = NFKInferenceRequest(inputs: [NFKInputPrompt: "unused"],
                                          parameters: [NFKMLXVoiceActivityParameterKey.speechThreshold: 0.7])
         XCTAssertEqual(speech.parameter(forKey: NFKMLXVoiceActivityParameterKey.speechThreshold) as? Double, 0.7)
+        let spans = NFKInferenceRequest(inputs: [NFKInputPrompt: "unused"],
+                                        parameters: [NFKMLXVoiceActivityParameterKey.exitThreshold: 0.3,
+                                                     NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds: 0.5,
+                                                     NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds: 0.3,
+                                                     NFKMLXVoiceActivityParameterKey.speechPadSeconds: 0.1])
+        XCTAssertEqual(spans.parameter(forKey: NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds) as? Double, 0.3)
+        let vad = try NFKMLXSileroVAD.backend(weightsURL: nil)
+        XCTAssertTrue(vad.supportedParameterKeys?.contains(NFKMLXVoiceActivityParameterKey.speechPadSeconds) == true)
     }
 
     // Docs/examples.md: IP-Adapter image prompts. A tiny random Stable Diffusion model and an adapter
