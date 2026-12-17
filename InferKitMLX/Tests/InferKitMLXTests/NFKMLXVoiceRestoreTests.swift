@@ -101,7 +101,7 @@ final class NFKMLXVoiceRestoreTests: XCTestCase {
     func testThePeakNormalizationParameterScalesTheRestoredAudio() throws {
         try requireMLXRuntime()
         let backend = Self.tinyBackend()
-        let wave = NFKMLXWaveFile.data(samples: (0 ..< 1200).map { 0.3 * sinf(Float($0) * 0.07) }, sampleRate: 24000)
+        let wave = NFKMLXWaveFile.data(samples: (0 ..< 600).map { 0.3 * sinf(Float($0) * 0.07) }, sampleRate: 24000)
         let input = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
         let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave],
                                           parameters: [NFKMLXVoiceRestoreParameterKey.normalizesPeak: true])
@@ -121,7 +121,7 @@ final class NFKMLXVoiceRestoreTests: XCTestCase {
         XCTAssertLessThan(worst, 2.0 / 32767)
     }
 
-    /// A backend at a size a test can run: a two-block transformer, a two-stage vocoder, and two sampler steps.
+    /// A backend at a size a test can run: a two-block transformer, a two-stage vocoder, and one midpoint step.
     static func tinyBackend() -> NFKMLXVoiceRestoreBackend {
         let net = NFKMLXVoiceRestoreFactory.makeNet(NFKMLXVoiceRestoreConfiguration(dim: 16, depth: 2, heads: 1, dimHead: 8,
                                                                                      maxSeqLen: 64, numRegisters: 2))
