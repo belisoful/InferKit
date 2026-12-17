@@ -186,6 +186,10 @@ already carries under `NFKOutputSegments`.
     separator the mixture's own channels (`NFKMLXWaveFile.converted(_:to:)`) and takes each stem as the
     mean of its channels, as the reference runs `demucs.separate` on the file and reads each stem with
     madmom's `Signal(num_channels=1)`.
+    The reference's `demucs.separate` call passes no `--shifts`, so it takes v4's default of one random
+    shift. Here a mixture separates with none unless a request sets `NFKMLXDemucsParameterKey.shifts`,
+    which runs HT Demucs' whole-track shifted passes (`NFKMLXAllInOneBackend.mixtureShifts`). Only a
+    backend with a separator declares the key.
   - **The front end is madmom's filtered logarithmic spectrogram**, not a mel: frames of 2048 at 100
     per second (hop 441), `np.hanning` (the symmetric window), the bins below Nyquist only (madmom
     drops the Nyquist bin), a logarithmic filterbank of 81 bands at 12 per octave from 30 Hz to

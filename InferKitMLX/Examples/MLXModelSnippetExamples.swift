@@ -51,6 +51,10 @@ final class MLXModelSnippetExamples: XCTestCase {
         XCTAssertEqual(spans.parameter(forKey: NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds) as? Double, 0.3)
         let vad = try NFKMLXSileroVAD.backend(weightsURL: nil)
         XCTAssertTrue(vad.supportedParameterKeys?.contains(NFKMLXVoiceActivityParameterKey.speechPadSeconds) == true)
+        let separated = NFKInferenceRequest(inputs: [NFKInputPrompt: "unused"], parameters: [NFKMLXDemucsParameterKey.shifts: 2])
+        XCTAssertEqual(separated.parameter(forKey: NFKMLXDemucsParameterKey.shifts) as? Int, 2)
+        let allInOne = try XCTUnwrap(NFKModelCatalog.shared.descriptor(withIdentifier: NFKMLXAllInOne.modelName))
+        XCTAssertEqual(allInOne.option(withKey: NFKMLXDemucsParameterKey.shifts)?.defaultValue as? Int, 0)
     }
 
     // Docs/examples.md: IP-Adapter image prompts. A tiny random Stable Diffusion model and an adapter

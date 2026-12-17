@@ -852,24 +852,34 @@ private final class NFKAllInOneHolder: @unchecked Sendable {
 /// `NFKOutputTempo`.
 ///
 /// The model reads four stems. `NFKInputAudio` is either the mixture, which the attached HT Demucs
-/// separates, or an array of the four stems in the order bass, drums, other, vocals.
+/// separates, or an array of the four stems in the order bass, drums, other, vocals. A request sets the
+/// random time shifts the separation of a mixture averages under ``NFKMLXDemucsParameterKey/shifts``.
 @objc(NFKMLXAllInOneBackend)
 public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
 
     private let holder: NFKAllInOneHolder
     private let identifier: String
+    /// Draws one random time shift in `0 ... maximum`.
+    private let shiftDraw: (Int) -> Int
 
-    init(net: NFKMLXAllInOneNet, separator: NFKMLXHTDemucsNet?, identifier: String) {
+    init(net: NFKMLXAllInOneNet, separator: NFKMLXHTDemucsNet?, identifier: String,
+         shiftDraw: @escaping (Int) -> Int = { Int.random(in: 0 ... $0) }) {
         holder = NFKAllInOneHolder(net: net, separator: separator,
                                    barTracker: NFKMLXBarTracker(NFKMLXBarTrackerConfiguration(
                                        framesPerSecond: net.configuration.framesPerSecond)))
         self.identifier = identifier
+        self.shiftDraw = shiftDraw
         super.init()
     }
 
     @objc public var isReady: Bool { true }
     @objc public var backendIdentifier: String { identifier }
-    @objc public var supportedParameterKeys: Set<String> { [] }
+
+    /// The request parameters the backend reads: the separator's shift count when the backend separates
+    /// mixtures, else none. Introduced in InferKit 0.4.0.
+    @objc public var supportedParameterKeys: Set<String> {
+        holder.separator == nil ? [] : [NFKMLXDemucsParameterKey.shifts]
+    }
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio] }
 
     /// The result keys the backend writes: the sections, the beats, and the tempo when the analysis finds
@@ -896,7 +906,8 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
                 return NFKMLXAudioRate.matched(mono[0], from: clip.sampleRate, to: rate)
             }
         } else if clips.count == 1, let separator = holder.separator {
-            stems = try Self.separate(clips[0], with: separator, to: rate)
+            stems = try Self.separate(clips[0], with: separator, to: rate,
+                                      shifts: Self.mixtureShifts(request, rate: rate, draw: shiftDraw))
         } else {
             throw NFKMLXError.unsupportedInput
         }
@@ -930,21 +941,33 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
     /// The separator reads the mixture's own channels, and each stem is the mean of its channels, as the
     /// reference separates a stereo file and reads each stem mono. The mixture is separated as the Hybrid
     /// Transformer Demucs backend separates a track: standardized, in overlapping segments of the
-    /// separator's training length.
+    /// separator's training length, each shifted pass over the whole mixture as `demucs.separate` runs it.
     static func separate(_ clip: (samples: [Float], sampleRate: Int, channels: Int), with separator: NFKMLXHTDemucsNet,
-                         to rate: Int) throws -> [[Float]] {
+                         to rate: Int, shifts: NFKMLXDemucsShifts = .none) throws -> [[Float]] {
         let channels = separator.configuration.audioChannels
         guard let source = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(clip.samples, channels: clip.channels),
                                                     to: channels) else {
             throw NFKMLXError.unsupportedInput
         }
         let matched = source.map { NFKMLXAudioRate.matched($0, from: clip.sampleRate, to: rate) }
-        let separated = NFKMLXHTDemucsBackend.separate(matched, configuration: separator.configuration) {
-            separator.separate($0, padsToTrainingSegment: false)
-        }
+        let forward = { (mix: MLXArray) in separator.separate(mix, padsToTrainingSegment: false) }
+        let configuration = separator.configuration
+        let separated = shifts.count == 0
+            ? NFKMLXHTDemucsBackend.separate(matched, configuration: configuration, forward: forward)
+            : NFKMLXHTDemucsBackend.separate(matched, configuration: configuration,
+                                             models: [NFKMLXHTDemucsModel(forward: forward,
+                                                                          weights: [Float](repeating: 1, count: configuration.sources))],
+                                             shifts: shifts)
 
         let order = [1, 0, 2, 3]                                        // bass, drums, other, vocals
         return order.map { separated.mono(source: $0) }
+    }
+
+    /// The shifts `request` sets for separating a mixture at `rate`, with HT Demucs' whole-track passes, since
+    /// the reference separates through `demucs.separate`.
+    static func mixtureShifts(_ request: NFKInferenceRequest, rate: Int,
+                              draw: @escaping (Int) -> Int = { Int.random(in: 0 ... $0) }) -> NFKMLXDemucsShifts {
+        NFKMLXDemucsShifts(count: NFKMLXDemucsShifts.count(request), sampleRate: rate, scope: .wholeTrack, draw: draw)
     }
 
     private static func audio(from request: NFKInferenceRequest) -> [(samples: [Float], sampleRate: Int, channels: Int)]? {

@@ -116,13 +116,18 @@ final class NFKMLXDeclaredKeysTests: XCTestCase {
                         NFKMLXVoiceActivityParameterKey.speechPadSeconds])
     }
 
-    // The source separators declare their shift count, and VoiceRestore its peak normalization.
+    // The source separators, All-In-One with its separator among them, declare their shift count, and
+    // VoiceRestore its peak normalization.
     func testTheAudioRestorersDeclareTheirOptions() throws {
         try requireMLXRuntime()
         let demucs = NFKMLXDemucsBackend(net: NFKMLXDemucs.makeNet(NFKMLXDemucsTests.tinyConfiguration()))
         XCTAssertEqual(demucs.supportedParameterKeys, [NFKMLXDemucsParameterKey.shifts])
         let htDemucs = NFKMLXHTDemucsBackend(net: NFKMLXHTDemucs.makeNet(NFKMLXHTDemucsTests.segmentedConfiguration()))
         XCTAssertEqual(htDemucs.supportedParameterKeys, [NFKMLXDemucsParameterKey.shifts])
+        let allInOne = NFKMLXAllInOneBackend(net: NFKMLXAllInOne.makeNet(),
+                                             separator: NFKMLXHTDemucs.makeNet(NFKMLXHTDemucsTests.segmentedConfiguration()),
+                                             identifier: NFKMLXAllInOne.modelName)
+        XCTAssertEqual(allInOne.supportedParameterKeys, [NFKMLXDemucsParameterKey.shifts])
         let restorer = NFKMLXVoiceRestoreTests.tinyBackend()
         XCTAssertEqual(restorer.supportedParameterKeys, [NFKMLXVoiceRestoreParameterKey.normalizesPeak])
     }

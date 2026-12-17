@@ -239,6 +239,7 @@ final class NFKMLXAllInOneTests: XCTestCase {
         try requireMLXRuntime()
         let backend = try NFKMLXAllInOne.backend(weightsURL: nil)
         XCTAssertFalse((backend as! NFKMLXAllInOneBackend).separatesMixtures)
+        XCTAssertEqual(backend.supportedParameterKeys, [], "a backend without a separator reads no shifts")
 
         var urls = [URL]()
         var assets = [NFKAudioAsset]()
@@ -310,6 +311,40 @@ final class NFKMLXAllInOneTests: XCTestCase {
             XCTAssertEqual(stem, expected.mono(source: source), "source \(source)")
             XCTAssertNotEqual(stem, whole[source].mean(axis: 0).asArray(Float.self), "source \(source) is not one pass")
         }
+    }
+
+    // A shifted separation of a mixture averages HT Demucs' whole-track passes, and each stem is the mean of
+    // its channels. A 200-sample maximum and a draw of 150 keep the shifted mixture inside one segment.
+    func testAShiftedMixtureIsSeparatedAsHTDemucsShiftsATrack() throws {
+        try requireMLXRuntime()
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 300, sampleRate: 44100)
+        let configuration = NFKMLXHTDemucsTests.segmentedConfiguration()
+        let separator = NFKMLXHTDemucs.makeNet(configuration)
+        let shifts = NFKMLXDemucsShifts(count: 1, maximum: 200, scope: .wholeTrack) { _ in 150 }
+        let stems = try NFKMLXAllInOneBackend.separate(try XCTUnwrap(NFKMLXWaveFile.readChannels(wave)), with: separator,
+                                                       to: 44100, shifts: shifts)
+
+        var forwards: [Int] = []
+        let model = NFKMLXHTDemucsModel(forward: { mix in
+            forwards.append(mix.dim(1))
+            return separator.separate(mix, padsToTrainingSegment: false)
+        }, weights: [1, 1, 1, 1])
+        let expected = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration, models: [model], shifts: shifts)
+        XCTAssertEqual(forwards, [512])
+        for (stem, source) in zip(stems, [1, 0, 2, 3]) {
+            XCTAssertEqual(stem, expected.mono(source: source), "source \(source)")
+        }
+    }
+
+    // A request's shift count reaches the mixture's separation as whole-track passes of up to half a second
+    // at the model's rate. The default is no shift.
+    func testARequestSetsTheMixturesShifts() {
+        let shifted = NFKMLXAllInOneBackend.mixtureShifts(
+            NFKInferenceRequest(inputs: [:], parameters: [NFKMLXDemucsParameterKey.shifts: 3]), rate: 44100)
+        XCTAssertEqual(shifted.count, 3)
+        XCTAssertEqual(shifted.maximum, 22050)
+        XCTAssertEqual(shifted.scope, .wholeTrack)
+        XCTAssertEqual(NFKMLXAllInOneBackend.mixtureShifts(NFKInferenceRequest(inputs: [:], parameters: [:]), rate: 44100).count, 0)
     }
 
     // MARK: Reference parity

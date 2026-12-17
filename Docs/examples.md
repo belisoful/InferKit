@@ -7943,6 +7943,9 @@ let midi = try transcriber.runInference(for: NFKInferenceRequest(inputs: [NFKInp
 // separator attached.
 let analyzer = try NFKMLXAllInOne.backend(weightsURL: allInOneURL, demucsWeightsURL: demucsURL)
 let structure = try analyzer.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: mixture]))
+// The separator averages two random time shifts, as the reference's `demucs.separate` defaults to one.
+let averaged = try analyzer.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: mixture],
+                                                                  parameters: [NFKMLXDemucsParameterKey.shifts: 2]))
 ```
 
 ## Audio → stems (Demucs)
@@ -7957,6 +7960,10 @@ let demucs = try NFKMLXModelRegistry.backend(named: NFKMLXDemucs.modelName, weig
 let result = try demucs.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: NFKAudioAsset.audioAsset(withFileURL: songURL)]))
 let vocals = result.output(forKey: "vocals") as? NFKAudioAsset      // also "drums", "bass", "other"
 ```
+
+`NFKMLXDemucsParameterKey.shifts` averages that many passes over the track, each delayed by a random
+amount of up to half a second, as the reference's `--shifts` does. Demucs, HT Demucs, and All-In-One's
+separator read it. The default, 0, runs the network once, so a separation repeats.
 
 ### Audio → stems (Demucs v4)
 

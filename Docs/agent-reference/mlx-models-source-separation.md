@@ -35,8 +35,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     `apply_model`: `max_shift = int(0.5 · samplerate)`, the span padded by it on both sides from the track,
     each pass reading `length + max_shift − d` samples from a drawn `d` and keeping its output from
     `max_shift − d`, the passes averaged. v2 (`.eachSegment`) shifts inside each segment; v4
-    (`.wholeTrack`, HT Demucs) shifts the whole track and splits each pass, and each model of a bag draws
-    its own shifts. Tested against both references with scripted networks and replaced `random.randint`
+    (`.wholeTrack`, HT Demucs and All-In-One's separator) shifts the whole track and splits each pass, and
+    each model of a bag draws its own shifts. Tested against both references with scripted networks and replaced `random.randint`
     draws (`testShiftedSegmentsAverageAsTheV2ReferencesApplyModel`,
     `testShiftedPassesAverageAsTheV4ReferencesApplyModel`, a bag included, to 2e-5).
   - Tested against the reference's `apply_model` and standardization run with a scripted network

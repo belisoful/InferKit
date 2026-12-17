@@ -140,7 +140,16 @@
         "url" : "https://github.com/mir-aidj/all-in-one/blob/main/LICENSE"
       },
       "options" : [
-
+        {
+          "default" : 0,
+          "help" : "The random time shifts of up to half a second the separator averages over a mixture. Each shift runs the separator once more, and the result varies from run to run. At 0 it runs once and the result repeats.",
+          "key" : "NFKMLXParameterDemucsShifts",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Shifts"
+        }
       ],
       "outputModalities" : [
         "segments",
