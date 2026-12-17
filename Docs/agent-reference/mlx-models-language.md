@@ -364,6 +364,14 @@ attention and feed-forward.
     at load, the draft at bf16, 3 proposals, 96 greedy tokens, best of two after a warm-up): the drafted
     reply equals plain greedy up to token 25, where the target's top two tie exactly (margin 0.0); 46
     rounds, acceptance 0.377, 2.13 tokens a round; plain 12.7 tokens a second, drafted 13.4, 1.06×.
+  - Speed, M1 Max release build, Qwen3-14B at 8 bits (target step 54.11 ms), 128 greedy tokens, best of
+    two. Through MLX's own quantized product a verification pass of 2 to 8 tokens costs 1.13 to 3.72
+    steps (`mlx-runtime-hazards.md`, "A few quantized rows"), and three proposals decode at 0.97× (sky
+    prompt) and 1.20× (prime-function prompt). Through `NFKMLXRowsQuantizedKernel` the passes cost 1.11,
+    1.23, 1.38, 1.53, 1.80, and 2.27 steps for 2, 3, 4, 5, 6, and 8 tokens, and three proposals decode at
+    1.26× and 1.57×; two proposals 1.38× and 1.56×, four 1.24× and 1.43×, six 0.91× and 1.25×. A draft
+    opening pass costs 0.19 of a step and a chained step 0.071. Acceptance is 2.05 and 2.67 tokens a
+    round at three proposals.
   - The draft is trainable (the speculators release ships its training code); its recipe is not built.
   **The routed feed-forward** (`NFKLMMixtureFeedForward`: a router `gate`, experts stacked as one
   `[E, out, in]` tensor per projection in `NFKLMSwitchLinear`, dispatched through `gatherMM` /

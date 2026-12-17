@@ -283,6 +283,10 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `draftTokens`.
 - `NFKMLXLanguageBackend.lastSpeculativeReport` reports the last drafted request's rounds and kept
   proposals.
+- On M1 and M2 a language decoder verifies 2 to 8 drafted tokens through a quantized kernel that reads
+  each 4- or 8-bit weight once for every row. MLX's own product runs a pass per row on those GPUs.
+  Qwen3-14B at 8 bits verifies 4 tokens in 1.38 decode steps instead of 1.92, and EAGLE-3 with three
+  proposals decodes at 1.26× to 1.57× the plain rate instead of 0.97× to 1.20×.
 
 #### Qwen-Image 2.1 streams its transformer's blocks and its Qwen3-VL text encoder's layers, so it fits a 32 GB Mac
 

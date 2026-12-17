@@ -1007,9 +1007,9 @@ final class NFKLMAttention: Module {
                         maskIsCausal: Bool = false) -> MLXArray {
         let (batch, length, _) = (x.shape[0], x.shape[1], x.shape[2])
 
-        var queries = queryProjection(x).reshaped([batch, length, heads, headDimensions])
-        var keys = keyProjection(x).reshaped([batch, length, keyValueHeads, headDimensions])
-        var values = valueProjection(x).reshaped([batch, length, keyValueHeads, headDimensions])
+        var queries = queryProjection.decoderProduct(x).reshaped([batch, length, heads, headDimensions])
+        var keys = keyProjection.decoderProduct(x).reshaped([batch, length, keyValueHeads, headDimensions])
+        var values = valueProjection.decoderProduct(x).reshaped([batch, length, keyValueHeads, headDimensions])
 
         // Qwen3 normalizes each head BEFORE the rotary embedding; the norm is over the head, not the
         // whole projection, which is why it is applied while the head axis is still separate.
@@ -1050,7 +1050,7 @@ final class NFKLMAttention: Module {
         } else {
             attention = attended(queries: queries, keys: keys, values: values, mask: mask, causal: maskIsCausal)
         }
-        return outputProjection(attention.transposed(0, 2, 1, 3)
+        return outputProjection.decoderProduct(attention.transposed(0, 2, 1, 3)
             .reshaped([batch, length, heads * headDimensions]))
     }
 
@@ -1153,7 +1153,9 @@ final class NFKLMFeedForward: NFKLMMLP {
         super.init()
     }
 
-    override func callAsFunction(_ x: MLXArray) -> MLXArray { down(activated(gate: gate(x), up: up(x))) }
+    override func callAsFunction(_ x: MLXArray) -> MLXArray {
+        down.decoderProduct(activated(gate: gate.decoderProduct(x), up: up.decoderProduct(x)))
+    }
 
     /// The gated activation under the placement.
     func activated(gate: MLXArray, up: MLXArray) -> MLXArray {
@@ -1687,7 +1689,7 @@ public final class NFKMLXLanguageNet: Module {
 
     /// The output projection on its own: post-norm hidden states → logits.
     func logits(fromHidden hidden: MLXArray) -> MLXArray {
-        if let lmHead { return lmHead(hidden) }
+        if let lmHead { return lmHead.decoderProduct(hidden) }
         return model.embedTokens.asLinear(hidden)
     }
 

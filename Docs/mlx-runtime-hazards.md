@@ -153,6 +153,24 @@ parity from 0.99910 to 0.99893 against a 0.999 bar, so only decoders, whose deco
 speeds, take it. The probes are `testASingleRowBiasedLinearRoundsOnceInBFloat16` and
 `NFKMLXRowLinearKernelTests`.
 
+### A few quantized rows cost close to a step each on M1 and M2
+
+In mlx 0.32.2 an affine quantized product of two to five rows runs one matrix-vector pass per row on a GPU
+before Apple's family 15 (M1 and M2). The wide multi-row kernel runs only on family 15 and later, and from
+six rows the product takes the matrix-matrix kernel. On an M1 Max release build, Qwen3-14B at 8 bits
+verifies 2, 3, 4, 5, 6, and 8 tokens in 1.13, 1.52, 1.92, 2.34, 3.71, and 3.72 decode steps. A
+speculative round verifies that many tokens, so drafting barely pays: EAGLE-3 with three proposals
+decodes at 0.97× and 1.20× the plain rate on two prompts.
+
+**Rule:** inside a language decoder, a plain affine `QuantizedLinear` at 4 or 8 bits on 2 to 8 rows goes
+through `NFKMLXRowsQuantizedKernel.swift` on a GPU before family 15 (read from Metal's architecture name,
+`applegpu_g13s` on an M1 Max). The kernel reads each packed weight once for every row and sums in float32.
+The same passes then take 1.11, 1.23, 1.38, 1.53, 1.80, and 2.27 steps, and EAGLE-3 decodes at 1.26× and
+1.57×. A single row keeps MLX's own matrix-vector kernel, so plain decoding is unchanged. The kernel sums
+in another order than MLX's product (relative difference below 1e-5 on a random layer), so a drafted
+greedy reply can part from the plain one at a near-tie, as it already could. Only decoders take it,
+through `Linear.decoderProduct`. The probes are `NFKMLXRowsQuantizedKernelTests`.
+
 ### A parent's `unfreeze()` makes a `BatchNorm`'s statistics trainable
 
 `BatchNorm` keeps `running_mean` and `running_var` frozen, and re-freezes them in its own `unfreeze`
