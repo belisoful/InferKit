@@ -2039,10 +2039,18 @@
 								  @"backendWithDirectoryURL:residency:precision:quantizationBits:error:",
 								  @"backendWithRepo:revision:cacheDirectoryURL:residency:error:",
 								  @"backendWithRepo:revision:cacheDirectoryURL:residency:completionHandler:",
-								  @"register" ]) {
+								  @"generatorWithDirectoryURL:variant:residency:error:",
+								  @"generatorWithDirectoryURL:variant:residency:precision:quantizationBits:error:",
+								  @"generatorWithVariant:repo:revision:cacheDirectoryURL:residency:error:",
+								  @"generatorWithVariant:repo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"backendWithDirectoryURL:variant:residency:error:",
+								  @"backendWithDirectoryURL:variant:residency:precision:quantizationBits:error:",
+								  @"backendWithVariant:repo:revision:cacheDirectoryURL:residency:error:",
+								  @"backendWithVariant:repo:revision:cacheDirectoryURL:residency:completionHandler:",
+								  @"variantForModelName:", @"releaseRepoForVariant:", @"register" ]) {
 		XCTAssertTrue([NFKMLXSkyReelsV2Generator respondsToSelector:NSSelectorFromString(selector)], @"+%@", selector);
 	}
-	for (NSString *selector in @[ @"inferenceBackend",
+	for (NSString *selector in @[ @"inferenceBackend", @"variant",
 								  @"framesForPrompt:negativePrompt:frames:width:height:seed:error:",
 								  @"framesForPrompt:image:lastImage:negativePrompt:frames:width:height:seed:error:",
 								  @"framesForPrompt:extendingFrames:negativePrompt:frames:width:height:seed:error:",
@@ -2063,6 +2071,15 @@
 	XCTAssertNil([NFKMLXSkyReelsV2Generator generatorWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent-skyreels-v2"]
 															residency:NFKMLXResidencyAutomatic error:&error]);
 	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXSkyReelsV2Generator backendWithDirectoryURL:[NSURL fileURLWithPath:@"/nonexistent-skyreels-v2"]
+															variant:NFKMLXSkyReelsV2VariantResolution720P
+														  residency:NFKMLXResidencyAutomatic error:&error]);
+	XCTAssertNotNil(error);
+	XCTAssertEqual([NFKMLXSkyReelsV2Generator variantForModelName:@"skyreels-v2-df-14b-720p"],
+				   NFKMLXSkyReelsV2VariantResolution720P);
+	XCTAssertEqualObjects([NFKMLXSkyReelsV2Generator releaseRepoForVariant:NFKMLXSkyReelsV2VariantResolution720P],
+						  NFKMLXSkyReelsV2Generator.highResolutionReleaseRepo);
 	[NFKMLXReferenceModels registerAll];
 	XCTAssertTrue([NFKMLXModelRegistry isModelRegistered:NFKMLXSkyReelsV2Generator.modelName]);
 }

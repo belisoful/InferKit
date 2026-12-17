@@ -285,6 +285,11 @@ final class MLXModelSnippetExamples: XCTestCase {
         try requireMLXRuntime()
         XCTAssertThrowsError(try NFKMLXSkyReelsV2Generator.generator(
             directoryURL: URL(fileURLWithPath: "/nonexistent-skyreels-v2"), residency: .automatic))
+        XCTAssertThrowsError(try NFKMLXSkyReelsV2Generator.generator(
+            directoryURL: URL(fileURLWithPath: "/nonexistent-skyreels-v2"), variant: .resolution720P, residency: .automatic))
+        XCTAssertEqual(NFKMLXSkyReelsV2Variant.resolution720P.width, 1280)
+        XCTAssertEqual(NFKMLXSkyReelsV2Variant.resolution720P.frameCount, 121)
+        XCTAssertEqual(NFKMLXSkyReelsV2Generator.variant(forModelName: "skyreels-v2-df-14b-720p"), .resolution720P)
         XCTAssertTrue(NFKMLXSkyReelsV2Generator.instancesRespond(to: NSSelectorFromString(
             "framesForPrompt:extendingFrames:negativePrompt:frames:width:height:seed:error:")))
         XCTAssertTrue(NFKMLXSkyReelsV2Generator.instancesRespond(to: NSSelectorFromString("addAdapterAtURL:scale:error:")))

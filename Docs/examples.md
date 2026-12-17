@@ -4109,10 +4109,16 @@ let extended = try skyReels.video(forPrompt: "The boat sails on", extending: sou
 skyReels.arStep = 5                           // the staggered wave, over 5-frame causal blocks
 skyReels.causalBlockSize = 5
 let backend = skyReels.inferenceBackend()     // NFKInputImage or NFKMLXVideoInputKey.sourceVideo in, NFKOutputVideo out
+let skyReels720 = try NFKMLXSkyReelsV2Generator.generator(directoryURL: skyReels720Release, variant: .resolution720P,
+                                                          residency: .automatic)
+let wide = try skyReels720.video(forPrompt: "A paper boat drifts down a rain-soaked street")  // 1280 × 720, 121 frames
 ```
 
-The defaults are diffusers': 960 × 544 clips, 50 steps, guidance 6 (5 from an image), and the flow shift SkyReels
-recommends, 8 (5 from an image). The 1.3B release also reads the frame rate, `framesPerSecond`. The 14B releases are
+The defaults are diffusers': 50 steps, guidance 6 (5 from an image), and the flow shift SkyReels recommends, 8 (5 from
+an image). The clip size, length, and window follow the release's resolution, `NFKMLXSkyReelsV2Variant`: 960 × 544
+and 97 frames at 540P, 1280 × 720 and 121 frames at 720P. A release directory does not state its resolution, so the
+720P release is read with `variant: .resolution720P`; the download factories take the variant too, and the registry
+names each release at its own. The 1.3B release also reads the frame rate, `framesPerSecond`. The 14B releases are
 80 GB at float32; `generator(directoryURL:residency:precision:quantizationBits:)` packs the transformer, and a
 staged load holds umT5 and the transformer one at a time. The sampler is at reference parity against diffusers'
 three diffusion-forcing pipelines over a small random release in the released layout.

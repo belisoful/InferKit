@@ -53,6 +53,24 @@ final class NFKMLXRIFETests: XCTestCase {
         XCTAssertLessThanOrEqual(try XCTUnwrap(values.max()), 1)
     }
 
+    func testInterpolatePadsWithZerosAsTheReferenceScriptDoes() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXRIFE.makeNet()
+        let first = Self.gradient(height: 20, width: 24)
+        let second = 1 - first
+        let widths = [IntOrPair((0, 0)), IntOrPair((0, 12)), IntOrPair((0, 8)), IntOrPair((0, 0))]
+        func paddedFirst(_ mode: PadMode) -> MLXArray {
+            let (a, b) = (padded(first, widths: widths, mode: mode, value: MLXArray(Float(0))),
+                          padded(second, widths: widths, mode: mode, value: MLXArray(Float(0))))
+            return net.interpolate(a, b)[0..., ..<20, ..<24, 0...]
+        }
+        let middle = net.interpolate(first, second)
+        let (zeroPadded, edgePadded) = (paddedFirst(.constant), paddedFirst(.edge))
+        eval(middle, zeroPadded, edgePadded)
+        XCTAssertLessThan(abs(middle - zeroPadded).max().item(Float.self), 1e-5)
+        XCTAssertGreaterThan(abs(middle - edgePadded).max().item(Float.self), 1e-4, "edge padding gives another frame")
+    }
+
     func testACheckpointRoundTripReproducesTheForward() throws {
         try requireMLXRuntime()
         let trained = NFKMLXRIFE.makeNet()

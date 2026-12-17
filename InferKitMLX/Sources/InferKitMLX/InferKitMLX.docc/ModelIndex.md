@@ -1199,7 +1199,10 @@ let dance = try dancer.video(prompt: stylePrompt, reference: picture, music: mus
 let backend = try NFKMLXSkyReelsV2Generator.backend(directoryURL: releaseDirectory)
 let skyReels = try NFKMLXSkyReelsV2Generator.generator(directoryURL: releaseDirectory, residency: .automatic)
 let clip = try skyReels.video(forPrompt: "a paper boat on a rainy street", frames: 97)
+let skyReels720 = try NFKMLXSkyReelsV2Generator.generator(directoryURL: releaseDirectory, variant: .resolution720P,
+                                                          residency: .automatic)  // 1280 × 720, 121 frames
 // Objective-C: [NFKMLXSkyReelsV2Generator backendWithDirectoryURL:dir error:&error]
+// Objective-C, 720P: [NFKMLXSkyReelsV2Generator backendWithDirectoryURL:dir variant:NFKMLXSkyReelsV2VariantResolution720P residency:NFKMLXResidencyAutomatic error:&error]
 
 // Self-Forcing (four-step causal text-to-video over Wan 2.1 T2V 1.3B; registered as self-forcing-dmd)
 let backend = try NFKMLXSelfForcingGenerator.backend(directoryURL: releaseDirectory)

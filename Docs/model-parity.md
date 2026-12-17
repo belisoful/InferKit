@@ -594,7 +594,7 @@ landmarks by up to 5.7 px; that is measured so the order stays pinned.
 
 | Model | Class | Reference | Weights | Measured |
 | --- | --- | --- | --- | --- |
-| RIFE HDv3 | `NFKMLXRIFE` | the release's own `IFNet_HDv3.py` | flownet.pkl | interpolated cosine 0.99999999999933, mean abs 2.7e-7; needs-padding frame 0.99999999999944; backend path 0.9999974 |
+| RIFE HDv3 | `NFKMLXRIFE` | the release's own `IFNet_HDv3.py` | flownet.pkl | interpolated cosine 0.99999999999933, mean abs 2.7e-7; needs-padding frame (`inputs/photo.jpg` at 200 × 200, zero-padded to 224 as `inference_img.py` pads) 0.99999999999967; backend path 0.9999974 |
 | RIFE v4.13 | `NFKMLXRIFEv4` | ComfyUI-Frame-Interpolation `rife_arch.py` (4.17) | rife-flownet-4.13.2 | interpolated cosine 0.99999999999947, mean abs 2.3e-7 |
 | RAFT | `NFKMLXRAFT` | princeton-vl RAFT | raft-things | eighth-resolution flow 0.99999999999975 (mean abs 3.3e-7), full resolution 0.99999999999993 |
 | BasicVSR | `NFKMLXVideoSR` | mmediting `BasicVSRNet` | REDS4 | three-frame clip cosine 0.99999999999979, mean abs 1.1e-7 |

@@ -18,7 +18,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   and names the `Sequential` entries of `conv0`/`convblock0…3` (convolution, PReLU) and the heads
   (`up1`, `prelu`, `up2`); the checkpoint's `block_tea` teacher is ignored as an extra key. Reference
   parity against the released HDv3 `flownet.pkl` (interpolated cosine 0.9999999999993, mean |difference|
-  2.7e-7). Warp, interpolate, remap, and round-trip tested. Weights: `huggingface.co/yow46228/RIFE`
+  2.7e-7). A frame whose sides are not multiples of 32 is padded bottom and right with zeros, as the
+  reference's `inference_img.py` pads (ECCV2022-RIFE at 5d8adbd); the needs-padding frame,
+  `inputs/photo.jpg` at 200 × 200 padded to 224, measures 0.99999999999967. Warp, interpolate, remap,
+  and round-trip tested. Weights: `huggingface.co/yow46228/RIFE`
   ships the checkpoint together with its own `IFNet_HDv3.py`, which pins the architecture.
   Support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)): the parity, raw
   checkpoint, and real-clip tests skip by default, and `IK_TEST_RETIRED=1` runs them. RIFE v4 covers the
@@ -673,8 +676,14 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   against diffusers' `SkyReelsV2DiffusionForcingPipeline`, `…ImageToVideoPipeline`, and `…VideoToVideoPipeline`. A
   release is the diffusers Wan layout with every weight at float32 (29 GB for 1.3B, 80 GB for each 14B); the 1.3B
   transformer reads the clip's frame rate (`inject_sample_info`), the 14B ones do not. The defaults are diffusers':
-  960 × 544 clips of 97 frames, 50 UniPC steps, guidance 6 (5 from an image), and the shift SkyReels recommends, 8
-  (5 from an image), in place of the release scheduler's 1.
+  50 UniPC steps, guidance 6 (5 from an image), and the shift SkyReels recommends, 8 (5 from an image), in place of
+  the release scheduler's 1. The clip size, length, and window follow `NFKMLXSkyReelsV2Variant`: 960 × 544 and 97
+  frames at `resolution540P`, 1280 × 720 and 121 frames at `resolution720P` (`generate_video_df.py`'s `--resolution`
+  sizes, the README's `base_num_frames`). The 540P and 720P releases store the same configuration files, so a
+  directory factory takes the variant (`generatorWithDirectoryURL:variant:residency:error:` and its precision peer,
+  540P where none is named); the download factories take it too (`generatorWithVariant:repo:…`, the release's
+  repository where `repo` is nil), the variant-less ones read it from the repository they name, and `register()` and
+  the option registrations register each release's name at its resolution.
   - **Diffusion forcing.** Every latent frame steps on its own UniPC scheduler over the frames the timestep matrix
     (`generate_timestep_matrix`, `NFKSkyReelsTimestepMatrix`) names at each iteration. `arStep` 0 steps every frame
     together; above 0 the frames step in a staggered wave of `causalBlockSize`-frame blocks. A `causalBlockSize` above

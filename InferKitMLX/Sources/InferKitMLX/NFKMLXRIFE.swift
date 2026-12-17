@@ -159,14 +159,15 @@ final class NFKMLXRIFENet: Module {
         var img0 = unbatched ? frame0.reshaped([1, originalH, originalW, 3]) : frame0
         var img1 = unbatched ? frame1.reshaped([1, originalH, originalW, 3]) : frame1
 
-        // Pad to a multiple of 32 so the coarsest (÷4 by scale, ÷4 by conv0) path stays integer.
+        // Pad to a multiple of 32 so the coarsest (÷4 by scale, ÷4 by conv0) path stays integer. The
+        // reference's `inference_img.py` pads the bottom and right with zeros before the network.
         let multiple = 32
         let padH = (multiple - originalH % multiple) % multiple
         let padW = (multiple - originalW % multiple) % multiple
         if padH > 0 || padW > 0 {
             let widths = [IntOrPair((0, 0)), IntOrPair((0, padH)), IntOrPair((0, padW)), IntOrPair((0, 0))]
-            img0 = padded(img0, widths: widths, mode: .edge)
-            img1 = padded(img1, widths: widths, mode: .edge)
+            img0 = padded(img0, widths: widths, mode: .constant, value: MLXArray(Float(0)))
+            img1 = padded(img1, widths: widths, mode: .constant, value: MLXArray(Float(0)))
         }
 
         /// Swaps the two halves of a four-channel flow field, so a result computed with the frames

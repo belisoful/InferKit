@@ -67,9 +67,9 @@ extension NFKMLXSkyReelsV2Generator {
     /// - neither → text-to-video.
     ///
     /// It returns an `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`.
-    /// Parameters: `NFKParameterFrameCount` (97, or 120 for an extension), `NFKParameterWidth` (960),
-    /// `NFKParameterHeight` (544; for image-to-video with neither side set, swapped for a portrait image, and the
-    /// image cropped to the clip's shape as ``video(forPrompt:image:lastImage:negativePrompt:frames:width:height:seed:)``
+    /// Parameters: `NFKParameterFrameCount` (the ``variant``'s, 97 at 540P and 121 at 720P, or 120 for an extension),
+    /// `NFKParameterWidth` and `NFKParameterHeight` (the ``variant``'s, 960 × 544 or 1280 × 720; for image-to-video
+    /// with neither side set, swapped for a portrait image, and the image cropped to the clip's shape as ``video(forPrompt:image:lastImage:negativePrompt:frames:width:height:seed:)``
     /// describes), `NFKParameterFramesPerSecond` (``framesPerSecond``, the movie's rate and the rate
     /// the 1.3B transformer reads), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``guidance``, or ``imageGuidance`` for image-to-video),
@@ -121,13 +121,13 @@ extension NFKMLXSkyReelsV2Generator {
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.intValue ?? framesPerSecond
             let requestedWidth = parameter(NFKParameterWidth)?.intValue
             let requestedHeight = parameter(NFKParameterHeight)?.intValue
-            let (width, height) = (requestedWidth ?? 960, requestedHeight ?? 544)
+            let (width, height) = (requestedWidth ?? variant.width, requestedHeight ?? variant.height)
             let seed = NFKMLXGenerationBackend.seed(request)
             job.reportProgress(0)
             let clip: MLXArray
             if let image {
                 clip = try video(forPrompt: prompt, image: image, lastImage: lastImage, negativePrompt: negative,
-                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 97, width: requestedWidth,
+                                 frames: parameter(NFKParameterFrameCount)?.intValue, width: requestedWidth,
                                  height: requestedHeight, seed: seed)
             } else if let source {
                 clip = try video(forPrompt: prompt, extending: try Self.clip(source.frames), negativePrompt: negative,
@@ -135,7 +135,7 @@ extension NFKMLXSkyReelsV2Generator {
                                  seed: seed)
             } else {
                 clip = try video(forPrompt: prompt, negativePrompt: negative,
-                                 frames: parameter(NFKParameterFrameCount)?.intValue ?? 97, width: width, height: height,
+                                 frames: parameter(NFKParameterFrameCount)?.intValue, width: width, height: height,
                                  seed: seed)
             }
             if job.status == .cancelled { return nil }
@@ -148,7 +148,7 @@ extension NFKMLXSkyReelsV2Generator {
 
     // MARK: Backend factories
 
-    /// Assembles the model from a downloaded release directory, held as ``NFKMLXResidency/automatic`` decides,
+    /// Assembles the model from a downloaded 540P release directory, held as ``NFKMLXResidency/automatic`` decides,
     /// behind the InferKit contract (``inferenceBackend()``). Introduced in InferKit 0.4.0.
     @objc(backendWithDirectoryURL:error:)
     public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
@@ -161,6 +161,14 @@ extension NFKMLXSkyReelsV2Generator {
         try generator(directoryURL: directoryURL, residency: residency).inferenceBackend()
     }
 
+    /// ``backend(directoryURL:residency:)`` for a release at `variant`'s resolution, as
+    /// ``generator(directoryURL:variant:residency:)`` reads it. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:variant:residency:error:)
+    public static func backend(directoryURL: URL, variant: NFKMLXSkyReelsV2Variant,
+                               residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+        try generator(directoryURL: directoryURL, variant: variant, residency: residency).inferenceBackend()
+    }
+
     /// ``backend(directoryURL:residency:)`` with the transformer at `precision` and its block weights packed to
     /// `quantizationBits`, as ``generator(directoryURL:residency:precision:quantizationBits:)`` reads them.
     /// Introduced in InferKit 0.4.0.
@@ -171,9 +179,19 @@ extension NFKMLXSkyReelsV2Generator {
                       quantizationBits: quantizationBits).inferenceBackend()
     }
 
+    /// ``backend(directoryURL:residency:precision:quantizationBits:)`` for a release at `variant`'s resolution.
+    /// Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:variant:residency:precision:quantizationBits:error:)
+    public static func backend(directoryURL: URL, variant: NFKMLXSkyReelsV2Variant, residency: NFKMLXResidency,
+                               precision: NFKMLXWeightPrecision, quantizationBits: Int) throws -> any NFKInferenceBackend {
+        try generator(directoryURL: directoryURL, variant: variant, residency: residency, precision: precision,
+                      quantizationBits: quantizationBits).inferenceBackend()
+    }
+
     /// Downloads a release (``releaseRepo`` when `repo` is nil, ``largeReleaseRepo``, or
-    /// ``highResolutionReleaseRepo``) and returns the model behind the InferKit contract. The call blocks on the
-    /// network; run it off the main and render threads. Introduced in InferKit 0.4.0.
+    /// ``highResolutionReleaseRepo``) and returns the model behind the InferKit contract, at the resolution of the
+    /// release `repo` names (540P for any other). The call blocks on the network; run it off the main and render
+    /// threads. Introduced in InferKit 0.4.0.
     @objc(backendWithRepo:revision:cacheDirectoryURL:residency:error:)
     public static func backend(repo: String?, revision: String?, cacheDirectoryURL: URL?,
                                residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
@@ -193,9 +211,38 @@ extension NFKMLXSkyReelsV2Generator {
         }
     }
 
-    /// Registers the backend under ``modelName``. The registry's URL is the release directory; nil is refused.
-    /// Introduced in InferKit 0.4.0.
+    /// Downloads a release at `variant`'s resolution (its ``NFKMLXSkyReelsV2Variant/releaseRepo`` when `repo` is nil)
+    /// and returns the model behind the InferKit contract with that resolution's defaults. The call blocks on the
+    /// network; run it off the main and render threads. Introduced in InferKit 0.4.0.
+    @objc(backendWithVariant:repo:revision:cacheDirectoryURL:residency:error:)
+    public static func backend(variant: NFKMLXSkyReelsV2Variant, repo: String?, revision: String?,
+                               cacheDirectoryURL: URL?, residency: NFKMLXResidency) throws -> any NFKInferenceBackend {
+        try NFKMLXBuildHolds.keeping {
+            try generator(variant: variant, repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
+                          residency: residency).inferenceBackend()
+        }
+    }
+
+    /// The asynchronous form of ``backend(variant:repo:revision:cacheDirectoryURL:residency:)``. The handler runs on a
+    /// background queue. Introduced in InferKit 0.4.0.
+    @objc(backendWithVariant:repo:revision:cacheDirectoryURL:residency:completionHandler:)
+    public static func backend(variant: NFKMLXSkyReelsV2Variant, repo: String?, revision: String?,
+                               cacheDirectoryURL: URL?, residency: NFKMLXResidency,
+                               completionHandler: @escaping ((any NFKInferenceBackend)?, Error?) -> Void) {
+        NFKMLXReleaseDownload.async(completionHandler) {
+            try backend(variant: variant, repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
+                        residency: residency)
+        }
+    }
+
+    /// Registers the backend under each release's name (``modelName``, `skyreels-v2-df-14b-540p`, and
+    /// `skyreels-v2-df-14b-720p`), each at its release's resolution (``variant(forModelName:)``). The registry's URL is
+    /// the release directory; nil is refused. Introduced in InferKit 0.4.0.
     @objc public static func register() {
-        NFKMLXGenerationBackend.registerDirectoryModel(modelName) { try backend(directoryURL: $0) }
+        for release in releases {
+            NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
+                try backend(directoryURL: $0, variant: release.variant, residency: .automatic)
+            }
+        }
     }
 }

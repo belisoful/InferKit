@@ -74049,7 +74049,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 544 × 960.",
+          "help" : "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 720 × 1280.",
           "key" : "image",
           "required" : false,
           "title" : "First frame",
@@ -74086,7 +74086,7 @@
       },
       "options" : [
         {
-          "default" : 97,
+          "default" : 121,
           "help" : "The frames generated.",
           "key" : "frameCount",
           "kind" : "integer",
@@ -74096,7 +74096,7 @@
           "title" : "Frames"
         },
         {
-          "default" : 960,
+          "default" : 1280,
           "help" : "The clip width in pixels.",
           "key" : "width",
           "kind" : "integer",
@@ -74106,7 +74106,7 @@
           "title" : "Width"
         },
         {
-          "default" : 544,
+          "default" : 720,
           "help" : "The clip height in pixels.",
           "key" : "height",
           "kind" : "integer",
@@ -74180,7 +74180,7 @@
           "title" : "Causal block"
         },
         {
-          "default" : 97,
+          "default" : 121,
           "help" : "The frames one window holds; a longer clip grows window by window.",
           "key" : "NFKMLXParameterBaseFrameCount",
           "kind" : "json",

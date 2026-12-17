@@ -748,20 +748,22 @@ enum NFKMLXCatalogVideo {
 
     static var skyReelsEntries: [NFKMLXCatalogEntry] {
         skyReelsReleases.map { release in
-            NFKMLXCatalogImage.model(
+            let variant = NFKMLXSkyReelsV2Generator.variant(forModelName: release.name)
+            return NFKMLXCatalogImage.model(
                 release.name, release.displayName, family: "skyreels-v2",
                 summary: "A diffusion-forcing transformer that films a clip of any length from a prompt, a first frame, or a video it continues, each frame denoising on its own schedule.",
                 tasks: [NFKModelTaskVideoGeneration],
                 inputs: promptInputs + [
                     .input(NFKInputImage, title: "First frame",
-                           help: "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to 544 × 960."),
+                           help: "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to \(variant.height) × \(variant.width)."),
                     .input(NFKMLXVideoInputKey.lastImage, title: "Last frame",
                            help: "An image the clip ends at, beside a first frame; the clip then runs as one window."),
                     .input(NFKMLXVideoInputKey.sourceVideo, title: "Source video",
                            help: "A video the clip continues from its last frames; the result holds the video first."),
                 ],
                 outputs: [clipOutput("The generated clip as a QuickTime movie.")],
-                parameters: videoOptions(frames: 97, width: 960, height: 544, framesPerSecond: 24,
+                parameters: videoOptions(frames: variant.frameCount, width: variant.width, height: variant.height,
+                                         framesPerSecond: 24,
                                          frameRateHelp: "The frame rate the clip is written at; the 1.3B release also reads it, 16 against any other.",
                                          steps: 50, guidance: 6) + [
                     .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
@@ -775,7 +777,7 @@ enum NFKMLXCatalogVideo {
                             defaultValue: 1, minimum: 1, step: 1),
                     .option(NFKMLXGenerationParameterKey.baseFrameCount, title: "Window frames",
                             help: "The frames one window holds; a longer clip grows window by window.",
-                            defaultValue: 97, minimum: 1, step: 1),
+                            defaultValue: variant.frameCount, minimum: 1, step: 1),
                     .option(NFKMLXGenerationParameterKey.overlapFrameCount, title: "Overlap frames",
                             help: "The frames each window reads back from the one before; a clip longer than one window, or a video it continues, needs them. 17 for a video it continues and 0 otherwise when absent.",
                             defaultValue: nil, minimum: 0, step: 1),

@@ -5228,7 +5228,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         XCTAssertLessThan(backendError, 0.02, "within the 8-bit bridge's rounding")
     }
 
-    // A frame whose sides are not a multiple of 32 takes the padding path: RIFE edge-pads up to the
+    // A frame whose sides are not a multiple of 32 takes the padding path: RIFE zero-pads up to the
     // coarsest scale's stride and crops back. The parity plate is 256 — a multiple — so the main
     // record cannot speak for an arbitrary frame size.
     func testRIFEMatchesTheReferenceOnAFrameThatNeedsPadding() throws {

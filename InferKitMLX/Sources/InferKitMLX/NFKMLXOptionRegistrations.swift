@@ -472,10 +472,10 @@ enum NFKMLXOptionRegistrations {
         }
         registerDirectoryModels(registryNames(families: ["skyreels-v2"]),
                                 consumes: residency.union([NFKModelLoadOptionPrecision]).union(quantizationKeys)) {
-            url, _, options in
+            url, name, options in
             let generator = try NFKMLXSkyReelsV2Generator.generator(
                 directoryURL: url, residency: options.residency, transformerType: nil,
-                precision: options.precision ?? .checkpoint,
+                variant: NFKMLXSkyReelsV2Generator.variant(forModelName: name), precision: options.precision ?? .checkpoint,
                 bits: (options.quantizationBits ?? 0) == 0 ? nil : options.quantizationBits,
                 groupSize: options.quantizationGroupSize)
             report(generator.holdsStagesResident, to: options)

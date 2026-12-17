@@ -123,18 +123,39 @@ final class NFKMLXVideoRequestTests: XCTestCase {
     }
 
     func testSkyReelsV2CropsItsStartImageToTheClipsShapeAndTurnsForAPortrait() throws {
-        XCTAssertTrue(NFKMLXSkyReelsV2Generator.imageClipSize(imageWidth: 600, imageHeight: 800, width: nil, height: nil)
-                      == (544, 960))
-        XCTAssertTrue(NFKMLXSkyReelsV2Generator.imageClipSize(imageWidth: 800, imageHeight: 600, width: nil, height: nil)
-                      == (960, 544))
-        XCTAssertTrue(NFKMLXSkyReelsV2Generator.imageClipSize(imageWidth: 600, imageHeight: 800, width: 960, height: 544)
-                      == (960, 544), "a size the request names stands")
+        typealias Generator = NFKMLXSkyReelsV2Generator
+        XCTAssertTrue(Generator.imageClipSize(imageWidth: 600, imageHeight: 800, width: nil, height: nil,
+                                              variant: .resolution540P) == (544, 960))
+        XCTAssertTrue(Generator.imageClipSize(imageWidth: 800, imageHeight: 600, width: nil, height: nil,
+                                              variant: .resolution540P) == (960, 544))
+        XCTAssertTrue(Generator.imageClipSize(imageWidth: 600, imageHeight: 800, width: nil, height: nil,
+                                              variant: .resolution720P) == (720, 1280))
+        XCTAssertTrue(Generator.imageClipSize(imageWidth: 600, imageHeight: 800, width: 960, height: 544,
+                                              variant: .resolution720P) == (960, 544), "a size the request names stands")
         let cropped = try NFKMLXSkyReelsV2Generator.croppedToAspect(grayImage(width: 100, height: 50), width: 960, height: 544)
         XCTAssertEqual(cropped.width, 88, "int(50 · 960 / 544)")
         XCTAssertEqual(cropped.height, 50)
         let tall = try NFKMLXSkyReelsV2Generator.croppedToAspect(grayImage(width: 50, height: 100), width: 544, height: 960)
         XCTAssertEqual(tall.width, 50)
         XCTAssertEqual(tall.height, 88)
+    }
+
+    func testEachSkyReelsV2ReleaseTakesTheSizeFramesAndWindowOfItsResolution() throws {
+        typealias Generator = NFKMLXSkyReelsV2Generator
+        XCTAssertEqual(Generator.variant(forModelName: "skyreels-v2-df-14b-720p"), .resolution720P)
+        XCTAssertEqual(Generator.variant(forRepo: Generator.highResolutionReleaseRepo), .resolution720P)
+        XCTAssertEqual(Generator.variant(forRepo: nil), .resolution540P)
+        XCTAssertEqual(Generator.releaseRepo(for: .resolution720P), Generator.highResolutionReleaseRepo)
+        XCTAssertEqual(Generator.releaseRepo(for: .resolution540P), Generator.releaseRepo)
+        let expected = [Generator.modelName: (960, 544, 97), "skyreels-v2-df-14b-540p": (960, 544, 97),
+                        "skyreels-v2-df-14b-720p": (1280, 720, 121)]
+        XCTAssertEqual(Set(Generator.releases.map(\.name)), Set(expected.keys))
+        for (name, (width, height, frames)) in expected {
+            XCTAssertEqual(try option(name, NFKParameterWidth)?.defaultValue as? Int, width, name)
+            XCTAssertEqual(try option(name, NFKParameterHeight)?.defaultValue as? Int, height, name)
+            XCTAssertEqual(try option(name, NFKParameterFrameCount)?.defaultValue as? Int, frames, name)
+            XCTAssertEqual(try option(name, NFKMLXGenerationParameterKey.baseFrameCount)?.defaultValue as? Int, frames, name)
+        }
     }
 
     func testSkyReelsV2ContinuesAVideoWithTheReadmesOverlapAndPrefixNoise() throws {

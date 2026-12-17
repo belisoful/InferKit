@@ -4069,12 +4069,12 @@ def run_rife(image, checkpoint):
     shift = (4, 6)
     second = np.roll(np.roll(image, shift[0], axis=0), shift[1], axis=1)
 
-    # The reference network has no internal padding and simply fails on a size that is not a multiple
-    # of the coarsest stride — its own inference script pads outside the model. The port pads by edge
-    # replication to a multiple of 32 and crops back, so the oracle does the same here: what is then
-    # compared is the network on identical input, not a padding convention the reference never fixes.
+    # The network has no internal padding and fails on a size that is not a multiple of the coarsest
+    # stride. hzwer/ECCV2022-RIFE's `inference_img.py` (5d8adbd), the entry point that loads
+    # `train_log.RIFE_HDv3`, pads the bottom and right with zeros (`F.pad`) to a multiple of 32 before
+    # the network, and the oracle pads the same way before cropping back.
     height, width = image.shape[:2]
-    padded = [np.pad(plate, ((0, -height % 32), (0, -width % 32), (0, 0)), mode="edge")
+    padded = [np.pad(plate, ((0, -height % 32), (0, -width % 32), (0, 0)), mode="constant")
               for plate in (image, second)]
     frames = [torch.from_numpy(np.ascontiguousarray(plate)).permute(2, 0, 1)[None] for plate in padded]
     with torch.no_grad():

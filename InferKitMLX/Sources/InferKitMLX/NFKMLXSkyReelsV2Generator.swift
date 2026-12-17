@@ -12,6 +12,30 @@ import CoreGraphics
 import Foundation
 import MLX
 
+/// The resolution a SkyReels V2 release is trained at, which sets a clip's default size, length, and window.
+///
+/// @discussion The 540P and 720P releases store the same configuration, so a release directory does not state its
+/// resolution; a factory takes it. The defaults are the official `generate_video_df.py`'s `--resolution` sizes and the
+/// README's `base_num_frames`. Introduced in InferKit 0.4.0.
+@objc(NFKMLXSkyReelsV2Variant)
+public enum NFKMLXSkyReelsV2Variant: Int, CaseIterable, Sendable {
+    /// The 540P releases (DF 1.3B and DF 14B): 960 × 544, 97 frames, 97-frame windows.
+    case resolution540P = 0
+    /// The 720P release (DF 14B): 1280 × 720, 121 frames, 121-frame windows.
+    case resolution720P = 1
+
+    /// The clip width where a request names none.
+    public var width: Int { self == .resolution720P ? 1280 : 960 }
+    /// The clip height where a request names none.
+    public var height: Int { self == .resolution720P ? 720 : 544 }
+    /// The clip's frames where a request names none, and the frames one window holds (`base_num_frames`).
+    public var frameCount: Int { self == .resolution720P ? 121 : 97 }
+    /// The release the download factories read when none is named.
+    public var releaseRepo: String {
+        self == .resolution720P ? NFKMLXSkyReelsV2Generator.highResolutionReleaseRepo : NFKMLXSkyReelsV2Generator.releaseRepo
+    }
+}
+
 /// SkyReels V2 diffusion forcing, assembled from a diffusers release directory.
 ///
 /// @discussion A release is the diffusers Wan layout (`text_encoder/` umT5-XXL, `tokenizer/`, `transformer/`
@@ -46,6 +70,35 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     /// The 14B release at 720P, about 80 GB.
     @objc public static let highResolutionReleaseRepo = "Skywork/SkyReels-V2-DF-14B-720P-Diffusers"
 
+    /// The registry names of the releases with each one's repository and resolution.
+    static let releases: [(name: String, repository: String, variant: NFKMLXSkyReelsV2Variant)] = [
+        (modelName, releaseRepo, .resolution540P),
+        ("skyreels-v2-df-14b-540p", largeReleaseRepo, .resolution540P),
+        ("skyreels-v2-df-14b-720p", highResolutionReleaseRepo, .resolution720P),
+    ]
+
+    /// The resolution of the release registered as `name`; ``NFKMLXSkyReelsV2Variant/resolution540P`` for a name no
+    /// release has. Introduced in InferKit 0.4.0.
+    @objc(variantForModelName:)
+    public static func variant(forModelName name: String) -> NFKMLXSkyReelsV2Variant {
+        releases.first { $0.name == name }?.variant ?? .resolution540P
+    }
+
+    /// The resolution of the release in `repo`; ``NFKMLXSkyReelsV2Variant/resolution540P`` for nil or a repository no
+    /// release has.
+    static func variant(forRepo repo: String?) -> NFKMLXSkyReelsV2Variant {
+        releases.first { $0.repository == repo }?.variant ?? .resolution540P
+    }
+
+    /// The release `variant`'s download factories read when none is named, ``NFKMLXSkyReelsV2Variant/releaseRepo`` for
+    /// Objective-C. Introduced in InferKit 0.4.0.
+    @objc(releaseRepoForVariant:)
+    public static func releaseRepo(for variant: NFKMLXSkyReelsV2Variant) -> String { variant.releaseRepo }
+
+    /// The resolution the generator's defaults follow: a clip's size and frames where a request names none, and
+    /// ``baseFrames``.
+    @objc public let variant: NFKMLXSkyReelsV2Variant
+
     /// The Wan release machinery that holds the stages.
     let base: NFKMLXWanVideoGenerator
 
@@ -65,8 +118,9 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     /// The latent frames of a causal block (`causal_block_size`), 1 by default. Above 1 the self-attention is
     /// block-causal.
     @objc public var causalBlockSize: Int = 1
-    /// The frames one window holds (`base_num_frames`), 97 by default.
-    @objc public var baseFrames: Int = 97
+    /// The frames one window holds (`base_num_frames`), the ``variant``'s ``NFKMLXSkyReelsV2Variant/frameCount`` by
+    /// default: 97 at 540P, 121 at 720P.
+    @objc public var baseFrames: Int
     /// The frames each later window reads back from the one before (`overlap_history`); 0 runs a clip in one
     /// window. A clip longer than ``baseFrames`` needs one, and video extension always reads one.
     @objc public var overlapHistory: Int = 0
@@ -92,22 +146,24 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
         set { base.releasesTextEncoderAfterEncoding = newValue }
     }
 
-    init(base: NFKMLXWanVideoGenerator, readsFrameRate: Bool) {
+    init(base: NFKMLXWanVideoGenerator, readsFrameRate: Bool, variant: NFKMLXSkyReelsV2Variant) {
         self.base = base
         self.readsFrameRate = readsFrameRate
+        self.variant = variant
+        self.baseFrames = variant.frameCount
         super.init()
     }
 
     // MARK: Factories
 
-    /// Assembles the model from a downloaded release directory, holding it as ``NFKMLXResidency/automatic``
-    /// decides.
+    /// Assembles the model from a downloaded 540P release directory, holding it as ``NFKMLXResidency/automatic``
+    /// decides. ``generator(directoryURL:variant:residency:)`` reads a 720P release.
     @objc(generatorWithDirectoryURL:error:)
     public static func generator(directoryURL: URL) throws -> NFKMLXSkyReelsV2Generator {
         try generator(directoryURL: directoryURL, residency: .automatic)
     }
 
-    /// Assembles the model from a downloaded release directory, holding it as `residency` says.
+    /// Assembles the model from a downloaded 540P release directory, holding it as `residency` says.
     ///
     /// @discussion The releases store umT5-XXL (22.7 GB) and the transformer at float32: 5.7 GB for 1.3B, 57 GB for
     /// 14B. umT5 runs at float32 where the plan affords it and at bfloat16 otherwise; the transformer and the
@@ -116,7 +172,15 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     /// ``NFKMLXResidency/staged`` does.
     @objc(generatorWithDirectoryURL:residency:error:)
     public static func generator(directoryURL: URL, residency: NFKMLXResidency) throws -> NFKMLXSkyReelsV2Generator {
-        try generator(directoryURL: directoryURL, residency: residency, transformerType: nil)
+        try generator(directoryURL: directoryURL, variant: .resolution540P, residency: residency)
+    }
+
+    /// ``generator(directoryURL:residency:)`` for a release at `variant`'s resolution, whose defaults the generator
+    /// takes. Introduced in InferKit 0.4.0.
+    @objc(generatorWithDirectoryURL:variant:residency:error:)
+    public static func generator(directoryURL: URL, variant: NFKMLXSkyReelsV2Variant,
+                                 residency: NFKMLXResidency) throws -> NFKMLXSkyReelsV2Generator {
+        try generator(directoryURL: directoryURL, residency: residency, transformerType: nil, variant: variant)
     }
 
     /// Assembles the model holding it as `residency` says, the transformer's weights at `precision` and its block
@@ -126,13 +190,22 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     @objc(generatorWithDirectoryURL:residency:precision:quantizationBits:error:)
     public static func generator(directoryURL: URL, residency: NFKMLXResidency, precision: NFKMLXWeightPrecision,
                                  quantizationBits: Int) throws -> NFKMLXSkyReelsV2Generator {
-        try generator(directoryURL: directoryURL, residency: residency, transformerType: nil, precision: precision,
-                      bits: quantizationBits == 0 ? nil : quantizationBits)
+        try generator(directoryURL: directoryURL, variant: .resolution540P, residency: residency, precision: precision,
+                      quantizationBits: quantizationBits)
+    }
+
+    /// ``generator(directoryURL:residency:precision:quantizationBits:)`` for a release at `variant`'s resolution.
+    /// Introduced in InferKit 0.4.0.
+    @objc(generatorWithDirectoryURL:variant:residency:precision:quantizationBits:error:)
+    public static func generator(directoryURL: URL, variant: NFKMLXSkyReelsV2Variant, residency: NFKMLXResidency,
+                                 precision: NFKMLXWeightPrecision, quantizationBits: Int) throws -> NFKMLXSkyReelsV2Generator {
+        try generator(directoryURL: directoryURL, residency: residency, transformerType: nil, variant: variant,
+                      precision: precision, bits: quantizationBits == 0 ? nil : quantizationBits)
     }
 
     /// The factories' common path, as ``NFKMLXWanVideoGenerator``'s reads a release.
     static func generator(directoryURL: URL, residency: NFKMLXResidency, transformerType: DType?,
-                          precision: NFKMLXWeightPrecision = .checkpoint, bits: Int? = nil, budget: Int? = nil,
+                          variant: NFKMLXSkyReelsV2Variant = .resolution540P, precision: NFKMLXWeightPrecision = .checkpoint, bits: Int? = nil, budget: Int? = nil,
                           groupSize: Int = NFKMLXLoadOptions.defaultQuantizationGroupSize,
                           streamedBlocks: Set<Int>? = nil) throws -> NFKMLXSkyReelsV2Generator {
         let json = try NFKMLXWanRelease.json(directoryURL.appendingPathComponent("transformer/config.json"))
@@ -142,20 +215,33 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
         let base = try NFKMLXWanVideoGenerator.generator(
             directoryURL: directoryURL, residency: residency, transformerType: transformerType, precision: precision,
             bits: bits, budget: budget, groupSize: groupSize, streamedBlocks: streamedBlocks)
-        return NFKMLXSkyReelsV2Generator(base: base, readsFrameRate: (json["inject_sample_info"] as? Bool) ?? false)
+        return NFKMLXSkyReelsV2Generator(base: base, readsFrameRate: (json["inject_sample_info"] as? Bool) ?? false,
+                                         variant: variant)
     }
 
     /// Downloads a release (``releaseRepo`` when `repo` is nil, ``largeReleaseRepo``, or
-    /// ``highResolutionReleaseRepo``) and assembles the model, holding it as `residency` says. A file already in the
-    /// cache is not fetched again. The call blocks on the network; run it off the main and render threads.
+    /// ``highResolutionReleaseRepo``) and assembles the model, holding it as `residency` says. The generator takes the
+    /// resolution of the release `repo` names, 540P for any other. A file already in the cache is not fetched again.
+    /// The call blocks on the network; run it off the main and render threads.
     @objc(generatorWithRepo:revision:cacheDirectoryURL:residency:error:)
     public static func generator(repo: String?, revision: String?, cacheDirectoryURL: URL?,
                                  residency: NFKMLXResidency) throws -> NFKMLXSkyReelsV2Generator {
+        try generator(variant: variant(forRepo: repo), repo: repo, revision: revision,
+                      cacheDirectoryURL: cacheDirectoryURL, residency: residency)
+    }
+
+    /// Downloads a release at `variant`'s resolution (its ``NFKMLXSkyReelsV2Variant/releaseRepo`` when `repo` is nil)
+    /// and assembles the model with that resolution's defaults, holding it as `residency` says. A file already in the
+    /// cache is not fetched again. The call blocks on the network; run it off the main and render threads. Introduced
+    /// in InferKit 0.4.0.
+    @objc(generatorWithVariant:repo:revision:cacheDirectoryURL:residency:error:)
+    public static func generator(variant: NFKMLXSkyReelsV2Variant, repo: String?, revision: String?,
+                                 cacheDirectoryURL: URL?, residency: NFKMLXResidency) throws -> NFKMLXSkyReelsV2Generator {
         try NFKMLXBuildHolds.keeping {
             let directory = try NFKMLXReleaseDownload.directory(
-                repo: repo ?? releaseRepo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
+                repo: repo ?? variant.releaseRepo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
                 components: NFKMLXWanVideoGenerator.releaseComponents)
-            return try generator(directoryURL: directory, residency: residency)
+            return try generator(directoryURL: directory, variant: variant, residency: residency)
         }
     }
 
@@ -164,8 +250,19 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     @objc(generatorWithRepo:revision:cacheDirectoryURL:residency:completionHandler:)
     public static func generator(repo: String?, revision: String?, cacheDirectoryURL: URL?, residency: NFKMLXResidency,
                                  completionHandler: @escaping (NFKMLXSkyReelsV2Generator?, Error?) -> Void) {
+        generator(variant: variant(forRepo: repo), repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
+                  residency: residency, completionHandler: completionHandler)
+    }
+
+    /// The asynchronous form of ``generator(variant:repo:revision:cacheDirectoryURL:residency:)``. The handler runs on
+    /// a background queue. Introduced in InferKit 0.4.0.
+    @objc(generatorWithVariant:repo:revision:cacheDirectoryURL:residency:completionHandler:)
+    public static func generator(variant: NFKMLXSkyReelsV2Variant, repo: String?, revision: String?,
+                                 cacheDirectoryURL: URL?, residency: NFKMLXResidency,
+                                 completionHandler: @escaping (NFKMLXSkyReelsV2Generator?, Error?) -> Void) {
         NFKMLXReleaseDownload.asyncValue(completionHandler) {
-            try generator(repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL, residency: residency)
+            try generator(variant: variant, repo: repo, revision: revision, cacheDirectoryURL: cacheDirectoryURL,
+                          residency: residency)
         }
     }
 
@@ -229,37 +326,41 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
         }
     }
 
-    /// Generates a clip for `prompt`, `[frames, height, width, 3]` in `[0, 1]`. `frames` rounds down to one more
-    /// than a multiple of 4, and `width` and `height` down to multiples of 16. The prompt and the negative prompt
-    /// (empty where none is given) encode from one load of umT5.
-    public func video(forPrompt prompt: String, negativePrompt: String? = nil, frames: Int = 97, width: Int = 960,
-                      height: Int = 544, seed: UInt64 = 0) throws -> MLXArray {
-        try generate(prompt: prompt, negativePrompt: negativePrompt, source: .text, frames: frames, width: width,
-                     height: height, seed: seed).clip
+    /// Generates a clip for `prompt`, `[frames, height, width, 3]` in `[0, 1]`. `frames`, `width`, and `height` are
+    /// the ``variant``'s where nil. `frames` rounds down to one more than a multiple of 4, and `width` and `height`
+    /// down to multiples of 16. The prompt and the negative prompt (empty where none is given) encode from one load
+    /// of umT5.
+    public func video(forPrompt prompt: String, negativePrompt: String? = nil, frames: Int? = nil, width: Int? = nil,
+                      height: Int? = nil, seed: UInt64 = 0) throws -> MLXArray {
+        try generate(prompt: prompt, negativePrompt: negativePrompt, source: .text, frames: frames ?? variant.frameCount,
+                     width: width ?? variant.width, height: height ?? variant.height, seed: seed).clip
     }
 
     /// Generates a clip for `prompt` that starts at `image` (and ends at `lastImage`, where given), `[frames, height,
     /// width, 3]` in `[0, 1]`, under ``imageGuidance`` and ``imageFlowShift``.
     ///
-    /// @discussion The clip size is `width` × `height`; where neither is given, 960 × 544, its sides swapped for a
+    /// @discussion `frames` is the ``variant``'s where nil. The clip size is `width` × `height`, each the ``variant``'s
+    /// side where absent (960 × 544 at 540P, 1280 × 720 at 720P); where neither is given, its sides are swapped for a
     /// portrait image, as the official `generate_video_df.py` swaps them. Each image is cropped at its center to the
     /// clip's aspect ratio (the script's `resizecrop`), resized to the clip by PIL's 8-bit Lanczos filter, and encoded
     /// alone; its latent is the first latent frame's clean prefix. A last image's latent joins the window's end at
     /// timestep 0 and leaves the result. A clip with a last image runs as one window: diffusers' long-clip path counts
     /// the window's prefix where it appends the one end frame.
     public func video(forPrompt prompt: String, image: CGImage, lastImage: CGImage? = nil, negativePrompt: String? = nil,
-                      frames: Int = 97, width: Int? = nil, height: Int? = nil, seed: UInt64 = 0) throws -> MLXArray {
-        let size = Self.imageClipSize(imageWidth: image.width, imageHeight: image.height, width: width, height: height)
+                      frames: Int? = nil, width: Int? = nil, height: Int? = nil, seed: UInt64 = 0) throws -> MLXArray {
+        let size = Self.imageClipSize(imageWidth: image.width, imageHeight: image.height, width: width, height: height,
+                                      variant: variant)
         let first = try Self.croppedToAspect(image, width: size.width, height: size.height)
         let last = try lastImage.map { try Self.croppedToAspect($0, width: size.width, height: size.height) }
         return try generate(prompt: prompt, negativePrompt: negativePrompt, source: .image(first, last: last),
-                            frames: frames, width: size.width, height: size.height, seed: seed).clip
+                            frames: frames ?? variant.frameCount, width: size.width, height: size.height, seed: seed).clip
     }
 
-    /// The clip size an image-to-video request takes: `width` × `height`, each 960 × 544's side where absent, and
+    /// The clip size an image-to-video request takes: `width` × `height`, each `variant`'s side where absent, and
     /// where neither is given the two swapped for an image taller than it is wide.
-    static func imageClipSize(imageWidth: Int, imageHeight: Int, width: Int?, height: Int?) -> (width: Int, height: Int) {
-        let size = (width: width ?? 960, height: height ?? 544)
+    static func imageClipSize(imageWidth: Int, imageHeight: Int, width: Int?, height: Int?,
+                              variant: NFKMLXSkyReelsV2Variant) -> (width: Int, height: Int) {
+        let size = (width: width ?? variant.width, height: height ?? variant.height)
         guard width == nil, height == nil, imageHeight > imageWidth else { return size }
         return (size.height, size.width)
     }
@@ -284,15 +385,16 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
     }
 
     /// Continues `video` (`[T, H, W, 3]` frames in `[0, 1]`, any size) for `prompt`, returning the video resized to the
-    /// clip followed by the generated frames, `[T + frames′, height, width, 3]` in `[0, 1]`.
+    /// clip followed by the generated frames, `[T + frames′, height, width, 3]` in `[0, 1]`. `width` and `height` are
+    /// the ``variant``'s where nil.
     ///
     /// @discussion The video's last ``overlapHistory`` frames encode as the first window's clean prefix, cut to a
     /// whole number of causal blocks; `frames` counts the generated part with that overlap, as the reference's
     /// `num_frames` does, and the generated part decodes with it, so the overlap shows twice.
     public func video(forPrompt prompt: String, extending video: MLXArray, negativePrompt: String? = nil,
-                      frames: Int = 120, width: Int = 960, height: Int = 544, seed: UInt64 = 0) throws -> MLXArray {
-        try generate(prompt: prompt, negativePrompt: negativePrompt, source: .video(video), frames: frames, width: width,
-                     height: height, seed: seed).clip
+                      frames: Int = 120, width: Int? = nil, height: Int? = nil, seed: UInt64 = 0) throws -> MLXArray {
+        try generate(prompt: prompt, negativePrompt: negativePrompt, source: .video(video), frames: frames,
+                     width: width ?? variant.width, height: height ?? variant.height, seed: seed).clip
     }
 
     /// A clip's source before encoding.
