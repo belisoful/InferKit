@@ -263,8 +263,8 @@ public extension NFKMLXEagle3Draft {
         let configuration = try configuration(fromJSON: try configurationJSON(at: directory))
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
                                                                  remap: moduleKey(ofReleaseKey:))
-        let offsets = try NFKMLXReleaseWeights.arrays(inDirectory: directory, precision: .checkpoint,
-                                                      remap: { $0 == "d2t" ? $0 : nil })
+        let offsets = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: .checkpoint,
+                                                                  remap: { $0 == "d2t" ? $0 : nil })
         let ownsEmbedding = arrays.contains { $0.0 == "embed_tokens.weight" }
         guard ownsEmbedding || target != nil else {
             throw NFKMLXError.unsupportedConfiguration(
