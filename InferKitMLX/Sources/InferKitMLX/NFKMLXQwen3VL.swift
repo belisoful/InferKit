@@ -162,9 +162,8 @@ public struct NFKMLXQwen3VLVisionConfiguration: Sendable {
     /// `fast_pos_embed_interpolate` did. The two differ only below float32. Introduced in InferKit 0.4.0.
     public var interpolatesPositionsInFloat32 = false
     /// Whether a half-precision tower attends as torch's CPU flash `scaled_dot_product_attention` rounds
-    /// (``NFKReferenceRounding/flashAttention(queries:keys:values:scale:mask:keyBlock:queryBlock:)``), the
-    /// path transformers builds for Qwen3.5's tower. False takes the eager path's rounding. Introduced in
-    /// InferKit 0.4.0.
+    /// (`NFKReferenceRounding.flashAttention`), the path transformers builds for Qwen3.5's tower. False takes
+    /// the eager path's rounding. Introduced in InferKit 0.4.0.
     public var attendsThroughFlashKernel = false
 
     public init(hiddenSize: Int = 1024, depth: Int = 24, headCount: Int = 16, intermediateSize: Int = 4096,
