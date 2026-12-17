@@ -263,6 +263,26 @@ enum NFKReferenceRounding {
         return (accumulated! / total!).asType(queries.dtype)
     }
 
+    /// flash-attn 2's forward kernel on half-precision `[batch, heads, length, headDim]` operands, as a reference
+    /// that has no CUDA emulates it on the CPU: the keys in tiles of `tile` (64 on sm80 for head widths up to
+    /// 128), an online softmax whose running maximum and row sum stay in float32, and each tile's probabilities
+    /// rounded to the operands' type before they multiply the values (``flashAttention(queries:keys:values:scale:mask:keyBlock:queryBlock:)``).
+    /// Grouped keys and values are spread to the query heads. The kernel's default scale is the head width's
+    /// `-0.5` power taken in double precision, which for a width of 72 is one float32 step from `1 / sqrt(72)`
+    /// in float32.
+    static func flashAttention2(queries: MLXArray, keys: MLXArray, values: MLXArray, mask: MLXArray?,
+                                tile: Int = 64) -> MLXArray {
+        let groups = queries.dim(1) / keys.dim(1)
+        func spread(_ x: MLXArray) -> MLXArray {
+            guard groups > 1 else { return x }
+            let (batch, heads, count, width) = (x.dim(0), x.dim(1), x.dim(2), x.dim(3))
+            return broadcast(x.expandedDimensions(axis: 2), to: [batch, heads, groups, count, width])
+                .reshaped([batch, heads * groups, count, width])
+        }
+        return flashAttention(queries: queries, keys: spread(keys), values: spread(values),
+                              scale: Float(pow(Double(queries.dim(-1)), -0.5)), mask: mask, keyBlock: tile)
+    }
+
     /// The head widths MLX's fused attention kernel runs over a query longer than 8 rows. MLX attends
     /// every other width, and 192 and 256 by choice, with its unfused fallback, which holds the whole
     /// float32 score matrix.

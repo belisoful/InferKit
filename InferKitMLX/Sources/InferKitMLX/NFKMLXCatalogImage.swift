@@ -1524,7 +1524,7 @@ enum NFKMLXCatalogImage {
     // MARK: - Reading and vision-language
 
     static var readers: [NFKMLXCatalogEntry] {
-        florence2Entries + trOCREntries + sa2VAEntries
+        florence2Entries + trOCREntries + sa2VAEntries + [bagel]
     }
 
     /// The Florence-2 releases.
@@ -1680,6 +1680,54 @@ enum NFKMLXCatalogImage {
     /// fused projections are split after the whole release is read, and each catalog release fits 32 GB.
     static func sa2VAStreams(_ release: DirectoryRelease) -> Bool {
         release.repository.contains("Qwen") || release.repository.contains("LLaVA")
+    }
+
+    static var bagel: NFKMLXCatalogEntry {
+        let renormalizations: [(value: Any, title: String)] = [
+            (NFKMLXBagelGuidanceRenormalization.global.rawValue, "Global"),
+            (NFKMLXBagelGuidanceRenormalization.channel.rawValue, "Channel"),
+            (NFKMLXBagelGuidanceRenormalization.textChannel.rawValue, "Text channel"),
+        ]
+        return model(NFKMLXBagel.modelName, "BAGEL 7B MoT", family: "bagel",
+                     summary: "A mixture-of-transformers model that answers about an image, draws an image from a prompt, and edits an image.",
+                     tasks: [NFKModelTaskVisionQuestionAnswering, NFKModelTaskTextToImage, NFKModelTaskImageToImage],
+                     inputs: [.input(NFKInputPrompt, required: true, title: "Prompt",
+                                     help: "The question, the description of the image to draw, or the edit to make."),
+                              .input(NFKInputImage, title: "Image",
+                                     help: "The image to answer about or to edit. Fitted to 512–1024 pixels on a side.")],
+                     outputs: [.output(NFKOutputText, title: "Answer", help: "The answer, for the answer task."),
+                               .output(NFKOutputImage, title: "Image", help: "The drawn or edited image, for the image tasks.")],
+                     parameters: [
+                         .option(NFKMLXBagelParameterKey.task, kind: NFKModelOptionKindChoice, title: "Task",
+                                 help: "The task. A request without one answers when it carries an image and draws when it does not.",
+                                 choices: [(NFKMLXBagelParameterKey.taskAnswer, "Answer"),
+                                           (NFKMLXBagelParameterKey.taskGenerate, "Generate"),
+                                           (NFKMLXBagelParameterKey.taskEdit, "Edit")]),
+                         maximumTokensOption(500, help: "The most tokens the answer runs to."),
+                         .option(NFKParameterTemperature, kind: NFKModelOptionKindNumber, title: "Temperature",
+                                 help: "The answer's sampling temperature. 0 decodes greedily.", defaultValue: 0, minimum: 0),
+                         widthOption(1024, help: "The drawn image's width in pixels, a multiple of 16. An edit keeps the source's fitted size."),
+                         heightOption(1024, help: "The drawn image's height in pixels, a multiple of 16. An edit keeps the source's fitted size."),
+                         seedOption(0),
+                         .option(NFKParameterSteps, title: "Timesteps", help: "The timesteps of the flow schedule, including the last.",
+                                 defaultValue: 50, minimum: 2, step: 1),
+                         guidanceOption(4, help: "The text guidance scale."),
+                         .option(NFKMLXBagelParameterKey.imageGuidanceScale, kind: NFKModelOptionKindNumber,
+                                 title: "Image guidance",
+                                 help: "The image guidance scale: 1.5 when drawing, 2 when editing. It applies while text guidance exceeds 1.",
+                                 minimum: 1),
+                         .option(NFKMLXBagelParameterKey.timestepShift, kind: NFKModelOptionKindNumber, title: "Timestep shift",
+                                 help: "The shift of the flow schedule.", defaultValue: 3, minimum: 1),
+                         .option(NFKMLXBagelParameterKey.guidanceRenormalization, kind: NFKModelOptionKindChoice,
+                                 title: "Guidance renormalization",
+                                 help: "How the guided velocity is rescaled: global when drawing, text channel when editing.",
+                                 choices: renormalizations),
+                     ],
+                     license: .license("Apache-2.0", name: "Apache License 2.0",
+                                       url: "https://huggingface.co/\(NFKMLXBagel.releaseRepo)",
+                                       note: "Its autoencoder, ae.safetensors, is FLUX.1 [schnell]'s, under the Apache License 2.0."),
+                     source: hubRelease(NFKMLXBagel.releaseRepo, components: NFKMLXBagel.releaseComponents),
+                     residencies: [NFKModelResidencyResident, NFKModelResidencyStreamed])
     }
 
     // MARK: - Image generation

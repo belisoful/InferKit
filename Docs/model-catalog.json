@@ -650,6 +650,464 @@
       ]
     },
     {
+      "displayName" : "BAGEL 7B MoT",
+      "engine" : "mlx",
+      "family" : "bagel",
+      "id" : "bagel-7b-mot",
+      "inputModalities" : [
+        "text",
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "The question, the description of the image to draw, or the edit to make.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The image to answer about or to edit. Fitted to 512–1024 pixels on a side.",
+          "key" : "image",
+          "required" : false,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "note" : "Its autoencoder, ae.safetensors, is FLUX.1 [schnell]'s, under the Apache License 2.0.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/ByteDance-Seed/BAGEL-7B-MoT"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits",
+        "quantizationHoldsEveryLayer" : true,
+        "residency" : "residency"
+      },
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "Answer",
+              "value" : "answer"
+            },
+            {
+              "title" : "Generate",
+              "value" : "generate"
+            },
+            {
+              "title" : "Edit",
+              "value" : "edit"
+            }
+          ],
+          "help" : "The task. A request without one answers when it carries an image and draws when it does not.",
+          "key" : "NFKMLXBagelParameterTask",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Task"
+        },
+        {
+          "default" : 500,
+          "help" : "The most tokens the answer runs to.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 32768,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum tokens"
+        },
+        {
+          "default" : 0,
+          "help" : "The answer's sampling temperature. 0 decodes greedily.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Temperature"
+        },
+        {
+          "default" : 1024,
+          "help" : "The drawn image's width in pixels, a multiple of 16. An edit keeps the source's fitted size.",
+          "key" : "width",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Width"
+        },
+        {
+          "default" : 1024,
+          "help" : "The drawn image's height in pixels, a multiple of 16. An edit keeps the source's fitted size.",
+          "key" : "height",
+          "kind" : "integer",
+          "minimum" : 16,
+          "stage" : "request",
+          "step" : 16,
+          "title" : "Height"
+        },
+        {
+          "default" : 0,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The timesteps of the flow schedule, including the last.",
+          "key" : "steps",
+          "kind" : "integer",
+          "minimum" : 2,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Timesteps"
+        },
+        {
+          "default" : 4,
+          "help" : "The text guidance scale.",
+          "key" : "guidanceScale",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "help" : "The image guidance scale: 1.5 when drawing, 2 when editing. It applies while text guidance exceeds 1.",
+          "key" : "NFKMLXBagelParameterImageGuidanceScale",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Image guidance"
+        },
+        {
+          "default" : 3,
+          "help" : "The shift of the flow schedule.",
+          "key" : "NFKMLXBagelParameterTimestepShift",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Timestep shift"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Global",
+              "value" : 0
+            },
+            {
+              "title" : "Channel",
+              "value" : 1
+            },
+            {
+              "title" : "Text channel",
+              "value" : 2
+            }
+          ],
+          "help" : "How the guided velocity is rescaled: global when drawing, text channel when editing.",
+          "key" : "NFKMLXBagelParameterGuidanceRenormalization",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Guidance renormalization"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 29549798988,
+                "residentBytes" : 29549798988
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 5311761996,
+                "residentBytes" : 5311761996
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 29549798988,
+                "residentBytes" : 29549798988
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 58764319244,
+                "residentBytes" : 58764319244
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 29549798988,
+                "residentBytes" : 29549798988
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 16537356108,
+                "residentBytes" : 16537356108
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 13067371340,
+                "residentBytes" : 13067371340
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 11332378956,
+                "residentBytes" : 11332378956
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 9597386572,
+                "residentBytes" : 9597386572
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 7862394188,
+                "residentBytes" : 7862394188
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 6127401804,
+                "residentBytes" : 6127401804
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "text",
+        "image"
+      ],
+      "outputs" : [
+        {
+          "help" : "The answer, for the answer task.",
+          "key" : "text",
+          "required" : false,
+          "title" : "Answer",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The drawn or edited image, for the image tasks.",
+          "key" : "image",
+          "required" : false,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "bagel-7b-mot",
+      "requirements" : {
+        "minimumMemoryBytes" : 39817372099,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A mixture-of-transformers model that answers about an image, draws an image from a prompt, and edits an image.",
+      "tasks" : [
+        "vision-question-answering",
+        "text-to-image",
+        "image-to-image"
+      ],
+      "variants" : [
+        {
+          "displayName" : "BAGEL 7B MoT",
+          "downloadBytes" : 29561479900,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 29382159622,
+                  "checkpoint" : 29549798988,
+                  "float32" : 58764319244
+                },
+                "id" : "decoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 932232192,
+                  "checkpoint" : 932232192,
+                  "float32" : 1864464384
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 26102501376,
+                  "checkpoint" : 26102501376,
+                  "float32" : 52205002752
+                },
+                "layerCount" : 28,
+                "quantizableElements" : 13879939072,
+                "title" : "decoder"
+              }
+            ],
+            "vocabularySize" : 152064
+          },
+          "minimumMemoryBytes" : 39817372099,
+          "parameterCount" : 14691079811,
+          "peakBytes" : 29549798988,
+          "precision" : "bfloat16",
+          "registryName" : "bagel-7b-mot",
+          "residentBytes" : 29549798988,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 1443,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 663,
+                "optional" : false,
+                "path" : "llm_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 205,
+                "optional" : false,
+                "path" : "vit_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 7031645,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7305,
+                "optional" : false,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : true,
+                "path" : "vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : true,
+                "path" : "merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 243,
+                "optional" : true,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 29214685336,
+                "optional" : false,
+                "path" : "ema.safetensors",
+                "role" : "weights",
+                "sha256" : "0b41c43835fd737b8c948e604870da522c091dcf151f3e8d55f84781765ee1a3"
+              },
+              {
+                "bytes" : 335304388,
+                "optional" : false,
+                "path" : "ae.safetensors",
+                "role" : "weights",
+                "sha256" : "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "5019f57d168e5816e8f3f701b17cc816bb7cf24b",
+            "repository" : "ByteDance-Seed/BAGEL-7B-MoT",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "Basic Pitch",
       "engine" : "mlx",
       "family" : "basic-pitch",
@@ -49397,6 +49855,2102 @@
             "measuredRevision" : "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
             "repository" : "Qwen/Qwen3-Embedding-0.6B",
             "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Qwen3-TTS 0.6B Base",
+      "engine" : "mlx",
+      "family" : "qwen3-tts",
+      "id" : "qwen3-tts-12hz-0.6b-base",
+      "inputModalities" : [
+        "text",
+        "messages",
+        "audio"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text to speak, in any of the ten languages the release reads.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Text",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation whose user turns are spoken, joined.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        },
+        {
+          "help" : "A WAV recording of the voice to speak in. With its transcript the clip prompts the model in context; without one, its speaker embedding alone.",
+          "key" : "voiceReference",
+          "required" : false,
+          "title" : "Voice to clone",
+          "valueType" : "audio"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits"
+      },
+      "modelTypes" : [
+        "qwen3_tts"
+      ],
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "Auto",
+              "value" : "auto"
+            },
+            {
+              "title" : "Chinese",
+              "value" : "chinese"
+            },
+            {
+              "title" : "English",
+              "value" : "english"
+            },
+            {
+              "title" : "French",
+              "value" : "french"
+            },
+            {
+              "title" : "German",
+              "value" : "german"
+            },
+            {
+              "title" : "Italian",
+              "value" : "italian"
+            },
+            {
+              "title" : "Japanese",
+              "value" : "japanese"
+            },
+            {
+              "title" : "Korean",
+              "value" : "korean"
+            },
+            {
+              "title" : "Portuguese",
+              "value" : "portuguese"
+            },
+            {
+              "title" : "Russian",
+              "value" : "russian"
+            },
+            {
+              "title" : "Spanish",
+              "value" : "spanish"
+            }
+          ],
+          "default" : "auto",
+          "help" : "The language of the text. Auto lets the model infer it.",
+          "key" : "NFKMLXQwen3TTSParameterLanguage",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Language"
+        },
+        {
+          "help" : "What the voice clip says, which lets the model clone the voice in context.",
+          "key" : "NFKMLXQwen3TTSParameterReferenceTranscript",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Clip transcript"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's first code. 0 picks the most likely code at every step.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely first codes the sampler draws from.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top-k"
+        },
+        {
+          "default" : 1.05,
+          "help" : "Discourages first codes the utterance has already used.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 0.01,
+          "title" : "Repetition penalty"
+        },
+        {
+          "default" : 8192,
+          "help" : "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 32768,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum frames"
+        },
+        {
+          "help" : "The seed of the code sampling. Without one, every run draws its own.",
+          "key" : "seed",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Seed"
+        },
+        {
+          "default" : 24000,
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
+          "key" : "sampleRate",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Sample rate"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 2511515780,
+                "residentBytes" : 2511515780
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 4340801796,
+                "residentBytes" : 4340801796
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 2511515780,
+                "residentBytes" : 2511515780
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1918742660,
+                "residentBytes" : 1918742660
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1760669828,
+                "residentBytes" : 1760669828
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1681633412,
+                "residentBytes" : 1681633412
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1602596996,
+                "residentBytes" : 1602596996
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1523560580,
+                "residentBytes" : 1523560580
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1444524164,
+                "residentBytes" : 1444524164
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "audio"
+      ],
+      "outputs" : [
+        {
+          "help" : "A mono WAV file at 24 kHz.",
+          "key" : "audio",
+          "required" : true,
+          "title" : "Audio",
+          "valueType" : "audio"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "qwen3-tts-12hz-0.6b-base",
+      "requirements" : {
+        "minimumMemoryBytes" : 5909448895,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "Qwen's 12 Hz multilingual speech synthesizer that clones the voice of a reference clip at 24 kHz.",
+      "tasks" : [
+        "speech-synthesis"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Qwen3-TTS 0.6B Base",
+          "downloadBytes" : 2516100816,
+          "id" : "12hz-0.6b-base",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 2170400898,
+                  "checkpoint" : 2511515780,
+                  "float32" : 4340801796
+                },
+                "id" : "model",
+                "quantizableElements" : 632291328,
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 5909448895,
+          "parameterCount" : 1085200449,
+          "peakBytes" : 2511515780,
+          "precision" : "bfloat16",
+          "registryName" : "qwen3-tts-12hz-0.6b-base",
+          "residentBytes" : 2511515780,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4494,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 245,
+                "optional" : false,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : false,
+                "path" : "vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : false,
+                "path" : "merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7344,
+                "optional" : false,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2336,
+                "optional" : false,
+                "path" : "speech_tokenizer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 682293092,
+                "optional" : false,
+                "path" : "speech_tokenizer/model.safetensors",
+                "role" : "weights",
+                "sha256" : "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+              },
+              {
+                "bytes" : 127,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 234,
+                "optional" : true,
+                "path" : "speech_tokenizer/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 1829344272,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+            "requiresConversion" : false,
+            "revision" : "5d83992436eae1d760afd27aff78a71d676296fc"
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Qwen3-TTS 0.6B CustomVoice",
+      "engine" : "mlx",
+      "family" : "qwen3-tts",
+      "id" : "qwen3-tts-12hz-0.6b-customvoice",
+      "inputModalities" : [
+        "text",
+        "messages"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text to speak, in any of the ten languages the release reads.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Text",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation whose user turns are spoken, joined.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits"
+      },
+      "modelTypes" : [
+        "qwen3_tts"
+      ],
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "Auto",
+              "value" : "auto"
+            },
+            {
+              "title" : "Chinese",
+              "value" : "chinese"
+            },
+            {
+              "title" : "English",
+              "value" : "english"
+            },
+            {
+              "title" : "French",
+              "value" : "french"
+            },
+            {
+              "title" : "German",
+              "value" : "german"
+            },
+            {
+              "title" : "Italian",
+              "value" : "italian"
+            },
+            {
+              "title" : "Japanese",
+              "value" : "japanese"
+            },
+            {
+              "title" : "Korean",
+              "value" : "korean"
+            },
+            {
+              "title" : "Portuguese",
+              "value" : "portuguese"
+            },
+            {
+              "title" : "Russian",
+              "value" : "russian"
+            },
+            {
+              "title" : "Spanish",
+              "value" : "spanish"
+            }
+          ],
+          "default" : "auto",
+          "help" : "The language of the text. Auto lets the model infer it.",
+          "key" : "NFKMLXQwen3TTSParameterLanguage",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Language"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Vivian (bright young female, Chinese)",
+              "value" : "vivian"
+            },
+            {
+              "title" : "Serena (warm young female, Chinese)",
+              "value" : "serena"
+            },
+            {
+              "title" : "Uncle Fu (low mellow male, Chinese)",
+              "value" : "uncle_fu"
+            },
+            {
+              "title" : "Dylan (young male, Beijing dialect)",
+              "value" : "dylan"
+            },
+            {
+              "title" : "Eric (lively male, Sichuan dialect)",
+              "value" : "eric"
+            },
+            {
+              "title" : "Ryan (dynamic male, English)",
+              "value" : "ryan"
+            },
+            {
+              "title" : "Aiden (sunny male, American English)",
+              "value" : "aiden"
+            },
+            {
+              "title" : "Ono Anna (playful female, Japanese)",
+              "value" : "ono_anna"
+            },
+            {
+              "title" : "Sohee (warm female, Korean)",
+              "value" : "sohee"
+            }
+          ],
+          "default" : "vivian",
+          "help" : "The speaker to speak as. Each speaks every language, its native one most naturally.",
+          "key" : "voice",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Speaker"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's first code. 0 picks the most likely code at every step.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely first codes the sampler draws from.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top-k"
+        },
+        {
+          "default" : 1.05,
+          "help" : "Discourages first codes the utterance has already used.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 0.01,
+          "title" : "Repetition penalty"
+        },
+        {
+          "default" : 8192,
+          "help" : "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 32768,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum frames"
+        },
+        {
+          "help" : "The seed of the code sampling. Without one, every run draws its own.",
+          "key" : "seed",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Seed"
+        },
+        {
+          "default" : 24000,
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
+          "key" : "sampleRate",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Sample rate"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 2493807108,
+                "residentBytes" : 2493807108
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 4305384452,
+                "residentBytes" : 4305384452
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 2493807108,
+                "residentBytes" : 2493807108
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1901033988,
+                "residentBytes" : 1901033988
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1742961156,
+                "residentBytes" : 1742961156
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1663924740,
+                "residentBytes" : 1663924740
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1584888324,
+                "residentBytes" : 1584888324
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1505851908,
+                "residentBytes" : 1505851908
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1426815492,
+                "residentBytes" : 1426815492
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "audio"
+      ],
+      "outputs" : [
+        {
+          "help" : "A mono WAV file at 24 kHz.",
+          "key" : "audio",
+          "required" : true,
+          "title" : "Audio",
+          "valueType" : "audio"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "qwen3-tts-12hz-0.6b-customvoice",
+      "requirements" : {
+        "minimumMemoryBytes" : 5867781431,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "Qwen's 12 Hz multilingual speech synthesizer speaking as one of nine named speakers at 24 kHz.",
+      "tasks" : [
+        "speech-synthesis"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Qwen3-TTS 0.6B CustomVoice",
+          "downloadBytes" : 2498383534,
+          "id" : "12hz-0.6b-customvoice",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 2152692226,
+                  "checkpoint" : 2493807108,
+                  "float32" : 4305384452
+                },
+                "id" : "model",
+                "quantizableElements" : 632291328,
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 5867781431,
+          "parameterCount" : 1076346113,
+          "peakBytes" : 2493807108,
+          "precision" : "bfloat16",
+          "registryName" : "qwen3-tts-12hz-0.6b-customvoice",
+          "residentBytes" : 2493807108,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4908,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 245,
+                "optional" : false,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : false,
+                "path" : "vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : false,
+                "path" : "merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7344,
+                "optional" : false,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2336,
+                "optional" : false,
+                "path" : "speech_tokenizer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 682293092,
+                "optional" : false,
+                "path" : "speech_tokenizer/model.safetensors",
+                "role" : "weights",
+                "sha256" : "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+              },
+              {
+                "bytes" : 127,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 234,
+                "optional" : true,
+                "path" : "speech_tokenizer/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 1811626576,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+            "requiresConversion" : false,
+            "revision" : "85e237c12c027371202489a0ec509ded67b5e4b5"
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Qwen3-TTS 1.7B Base",
+      "engine" : "mlx",
+      "family" : "qwen3-tts",
+      "id" : "qwen3-tts-12hz-1.7b-base",
+      "inputModalities" : [
+        "text",
+        "messages",
+        "audio"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text to speak, in any of the ten languages the release reads.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Text",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation whose user turns are spoken, joined.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        },
+        {
+          "help" : "A WAV recording of the voice to speak in. With its transcript the clip prompts the model in context; without one, its speaker embedding alone.",
+          "key" : "voiceReference",
+          "required" : false,
+          "title" : "Voice to clone",
+          "valueType" : "audio"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits"
+      },
+      "modelTypes" : [
+        "qwen3_tts"
+      ],
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "Auto",
+              "value" : "auto"
+            },
+            {
+              "title" : "Chinese",
+              "value" : "chinese"
+            },
+            {
+              "title" : "English",
+              "value" : "english"
+            },
+            {
+              "title" : "French",
+              "value" : "french"
+            },
+            {
+              "title" : "German",
+              "value" : "german"
+            },
+            {
+              "title" : "Italian",
+              "value" : "italian"
+            },
+            {
+              "title" : "Japanese",
+              "value" : "japanese"
+            },
+            {
+              "title" : "Korean",
+              "value" : "korean"
+            },
+            {
+              "title" : "Portuguese",
+              "value" : "portuguese"
+            },
+            {
+              "title" : "Russian",
+              "value" : "russian"
+            },
+            {
+              "title" : "Spanish",
+              "value" : "spanish"
+            }
+          ],
+          "default" : "auto",
+          "help" : "The language of the text. Auto lets the model infer it.",
+          "key" : "NFKMLXQwen3TTSParameterLanguage",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Language"
+        },
+        {
+          "help" : "What the voice clip says, which lets the model clone the voice in context.",
+          "key" : "NFKMLXQwen3TTSParameterReferenceTranscript",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Clip transcript"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's first code. 0 picks the most likely code at every step.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely first codes the sampler draws from.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top-k"
+        },
+        {
+          "default" : 1.05,
+          "help" : "Discourages first codes the utterance has already used.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 0.01,
+          "title" : "Repetition penalty"
+        },
+        {
+          "default" : 8192,
+          "help" : "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 32768,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum frames"
+        },
+        {
+          "help" : "The seed of the code sampling. Without one, every run draws its own.",
+          "key" : "seed",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Seed"
+        },
+        {
+          "default" : 24000,
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
+          "key" : "sampleRate",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Sample rate"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 4539584644,
+                "residentBytes" : 4539584644
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 8396939524,
+                "residentBytes" : 8396939524
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 4539584644,
+                "residentBytes" : 4539584644
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 3031601284,
+                "residentBytes" : 3031601284
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2629472388,
+                "residentBytes" : 2629472388
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2428407940,
+                "residentBytes" : 2428407940
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2227343492,
+                "residentBytes" : 2227343492
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2026279044,
+                "residentBytes" : 2026279044
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1825214596,
+                "residentBytes" : 1825214596
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "audio"
+      ],
+      "outputs" : [
+        {
+          "help" : "A mono WAV file at 24 kHz.",
+          "key" : "audio",
+          "required" : true,
+          "title" : "Audio",
+          "valueType" : "audio"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "qwen3-tts-12hz-1.7b-base",
+      "requirements" : {
+        "minimumMemoryBytes" : 10393590518,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "Qwen's 12 Hz multilingual speech synthesizer that clones the voice of a reference clip at 24 kHz.",
+      "tasks" : [
+        "speech-synthesis"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Qwen3-TTS 1.7B Base",
+          "downloadBytes" : 4544170288,
+          "id" : "12hz-1.7b-base",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 4198469762,
+                  "checkpoint" : 4539584644,
+                  "float32" : 8396939524
+                },
+                "id" : "model",
+                "quantizableElements" : 1608515584,
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 10393590518,
+          "parameterCount" : 2099234881,
+          "peakBytes" : 4539584644,
+          "precision" : "bfloat16",
+          "registryName" : "qwen3-tts-12hz-1.7b-base",
+          "residentBytes" : 4539584644,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4494,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 245,
+                "optional" : false,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : false,
+                "path" : "vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : false,
+                "path" : "merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7344,
+                "optional" : false,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2336,
+                "optional" : false,
+                "path" : "speech_tokenizer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 682293092,
+                "optional" : false,
+                "path" : "speech_tokenizer/model.safetensors",
+                "role" : "weights",
+                "sha256" : "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+              },
+              {
+                "bytes" : 127,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 234,
+                "optional" : true,
+                "path" : "speech_tokenizer/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 3857413744,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+            "requiresConversion" : false,
+            "revision" : "fd4b254389122332181a7c3db7f27e918eec64e3"
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Qwen3-TTS 1.7B CustomVoice",
+      "engine" : "mlx",
+      "family" : "qwen3-tts",
+      "id" : "qwen3-tts-12hz-1.7b-customvoice",
+      "inputModalities" : [
+        "text",
+        "messages"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text to speak, in any of the ten languages the release reads.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Text",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation whose user turns are spoken, joined.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits"
+      },
+      "modelTypes" : [
+        "qwen3_tts"
+      ],
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "Auto",
+              "value" : "auto"
+            },
+            {
+              "title" : "Chinese",
+              "value" : "chinese"
+            },
+            {
+              "title" : "English",
+              "value" : "english"
+            },
+            {
+              "title" : "French",
+              "value" : "french"
+            },
+            {
+              "title" : "German",
+              "value" : "german"
+            },
+            {
+              "title" : "Italian",
+              "value" : "italian"
+            },
+            {
+              "title" : "Japanese",
+              "value" : "japanese"
+            },
+            {
+              "title" : "Korean",
+              "value" : "korean"
+            },
+            {
+              "title" : "Portuguese",
+              "value" : "portuguese"
+            },
+            {
+              "title" : "Russian",
+              "value" : "russian"
+            },
+            {
+              "title" : "Spanish",
+              "value" : "spanish"
+            }
+          ],
+          "default" : "auto",
+          "help" : "The language of the text. Auto lets the model infer it.",
+          "key" : "NFKMLXQwen3TTSParameterLanguage",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Language"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Vivian (bright young female, Chinese)",
+              "value" : "vivian"
+            },
+            {
+              "title" : "Serena (warm young female, Chinese)",
+              "value" : "serena"
+            },
+            {
+              "title" : "Uncle Fu (low mellow male, Chinese)",
+              "value" : "uncle_fu"
+            },
+            {
+              "title" : "Dylan (young male, Beijing dialect)",
+              "value" : "dylan"
+            },
+            {
+              "title" : "Eric (lively male, Sichuan dialect)",
+              "value" : "eric"
+            },
+            {
+              "title" : "Ryan (dynamic male, English)",
+              "value" : "ryan"
+            },
+            {
+              "title" : "Aiden (sunny male, American English)",
+              "value" : "aiden"
+            },
+            {
+              "title" : "Ono Anna (playful female, Japanese)",
+              "value" : "ono_anna"
+            },
+            {
+              "title" : "Sohee (warm female, Korean)",
+              "value" : "sohee"
+            }
+          ],
+          "default" : "vivian",
+          "help" : "The speaker to speak as. Each speaks every language, its native one most naturally.",
+          "key" : "voice",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Speaker"
+        },
+        {
+          "help" : "How the speaker delivers the text, such as an emotion or a pace.",
+          "key" : "NFKMLXQwen3TTSParameterInstruction",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Delivery"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's first code. 0 picks the most likely code at every step.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely first codes the sampler draws from.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top-k"
+        },
+        {
+          "default" : 1.05,
+          "help" : "Discourages first codes the utterance has already used.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 0.01,
+          "title" : "Repetition penalty"
+        },
+        {
+          "default" : 8192,
+          "help" : "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 32768,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum frames"
+        },
+        {
+          "help" : "The seed of the code sampling. Without one, every run draws its own.",
+          "key" : "seed",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Seed"
+        },
+        {
+          "default" : 24000,
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
+          "key" : "sampleRate",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Sample rate"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 4515582468,
+                "residentBytes" : 4515582468
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 8348935172,
+                "residentBytes" : 8348935172
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 4515582468,
+                "residentBytes" : 4515582468
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 3007599108,
+                "residentBytes" : 3007599108
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2605470212,
+                "residentBytes" : 2605470212
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2404405764,
+                "residentBytes" : 2404405764
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2203341316,
+                "residentBytes" : 2203341316
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2002276868,
+                "residentBytes" : 2002276868
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1801212420,
+                "residentBytes" : 1801212420
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "audio"
+      ],
+      "outputs" : [
+        {
+          "help" : "A mono WAV file at 24 kHz.",
+          "key" : "audio",
+          "required" : true,
+          "title" : "Audio",
+          "valueType" : "audio"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "qwen3-tts-12hz-1.7b-customvoice",
+      "requirements" : {
+        "minimumMemoryBytes" : 10365352664,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "Qwen's 12 Hz multilingual speech synthesizer speaking as one of nine named speakers at 24 kHz.",
+      "tasks" : [
+        "speech-synthesis"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Qwen3-TTS 1.7B CustomVoice",
+          "downloadBytes" : 4520159510,
+          "id" : "12hz-1.7b-customvoice",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 4174467586,
+                  "checkpoint" : 4515582468,
+                  "float32" : 8348935172
+                },
+                "id" : "model",
+                "quantizableElements" : 1608515584,
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 10365352664,
+          "parameterCount" : 2087233793,
+          "peakBytes" : 4515582468,
+          "precision" : "bfloat16",
+          "registryName" : "qwen3-tts-12hz-1.7b-customvoice",
+          "residentBytes" : 4515582468,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4908,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 245,
+                "optional" : false,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : false,
+                "path" : "vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : false,
+                "path" : "merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7344,
+                "optional" : false,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2336,
+                "optional" : false,
+                "path" : "speech_tokenizer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 682293092,
+                "optional" : false,
+                "path" : "speech_tokenizer/model.safetensors",
+                "role" : "weights",
+                "sha256" : "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+              },
+              {
+                "bytes" : 127,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 234,
+                "optional" : true,
+                "path" : "speech_tokenizer/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 3833402552,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+            "requiresConversion" : false,
+            "revision" : "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Qwen3-TTS 1.7B VoiceDesign",
+      "engine" : "mlx",
+      "family" : "qwen3-tts",
+      "id" : "qwen3-tts-12hz-1.7b-voicedesign",
+      "inputModalities" : [
+        "text",
+        "messages"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text to speak, in any of the ten languages the release reads.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Text",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation whose user turns are spoken, joined.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "precision" : "precision",
+        "quantizationBits" : "quantizationBits"
+      },
+      "modelTypes" : [
+        "qwen3_tts"
+      ],
+      "options" : [
+        {
+          "choices" : [
+            {
+              "title" : "Auto",
+              "value" : "auto"
+            },
+            {
+              "title" : "Chinese",
+              "value" : "chinese"
+            },
+            {
+              "title" : "English",
+              "value" : "english"
+            },
+            {
+              "title" : "French",
+              "value" : "french"
+            },
+            {
+              "title" : "German",
+              "value" : "german"
+            },
+            {
+              "title" : "Italian",
+              "value" : "italian"
+            },
+            {
+              "title" : "Japanese",
+              "value" : "japanese"
+            },
+            {
+              "title" : "Korean",
+              "value" : "korean"
+            },
+            {
+              "title" : "Portuguese",
+              "value" : "portuguese"
+            },
+            {
+              "title" : "Russian",
+              "value" : "russian"
+            },
+            {
+              "title" : "Spanish",
+              "value" : "spanish"
+            }
+          ],
+          "default" : "auto",
+          "help" : "The language of the text. Auto lets the model infer it.",
+          "key" : "NFKMLXQwen3TTSParameterLanguage",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Language"
+        },
+        {
+          "help" : "A description of the voice to speak in, such as its age, timbre, and manner.",
+          "key" : "NFKMLXQwen3TTSParameterInstruction",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Voice description"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's first code. 0 picks the most likely code at every step.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely first codes the sampler draws from.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top-k"
+        },
+        {
+          "default" : 1.05,
+          "help" : "Discourages first codes the utterance has already used.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 0.01,
+          "title" : "Repetition penalty"
+        },
+        {
+          "default" : 8192,
+          "help" : "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 32768,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum frames"
+        },
+        {
+          "help" : "The seed of the code sampling. Without one, every run draws its own.",
+          "key" : "seed",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Seed"
+        },
+        {
+          "default" : 24000,
+          "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
+          "key" : "sampleRate",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Sample rate"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 4515582468,
+                "residentBytes" : 4515582468
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 8348935172,
+                "residentBytes" : 8348935172
+              },
+              "title" : "Float32",
+              "value" : "float32"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the weights load at. As published keeps the release's own weights; another choice converts them as they load.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 4515582468,
+                "residentBytes" : 4515582468
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 3007599108,
+                "residentBytes" : 3007599108
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2605470212,
+                "residentBytes" : 2605470212
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2404405764,
+                "residentBytes" : 2404405764
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2203341316,
+                "residentBytes" : 2203341316
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 2002276868,
+                "residentBytes" : 2002276868
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1801212420,
+                "residentBytes" : 1801212420
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        }
+      ],
+      "outputModalities" : [
+        "audio"
+      ],
+      "outputs" : [
+        {
+          "help" : "A mono WAV file at 24 kHz.",
+          "key" : "audio",
+          "required" : true,
+          "title" : "Audio",
+          "valueType" : "audio"
+        }
+      ],
+      "presets" : [
+        {
+          "help" : "Loads the weights at float32, the precision the parity records were measured at.",
+          "id" : "precise",
+          "loadOptions" : {
+            "precision" : "float32"
+          },
+          "suggested" : true,
+          "title" : "Precise"
+        }
+      ],
+      "registryName" : "qwen3-tts-12hz-1.7b-voicedesign",
+      "requirements" : {
+        "minimumMemoryBytes" : 10365352664,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "Qwen's 12 Hz multilingual speech synthesizer speaking in a voice a description designs, at 24 kHz.",
+      "tasks" : [
+        "speech-synthesis"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Qwen3-TTS 1.7B VoiceDesign",
+          "downloadBytes" : 4520159023,
+          "id" : "12hz-1.7b-voicedesign",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 4174467586,
+                  "checkpoint" : 4515582468,
+                  "float32" : 8348935172
+                },
+                "id" : "model",
+                "quantizableElements" : 1608515584,
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 10365352664,
+          "parameterCount" : 2087233793,
+          "peakBytes" : 4515582468,
+          "precision" : "bfloat16",
+          "registryName" : "qwen3-tts-12hz-1.7b-voicedesign",
+          "residentBytes" : 4515582468,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 4421,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 245,
+                "optional" : false,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 2776833,
+                "optional" : false,
+                "path" : "vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 1671839,
+                "optional" : false,
+                "path" : "merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 7344,
+                "optional" : false,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 2336,
+                "optional" : false,
+                "path" : "speech_tokenizer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 682293092,
+                "optional" : false,
+                "path" : "speech_tokenizer/model.safetensors",
+                "role" : "weights",
+                "sha256" : "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+              },
+              {
+                "bytes" : 127,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 234,
+                "optional" : true,
+                "path" : "speech_tokenizer/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 3833402552,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "391e8db219f292c515297cdceeb43e4eae67cdde35fa57e79a6a8a532fca0522"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+            "requiresConversion" : false,
+            "revision" : "5ecdb67327fd37bb2e042aab12ff7391903235d3"
           }
         }
       ]

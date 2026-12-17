@@ -987,7 +987,7 @@ extension NFKMLXCatalogAudio {
 extension NFKMLXCatalogAudio {
 
     static var speechSynthesis: [NFKMLXCatalogEntry] {
-        [fastSpeech2Voice, kokoro, chatterbox]
+        [fastSpeech2Voice, kokoro, chatterbox] + NFKMLXQwen3TTSRelease.allCases.map(qwen3TTS)
     }
 
     static var fastSpeech2Voice: NFKMLXCatalogEntry {
@@ -1064,6 +1064,86 @@ extension NFKMLXCatalogAudio {
                                   files: files(required: NFKMLXChatterbox.requiredFiles + [NFKMLXChatterbox.builtinVoiceFile],
                                                optional: NFKMLXChatterbox.optionalFiles,
                                                weights: NFKMLXChatterbox.weightFiles)))
+    }
+}
+
+// MARK: - Qwen3-TTS
+
+extension NFKMLXCatalogAudio {
+
+    /// The CustomVoice speakers, by `spk_id` name, with the voice and native language the model card states.
+    static let qwen3TTSSpeakers: [(name: String, title: String)] = [
+        ("vivian", "Vivian (bright young female, Chinese)"), ("serena", "Serena (warm young female, Chinese)"),
+        ("uncle_fu", "Uncle Fu (low mellow male, Chinese)"), ("dylan", "Dylan (young male, Beijing dialect)"),
+        ("eric", "Eric (lively male, Sichuan dialect)"), ("ryan", "Ryan (dynamic male, English)"),
+        ("aiden", "Aiden (sunny male, American English)"), ("ono_anna", "Ono Anna (playful female, Japanese)"),
+        ("sohee", "Sohee (warm female, Korean)"),
+    ]
+
+    /// The languages every release names in `codec_language_id`, besides `auto`.
+    static let qwen3TTSLanguages = ["chinese", "english", "french", "german", "italian", "japanese", "korean",
+                                    "portuguese", "russian", "spanish"]
+
+    static func qwen3TTS(_ release: NFKMLXQwen3TTSRelease) -> NFKMLXCatalogEntry {
+        let defaults = NFKMLXQwen3TTSGenerationOptions()
+        let (base, customVoice, design) = (release == .base0_6B || release == .base1_7B,
+                                           release == .customVoice0_6B || release == .customVoice1_7B,
+                                           release == .voiceDesign1_7B)
+        let size = release == .base0_6B || release == .customVoice0_6B ? "0.6B" : "1.7B"
+        let task = base ? "Base" : customVoice ? "CustomVoice" : "VoiceDesign"
+        let summary: String
+        var inputs = speechInputs(prompt: "The text to speak, in any of the ten languages the release reads.")
+        var parameters: [NFKModelOption] = [
+            .option(NFKMLXQwen3TTSParameterKey.language, kind: NFKModelOptionKindChoice, title: "Language",
+                    help: "The language of the text. Auto lets the model infer it.", defaultValue: "auto",
+                    choices: [("auto", "Auto")] + qwen3TTSLanguages.map { ($0, $0.capitalized) }),
+        ]
+        if base {
+            summary = "Qwen's 12 Hz multilingual speech synthesizer that clones the voice of a reference clip at 24 kHz."
+            inputs.append(.input(NFKInputVoiceReference, title: "Voice to clone",
+                                 help: "A WAV recording of the voice to speak in. With its transcript the clip prompts the model in context; without one, its speaker embedding alone."))
+            parameters.append(.option(NFKMLXQwen3TTSParameterKey.referenceTranscript, kind: NFKModelOptionKindText,
+                                      title: "Clip transcript", help: "What the voice clip says, which lets the model clone the voice in context."))
+        } else if customVoice {
+            summary = "Qwen's 12 Hz multilingual speech synthesizer speaking as one of nine named speakers at 24 kHz."
+            parameters.append(.option(NFKParameterVoice, kind: NFKModelOptionKindChoice, title: "Speaker",
+                                      help: "The speaker to speak as. Each speaks every language, its native one most naturally.",
+                                      defaultValue: "vivian", choices: qwen3TTSSpeakers.map { ($0.name, $0.title) }))
+        } else {
+            summary = "Qwen's 12 Hz multilingual speech synthesizer speaking in a voice a description designs, at 24 kHz."
+        }
+        if release == .customVoice1_7B || design {
+            parameters.append(.option(NFKMLXQwen3TTSParameterKey.instruction, kind: NFKModelOptionKindText,
+                                      title: design ? "Voice description" : "Delivery",
+                                      help: design ? "A description of the voice to speak in, such as its age, timbre, and manner."
+                                                   : "How the speaker delivers the text, such as an emotion or a pace."))
+        }
+        parameters += [
+            .option(NFKParameterTemperature, kind: NFKModelOptionKindNumber, title: "Temperature",
+                    help: "The sampling temperature of each frame's first code. 0 picks the most likely code at every step.",
+                    defaultValue: decimal(defaults.temperature), minimum: 0, step: 0.05),
+            .option(NFKParameterTopK, kind: NFKModelOptionKindInteger, title: "Top-k",
+                    help: "How many of the most likely first codes the sampler draws from.",
+                    defaultValue: NSNumber(value: defaults.topK), minimum: 0, step: 1),
+            .option(NFKParameterRepetitionPenalty, kind: NFKModelOptionKindNumber, title: "Repetition penalty",
+                    help: "Discourages first codes the utterance has already used.",
+                    defaultValue: decimal(defaults.repetitionPenalty), minimum: 1, step: 0.01),
+            .option(NFKParameterMaxTokens, kind: NFKModelOptionKindInteger, title: "Maximum frames",
+                    help: "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
+                    defaultValue: NSNumber(value: defaults.maximumTokens), minimum: 1, maximum: 32_768, step: 1),
+            .option(NFKParameterSeed, kind: NFKModelOptionKindInteger, title: "Seed",
+                    help: "The seed of the code sampling. Without one, every run draws its own.", minimum: 0, step: 1),
+            generatedSampleRate,
+        ]
+        var entry = model(release.modelName, displayName: "Qwen3-TTS \(size) \(task)", family: "qwen3-tts",
+                     summary: summary, tasks: [NFKModelTaskSpeechSynthesis], inputs: inputs,
+                     outputs: [synthesizedSpeech("A mono WAV file at 24 kHz.")], parameters: parameters,
+                     license: .apache2(), release: "12hz-\(size.lowercased())-\(task.lowercased())",
+                     source: .hub(release.repository, revision: release.revision,
+                                  files: files(required: NFKMLXQwen3TTS.requiredFiles, optional: NFKMLXQwen3TTS.optionalFiles,
+                                               weights: NFKMLXQwen3TTS.weightFiles)))
+        entry.modelTypes = ["qwen3_tts"]
+        return entry
     }
 }
 

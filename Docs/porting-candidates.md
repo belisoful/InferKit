@@ -366,8 +366,8 @@ Priority rules:
 | **Chatterbox-Nano** | Resemble AI | 3.0 GB repo (0.87 GB T3 + the same S3Gen pair) | MIT | As Turbo | `71ccd1d0` |
 | **VibeVoice-1.5B** | Microsoft | 5.4 GB | MIT | The Qwen2.5 decoder and tokenizer; the acoustic and semantic tokenizers and the diffusion head are new. Built for long-form, multi-speaker audio. Microsoft withdrew the reference code in 2025; confirm a runnable reference before starting | `c00898d2` |
 | **VibeVoice-Realtime-0.5B** | Microsoft | 2.0 GB | MIT | The streaming member of the same family | `6bce5f06` |
-| **Qwen3-TTS 12Hz 1.7B** (Base, CustomVoice, VoiceDesign) | Alibaba Qwen | 4.5 GB each | Apache-2.0 | The Qwen3 decoder; each repo carries its own 0.68 GB 12 Hz speech tokenizer | `fd4b2543`, `0c0e3051`, `5ecdb673` |
-| **Qwen3-TTS 12Hz 0.6B** (Base, CustomVoice) | Alibaba Qwen | 2.5 GB each | Apache-2.0 | As 1.7B | `5d839924`, `85e237c1` |
+| **Qwen3-TTS 12Hz 1.7B** (Base, CustomVoice, VoiceDesign) — SHIPPED (`NFKMLXQwen3TTS`) | Alibaba Qwen | 4.5 GB each | Apache-2.0 | The Qwen3 decoder; each repo carries its own 0.68 GB 12 Hz speech tokenizer | `fd4b2543`, `0c0e3051`, `5ecdb673` |
+| **Qwen3-TTS 12Hz 0.6B** (Base, CustomVoice) — SHIPPED (`NFKMLXQwen3TTS`) | Alibaba Qwen | 2.5 GB each | Apache-2.0 | As 1.7B | `5d839924`, `85e237c1` |
 
 ### Priority 2 — potential (permissive)
 

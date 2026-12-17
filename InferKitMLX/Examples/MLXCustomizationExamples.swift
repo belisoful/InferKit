@@ -1512,6 +1512,47 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertTrue(tagger.isReady)
     }
 
+    // Docs/examples.md: Teaching Qwen3-TTS a new speaker
+    func testExampleTeachingQwen3TTSANewSpeaker() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let release = FileManager.default.temporaryDirectory.appendingPathComponent("qwen3tts-release-\(UUID().uuidString)")
+        let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("qwen3tts-tuned-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: release)
+            try? FileManager.default.removeItem(at: tuned)
+        }
+        // A real run loads a downloaded Base release with NFKMLXQwen3TTS.load(directoryURL:precision:) and builds
+        // each example with trainingExample(text:samples:speaker:); a tiny talker keeps the example free of
+        // downloads.
+        let tiny: [String: Any] = [
+            "tts_model_type": "base", "tts_model_size": "tiny",
+            "speaker_encoder_config": ["enc_dim": 32, "enc_channels": [16, 16, 16, 16, 48], "enc_attention_channels": 8,
+                                       "enc_res2net_scale": 4, "enc_se_channels": 8],
+            "talker_config": ["hidden_size": 32, "num_hidden_layers": 1, "num_attention_heads": 2, "num_key_value_heads": 1,
+                              "head_dim": 16, "intermediate_size": 64, "vocab_size": 3072, "text_vocab_size": 151936,
+                              "text_hidden_size": 16, "num_code_groups": 16,
+                              "code_predictor_config": ["hidden_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2,
+                                                        "num_key_value_heads": 1, "head_dim": 8, "intermediate_size": 32,
+                                                        "vocab_size": 2048]],
+        ]
+        try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: tiny).write(to: release.appendingPathComponent("config.json"))
+        let net = NFKMLXQwen3TTSNet(try NFKMLXQwen3TTSConfiguration.configuration(contentsOf: release.appendingPathComponent("config.json")))
+
+        let speaker = MLXRandom.normal([32])
+        let clip = NFKMLXQwen3TTSTrainingExample(tokens: [151644, 77091, 198, 9707, 1879],
+                                                 codes: MLXRandom.randInt(low: 0, high: 2048, [6, 16]).asType(.int32),
+                                                 speaker: speaker)
+        let history = try NFKMLXQwen3TTS.fineTune(net, examples: { _ in clip }, steps: 2, accumulationSteps: 1)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXQwen3TTS.saveCustomVoice(net, speakerName: "ada", speaker: speaker, baseDirectoryURL: release, to: tuned)
+        let voice = try NFKMLXQwen3TTS.network(directoryURL: tuned)
+        XCTAssertEqual(voice.configuration.variant, .customVoice)
+        XCTAssertEqual(voice.configuration.speakers["ada"], Int32(NFKMLXQwen3TTS.fineTunedSpeakerRow))
+    }
+
     // Docs/examples.md: Teaching speech separation your own speakers
     func testExampleFineTuningConvTasNetOnOwnMixtures() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

@@ -132,6 +132,10 @@ final class NFKSigLIPAttention: Module {
     let heads: Int
     let headDimensions: Int
     let scale: Float
+    /// The key tile of a reference that runs a half-precision tower through flash-attn 2
+    /// (``NFKReferenceRounding/flashAttention2(queries:keys:values:mask:tile:)``), or nil for eager PyTorch
+    /// attention, which rounds the scores and the probabilities.
+    var flashAttentionTile: Int?
 
     init(_ c: NFKMLXSigLIPConfiguration) {
         heads = c.headCount
@@ -154,10 +158,16 @@ final class NFKSigLIPAttention: Module {
         let queries = shape(queryProjection(x))
         let keys = shape(keyProjection(x))
         let values = shape(valueProjection(x))
-        let attention = NFKReferenceRounding.isReduced(queries)
-            ? NFKReferenceRounding.attention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
-            : MLXFast.scaledDotProductAttention(
+        let attention: MLXArray
+        if NFKReferenceRounding.isReduced(queries), let flashAttentionTile {
+            attention = NFKReferenceRounding.flashAttention2(queries: queries, keys: keys, values: values, mask: mask,
+                                                             tile: flashAttentionTile)
+        } else if NFKReferenceRounding.isReduced(queries) {
+            attention = NFKReferenceRounding.attention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
+        } else {
+            attention = MLXFast.scaledDotProductAttention(
                 queries: queries, keys: keys, values: values, scale: scale, mask: mask.map { $0.asType(queries.dtype) })
+        }
         return outputProjection(attention.transposed(0, 2, 1, 3).reshaped([batch, length, heads * headDimensions]))
     }
 }

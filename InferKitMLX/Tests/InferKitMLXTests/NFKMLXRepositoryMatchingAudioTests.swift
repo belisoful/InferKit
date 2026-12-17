@@ -222,4 +222,71 @@ final class NFKMLXRepositoryMatchingAudioTests: XCTestCase {
         try NFKMLXRepositoryFixture.assertRefusal(.unsupportedTokenizer, try streamingRepository(tokenizer: Self.streamingTokenizer("WordPiece")),
                                                   template: NFKMLXNemotronASR.modelName)
     }
+
+    // MARK: Qwen3-TTS
+
+    /// A tiny Base release's configuration: a two-layer talker, a code predictor, and a speaker encoder.
+    private static func speechConfiguration(_ type: String = "base", size: String = "0b6") -> [String: Any] {
+        ["model_type": "qwen3_tts", "architectures": ["Qwen3TTSForConditionalGeneration"], "tts_model_type": type,
+         "tts_model_size": size, "tokenizer_type": "qwen3_tts_tokenizer_12hz",
+         "speaker_encoder_config": ["enc_dim": 16],
+         "talker_config": ["hidden_size": 16, "num_hidden_layers": 2, "num_attention_heads": 2, "num_key_value_heads": 2,
+                           "head_dim": 8, "intermediate_size": 32, "vocab_size": 64, "num_code_groups": 16,
+                           "hidden_act": "silu",
+                           "code_predictor_config": ["hidden_size": 16, "num_hidden_layers": 1, "hidden_act": "silu"]]]
+    }
+
+    private static func speechTokenizerConfiguration() -> [String: Any] {
+        ["model_type": "qwen3_tts_tokenizer_12hz", "encoder_valid_num_quantizers": 16,
+         "decoder_config": ["num_quantizers": 16], "encoder_config": ["hidden_size": 512, "upsampling_ratios": [8, 6, 5, 4]]]
+    }
+
+    private func speechRepository(_ configuration: [String: Any] = speechConfiguration(),
+                                  tokenizer: [String: Any] = speechTokenizerConfiguration(),
+                                  merges: Bool = true) throws -> NFKModelRepository {
+        let weights = NFKMLXRepositoryFixture.safetensors([("talker.model.codec_embedding.weight", [64, 16])],
+                                                          dtype: "BF16", elementBytes: 2)
+        let codec = NFKMLXRepositoryFixture.safetensors([("decoder.pre_conv.conv.weight", [8, 8, 3])],
+                                                        dtype: "F32", elementBytes: 4)
+        var files: [String: Data] = ["config.json": NFKMLXRepositoryFixture.json(configuration),
+                                     "generation_config.json": NFKMLXRepositoryFixture.json(["do_sample": true]),
+                                     "vocab.json": NFKMLXRepositoryFixture.json(["a": 0]),
+                                     "tokenizer_config.json": NFKMLXRepositoryFixture.json(["tokenizer_class": "Qwen2Tokenizer"]),
+                                     "speech_tokenizer/config.json": NFKMLXRepositoryFixture.json(tokenizer),
+                                     "model.safetensors": weights, "speech_tokenizer/model.safetensors": codec]
+        files["merges.txt"] = merges ? Data("#version: 0.2\n".utf8) : nil
+        return try fixture.repository("org/qwen3-tts-tiny", files: files, configuration: configuration,
+                                      license: NFKModelLicense(identifier: "apache-2.0", name: "apache-2.0", url: nil))
+    }
+
+    func testASpeechSynthesizerRepositoryTakesItsVariantsTemplate() throws {
+        let base = try descriptor(try speechRepository(), template: NFKMLXQwen3TTSRelease.base1_7B.modelName)
+        XCTAssertEqual(base.family, "qwen3-tts")
+        XCTAssertEqual(base.registryName, NFKMLXQwen3TTSRelease.base0_6B.modelName)
+        assertSourceWeights(base, ["model.safetensors", "speech_tokenizer/model.safetensors"])
+        var voices = Self.speechConfiguration("custom_voice", size: "1b7")
+        voices["speaker_encoder_config"] = nil
+        let custom = try descriptor(try speechRepository(voices), template: NFKMLXQwen3TTSRelease.base0_6B.modelName)
+        XCTAssertEqual(custom.registryName, NFKMLXQwen3TTSRelease.customVoice1_7B.modelName)
+    }
+
+    func testASpeechSynthesizerTheLoaderMisreadsIsRefused() throws {
+        let template = NFKMLXQwen3TTSRelease.base0_6B.modelName
+        var activation = Self.speechConfiguration()
+        var talker = activation["talker_config"] as! [String: Any]
+        talker["hidden_act"] = "gelu"
+        activation["talker_config"] = talker
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration, try speechRepository(activation), template: template)
+        var tokenizerType = Self.speechConfiguration()
+        tokenizerType["tokenizer_type"] = "qwen3_tts_tokenizer_25hz"
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration, try speechRepository(tokenizerType), template: template)
+        var noSpeaker = Self.speechConfiguration()
+        noSpeaker["speaker_encoder_config"] = nil
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration, try speechRepository(noSpeaker), template: template)
+        var geometry = Self.speechTokenizerConfiguration()
+        geometry["encoder_config"] = ["hidden_size": 768]
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration, try speechRepository(tokenizer: geometry),
+                                                  template: template)
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedTokenizer, try speechRepository(merges: false), template: template)
+    }
 }

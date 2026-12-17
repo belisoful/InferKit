@@ -1262,6 +1262,36 @@ counterpart is `testPhi4Multimodal` in `InferKitMLX/Examples/MLXModelGalleryExam
 preprocessors, tiny towers (two clips as one batch), and a tiny LongRoPE decoder fusing a picture and the
 clips.
 
+### Answering, generating, and editing images (`NFKMLXBagel`)
+
+BAGEL-7B-MoT answers questions about an image, generates an image from a prompt, and edits an image as a
+prompt describes. A Qwen2.5-7B decoder reads text and SigLIP tokens through one weight set and autoencoder
+latents through a second, over one shared key-value cache; images come out of a flow-matching sampler and
+FLUX.1's autoencoder. A request carrying an image answers and one without generates;
+`NFKMLXBagelParameterKey.task` names the task where that default does not fit.
+
+```objc
+id<NFKInferenceBackend> bagel = [NFKMLXBagel backendWithDirectoryURL:releaseDirectory error:&error];   // ByteDance-Seed/BAGEL-7B-MoT
+NFKInferenceRequest *question = [NFKInferenceRequest requestWithInputs:@{
+    NFKInputImage: (__bridge id)cgImage,
+    NFKInputPrompt: @"What is in this picture?"
+}];
+NSString *answer = [[bagel runInferenceForRequest:question error:&error] outputForKey:NFKOutputText];
+
+NFKInferenceRequest *edit = [NFKInferenceRequest requestWithInputs:@{
+    NFKInputImage: (__bridge id)cgImage,
+    NFKInputPrompt: @"Turn the sky into a sunset."
+} parameters:@{ NFKMLXBagelParameterKey.task: NFKMLXBagelParameterKey.taskEdit, NFKParameterSteps: @30 }];
+CGImageRef edited = (__bridge CGImageRef)[[bagel runInferenceForRequest:edit error:&error] outputForKey:NFKOutputImage];
+```
+
+`backendWithDirectoryURL:includesGeneration:residency:error:` with `NO` loads the understanding half alone
+and leaves the generation weights and the autoencoder on disk; the decoder streams its layers where the
+release does not fit whole. `backendWithRepo:revision:cacheDirectoryURL:includesGeneration:residency:error:`
+downloads the release (`NFKMLXBagel.releaseRepo`) first. The compiled weight-free counterpart is
+`testBagel` in `InferKitMLX/Examples/MLXModelGalleryExamples.swift`, which reads a tiny random model's
+answer and generates its latent.
+
 ### Table structure recognition (`NFKMLXTableTransformer`)
 
 Table Transformer recognizes the structure of a table crop. A ResNet-18 backbone reads the image, and a
@@ -6134,6 +6164,30 @@ try NFKMLXConvTasNet.fineTune(net, examples: { step in
 try NFKMLXWeights.save(net, to: tuned)
 let separator = try NFKMLXConvTasNet.backend(weightsURL: tuned)   // Objective-C: backendWithWeightsURL:error:
 ```
+
+### Teaching Qwen3-TTS a new speaker
+
+A Qwen3-TTS Base release learns one speaker from transcribed 24 kHz clips and is saved as a CustomVoice
+release that speaks as that speaker by name. The speaker encoder's x-vector of one reference clip becomes
+the speaker's codec row:
+
+```swift
+let model = try NFKMLXQwen3TTS.load(directoryURL: baseRelease, precision: .float32)
+let speaker = try model.net.speakerEmbedding(samples: myReferenceClip24kHz)
+let examples = try myClips.map { try model.trainingExample(text: $0.transcript, samples: $0.samples24kHz, speaker: speaker) }
+try NFKMLXQwen3TTS.fineTune(model.net, examples: { examples[$0 % examples.count] }, steps: 3 * examples.count)
+
+try NFKMLXQwen3TTS.saveCustomVoice(model.net, speakerName: "ada", speaker: speaker,
+                                   baseDirectoryURL: baseRelease, to: tuned)
+let backend = try NFKMLXQwen3TTS.backend(directoryURL: tuned)  // Objective-C: backendWithDirectoryURL:error:
+// A request then names the speaker: NFKParameterVoice = "ada".
+```
+
+The recipe is the reference's `finetuning/sft_12hz.py`: AdamW at 2e-5 with weight decay 0.01, four
+utterances to an update, the gradient clipped at 1, and the speaker encoder frozen. The objective scores
+each frame's first code and the end marker with the talker and the other fifteen codes with the code
+predictor at a weight of 0.3, paired as generation pairs them. The saved release holds the talker without
+the speaker encoder, so it no longer clones a voice.
 
 ### Retargeting YOLO to your own classes
 

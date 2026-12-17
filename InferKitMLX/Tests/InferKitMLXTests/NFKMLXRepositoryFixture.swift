@@ -105,8 +105,13 @@ struct NFKMLXRepositoryFixture {
         let directory = URL(fileURLWithPath: path)
         let hub = NFKHFHub(cacheDirectoryURL: cache)
         var listed = [NFKDownloadPlanFile]()
-        // Only the release's own files: `hf download --local-dir` leaves a `.cache` directory beside them.
-        for file in try FileManager.default.contentsOfDirectory(atPath: path).sorted() where file != "REVISION" {
+        // Only the release's own files, in subdirectories too: `hf download --local-dir` leaves a hidden
+        // `.cache` directory beside them.
+        let walker = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey],
+                                                    options: [.skipsHiddenFiles])
+        let root = directory.standardizedFileURL.path + "/"
+        let files = (walker?.allObjects as? [URL] ?? []).map { String($0.standardizedFileURL.path.dropFirst(root.count)) }
+        for file in files.sorted() where file != "REVISION" {
             let source = directory.appendingPathComponent(file)
             guard try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
             let local = try XCTUnwrap(hub.localURL(forRepo: name, revision: Self.commit, path: file))

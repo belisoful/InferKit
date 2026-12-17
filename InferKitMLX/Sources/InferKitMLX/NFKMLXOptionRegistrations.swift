@@ -41,6 +41,8 @@ import MLX
 /// - pplx-decider: residency, precision, and a runtime weight quantization of the decoder;
 /// - Pixtral: residency, precision, and the adapters held beside its decoder;
 /// - Sa2VA: residency;
+/// - BAGEL: residency, precision, and a runtime weight quantization of the decoder;
+/// - Qwen3-TTS: precision, and a runtime weight quantization of the talker and its code predictor;
 /// - DeepSeek V4: residency, and each other value whose key names an ``NFKMLXDeepSeekLoadOptions``
 ///   property, set by key-value coding;
 /// - FLUX.1, FLUX.2, SD3, SANA, Z-Image, LTX-Video, and Stable Audio Open: residency, and the adapters held
@@ -253,6 +255,16 @@ enum NFKMLXOptionRegistrations {
             let backend = try NFKMLXSa2VA.backend(directoryURL: url, residency: options.residency)
             options.reportResidency(backend.streamedLayerCount > 0 ? .streamed : .resident)
             return backend
+        }
+        registerDirectoryModels(registryNames(families: ["qwen3-tts"]),
+                                consumes: quantizationKeys.union([NFKModelLoadOptionPrecision])) { url, name, options in
+            try NFKMLXQwen3TTS.speechBackend(directoryURL: url, loadOptions: options, identifier: name)
+        }
+        registerDirectoryModels(registryNames(families: ["bagel"]),
+                                consumes: quantizationKeys.union([NFKModelLoadOptionResidency,
+                                                                  NFKModelLoadOptionPrecision])) { url, _, options in
+            try NFKMLXBagel.load(directoryURL: url, precision: options.precision ?? .checkpoint,
+                                 residency: options.residency, quantization: options.readQuantization).inferenceBackend()
         }
     }
 

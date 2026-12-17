@@ -9389,8 +9389,10 @@ def _ordered_product(x, weight, order):
     x, weight = x.float(), weight.float().T
     if order == "sequential":
         total = torch.zeros(x.shape[:-1] + (weight.shape[1],))
+        term = torch.empty_like(total)
         for k in range(x.shape[-1]):
-            total = total + x[..., k:k + 1] * weight[k]
+            torch.mul(x[..., k:k + 1], weight[k], out=term)
+            total.add_(term)
         return total
     if order.startswith("split"):
         bounds = torch.linspace(0, x.shape[-1], int(order[len("split"):]) + 1).round().long().tolist()
@@ -9400,10 +9402,14 @@ def _ordered_product(x, weight, order):
             total = part if total is None else total + part
         return total
     if order == "pairwise":
-        rows, parts = x.reshape(-1, x.shape[-1]), []
-        # 64 rows at a time bound the [rows, outputs, inner] products to a few hundred megabytes.
+        rows, parts, outputs = x.reshape(-1, x.shape[-1]), [], weight.T
+        # 64 rows and at most 2^25 products at a time bound each [rows, outputs, inner] block to 128 MB, which a
+        # 7B model's 18,944-wide feed-forward needs.
+        width = max(1, (1 << 25) // (64 * x.shape[-1]))
         for start in range(0, rows.shape[0], 64):
-            parts.append(_pairwise_sum(rows[start:start + 64, None, :] * weight.T[None]))
+            block = rows[start:start + 64, None, :]
+            parts.append(torch.cat([_pairwise_sum(block * outputs[None, column:column + width])
+                                    for column in range(0, outputs.shape[0], width)], dim=-1))
         return torch.cat(parts).reshape(x.shape[:-1] + (weight.shape[1],))
     tile, total = int(order[len("tile"):]), None
     for start in range(0, x.shape[-1], tile):
@@ -39955,6 +39961,1036 @@ def run_skyreels_v3_a2v_pipeline(image, checkpoint):
 
 
 CHECKPOINT_MODELS["skyreels_v3_a2v_pipeline"] = run_skyreels_v3_a2v_pipeline
+
+
+
+# The (products, softmax) summation orders of BAGEL's emulated flash-attn 2 tiles (`_bagel_reference`), each
+# `None` for torch's own; `_bagel_order_floor` sets them for one rerun.
+_BAGEL_ATTENTION_ORDERS = [None, None]
+
+
+def _ordered_rms_norm(module, order):
+    """A `forward` for the `Qwen2RMSNorm` `module` with its mean square summed in the moment order `order`, then
+    formed as the reference forms it: `x · rsqrt(mean + eps)` in float32, rounded to the input's type, times
+    the weight. Squares sum in float64 for `float64`."""
+    def forward(x):
+        wide = x.float()
+        terms = wide.double() * wide.double() if order == "float64" else wide * wide
+        variance = (_moment_sum(terms, order) / wide.shape[-1]).float()[..., None]
+        return module.weight * (wide * torch.rsqrt(variance + module.variance_epsilon)).to(x.dtype)
+    return forward
+
+
+def _bagel_order_floor(model, run, own, key):
+    """`IK_PROBE_ORDER_FLOOR=1`: BAGEL's bfloat16 forward `run()` again, once per distinct rerun of
+    `_SUMMATION_RERUNS` with its products and moments orders (the step holds no convolution): every
+    `nn.Linear` of `model` through `_ordered_linear` on autocast's bfloat16 input, every `Qwen2RMSNorm`
+    through `_ordered_rms_norm`, and the flash-attn 2 tiles' `QKᵀ`, `P·V`, and row sums through
+    `_BAGEL_ATTENTION_ORDERS`. Returns each rerun's `1 - cosine` from `own` as `<key>.order.<name>` and the
+    farthest rerun's output as `<key>.orderfloor`. A rerun at torch's own orders that does not reproduce `own`
+    returns nothing. Runs inside the run's emulated autocast; each ordered forward suspends it and casts its
+    input as autocast's `linear` would."""
+    import contextlib
+    import time
+
+    def distance(a, b):
+        a, b = a.double().flatten(), b.double().flatten()
+        return float(1 - (a @ b) / (a.norm() * b.norm() + 1e-30))
+
+    def suspended(function):
+        def forward(x):
+            lowered = _AUTOCAST_STATE[-1]
+            with torch.autocast("cuda", enabled=False) if lowered else contextlib.nullcontext():
+                return function(x.to(torch.bfloat16) if lowered and x.is_floating_point() else x)
+        return forward
+
+    def suspended_norm(function):
+        def forward(x):
+            with torch.autocast("cuda", enabled=False) if _AUTOCAST_STATE[-1] else contextlib.nullcontext():
+                return function(x)
+        return forward
+
+    def rerun(products, moments):
+        ordered = []
+        for sub in model.modules():
+            if "forward" in sub.__dict__:
+                raise ValueError(f"{type(sub).__name__} already carries an instance forward")
+            if isinstance(sub, torch.nn.Linear) and products is not None:
+                sub.forward = suspended(_ordered_linear(sub, products))
+                ordered.append(sub)
+            if type(sub).__name__ == "Qwen2RMSNorm" and moments is not None:
+                sub.forward = suspended_norm(_ordered_rms_norm(sub, moments))
+                ordered.append(sub)
+        _BAGEL_ATTENTION_ORDERS[:] = [products, moments]
+        try:
+            with torch.no_grad():
+                return run().float()
+        finally:
+            _BAGEL_ATTENTION_ORDERS[:] = [None, None]
+            for sub in ordered:
+                del sub.forward
+
+    if not torch.equal(rerun(None, None), own.float()):
+        print(f"no order floor for {key}: a rerun does not reproduce its output")
+        return {}
+    reruns, seen = [], {(None, None)}
+    for name, (products, moments, _) in _SUMMATION_RERUNS:
+        if (products, moments) not in seen:
+            seen.add((products, moments))
+            reruns.append((name, products, moments))
+
+    def cost(rerun):
+        products = rerun[1] or ""
+        return 2 if products == "pairwise" else 1 if products == "sequential" or products.startswith("split") else 0
+
+    # The hour-long elementwise orders run last, so a fault in the shared path stops the run early.
+    reruns.sort(key=cost)
+    extra, widest = {}, None
+    for name, products, moments in reruns:
+        began = time.monotonic()
+        result = rerun(products, moments)
+        gap = distance(own, result)
+        extra[f"{key}.order.{name}"] = torch.tensor([gap], dtype=torch.float32)
+        if widest is None or gap > widest[0]:
+            widest = (gap, result)
+        print(f"order floor {key} {name}: {gap:.3e} in {time.monotonic() - began:.0f} s", flush=True)
+    extra[f"{key}.orderfloor"] = widest[1]
+    return extra
+
+
+def _bagel_reference(source, attention_dtype):
+    """Imports ByteDance-Seed/Bagel from `source` without flash-attn, which has no macOS build.
+
+    The two attention modules' `flash_attn_varlen_func` becomes the same arithmetic written out: per packed sequence, grouped heads,
+    scores and softmax in float32, and a causal mask aligned to the last key as flash-attn 2.1+ aligns
+    it. On bfloat16 inputs it follows flash-attn 2's forward kernel (`csrc/flash_attn/src/flash_fwd_kernel.h`):
+    keys in tiles of 64 (the tile width of the head-dimension 96 and 128 kernels on sm80, which the
+    ViT's 72 and the decoder's 128 use), an online softmax whose running maximum and row sum stay in
+    float32, and each tile's probabilities rounded to bfloat16 before they multiply the values. Emulated
+    autocast is suspended inside it, as the CUDA kernel takes no part in autocast. The decoder and the
+    ViT round their queries, keys, and values to bfloat16 before attention with hard-coded casts; those
+    casts take `attention_dtype` instead, so a float32 record measures the arithmetic and a bfloat16 one
+    keeps the reference's rounding. `modeling/__init__.py` imports every
+    submodule, so the packages are registered empty and the two attention modules are compiled from
+    their patched source before anything imports them.
+    """
+    import contextlib
+    import importlib
+    import types
+
+    source = os.path.abspath(source)
+    if "modeling.bagel.bagel" in sys.modules:
+        return sys.modules["modeling.bagel.bagel"]
+
+    def tiled(qb, kb, vb, scale, allowed, tile=64):
+        products, softmax_order = _BAGEL_ATTENTION_ORDERS
+
+        def product(a, b):
+            return torch.matmul(a, b) if products is None else _ordered_matmul(a, b, products).float()
+
+        rows = qb.shape[:2]
+        maximum = torch.full(rows, float("-inf"))
+        total = torch.zeros(rows)
+        accumulated = torch.zeros(*rows, vb.shape[-1])
+        for start in range(0, kb.shape[1], tile):
+            scores = product(qb, kb[:, start:start + tile].transpose(1, 2)) * scale
+            if allowed is not None:
+                scores = scores.masked_fill(~allowed[:, start:start + tile], float("-inf"))
+            updated = torch.maximum(maximum, scores.amax(dim=-1))
+            correction = torch.exp(maximum - updated)
+            probabilities = torch.exp(scores - updated[..., None])
+            tile_total = (probabilities.sum(dim=-1) if softmax_order is None
+                          else _moment_sum(probabilities, softmax_order).float())
+            total = total * correction + tile_total
+            accumulated = (accumulated * correction[..., None]
+                           + product(probabilities.bfloat16().float(), vb[:, start:start + tile]))
+            maximum = updated
+        return accumulated / total[..., None]
+
+    def varlen(q, k, v, cu_seqlens_q, cu_seqlens_k, max_seqlen_q=None, max_seqlen_k=None, causal=False,
+               softmax_scale=None, **_):
+        scale = softmax_scale if softmax_scale is not None else q.shape[-1] ** -0.5
+        groups = q.shape[1] // k.shape[1]
+        outputs = []
+        suspended = torch.autocast("cuda", enabled=False) if _AUTOCAST_STATE[-1] else contextlib.nullcontext()
+        with suspended:
+            for b in range(len(cu_seqlens_q) - 1):
+                qb = q[cu_seqlens_q[b]:cu_seqlens_q[b + 1]].float().transpose(0, 1)
+                kb = k[cu_seqlens_k[b]:cu_seqlens_k[b + 1]].float().repeat_interleave(groups, dim=1).transpose(0, 1)
+                vb = v[cu_seqlens_k[b]:cu_seqlens_k[b + 1]].float().repeat_interleave(groups, dim=1).transpose(0, 1)
+                lq, lk = qb.shape[1], kb.shape[1]
+                allowed = (torch.arange(lk)[None, :] <= torch.arange(lq)[:, None] + (lk - lq)) if causal else None
+                if q.dtype == torch.bfloat16:
+                    outputs.append(tiled(qb, kb, vb, scale, allowed).transpose(0, 1).to(q.dtype))
+                    continue
+                scores = torch.matmul(qb, kb.transpose(1, 2)) * scale
+                if allowed is not None:
+                    scores = scores.masked_fill(~allowed, float("-inf"))
+                outputs.append(torch.matmul(torch.softmax(scores, dim=-1), vb).transpose(0, 1).to(q.dtype))
+        return torch.cat(outputs, dim=0)
+
+    sys.path.insert(0, source)
+    for name, folder in (("modeling", "modeling"), ("modeling.bagel", "modeling/bagel"), ("data", "data")):
+        package = types.ModuleType(name)
+        package.__path__ = [os.path.join(source, folder)]
+        sys.modules[name] = package
+    for name in ("qwen2_navit", "siglip_navit"):
+        file = os.path.join(source, "modeling", "bagel", name + ".py")
+        module = types.ModuleType("modeling.bagel." + name)
+        module.__file__ = file
+        module.__package__ = "modeling.bagel"
+        module._BAGEL_ATTENTION_DTYPE = attention_dtype
+        module.flash_attn_varlen_func = varlen
+        sys.modules[module.__name__] = module
+        patched = (open(file).read().replace("from flash_attn import flash_attn_varlen_func", "")
+                   .replace("torch.bfloat16", "_BAGEL_ATTENTION_DTYPE"))
+        exec(compile(patched, file, "exec"), module.__dict__)
+    importlib.import_module("modeling.bagel.modeling_utils")
+    return importlib.import_module("modeling.bagel.bagel")
+
+
+def run_bagel(image, checkpoint):
+    """BAGEL-7B-MoT's arithmetic at a tiny random configuration, driven through the reference's own
+    `InterleaveInferencer` context paths.
+
+    `checkpoint` is the reference repository (IK_BAGEL_SRC). The scenario is an edit: an image enters the
+    context through the autoencoder (generation weights, timestep 0) and then SigLIP (understanding
+    weights), a prompt follows, and three images are generated from one recorded noise with 4 schedule
+    points at shift 3: unguided, text-channel guidance with image guidance (the editing defaults), and
+    global guidance over the interval (0.4, 1]. A greedy text continuation is decoded from the same
+    context. The tokenizer, the transforms, and the autoencoder are stubs that hand back fixed tensors,
+    which the record carries: `vae_latent_in` is what `encode` returns (`[z, h, w]`), and the generated
+    latents are read at `decode`'s input. Every layer's cached keys and values after each context step are
+    recorded to locate a divergence. `IK_BAGEL_DTYPE=bfloat16` runs bfloat16 weights and attention.
+    Weights are N(0, 0.08²) and norm weights 1 + N(0, 0.08²), at which the record separates each wrong
+    mechanism the test controls for (understanding routing of latents, a causal image chunk, per-token
+    positions inside a chunk).
+
+    The released 7B exceeds float32 on a 32 GB machine; this size exercises every branch the release
+    takes: QK-norm on both weight sets, the generation chunk's float32 norms, grouped-query attention, and
+    the learned SigLIP position table.
+    """
+    import copy
+
+    dtype = torch.bfloat16 if os.environ.get("IK_BAGEL_DTYPE") == "bfloat16" else torch.float32
+    source = checkpoint or os.environ.get("IK_BAGEL_SRC")
+    bagel = _bagel_reference(source, dtype)
+    from modeling.bagel.qwen2_navit import Qwen2Config, Qwen2ForCausalLM
+    from modeling.bagel.siglip_navit import SiglipVisionConfig, SiglipVisionModel
+    import inferencer as reference_inferencer
+
+    llm_config = Qwen2Config(hidden_size=64, num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2,
+                             intermediate_size=96, vocab_size=160, rope_theta=10000.0, rms_norm_eps=1e-6,
+                             max_position_embeddings=512, hidden_act="silu", tie_word_embeddings=False)
+    llm_config.qk_norm = True
+    llm_config.layer_module = "Qwen2MoTDecoderLayer"
+    vit_config = SiglipVisionConfig(hidden_size=32, num_hidden_layers=3, num_attention_heads=2,
+                                    intermediate_size=48, patch_size=14, image_size=112, num_channels=3)
+    vit_config.rope = False
+    vit_config.num_hidden_layers -= 1
+    config = bagel.BagelConfig(visual_gen=True, visual_und=True, llm_config=llm_config, vit_config=vit_config,
+                               vae_config=types_namespace(z_channels=4, downsample=8),
+                               vit_max_num_patch_per_side=8, connector_act="gelu_pytorch_tanh",
+                               latent_patch_size=2, max_latent_size=8)
+    language_model = Qwen2ForCausalLM(llm_config)
+    vit_model = SiglipVisionModel(vit_config)
+    vit_model.vision_model.embeddings.convert_conv2d_to_linear(vit_config)
+    model = bagel.Bagel(language_model, vit_model, config)
+    torch.manual_seed(31)
+    state = model.state_dict()
+    for key in sorted(state):
+        if state[key].is_floating_point() and not key.endswith("pos_embed"):
+            noise = torch.randn(state[key].shape) * 0.08
+            # Norm weights near 1, as released ones are: near-zero QK-norm weights flatten every attention
+            # pattern, and the record could not tell a causal image chunk from a bidirectional one.
+            state[key] = 1 + noise if "norm" in key and key.endswith(".weight") else noise
+    model.load_state_dict(state)
+    model = model.eval().to(dtype)
+
+    generator = torch.Generator().manual_seed(5)
+    vit_image = torch.rand(3, 28, 42, generator=generator) * 2 - 1
+    vae_latent_in = torch.randn(4, 4, 6, generator=generator)
+    tokens = {"edit": [7, 19, 33, 2, 88], "t2i": [41, 5, 123, 64]}
+    new_token_ids = {"bos_token_id": 150, "eos_token_id": 151, "start_of_image": 152, "end_of_image": 153}
+
+    class Tokenizer:
+        def encode(self, text):
+            return list(tokens[text])
+
+    class Autoencoder:
+        decoded = []
+
+        def encode(self, images):
+            return vae_latent_in[None].to(images.dtype)
+
+        def decode(self, latent):
+            Autoencoder.decoded.append(latent[0].float().clone())
+            return torch.zeros(1, 3, latent.shape[2] * 8, latent.shape[3] * 8)
+
+    noises = []
+    prepare = model.prepare_vae_latent
+
+    def recording_prepare(*args, **kwargs):
+        result = prepare(*args, **kwargs)
+        noises.append(result["packed_init_noises"].float().clone())
+        return result
+
+    model.prepare_vae_latent = recording_prepare
+    pixels = {"picture": vit_image}
+    inferencer = reference_inferencer.InterleaveInferencer(
+        model, Autoencoder(), Tokenizer(), lambda image: torch.zeros(3, 32, 48),
+        lambda image: pixels[image], new_token_ids)
+
+    def cached(context, prefix):
+        cache = context["past_key_values"]
+        for layer in range(llm_config.num_hidden_layers):
+            extra[f"{prefix}.k.{layer}"] = cache.key_cache[layer].float().contiguous()
+            extra[f"{prefix}.v.{layer}"] = cache.value_cache[layer].float().contiguous()
+
+    extra = {"vit_image": vit_image.permute(1, 2, 0).contiguous(), "vae_latent_in": vae_latent_in,
+             "tokens.edit": torch.tensor(tokens["edit"], dtype=torch.int32),
+             "tokens.t2i": torch.tensor(tokens["t2i"], dtype=torch.int32)}
+    with torch.no_grad():
+        gen = inferencer.init_gen_context()
+        cfg_img = copy.deepcopy(gen)
+        gen = inferencer.update_context_image("picture", gen, vae=True, vit=True)
+        cached(gen, "context.image")
+        cfg_text = copy.deepcopy(gen)
+        gen = inferencer.update_context_text("edit", gen)
+        cfg_img = inferencer.update_context_text("edit", cfg_img)
+        cached(gen, "context.edit")
+        cached(cfg_img, "context.image_free")
+
+        runs = [("plain", dict(cfg_text_scale=1.0, cfg_img_scale=1.0, cfg_interval=(0.0, 1.0),
+                               cfg_renorm_type="global")),
+                ("edit", dict(cfg_text_scale=4.0, cfg_img_scale=2.0, cfg_interval=(0.0, 1.0),
+                              cfg_renorm_type="text_channel"))]
+        for name, guidance in runs:
+            torch.manual_seed(101)
+            inferencer.gen_image((32, 48), gen, cfg_text_precontext=cfg_text, cfg_img_precontext=cfg_img,
+                                 num_timesteps=4, timestep_shift=3.0, **guidance)
+            extra[f"{name}.noise"] = noises[-1]
+            extra[f"{name}.latent"] = Autoencoder.decoded[-1]
+
+        t2i = inferencer.init_gen_context()
+        t2i_free = copy.deepcopy(t2i)
+        t2i = inferencer.update_context_text("t2i", t2i)
+        torch.manual_seed(202)
+        inferencer.gen_image((32, 48), t2i, cfg_text_precontext=t2i_free, cfg_img_precontext=copy.deepcopy(t2i),
+                             cfg_text_scale=4.0, cfg_img_scale=1.5, cfg_interval=(0.4, 1.0),
+                             cfg_renorm_type="global", num_timesteps=4, timestep_shift=3.0)
+        extra["t2i.noise"] = noises[-1]
+        extra["t2i.latent"] = Autoencoder.decoded[-1]
+
+        logits = []
+        head = model.language_model.lm_head
+        handle = head.register_forward_hook(lambda module, inputs, output: logits.append(output.float().clone()))
+        text_context = copy.deepcopy(gen)
+        start = model.prepare_start_tokens(text_context["kv_lens"], text_context["ropes"], new_token_ids)
+        produced = model.generate_text(past_key_values=text_context["past_key_values"], max_length=6,
+                                       do_sample=False, temperature=1.0, end_token_id=151, **start)
+        handle.remove()
+        extra["text.tokens"] = produced[:, 0].to(torch.int32).contiguous()
+        extra["text.logits"] = torch.cat(logits, dim=0).contiguous()
+
+    for key, value in model.state_dict().items():
+        extra["w::" + key] = value.float().contiguous() if value.is_floating_point() else value.contiguous()
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return extra["edit.latent"]
+
+
+def types_namespace(**fields):
+    """A plain attribute bag, the shape `load_ae` hands BagelConfig as `vae_config`."""
+    import types
+    return types.SimpleNamespace(**fields)
+
+
+def run_bagel_release(image, checkpoint):
+    """BAGEL-7B-MoT at its released weights, as `app.py` builds it and `InterleaveInferencer` runs it, on
+    the CPU with each decoder layer read as the forward reaches it (`_read_layers_in_turn`): the release
+    holds 14.6 billion parameters across its two weight sets, more than memory holds at float32.
+
+    `checkpoint` is the release directory (IK_VAL_BAGEL) and `IK_BAGEL_SRC` the reference repository.
+    `IK_BAGEL_DTYPE` picks the run: `bfloat16` (the default) loads the weights as
+    `load_checkpoint_and_dispatch(dtype=torch.bfloat16)` does and runs under `_emulate_cuda_autocast`,
+    as `interleave_inference` enters `torch.autocast("cuda", bfloat16)`; the autoencoder stays at its
+    stored float32, as `load_ae` leaves it. `float32` runs every weight and the attention at float32
+    without autocast: the record a bfloat16 run's distance is measured from.
+
+    Two scenarios run on one model:
+    - Answer: the image (`image`, which `--image` and `--size 224` make the validation photo at 224 x
+      224) enters the context through SigLIP alone, as `interleave_inference` sends it when
+      `understanding_output` is set; a question follows; a greedy answer of 6 tokens is decoded.
+    - Text to image: a prompt, then a 256 x 256 image over 3 schedule points at shift 3 with text
+      guidance 4 over (0.4, 1] and global renormalization, `app.py`'s text-to-image settings apart from
+      the size and the step count, decoded by the autoencoder.
+
+    The record carries every input the port needs to run the same scenario (`vit_image`, the token ids,
+    the noise) and, to locate a divergence, every decoder layer's input on the image, question, prompt,
+    and first-step passes (`hidden.<pass>.<i>`, the last layer's output at `<layers>`), the cached keys
+    and values after each context step, every SigLIP layer's input with the tower and connector outputs,
+    the answer's logits at every step, each step's velocity, the latent, and the decoded image before
+    its 8-bit rounding. The first step's text-free pass records its layer inputs too (`hidden.step0free.<i>`),
+    and both of that step's passes their latent rows out of `llm2vae` (`t2i.head.cond.0`, `t2i.head.free.0`),
+    so the step's guidance runs on the reference's own two velocities. Layers 0 to 2 of the conditioned pass
+    record their pieces on the latent rows (`piece.step0.<i>.<name>`): the input norm, the four projections,
+    the residual after attention and its norm, the gate, up, activated, and down rows of the feed-forward,
+    and the attention's operands and output on every row (`q`, `k` and `v` with the prompt's cached rows,
+    `core`). `IK_PROBE_ORDER_FLOOR=1` on the bfloat16 run reruns the first step's guided velocity once per
+    summation order (`_bagel_order_floor`, `t2i.velocity.0.order.<name>` and `t2i.velocity.0.orderfloor`).
+    """
+    import contextlib
+    import copy
+    import types
+    from PIL import Image
+
+    dtype = torch.float32 if os.environ.get("IK_BAGEL_DTYPE") == "float32" else torch.bfloat16
+    source = os.environ["IK_BAGEL_SRC"]
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        # `data/transforms.py` imports OpenCV for training augmentations the inference transform never calls.
+        # transformers probes the stub with `find_spec`, which raises on a module without a spec.
+        import importlib.machinery
+        stub = types.ModuleType("cv2")
+        stub.__spec__ = importlib.machinery.ModuleSpec("cv2", None)
+        sys.modules["cv2"] = stub
+    bagel = _bagel_reference(source, dtype)
+    from accelerate import init_empty_weights
+    from modeling.bagel.qwen2_navit import Qwen2Config, Qwen2ForCausalLM
+    from modeling.bagel.siglip_navit import SiglipVisionConfig, SiglipVisionModel
+    from modeling.autoencoder import load_ae
+    from modeling.qwen2 import Qwen2Tokenizer
+    from data.data_utils import add_special_tokens
+    from data.transforms import ImageTransform
+    import inferencer as reference_inferencer
+
+    llm_config = Qwen2Config.from_json_file(os.path.join(checkpoint, "llm_config.json"))
+    llm_config.qk_norm = True
+    llm_config.tie_word_embeddings = False
+    llm_config.layer_module = "Qwen2MoTDecoderLayer"
+    vit_config = SiglipVisionConfig.from_json_file(os.path.join(checkpoint, "vit_config.json"))
+    vit_config.rope = False
+    vit_config.num_hidden_layers -= 1
+    vae_model, vae_config = load_ae(local_path=os.path.join(checkpoint, "ae.safetensors"))
+    vae_model = vae_model.eval()
+    config = bagel.BagelConfig(visual_gen=True, visual_und=True, llm_config=llm_config, vit_config=vit_config,
+                               vae_config=vae_config, vit_max_num_patch_per_side=70,
+                               connector_act="gelu_pytorch_tanh", latent_patch_size=2, max_latent_size=64)
+    with init_empty_weights():
+        language_model = Qwen2ForCausalLM(llm_config)
+        vit_model = SiglipVisionModel(vit_config)
+        model = bagel.Bagel(language_model, vit_model, config)
+        model.vit_model.vision_model.embeddings.convert_conv2d_to_linear(vit_config, meta=True)
+    model.eval()
+
+    entries, read, close = _layerwise_release(checkpoint, dtype)
+    layers = model.language_model.model.layers
+    layer_prefix = "language_model.model.layers."
+    held = {k for k in model.state_dict() if not k.startswith(layer_prefix)}
+    missing = held - set(entries)
+    if missing:
+        raise KeyError(f"the release stores no {sorted(missing)[:4]}")
+    model.load_state_dict({k: read(k) for k in held}, strict=False, assign=True)
+    _read_layers_in_turn(layers, "language_model.model.", entries, read)
+
+    tokenizer = Qwen2Tokenizer.from_pretrained(checkpoint)
+    tokenizer, new_token_ids, _ = add_special_tokens(tokenizer)
+    vit_transform = ImageTransform(980, 224, 14)
+    picture = Image.fromarray((np.clip(image, 0, 1) * 255).round().astype(np.uint8))
+    question = "What is in this picture? Answer in one sentence."
+    prompt = "A red fox sitting in fresh snow."
+
+    extra, recording = {}, {"pass": None}
+    count = len(layers)
+
+    def capture_layer(index):
+        def hook(module, args, kwargs):
+            if recording["pass"] is not None:
+                extra[f"hidden.{recording['pass']}.{index}"] = kwargs["packed_query_sequence"].float().clone()
+        return hook
+
+    def capture_last(module, args, output):
+        if recording["pass"] is not None:
+            extra[f"hidden.{recording['pass']}.{count}"] = output[0].float().clone()
+            # The first step's conditioned pass is followed by its text-free pass.
+            recording["pass"] = "step0free" if recording["pass"] == "step0" else None
+
+    for index, layer in enumerate(layers):
+        layer.register_forward_pre_hook(capture_layer(index), with_kwargs=True)
+    layers[-1].register_forward_hook(capture_last)
+
+    piece = {"layer": None}
+
+    def keep_piece(name, value):
+        key = f"piece.step0.{piece['layer']}.{name}"
+        if piece["layer"] is not None and key not in extra:
+            extra[key] = value.float().clone()
+
+    def keep_pieces(*pieces):
+        # A forward hook's return value replaces the module's output, so this returns None.
+        for name, value in pieces:
+            keep_piece(name, value)
+
+    def entering(index):
+        def hook(module, args, kwargs):
+            piece["layer"] = index if recording["pass"] == "step0" else None
+        return hook
+
+    def leaving(module, args, output):
+        piece["layer"] = None
+
+    for index in range(3):
+        layer, attention, feed = layers[index], layers[index].self_attn, layers[index].mlp_moe_gen
+        layer.register_forward_pre_hook(entering(index), with_kwargs=True)
+        layer.register_forward_hook(leaving)
+        layer.input_layernorm_moe_gen.register_forward_hook(lambda m, a, o: keep_piece("norm", o))
+        for name in ("q", "k", "v", "o"):
+            getattr(attention, f"{name}_proj_moe_gen").register_forward_hook(
+                lambda m, a, o, name=name: keep_piece(f"{name}proj", o))
+        layer.post_attention_layernorm_moe_gen.register_forward_hook(
+            lambda m, a, o: keep_pieces(("attended", a[0]), ("postnorm", o)))
+        feed.gate_proj.register_forward_hook(lambda m, a, o: keep_piece("gate", o))
+        feed.up_proj.register_forward_hook(lambda m, a, o: keep_piece("up", o))
+        feed.down_proj.register_forward_hook(lambda m, a, o: keep_pieces(("act", a[0]), ("down", o)))
+    navit = sys.modules["modeling.bagel.qwen2_navit"]
+    attend = navit.flash_attn_varlen_func
+
+    def recording_attend(q, k, v, *args, **kwargs):
+        output = attend(q, k, v, *args, **kwargs)
+        for name, value in (("q", q), ("k", k), ("v", v), ("core", output)):
+            keep_piece(name, value)
+        return output
+
+    navit.flash_attn_varlen_func = recording_attend
+
+    encoder = model.vit_model.vision_model.encoder.layers
+    for index, layer in enumerate(encoder):
+        layer.register_forward_pre_hook(
+            lambda module, args, index=index: extra.__setitem__(f"vit.{index}", args[0].float().clone()))
+    model.vit_model.register_forward_hook(
+        lambda module, args, output: extra.__setitem__("vit.out", output.float().clone()))
+    model.connector.register_forward_hook(
+        lambda module, args, output: extra.__setitem__("vit.connector", output.float().clone()))
+    vit_inputs = []
+    transform = vit_transform
+
+    def recording_transform(img, img_num=1):
+        pixels = transform(img, img_num=img_num)
+        vit_inputs.append(pixels.clone())
+        return pixels
+
+    def cached(context, prefix):
+        cache = context["past_key_values"]
+        for layer in range(count):
+            extra[f"{prefix}.k.{layer}"] = cache.key_cache[layer].float().contiguous()
+            extra[f"{prefix}.v.{layer}"] = cache.value_cache[layer].float().contiguous()
+
+    noises, velocities, decoded = [], [], []
+    prepare = model.prepare_vae_latent
+
+    def recording_prepare(*args, **kwargs):
+        result = prepare(*args, **kwargs)
+        noises.append(result["packed_init_noises"].float().clone())
+        return result
+
+    model.prepare_vae_latent = recording_prepare
+    flow = model._forward_flow
+    heads, passes = [], []
+    model.llm2vae.register_forward_hook(lambda module, inputs, output: heads.append(output.float().clone()))
+
+    def recording_flow(*args, **kwargs):
+        first = len(heads)
+        velocity = flow(*args, **kwargs)
+        velocities.append(velocity.float().clone())
+        indexes = kwargs["packed_vae_token_indexes"]
+        passes.append([head[indexes].contiguous() for head in heads[first:]])
+        if len(velocities) == 1 and dtype == torch.bfloat16 and os.environ.get("IK_PROBE_ORDER_FLOOR") == "1":
+            extra.update(_bagel_order_floor(model, lambda: flow(*args, **kwargs), velocity, "t2i.velocity.0"))
+            del heads[first + len(passes[-1]):]
+        return velocity
+
+    model._forward_flow = recording_flow
+    decode = vae_model.decode
+
+    def recording_decode(latent):
+        output = decode(latent)
+        decoded.append((latent.float().clone(), output.float().clone()))
+        return output
+
+    vae_model.decode = recording_decode
+    inferencer = reference_inferencer.InterleaveInferencer(
+        model, vae_model, tokenizer, ImageTransform(1024, 512, 16), recording_transform, new_token_ids)
+    if dtype == torch.bfloat16:
+        _emulate_cuda_autocast()
+    logits = []
+    head = model.language_model.lm_head
+    head.register_forward_hook(lambda module, inputs, output: logits.append(output.float().clone()))
+    try:
+        autocast = (torch.autocast("cuda", dtype=torch.bfloat16) if dtype == torch.bfloat16
+                    else contextlib.nullcontext())
+        with torch.no_grad(), autocast:
+            context = inferencer.init_gen_context()
+            recording["pass"] = "image"
+            context = inferencer.update_context_image(picture, context, vae=False, vit=True)
+            cached(context, "context.image")
+            recording["pass"] = "question"
+            context = inferencer.update_context_text(question, context)
+            cached(context, "context.question")
+            logits.clear()
+            start = model.prepare_start_tokens(context["kv_lens"], context["ropes"], new_token_ids)
+            answer = model.generate_text(past_key_values=copy.deepcopy(context)["past_key_values"], max_length=6,
+                                         do_sample=False, temperature=1.0,
+                                         end_token_id=new_token_ids["eos_token_id"], **start)
+            extra["answer.tokens"] = answer[:, 0].to(torch.int32).contiguous()
+            extra["answer.logits"] = torch.cat(logits, dim=0).contiguous()
+            print("answer:", tokenizer.decode(answer[:, 0]))
+
+            generation = inferencer.init_gen_context()
+            unguided = copy.deepcopy(generation)
+            recording["pass"] = "prompt"
+            generation = inferencer.update_context_text(prompt, generation)
+            cached(generation, "context.prompt")
+            recording["pass"] = "step0"
+            torch.manual_seed(303)
+            inferencer.gen_image((256, 256), generation, cfg_text_precontext=unguided,
+                                 cfg_img_precontext=copy.deepcopy(generation), cfg_text_scale=4.0,
+                                 cfg_img_scale=1.0, cfg_interval=(0.4, 1.0), cfg_renorm_type="global",
+                                 cfg_renorm_min=0.0, num_timesteps=3, timestep_shift=3.0)
+    finally:
+        close()
+    question_ids = tokenizer.encode(question)
+    prompt_ids = tokenizer.encode(prompt)
+    extra.update({
+        "vit_image": vit_inputs[0].permute(1, 2, 0).contiguous(),
+        "tokens.question": torch.tensor(question_ids, dtype=torch.int32),
+        "tokens.prompt": torch.tensor(prompt_ids, dtype=torch.int32),
+        "tokens.special": torch.tensor([new_token_ids[k] for k in ("bos_token_id", "eos_token_id",
+                                                                   "start_of_image", "end_of_image")],
+                                       dtype=torch.int32),
+        "t2i.noise": noises[-1],
+        "t2i.latent": decoded[-1][0][0],
+        "t2i.decoded": decoded[-1][1][0],
+    })
+    for index, velocity in enumerate(velocities):
+        extra[f"t2i.velocity.{index}"] = velocity
+    extra["t2i.head.cond.0"], extra["t2i.head.free.0"] = passes[0]
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return extra["t2i.decoded"]
+
+
+CHECKPOINT_MODELS["bagel"] = run_bagel
+CHECKPOINT_MODELS["bagel_release"] = run_bagel_release
+
+
+def _qwen3tts_reference(source):
+    """Imports QwenLM/Qwen3-TTS from `source`. The 25 Hz tokenizer, which the 12 Hz releases never load,
+    imports `sox` and `onnxruntime` at module level; where either is missing it is registered as an empty
+    module with a spec, which torch's dynamo trace rules require of every module they look up."""
+    import importlib.machinery
+    import importlib.util
+    import types
+    for name in ("sox", "onnxruntime"):
+        if name in sys.modules or importlib.util.find_spec(name) is not None:
+            continue
+        stub = types.ModuleType(name)
+        stub.__spec__ = importlib.machinery.ModuleSpec(name, None)
+        sys.modules[name] = stub
+    source = os.path.abspath(source)
+    if source not in sys.path:
+        sys.path.insert(0, source)
+    from qwen_tts.core.models import modeling_qwen3_tts, configuration_qwen3_tts
+    return modeling_qwen3_tts, configuration_qwen3_tts
+
+
+def _qwen3tts_wave(seconds, seed):
+    """A deterministic 24 kHz test signal: two partials, a glide, and a little seeded noise, inside ±1."""
+    t = np.arange(int(24000 * seconds), dtype=np.float64) / 24000.0
+    rng = np.random.default_rng(seed)
+    wave = (0.3 * np.sin(2 * np.pi * 220 * t) + 0.2 * np.sin(2 * np.pi * (330 + 90 * t) * t + 0.5)
+            + 0.05 * rng.standard_normal(t.shape))
+    return wave.astype(np.float32)
+
+
+def _qwen3tts_tiny_model(modeling, configuration):
+    """The tiny random Base model `run_qwen3tts` records, and its configuration in the release's
+    `config.json` layout. Weights are N(0, 0.08²) and norm weights 1 + N(0, 0.08²)."""
+    import json as json_module
+    torch.manual_seed(0)
+    config_dict = {
+        "tts_model_type": "base", "tokenizer_type": "qwen3_tts_tokenizer_12hz", "tts_model_size": "tiny",
+        "im_start_token_id": 151644, "im_end_token_id": 151645, "assistant_token_id": 77091,
+        "tts_bos_token_id": 151672, "tts_eos_token_id": 151673, "tts_pad_token_id": 151671,
+        "speaker_encoder_config": {"enc_dim": 64, "enc_channels": [32, 32, 32, 32, 96], "enc_attention_channels": 16,
+                                   "enc_res2net_scale": 4, "enc_se_channels": 16, "sample_rate": 24000},
+        "talker_config": {
+            "hidden_size": 64, "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 2,
+            "head_dim": 16, "intermediate_size": 128, "vocab_size": 3072, "text_vocab_size": 151936,
+            "text_hidden_size": 32, "num_code_groups": 16, "rms_norm_eps": 1e-6, "rope_theta": 1000000,
+            "rope_scaling": {"interleaved": True, "mrope_section": [4, 2, 2], "rope_type": "default", "type": "default"},
+            "attention_bias": False, "codec_bos_id": 2149, "codec_eos_token_id": 2150, "codec_think_id": 2154,
+            "codec_nothink_id": 2155, "codec_pad_id": 2148, "codec_think_bos_id": 2156, "codec_think_eos_id": 2157,
+            "codec_language_id": {"english": 2050, "chinese": 2055, "tiny_dialect": 2060},
+            "spk_id": {"alpha": 3001, "beta": 3002}, "spk_is_dialect": {"alpha": False, "beta": "tiny_dialect"},
+            "code_predictor_config": {
+                "hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 4, "num_key_value_heads": 2,
+                "head_dim": 8, "intermediate_size": 64, "vocab_size": 2048, "num_code_groups": 16,
+                "rms_norm_eps": 1e-6, "rope_theta": 1000000, "attention_bias": False,
+                "layer_types": ["full_attention", "full_attention"]},
+        },
+    }
+    config = configuration.Qwen3TTSConfig(**json_module.loads(json_module.dumps(config_dict)))
+    for sub in (config, config.talker_config, config.talker_config.code_predictor_config):
+        sub._attn_implementation = "eager"
+    model = modeling.Qwen3TTSForConditionalGeneration(config).eval()
+    generator = torch.Generator().manual_seed(1)
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            noise = torch.randn(parameter.shape, generator=generator) * 0.08
+            is_norm = name.endswith("norm.weight")
+            parameter.copy_(1 + noise if is_norm else noise)
+
+    return model, config_dict
+
+
+def run_qwen3tts(image, checkpoint):
+    """Qwen3-TTS 12 Hz's talker, code predictor, and speaker encoder at a tiny random configuration,
+    driven through the reference's own `Qwen3TTSForConditionalGeneration.generate`.
+
+    `checkpoint` is the reference repository (IK_QWEN3TTS_SRC). One Base model carries a speaker encoder
+    and two named speakers, one with a dialect, so every prompt branch runs on one weight set:
+    - `voice`: a named speaker whose dialect replaces `chinese`, an instruction, non-streaming text.
+    - `xvector`: the speaker encoder's x-vector of a test signal, English, streaming text.
+    - `icl`, `icl_pad`, `icl_ns`: in-context cloning from random reference codes, streaming with the
+      text longer than the codes, streaming with it shorter, and non-streaming.
+    Each scenario records the talker's prefill and trailing text rows as `generate` assembles them, a
+    greedy run (codes and the talker's logits per step, through the repetition penalty, the minimum
+    length, and the suppressed ids), and a seeded sampled run (codes, the talker's logits, and the code
+    predictor's logits per frame) that the port replays by teacher forcing. The speaker encoder's mel and
+    x-vector of the test signal are recorded too. Weights are N(0, 0.08²) and norm weights
+    1 + N(0, 0.08²); the configuration is `config_json`, the release's `config.json` layout.
+    """
+    import json as json_module
+    modeling, configuration = _qwen3tts_reference(checkpoint or os.environ.get("IK_QWEN3TTS_SRC"))
+    model, config_dict = _qwen3tts_tiny_model(modeling, configuration)
+    extra = {"config_json": torch.tensor(list(json_module.dumps(config_dict).encode()), dtype=torch.uint8)}
+    wave = _qwen3tts_wave(1.0, seed=2)
+    mel = modeling.mel_spectrogram(torch.from_numpy(wave).unsqueeze(0), n_fft=1024, num_mels=128,
+                                   sampling_rate=24000, hop_size=256, win_size=1024, fmin=0, fmax=12000)
+    with torch.inference_mode():
+        xvector = model.extract_speaker_embedding(audio=wave, sr=24000)
+    extra["speaker.wave"] = torch.from_numpy(wave)
+    extra["speaker.mel"] = mel[0].transpose(0, 1).contiguous()
+    extra["speaker.xvector"] = xvector.float().contiguous()
+
+    rng = np.random.default_rng(3)
+    role, tail = [151644, 77091, 198], [151645, 198, 151644, 77091, 198]
+
+    def ids(count):
+        return [int(v) for v in rng.integers(1000, 5000, size=count)]
+
+    def tensor(values):
+        return torch.tensor([values], dtype=torch.long)
+
+    instruction = [151644, 872, 198] + ids(4) + [151645, 198]
+    scenarios = {
+        "voice": dict(text=ids(5), language="chinese", speaker="beta", instruct=instruction, non_streaming=True),
+        "xvector": dict(text=ids(5), language="english", xvector_only=True, non_streaming=False),
+        "icl": dict(text=ids(5), language="english", reference=ids(6), frames=4, non_streaming=False),
+        "icl_pad": dict(text=ids(3), language="auto", reference=ids(4), frames=12, non_streaming=False),
+        "icl_ns": dict(text=ids(4), language="english", reference=ids(5), frames=3, non_streaming=True),
+    }
+
+    captured = {}
+    talker_generate = model.talker.generate
+
+    def capture_generate(*args, **kwargs):
+        captured["prefill"] = kwargs["inputs_embeds"][0].float().clone()
+        captured["trailing"] = kwargs["trailing_text_hidden"][0].float().clone()
+        return talker_generate(*args, **kwargs)
+
+    model.talker.generate = capture_generate
+    talker_rows, predictor_rows = [], []
+    hooks = [model.talker.codec_head.register_forward_hook(
+        lambda module, inputs, output: talker_rows.append(output[0, -1].float().clone()))]
+    for index, head in enumerate(model.talker.code_predictor.lm_head):
+        hooks.append(head.register_forward_hook(
+            lambda module, inputs, output, index=index: predictor_rows.append((index, output[0, -1].float().clone()))))
+
+    for name, scenario in scenarios.items():
+        input_id = tensor(role + scenario["text"] + tail)
+        extra[f"{name}.input_ids"] = input_id[0].to(torch.int32)
+        kwargs = dict(input_ids=[input_id], languages=[scenario["language"]],
+                      non_streaming_mode=scenario["non_streaming"], max_new_tokens=6,
+                      repetition_penalty=1.05)
+        if "speaker" in scenario:
+            kwargs["speakers"] = [scenario["speaker"]]
+        if "instruct" in scenario:
+            kwargs["instruct_ids"] = [tensor(scenario["instruct"])]
+            extra[f"{name}.instruct_ids"] = torch.tensor(scenario["instruct"], dtype=torch.int32)
+        if "xvector_only" in scenario or "reference" in scenario:
+            icl = "reference" in scenario
+            codes = None
+            if icl:
+                codes = torch.from_numpy(rng.integers(0, 2048, size=(scenario["frames"], 16))).long()
+                kwargs["ref_ids"] = [tensor(role + scenario["reference"] + [151645, 198])]
+                extra[f"{name}.ref_ids"] = kwargs["ref_ids"][0][0].to(torch.int32)
+                extra[f"{name}.ref_code"] = codes.to(torch.int32)
+            kwargs["voice_clone_prompt"] = {"ref_code": [codes], "ref_spk_embedding": [xvector],
+                                            "x_vector_only_mode": [not icl], "icl_mode": [icl]}
+        for mode, sampling in (("greedy", False), ("sampled", True)):
+            talker_rows.clear()
+            predictor_rows.clear()
+            torch.manual_seed(10)
+            with torch.inference_mode():
+                codes_list, _ = model.generate(**kwargs, do_sample=sampling, top_k=50, top_p=1.0, temperature=0.9,
+                                               subtalker_dosample=sampling, subtalker_top_k=50, subtalker_top_p=1.0,
+                                               subtalker_temperature=0.9)
+            frames = codes_list[0]
+            extra[f"{name}.{mode}.codes"] = frames.to(torch.int32).contiguous()
+            extra[f"{name}.{mode}.logits"] = torch.stack(talker_rows).contiguous()
+            if mode == "sampled":
+                assert [i for i, _ in predictor_rows] == list(range(15)) * (len(predictor_rows) // 15)
+                rows = torch.stack([row for _, row in predictor_rows]).reshape(-1, 15, 2048)
+                extra[f"{name}.sampled.predictor"] = rows[:frames.shape[0]].contiguous()
+        extra[f"{name}.prefill"] = captured["prefill"]
+        extra[f"{name}.trailing"] = captured["trailing"]
+        print(f"{name}: prefill {tuple(captured['prefill'].shape)}, trailing {tuple(captured['trailing'].shape)}, "
+              f"greedy {tuple(extra[f'{name}.greedy.codes'].shape)}, sampled {tuple(extra[f'{name}.sampled.codes'].shape)}")
+    for hook in hooks:
+        hook.remove()
+    model.talker.generate = talker_generate
+
+    for key, value in model.state_dict().items():
+        extra["w::" + key] = value.float().contiguous() if value.is_floating_point() else value.contiguous()
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return extra["speaker.xvector"]
+
+
+def run_qwen3tts_codec(image, checkpoint):
+    """The released 12 Hz speech tokenizer at float32, as stored, through the reference's `Qwen3TTSTokenizer`.
+
+    `checkpoint` is a release directory (IK_VAL_QWEN3TTS_06B_BASE); its `speech_tokenizer/` is read, which
+    every Qwen3-TTS release ships identically. Records:
+    - `encode.wave` (2.5 s test signal, a length that is not a whole number of frames) and its codes
+      `encode.codes` `[frames, 16]`.
+    - `decode.codes` `[16, 40]` seeded random codes and the decoder's waveform `decode.wave`, one chunk.
+    - `chunked.wave`: the same codes through `chunked_decode` at chunk 16 and left context 5, which runs
+      the context trim the reference applies every 300 frames.
+    - `decode.convolved` and `decode.latent`: the residual decode after `pre_conv`, and after the
+      sliding-window transformer, the decoder's first two seams `[frames, channels]`.
+    """
+    _qwen3tts_reference(os.environ.get("IK_QWEN3TTS_SRC"))
+    from qwen_tts.inference.qwen3_tts_tokenizer import Qwen3TTSTokenizer
+    tokenizer = Qwen3TTSTokenizer.from_pretrained(os.path.join(checkpoint, "speech_tokenizer"),
+                                                  dtype=torch.float32)
+    model = tokenizer.model.eval().float()
+    extra = {}
+    wave = _qwen3tts_wave(2.5, seed=4)
+    with torch.inference_mode():
+        encoded = tokenizer.encode(wave, sr=24000)
+        extra["encode.wave"] = torch.from_numpy(wave)
+        extra["encode.codes"] = encoded.audio_codes[0].to(torch.int32).contiguous()
+        codes = torch.from_numpy(np.random.default_rng(5).integers(0, 2048, size=(1, 16, 40))).long()
+        decoder = model.decoder
+        convolved = decoder.pre_conv(decoder.quantizer.decode(codes)).transpose(1, 2)
+        latent = decoder.pre_transformer(inputs_embeds=convolved).last_hidden_state
+        extra["decode.codes"] = codes[0].to(torch.int32).contiguous()
+        extra["decode.convolved"] = convolved[0].float().contiguous()
+        extra["decode.latent"] = latent[0].float().contiguous()
+        extra["decode.wave"] = decoder(codes)[0, 0].float().contiguous()
+        extra["chunked.wave"] = decoder.chunked_decode(codes, chunk_size=16, left_context_size=5)[0, 0].float().contiguous()
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return extra["decode.wave"]
+
+
+def run_qwen3tts_loss(image, checkpoint):
+    """Qwen3-TTS's speaker fine-tuning objective on the tiny model `run_qwen3tts` records, laid out by the
+    reference's own `finetuning/dataset.py` `TTSDataset.collate_fn`.
+
+    `checkpoint` is the reference repository (IK_QWEN3TTS_SRC). One utterance of six text ids and five
+    frames of random codes is collated; `layout.text_ids` and `layout.codec_ids` are its two input channels.
+    The objective is `sft_12hz.py`'s as its training intends it: the text through `text_projection`, the
+    talker's logits at each position scored against the next position's label, and the code predictor fed
+    the hidden state that emits each frame's first code, its head `i` scored against code `i + 1`; `loss` is
+    the talker's cross-entropy plus 0.3 times the code predictor's. The script at this commit shifts both
+    losses' labels twice and feeds the code predictor the hidden state one position late; `shipped.loss` is
+    that arithmetic on the same embeddings, recorded as a control.
+    """
+    import json as json_module
+    import torch.nn.functional as F
+    source = os.path.abspath(checkpoint or os.environ.get("IK_QWEN3TTS_SRC"))
+    modeling, configuration = _qwen3tts_reference(source)
+    model, config_dict = _qwen3tts_tiny_model(modeling, configuration)
+    sys.path.insert(0, os.path.join(source, "finetuning"))
+    from dataset import TTSDataset
+    dataset = TTSDataset([], None, model.config)
+    rng = np.random.default_rng(7)
+    text_ids = torch.tensor([[151644, 77091, 198] + [int(v) for v in rng.integers(1000, 5000, size=6)]])
+    codes = torch.from_numpy(rng.integers(0, 2048, size=(5, 16))).long()
+    wave = _qwen3tts_wave(1.0, seed=8)
+    ref_mel = modeling.mel_spectrogram(torch.from_numpy(wave).unsqueeze(0), n_fft=1024, num_mels=128,
+                                       sampling_rate=24000, hop_size=256, win_size=1024, fmin=0,
+                                       fmax=12000).transpose(1, 2)
+    batch = dataset.collate_fn([{"text_ids": text_ids, "audio_codes": codes, "ref_mel": ref_mel}])
+    talker = model.talker
+    with torch.no_grad():
+        speaker = model.speaker_encoder(batch["ref_mels"])
+        input_ids, codec_ids, codec_mask = batch["input_ids"], batch["codec_ids"], batch["codec_mask"]
+        codec_embedding = talker.model.codec_embedding(input_ids[:, :, 1]) * batch["codec_embedding_mask"]
+        codec_embedding[:, 6, :] = speaker
+        text = talker.text_projection(talker.model.text_embedding(input_ids[:, :, 0])) * batch["text_embedding_mask"]
+        embeddings = text + codec_embedding
+        for i in range(1, 16):
+            embeddings = embeddings + (talker.code_predictor.get_input_embeddings()[i - 1](codec_ids[:, :, i])
+                                       * codec_mask.unsqueeze(-1))
+        labels = batch["codec_0_labels"]
+        outputs = talker(inputs_embeds=embeddings[:, :-1], attention_mask=batch["attention_mask"][:, :-1],
+                         labels=labels[:, 1:], output_hidden_states=True)
+        hidden = outputs.hidden_states[0][-1]
+        length = embeddings.shape[1]
+        frames = codes.shape[0]
+        start = length - frames - 1
+        talker_loss = F.cross_entropy(outputs.logits[0, start - 1:length - 1].float(), labels[0, start:length])
+        sub_logits, _ = talker.forward_sub_talker_finetune(codes, hidden[0, start - 1:start - 1 + frames])
+        predictor_loss = F.cross_entropy(sub_logits.reshape(-1, sub_logits.shape[-1]).float(), codes[:, 1:].reshape(-1))
+        _, shipped_predictor = talker.forward_sub_talker_finetune(codec_ids[codec_mask], hidden[codec_mask[:, :-1]])
+    extra = {
+        "config_json": torch.tensor(list(json_module.dumps(config_dict).encode()), dtype=torch.uint8),
+        "tokens": text_ids[0].to(torch.int32), "codes": codes.to(torch.int32), "speaker": speaker[0].float(),
+        "layout.text_ids": input_ids[0, :, 0].to(torch.int32), "layout.codec_ids": input_ids[0, :, 1].to(torch.int32),
+        "talker_loss": talker_loss.reshape(1), "predictor_loss": predictor_loss.reshape(1),
+        "loss": (talker_loss + 0.3 * predictor_loss).reshape(1),
+        "shipped.loss": (outputs.loss + 0.3 * shipped_predictor).reshape(1).float(),
+    }
+    for key, value in model.state_dict().items():
+        extra["w::" + key] = value.float().contiguous() if value.is_floating_point() else value.contiguous()
+    print(f"loss {extra['loss'].item():.9f} (talker {talker_loss.item():.9f}, predictor {predictor_loss.item():.9f}); "
+          f"shipped {extra['shipped.loss'].item():.9f}")
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return extra["loss"]
+
+
+def run_qwen3tts_release(image, checkpoint):
+    """A released Qwen3-TTS Base model cloning a real voice, through the reference's `Qwen3TTSModel`
+    wrapper, at float32 (default) or the published bfloat16 (`IK_QWEN3TTS_DTYPE=bfloat16`).
+
+    `checkpoint` is a Base release directory; `IK_VAL_AUDIO` is a 16 kHz clip of "The quick brown fox
+    jumps over the lazy dog." The wrapper's `create_voice_clone_prompt` prepares the voice: `ref.wave24` is
+    the clip at 24 kHz as it resamples it (librosa), `ref.xvector` the speaker encoder's x-vector, and
+    `ref.codes` the speech tokenizer's codes `[frames, 16]`. `text.input_ids` and `ref.ref_ids` are the
+    processor's ids for the assistant turns. Two scenarios, `icl` (in context, streaming text, the
+    reference's default) and `xvector` (x-vector only), record the prefill and trailing text rows, a greedy
+    run's codes and talker logits, and a seeded sampled run's codes, talker logits, and code predictor
+    logits, at most 24 sampled first codes each. The `icl` greedy run also records each talker layer's input
+    on the prefill pass (`hidden.prefill.<i>`, the last the final norm's input) and each code predictor
+    layer's input on the first frame (`hidden.predictor.<i>`), so a port runs every layer on the reference's
+    own input. Under bfloat16 the wrapper forwards the dtype to the speech tokenizer too; the oracle returns
+    the speech tokenizer to its stored float32, the precision the port loads it at, so both records encode
+    the reference clip to the same `ref.codes` and differ in the talker's arithmetic alone. Under bfloat16 the
+    talker and the code predictor run transformers' eager attention, the form the decoders are held to; the
+    default `sdpa` reaches torch's CPU flash kernel, which rounds elsewhere.
+    """
+    import librosa
+    import soundfile
+    _qwen3tts_reference(os.environ.get("IK_QWEN3TTS_SRC"))
+    from qwen_tts.inference.qwen3_tts_model import Qwen3TTSModel
+    dtype = torch.bfloat16 if os.environ.get("IK_QWEN3TTS_DTYPE") == "bfloat16" else torch.float32
+    wrapper = Qwen3TTSModel.from_pretrained(checkpoint, dtype=dtype)
+    model = wrapper.model.eval()
+    model.speech_tokenizer.model.float()
+    if dtype == torch.bfloat16:
+        for module in model.talker.modules():
+            config = getattr(module, "config", None)
+            if config is not None and hasattr(config, "_attn_implementation"):
+                config._attn_implementation = "eager"
+    attentions = {type(module).__name__: module.config._attn_implementation
+                  for module in model.talker.modules() if type(module).__name__.endswith("Attention")}
+    print(f"talker attention: {attentions}")
+    clip, rate = soundfile.read(os.environ["IK_VAL_AUDIO"], dtype="float32")
+    transcript = "The quick brown fox jumps over the lazy dog."
+    text = "A gentle breeze carried the scent of rain across the quiet harbor."
+    extra = {}
+    with torch.inference_mode():
+        items = wrapper.create_voice_clone_prompt(ref_audio=(clip, rate), ref_text=transcript, x_vector_only_mode=False)
+    extra["ref.wave24"] = torch.from_numpy(librosa.resample(y=clip.astype(np.float32), orig_sr=int(rate),
+                                                            target_sr=24000)).float()
+    extra["ref.xvector"] = items[0].ref_spk_embedding.float().contiguous()
+    extra["ref.codes"] = items[0].ref_code.to(torch.int32).contiguous()
+    input_ids = wrapper._tokenize_texts([wrapper._build_assistant_text(text)])
+    ref_ids = [wrapper._tokenize_texts([wrapper._build_ref_text(transcript)])[0]]
+    extra["text.input_ids"] = input_ids[0][0].to(torch.int32)
+    extra["ref.ref_ids"] = ref_ids[0][0].to(torch.int32)
+
+    captured = {}
+    talker_generate = model.talker.generate
+
+    def capture_generate(*args, **kwargs):
+        captured["prefill"] = kwargs["inputs_embeds"][0].float().clone()
+        captured["trailing"] = kwargs["trailing_text_hidden"][0].float().clone()
+        return talker_generate(*args, **kwargs)
+
+    model.talker.generate = capture_generate
+    talker_rows, predictor_rows = [], []
+    hooks = [model.talker.codec_head.register_forward_hook(
+        lambda module, inputs, output: talker_rows.append(output[0, -1].float().clone()))]
+    for index, head in enumerate(model.talker.code_predictor.lm_head):
+        hooks.append(head.register_forward_hook(
+            lambda module, inputs, output, index=index: predictor_rows.append((index, output[0, -1].float().clone()))))
+    layer_inputs = {}
+    recording = {"on": False}
+
+    def first_input(key):
+        def hook(module, args, kwargs):
+            if recording["on"] and key not in layer_inputs:
+                hidden = args[0] if args else kwargs["hidden_states"]
+                layer_inputs[key] = hidden[0].float().clone()
+        return hook
+
+    for prefix, decoder in (("prefill", model.talker.model), ("predictor", model.talker.code_predictor.model)):
+        for index, layer in enumerate(decoder.layers):
+            hooks.append(layer.register_forward_pre_hook(first_input(f"hidden.{prefix}.{index}"), with_kwargs=True))
+        hooks.append(decoder.norm.register_forward_pre_hook(first_input(f"hidden.{prefix}.{len(decoder.layers)}"),
+                                                            with_kwargs=True))
+    for name, icl in (("icl", True), ("xvector", False)):
+        prompt = {"ref_code": [items[0].ref_code if icl else None], "ref_spk_embedding": [items[0].ref_spk_embedding],
+                  "x_vector_only_mode": [not icl], "icl_mode": [icl]}
+        for mode, sampling in (("greedy", False), ("sampled", True)):
+            recording["on"] = name == "icl" and mode == "greedy"
+            talker_rows.clear()
+            predictor_rows.clear()
+            torch.manual_seed(10)
+            with torch.inference_mode():
+                codes_list, _ = model.generate(input_ids=input_ids, ref_ids=ref_ids if icl else None,
+                                               voice_clone_prompt=prompt, languages=["English"],
+                                               non_streaming_mode=False, max_new_tokens=24, do_sample=sampling,
+                                               top_k=50, top_p=1.0, temperature=0.9, subtalker_dosample=sampling,
+                                               subtalker_top_k=50, subtalker_top_p=1.0, subtalker_temperature=0.9,
+                                               repetition_penalty=1.05)
+            frames = codes_list[0]
+            extra[f"{name}.{mode}.codes"] = frames.to(torch.int32).contiguous()
+            extra[f"{name}.{mode}.logits"] = torch.stack(talker_rows).contiguous()
+            if mode == "sampled":
+                rows = torch.stack([row for _, row in predictor_rows]).reshape(-1, 15, predictor_rows[0][1].shape[-1])
+                extra[f"{name}.sampled.predictor"] = rows[:frames.shape[0]].contiguous()
+        extra[f"{name}.prefill"] = captured["prefill"]
+        extra[f"{name}.trailing"] = captured["trailing"]
+        print(f"{name}: prefill {tuple(captured['prefill'].shape)}, greedy {tuple(extra[f'{name}.greedy.codes'].shape)}, "
+              f"sampled {tuple(extra[f'{name}.sampled.codes'].shape)}")
+    for hook in hooks:
+        hook.remove()
+    model.talker.generate = talker_generate
+    extra.update(layer_inputs)
+    print(f"layer inputs: {len(layer_inputs)}, prefill {tuple(layer_inputs['hidden.prefill.0'].shape)}, "
+          f"predictor {tuple(layer_inputs['hidden.predictor.0'].shape)}")
+    globals()["_extra"] = {k: v.detach().contiguous().clone() for k, v in extra.items()}
+    return extra["ref.xvector"]
+
+
+CHECKPOINT_MODELS["qwen3tts"] = run_qwen3tts
+CHECKPOINT_MODELS["qwen3tts_loss"] = run_qwen3tts_loss
+CHECKPOINT_MODELS["qwen3tts_release"] = run_qwen3tts_release
+CHECKPOINT_MODELS["qwen3tts_codec"] = run_qwen3tts_codec
 
 
 if __name__ == "__main__":

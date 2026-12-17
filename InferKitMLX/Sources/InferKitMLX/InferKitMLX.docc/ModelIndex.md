@@ -422,6 +422,7 @@ let backend = try NFKMLXTableTransformer.backend(directoryURL: dir)
 | TrOCR (handwriting reader) | ``NFKMLXTrOCR`` | ``NFKMLXTrOCRNet`` (``NFKMLXTrOCRVisionNet`` + ``NFKMLXSeq2SeqNet`` decoder-only) | read from the release's `config.json` (every small, base, and large release) | `backend(directoryURL:)`; fine-tuned: `network(directoryURL:)`, `fineTune`, `save(_:toDirectoryURL:release:)` | ``NFKMLXTrOCRBackend``; per request: `NFKParameterMaxTokens` (64) |
 | Sa2VA (segmentation VLM) | ``NFKMLXSa2VA`` | ``NFKMLXSa2VANet`` (InternVL), ``NFKMLXSa2VAQwenNet`` (Qwen-VL), ``NFKMLXSa2VALLaVANet`` (LLaVA) | read from the release's `config.json` | `backend(directoryURL:)`; fine-tuned: `network(directoryURL:)`, `fineTune`, `save(_:toDirectoryURL:release:)` | ``NFKMLXSa2VABackend``; per request: `NFKParameterMaxTokens` (256) |
 | Phi-4-multimodal (image + speech + text) | ``NFKMLXPhi4MM`` | ``NFKMLXPhi4MMModel`` (``NFKMLXLanguageNet`` with a mixture of LoRAs + ``NFKMLXPhi4MMImageNet`` + ``NFKMLXPhi4MMAudioNet``) | read from the release's `config.json` | `backend(directoryURL:)`; `register()` registers `phi-4-multimodal` | ``NFKMLXPhi4MMBackend`` |
+| BAGEL-7B-MoT (image + text → text or image) | ``NFKMLXBagel`` | ``NFKMLXBagelNet`` (SigLIP NaViT + connector + Qwen2.5-7B mixture-of-transformers decoder) + ``NFKMLXSDAutoencoder`` | read from the release's configuration files (``NFKMLXBagelConfiguration``) | `bagel-7b-mot`; `backend(directoryURL:)`, `backend(repo:revision:cacheDirectoryURL:includesGeneration:residency:)` | ``NFKMLXGenerationBackend``; `answer(question:image:)` and `image(prompt:editing:)` on the model |
 | Gemma 4 vision / audio / fusion | ``NFKMLXGemma4ConditionalGeneration`` | ``NFKMLXGemma4VisionNet``, ``NFKMLXGemma4AudioNet``, ``NFKMLXGemma4MultimodalEmbedder``, ``NFKMLXGemmaNet``; the 12B's ``NFKMLXGemma4UnifiedVisionEmbedder`` and ``NFKMLXGemma4UnifiedAudio`` frames over ``NFKMLXGemma4UnifiedNet`` | ``NFKMLXGemma4VisionConfiguration`` / ``NFKMLXGemma4AudioConfiguration`` read from the release (`useClippedLinears` on) | `gemma4-multimodal` (pictures under `NFKInputImage` and `NFKInputImages`, each picture's soft tokens under `NFKMLXGenerationParameterKey.imageTokenBudget`; a video under `NFKInputVideo`, its frames under `NFKParameterVideoFrameCount`); a probe over the pooled soft tokens: `imageEmbeddings(for:)` / `audioEmbeddings(for:)`, then `imageProbeBackend(probeURL:labels:)` / `audioProbeBackend(probeURL:labels:)` → `NFKOutputClassifications`; `NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXGemma4ImageProcessor``, ``NFKMLXGemma4AudioFeatureExtractor``, ``NFKMLXGemma4Video``) |
 
 ```swift
@@ -515,6 +516,10 @@ let sa2va = try NFKMLXSa2VA.backend(directoryURL: dir)
 let phi = try NFKMLXPhi4MM.backend(directoryURL: dir)
 // then NFKInputMessages or NFKInputPrompt, with pictures under NFKInputImage / NFKInputImages and clips
 // under NFKInputAudio / NFKInputAudios; NFKOutputText carries the answer
+// BAGEL-7B-MoT (image + text → text or image)
+let bagel = try NFKMLXBagel.backend(directoryURL: dir)
+// a question under NFKInputPrompt beside NFKInputImage → NFKOutputText; a prompt alone → NFKOutputImage;
+// NFKMLXBagelParameterKey.task = "edit" with NFKInputImage → the edited image under NFKOutputImage
 // Gemma 4 vision / audio / fusion
 let backend = try NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL: dir)
 // then NFKInputPrompt or NFKInputMessages, with a picture under NFKInputImage and a clip under NFKInputAudio;
@@ -584,6 +589,8 @@ let chain = NFKMLXGemma4ConditionalGeneration(decoder: decoder, visionTower: vis
 [NFKMLXSa2VA backendWithDirectoryURL:dir error:&error]
 // Phi-4-multimodal (image + speech + text)
 [NFKMLXPhi4MM backendWithDirectoryURL:dir error:&error]
+// BAGEL-7B-MoT (image + text → text or image)
+[NFKMLXBagel backendWithDirectoryURL:dir error:&error]
 // Gemma 4 vision / audio / fusion
 [NFKMLXGemmaLanguage gemmaMultimodalBackendWithDirectoryURL:dir error:&error]
 ```
@@ -996,6 +1003,7 @@ let backend = try NFKMLXMimi.backend(weightsURL: url)
 | HiFi-GAN | ``NFKMLXHiFiGAN`` | `NFKMLXHiFiGANNet` | `NFKMLXHiFiGANConfiguration()` (80 mel bins, 512 channels, rates 8/8/2/2) | — | mel → waveform object |
 | Kokoro-82M | ``NFKMLXKokoro`` | ``NFKMLXKokoroNet`` | `NFKMLXKokoroConfiguration.v1`; a voice from `loadVoice`, or per request under `NFKParameterVoice` | `backend(directoryURL:voiceName:)` | ``NFKMLXSpeechBackend`` (phonemes in) |
 | Chatterbox | ``NFKMLXChatterbox`` | ``NFKMLXChatterboxTTS`` (``NFKMLXChatterboxVoiceEncoderNet``, ``NFKMLXS3TokenizerNet``, ``NFKMLXT3Net``, ``NFKMLXS3GenNet``) | `.released` on the VoiceEncoder (3×256), the S3 tokenizer (6×1280), and T3 (Llama 520M with llama3 rope); S3Gen flow + HiFT takes no configuration | `chatterbox`; `speechBackend(directoryURL:voiceURL:)`; a request's clip under `NFKInputVoiceReference` | ``NFKMLXSpeechBackend`` (24 kHz WAV; text → cloned voice) |
+| Qwen3-TTS 12 Hz | ``NFKMLXQwen3TTS`` | ``NFKMLXQwen3TTSNet`` (talker, code predictor, speaker encoder), ``NFKMLXQwen3TTSCodec`` | read from the release's `config.json` and `speech_tokenizer/config.json` | `qwen3-tts-12hz-0.6b-base`, `-0.6b-customvoice`, `-1.7b-base`, `-1.7b-customvoice`, `-1.7b-voicedesign`; `backend(directoryURL:)`; a Base request's clip under `NFKInputVoiceReference`, a CustomVoice request's speaker under `NFKParameterVoice`; fine-tuned: `network(directoryURL:)`, `fineTune`, `saveCustomVoice` | ``NFKMLXSpeechBackend`` (24 kHz WAV; text → cloned, named, or described voice) |
 | Phonemizers | ``NFKMLXNeuralG2P``, ``NFKMLXEspeakPhonemizer`` | `NFKMLXG2PNet` | ``NFKMLXG2PConfiguration`` | — | ``NFKMLXPhonemizing`` protocol (Objective-C and Swift); ``NFKMLXPhonemizer`` protocol (Swift) |
 | Hand-chained TTS | ``NFKMLXTTS`` | `NFKMLXAcousticNet` + `NFKMLXHiFiGANNet` | ``NFKMLXAcousticConfiguration`` | `ttsBackend(phonemizer:acousticURL:vocoderURL:symbols:)`; `makeSpeechBackend()` | ``NFKMLXGenerationBackend``; `makeSpeechBackend()` returns an ``NFKMLXSpeechBackend`` |
 | MiniMax Music 3 | ``NFKMLXMusic3`` | `NFKMusic3VocoderNet`, `NFKMusic3DepthDecoderNet`, `NFKMusic3ConditionEncoderNet`, `NFKMusic3DiTNet`, ``NFKMLXLanguageNet`` | the release directory (bf16 LM, float32 DiT); `quantizeRelease(at:to:bits:transformerBits:groupSize:)` for the 7.7 GiB copy | `minimax-music3`; `backend(directoryURL:)` | ``NFKMLXMusicBackend`` |
@@ -1017,6 +1025,10 @@ let backend = try NFKMLXKokoro.backend(directoryURL: dir, voiceName: "af_heart")
 // Chatterbox (a release directory; nil voice = the built-in conds.pt; a request's WAV under NFKInputVoiceReference clones that voice)
 let backend = try NFKMLXChatterbox.speechBackend(directoryURL: dir, voiceURL: voiceWAV)
 // per request: NFKMLXChatterboxParameterKey.exaggeration (0.5) beside NFKParameterTemperature, NFKParameterGuidanceScale, and NFKParameterSeed
+// Qwen3-TTS (a release directory; or backend(release: .base0_6B, revision: nil, cacheDirectoryURL: nil, precision: .checkpoint))
+let backend = try NFKMLXQwen3TTS.backend(directoryURL: dir)
+// per request: Base, a WAV under NFKInputVoiceReference and NFKMLXQwen3TTSParameterKey.referenceTranscript;
+// CustomVoice, NFKParameterVoice; VoiceDesign and 1.7B CustomVoice, NFKMLXQwen3TTSParameterKey.instruction
 // Phonemizers
 let g2p = try NFKMLXNeuralG2P.g2p(weightsURL: url, phonemeSymbols: symbols)
 // then phonemes(forText:); an application's own phonemizer adopts NFKMLXPhonemizing
@@ -1039,6 +1051,9 @@ let backend = try NFKMLXStableAudioGenerator.backend(directoryURL: dir)
 [NFKMLXKokoro kokoroBackendWithDirectoryURL:dir voiceName:@"af_heart" error:&error]
 // Chatterbox
 [NFKMLXChatterbox chatterboxBackendWithDirectoryURL:dir voiceURL:voiceWAV error:&error]
+// Qwen3-TTS
+[NFKMLXQwen3TTS backendWithDirectoryURL:dir error:&error]
+[NFKMLXQwen3TTS backendWithRelease:NFKMLXQwen3TTSReleaseBase0_6B revision:nil cacheDirectoryURL:nil precision:NFKMLXWeightPrecisionCheckpoint error:&error]
 // Phonemizers
 [NFKMLXNeuralG2P g2pWithWeightsURL:url phonemeSymbols:symbols error:&error]
 // Hand-chained TTS

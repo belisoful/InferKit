@@ -222,6 +222,7 @@ The judgment is a shared core and one judge per family:
 | `wav2Vec2` | `…Audio.swift` | the Wav2Vec2 and HuBERT releases | `wav2vec2`, `hubert` |
 | `w2vBert` | `…Audio.swift` | W2V-BERT 2.0 | `wav2vec2-bert` |
 | `nemotronASR` | `…Audio.swift` | Nemotron ASR Streaming | `nemotron_asr_streaming` |
+| `qwen3TTS` | `…Audio.swift` | the five Qwen3-TTS 12 Hz releases, each repository on its own variant's entry by `tts_model_type` and `tts_model_size` | `qwen3_tts` with a `qwen3_tts_tokenizer_12hz` speech tokenizer |
 | `timesFM` | `…Forecasting.swift` | TimesFM 2.5 | `timesfm`, `timesfm2_5` |
 | `gemma3` | `…Gemma.swift` | Gemma 3 | `gemma3_text` on the text sizes, `gemma3` on the multimodal ones |
 | `gemma3n` | `…Gemma.swift` | Gemma 3n | `gemma3n` |
@@ -256,6 +257,10 @@ The loaders below read one release, or a model type no judge can tell apart, and
   layout whose `model_index.json` names `TripoSGPipeline` or `TripoSGScribblePipeline` and states no
   `model_type`, its pipeline, transformer, autoencoder, and scheduler configurations read and refused field by
   field by `NFKMLXTripoSGRelease`, and BiRefNet's weights from their own repository).
+- BAGEL-7B-MoT (`NFKMLXBagel`). Its root `config.json` states `model_type` `bagel` and names its parts by
+  file (`llm_config.json`, a `qwen2` with QK-norm and a `*_moe_gen` weight set the file does not state;
+  `vit_config.json`, read with one layer fewer than it states). Its shard index maps the network to
+  `ema.safetensors` and the FLUX.1 autoencoder to `ae.safetensors`. The loader is tied to the one release.
 - The diffusers pipelines state `_class_name`, not `model_type`, so no repository matches them by type.
   Wan 2.2 Animate 2 is one of them: its two releases share one geometry and differ in the scheduler. SkyReels V2
   diffusion forcing is another: its loader reads the Wan transformer config and refuses a `_class_name` other than

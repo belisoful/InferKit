@@ -608,6 +608,11 @@ final class NFKMLXRepositoryMatchingTests: XCTestCase {
         (NFKMLXHYMTRelease.hunyuanMT.modelName, "IK_VAL_HUNYUAN_MT_7B"),
         (NFKMLXHYMTRelease.hunyuanMTChimera.modelName, "IK_VAL_HUNYUAN_MT_CHIMERA_7B"),
         (NFKMLXHYMTVariant.hyMT2_30B_A3B.registryName, "IK_VAL_HYMT2_30B_A3B"),
+        (NFKMLXQwen3TTSRelease.base0_6B.modelName, "IK_VAL_QWEN3TTS_06B_BASE"),
+        (NFKMLXQwen3TTSRelease.customVoice0_6B.modelName, "IK_VAL_QWEN3TTS_06B_CUSTOM"),
+        (NFKMLXQwen3TTSRelease.base1_7B.modelName, "IK_VAL_QWEN3TTS_17B_BASE"),
+        (NFKMLXQwen3TTSRelease.customVoice1_7B.modelName, "IK_VAL_QWEN3TTS_17B_CUSTOM"),
+        (NFKMLXQwen3TTSRelease.voiceDesign1_7B.modelName, "IK_VAL_QWEN3TTS_17B_DESIGN"),
     ]
 
     func testEveryStoredReleaseIsReadByItsOwnFamilysJudgment() throws {

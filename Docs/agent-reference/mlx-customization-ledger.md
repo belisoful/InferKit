@@ -75,7 +75,7 @@ round trip keep running. A training test that loads a retired release's weights 
 | --- | --- |
 | `ships` | 69 |
 | `trainable`, no recipe yet | 42 |
-| `offline` | 39 |
+| `offline` | 40 |
 | `uncertain` | 0 |
 | `untrainable` | 19 |
 | Shared infrastructure, no objective of its own | 1 |
@@ -188,6 +188,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXChatterbox` | trainable (T3) / offline (HiFT) | LoRA | public nets | The 520M T3 decoder takes teacher-forced cross-entropy, the Whisper and translator pattern. The HiFT vocoder is the discriminator case. |
 | `NFKMLXNeuralG2P` | trainable | full | internal | This package's own compact encoder-decoder. Sequence cross-entropy over a pronunciation lexicon is the whole recipe. |
 | `NFKMLXTTS` | trainable (acoustic) / offline (vocoder) | full | internal | FastSpeech2 needs an external forced aligner for its duration, pitch, and energy targets. The vocoder's discriminators are in jik876's `models.py`. |
+| `NFKMLXQwen3TTS` | ships | full | public | The reference's `finetuning/sft_12hz.py` speaker recipe over a Base release (AdamW at 2e-5, weight decay 0.01, four utterances an update, clipped at 1, the speaker encoder frozen), its utterance layout from `finetuning/dataset.py`, through `fineTune(_:examples:steps:…)`. The objective pairs logits and labels as generation does where the script at `022e286b` shifts both losses twice, feeds the code predictor the hidden state one position late, and skips `text_projection`; held to the reference's own modules by `run_reference.py qwen3tts_loss`. `saveCustomVoice` writes the script's CustomVoice release, which reloads through `network(directoryURL:)` and `backendWithDirectoryURL:error:`. The 12 Hz speech tokenizer trains adversarially and is the discriminator case. |
 | `NFKMLXKokoro` | offline | — | public | The iSTFTNet decoder trains adversarially under StyleTTS2 and the vendored reference is inference-only. |
 
 ## Speech restoration
@@ -321,6 +322,7 @@ largest size this machine holds at float32.
 | `NFKMLXPixtral` | offline | — | public | The only release is the 12B Mistral-Nemo decoder, ~24 GB resident for inference alone. |
 | `NFKMLXPhi4MM` | offline | — | public | 5.6B, and its own fine-tune scripts train in bfloat16 on large-memory GPUs. |
 | `NFKMLXSa2VA` | ships at 1B, 2B, 4B; offline at 7B and above | LoRA | public | bytedance/Sa2VA's own recipe: LoRA rank 128 on the language model plus the mask decoder, objective terms within 2e-7 and the mmengine schedule exact. 1B runs at float32; 4B float32 is ~16 GB of weights before optimizer state. The Qwen-VL and LLaVA overloads round-trip on Sa2VA-Qwen3-VL-2B (untied head, ~22 GB) and the LLaVA-1.5-7B cut. |
+| `NFKMLXBagel` | offline | — | public | 14.6B parameters across two weight sets, 29 GB at the released bf16; the reference trains every weight under FSDP, with no adapter option. |
 
 ## Embeddings and retrieval
 

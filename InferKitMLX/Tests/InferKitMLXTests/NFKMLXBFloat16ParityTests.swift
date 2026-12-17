@@ -5959,4 +5959,328 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
     func testGemma3_4BInBFloat16MatchesTheBFloat16Reference() throws {
         try gemma3("4b", directoryKey: "IK_VAL_GEMMA3_4B")
     }
+
+    // MARK: BAGEL
+
+    // BAGEL-7B-MoT at its released bf16 (`.checkpoint`, decoder layers streamed as memory requires) against
+    // the reference under emulated CUDA bf16 autocast and its float32 run (`run_reference.py bagel_release`):
+    // the validation photo through SigLIP and a question, the answer's first logits, and a 256 x 256 image
+    // from a prompt over 3 schedule points. Isolated, every SigLIP layer and every decoder layer of the
+    // image, question, and first-step passes runs on the reference's bf16 input, a decoder layer over the
+    // reference's bf16 cache. The autoencoder decodes at its stored float32, where the reference's
+    // autocast rounds its convolutions through bf16, so its output is held end to end only.
+    func testBagelInBFloat16MatchesTheBFloat16Reference() throws {
+        try requireMLXRuntime()
+        let directory = URL(fileURLWithPath: try existing(config["IK_VAL_BAGEL"], "IK_VAL_BAGEL"))
+        var bf16 = try record("bagel_release_bf16.safetensors"), f32 = try record("bagel_release_f32.safetensors")
+        // The record holds the logits of every answer step; the port is held to the first.
+        bf16["answer.logits.0"] = try XCTUnwrap(bf16["answer.logits"])[0 ..< 1]
+        f32["answer.logits.0"] = try XCTUnwrap(f32["answer.logits"])[0 ..< 1]
+        let bagel = try NFKMLXBagel.load(directoryURL: directory, includesGeneration: true, precision: .checkpoint)
+        let net = bagel.net
+        let autoencoder = try XCTUnwrap(bagel.autoencoder)
+        func recorded(_ key: String) throws -> MLXArray {
+            try XCTUnwrap(bf16[key], "no \(key)").asType(.bfloat16)
+        }
+        let special = try XCTUnwrap(bf16["tokens.special"]).asArray(Int32.self)
+        let (bos, eos, start, end) = (special[0], special[1], special[2], special[3])
+        let layerCount = net.configuration.language.layerCount
+
+        // SigLIP.
+        let vision = net.vision.visionModel
+        var visionIsolated = [(String, MLXArray)]()
+        for (index, layer) in vision.encoder.layers.enumerated() {
+            var output = layer(try recorded("vit.\(index)").expandedDimensions(axis: 0))
+            if index == vision.encoder.layers.count - 1 { output = vision.postLayerNorm(output) }
+            visionIsolated.append(("vit layer \(index)", output))
+        }
+        visionIsolated.append(("connector", net.connector(try recorded("vit.out"))))
+        eval(visionIsolated.map(\.1))
+        let visionKeys = (1 ..< vision.encoder.layers.count).map { "vit.\($0)" } + ["vit.out", "vit.connector"]
+        let image = try XCTUnwrap(bf16["vit_image"])
+        let patch = net.configuration.vision.patchSize
+        let ids = NFKMLXBagelNet.flattenedPositions(rows: image.dim(0) / patch, columns: image.dim(1) / patch,
+                                                    side: net.configuration.visionPatchesPerSide)
+        let features = vision(NFKMLXBagelNet.patchify(image.asType(.bfloat16), patch: patch), positionIds: ids)
+        let visionEndToEnd = [("vit.out", features), ("vit.connector", net.connector(features))]
+
+        // The decoder, one layer at a time on the reference's input, over the reference's cache.
+        func recordedContext(_ prefix: String, position: Int) throws -> NFKMLXBagelContext {
+            var context = net.emptyContext()
+            for layer in 0 ..< layerCount {
+                context.keys[layer] = try recorded("\(prefix).k.\(layer)").transposed(1, 0, 2).expandedDimensions(axis: 0)
+                context.values[layer] = try recorded("\(prefix).v.\(layer)").transposed(1, 0, 2).expandedDimensions(axis: 0)
+            }
+            context.position = position
+            return context
+        }
+        func isolatedLayers(_ pass: String, routing: NFKBagelRouting, positions: [Int32], causal: Bool,
+                            update: Bool, context: NFKMLXBagelContext) throws -> [(String, MLXArray)] {
+            let (cos, sin) = net.rotaryTables(positions, type: .bfloat16)
+            var outputs = [(String, MLXArray)]()
+            for (index, layer) in net.languageModel.model.layers.enumerated() {
+                var working = context
+                let input = try recorded("hidden.\(pass).\(index)")
+                let output = NFKMLXLayerStream.run(net.layerStream, layer: layer, index: index, {
+                    layer(input, routing: routing, cos: cos, sin: sin, cache: &working, layer: index, causal: causal,
+                          update: update)
+                }, keeping: { [$0] })
+                outputs.append(("\(pass) layer \(index)", try XCTUnwrap(output, "\(pass) layer \(index) not read")))
+            }
+            try net.verifyStream()
+            return outputs
+        }
+        func layerKeys(_ pass: String) -> [String] { (1 ... layerCount).map { "hidden.\(pass).\($0)" } }
+        // Every layer of a pass in turn from the reference's input to its first layer.
+        func chainedLayers(_ pass: String, routing: NFKBagelRouting, positions: [Int32],
+                           context: NFKMLXBagelContext) throws -> MLXArray {
+            let (cos, sin) = net.rotaryTables(positions, type: .bfloat16)
+            var hidden = try recorded("hidden.\(pass).0")
+            for (index, layer) in net.languageModel.model.layers.enumerated() {
+                var working = context
+                let input = hidden
+                let output = NFKMLXLayerStream.run(net.layerStream, layer: layer, index: index, {
+                    layer(input, routing: routing, cos: cos, sin: sin, cache: &working, layer: index, causal: false,
+                          update: false)
+                }, keeping: { [$0] })
+                hidden = try XCTUnwrap(output, "\(pass) layer \(index) not read")
+            }
+            try net.verifyStream()
+            return hidden
+        }
+        func cacheSeams(_ context: NFKMLXBagelContext, _ prefix: String) -> [(String, MLXArray)] {
+            (0 ..< layerCount).flatMap { layer in
+                [("\(prefix).k.\(layer)", context.keys[layer]!.squeezed(axis: 0).transposed(1, 0, 2)),
+                 ("\(prefix).v.\(layer)", context.values[layer]!.squeezed(axis: 0).transposed(1, 0, 2))]
+            }
+        }
+
+        // Answer: the image, then the question, then the first logits from <|im_start|>.
+        let imageLength = try recorded("hidden.image.0").dim(0)
+        let imagePass = try isolatedLayers("image", routing: .understanding,
+                                           positions: Array(repeating: 0, count: imageLength), causal: false,
+                                           update: true, context: net.emptyContext())
+        let questionLength = try recorded("hidden.question.0").dim(0)
+        let questionPass = try isolatedLayers("question", routing: .understanding,
+                                              positions: (0 ..< Int32(questionLength)).map { 1 + $0 }, causal: true,
+                                              update: true, context: try recordedContext("context.image", position: 1))
+        var context = net.emptyContext()
+        try net.append(visionImage: image, to: &context, start: start, end: end)
+        let imageCache = cacheSeams(context, "context.image")
+        let question = try XCTUnwrap(bf16["tokens.question"]).asArray(Int32.self)
+        net.append(tokens: [bos] + question + [eos], to: &context)
+        let questionCache = cacheSeams(context, "context.question")
+        var reading = context
+        let logits = net.logits(appending: [bos], to: &reading)
+        try net.verifyStream()
+        let answer = net.generateText(from: context, startToken: bos, endToken: eos, maxLength: 5)
+        print("VALIDATION bf16 bagel answer tokens: ours \(answer), reference bf16 "
+              + "\(Array(try XCTUnwrap(bf16["answer.tokens"]).asArray(Int32.self).dropFirst()))")
+        let answerIsolated = try seams(visionIsolated + imagePass + questionPass, bf16: bf16, f32: f32,
+                                       keys: visionKeys + layerKeys("image") + layerKeys("question"))
+        report("bagel-answer isolated", answerIsolated)
+        let answerEndToEnd = try seams(visionEndToEnd + imageCache + questionCache + [("answer.logits.0", logits)],
+                                       bf16: bf16, f32: f32,
+                                       keys: visionEndToEnd.map(\.0) + imageCache.map(\.0) + questionCache.map(\.0)
+                                           + ["answer.logits.0"])
+        report("bagel-answer", answerEndToEnd)
+        assertRoundingPlacement("bagel-answer", endToEnd: answerEndToEnd, isolated: answerIsolated)
+
+        // Text to image: the prompt, the first step's passes, the latent, and the decoded image.
+        let prompt = try XCTUnwrap(bf16["tokens.prompt"]).asArray(Int32.self)
+        var promptContext = net.emptyContext()
+        net.append(tokens: [bos] + prompt + [eos], to: &promptContext)
+        let promptCache = cacheSeams(promptContext, "context.prompt")
+        let (rows, columns) = (16, 16)
+        let promptLength = try recorded("hidden.prompt.0").dim(0)
+        let stepLength = try recorded("hidden.step0.0").dim(0)
+        let recordedPrompt = try recordedContext("context.prompt", position: promptLength)
+        let stepPass = try isolatedLayers("step0", routing: .generation(latentRows: 1 ..< stepLength - 1),
+                                          positions: Array(repeating: Int32(promptLength), count: stepLength),
+                                          causal: false, update: false, context: recordedPrompt)
+        let freeLength = try recorded("hidden.step0free.0").dim(0)
+        let freePass = try isolatedLayers("step0free", routing: .generation(latentRows: 1 ..< freeLength - 1),
+                                          positions: Array(repeating: 0, count: freeLength), causal: false,
+                                          update: false, context: net.emptyContext())
+        // The first step's pieces on the reference's input: each pass's head on its last layer's output, and
+        // the guidance on the reference's two velocities.
+        let heads = [("head conditioned", try net.latentVelocity(lastLayerOutput: try recorded("hidden.step0.\(layerCount)"))),
+                     ("head text-free", try net.latentVelocity(lastLayerOutput: try recorded("hidden.step0free.\(layerCount)")))]
+        let recordedGuidance = NFKMLXBagelNet.guided(try recorded("t2i.head.cond.0"), textFree: try recorded("t2i.head.free.0"),
+                                                     imageFree: nil, textScale: 4, imageScale: 1,
+                                                     renormalization: .global, minimum: 0)
+        // Layers 0 to 2 of the conditioned pass piece by piece on the latent rows, each piece on the reference's input.
+        let latentRows = 1 ..< stepLength - 1
+        let (stepCos, stepSin) = net.rotaryTables(Array(repeating: Int32(promptLength), count: stepLength), type: .bfloat16)
+        let pieceNames = ["norm", "qproj", "kproj", "vproj", "q", "k", "core", "oproj", "attended", "postnorm", "gate",
+                          "up", "act", "down", "output"]
+        var stepPieces = [(String, MLXArray)](), stepPieceKeys = [String]()
+        for index in 0 ..< 3 {
+            let prefix = "piece.step0.\(index)"
+            for (name, rows) in [("q", { (x: MLXArray) in x[latentRows] }),
+                                 ("k", { (x: MLXArray) in x[(x.dim(0) - stepLength)...][latentRows] }),
+                                 ("core", { (x: MLXArray) in x[latentRows] })] {
+                bf16["\(prefix).\(name).latent"] = rows(try XCTUnwrap(bf16["\(prefix).\(name)"]))
+                f32["\(prefix).\(name).latent"] = rows(try XCTUnwrap(f32["\(prefix).\(name)"]))
+            }
+            bf16["\(prefix).output.latent"] = try XCTUnwrap(bf16["hidden.step0.\(index + 1)"])[latentRows]
+            f32["\(prefix).output.latent"] = try XCTUnwrap(f32["hidden.step0.\(index + 1)"])[latentRows]
+            var piece = [String: MLXArray]()
+            for name in pieceNames.dropLast() + ["v"] { piece[name] = try recorded("\(prefix).\(name)") }
+            let input = try recorded("hidden.step0.\(index)")[latentRows]
+            let layer = net.languageModel.model.layers[index], attention = layer.attention
+            let (heads, keyValueHeads, width) = (attention.heads, attention.keyValueHeads, attention.headDimensions)
+            let (cos, sin) = (stepCos[latentRows], stepSin[latentRows])
+            func stacked(_ x: MLXArray) -> MLXArray { x.transposed(1, 0, 2).expandedDimensions(axis: 0) }
+            let computed = NFKMLXLayerStream.run(net.layerStream, layer: layer, index: index, { () -> [MLXArray] in
+                let feedForward = layer.generationFeedForward!
+                return [
+                    nfkBagelNorm(layer.generationInputNorm!, input),
+                    attention.generationQueryProjection!(piece["norm"]!),
+                    attention.generationKeyProjection!(piece["norm"]!),
+                    attention.generationValueProjection!(piece["norm"]!),
+                    nfkBagelRotated(nfkBagelNorm(attention.generationQueryNorm!,
+                                                 piece["qproj"]!.reshaped([-1, heads, width]).asType(.float32)),
+                                    cos: cos, sin: sin, type: .bfloat16),
+                    nfkBagelRotated(nfkBagelNorm(attention.generationKeyNorm!,
+                                                 piece["kproj"]!.reshaped([-1, keyValueHeads, width]).asType(.float32)),
+                                    cos: cos, sin: sin, type: .bfloat16),
+                    NFKReferenceRounding.flashAttention2(queries: stacked(piece["q"]!), keys: stacked(piece["k"]!),
+                                                         values: stacked(piece["v"]!), mask: nil)
+                        .squeezed(axis: 0).transposed(1, 0, 2)[latentRows],
+                    attention.generationOutputProjection!(piece["core"]![latentRows].reshaped([-1, heads * width])),
+                    input + piece["oproj"]!,
+                    nfkBagelNorm(layer.generationPostAttentionNorm!, piece["attended"]!),
+                    feedForward.gate(piece["postnorm"]!),
+                    feedForward.up(piece["postnorm"]!),
+                    feedForward.activated(gate: piece["gate"]!, up: piece["up"]!),
+                    feedForward.down(piece["act"]!),
+                    piece["attended"]! + piece["down"]!,
+                ]
+            }, keeping: { $0 })
+            let outputs = try XCTUnwrap(computed, "step0 layer \(index) not read")
+            eval(outputs)
+            for (name, value) in zip(pieceNames, outputs) {
+                stepPieces.append(("step0 layer \(index) \(name)", value))
+                stepPieceKeys.append(["q", "k", "core", "output"].contains(name) ? "\(prefix).\(name).latent"
+                                                                                : "\(prefix).\(name)")
+            }
+        }
+        try net.verifyStream()
+        let noise = try XCTUnwrap(bf16["t2i.noise"])
+        let stepInput = net.framed(try net.latentTokens(noise, rows: rows, columns: columns, timestep: 1),
+                                   start: start, end: end)
+        let conditionedChain = try chainedLayers("step0", routing: .generation(latentRows: 1 ..< stepLength - 1),
+                                                 positions: Array(repeating: Int32(promptLength), count: stepLength),
+                                                 context: recordedPrompt)
+        let freeChain = try chainedLayers("step0free", routing: .generation(latentRows: 1 ..< freeLength - 1),
+                                          positions: Array(repeating: 0, count: freeLength), context: net.emptyContext())
+        let chainedFromInput = [("step0 chained from the reference's input", conditionedChain),
+                                ("step0free chained from the reference's input", freeChain),
+                                ("head conditioned chained from the reference's input",
+                                 try net.latentVelocity(lastLayerOutput: conditionedChain)),
+                                ("head text-free chained from the reference's input",
+                                 try net.latentVelocity(lastLayerOutput: freeChain))]
+        let conditioned = try net.velocity(noise, rows: rows, columns: columns, timestep: 1, context: recordedPrompt,
+                                           start: start, end: end)
+        let unconditioned = try net.velocity(noise, rows: rows, columns: columns, timestep: 1,
+                                             context: net.emptyContext(), start: start, end: end)
+        let firstVelocity = NFKMLXBagelNet.guided(conditioned, textFree: unconditioned, imageFree: nil, textScale: 4,
+                                                  imageScale: 1, renormalization: .global, minimum: 0)
+        var options = NFKMLXBagelImageOptions()
+        options.timestepCount = 3
+        options.imageGuidanceScale = 1
+        let latent = try net.generateLatent(noise: noise, rows: rows, columns: columns, context: promptContext,
+                                            textFreeContext: net.emptyContext(), imageFreeContext: promptContext,
+                                            options: options, start: start, end: end)
+        try net.verifyStream()
+        let channels = net.configuration.latentChannels
+        func decoded(_ unfolded: MLXArray) -> MLXArray {
+            let scaled = unfolded / autoencoder.configuration.scaleFactor + autoencoder.configuration.shiftFactor
+            return autoencoder.decode(scaled.expandedDimensions(axis: 0)).squeezed(axis: 0).transposed(2, 0, 1)
+        }
+        let unfolded = NFKMLXBagelNet.unpatchify(latent.asType(.float32), rows: rows, columns: columns,
+                                                 patch: net.configuration.latentPatchSize, channels: channels)
+        var generationIsolated = try seams([("latent tokens", stepInput)] + stepPieces + stepPass + freePass + heads
+                                               + [("guidance", recordedGuidance), ("velocity.0", firstVelocity)],
+                                           bf16: bf16, f32: f32,
+                                           keys: ["hidden.step0.0"] + stepPieceKeys + layerKeys("step0") + layerKeys("step0free")
+                                               + ["t2i.head.cond.0", "t2i.head.free.0", "t2i.velocity.0", "t2i.velocity.0"])
+        // The guidance row runs on the reference's own heads, after every product the step's order floor reorders.
+        if let guidance = generationIsolated.firstIndex(where: { $0.label == "guidance" }) {
+            generationIsolated[guidance].orderFloor = nil
+            generationIsolated[guidance].orders = []
+        }
+        report("bagel-t2i isolated", generationIsolated)
+        let generationEndToEnd = try seams(promptCache + chainedFromInput + [("velocity.0 conditioned", conditioned),
+                                                          ("velocity.0 text-free", unconditioned),
+                                                          ("latent", unfolded.transposed(2, 0, 1)),
+                                                          ("decoded", decoded(unfolded))],
+                                           bf16: bf16, f32: f32,
+                                           keys: promptCache.map(\.0)
+                                               + ["hidden.step0.\(layerCount)", "hidden.step0free.\(layerCount)",
+                                                  "t2i.head.cond.0", "t2i.head.free.0"]
+                                               + ["t2i.head.cond.0", "t2i.head.free.0", "t2i.latent", "t2i.decoded"])
+        report("bagel-t2i", generationEndToEnd)
+        assertRoundingPlacement("bagel-t2i", endToEnd: generationEndToEnd, isolated: generationIsolated)
+    }
+
+    // MARK: Qwen3-TTS
+
+    // Qwen3-TTS 12Hz 0.6B Base at its released bf16 (`.checkpoint`; the speech tokenizer at its stored float32)
+    // against the reference wrapper at bf16 and at float32 (`run_reference.py qwen3tts_release`), cloning the
+    // validation clip in context. Isolated, every talker layer of the prefill pass and every code predictor
+    // layer of the first frame runs on the reference's bf16 input. End to end, the x-vector, the prompt's rows,
+    // and each layer's output from the recorded prompt.
+    func testQwen3TTSInBFloat16MatchesTheBFloat16Reference() throws {
+        try requireMLXRuntime()
+        let directory = URL(fileURLWithPath: try existing(config["IK_VAL_QWEN3TTS_06B_BASE"], "IK_VAL_QWEN3TTS_06B_BASE"))
+        let bf16 = try record("qwen3tts_release_bf16.safetensors"), f32 = try record("qwen3tts_release_f32.safetensors")
+        let model = try NFKMLXQwen3TTS.load(directoryURL: directory, precision: .checkpoint)
+        let net = model.net
+        func recorded(_ key: String) throws -> MLXArray {
+            try XCTUnwrap(bf16[key], "no \(key)").asType(.bfloat16).expandedDimensions(axis: 0)
+        }
+        func layerOutputs(_ prefix: String, _ layers: [NFKLMBlock],
+                          isolated: Bool) throws -> [(String, MLXArray)] {
+            var hidden = try recorded("hidden.\(prefix).0")
+            let mask = NFKMLXLanguageNet.causalMask(hidden.dim(1), offset: 0)
+            var outputs = [(String, MLXArray)]()
+            for (index, layer) in layers.enumerated() {
+                let input = isolated ? try recorded("hidden.\(prefix).\(index)") : hidden
+                hidden = layer(input, mask: mask, cache: nil, layer: index, maskIsCausal: true)
+                outputs.append(("\(prefix) layer \(index)", hidden[0]))
+            }
+            eval(outputs.map(\.1))
+            return outputs
+        }
+        let talkerLayers = net.talker.model.layers, predictorLayers = net.talker.codePredictor.model.layers
+        let layerKeys = (1 ... talkerLayers.count).map { "hidden.prefill.\($0)" }
+            + (1 ... predictorLayers.count).map { "hidden.predictor.\($0)" }
+        let isolated = try seams(try layerOutputs("prefill", talkerLayers, isolated: true)
+                                 + layerOutputs("predictor", predictorLayers, isolated: true),
+                                 bf16: bf16, f32: f32, keys: layerKeys)
+        report("qwen3tts isolated", isolated)
+
+        let wave = try XCTUnwrap(bf16["ref.wave24"]).asArray(Float.self)
+        let (role, tokens) = try model.assistantTokens("A gentle breeze carried the scent of rain across the quiet harbor.")
+        let voice = NFKMLXQwen3TTSVoice(embedding: try net.speakerEmbedding(samples: wave), codes: bf16["ref.codes"],
+                                        transcript: "-")
+        let prompt = try net.prompt(role: role, tokens: tokens, language: "english", speaker: nil, instruction: nil,
+                                    voice: voice, reference: try model.referenceTokens("The quick brown fox jumps over the lazy dog."),
+                                    nonStreaming: false)
+        let endToEnd = try seams([("x-vector", voice.embedding), ("prefill", prompt.prefill[0]), ("trailing", prompt.trailing[0])]
+                                 + layerOutputs("prefill", talkerLayers, isolated: false)
+                                 + layerOutputs("predictor", predictorLayers, isolated: false),
+                                 bf16: bf16, f32: f32, keys: ["ref.xvector", "icl.prefill", "icl.trailing"] + layerKeys)
+        report("qwen3tts", endToEnd)
+        var greedy = NFKMLXQwen3TTSGenerationOptions()
+        greedy.sampling = false
+        greedy.predictorSampling = false
+        greedy.maximumTokens = 24
+        let first = { (codes: MLXArray) in codes[0..., 0].asType(.int32).asArray(Int32.self) }
+        print("VALIDATION bf16 qwen3tts greedy first codes: ours \(net.generateCodes(prompt, options: greedy).map { $0[0] }), "
+              + "reference bf16 \(first(try XCTUnwrap(bf16["icl.greedy.codes"])))")
+        assertRoundingPlacement("qwen3tts", endToEnd: endToEnd, isolated: isolated)
+    }
 }

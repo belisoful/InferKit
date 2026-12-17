@@ -152,11 +152,12 @@ struct NFKMLXLoadProfile {
 
     /// A decoder that streams the repeated layers it cannot hold: Gemma 3, Gemma 4, MADLAD-400,
     /// TranslateGemma, Qwen3-VL, Pixtral.
-    static func streamedDecoder(precisions: [String], defaultPrecision: String, contextLength: Int?,
-                                keyValue: NFKMLXKeyValueRule?, drafts: Bool = false, heldLayerCount: Int = 0,
-                                fallbackPrecision: String? = nil, tasks: Set<String>) -> NFKMLXLoadProfile {
-        var profile = decoder(precisions: precisions, defaultPrecision: defaultPrecision, contextLength: contextLength,
-                              keyValue: keyValue, drafts: drafts, tasks: tasks)
+    static func streamedDecoder(precisions: [String], defaultPrecision: String, quantizes: Bool = false,
+                                contextLength: Int?, keyValue: NFKMLXKeyValueRule?, drafts: Bool = false,
+                                heldLayerCount: Int = 0, fallbackPrecision: String? = nil,
+                                tasks: Set<String>) -> NFKMLXLoadProfile {
+        var profile = decoder(precisions: precisions, defaultPrecision: defaultPrecision, quantizes: quantizes,
+                              contextLength: contextLength, keyValue: keyValue, drafts: drafts, tasks: tasks)
         profile.heldLayerCount = heldLayerCount
         profile.fallbackPrecision = fallbackPrecision
         return profile
@@ -262,7 +263,18 @@ struct NFKMLXLoadProfile {
                                      defaultPrecision: NFKModelPrecisionFloat32, contextLength: nil, keyValue: nil,
                                      fallbackPrecision: NFKModelPrecisionCheckpoint,
                                      tasks: [NFKModelTaskVisionQuestionAnswering])],
+        // BAGEL streams the decoder layers it cannot hold, each with both of its weight sets, so its precision
+        // sets what a pass reads; a quantized decoder is packed as it is read and held whole. Its backend reads
+        // no cache parameter.
+        "bagel": [.streamedDecoder(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],
+                                   defaultPrecision: NFKModelPrecisionCheckpoint, quantizes: true, contextLength: nil,
+                                   keyValue: nil, tasks: [NFKModelTaskVisionQuestionAnswering])],
         "qwen4-exp": [.pagedMixture()],
+        // Qwen3-TTS loads its talker as stored or at float32, and packs the talker's and the code predictor's
+        // linear layers and embeddings at load; the speaker encoder and the codec stay as stored.
+        "qwen3-tts": [NFKMLXLoadProfile(tasks: [NFKModelTaskSpeechSynthesis],
+                                        precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],
+                                        defaultPrecision: NFKModelPrecisionCheckpoint, quantizes: true)],
         "mamba2": [.streamedDecoder(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionFloat32],
                                     defaultPrecision: NFKModelPrecisionCheckpoint, contextLength: nil, keyValue: nil,
                                     tasks: [NFKModelTaskTextGeneration])],

@@ -1098,3 +1098,129 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (`sample_finetune_speech.py`, `sample_finetune_vision.py`) train a modality's adapter and tower in
   bfloat16 on large-memory GPUs. A release fine-tuned there keeps the `base_layer` /
   `lora_A|B.{vision,speech}` layout and loads through the ordinary factory.
+
+## BAGEL
+
+- `NFKMLXBagelNet` / `NFKMLXBagelConfiguration` / `NFKMLXBagelContext` (`NFKMLXBagel.swift`) — BAGEL-7B-MoT
+  (`ByteDance-Seed/BAGEL-7B-MoT` @5019f57d, Apache-2.0), one decoder that answers about images and
+  generates and edits them. Reference: `ByteDance-Seed/Bagel` @a2fa77dd (`IK_BAGEL_SRC`). The model
+  class is `NFKMLXBagelModel.swift`, and the backend and its factories are `NFKMLXBagelBackend.swift`,
+  registered as `bagel-7b-mot`. The release is held at reference parity at float32 and at bf16.
+- **Tiny parity** (`run_reference.py bagel`, `IK_PARITY_BAGEL_TINY`, float32, random weights N(0, 0.08²)
+  with norm weights 1 + N(0, 0.08²); norm weights near zero flatten every attention pattern, and the
+  record then told a causal image chunk from a bidirectional one only to 0.995). The oracle runs the reference's own `InterleaveInferencer` with flash attention replaced by a
+  written-out varlen attention. Measured (2026-12-09, `bagel_tiny2`): every cache seam (the image
+  context, the edit context, and the image-free context, keys and values of both layers) ≥
+  0.99999999999987; the plain, edit, and text-to-image latents after four timesteps ≥ 0.99999999999979;
+  the first answer logits 0.99999999999992; the greedy answer exact. Controls decode the image's latent chunk through one wrong mechanism
+  each, compared on the image context's keys: the understanding weight set 0.52 (layer 0), a causal
+  chunk 0.94 (layer 1), and one rotary position per token in place of one per chunk 0.84 (layer 0).
+- **Customization: offline.** The release holds 14.6B parameters across its two weight sets, 29 GB at
+  bf16 and 58 GB at float32, and the reference's trainer (`train/pretrain_unified_navit.py`, per
+  `TRAIN.md`) updates every weight under FSDP with no adapter option; `freeze_llm` and `freeze_vit`
+  leave the 7B decoder sets trainable at the least. The offline route: fine-tune with `--finetune_from_hf
+  True`, place the step's `ema.safetensors` (the release's own key layout) in a copy of the release
+  directory beside its configuration, tokenizer, and `ae.safetensors`, and load it through
+  `backendWithDirectoryURL:error:`.
+- **The backend** runs one task per request, named by `NFKMLXBagelParameterKey.task`: `answer` (text),
+  `generate`, or `edit` (an image). A request without the key answers when it carries `NFKInputImage`
+  and generates when it does not. The image guidance scale, the timestep shift, and the renormalization
+  have their own request keys. `backendWithDirectoryURL:includesGeneration:error:` with `NO` leaves the
+  generation weights and the autoencoder on disk and answers only.
+- **The decoder** is Qwen2.5-7B (3584 wide, 28 layers, 28 query and 4 key/value heads of 128, q/k/v
+  bias, untied head, rope θ 1e6) with QK-norm added, and every layer holds a second complete weight set
+  under `*_moe_gen` (projections, q/k norms, both layer norms, the MLP) plus `norm_moe_gen`. Text and
+  SigLIP tokens take the base set; autoencoder latents take the generation set. Attention runs jointly
+  over the packed sequence through one key-value cache. A generation chunk is `[<|vision_start|>]
+  latents [<|vision_end|>]`, and its two markers take the base set.
+- **Context, not a prompt template.** The reference builds three caches by `deepcopy`: the main one, a
+  text-free one (the main cache before the last text), and an image-free one (text only). Text is
+  `<|im_start|> ids <|im_end|>`, causal, one rotary position per token. An image is one chunk,
+  bidirectional, every token and both markers on ONE rotary position; the position then advances by 1.
+  An image to edit enters twice, first as its autoencoder latent at timestep 0 (generation set), then as
+  SigLIP tokens (base set). Denoising passes read the cache and never write it. Causal attention over a
+  chunk with a cache aligns to the last key, as flash-attn 2.1+ does.
+- **SigLIP** is so400m at 980/14 with one layer dropped (`vit_config.num_hidden_layers - 1` in the
+  reference loader; 26 layers in the checkpoint), `rope = False` (the learned 4900-row position table,
+  id `h·70 + w`), and the patch embedding converted to a linear map over `(patch row, patch column,
+  channel)` rows before loading. `connector` (two linears, tanh GELU) then adds `vit_pos_embed`, a fixed
+  2-D sine-cosine table stored in the checkpoint.
+- **Latents.** FLUX.1's autoencoder (`ae.safetensors`, scale 0.3611, shift 0.1159; `encode` SAMPLES the
+  posterior). A token is a 2×2 block of 16 channels (64), `chpwq → hwpqc`. `vae2llm(x) + time_embedder(t)
+  + latent_pos_embed[h·64 + w]`; the table is 64×64 in the checkpoint although `config.json` says 32.
+  The timestep embedder is DiT's (`[cos, sin]`, 256 wide) on `t ∈ [0, 1]` unscaled; the 2-D tables are
+  `[sin, cos]` with the column coordinate in the first half. The readout is `llm2vae`.
+- **Sampler.** `torch.linspace(1, 0, n)`, shifted `s·t / (1 + (s − 1)·t)`, `n − 1` Euler steps
+  `x − v·dt`. Guidance where `lower < t ≤ upper`: text `v_text_free + s_t·(v − v_text_free)`, then image
+  guidance against the image-free pass, then a renorm that only shrinks (`clamp(‖v‖/‖v_g‖, min, 1)`):
+  `global` (whole tensor) and `channel` (per token) renormalize after image guidance, `text_channel`
+  before it. Image guidance applies only when text guidance exceeds 1. Defaults: 50 points, shift 3,
+  text 4, image 1.5, interval (0.4, 1], global; editing uses image 2, interval (0, 1], text_channel.
+- **bfloat16 placement (for the released-weight records).** The reference runs under CUDA autocast
+  bf16: linears in bf16, LayerNorm in float32. A generation chunk widens its queries and keys to float32
+  for the norms and the rotary and rounds them after. Rotary tables round to the sequence's type. The
+  tower and the decoder attend through flash-attn 2, which `NFKReferenceRounding.flashAttention2` follows
+  at bf16: keys in tiles of 64, the running maximum and row sum in float32, each tile's probabilities
+  rounded to bf16 before the value product, and the scale `d^-0.5` formed in double precision. BAGEL's
+  tower sets the shared SigLIP attention's `flashAttentionTile` to 64; the other SigLIP towers keep the
+  eager bf16-score rounding they match. The timestep embedder's SiLU, the guided renormalization ratio,
+  and the Euler step run in float32 as the reference's do. `x_t` stays float32 while `v·dt` keeps the
+  velocity's type. The tiny oracle patches the hard-coded `torch.bfloat16` casts to the record's type.
+  On bf16 inputs its attention stand-in follows flash-attn 2's forward kernel: keys in tiles of 64, the
+  running maximum and row sum in float32, and each tile's probabilities rounded to bf16 before the value
+  product.
+- **Released-weight bf16 parity** (`run_reference.py bagel_release`, records
+  `bagel_release_bf16.safetensors` and `bagel_release_f32.safetensors`;
+  `NFKMLXBFloat16ParityTests.testBagelInBFloat16MatchesTheBFloat16Reference`). The oracle builds the
+  release as `app.py` does on the meta device and reads each decoder layer as the forward reaches it, so
+  a float32 run fits in 32 GB; the bf16 run enters `_emulate_cuda_autocast` as `interleave_inference`
+  enters CUDA autocast. Scenarios: the validation photo at 224 × 224 through SigLIP and a question, with
+  a 6-token greedy answer; a prompt, then a 256 × 256 image over 3 schedule points with text guidance 4
+  over (0.4, 1] and global renormalization. The record holds every decoder layer's input on the image,
+  question, prompt, and first-step passes, every cache, every SigLIP layer's input, each step's guided
+  velocity, the latent, and the decoded image before its 8-bit rounding. The autoencoder decodes at its
+  stored float32 in the port; the reference's autocast rounds its convolutions through bf16, so the
+  decoded image is held end to end only. Measured (2026-12-16, `bagel13t`):
+  - Answer: the greedy tokens equal the reference's. Every SigLIP layer and question layer on the
+    reference's input within 0.034 of its floor (SigLIP layer 1). First answer logits 1.152e-05 from
+    float32 against a floor of 1.113e-05 (1.04 of it).
+  - Text to image, on the reference's input: the latent tokens, every layer of both first-step passes,
+    and both heads within 0.0058 of their floors (text-free layer 0); the guidance on the reference's
+    two heads exact. The pieces of layers 0 to 2 localize the rest: the norms, the rotary queries and
+    keys, the flash core, the residuals, and the activation are exact (0 to 2.3e-16), and only the
+    seven projections differ (1e-11 to 5e-09, on 0.01% to 0.12% of their elements), the signature of
+    summation order. Through 28 layers and guidance at 4 that spread reaches the guided velocity:
+    2.001e-04 from the reference, 0.34 of its floor of 5.929e-04.
+  - velocity.0 is held to the reference's own order floor (`IK_PROBE_ORDER_FLOOR=1`): the first step's
+    guided velocity rerun 17 times with every linear, RMSNorm moment, and flash-tile product and row
+    sum in a fixed float32 order. The farthest rerun (float64) is 2.605e-04 from the reference, and
+    split8, split2, moments.pairwise, tile32, tile16, and moments.sequential each exceed 2.3e-04. The
+    port is 0.77 of that order floor.
+  - End to end: the latent 9.449e-04 from float32 against a floor of 8.646e-04 (1.10 of it), the
+    decoded image 1.078e-03 against 8.327e-04 (1.30 of it).
+- **Released-weight float32 parity** (`NFKMLXBagelTests.testReleasedWeightsAtFloat32MatchTheFloat32Reference`,
+  the `bagel_release_f32` record): the understanding half loads at float32 and is held at 0.9999 on the
+  SigLIP output, every cached key and value after the image and after the question, and the first answer
+  logits, with the first token exact. Measured (2026-12-16, `bagel10`): SigLIP output
+  0.99999999996, worst image cache 0.9999999968 (layer 27 values), worst question cache 0.9999999969
+  (layer 27 values), first logits 0.9999999999972, first token exact.
+- **Shared runtime.**
+  - Residency: `.automatic` holds the decoder whole where it fits and streams its last layers from
+    `ema.safetensors` where it does not; `.streamed` always plans a stream (`NFKMLXLayerStream`). A
+    streamed layer reads both weight sets. Staged loading does not apply: the SigLIP tower, the connector,
+    and the latent projections are under 1 GB together and run between decoder passes, so no stage is
+    worth releasing. Paged experts do not apply: the two weight sets are chosen by token kind, both dense.
+  - Precision: the release's bf16 (the default) or float32 (`NFKModelPrecisionFloat32`, 58 GB). Float16
+    is not offered; no reference run holds it. The autoencoder always runs at float32, as stored.
+  - Weight quantization: `quantizationBits` 2 to 8 packs the decoder's linear layers, both weight sets
+    and the head, as they are read (`NFKMLXReadQuantization`), and holds every layer, so `.streamed`
+    refuses it. The catalog estimates a 4-bit load at 9.59 GB. The SigLIP tower, the connector, and the
+    latent projections stay at the load precision. The estimate counts their eligible weights as packed
+    too (284,364,800 of the 13,879,939,072 elements `measure.py` counts), so it reads 0.26 GB low at 8 bits
+    and 0.40 GB low at 4.
+  - Not taken, each with its reason: key-value cache quantization and a context-length option (the
+    backend builds each request's caches from its inputs and holds no cache across requests; a denoising
+    pass reads three caches at once, and the reference keeps them at the activation type); a draft model
+    (BAGEL's answers are short and no released draft shares its tokenizer and two weight sets).
+  - Streamed output: an answer reports each token as a partial result, and generation reports progress
+    per schedule step.

@@ -407,6 +407,13 @@ The figures have three limits:
 - ``NFKMLXPhi4MMImageInput``
 - ``NFKMLXPhi4MMAudioInput``
 - ``NFKMLXPhi4MMBackend``
+- ``NFKMLXBagel``
+- ``NFKMLXBagelNet``
+- ``NFKMLXBagelConfiguration``
+- ``NFKMLXBagelContext``
+- ``NFKMLXBagelImageOptions``
+- ``NFKMLXBagelGuidanceRenormalization``
+- ``NFKMLXBagelParameterKey``
 - ``NFKMLXGemma3Model``
 - ``NFKMLXGemma3VisionNet``
 - ``NFKMLXGemma3MultimodalProjector``
@@ -528,6 +535,11 @@ The figures have three limits:
 - ``NFKMLXKokoro``
 - ``NFKMLXChatterbox``
 - ``NFKMLXChatterboxTTS``
+- ``NFKMLXQwen3TTS``
+- ``NFKMLXQwen3TTSNet``
+- ``NFKMLXQwen3TTSCodec``
+- ``NFKMLXQwen3TTSRelease``
+- ``NFKMLXQwen3TTSParameterKey``
 - ``NFKMLXPhonemizer``
 - ``NFKMLXNeuralG2P``
 - ``NFKMLXEspeakPhonemizer``
@@ -794,6 +806,7 @@ The figures have three limits:
 - ``NFKMLXWav2Vec2BertDropout``
 - ``NFKMLXWav2Vec2BertTrainable``
 - ``NFKMLXWav2Vec2BertProcessor``
+- ``NFKMLXQwen3TTSTrainingExample``
 - ``NFKMLXTimesFMNet``
 - ``NFKMLXTimesFMObjective``
 - ``NFKMLXStableAudioTrainingNet``

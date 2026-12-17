@@ -209,6 +209,7 @@ Every translator reads `NFKInputPrompt` with `NFKParameterTargetLanguage` (BCP-4
 | ``NFKMLXTrOCR`` | `backend(directoryURL:)` | TrOCR: a handwriting-line image → its transcription (ViT encoder + trocr decoder) |
 | ``NFKMLXSa2VA`` | `backend(directoryURL:)` | Sa2VA, every release (InternVL, Qwen3-VL, Qwen2.5-VL, and LLaVA-1.5 families; SAM 2 or SAM 3 grounding): an image + a referring prompt → text, plus a mask when the answer carries `[SEG]` |
 | ``NFKMLXPhi4MM`` | `phi-4-multimodal`; `backend(directoryURL:precision:)` | Phi-4-multimodal: a prompt or conversation with any number of pictures and clips → text (SigLIP + Conformer + Phi-4-mini with a mixture of LoRAs); text logits 0.9999999999965636; speech encoder 0.9999999999982836, logits 0.9999999999994174; vision SigLIP 0.9999999999468102, logits 0.9999999999986776; vision with speech 0.9999999999993611; every answer exact |
+| ``NFKMLXBagel`` | `bagel-7b-mot`; `backend(directoryURL:)` | BAGEL-7B-MoT: an image and a question → an answer; a prompt → an image; an image and an instruction → the edited image (SigLIP + Qwen2.5-7B mixture of transformers + FLUX.1 autoencoder) |
 | ``NFKMLXGemma4ConditionalGeneration`` | — | the tri-modal Gemma 4 chain: image and audio towers fused into the decoder |
 
 ### Video
@@ -283,6 +284,7 @@ on); the voice-activity detectors return `[NFKAudioSegment]`; `NFKMLXAudioTagger
 | ``NFKMLXVoice`` | `makeSpeechBackend(phonemize:)` | FastSpeech2 conformer + the paired HiFi-GAN (LJSpeech) |
 | ``NFKMLXKokoro`` | `backend(directoryURL:voiceName:)` | Kokoro-82M (StyleTTS2 / iSTFTNet), a phoneme string in |
 | ``NFKMLXChatterbox`` | `chatterbox` | text → speech in a cloned voice (VoiceEncoder + S3 tokenizer + T3 Llama + S3Gen flow matching + HiFT, 24 kHz) |
+| ``NFKMLXQwen3TTS`` | `qwen3-tts-12hz-0.6b-base`, `-0.6b-customvoice`, `-1.7b-base`, `-1.7b-customvoice`, `-1.7b-voicedesign` | text → speech in a cloned, named, or described voice (Qwen3 talker + code predictor + 12 Hz speech tokenizer, 24 kHz) |
 | ``NFKMLXTTS`` | — | a phonemizer, an acoustic model, and a vocoder chained by hand |
 | ``NFKMLXMusicBackend`` | `NFKMLXMusic3.backend(directoryURL:)` | MiniMax Music 3: description + lyrics → stereo 44.1 kHz music (`minimax-music3`; separately licensed weights, ~27 GB or 7.7 GiB quantized) |
 | ``NFKMLXStableAudioGenerator`` | `NFKMLXStableAudioGenerator.backend(directoryURL:)` | Stable Audio Open 1.0: description → up to 47.55 s of stereo 44.1 kHz sound or music (`stable-audio-open-1.0`; Stability AI Community License, ~5.3 GB) |

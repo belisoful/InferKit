@@ -122,6 +122,99 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   1.2), its alignment-stream analyzer, and upstream's trim of the last token's audio. Tests:
   `NFKMLXChatterboxParameterKeyTests.testTheLanguageKeyTagsTheTextOfAMultilingualBuild`,
   `testALanguageTagOpensTheMultilingualText`.
+- `NFKMLXQwen3TTS` / `NFKMLXQwen3TTSNet` (`@objc` factories) — **Qwen3-TTS 12 Hz** (Alibaba Qwen, Apache-2.0),
+  ten-language speech synthesis at 24 kHz in five releases, ported from QwenLM/Qwen3-TTS at `022e286b`
+  (`IK_QWEN3TTS_SRC`; releases `IK_VAL_QWEN3TTS_06B_BASE`, `_06B_CUSTOM`, `_17B_BASE`, `_17B_CUSTOM`,
+  `_17B_DESIGN`):
+  - **Talker** (`NFKMLXQwen3TTSTalker`): a Qwen3 decoder with QK-norm over the sum of a text row
+    (`text_projection`, `fc2(silu(fc1))`, from the 151936-row text embedding) and a codec row (3072 codes).
+    Its multimodal rotary positions are interleaved with all three rows equal, which is one 1-D rotary, so
+    the reader reads no sections and refuses a non-default `rope_type`. `codec_head` scores each frame's
+    first code.
+  - **Code predictor** (`NFKMLXQwen3TTSCodePredictor`): five Qwen3 layers. Per frame it runs a fresh cache
+    over the talker's emitting hidden state and the first code's embedding, then writes codes 1 to 15,
+    each from its own head and fed back through its own talker-width embedding.
+    `small_to_mtp_projection` exists where the widths differ (1.7B); at 0.6B it is the identity and the
+    release has no key for it.
+  - **Speaker encoder** (`NFKMLXQwen3TTSSpeakerEncoder`, Base only): ECAPA-TDNN with reflect "same"
+    padding and no BatchNorm, over a 128-band Slaney mel at 24 kHz (n_fft 1024, hop 256, periodic Hann,
+    reflect pad 384, `log(clamp(sqrt(power + 1e-9), 1e-5))`). The release numbers its first block
+    `blocks.0`; `sanitized` renames it `input_block` and shifts the rest down.
+  - **Speech tokenizer** (`NFKMLXQwen3TTSCodec`, `speech_tokenizer/`): a Mimi encoder with full causal
+    attention (the stated 250-frame window is never applied by the reference) whose output trims to
+    `ceil(N / 1920)` frames, and a decoder read from `decoder_config`, decoded in chunks of 300 frames
+    with 25 frames of left context as the reference does.
+  - **Prompt and generation** follow `modeling_qwen3_tts.py` line by line: the role ids, the think or
+    no-think codec prefix with the language row, the speaker row (an x-vector, a CustomVoice speaker, or
+    none), `tts_pad` × n + `tts_bos` over the codec prefix, streaming and non-streaming text, the ICL
+    layouts, a prepended instruction, and the dialect override where the language is Chinese or auto.
+    The sampler applies transformers' processor order: repetition penalty over generated first codes, a
+    two-frame minimum, the top 1024 codes suppressed except end-of-speech, then temperature, top-k, top-p.
+    The wrapper's rules hold: 0.6B CustomVoice drops the instruction, a Base clone takes none, and an ICL
+    decode prepends the reference codes and cuts their share of samples.
+  - **Backend**: `NFKInputPrompt` in, a 24 kHz WAV out, resampled to the rate `NFKParameterSampleRate` names
+    (`hasFixedRate`). Base reads `NFKInputVoiceReference` and
+    `NFKMLXQwen3TTSParameterKey.referenceTranscript` (with it, in-context cloning; without, the x-vector
+    alone), caches the last cloned voice, and resamples the clip with the torchaudio sinc resampler where
+    the reference uses librosa's soxr. CustomVoice reads `NFKParameterVoice`; VoiceDesign and 1.7B
+    CustomVoice read `NFKMLXQwen3TTSParameterKey.instruction`. Factories: `backendWithDirectoryURL:error:`,
+    `…precision:error:`, `backendWithRelease:revision:cacheDirectoryURL:precision:error:` and its
+    `completionHandler:` peer (a nil revision fetches the measured commit), `register()` for the five names.
+  - **Parity** (`NFKMLXQwen3TTSTests`), worst over each seam's cases, floored:
+    - Tiny Base (`run_reference.py qwen3tts`, `IK_PARITY_QWEN3TTS_TINY`; the voice, x-vector, in-context,
+      padded in-context, and non-streaming in-context prompts, greedy and seeded sampled): speaker mel
+      0.999999999999816, x-vector 0.999999999999881, prefill rows 0.999999999999996, trailing rows
+      0.999999999999998, greedy talker logits 0.999999999999901, sampled talker logits 0.999999999999895,
+      sampled code predictor logits 0.999999999999868; greedy codes exact in every prompt. Controls: another
+      speaker without a dialect 0.956841, the streaming text left out 0.999735, the frames embedded with other
+      residual codes 0.553542.
+    - 12 Hz speech tokenizer on the released weights (`qwen3tts_codec`, `IK_PARITY_QWEN3TTS_CODEC`): codes of a
+      2.5 s signal exact; decoder input convolution 0.999999999999808, transformer output 0.999999999999444,
+      waveform 0.999999999962427, chunked waveform (16-frame chunks, 5 of context) 0.999999999985529.
+    - Released 0.6B Base cloning the validation clip (`qwen3tts_release`, `IK_PARITY_QWEN3TTS_RELEASE_F32`),
+      float32: x-vector 0.999999999996382, the reference clip's codes exact; in context, prefill rows
+      0.999999999999910, trailing rows 0.999999999999971, greedy talker logits 0.999999999999443, sampled
+      talker logits 0.999999999999382, sampled code predictor logits 0.999999999997919; x-vector only, prefill
+      rows 0.999999999999973, trailing rows 0.999999999999607, greedy talker logits 0.999999999999422, sampled
+      talker logits 0.999999999999409, sampled code predictor logits 0.999999999998004.
+    - The same at bfloat16 (`NFKMLXBFloat16ParityTests`), against the reference at bfloat16 with the talker
+      and code predictor on transformers' eager attention: every talker layer of the prefill and every code
+      predictor layer of the first frame on the reference's input within 0.00013 of the floor (talker layer
+      12). End to end, the x-vector 1.745e-06 from float32 against the reference's 1.924e-06, the talker's
+      last state 9.565e-05 against 8.580e-05. The reference's default `sdpa` reaches torch's CPU flash
+      kernel, which rounds the attention elsewhere; layer 1 builds a channel near 1128 that dominates every
+      later layer's cosine, so a misplaced rounding reads in layers 0 and 1 alone. The speaker encoder rounds
+      each convolution once with its bias, sums and averages over time in float32, and takes the pooling
+      weight as `1 / round(T)` rounded, as torch does.
+  - **Shared runtime.** Taken: the precision ladder (as published, float32) and runtime weight
+    quantization of the talker and its code predictor. The speech tokenizer stays float32, as the release
+    stores it and the reference runs it. Not taken, each with its reason: streamed residency, since a
+    1.7B release is 4.5 GB and the talker cannot start before the whole prompt is prefilled, so the
+    planner's resident load is the only form (the 8 GB tier refuses it); partial audio through the job,
+    since `NFKMLXSpeechBackend` reports no partial result for any synthesizer (the codec's 300-frame
+    chunks with 25 frames of left context would admit one once it does); key-value cache quantization and
+    a draft model, since the talker's cache holds a few hundred frames and the code predictor's fresh
+    17-position cache dominates each frame's cost.
+  - **Universal runner**: `modelTypes` `qwen3_tts`, judged by `NFKMLXFamilyJudge.qwen3TTS`, which refuses
+    another activation, a sliding window, a 25 Hz speech tokenizer, an encoder geometry the codec does not
+    build, a Base release without a speaker encoder, and a text tokenizer without `vocab.json` and
+    `merges.txt`. Each repository takes its own variant's template by `tts_model_type` and `tts_model_size`.
+  - **Customization** (`full`, ships): `NFKMLXQwen3TTS.fineTune` is the reference's
+    `finetuning/sft_12hz.py` speaker recipe (AdamW at 2e-5 with weight decay 0.01, four utterances an
+    update, clipped at 1, the speaker encoder frozen) over the utterance layout of `finetuning/dataset.py`
+    (`NFKMLXQwen3TTSTrainingExample`, built by `trainingExample(text:samples:speaker:)`).
+    `NFKMLXQwen3TTSNet.fineTuneLoss` is the talker's cross-entropy on each frame's first code and the end
+    marker plus 0.3 times the code predictor's on the other fifteen, paired as generation pairs them. The
+    script at `022e286b` departs from that pairing in three places, recorded as the oracle's control: both
+    losses pass labels already aligned to their logits through `loss_function`, which shifts them again;
+    the code predictor reads the hidden state one position late; and the text embedding enters without
+    `text_projection`, which fails outright at 0.6B, whose talker is narrower than the text embedding.
+    Held to the reference's own modules by `run_reference.py qwen3tts_loss` (`IK_PARITY_QWEN3TTS_LOSS`):
+    10.556902 against 10.556901, with the script's own arithmetic at 10.443962 as the control.
+    `saveCustomVoice` writes the script's checkpoint: the base files, `config.json` marked `custom_voice`
+    with the speaker at codec row 3000, and the talker with the x-vector in that row and no speaker
+    encoder; it reloads through `network(directoryURL:)` and `backendWithDirectoryURL:error:`. The script
+    trains under bfloat16 mixed precision; the recipe defaults to float32 and takes `precision:`.
 - `NFKMLXPhonemizer` (protocol) + two paths for the TTS text→phoneme front-end. `NFKMLXEspeakPhonemizer`
   (macOS only) shells out to a **system-installed** espeak-ng — InferKit does not bundle it (GPLv3);
   `Tools/espeak/install.sh` installs it and the phonemizer uses it only when present (`isInstalled`).

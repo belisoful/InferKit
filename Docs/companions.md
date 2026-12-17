@@ -377,6 +377,15 @@ weights:
   conversation over two pictures and two clips, and a clip past 40 seconds, answer as the reference does.
   Loads from a release directory or the hub, at the released bfloat16 or float32; offline-only to
   customize (5.6 billion parameters).
+- **`NFKMLXBagel`** — BAGEL-7B-MoT (`ByteDance-Seed/BAGEL-7B-MoT`, ByteDance, Apache-2.0; its autoencoder is
+  FLUX.1 [schnell]'s, Apache-2.0), one model that answers about images and also generates and edits them. A
+  Qwen2.5-7B decoder holds a second complete weight set in every layer: text and SigLIP tokens take the
+  understanding set, and autoencoder latents take the generation set, with attention joint over one
+  key-value cache. Images come out of a flow-matching sampler with text and image guidance. A request
+  answers, generates, or edits, chosen by `NFKMLXBagelParameterKey.task` or by whether it carries an
+  image; an answer streams as it decodes. The decoder streams its layers where the release does not fit
+  whole, and `includesGeneration:NO` loads the understanding half alone. Offline-only to customize
+  (14.6 billion parameters).
 - **`NFKMLXGGUF`** — a native GGUF reader, the sequel to the native PyTorch checkpoint reader. GGUF is
   the format most quantized language models are distributed in. This reads the container's metadata and
   tensor table and dequantizes the block-quant formats a real model uses (`Q4_K`, `Q6_K`, `Q8_0`, `Q5_0`,
@@ -1137,6 +1146,14 @@ models.
   WAV clip under `NFKInputVoiceReference` clones that voice. Every stage at
   reference parity on the released weights; the synthesized validation sentence transcribes back
   through Parakeet exactly.
+- **`NFKMLXQwen3TTS`** — Qwen3-TTS 12 Hz (Alibaba Qwen, Apache-2.0), ten-language speech synthesis at 24 kHz
+  in five releases: Base 0.6B and 1.7B clone the voice of a WAV clip under `NFKInputVoiceReference` (in
+  context with its transcript, or from its x-vector alone), CustomVoice 0.6B and 1.7B speak as nine named
+  speakers under `NFKParameterVoice`, and VoiceDesign 1.7B speaks in a voice an instruction describes. A
+  Qwen3 talker writes each 80 ms frame's first code, a five-layer code predictor adds the other fifteen,
+  and the 12 Hz speech tokenizer renders the frames. `backend(directoryURL:)` reads a release directory and
+  `backend(release:revision:cacheDirectoryURL:precision:)` downloads one; `fineTune` teaches a Base release
+  a new speaker and `saveCustomVoice` writes it as a CustomVoice release.
 - **`NFKMLXParakeet`** — Parakeet-TDT 0.6B v2 (NVIDIA, CC-by-4.0), a second speech recognizer beside
   Whisper: a FastConformer encoder and a token-and-duration transducer, greedy TDT decoding, a
   timestamp per token under `NFKOutputSegments`. `backend(directoryURL:)` reads an unpacked `.nemo`;

@@ -1941,7 +1941,9 @@
       "IK_FAIRSEQ_SRC": "fairseq",
       "IK_TABLE_TRANSFORMER_SRC": "table-transformer",
       "IK_SA2VA_SRC": "sa2va",
-      "IK_TIMESFM_SRC": "timesfm/src"
+      "IK_TIMESFM_SRC": "timesfm/src",
+      "IK_BAGEL_SRC": "refsrc/bagel-a2fa77d",
+      "IK_QWEN3TTS_SRC": "refsrc/qwen3-tts-022e286"
     }
   },
   "releases_comment": "A diffusion release is a directory of files rather than one checkpoint, so it is fetched whole and used in place — the port's `NFKMLXSDReleaseFiles(directoryURL:)` reads the released tree directly, and no conversion step applies. `text_encoder` and `vae` files a release publishes in half precision load through `NFKMLXWeightPrecision.float32`, which is the precision the parity records were measured at.",
@@ -4346,6 +4348,145 @@
         "IK_VAL_PHI4MM": "release"
       },
       "note": "Phi-4-multimodal (Microsoft, MIT): a Phi-4-mini decoder serving text, image, and speech, with a SigLIP image tower, a Conformer speech tower, and per-modality LoRAs. 12.8 GB across three bf16 shards, which carry BOTH adapters beside the base weights (`base_layer` plus `lora_A`/`lora_B`.{vision,speech}); the repository's `vision-lora/` and `speech-lora/` directories duplicate them and are not fetched. The five `.py` files are the release's remote code, which the `phi4mm` oracle environment runs (`run_reference.py phi4mm --checkpoint <directory>/release`, transformers 4.46.1); the Swift port reads only the JSON, the tokenizer files, and the shards. In the model store at `/Volumes/InferKit Models/InferKit/raw/phi4mm`. The parity records are written by oracle runs from the validation clip and photo, not fetched: IK_PARITY_PHI4MM by `phi4mm` (one turn in every mode), IK_PARITY_PHI4MM_CONVERSATION by `phi4mm_conversation` (a multi-turn chat with two pictures and two clips, two clips batched, and a 45 s clip past the encoder's 500-frame window)."
+    },
+    {
+      "key": "BAGEL",
+      "repo": "ByteDance-Seed/BAGEL-7B-MoT",
+      "directory": "bagel-7b-mot",
+      "files": [
+        "config.json",
+        "llm_config.json",
+        "vit_config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "model.safetensors.index.json",
+        "ema.safetensors",
+        "ae.safetensors",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json",
+        "merges.txt",
+        "README.md"
+      ],
+      "config": {
+        "IK_VAL_BAGEL": ""
+      },
+      "note": "BAGEL-7B-MoT (ByteDance-Seed/BAGEL-7B-MoT @5019f57d, Apache-2.0; ae.safetensors is FLUX.1 [schnell]'s autoencoder, Apache-2.0). One 29.2 GB bf16 file (`ema.safetensors`, 14.6 billion parameters: a Qwen2.5-7B decoder with a second weight set under `*_moe_gen` in every layer, a 26-layer SigLIP NaViT, the connector, and the latent projections) and the float32 autoencoder; `model.safetensors.index.json` maps the keys of both. The reference is ByteDance-Seed/Bagel @a2fa77dd (`IK_BAGEL_SRC`). Tiny record: `run_reference.py bagel` (IK_PARITY_BAGEL_TINY). Released-weight records: `run_reference.py bagel_release` under llmvenv at IK_BAGEL_DTYPE=bfloat16 and float32 (bf16_records)."
+    },
+    {
+      "key": "QWEN3TTS_06B_BASE",
+      "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "directory": "qwen3-tts-12hz-0.6b-base",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "model.safetensors",
+        "vocab.json",
+        "merges.txt",
+        "tokenizer_config.json",
+        "speech_tokenizer/config.json",
+        "speech_tokenizer/configuration.json",
+        "speech_tokenizer/preprocessor_config.json",
+        "speech_tokenizer/model.safetensors",
+        "README.md"
+      ],
+      "config": {
+        "IK_VAL_QWEN3TTS_06B_BASE": ""
+      },
+      "note": "Qwen3-TTS 12Hz 0.6B-Base (Qwen/Qwen3-TTS-12Hz-0.6B-Base @5d839924, Apache-2.0): the bf16 talker, code predictor, and speaker encoder in model.safetensors, and the float32 12 Hz speech tokenizer under speech_tokenizer/. The reference is QwenLM/Qwen3-TTS @022e286b (IK_QWEN3TTS_SRC). Records: run_reference.py qwen3tts --checkpoint $IK_QWEN3TTS_SRC (IK_PARITY_QWEN3TTS_TINY), qwen3tts_codec --checkpoint <this directory> (IK_PARITY_QWEN3TTS_CODEC), and qwen3tts_release --checkpoint <this directory> on the validation clip at IK_QWEN3TTS_DTYPE=float32 (IK_PARITY_QWEN3TTS_RELEASE_F32) and bfloat16 (bf16_records); qwen3tts_loss --checkpoint $IK_QWEN3TTS_SRC (training_records)."
+    },
+    {
+      "key": "QWEN3TTS_06B_CUSTOM",
+      "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+      "directory": "qwen3-tts-12hz-0.6b-customvoice",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "model.safetensors",
+        "vocab.json",
+        "merges.txt",
+        "tokenizer_config.json",
+        "speech_tokenizer/config.json",
+        "speech_tokenizer/configuration.json",
+        "speech_tokenizer/preprocessor_config.json",
+        "speech_tokenizer/model.safetensors",
+        "README.md"
+      ],
+      "config": {
+        "IK_VAL_QWEN3TTS_06B_CUSTOM": ""
+      },
+      "note": "Qwen3-TTS 12Hz 0.6B-CustomVoice (Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice @85e237c1, Apache-2.0): the bf16 talker, code predictor in model.safetensors, and the float32 12 Hz speech tokenizer under speech_tokenizer/. The reference is QwenLM/Qwen3-TTS @022e286b (IK_QWEN3TTS_SRC)."
+    },
+    {
+      "key": "QWEN3TTS_17B_BASE",
+      "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "directory": "qwen3-tts-12hz-1.7b-base",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "model.safetensors",
+        "vocab.json",
+        "merges.txt",
+        "tokenizer_config.json",
+        "speech_tokenizer/config.json",
+        "speech_tokenizer/configuration.json",
+        "speech_tokenizer/preprocessor_config.json",
+        "speech_tokenizer/model.safetensors",
+        "README.md"
+      ],
+      "config": {
+        "IK_VAL_QWEN3TTS_17B_BASE": ""
+      },
+      "note": "Qwen3-TTS 12Hz 1.7B-Base (Qwen/Qwen3-TTS-12Hz-1.7B-Base @fd4b2543, Apache-2.0): the bf16 talker, code predictor, and speaker encoder in model.safetensors, and the float32 12 Hz speech tokenizer under speech_tokenizer/. The reference is QwenLM/Qwen3-TTS @022e286b (IK_QWEN3TTS_SRC)."
+    },
+    {
+      "key": "QWEN3TTS_17B_CUSTOM",
+      "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      "directory": "qwen3-tts-12hz-1.7b-customvoice",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "model.safetensors",
+        "vocab.json",
+        "merges.txt",
+        "tokenizer_config.json",
+        "speech_tokenizer/config.json",
+        "speech_tokenizer/configuration.json",
+        "speech_tokenizer/preprocessor_config.json",
+        "speech_tokenizer/model.safetensors",
+        "README.md"
+      ],
+      "config": {
+        "IK_VAL_QWEN3TTS_17B_CUSTOM": ""
+      },
+      "note": "Qwen3-TTS 12Hz 1.7B-CustomVoice (Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice @0c0e3051, Apache-2.0): the bf16 talker, code predictor in model.safetensors, and the float32 12 Hz speech tokenizer under speech_tokenizer/. The reference is QwenLM/Qwen3-TTS @022e286b (IK_QWEN3TTS_SRC)."
+    },
+    {
+      "key": "QWEN3TTS_17B_DESIGN",
+      "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "directory": "qwen3-tts-12hz-1.7b-voicedesign",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "model.safetensors",
+        "vocab.json",
+        "merges.txt",
+        "tokenizer_config.json",
+        "speech_tokenizer/config.json",
+        "speech_tokenizer/configuration.json",
+        "speech_tokenizer/preprocessor_config.json",
+        "speech_tokenizer/model.safetensors",
+        "README.md"
+      ],
+      "config": {
+        "IK_VAL_QWEN3TTS_17B_DESIGN": ""
+      },
+      "note": "Qwen3-TTS 12Hz 1.7B-VoiceDesign (Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign @5ecdb673, Apache-2.0): the bf16 talker, code predictor in model.safetensors, and the float32 12 Hz speech tokenizer under speech_tokenizer/. The reference is QwenLM/Qwen3-TTS @022e286b (IK_QWEN3TTS_SRC)."
     },
     {
       "key": "CHATTERBOX",
@@ -6753,7 +6894,13 @@
         "seedx_beam_scores",
         "hymt",
         "hymt_beam",
-        "hymt_tokenizer"
+        "hymt_tokenizer",
+        "bagel",
+        "bagel_release",
+        "qwen3tts",
+        "qwen3tts_loss",
+        "qwen3tts_release",
+        "qwen3tts_codec"
       ]
     },
     "voicerestore": {
@@ -8183,6 +8330,16 @@
       "records": "nemotron3-nano-4b-layerwise-bf16 / nemotron3-nano-4b-layerwise",
       "environment": "music",
       "command": "nemotron_h_layerwise --checkpoint <releases>/NVIDIA-Nemotron-3-Nano-4B-BF16 (NEMOTRON_DTYPE=bfloat16 | the float32 default)"
+    },
+    {
+      "records": "bagel_release_bf16 / bagel_release_f32",
+      "environment": "llm",
+      "command": "bagel_release --checkpoint $IK_VAL_BAGEL --image <validation root>/inputs/subject384.jpg --size 224 (IK_BAGEL_SRC set; IK_BAGEL_DTYPE=bfloat16 | float32)"
+    },
+    {
+      "records": "qwen3tts_release_bf16 / qwen3tts_release_f32",
+      "environment": "llm",
+      "command": "qwen3tts_release --checkpoint $IK_VAL_QWEN3TTS_06B_BASE (IK_QWEN3TTS_SRC and IK_VAL_AUDIO set; IK_QWEN3TTS_DTYPE=bfloat16 | float32)"
     }
   ],
   "training_records_comment": "The training-objective records a recipe's parity test reads. Each is an oracle output, not a download, so fetch.py neither fetches nor points at it: the record lives at `record`, a path under the validation root or an absolute path for a record kept outside it, its key is registered in ~/.inferkit-validation.json by hand, and it regenerates with `python3 run_reference.py <command> <record>` under the named oracle environment, with each source variable pointing at the reference the record was measured against.",
@@ -8828,6 +8985,7 @@
     },
     {"key": "IK_PARITY_NEMOTRON_ASR_STREAMING_LOSS", "record": "records/nemotron-asr-streaming-loss-release.safetensors", "environment": "nemo", "command": "nemotron_asr_streaming_loss (NeMo's RNNTLoss with the numba kernel at the release's FastEmit 0.005 and mean_volume, and RNNTLossPytorch, over fixed logits: each utterance's negative log-likelihood, the loss, and its gradient)"},
     {"key": "IK_PARITY_FLUX3_LORA", "record": "records/flux3_lora.safetensors", "environment": "flux3", "command": "flux3_lora (IK_FLUX3_TRAINER at diffusers' train_dreambooth_lora_flux3_klein.py, sha256 89cc2ff1: a tiny base Flux3Transformer2DModel under the trainer's LoraConfig at rank 2, alpha 4, Gaussian, its up projections drawn at 0.1; the trainer's step on a batch of two; sampler.* 64 draws and the table; each adapter's gradient; the file save_lora_weights writes with _collate_lora_metadata; the adapted prediction)"},
-    {"key": "IK_PARITY_NEMOTRON_ASR_TOKENIZER", "record": "records/nemotron-asr-tokenizer.safetensors", "environment": "nemo", "command": "nemotron_asr_tokenizer --checkpoint $IK_VAL_NEMOTRON_ASR_STREAMING (29 transcripts: their UTF-8 bytes, tokenizers' tokenizer.json ids and normalized text, and NeMo's SentencePieceTokenizer ids from the .nemo's tokenizer.model beside the release)"}
+    {"key": "IK_PARITY_NEMOTRON_ASR_TOKENIZER", "record": "records/nemotron-asr-tokenizer.safetensors", "environment": "nemo", "command": "nemotron_asr_tokenizer --checkpoint $IK_VAL_NEMOTRON_ASR_STREAMING (29 transcripts: their UTF-8 bytes, tokenizers' tokenizer.json ids and normalized text, and NeMo's SentencePieceTokenizer ids from the .nemo's tokenizer.model beside the release)"},
+    {"key": "IK_PARITY_QWEN3TTS_LOSS", "record": "records/qwen3tts-loss.safetensors", "environment": "llm", "command": "qwen3tts_loss --checkpoint $IK_QWEN3TTS_SRC (the tiny Base model of `qwen3tts`, one utterance collated by the reference's finetuning/dataset.py, the objective as sft_12hz.py intends it, and the shipped script's loss as the control)"}
   ]
 }

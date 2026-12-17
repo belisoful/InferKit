@@ -25,6 +25,12 @@
       "24" : "resident 886319489 fits",
       "32" : "resident 886319489 fits"
     },
+    "bagel-7b-mot/default" : {
+      "8" : "streamed 5311761996 refused",
+      "16" : "streamed 5311761996 fits",
+      "24" : "streamed 9972922956 fits",
+      "32" : "streamed 18363012684 fits"
+    },
     "basic-pitch/icassp-2022" : {
       "8" : "resident 555975724 fits",
       "16" : "resident 555975724 fits",
@@ -1146,6 +1152,36 @@
       "16" : "resident 3475722240 fits",
       "24" : "resident 3475722240 fits",
       "32" : "resident 3475722240 fits"
+    },
+    "qwen3-tts-12hz-0.6b-base/12hz-0.6b-base" : {
+      "8" : "resident 2511515780 refused",
+      "16" : "resident 2511515780 fits",
+      "24" : "resident 2511515780 fits",
+      "32" : "resident 2511515780 fits"
+    },
+    "qwen3-tts-12hz-0.6b-customvoice/12hz-0.6b-customvoice" : {
+      "8" : "resident 2493807108 refused",
+      "16" : "resident 2493807108 fits",
+      "24" : "resident 2493807108 fits",
+      "32" : "resident 2493807108 fits"
+    },
+    "qwen3-tts-12hz-1.7b-base/12hz-1.7b-base" : {
+      "8" : "resident 4539584644 refused",
+      "16" : "resident 4539584644 fits",
+      "24" : "resident 4539584644 fits",
+      "32" : "resident 4539584644 fits"
+    },
+    "qwen3-tts-12hz-1.7b-customvoice/12hz-1.7b-customvoice" : {
+      "8" : "resident 4515582468 refused",
+      "16" : "resident 4515582468 fits",
+      "24" : "resident 4515582468 fits",
+      "32" : "resident 4515582468 fits"
+    },
+    "qwen3-tts-12hz-1.7b-voicedesign/12hz-1.7b-voicedesign" : {
+      "8" : "resident 4515582468 refused",
+      "16" : "resident 4515582468 fits",
+      "24" : "resident 4515582468 fits",
+      "32" : "resident 4515582468 fits"
     },
     "qwen3-vl-2b/qwen3-vl-2b-instruct" : {
       "8" : "streamed 6090610688 refused",

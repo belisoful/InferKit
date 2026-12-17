@@ -616,6 +616,52 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(hidden.shape, [1, ids.count, 48])
     }
 
+    func testBagel() throws {
+        try requireMLXRuntime()
+        // The released BAGEL-7B-MoT loads from its directory: NFKMLXBagel.backend(directoryURL:)
+        // (Objective-C backendWithDirectoryURL:error:), or from the hub through
+        // backend(repo:revision:cacheDirectoryURL:includesGeneration:residency:). A request with an image
+        // answers under NFKOutputText; one without generates under NFKOutputImage. Here a tiny random model
+        // reads a 28×42 image and a question into its context, answers greedily, and generates a 2×3-token
+        // latent from a prompt over two schedule points.
+        NFKMLXRandom.seed(1)
+        var language = NFKMLXLanguageConfiguration()
+        language.hiddenSize = 64
+        language.layerCount = 2
+        language.headCount = 4
+        language.keyValueHeadCount = 2
+        language.headDimensions = 16
+        language.intermediateSize = 96
+        language.vocabularySize = 160
+        language.attentionBias = true
+        language.normalizesQueryAndKey = true
+        language.tiesWordEmbeddings = false
+        let vision = NFKMLXSigLIPConfiguration(hiddenSize: 32, layerCount: 2, headCount: 2, intermediateSize: 48,
+                                               patchSize: 14, imageSize: 112)
+        let net = NFKMLXBagelNet(NFKMLXBagelConfiguration(
+            language: language, vision: vision, visionPatchesPerSide: 8, latentChannels: 4, autoencoderDownsample: 8,
+            latentPatchSize: 2, latentPatchesPerSide: 8))
+        let (messageStart, messageEnd, imageStart, imageEnd): (Int32, Int32, Int32, Int32) = (150, 151, 152, 153)
+
+        var context = net.emptyContext()
+        try net.append(visionImage: MLXRandom.uniform(low: -1, high: 1, [28, 42, 3]), to: &context,
+                       start: imageStart, end: imageEnd)
+        net.append(tokens: [messageStart, 7, 19, 33, messageEnd], to: &context)
+        let answer = net.generateText(from: context, startToken: messageStart, endToken: messageEnd, maxLength: 4)
+        XCTAssertLessThanOrEqual(answer.count, 4)
+
+        var prompt = net.emptyContext()
+        net.append(tokens: [messageStart, 41, 5, 123, messageEnd], to: &prompt)
+        var options = NFKMLXBagelImageOptions()
+        options.timestepCount = 2
+        options.imageGuidanceScale = 1
+        let latent = try net.generateLatent(noise: MLXRandom.normal([6, 16]), rows: 2, columns: 3, context: prompt,
+                                            textFreeContext: net.emptyContext(), imageFreeContext: prompt,
+                                            options: options, start: imageStart, end: imageEnd)
+        eval(latent)
+        XCTAssertEqual(latent.shape, [6, 16])
+    }
+
     func testTypedDecisions() throws {
         try requireMLXRuntime()
         // The released model loads from a variant directory: NFKMLXLaya.laya(directoryURL:) (the root,
@@ -1966,6 +2012,33 @@ final class MLXModelGalleryExamples: XCTestCase {
         let condition = NFKMLXT3Condition(speakerEmbedding: speakerEmbedding, promptTokens: promptCodes)
         let speechCodes = t3.generate(condition: condition, textTokens: [255, 3, 4, 5, 0], options: sampling)
         XCTAssertLessThanOrEqual(speechCodes.count, 4, "T3 emits speech codes step by step")
+
+        // Qwen3-TTS (12 Hz): the speaker encoder reads a clip's x-vector, the talker writes each 80 ms
+        // frame's first code from the text and the voice, and the code predictor adds the other fifteen; the
+        // 12 Hz speech tokenizer renders the frames at 24 kHz. A release loads through
+        // NFKMLXQwen3TTS.backend(directoryURL:) (registered as "qwen3-tts-12hz-0.6b-base" and its siblings);
+        // here a tiny random Base talker clones a tone's x-vector and writes three frames.
+        let qwenTTSConfiguration = try NFKMLXQwen3TTSConfiguration.configuration(data: JSONSerialization.data(withJSONObject: [
+            "tts_model_type": "base", "tts_model_size": "tiny",
+            "speaker_encoder_config": ["enc_dim": 32, "enc_channels": [16, 16, 16, 16, 48], "enc_attention_channels": 8,
+                                       "enc_res2net_scale": 4, "enc_se_channels": 8],
+            "talker_config": ["hidden_size": 32, "num_hidden_layers": 1, "num_attention_heads": 2, "num_key_value_heads": 1,
+                              "head_dim": 16, "intermediate_size": 64, "vocab_size": 3072, "text_vocab_size": 151936,
+                              "text_hidden_size": 16, "num_code_groups": 16,
+                              "code_predictor_config": ["hidden_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2,
+                                                        "num_key_value_heads": 1, "head_dim": 8, "intermediate_size": 32,
+                                                        "vocab_size": 2048]],
+        ] as [String: Any]))
+        let qwenTTS = NFKMLXQwen3TTSNet(qwenTTSConfiguration)
+        let qwenVoice = NFKMLXQwen3TTSVoice(embedding: try qwenTTS.speakerEmbedding(samples: Self.tone(24000)))
+        let qwenPrompt = try qwenTTS.prompt(role: [151644, 77091, 198], tokens: [9707, 1879], language: "auto", speaker: nil,
+                                            instruction: nil, voice: qwenVoice, reference: nil, nonStreaming: false)
+        var qwenOptions = NFKMLXQwen3TTSGenerationOptions()
+        qwenOptions.sampling = false
+        qwenOptions.predictorSampling = false
+        qwenOptions.maximumTokens = 3
+        let qwenFrames = qwenTTS.generateCodes(qwenPrompt, options: qwenOptions)
+        XCTAssertTrue(qwenFrames.allSatisfy { $0.count == 16 }, "every frame carries sixteen codes")
 
         // Kokoro-82M (StyleTTS2 / iSTFTNet): a phoneme string + a voicepack row → a 24 kHz waveform. Run
         // here with random weights to exercise the whole pipeline (PL-BERT → duration → F0/N → iSTFTNet).
