@@ -24,10 +24,25 @@ public final class NFKMLXDetectionParameterKey: NSObject {
     /// YOLOv9, YOLO11, and YOLO12 (0.7), and RetinaFace (0.4). YOLOv10 and YOLO26, which are end to end,
     /// and the DETR family emit one box per object and do not. Introduced in InferKit 0.4.0.
     @objc public static let overlapThreshold = "NFKMLXParameterDetectionOverlapThreshold"
+    /// Whether RF-DETR and RF-DETR segmentation resize the image with antialiasing, as an `NSNumber`
+    /// Boolean.
+    ///
+    /// @discussion
+    /// - `NO` (the default) → bilinear without antialiasing, the `rfdetr` package's resize, which the
+    ///   checkpoints train with.
+    /// - `YES` → bilinear with antialiasing, the resize of transformers' `RfDetrImageProcessor`.
+    ///
+    /// The two differ only where the image is reduced. Introduced in InferKit 0.4.0.
+    @objc public static let antialiasedResize = "NFKMLXParameterDetectionAntialiasedResize"
 
     /// The request's value under `key` as a `Float`, else `fallback`.
     static func threshold(_ request: NFKInferenceRequest, _ key: String, default fallback: Float) -> Float {
         NFKMLXGenerationBackend.number(request, key)?.floatValue ?? fallback
+    }
+
+    /// The request's Boolean under `key`, else `false`.
+    static func flag(_ request: NFKInferenceRequest, _ key: String) -> Bool {
+        NFKMLXGenerationBackend.number(request, key)?.boolValue ?? false
     }
 }
 

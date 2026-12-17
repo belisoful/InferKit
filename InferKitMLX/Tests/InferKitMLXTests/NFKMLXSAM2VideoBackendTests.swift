@@ -84,6 +84,11 @@ final class NFKMLXSAM2VideoBackendTests: XCTestCase {
         XCTAssertEqual(scores.count, 3)
     }
 
+    func testATransparentFramePixelReadsItsStoredColor() throws {
+        try requireMLXRuntime()
+        try NFKMLXTransparentImage.assertReadsStoredColor { try NFKMLXSAM2.framePlate($0) }
+    }
+
     func testABoxPromptRunsThroughTheTracker() throws {
         try requireMLXRuntime()
         let backend = NFKMLXSAM2.videoBackend(net: smallNet())

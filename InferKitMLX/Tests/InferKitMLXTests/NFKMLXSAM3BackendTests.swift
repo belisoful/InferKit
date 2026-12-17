@@ -84,6 +84,11 @@ final class NFKMLXSAM3BackendTests: XCTestCase {
         XCTAssertEqual((mask as! CGImage).height, 30)
     }
 
+    func testATransparentPixelReadsItsStoredColor() throws {
+        try requireMLXRuntime()
+        try NFKMLXTransparentImage.assertReadsStoredColor { try NFKMLXSAM3.plate(from: $0) }
+    }
+
     func testAThresholdNothingPassesReturnsNoInstanceAndNoMask() throws {
         try requireMLXRuntime()
         let request = NFKInferenceRequest(inputs: [NFKInputImage: plate(width: 20, height: 20), NFKInputPrompt: "cat"],

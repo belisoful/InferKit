@@ -29,6 +29,11 @@ final class MLXModelSnippetExamples: XCTestCase {
         let result = try detector.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(64)]))
         XCTAssertNotNil(result.detections, "detections (possibly empty)")
         XCTAssertEqual(detector.backendIdentifier, "rf-detr-nano")
+
+        let smooth = NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(64)],
+                                         parameters: [NFKMLXDetectionParameterKey.antialiasedResize: true])
+        XCTAssertEqual(smooth.parameter(forKey: NFKMLXDetectionParameterKey.antialiasedResize) as? Bool, true)
+        XCTAssertTrue(detector.supportedParameterKeys?.contains(NFKMLXDetectionParameterKey.antialiasedResize) == true)
     }
 
     // Docs/examples.md: thresholds and lengths a request sets. A random RF-DETR stands in for the release;

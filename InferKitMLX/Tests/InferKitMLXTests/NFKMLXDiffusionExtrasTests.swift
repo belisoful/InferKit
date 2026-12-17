@@ -90,6 +90,20 @@ final class NFKMLXDiffusionExtrasTests: XCTestCase {
         XCTAssertEqual(output.height, 40, "the output takes the control map's size")
     }
 
+    func testATransparentControlMapPixelKeepsItsStoredColor() throws {
+        try requireMLXRuntime()
+        NFKMLXReferenceModels.registerControlNet()
+        let backend = try NFKMLXModelRegistry.backend(named: "diffusion-controlnet", weightsURL: nil)
+        let pictures = NFKMLXTransparentImage.pair(width: 8, height: 8)
+        func generated(_ control: CGImage) throws -> [UInt8] {
+            try NFKMLXTransparentImage.bytes(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputControl: control]))
+                .output(forKey: NFKOutputImage))
+        }
+        let expected = try generated(pictures.opaque)
+        XCTAssertEqual(try generated(pictures.transparent), expected)
+        XCTAssertNotEqual(try generated(NFKMLXTransparentImage.blackened(width: 8, height: 8)), expected)
+    }
+
     func testControlNetReferenceRequiresAControlMap() throws {
         try requireMLXRuntime()
         NFKMLXReferenceModels.registerControlNet()

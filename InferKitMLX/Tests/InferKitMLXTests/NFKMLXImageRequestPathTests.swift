@@ -512,6 +512,39 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
                        "the union is the objects' masks, binary")
     }
 
+    // MARK: RF-DETR's antialiased resize
+
+    func testRFDetrResizesWithAntialiasingOnlyWhenAsked() throws {
+        try requireMLXRuntime()
+        let rgba = Self.noise(width: 112, height: 84, transparent: false)
+        let source = Self.stored(rgba, width: 112).expandedDimensions(axis: 0)
+        let plain = NFKMLXRFDetrNet.resized(source, resolution: 56, antialias: false)
+        XCTAssertEqual(Self.largestDifference(plain, NFKMLXResample.resizeBilinear(source, height: 56, width: 56)), 0,
+                       "the rfdetr package's resize without antialiasing")
+        let smooth = NFKMLXRFDetrNet.resized(source, resolution: 56, antialias: true)
+        let reference = Self.processorResize(rgba, width: 112, toWidth: 56, toHeight: 56, filter: .bilinear)
+        XCTAssertEqual(smooth.shape, reference.shape)
+        XCTAssertLessThanOrEqual(Self.largestDifference(smooth, reference), 1.01 / 255,
+                                 "one 8-bit level of transformers' processor's resize")
+        assertTheTwoTapSamplerIsNotTheReference(rgba, width: 112, reference: reference)
+    }
+
+    func testRFDetrsBackendsReadTheAntialiasedResizeKey() throws {
+        try requireMLXRuntime()
+        let key = NFKMLXDetectionParameterKey.antialiasedResize
+        XCTAssertTrue(NFKMLXRFDetrBackend(net: NFKMLXRFDetrNet(Self.smallRFDetr), identifier: "tiny", labels: nil)
+            .supportedParameterKeys.contains(key))
+        XCTAssertTrue(NFKMLXRFDetrSegmentationBackend(net: NFKMLXRFDetrSegmentationNet(Self.smallRFDetr),
+                                                      identifier: "tiny", labels: nil)
+            .supportedParameterKeys.contains(key))
+        func flag(_ parameters: [String: Any]) -> Bool {
+            NFKMLXDetectionParameterKey.flag(NFKInferenceRequest(inputs: [:], parameters: parameters), key)
+        }
+        XCTAssertTrue(flag([key: true]))
+        XCTAssertFalse(flag([key: false]))
+        XCTAssertFalse(flag([:]), "off by default")
+    }
+
     func testAResultWithoutMasksPairsNothing() {
         let detection = NFKDetection(label: nil, classIndex: 1, confidence: 0.5, boundingBox: .zero)
         let result = NFKInferenceResult(outputs: [NFKOutputDetections: [detection]])
@@ -552,5 +585,16 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         let masks = try XCTUnwrap(segmenter.outputs.first { $0.key == NFKMLXRFDetrSegmentationOutputKey.objectMasks })
         XCTAssertEqual(masks.valueType, NFKModelValueTypeImages)
         XCTAssertTrue(try help(segmenter.outputs, NFKOutputMask).contains("at the image's size"))
+    }
+
+    func testTheCatalogOffersRFDetrsAntialiasedResizeOffByDefault() throws {
+        let entries = NFKMLXCatalogImage.rfDetrEntries + NFKMLXCatalogImage.rfDetrSegmentationEntries
+        XCTAssertFalse(entries.isEmpty)
+        for entry in entries {
+            let option = try XCTUnwrap(entry.parameters.first { $0.key == NFKMLXDetectionParameterKey.antialiasedResize },
+                                       entry.identifier)
+            XCTAssertEqual(option.kind, NFKModelOptionKindBoolean, entry.identifier)
+            XCTAssertEqual(option.defaultValue as? Bool, false, entry.identifier)
+        }
     }
 }

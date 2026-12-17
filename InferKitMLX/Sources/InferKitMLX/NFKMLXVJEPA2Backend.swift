@@ -297,13 +297,10 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         if let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset, let url = asset.fileURL {
             let clip = try NFKMLXVideoFile.read(url, frameLimit: frameLimit, truncating: true)
-            return clip.frames.map { frame in
-                let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: frame, colorSpace: colorSpace)
-                return NFKMLXImageBridge.tensor(rgba: bytes, width: width, height: height, channels: 3)
-            }
+            return try clip.frames.map { try NFKMLXImageBridge.rgbTensor(from: $0, opaque: .stored, colorSpace: colorSpace) }
         }
         if let value = request.input(forKey: NFKInputImage) {
-            return [try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: colorSpace)]
+            return [try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored, colorSpace: colorSpace)]
         }
         throw NFKMLXError.unsupportedInput
     }

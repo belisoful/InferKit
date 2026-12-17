@@ -32,6 +32,12 @@ private final class NFKMLXSAM2VideoHolder: @unchecked Sendable {
 
 extension NFKMLXSAM2 {
 
+    /// A frame as `[H, W, 3]` in `0...1`. A transparent pixel keeps its stored color, as the reference
+    /// loader's `convert("RGB")` does.
+    static func framePlate(_ frame: CGImage) throws -> MLXArray {
+        try NFKMLXImageBridge.rgbTensor(from: frame, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }
+
     /// The registry name and identifier of the video backend. Introduced in InferKit 0.4.0.
     @objc public static let videoModelName = "sam2-video"
 
@@ -86,7 +92,7 @@ extension NFKMLXSAM2 {
                               session: NFKMLXSAM2TrackerSession) throws -> (CGImage, Float) {
         let (height, width) = (frame.height, frame.width)
         let size = net.configuration.imageSize
-        let plate = try NFKMLXImageBridge.tensor(from: frame, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let plate = try Self.framePlate(frame)
         let resized = NFKMLXResample.resizeBilinear(plate.reshaped([1, height, width, 3]), height: size, width: size)
         // SAM 2 normalizes with ImageNet statistics on the 0...1 scale.
         let mean = MLXArray([Float(0.485), 0.456, 0.406])

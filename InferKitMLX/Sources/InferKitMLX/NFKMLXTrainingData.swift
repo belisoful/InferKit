@@ -17,9 +17,13 @@ import MLX
 public enum NFKMLXTrainingData {
 
     /// A single image as `[H, W, 3]` in `0...1`, the layout every image model here takes.
+    ///
+    /// A transparent pixel keeps its stored color, as Pillow's `convert("RGB")` keeps it in the reference
+    /// training loaders. A premultiplied `CGImage` has already lost the color under zero alpha and reads
+    /// black there.
     public static func tensor(_ image: CGImage,
                               colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) throws -> MLXArray {
-        try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: colorSpace)
+        try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored, colorSpace: colorSpace)
     }
 
     /// Several images stacked as `[N, H, W, 3]`.
@@ -44,9 +48,11 @@ public enum NFKMLXTrainingData {
     }
 
     /// A grayscale image as a matte `[H, W]` in `0...1`, for a matting or alpha target.
+    ///
+    /// A transparent pixel reads as 0, the value of a pixel a painted mask leaves unpainted.
     public static func matte(_ image: CGImage,
                              colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) throws -> MLXArray {
-        let rgb = try tensor(image, colorSpace: colorSpace)
+        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: colorSpace)
         return rgb.mean(axis: 2)
     }
 

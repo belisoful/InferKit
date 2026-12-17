@@ -567,7 +567,10 @@ What each backend here makes of a request's image, read against its reference on
   - RF-DETR and RF-DETR Seg → bilinear without antialiasing. The two references disagree: the `rfdetr`
     package's `predict` defaults to `antialias=False` and names it as the resize the checkpoints train
     with (`src/rfdetr/detr.py`, read 2026-12-07); transformers' `RfDetrImageProcessor` antialiases. The
-    port follows the package.
+    port follows the package by default. `NFKMLXDetectionParameterKey.antialiasedResize` (2026-12-16)
+    switches one request to `resizeAntialiased`, the processor's resize, through
+    `NFKMLXRFDetrNet.resized(_:resolution:antialias:)`, which `detect`, `segment`, `maskedDetections`, and
+    `instances` take as `antialias:`. Both catalog sets declare it as a Boolean option, off.
   - YOLO → the reference `LetterBox`, unchanged. SimpleBaseline and ViTPose → a whole-image bilinear
     resize, unchanged: the references warp a person's box by a bilinear affine transform, which does
     not antialias either.

@@ -2497,18 +2497,23 @@
 	XCTAssertEqualObjects([cloned inputForKey:NFKInputVoiceReference], clip);
 }
 
-// A request sets a detector's thresholds, Silero VAD's span options, a separator's shifts, and a reader's
-// length; the catalog lists each as an option.
+// A request sets a detector's thresholds and resize, Silero VAD's span options, a separator's shifts, and a
+// reader's length; the catalog lists each as an option.
 - (void)testObjectiveCSetsThresholdsAndLengths
 {
 	CGImageRef plate = [self examplePlate];
 	NFKInferenceRequest *strict = [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)plate }
 															  parameters:@{ NFKMLXDetectionParameterKey.confidenceThreshold: @0.6,
 																			NFKMLXDetectionParameterKey.overlapThreshold: @0.5 }];
+	NFKInferenceRequest *smooth = [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)plate }
+															  parameters:@{ NFKMLXDetectionParameterKey.antialiasedResize: @YES }];
 	CGImageRelease(plate);
 	XCTAssertEqualObjects(strict.parameters[NFKMLXDetectionParameterKey.confidenceThreshold], @0.6);
+	XCTAssertEqualObjects(smooth.parameters[NFKMLXDetectionParameterKey.antialiasedResize], @YES);
 	NFKModelDescriptor *yolo = [NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"yolo"];
 	XCTAssertEqualObjects([yolo optionWithKey:NFKMLXDetectionParameterKey.overlapThreshold].defaultValue, @0.7);
+	NFKModelDescriptor *rfdetr = [NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"rf-detr"];
+	XCTAssertEqualObjects([rfdetr optionWithKey:NFKMLXDetectionParameterKey.antialiasedResize].defaultValue, @NO);
 	NFKInferenceRequest *spans = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"unused" }
 															 parameters:@{ NFKMLXVoiceActivityParameterKey.exitThreshold: @0.3,
 																		   NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds: @0.5,

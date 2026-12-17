@@ -2798,6 +2798,16 @@ Every released size is a variant, `.nano` through `.large`, and `.base` is the d
 only its own size. `backend(variant:repo:weightsPath:revision:cacheDirectoryURL:labels:)` downloads the
 checkpoint first.
 
+The image resizes to the square input without antialiasing, as the `rfdetr` package resizes and the
+checkpoints train. `NFKMLXDetectionParameterKey.antialiasedResize` switches one request, detection or
+segmentation, to the antialiased resize of transformers' `RfDetrImageProcessor`.
+
+```swift
+let smooth = NFKInferenceRequest(inputs: [NFKInputImage: photo],
+                                 parameters: [NFKMLXDetectionParameterKey.antialiasedResize: true])
+let smoothBoxes = try detector.runInference(for: smooth).detections ?? []
+```
+
 ### RF-DETR instance segmentation (`NFKMLXRFDetrSegmentation`, a shipped MLX model)
 
 `NFKMLXRFDetrSegmentation` adds a mask head to the RF-DETR detector. The image goes under

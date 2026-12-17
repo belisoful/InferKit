@@ -175,12 +175,13 @@ extension NFKMLXRFDetrSegmentationNet {
     /// each surviving query's mask alongside it.
     ///
     /// The preprocessing is the detector's — square resize, ImageNet normalization, sigmoid, a
-    /// per-query threshold, no non-max suppression — so the boxes and labels are the detector's.
+    /// per-query threshold, no non-max suppression — so the boxes and labels are the detector's. The
+    /// resize is `NFKMLXRFDetrNet.resized(_:resolution:antialias:)`'s.
     ///
     /// - Returns: the detections, and their masks `[K, h, w]` as probabilities at the mask resolution.
-    public func segment(_ image: MLXArray, labels: [String]?,
-                        confidenceThreshold: Float? = nil) -> (detections: [NFKDetection], masks: MLXArray) {
-        let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold)
+    public func segment(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil,
+                        antialias: Bool = false) -> (detections: [NFKDetection], masks: MLXArray) {
+        let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold, antialias: antialias)
         let masks = sigmoid(found.maskLogits)
         eval(masks)
         return (found.detections, masks)
@@ -199,8 +200,8 @@ extension NFKMLXRFDetrSegmentationNet {
     ///
     /// Introduced in InferKit 0.4.0.
     public func maskedDetections(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil,
-                                 maskThreshold: Float = 0) throws -> [NFKMLXMaskedDetection] {
-        let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold)
+                                 maskThreshold: Float = 0, antialias: Bool = false) throws -> [NFKMLXMaskedDetection] {
+        let found = instances(image, labels: labels, confidenceThreshold: confidenceThreshold, antialias: antialias)
         let (height, width) = image.ndim == 3 ? (image.dim(0), image.dim(1)) : (image.dim(1), image.dim(2))
         guard !found.detections.isEmpty else {
             return []
@@ -225,13 +226,12 @@ extension NFKMLXRFDetrSegmentationNet {
 
     /// The detections above the confidence threshold and their mask logits `[K, h, w]` at the mask
     /// resolution.
-    func instances(_ image: MLXArray, labels: [String]?,
-                   confidenceThreshold: Float?) -> (detections: [NFKDetection], maskLogits: MLXArray) {
+    func instances(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float?,
+                   antialias: Bool = false) -> (detections: [NFKDetection], maskLogits: MLXArray) {
         let confidenceThreshold = confidenceThreshold ?? config.confidenceThreshold
         let batched = image.ndim == 3
             ? image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) : image
-        let resized = NFKMLXResample.resizeBilinear(batched, height: config.inputResolution,
-                                                    width: config.inputResolution)
+        let resized = NFKMLXRFDetrNet.resized(batched, resolution: config.inputResolution, antialias: antialias)
         let mean = MLXArray([Float(0.485), 0.456, 0.406]).reshaped([1, 1, 1, 3])
         let std = MLXArray([Float(0.229), 0.224, 0.225]).reshaped([1, 1, 1, 3])
         let out = self((resized - mean) / std)
@@ -342,8 +342,8 @@ public enum NFKMLXRFDetrSegmentationVariant: Int {
 /// objects under `NFKOutputDetections`, each one's mask under
 /// `NFKMLXRFDetrSegmentationOutputKey.objectMasks`, and their union under `NFKOutputMask`.
 ///
-/// @discussion Every mask is at the input image's size and binary, as the reference's post-processing
-/// makes it (``NFKMLXRFDetrSegmentationNet/maskedDetections(_:labels:confidenceThreshold:maskThreshold:)``).
+/// @discussion Every mask is at the input image's size and binary, as the reference's post-processing makes
+/// it (``NFKMLXRFDetrSegmentationNet/maskedDetections(_:labels:confidenceThreshold:maskThreshold:antialias:)``).
 /// The union is the foreground the model found. An object whose mask holds no pixel is not returned.
 /// `NFKMLXMaskedDetection.maskedDetections(in:)` reads a result as objects with their masks.
 @objc(NFKMLXRFDetrSegmentationBackend)
@@ -382,7 +382,9 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
     }
 
     /// The request parameters the backend reads.
-    @objc public var supportedParameterKeys: Set<String> { [NFKMLXDetectionParameterKey.confidenceThreshold] }
+    @objc public var supportedParameterKeys: Set<String> {
+        [NFKMLXDetectionParameterKey.confidenceThreshold, NFKMLXDetectionParameterKey.antialiasedResize]
+    }
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
@@ -408,8 +410,9 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
                                                             colorSpace: CGColorSpaceCreateDeviceRGB())
                 let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
                                                                      default: holder.net.config.confidenceThreshold)
+                let antialias = NFKMLXDetectionParameterKey.flag(request, NFKMLXDetectionParameterKey.antialiasedResize)
                 let objects = try holder.net.maskedDetections(image, labels: holder.labels,
-                                                              confidenceThreshold: threshold)
+                                                              confidenceThreshold: threshold, antialias: antialias)
                 var outputs: [String: Any] = [NFKOutputDetections: objects.map(\.detection)]
                 if !objects.isEmpty {
                     outputs[NFKMLXRFDetrSegmentationOutputKey.objectMasks] = objects.map(\.mask)

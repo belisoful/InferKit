@@ -114,8 +114,8 @@ extension NFKMLXReferenceModels {
                     guard let controlValue = request.input(forKey: NFKInputControl) else {
                         throw NFKMLXError.unsupportedInput
                     }
-                    let control = try NFKMLXImageBridge.tensor(from: controlValue, channels: 3,
-                                                               colorSpace: CGColorSpaceCreateDeviceRGB())
+                    let control = try NFKMLXImageBridge.rgbTensor(from: controlValue, opaque: .stored,
+                                                                  colorSpace: CGColorSpaceCreateDeviceRGB())
                     // "control" is the slot a real ControlNet denoise reads; "target" drives the oracle.
                     return NFKDiffusionContext(conditioning: ["control": control, "target": control],
                                                width: control.shape[1], height: control.shape[0])

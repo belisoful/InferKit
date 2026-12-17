@@ -1120,21 +1120,32 @@ public final class NFKMLXRFDetrNet: Module {
 // MARK: - Detection (post-processing) and backend
 
 extension NFKMLXRFDetrNet {
+    /// `image` `[1, H, W, 3]` resized to the square input by bilinear interpolation.
+    ///
+    /// @discussion
+    /// - `antialias` false → without antialiasing, the default of the `rfdetr` package's `predict`
+    ///   (`antialias=False`, which it names as the resize the checkpoints train with).
+    /// - `antialias` true → with antialiasing, as transformers' `RfDetrImageProcessor` resizes.
+    static func resized(_ image: MLXArray, resolution: Int, antialias: Bool) -> MLXArray {
+        antialias
+            ? NFKMLXResample.resizeAntialiased(image, height: resolution, width: resolution)
+            : NFKMLXResample.resizeBilinear(image, height: resolution, width: resolution)
+    }
+
     /// Detects objects in a bridged image `[H, W, 3]` (`0...1`): resize to the square input, normalize with
     /// ImageNet mean/std, forward, sigmoid the logits, threshold per query, map center boxes to normalized
     /// corners. DETR-family, so NO non-max suppression. The image processor squashes to the square input
     /// (`do_pad` is a no-op for a square resize), so a normalized box maps to the original frame unchanged.
-    /// The resize is bilinear without antialiasing, the default of the `rfdetr` package's `predict`
-    /// (`antialias=False`, which it names as the resize the checkpoints train with). transformers'
-    /// `RfDetrImageProcessor` antialiases the same resize.
+    /// The resize is `resized(_:resolution:antialias:)`'s.
     ///
     /// A detection's `classIndex` is the class the release's `id2label` numbers it: for the COCO releases
     /// the COCO category id, `1...90` with ten numbers unused. `labels` is indexed by it.
-    public func detect(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil) -> [NFKDetection] {
+    public func detect(_ image: MLXArray, labels: [String]?, confidenceThreshold: Float? = nil,
+                       antialias: Bool = false) -> [NFKDetection] {
         let confidenceThreshold = confidenceThreshold ?? config.confidenceThreshold
         let batched = image.ndim == 3
             ? image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) : image
-        let resized = NFKMLXResample.resizeBilinear(batched, height: config.inputResolution, width: config.inputResolution)
+        let resized = Self.resized(batched, resolution: config.inputResolution, antialias: antialias)
         let mean = MLXArray([Float(0.485), 0.456, 0.406]).reshaped([1, 1, 1, 3])
         let std = MLXArray([Float(0.229), 0.224, 0.225]).reshaped([1, 1, 1, 3])
         let detection = self((resized - mean) / std)
@@ -1199,7 +1210,9 @@ public final class NFKMLXRFDetrBackend: NSObject, NFKInferenceBackend {
     @objc public var backendIdentifier: String { identifier }
 
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
-    @objc public var supportedParameterKeys: Set<String> { [NFKMLXDetectionParameterKey.confidenceThreshold] }
+    @objc public var supportedParameterKeys: Set<String> {
+        [NFKMLXDetectionParameterKey.confidenceThreshold, NFKMLXDetectionParameterKey.antialiasedResize]
+    }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputImage] }
@@ -1231,7 +1244,9 @@ public final class NFKMLXRFDetrBackend: NSObject, NFKInferenceBackend {
                                                             colorSpace: CGColorSpaceCreateDeviceRGB())
                 let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
                                                                      default: holder.net.config.confidenceThreshold)
-                let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold)
+                let antialias = NFKMLXDetectionParameterKey.flag(request, NFKMLXDetectionParameterKey.antialiasedResize)
+                let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold,
+                                                   antialias: antialias)
                 job.finish(with: NFKInferenceResult(outputs: [NFKOutputDetections: detections]))
             } catch {
                 job.finish(withError: error as NSError)

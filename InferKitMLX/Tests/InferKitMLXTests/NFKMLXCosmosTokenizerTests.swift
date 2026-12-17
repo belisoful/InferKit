@@ -232,6 +232,11 @@ final class NFKMLXCosmosTokenizerTests: XCTestCase {
         XCTAssertEqual(frames[0].height, 64)
     }
 
+    func testATransparentPixelReadsItsStoredColor() throws {
+        try requireMLXRuntime()
+        try NFKMLXTransparentImage.assertReadsStoredColor { try NFKMLXCosmosTokenizerProcessor.frame(from: $0, colorSpace: CGColorSpaceCreateDeviceRGB()) }
+    }
+
     // MARK: - Customization
 
     private func objective() throws -> NFKMLXCosmosTokenizerObjective {

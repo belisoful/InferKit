@@ -29,6 +29,12 @@ public final class NFKMLXSAM3ParameterKey: NSObject {
 
 extension NFKMLXSAM3 {
 
+    /// The image as `[H, W, 3]` in `0...1`. A transparent pixel keeps its stored color, as the reference
+    /// processor's `convert("RGB")` does.
+    static func plate(from value: Any) throws -> MLXArray {
+        try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }
+
     /// The registry name the image path builds under. Introduced in InferKit 0.4.0.
     @objc public static let modelName = "sam3"
 
@@ -62,7 +68,7 @@ extension NFKMLXSAM3 {
                                 outputKeys: [NFKOutputDetections, NFKOutputMask]) { request, job in
             let concept = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
             guard let value = request.input(forKey: NFKInputImage) else { throw NFKMLXError.unsupportedInput }
-            let plate = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+            let plate = try Self.plate(from: value)
             let (height, width) = (plate.dim(0), plate.dim(1))
             let side = model.vision.configuration.imageSize
             let pixels = (NFKMLXResample.resizeBilinear(plate.expandedDimensions(axis: 0), height: side, width: side)

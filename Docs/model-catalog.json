@@ -58291,6 +58291,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -58404,6 +58412,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -58517,6 +58533,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -58656,6 +58680,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -58769,6 +58801,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -58899,6 +58939,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -59029,6 +59077,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -59159,6 +59215,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -59316,6 +59380,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -59446,6 +59518,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -59576,6 +59656,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [
@@ -59732,6 +59820,14 @@
           "stage" : "request",
           "step" : 0.050000000000000003,
           "title" : "Confidence threshold"
+        },
+        {
+          "default" : false,
+          "help" : "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+          "key" : "NFKMLXParameterDetectionAntialiasedResize",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Antialiased resize"
         }
       ],
       "outputModalities" : [

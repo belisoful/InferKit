@@ -1216,6 +1216,12 @@ public final class NFKMLXDepth3Estimator: NSObject {
         super.init()
     }
 
+    /// The image as `[H, W, 3]` in `0...1`. A transparent pixel keeps its stored color, as the reference
+    /// loader's `convert("RGB")` does.
+    static func pixels(_ image: CGImage) throws -> MLXArray {
+        try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }
+
     /// Builds an estimator from optional local weights. A nil `weightsURL` builds random weights, as
     /// the backend factories do.
     @objc(estimatorWithVariant:weightsURL:error:)
@@ -1258,8 +1264,7 @@ public final class NFKMLXDepth3Estimator: NSObject {
     /// matrix directly.
     @objc(cameraForImage:error:)
     public func camera(for image: CGImage) throws -> NFKMLXDepth3Camera {
-        let tensor = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                              colorSpace: CGColorSpaceCreateDeviceRGB())
+        let tensor = try Self.pixels(image)
         let pose = net.predict(net.prepared(tensor)).pose
         return NFKMLXDepth3Camera.camera(from: pose, imageSize: (image.height, image.width))
     }
@@ -1270,8 +1275,7 @@ public final class NFKMLXDepth3Estimator: NSObject {
     /// Swift-only, because the maps are `MLXArray`s. An Objective-C caller reads the camera above,
     /// which is what the ray branch is there to support.
     public func rays(for image: CGImage) throws -> (ray: MLXArray, confidence: MLXArray) {
-        let tensor = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                              colorSpace: CGColorSpaceCreateDeviceRGB())
+        let tensor = try Self.pixels(image)
         let prediction = net.predict(net.prepared(tensor)).prediction
         return (prediction.ray, prediction.rayConfidence)
     }
@@ -1293,8 +1297,7 @@ public final class NFKMLXDepth3Estimator: NSObject {
             translation: MLXArray(translation.map { $0.floatValue }),
             focalLengths: (Float(focalLengthX), Float(focalLengthY)),
             imageSize: (image.height, image.width))
-        let tensor = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                              colorSpace: CGColorSpaceCreateDeviceRGB())
+        let tensor = try Self.pixels(image)
         let conditioning = net.cameraEncoder(encoding)
         let pose = net.predict(net.prepared(tensor), conditioning: conditioning).pose
         return NFKMLXDepth3Camera.camera(from: pose, imageSize: (image.height, image.width))

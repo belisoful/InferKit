@@ -20,7 +20,8 @@ public struct NFKDiffusionConfiguration: @unchecked Sendable {
     public var strength: Double
     /// The latent's channel count. A pixel-space reference model uses 3 or 4; a VAE-latent model uses 4.
     public var latentChannels: Int
-    /// The channel count `NFKInputImage` is bridged into (3 for RGB, 4 to carry alpha).
+    /// The channel count `NFKInputImage` is bridged into: 3 for RGB, each transparent pixel keeping its
+    /// stored color as diffusers' `load_image` keeps it, or 4 to carry alpha.
     public var plateChannels: Int
     /// Seed for the initial noise. A fixed value gives a repeatable result; `nil` uses a constant
     /// default so a run without a seed is still deterministic.
@@ -303,8 +304,10 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
                                decode: ContextDecode) throws -> [String: Any] {
         let configuration = resolved(base, from: request)
         let colorSpace = configuration.imageOptions.colorSpace
-        let image = try request.input(forKey: NFKInputImage).map {
-            try NFKMLXImageBridge.tensor(from: $0, channels: configuration.plateChannels, colorSpace: colorSpace)
+        let image = try request.input(forKey: NFKInputImage).map { value in
+            try configuration.plateChannels == 3
+                ? NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored, colorSpace: colorSpace)
+                : NFKMLXImageBridge.tensor(from: value, channels: configuration.plateChannels, colorSpace: colorSpace)
         }
         let mask = try request.input(forKey: NFKInputMask).map {
             try NFKMLXImageBridge.tensor(from: $0, channels: 1, colorSpace: colorSpace)

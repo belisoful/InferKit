@@ -143,6 +143,12 @@ enum NFKMLXCosmosTokenizerProcessor {
     /// The frames the reference reconstructs at once when a clip is longer.
     static let temporalWindow = 17
 
+    /// An image or frame as `[H, W, 3]` in `0...1`. A transparent pixel keeps its stored color, as the
+    /// reference loader's channel slice does.
+    static func frame(from value: Any, colorSpace: CGColorSpace) throws -> MLXArray {
+        try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored, colorSpace: colorSpace)
+    }
+
     struct Padding {
         var top = 0, left = 0, front = 0
         var height = 0, width = 0, frames = 1
@@ -305,7 +311,7 @@ public final class NFKMLXCosmosTokenizer: NSObject {
     private func pixels(_ images: [Any]) throws -> MLXArray {
         guard !images.isEmpty else { throw NFKMLXError.unsupportedInput }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let frames = try images.map { try NFKMLXImageBridge.tensor(from: $0, channels: 3, colorSpace: colorSpace) }
+        let frames = try images.map { try NFKMLXCosmosTokenizerProcessor.frame(from: $0, colorSpace: colorSpace) }
         guard Set(frames.map { [$0.dim(0), $0.dim(1)] }).count == 1 else {
             throw NFKMLXError.unsupportedConfiguration("the frames a Cosmos code encodes share one size")
         }
@@ -535,10 +541,7 @@ public final class NFKMLXCosmosTokenizerBackend: NSObject, NFKInferenceBackend {
         if tokenizer.variant.isVideo, let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset,
            let sourceURL = asset.fileURL {
             let clip = try NFKMLXVideoFile.read(sourceURL)
-            let frames = clip.frames.map { frame -> MLXArray in
-                let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: frame, colorSpace: colorSpace)
-                return NFKMLXImageBridge.tensor(rgba: bytes, width: width, height: height, channels: 3)
-            }
+            let frames = try clip.frames.map { try NFKMLXCosmosTokenizerProcessor.frame(from: $0, colorSpace: colorSpace) }
             let written = try tokenizer.reconstruct(frames: frames).map { try NFKMLXImageBridge.cgImage(from: $0, options: options) }
             guard let first = written.first else { throw NFKMLXError.noOutput }
             let outputURL = FileManager.default.temporaryDirectory
@@ -551,7 +554,7 @@ public final class NFKMLXCosmosTokenizerBackend: NSObject, NFKInferenceBackend {
             return NFKInferenceResult(outputs: [NFKOutputVideo: result])
         }
         guard let value = request.input(forKey: NFKInputImage) else { throw NFKMLXError.unsupportedInput }
-        let image = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: colorSpace)
+        let image = try NFKMLXCosmosTokenizerProcessor.frame(from: value, colorSpace: colorSpace)
         let reconstruction = tokenizer.reconstruct(frames: [image])[0]
         eval(reconstruction)
         return NFKInferenceResult(outputs: [NFKOutputImage: try NFKMLXImageBridge.cgImage(from: reconstruction, options: options)])

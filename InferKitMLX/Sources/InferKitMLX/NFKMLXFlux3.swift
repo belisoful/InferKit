@@ -895,7 +895,7 @@ public final class NFKMLXFlux3: NSObject {
 
     /// An image as `[1, H, W, 3]` in `[0, 1]`, scaled down to 4096 × 4096 pixels of area where it is larger.
     static func pixels(_ image: Any) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let rgb = try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
         let (height, width) = (rgb.dim(0), rgb.dim(1))
         let batched = rgb.reshaped([1, height, width, 3])
         let area = Double(height * width), limit = 4096.0 * 4096.0

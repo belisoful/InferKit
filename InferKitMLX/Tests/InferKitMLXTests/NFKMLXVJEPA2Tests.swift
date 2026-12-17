@@ -228,6 +228,20 @@ final class NFKMLXVJEPA2TrainingTests: XCTestCase {
         return directory
     }
 
+    func testATransparentPixelReadsItsStoredColor() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXVJEPA2.backend(directoryURL: try tinyRelease())
+        let pictures = NFKMLXTransparentImage.pair(width: 24, height: 20)
+        func embed(_ image: CGImage) throws -> [NSNumber] {
+            try XCTUnwrap(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: image]))
+                .output(forKey: NFKOutputEmbedding) as? [NSNumber])
+        }
+        XCTAssertEqual(try embed(pictures.transparent), try embed(pictures.opaque))
+        let clips = (try NFKMLXVJEPA2Processor.clip(frames: [pictures.transparent], configuration: Self.tiny),
+                     try NFKMLXVJEPA2Processor.clip(frames: [pictures.opaque], configuration: Self.tiny))
+        XCTAssertTrue(arrayEqual(clips.0, clips.1).item(Bool.self), "a training clip reads the stored color")
+    }
+
     /// PARITY: the objective is the reference's `CrossEntropyLoss` on identical logits and labels.
     func testTheObjectiveMatchesTheReference() throws {
         let record = try probeRecord()

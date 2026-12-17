@@ -43,8 +43,7 @@ extension NFKMLXDepth3Estimator {
                 throw NFKMLXError.unsupportedInput
             }
             job.reportProgress(0)
-            let tensor = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                                      colorSpace: CGColorSpaceCreateDeviceRGB())
+            let tensor = try Self.pixels(image)
             let (prediction, pose) = net.predict(net.prepared(tensor))
             let depth = net.grayscaleDepth(prediction.depth, height: image.height, width: image.width)
             eval(depth, prediction.ray, prediction.rayConfidence)

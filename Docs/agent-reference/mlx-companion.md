@@ -208,6 +208,34 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   whose reference loads through Pillow or OpenCV calls `rgbTensor(from:opaque: .stored, …)`. The
   detectors, the pose estimators, CLIP, and SigLIP 2 do. `grayImage(_:width:height:)` makes the 8-bit
   gray image without alpha that an instance mask is returned as.
+  The audit of 2026-12-16 moved every remaining three-channel read whose reference keeps the stored
+  color to `.stored`. Each reference, as read that day:
+  - SAM 3 → transformers' `Sam3ImageProcessor`, `do_convert_rgb` true, `convert("RGB")`. The `sam3`
+    package's `set_image` converts nothing and fails on four channels.
+  - SAM 2 video → the `sam2` package's frame loader, `convert("RGB")`; transformers decodes to `rgb24`.
+  - Depth Anything 3 (the estimator backend, `camera(for:)`, `rays(for:)`) → `InputProcessor._load_image`,
+    `convert("RGB")` for a path, an array, and a PIL image.
+  - Cosmos tokenizer (images and video frames) → `cosmos_tokenizer/utils.py` `read_image`, `[..., :3]`.
+  - TAESD → `taesd.py`, `convert("RGB")` for the three-channel releases.
+  - FLUX.2 (references, the inpainting image and its mask, both entry points) → `Flux2ImageProcessor`,
+    `do_convert_rgb` true; the mask processor's `convert("L")` drops alpha too.
+  - FLUX 3 references → diffusers' `Flux3ImageProcessor`, `do_convert_rgb` true. Its prompt upsampler
+    composites onto white, a separate read in the upsampler's own backend.
+  - The diffusion backend's three-channel plate and the ControlNet control image → diffusers'
+    `load_image` and `VaeImageProcessor(do_convert_rgb=True)`.
+  - V-JEPA 2 (image, video frames, `NFKMLXVJEPA2Processor.clip(frames:configuration:)`) → transformers
+    decodes video to `rgb24`; its video processor sets no RGB conversion and fails on four channels.
+  - `NFKMLXTrainingData.tensor` and `batch` → the training scripts' `convert("RGB")`. `matte` and
+    `labels` keep the plain read, so an unpainted pixel of a painted mask reads 0.
+  Left on the plain read, with no reference loader: `NFKMLXMatteRefiner` (its operations are this
+  package's own; the plate follows the matting backend's read), the SIGGRAPH 17 colorizer's hint image
+  (the reference builds hints from clicks), and `NFKMLXTensorBackend` (consumer-defined ports).
+  `NFKMLXTransparentImage` (tests) makes a transparent picture beside the opaque one of its stored
+  color; each switched read answers the two alike. A model whose forward is slow (Depth Anything 3,
+  SAM 2, SAM 3, Cosmos, TAESD) routes its sites through one read helper, and the test reads that
+  helper against the stored color and a blackened control. A randomly initialized network can map
+  every input to one output, so a comparison of its outputs alone tells the two reads apart only with
+  that control.
   **Resizes (`NFKMLXResample`).** `resizeBilinear` is `F.interpolate(mode="bilinear")`: two source
   samples an axis at any scale, which is right inside a network and aliases an image reduction.
   `resizeAntialiased(_:height:width:filter:)` (2026-12-07) is an image processor's resize, Pillow's

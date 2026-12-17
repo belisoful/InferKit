@@ -7,6 +7,7 @@
 //
 
 import XCTest
+import CoreGraphics
 import InferKit
 import MLX
 import MLXRandom
@@ -68,5 +69,10 @@ final class NFKMLXTAESDTests: XCTestCase {
         let image = NFKMLXSigLIP2Tests.solidImage(side: 64)
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: image]))
         XCTAssertNotNil(result.output(forKey: NFKOutputImage))
+    }
+
+    func testATransparentPixelReadsItsStoredColor() throws {
+        try requireMLXRuntime()
+        try NFKMLXTransparentImage.assertReadsStoredColor { try NFKMLXTAESDBackend.pixels(from: $0) }
     }
 }

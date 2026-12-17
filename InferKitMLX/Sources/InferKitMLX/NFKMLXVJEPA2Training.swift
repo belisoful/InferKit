@@ -58,10 +58,7 @@ extension NFKMLXVJEPA2Processor {
     public static func clip(frames: [CGImage], configuration: NFKMLXVJEPA2Configuration) throws -> MLXArray {
         guard !frames.isEmpty else { throw NFKMLXError.unsupportedInput }
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let tensors = frames.map { frame -> MLXArray in
-            let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: frame, colorSpace: colorSpace)
-            return NFKMLXImageBridge.tensor(rgba: bytes, width: width, height: height, channels: 3)
-        }
+        let tensors = try frames.map { try NFKMLXImageBridge.rgbTensor(from: $0, opaque: .stored, colorSpace: colorSpace) }
         return clip(from: tensors, frameCount: configuration.framesPerClip, cropSize: configuration.cropSize,
                     tubeletSize: configuration.tubeletSize, shortestEdge: configuration.shortestEdge)
     }

@@ -838,12 +838,13 @@ public final class NFKMLXFlux2: NSObject {
     /// A reference image (a `CGImage` or an `MTLTexture`) as `[1, H, W, 3]` in `[0, 1]`, prepared as
     /// `Flux2KleinPipeline` prepares it: reduced with PIL's Lanczos filter where its area is above
     /// 1024², then center-cropped to a multiple of 16 on each side. An image under the limit is cropped
-    /// and never resampled.
+    /// and never resampled. A transparent pixel keeps its stored color, as the pipeline's `convert("RGB")`
+    /// keeps it.
     ///
     /// - Throws: `NFKMLXError.unsupportedConfiguration` for an image under 16 pixels on a side.
     static func referencePixels(_ image: Any) throws -> MLXArray {
-        let (rgba, width, height) = try NFKMLXImageBridge.rgbaBytes(from: image,
-                                                                    colorSpace: CGColorSpaceCreateDeviceRGB())
+        let (rgba, width, height) = try NFKMLXImageBridge.opaqueBytes(from: image, opaque: .stored,
+                                                                      colorSpace: CGColorSpaceCreateDeviceRGB())
         let geometry = referenceGeometry(width: width, height: height)
         guard geometry.cropped.width > 0, geometry.cropped.height > 0 else {
             throw NFKMLXError.unsupportedConfiguration(
@@ -874,9 +875,9 @@ public final class NFKMLXFlux2: NSObject {
 
     /// An image (a `CGImage` or an `MTLTexture`) as `[1, H, W, 3]` in `[0, 1]`, resampled bilinearly
     /// to `height` × `width`, or to its own size rounded down to a multiple of 16 where those are nil.
-    private static func pixels(_ image: Any, height: Int? = nil, width: Int? = nil) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3,
-                                               colorSpace: CGColorSpaceCreateDeviceRGB())
+    static func pixels(_ image: Any, height: Int? = nil, width: Int? = nil) throws -> MLXArray {
+        let rgb = try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored,
+                                                  colorSpace: CGColorSpaceCreateDeviceRGB())
         let (sourceHeight, sourceWidth) = (rgb.dim(0), rgb.dim(1))
         let targetHeight = height ?? sourceHeight / 16 * 16
         let targetWidth = width ?? sourceWidth / 16 * 16

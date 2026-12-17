@@ -128,12 +128,18 @@ public final class NFKMLXTAESDBackend: NSObject, NFKInferenceBackend {
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let value = request.input(forKey: NFKInputImage) else { throw NFKMLXError.unsupportedInput }
-        let image = try NFKMLXImageBridge.tensor(from: value, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let image = try Self.pixels(from: value)
         let batched = image.reshaped([1, image.shape[0], image.shape[1], 3])
         let reconstruction = holder.net.decode(holder.net.encode(batched))
         eval(reconstruction)
         let output = try NFKMLXImageBridge.cgImage(from: reconstruction[0], options: NFKMLXImageOptions())
         return NFKInferenceResult(outputs: [NFKOutputImage: output])
+    }
+
+    /// The image as `[H, W, 3]` in `0...1`. A transparent pixel keeps its stored color, as the reference
+    /// loader's `convert("RGB")` does.
+    static func pixels(from value: Any) throws -> MLXArray {
+        try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
     }
 
     @objc(submitInferenceJobForRequest:)

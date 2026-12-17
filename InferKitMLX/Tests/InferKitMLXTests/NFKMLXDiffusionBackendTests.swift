@@ -130,6 +130,20 @@ final class NFKMLXDiffusionBackendTests: XCTestCase {
         XCTAssertEqual(Array(pixels[0 ..< 3]), [200, 100, 50], "upscaled block keeps the source color")
     }
 
+    func testATransparentPlatePixelKeepsItsStoredColor() throws {
+        try requireMLXRuntime()
+        NFKMLXReferenceModels.registerDiffusionUpscaler()
+        let backend = try NFKMLXModelRegistry.backend(named: "diffusion-upscaler", weightsURL: nil)
+        let pictures = NFKMLXTransparentImage.pair(width: 4, height: 4)
+        func upscaled(_ image: CGImage) throws -> [UInt8] {
+            try NFKMLXTransparentImage.bytes(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: image]))
+                .output(forKey: NFKOutputImage))
+        }
+        let expected = try upscaled(pictures.opaque)
+        XCTAssertEqual(try upscaled(pictures.transparent), expected)
+        XCTAssertNotEqual(try upscaled(NFKMLXTransparentImage.blackened(width: 4, height: 4)), expected)
+    }
+
     func testDepthOutputsGrayscaleFromLuminance() throws {
         try requireMLXRuntime()
         NFKMLXReferenceModels.registerDiffusionDepth()

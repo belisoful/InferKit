@@ -88,6 +88,11 @@ final class NFKMLXDepth3EstimatorBackendTests: XCTestCase {
         }
     }
 
+    func testATransparentPixelReadsItsStoredColor() throws {
+        try requireMLXRuntime()
+        try NFKMLXTransparentImage.assertReadsStoredColor { try NFKMLXDepth3Estimator.pixels($0) }
+    }
+
     func testARequestWithoutAnImageIsRefused() throws {
         try requireMLXRuntime()
         let backend = try NFKMLXDepth3Estimator.estimator(variant: .small, weightsURL: nil).inferenceBackend()

@@ -103,7 +103,7 @@ extension NFKMLXFlux2 {
     /// An image (a `CGImage` or an `MTLTexture`) as `[1, H, W, 3]` in `[0, 1]`, resampled bilinearly to
     /// `height` × `width`.
     private static func backendPixels(_ image: Any, height targetHeight: Int, width targetWidth: Int) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.tensor(from: image, channels: 3, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let rgb = try NFKMLXImageBridge.rgbTensor(from: image, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
         let (sourceHeight, sourceWidth) = (rgb.dim(0), rgb.dim(1))
         let batched = rgb.reshaped([1, sourceHeight, sourceWidth, 3])
         guard targetHeight != sourceHeight || targetWidth != sourceWidth else {
@@ -115,7 +115,7 @@ extension NFKMLXFlux2 {
     /// The image `[1, H, W, 3]` and the mask's luminance `[1, H, W, 1]` at the image's size rounded down to a
     /// multiple of 16, the mask read with the ITU-R 601-2 weights of PIL's `L` conversion as
     /// ``cgInpaint(image:mask:prompt:negativePrompt:strength:seed:)`` reads it.
-    private static func backendInpaintingPixels(image: Any, mask: Any) throws -> (MLXArray, MLXArray) {
+    static func backendInpaintingPixels(image: Any, mask: Any) throws -> (MLXArray, MLXArray) {
         let source = try NFKMLXGenerationBackend.cgImage(fromInput: image)
         let height = source.height / 16 * 16, width = source.width / 16 * 16
         guard height > 0, width > 0 else {

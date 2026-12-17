@@ -1201,6 +1201,14 @@ enum NFKMLXCatalogImage {
                 defaultValue: defaultValue, minimum: 0, maximum: 1, step: 0.05)
     }
 
+    /// Whether RF-DETR resizes with antialiasing, off by default as the checkpoints train.
+    static var antialiasedResizeOption: NFKModelOption {
+        .option(NFKMLXDetectionParameterKey.antialiasedResize, kind: NFKModelOptionKindBoolean,
+                title: "Antialiased resize",
+                help: "Resizes the image with antialiasing, as transformers' processor does. Off, the image resizes without antialiasing, as the rfdetr package does and the checkpoints train.",
+                defaultValue: false)
+    }
+
     /// The overlap above which non-max suppression drops a box, at the model's own default.
     static func overlapOption(_ defaultValue: Double) -> NFKModelOption {
         .option(NFKMLXDetectionParameterKey.overlapThreshold, kind: NFKModelOptionKindNumber,
@@ -1305,7 +1313,7 @@ enum NFKMLXCatalogImage {
                                   summary: "A real-time transformer detector of the 80 COCO object classes.",
                                   objectsHelp: "A box, a class, and a score for each object found. " + rfDetrClassHelp
                                       + " " + queryHelp,
-                                  parameters: [confidenceOption(0.3)], license: rfDetrLicense,
+                                  parameters: [confidenceOption(0.3), antialiasedResizeOption], license: rfDetrLicense,
                                   source: hubFile("Roboflow/rf-detr-\(size)", "model.safetensors", requiresConversion: false))
         }
     }
@@ -1340,7 +1348,7 @@ enum NFKMLXCatalogImage {
                                            help: "One mask per object, in the objects' order, at the image's size: white on the object's pixels, black elsewhere. Absent when nothing is found."),
                                    .output(NFKOutputMask, title: "Mask",
                                            help: "The union of the objects' masks at the image's size. Absent when nothing is found.")],
-                         parameters: [confidenceOption(0.3)],
+                         parameters: [confidenceOption(0.3), antialiasedResizeOption],
                          license: rfDetrLicense,
                          source: hubFile("Roboflow/rf-detr-seg-\(size.stem)", "model.safetensors",
                                          requiresConversion: false))
