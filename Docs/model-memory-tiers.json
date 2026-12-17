@@ -362,16 +362,16 @@
       "32" : "resident 4661924196 fits"
     },
     "flux-3-image-klein-base/default" : {
-      "8" : "staged 11413173500 refused",
-      "16" : "staged 11413173500 refused",
-      "24" : "staged 11413173500 refused",
-      "32" : "staged 11413173500 fits"
+      "8" : "streamed 5033552532 refused",
+      "16" : "streamed 5278919828 fits",
+      "24" : "streamed 10186265748 fits",
+      "32" : "staged 11413102228 fits"
     },
     "flux-3-image-klein/default" : {
-      "8" : "staged 11433620972 refused",
-      "16" : "staged 11433620972 refused",
-      "24" : "staged 11433620972 refused",
-      "32" : "staged 11433620972 fits"
+      "8" : "streamed 5053999764 refused",
+      "16" : "streamed 5299367060 fits",
+      "24" : "streamed 10206712980 fits",
+      "32" : "staged 11433549460 fits"
     },
     "flux.1-controlnet/default" : {
       "8" : "staged 30574534158 refused",

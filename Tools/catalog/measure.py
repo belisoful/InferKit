@@ -18,7 +18,8 @@ top-level directory, the repeated layers with the largest of them and their tota
 projection's bytes (`lm_head`), the routed-expert bytes, and the elements a runtime weight quantization packs. It reads the repository's `config.json` for the
 geometry the key-value cache follows. A URL source gets a HEAD request for its Content-Length. A Google Drive page serves no size and is recorded as
 unmeasurable; a page source, whose files are downloaded by hand, is not measured. `HF_TOKEN` is sent when set; a repository that refuses the listing without it is
-recorded as gated. The hub answers 401 to every request that carries an expired token, public
+recorded as gated. A gated repository's safetensors headers are read from the ungated mirror
+`HEADER_MIRRORS` names, file by file, where the mirror serves the same file. The hub answers 401 to every request that carries an expired token, public
 repositories included, so the script checks the token first and stops when the hub refuses it.
 
 The download a variant makes is the one the package's download code makes: every required file,
@@ -54,6 +55,13 @@ OUTPUT = ROOT / "InferKitMLX" / "Sources" / "InferKitMLX" / "NFKMLXCatalogMeasur
 HUB = "https://huggingface.co"
 UNMEASURABLE_HOSTS = ("drive.google.com", "docs.google.com")
 INDEX_SUFFIX = ".index.json"
+# Ungated mirrors whose files match a gated release's by Git LFS sha256 (checked 2026-10-16). A safetensors
+# header the gated repository refuses is read from its mirror when the mirror serves the same path at the
+# same size, and at the same sha256 where both listings disclose one.
+HEADER_MIRRORS = {
+    "black-forest-labs/flux-3-image-klein": "unsloth/flux-3-image-klein",
+    "black-forest-labs/flux-3-image-klein-base": "unsloth/flux-3-image-klein-base",
+}
 
 
 class Gated(Exception):
@@ -260,6 +268,19 @@ EXPERT_PATTERN = re.compile(r"\.experts\.|\.block_sparse_moe\.(?:input|output)_l
 # A decoder's output projection, at the top of its directory.
 HEAD_PATTERN = re.compile(r"^lm_head\.")
 QUANTIZATION_GROUP = 64
+
+
+def mirrored_tensor_stats(repo, revision, path):
+    """`tensor_stats` of `path` read from the repository's header mirror, or raises Gated when it has none or
+    the mirror's file differs from the release's."""
+    mirror = HEADER_MIRRORS.get(repo)
+    if mirror is None:
+        raise Gated(f"{repo} refused the header and has no mirror")
+    size, sha = tree(repo, revision)[path]
+    mirrored = tree(mirror, None).get(path)
+    if mirrored is None or mirrored[0] != size or (sha and mirrored[1] and sha != mirrored[1]):
+        raise Gated(f"{mirror} does not serve {path} as {repo} does")
+    return tensor_stats(resolve_url(mirror, None, path))
 
 
 def is_quantizable(name, shape):
@@ -533,7 +554,10 @@ def measure_hub_variant(source, rows):
         directory = directory_of(path)
         if path.endswith(".safetensors") and not repo.startswith("http"):
             try:
-                by_dtype, count, tensors = tensor_stats(resolve_url(repo, revision, path))
+                try:
+                    by_dtype, count, tensors = tensor_stats(resolve_url(repo, revision, path))
+                except Gated:
+                    by_dtype, count, tensors = mirrored_tensor_stats(repo, revision, path)
             except (Gated, Missing, RuntimeError) as error:
                 headers_read = False
                 reason = str(error).rsplit(": ", 1)[-1]

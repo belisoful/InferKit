@@ -9503,24 +9503,24 @@
             },
             {
               "memory" : {
-                "peakBytes" : 20309340316,
-                "residentBytes" : 20309340316
+                "peakBytes" : 19501734548,
+                "residentBytes" : 19501734548
               },
               "title" : "Resident",
               "value" : "resident"
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 11433549460,
+                "residentBytes" : 11433549460
               },
               "title" : "Staged",
               "value" : "staged"
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 5053999764,
+                "residentBytes" : 5053999764
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -9538,16 +9538,16 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 11433549460,
+                "residentBytes" : 11433549460
               },
               "title" : "As published",
               "value" : "checkpoint"
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 22530913428,
+                "residentBytes" : 22530913428
               },
               "title" : "Float32",
               "value" : "float32"
@@ -9565,56 +9565,56 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 11433549460,
+                "residentBytes" : 11433549460
               },
               "title" : "None",
               "value" : 0
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 6326288020,
+                "residentBytes" : 6326288020
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 4964351636,
+                "residentBytes" : 4964351636
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 4283383444,
+                "residentBytes" : 4283383444
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 3602415252,
+                "residentBytes" : 3602415252
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 2921447060,
+                "residentBytes" : 2921447060
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 11433620972,
-                "residentBytes" : 11433620972
+                "peakBytes" : 2240478868,
+                "residentBytes" : 2240478868
               },
               "title" : "2-bit",
               "value" : 2
@@ -9671,7 +9671,7 @@
       ],
       "registryName" : "flux-3-image-klein",
       "requirements" : {
-        "minimumMemoryBytes" : 18504221492,
+        "minimumMemoryBytes" : 18504137360,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -9695,31 +9695,60 @@
           "downloadBytes" : 20320966008,
           "id" : "default",
           "isDefault" : true,
-          "measurementNote" : "tensor headers unread: vae/diffusion_pytorch_model.safetensors (HTTP 403), text_encoder/model-00001-of-00002.safetensors (HTTP 403), text_encoder/model-00002-of-00002.safetensors (HTTP 403) and 2 more",
           "memoryFacts" : {
             "basis" : "measured",
             "loadOverheadBytes" : 0,
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "checkpoint" : 8875719344
+                  "bfloat16" : 8068185088,
+                  "checkpoint" : 8068185088,
+                  "float32" : 16136370176
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 201861632,
+                  "checkpoint" : 201861632,
+                  "float32" : 403723264
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 6459572224,
+                  "checkpoint" : 6459572224,
+                  "float32" : 12919144448
+                },
+                "layerCount" : 32,
+                "quantizableElements" : 4044357632,
                 "title" : "text_encoder"
               },
               {
                 "bytesByPrecision" : {
-                  "checkpoint" : 11433620972
+                  "bfloat16" : 11265456718,
+                  "checkpoint" : 11433549460,
+                  "float32" : 22530913428
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 245367296,
+                  "checkpoint" : 245367296,
+                  "float32" : 490734592
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 6870284288,
+                  "checkpoint" : 6870284288,
+                  "float32" : 13740568576
+                },
+                "layerCount" : 28,
+                "quantizableElements" : 5447745536,
                 "title" : "transformer, vae"
               }
             ]
           },
-          "minimumMemoryBytes" : 18504221492,
-          "peakBytes" : 11433620972,
+          "minimumMemoryBytes" : 18504137360,
+          "parameterCount" : 10070544164,
+          "peakBytes" : 11433549460,
+          "precision" : "bfloat16",
           "registryName" : "flux-3-image-klein",
-          "residentBytes" : 11433620972,
+          "residentBytes" : 11433549460,
           "source" : {
             "files" : [
               {
@@ -9969,24 +9998,24 @@
             },
             {
               "memory" : {
-                "peakBytes" : 20288892844,
-                "residentBytes" : 20288892844
+                "peakBytes" : 19481287316,
+                "residentBytes" : 19481287316
               },
               "title" : "Resident",
               "value" : "resident"
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 11413102228,
+                "residentBytes" : 11413102228
               },
               "title" : "Staged",
               "value" : "staged"
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 5033552532,
+                "residentBytes" : 5033552532
               },
               "title" : "Streamed",
               "value" : "streamed"
@@ -10004,16 +10033,16 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 11413102228,
+                "residentBytes" : 11413102228
               },
               "title" : "As published",
               "value" : "checkpoint"
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 22490018964,
+                "residentBytes" : 22490018964
               },
               "title" : "Float32",
               "value" : "float32"
@@ -10031,56 +10060,56 @@
           "choices" : [
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 11413102228,
+                "residentBytes" : 11413102228
               },
               "title" : "None",
               "value" : 0
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 6305840788,
+                "residentBytes" : 6305840788
               },
               "title" : "8-bit",
               "value" : 8
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 4943904404,
+                "residentBytes" : 4943904404
               },
               "title" : "6-bit",
               "value" : 6
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 4262936212,
+                "residentBytes" : 4262936212
               },
               "title" : "5-bit",
               "value" : 5
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 3581968020,
+                "residentBytes" : 3581968020
               },
               "title" : "4-bit",
               "value" : 4
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 2900999828,
+                "residentBytes" : 2900999828
               },
               "title" : "3-bit",
               "value" : 3
             },
             {
               "memory" : {
-                "peakBytes" : 11413173500,
-                "residentBytes" : 11413173500
+                "peakBytes" : 2220031636,
+                "residentBytes" : 2220031636
               },
               "title" : "2-bit",
               "value" : 2
@@ -10137,7 +10166,7 @@
       ],
       "registryName" : "flux-3-image-klein-base",
       "requirements" : {
-        "minimumMemoryBytes" : 18480165643,
+        "minimumMemoryBytes" : 18480081793,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -10161,31 +10190,60 @@
           "downloadBytes" : 20300518291,
           "id" : "default",
           "isDefault" : true,
-          "measurementNote" : "tensor headers unread: vae/diffusion_pytorch_model.safetensors (HTTP 403), text_encoder/model-00001-of-00002.safetensors (HTTP 403), text_encoder/model-00002-of-00002.safetensors (HTTP 403) and 2 more",
           "memoryFacts" : {
             "basis" : "measured",
             "loadOverheadBytes" : 0,
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "checkpoint" : 8875719344
+                  "bfloat16" : 8068185088,
+                  "checkpoint" : 8068185088,
+                  "float32" : 16136370176
                 },
                 "id" : "text_encoder",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 201861632,
+                  "checkpoint" : 201861632,
+                  "float32" : 403723264
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 6459572224,
+                  "checkpoint" : 6459572224,
+                  "float32" : 12919144448
+                },
+                "layerCount" : 32,
+                "quantizableElements" : 4044357632,
                 "title" : "text_encoder"
               },
               {
                 "bytesByPrecision" : {
-                  "checkpoint" : 11413173500
+                  "bfloat16" : 11245009486,
+                  "checkpoint" : 11413102228,
+                  "float32" : 22490018964
                 },
                 "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 245367296,
+                  "checkpoint" : 245367296,
+                  "float32" : 490734592
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 6870284288,
+                  "checkpoint" : 6870284288,
+                  "float32" : 13740568576
+                },
+                "layerCount" : 28,
+                "quantizableElements" : 5447745536,
                 "title" : "transformer, vae"
               }
             ]
           },
-          "minimumMemoryBytes" : 18480165643,
-          "peakBytes" : 11413173500,
+          "minimumMemoryBytes" : 18480081793,
+          "parameterCount" : 10060320548,
+          "peakBytes" : 11413102228,
+          "precision" : "bfloat16",
           "registryName" : "flux-3-image-klein-base",
-          "residentBytes" : 11413173500,
+          "residentBytes" : 11413102228,
           "source" : {
             "files" : [
               {
