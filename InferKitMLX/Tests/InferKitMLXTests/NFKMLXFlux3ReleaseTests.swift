@@ -396,7 +396,13 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
 
         let upsampler = try NFKMLXFlux3PromptUpsampling(directoryURL: directory)
         let system = try XCTUnwrap(upsampler.systemPrompts["i2i"])
-        let editor = try NFKMLXFlux3EditUpsampler(directoryURL: directory, residency: .automatic)
+        // The 9B decoder holds at most 12 GiB and streams its other layers, so the test runs beside a gate's
+        // other processes on a 32 GB machine; a streamed pass computes the held one's values.
+        let budget = NFKMLXResidencyBudget.current()
+        let overhead = max(0, budget - NFKMLXResidencyBudget.reserve(forBudget: budget) - (12 << 30))
+        let editor = try NFKMLXResidencyBudget.holdingLoadOverhead(overhead) {
+            try NFKMLXFlux3EditUpsampler(directoryURL: directory, residency: .automatic)
+        }
         let user = NFKMLXFlux3PromptUpsampling.editScaffold(task: "i2i", request: "make the sky a deep orange sunset")
         let (ids, images) = try editor.prompt(system: system, user: user, images: [try picture(try input("prepared"))])
         XCTAssertEqual(ids, try input("input_ids").asArray(Int32.self).map(Int.init), "the prompt's ids")
@@ -408,13 +414,8 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         let (vision, _) = editor.tower(pixels, grid: images[0].grid)
         let visionCosine = cosine(vision, try input("vision"))
         let towerFloor = cosine(try input("vision"), try input("vision_f32"))
-        let wideTower = NFKMLXQwen3VLVisionNet(editor.tower.configuration)
-        try NFKMLXQwen3VL.loadVisionWeights(into: wideTower, directoryURL: directory, dtype: .float32)
-        let wide = cosine(wideTower(pixels, grid: images[0].grid).output, try input("vision_f32"))
         print("VALIDATION|SEAM flux3-pup tower cosine against bf16 \(visionCosine), against f32 "
-              + "\(cosine(vision, try input("vision_f32"))), the reference's own bf16 against its f32 \(towerFloor); "
-              + "float32 tower against f32 \(wide)")
-        XCTAssertGreaterThan(wide, 0.99999, "at float32 the tower is the reference's")
+              + "\(cosine(vision, try input("vision_f32"))), the reference's own bf16 against its f32 \(towerFloor)")
 
         let positions = NFKMLXQwen3VL.ropePositionIds(inputIds: ids, imageTokenId: editor.imageTokenId,
                                                       spatialMergeSize: editor.processor.mergeSize) { _ in images[0].grid }
@@ -462,6 +463,14 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
         let gridValues = try input(edit, "grid").asArray(Int32.self).map(Int.init)
         let grid = (t: gridValues[0], h: gridValues[1], w: gridValues[2])
         let pixels = try input(edit, "pixel_values").asType(.bfloat16)
+        do {
+            let wideTower = NFKMLXQwen3VLVisionNet(configuration)
+            try NFKMLXQwen3VL.loadVisionWeights(into: wideTower, directoryURL: directory, dtype: .float32)
+            let wide = cosine(wideTower(try input(edit, "pixel_values"), grid: grid).output, try input(edit, "vision_f32"))
+            print("VALIDATION|SEAM flux3-pup-tower float32 tower against f32 \(wide)")
+            XCTAssertGreaterThan(wide, 0.99999, "at float32 the tower is the reference's")
+        }
+        NFKMLXGPU.clearCache()
 
         let patches = tower.patchEmbed(pixels)
         print("VALIDATION|SEAM flux3-pup-tower patches \(cosine(patches, try input(blocks, "patches"))) "
