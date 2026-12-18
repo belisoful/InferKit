@@ -287,6 +287,13 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   each 4- or 8-bit weight once for every row. MLX's own product runs a pass per row on those GPUs.
   Qwen3-14B at 8 bits verifies 4 tokens in 1.38 decode steps instead of 1.92, and EAGLE-3 with three
   proposals decodes at 1.26× to 1.57× the plain rate instead of 0.97× to 1.20×.
+- `NFKMLXEagle3Draft.fineTune` trains an EAGLE-3 draft against its target with the speculators recipe:
+  three unrolled proposals per sequence, scored by the forward KL to the target's own distribution, under
+  Muon and AdamW. `save(to:)` writes a release that the draft factories read, and
+  `network(configurationJSON:target:draftVocabulary:)` starts a new draft for a decoder.
+- `NFKMLXMuon` is torch's Muon: decoupled weight decay and the AdamW-matched rate.
+- A draft release that leaves out `embed_tokens` loads. The loader shared the target's embedding before
+  applying the release's weights and refused the release as incomplete.
 
 #### Qwen-Image 2.1 streams its transformer's blocks and its Qwen3-VL text encoder's layers, so it fits a 32 GB Mac
 

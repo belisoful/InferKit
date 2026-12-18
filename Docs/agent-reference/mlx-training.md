@@ -626,6 +626,14 @@ counts below are the ledger's, over its 169 rows.
   through `network(weightsURL:configuration:)`; `backend(network:directoryURL:)` (dense, hybrid) and
   `NFKMLXGemma3.backend(model:)` over `model(decoder:directoryURL:)` serve the adapted decoder with its
   release's tokenizer and template.
+- `NFKMLXEagle3Training` — an EAGLE-3 draft trained against its frozen target with speculators 0.10.0's
+  recipe: three unrolled steps scored by the forward KL to the target's draft-vocabulary distribution,
+  `torch.optim.Muon` over the matrices and AdamW over the norms. The target runs inside each step, so the
+  supervision costs one target forward per example and is not stored. Measured against speculators'
+  `Eagle3DraftModel` (`run_reference.py eagle3_loss`, loss 1.5056667 vs 1.5056664, gradients within
+  relative 1.62e-6) and torch's Muon (`muon_steps`, relative 1.43e-6). The round trip saves a speculators
+  release and reloads it through `NFKMLXEagle3Draft.load(directoryURL:precision:target:)`, the loader
+  behind `draftDirectoryURL:` and `NFKModelLoadOptionDraftModel`.
 - `NFKMLXLoRA` / `NFKMLXLoRALinear` — low-rank adaptation, for the models with no small head to train
   (CLIP, Whisper: adapting them means reaching into the attention blocks, and doing that fully needs
   optimizer state proportional to the whole model). `NFKMLXLoRALinear` **subclasses `Linear`**, which is

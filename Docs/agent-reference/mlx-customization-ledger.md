@@ -292,7 +292,7 @@ largest size this machine holds at float32.
 | `NFKMLXHybridLanguage` | ships at 2B and 4B, offline at 27B | LoRA | public | The `labels=` loss of `Qwen3_5ForCausalLM` within 1e-5. LoRA on Open-Jev's released target set, attention and recurrence projections. Qwen3.8-27B is ~54 GB. |
 | `NFKMLXGemma2Net` | trainable at 2B, offline at 9B and 27B | LoRA | public | The 2B release runs at float32 in the entry's own layer probe. |
 | `NFKMLXLanguage` (mixture of experts) | offline | — | public | LoRA adapts `Linear` only and never the expert switch layers. gpt-oss's experts stay MXFP4-packed at load. |
-| `NFKMLXEagle3Draft` (EAGLE-3 draft) | trainable | full | — | The speculators release ships its training code: the draft trains against a frozen target's states and logits over several chained steps. No recipe is built; the draft's entry is in `mlx-models-language.md`. |
+| `NFKMLXEagle3Draft` (EAGLE-3 draft) | ships | full | public | speculators 0.10.0's three-step `kl_div` objective against a frozen target (loss 1.5056667 vs 1.5056664, gradients within relative 1.62e-6); `torch.optim.Muon` within relative 1.43e-6. The embedding and `lm_head` stay frozen; `save(to:)` writes a release the draft factories read. |
 | `NFKMLXQwen4Exp` | offline | — | public | The smallest release is 180B. Its n-gram table alone is 51 billion parameters. |
 | `NFKMLXDeepSeek` | offline | — | internal | Four-bit routed experts and fp8 attention. A gradient needs 510 GB dequantized first. |
 | `NFKMLXMamba` | offline | — | public | The smallest release is Codestral-Mamba-7B, which does not fit float32 here. |

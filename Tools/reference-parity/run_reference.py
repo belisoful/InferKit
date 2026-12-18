@@ -41296,5 +41296,110 @@ CHECKPOINT_MODELS["qwen3tts_release"] = run_qwen3tts_release
 CHECKPOINT_MODELS["qwen3tts_codec"] = run_qwen3tts_codec
 
 
+def run_eagle3_loss(image, checkpoint):
+    """The EAGLE-3 draft's fine-tune objective from speculators' own `Eagle3DraftModel` (0.10.0): a tiny
+    two-layer Llama draft over a 512-token target vocabulary scoring 256 of its tokens, unrolled over its
+    default three training steps with eager attention and the eager `kl_div` loss.
+
+    The batch is shifted as speculators' `shift_batch` shifts it, so the record holds the unshifted tokens,
+    auxiliary states, and loss mask, and the target's logits over the draft vocabulary at positions 1
+    through T - 1 (`verifier_lm_head(verifier_norm(.))`, as the model forms them). `output` is the model's
+    summed loss divided by the T - 1 draft positions, the trainer's per-row normalization for a row holding
+    this sequence alone. `w::` holds the draft's weights under its own keys and `g::` the gradient of that
+    loss for every trained parameter. Runs under the speculators oracle interpreter. `checkpoint` unused."""
+    import torch
+    from transformers import LlamaConfig
+    from speculators.losses import resolve_loss_config
+    from speculators.models.eagle3 import Eagle3DraftModel, Eagle3SpeculatorConfig
+
+    hidden, vocab, draft_vocab, layers, length, prompt_length = 64, 512, 256, 2, 13, 4
+    layer_config = LlamaConfig(
+        vocab_size=vocab, hidden_size=hidden, intermediate_size=128, num_hidden_layers=layers,
+        num_attention_heads=4, num_key_value_heads=2, head_dim=16, rms_norm_eps=1e-6,
+        rope_parameters={"rope_type": "default", "rope_theta": 10000.0}, max_position_embeddings=64)
+    layer_config._attn_implementation = "eager"
+    config = Eagle3SpeculatorConfig(
+        transformer_layer_config=layer_config, draft_vocab_size=draft_vocab, norm_before_residual=True,
+        eagle_aux_hidden_state_layer_ids=[0, 1, 2], target_hidden_size=hidden)
+    torch.manual_seed(53)
+    model = Eagle3DraftModel(config).float()
+    with torch.no_grad():
+        for _, parameter in sorted(model.named_parameters()):
+            if parameter.ndim == 1:
+                parameter.copy_(1 + 0.1 * torch.randn(parameter.shape))
+            else:
+                parameter.copy_(0.1 * torch.randn(parameter.shape))
+    draft_ids = torch.randperm(vocab)[:draft_vocab].sort().values
+    t2d = torch.zeros(vocab, dtype=torch.bool)
+    t2d[draft_ids] = True
+    model.load_vocab_mappings(t2d, draft_ids - torch.arange(draft_vocab))
+
+    tokens = torch.randint(0, vocab, (length,))
+    states = torch.randn(length, 3 * hidden)
+    last = torch.randn(length, hidden)
+    mask = (torch.arange(length) >= prompt_length).float()
+    shifted = length - 1
+    model.train()
+    _, loss, _ = model(
+        hidden_states=states[:-1].unsqueeze(0), input_ids=tokens[1:].unsqueeze(0),
+        document_ids=torch.zeros(1, shifted, dtype=torch.long), loss_mask=mask[1:].bool().unsqueeze(0),
+        position_ids=(torch.arange(length)[1:] + 1).unsqueeze(0), verifier_last_hidden_states=last[1:].unsqueeze(0),
+        ttt_steps=3, ttt_step_loss_decay=1.0, loss_config=resolve_loss_config("kl_div", "eager"))
+    normalized = loss / shifted
+    normalized.backward()
+    with torch.no_grad():
+        target_logits = model.verifier_lm_head(model.verifier_norm(last[1:]))
+    extra = {
+        "tokens": tokens.to(torch.int32).contiguous(),
+        "states": states.contiguous(),
+        "target_logits": target_logits.float().contiguous(),
+        "loss_mask": mask[1:].contiguous(),
+        "draft_vocabulary": draft_ids.to(torch.int32).contiguous(),
+        "draft_layers": torch.tensor([layers], dtype=torch.int32),
+        "embed_tokens": model.embed_tokens.weight.detach().float().contiguous(),
+    }
+    for name, parameter in model.named_parameters():
+        if name.startswith(("embed_tokens", "verifier_")):
+            continue
+        extra[f"w::{name}"] = parameter.detach().float().clone().contiguous()
+        if parameter.requires_grad and parameter.grad is not None:
+            extra[f"g::{name}"] = parameter.grad.detach().float().clone().contiguous()
+    print("eagle3_loss", float(normalized.detach()), "gradients", sorted(k[3:] for k in extra if k.startswith("g::")))
+    globals()["_extra"] = extra
+    return torch.tensor([float(normalized.detach())], dtype=torch.float32)
+
+
+def run_muon_steps(image, checkpoint):
+    """`torch.optim.Muon` (torch >= 2.9) over four steps of seeded gradients on a wide and a tall matrix,
+    with momentum 0.95, Nesterov, weight decay 0.1, and learning rate 0.02, under each rate adjustment
+    speculators and the original Muon use: `original` and `match_rms_adamw`. Records `<shape>.weight`,
+    `<shape>.gradients` `[steps, rows, columns]`, and the matrix after each step as
+    `<shape>.<adjustment>.<step>`. Runs under the flux3 oracle interpreter. `checkpoint` unused."""
+    import torch
+
+    torch.manual_seed(59)
+    steps = 4
+    extra = {}
+    for shape, (rows, columns) in (("wide", (24, 40)), ("tall", (40, 24))):
+        weight = 0.1 * torch.randn(rows, columns)
+        gradients = torch.randn(steps, rows, columns)
+        extra[f"{shape}.weight"] = weight.clone()
+        extra[f"{shape}.gradients"] = gradients.clone()
+        for adjustment in ("original", "match_rms_adamw"):
+            parameter = torch.nn.Parameter(weight.clone())
+            optimizer = torch.optim.Muon([parameter], lr=0.02, weight_decay=0.1, momentum=0.95, nesterov=True,
+                                         adjust_lr_fn=adjustment)
+            for step in range(steps):
+                parameter.grad = gradients[step].clone()
+                optimizer.step()
+                extra[f"{shape}.{adjustment}.{step}"] = parameter.detach().clone()
+    globals()["_extra"] = {key: value.contiguous() for key, value in extra.items()}
+    return extra[f"wide.match_rms_adamw.{steps - 1}"].clone()
+
+
+CHECKPOINT_MODELS["eagle3_loss"] = run_eagle3_loss
+CHECKPOINT_MODELS["muon_steps"] = run_muon_steps
+
+
 if __name__ == "__main__":
     sys.exit(main())

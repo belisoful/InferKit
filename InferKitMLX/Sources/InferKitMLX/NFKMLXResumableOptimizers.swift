@@ -244,3 +244,104 @@ public final class NFKMLXSGD: NFKMLXResumableOptimizer, NFKMLXRateScheduled {
         velocities = try restoredSlots(stateArrays, slots: ["velocity"]).mapValues { $0[0] }
     }
 }
+
+/// `torch.optim.Muon`: Nesterov momentum on each matrix's gradient, orthogonalized by Newton–Schulz steps in
+/// bfloat16, with the weight decay applied to the parameter at the base rate and the update at a rate the
+/// matrix's shape adjusts. Every parameter it updates is two-dimensional.
+///
+/// @discussion mlx-swift's `Muon` adds the weight decay to the gradient before the momentum, orthogonalizes
+/// in the gradient's own type, and always scales the rate by `√max(1, rows / columns)`. This type follows
+/// PyTorch 2.9 and later in all three, which is what a recipe porting a `torch.optim.Muon` run needs.
+///
+/// Introduced in InferKit 0.4.0.
+public final class NFKMLXMuon: NFKMLXResumableOptimizer, NFKMLXRateScheduled {
+
+    /// How the rate scales with a matrix's shape `[rows, columns]`, torch's `adjust_lr_fn`.
+    public enum RateAdjustment: Sendable {
+        /// `√max(1, rows / columns)`, torch's default.
+        case original
+        /// `0.2 · √max(rows, columns)`, which matches the update's root mean square to AdamW's.
+        case matchRMSAdamW
+        /// `√(rows / columns)`.
+        case spectralUnclamped
+    }
+
+    public var learningRate: Float
+    public let momentum: Float
+    public let weightDecay: Float
+    public let nesterov: Bool
+    public let coefficients: (Float, Float, Float)
+    public let eps: Float
+    public let newtonSchulzSteps: Int
+    public let rateAdjustment: RateAdjustment
+
+    private var buffers = [String: MLXArray]()
+
+    public init(learningRate: Float = 1e-3, momentum: Float = 0.95, weightDecay: Float = 0.1, nesterov: Bool = true,
+                coefficients: (Float, Float, Float) = (3.4445, -4.775, 2.0315), eps: Float = 1e-7,
+                newtonSchulzSteps: Int = 5, rateAdjustment: RateAdjustment = .original) {
+        self.learningRate = learningRate
+        self.momentum = momentum
+        self.weightDecay = weightDecay
+        self.nesterov = nesterov
+        self.coefficients = coefficients
+        self.eps = eps
+        self.newtonSchulzSteps = newtonSchulzSteps
+        self.rateAdjustment = rateAdjustment
+    }
+
+    public func update(model: Module, gradients: ModuleParameters) {
+        let parameters = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        var updated = [(String, MLXArray)]()
+        for (key, gradient) in gradients.flattened() {
+            guard let parameter = parameters[key] else { continue }
+            precondition(parameter.ndim == 2, "Muon updates matrices; \(key) has \(parameter.ndim) dimensions")
+            let previous = buffers[key] ?? MLXArray.zeros(like: parameter)
+            let buffer = previous + (gradient - previous) * (1 - momentum)
+            buffers[key] = buffer
+            let direction = nesterov ? gradient + (buffer - gradient) * momentum : buffer
+            let orthogonal = orthogonalized(direction).asType(parameter.dtype)
+            let decayed = parameter * (1 - learningRate * weightDecay)
+            updated.append((key, decayed - adjustedRate(rows: parameter.dim(0), columns: parameter.dim(1)) * orthogonal))
+        }
+        model.update(parameters: ModuleParameters.unflattened(updated))
+    }
+
+    /// The rate an update to a `[rows, columns]` matrix takes.
+    func adjustedRate(rows: Int, columns: Int) -> Float {
+        let (a, b) = (Float(rows), Float(columns))
+        switch rateAdjustment {
+        case .original: return learningRate * Swift.max(1, a / b).squareRoot()
+        case .matchRMSAdamW: return learningRate * 0.2 * Swift.max(a, b).squareRoot()
+        case .spectralUnclamped: return learningRate * (a / b).squareRoot()
+        }
+    }
+
+    /// The quintic Newton–Schulz iteration over `matrix` in bfloat16, on its wide orientation, after dividing
+    /// by its Frobenius norm (at least `eps`).
+    func orthogonalized(_ matrix: MLXArray) -> MLXArray {
+        let (a, b, c) = coefficients
+        let tall = matrix.dim(0) > matrix.dim(1)
+        var x = (tall ? matrix.transposed() : matrix).asType(.bfloat16)
+        let norm = MLX.sqrt(x.asType(.float32).square().sum()).asType(.bfloat16)
+        x = x / MLX.maximum(norm, MLXArray(eps).asType(.bfloat16))
+        for _ in 0 ..< newtonSchulzSteps {
+            let gram = matmul(x, x.transposed())
+            let update = addMM(gram, gram, gram, alpha: c, beta: b)
+            x = addMM(x, update, x, alpha: 1, beta: a)
+        }
+        return tall ? x.transposed() : x
+    }
+
+    public func innerState() -> [MLXArray] {
+        Array(buffers.values)
+    }
+
+    public func stateArrays() -> [String: MLXArray] {
+        Dictionary(uniqueKeysWithValues: buffers.map { ("\($0.key).momentum_buffer", $0.value) })
+    }
+
+    public func restore(stateArrays: [String: MLXArray]) throws {
+        buffers = try restoredSlots(stateArrays, slots: ["momentum_buffer"]).mapValues { $0[0] }
+    }
+}

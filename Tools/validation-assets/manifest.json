@@ -7437,7 +7437,8 @@
         "flux3_base_real",
         "flux3_real_truncated",
         "flux3_text_real",
-        "flux2_vae_real"
+        "flux2_vae_real",
+        "muon_steps"
       ]
     },
     "wantrain_diffsynth": {
@@ -7461,6 +7462,14 @@
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/wantrain-musubivenv && git clone https://github.com/kohya-ss/musubi-tuner $IK_MUSUBI_SRC && git -C $IK_MUSUBI_SRC checkout f8a1b03 && ~/.inferkit-validation/wantrain-musubivenv/bin/pip install torch==2.15.0 torchvision==0.29.2 diffusers==0.40.0 transformers==5.17.0 accelerate==1.15.0 && ~/.inferkit-validation/wantrain-musubivenv/bin/pip install --no-deps -e $IK_MUSUBI_SRC",
       "modes": [
         "wan_lora_musubi"
+      ]
+    },
+    "speculators": {
+      "interpreter": "~/.inferkit-validation/speculatorsvenv/bin/python",
+      "why": "The EAGLE-3 draft's training objective from vllm-project/speculators 0.10.0 (Apache-2.0), which requires Python 3.11 or later, torch 2.9 to 2.15, and transformers 5.0 to 5.27. Its attention module imports flex attention at load; the oracle runs the eager attention and the eager kl_div loss, so no Triton kernel runs.",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/speculatorsvenv && ~/.inferkit-validation/speculatorsvenv/bin/pip install speculators==0.10.0 torch==2.15.0 transformers==5.22.1 safetensors pillow",
+      "modes": [
+        "eagle3_loss"
       ]
     }
   },
@@ -9009,6 +9018,8 @@
     {"key": "IK_PARITY_NEMOTRON_ASR_STREAMING_LOSS", "record": "records/nemotron-asr-streaming-loss-release.safetensors", "environment": "nemo", "command": "nemotron_asr_streaming_loss (NeMo's RNNTLoss with the numba kernel at the release's FastEmit 0.005 and mean_volume, and RNNTLossPytorch, over fixed logits: each utterance's negative log-likelihood, the loss, and its gradient)"},
     {"key": "IK_PARITY_FLUX3_LORA", "record": "records/flux3_lora.safetensors", "environment": "flux3", "command": "flux3_lora (IK_FLUX3_TRAINER at diffusers' train_dreambooth_lora_flux3_klein.py, sha256 89cc2ff1: a tiny base Flux3Transformer2DModel under the trainer's LoraConfig at rank 2, alpha 4, Gaussian, its up projections drawn at 0.1; the trainer's step on a batch of two; sampler.* 64 draws and the table; each adapter's gradient; the file save_lora_weights writes with _collate_lora_metadata; the adapted prediction)"},
     {"key": "IK_PARITY_NEMOTRON_ASR_TOKENIZER", "record": "records/nemotron-asr-tokenizer.safetensors", "environment": "nemo", "command": "nemotron_asr_tokenizer --checkpoint $IK_VAL_NEMOTRON_ASR_STREAMING (29 transcripts: their UTF-8 bytes, tokenizers' tokenizer.json ids and normalized text, and NeMo's SentencePieceTokenizer ids from the .nemo's tokenizer.model beside the release)"},
-    {"key": "IK_PARITY_QWEN3TTS_LOSS", "record": "records/qwen3tts-loss.safetensors", "environment": "llm", "command": "qwen3tts_loss --checkpoint $IK_QWEN3TTS_SRC (the tiny Base model of `qwen3tts`, one utterance collated by the reference's finetuning/dataset.py, the objective as sft_12hz.py intends it, and the shipped script's loss as the control)"}
+    {"key": "IK_PARITY_QWEN3TTS_LOSS", "record": "records/qwen3tts-loss.safetensors", "environment": "llm", "command": "qwen3tts_loss --checkpoint $IK_QWEN3TTS_SRC (the tiny Base model of `qwen3tts`, one utterance collated by the reference's finetuning/dataset.py, the objective as sft_12hz.py intends it, and the shipped script's loss as the control)"},
+    {"key": "IK_PARITY_EAGLE3_LOSS", "record": "records/eagle3-loss.safetensors", "environment": "speculators", "command": "eagle3_loss --checkpoint /tmp (speculators' Eagle3DraftModel forward over a tiny two-layer Llama draft, three unrolled steps, eager attention and the eager kl_div loss: the unshifted tokens, states, and loss mask, the target's draft-vocabulary logits, the summed loss over the draft positions, and the gradient of every trained parameter)"},
+    {"key": "IK_PARITY_MUON_STEPS", "record": "records/muon-steps.safetensors", "environment": "flux3", "command": "muon_steps --checkpoint /tmp (torch.optim.Muon over four seeded gradients on a 24x40 and a 40x24 matrix at lr 0.02, momentum 0.95, Nesterov, weight decay 0.1, under the original and match_rms_adamw rate adjustments)"}
   ]
 }

@@ -1005,7 +1005,32 @@ final class NFKLMAttention: Module {
     func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXKeyValueCache?,
                         layer: Int, rope multimodalRope: (cos: MLXArray, sin: MLXArray)? = nil,
                         maskIsCausal: Bool = false) -> MLXArray {
-        let (batch, length, _) = (x.shape[0], x.shape[1], x.shape[2])
+        let (batch, length) = (x.dim(0), x.dim(1))
+        let offset = cache?.offset ?? 0
+        let projected = rotatedProjections(x, offset: offset, rope: multimodalRope)
+        let queries = projected.queries
+        var (keys, values) = (projected.keys, projected.values)
+
+        if let cache {
+            (keys, values) = cache.update(layer: layer, keys: keys, values: values)
+        }
+
+        let attention: MLXArray
+        if sinks != nil || slidingWindow.map({ offset + length > $0 }) == true {
+            attention = explicitAttention(queries: queries, keys: keys, values: values, mask: mask,
+                                          offset: offset, length: length)
+        } else {
+            attention = attended(queries: queries, keys: keys, values: values, mask: mask, causal: maskIsCausal)
+        }
+        return outputProjection.decoderProduct(attention.transposed(0, 2, 1, 3)
+            .reshaped([batch, length, heads * headDimensions]))
+    }
+
+    /// The queries, keys, and values of `x` at the positions from `offset`, each
+    /// `[batch, heads, length, headDimensions]`, after the per-head norms and the rotary embedding.
+    func rotatedProjections(_ x: MLXArray, offset: Int, rope multimodalRope: (cos: MLXArray, sin: MLXArray)? = nil)
+        -> (queries: MLXArray, keys: MLXArray, values: MLXArray) {
+        let (batch, length) = (x.dim(0), x.dim(1))
 
         var queries = queryProjection.decoderProduct(x).reshaped([batch, length, heads, headDimensions])
         var keys = keyProjection.decoderProduct(x).reshaped([batch, length, keyValueHeads, headDimensions])
@@ -1020,7 +1045,6 @@ final class NFKLMAttention: Module {
         keys = keys.transposed(0, 2, 1, 3)
         values = values.transposed(0, 2, 1, 3)
 
-        let offset = cache?.offset ?? 0
         if let multimodalRope {
             // A vision-language model supplies per-position 3-D rotary tables (M-RoPE); the rotation is
             // the ordinary rotate-half, only the cosines and sines differ from the 1-D case. The head
@@ -1038,20 +1062,7 @@ final class NFKLMAttention: Module {
         // Hunyuan normalizes each head after the rotary embedding, so the cache holds normalized keys.
         if let rotatedQueryNorm { queries = rotatedQueryNorm(queries) }
         if let rotatedKeyNorm { keys = rotatedKeyNorm(keys) }
-
-        if let cache {
-            (keys, values) = cache.update(layer: layer, keys: keys, values: values)
-        }
-
-        let attention: MLXArray
-        if sinks != nil || slidingWindow.map({ offset + length > $0 }) == true {
-            attention = explicitAttention(queries: queries, keys: keys, values: values, mask: mask,
-                                          offset: offset, length: length)
-        } else {
-            attention = attended(queries: queries, keys: keys, values: values, mask: mask, causal: maskIsCausal)
-        }
-        return outputProjection.decoderProduct(attention.transposed(0, 2, 1, 3)
-            .reshaped([batch, length, heads * headDimensions]))
+        return (queries, keys, values)
     }
 
     /// Full attention under the layer's placement. `mask` is nil for a single query. Where `causal` states
@@ -1490,8 +1501,15 @@ final class NFKLMBlock: Module {
 
     func callAsFunction(_ x: MLXArray, mask: MLXArray?, cache: NFKMLXKeyValueCache?,
                         layer: Int, rope: (cos: MLXArray, sin: MLXArray)? = nil, maskIsCausal: Bool = false) -> MLXArray {
-        let attended = x + attention(attentionNorm(x), mask: mask, cache: cache, layer: layer, rope: rope,
-                                     maskIsCausal: maskIsCausal)
+        callAsFunction(x) { attention, normalized in
+            attention(normalized, mask: mask, cache: cache, layer: layer, rope: rope, maskIsCausal: maskIsCausal)
+        }
+    }
+
+    /// The block with `attend` computing its attention over the normalized input, as a pass with its own
+    /// key arrangement needs.
+    func callAsFunction(_ x: MLXArray, attend: (NFKLMAttention, MLXArray) -> MLXArray) -> MLXArray {
+        let attended = x + attend(attention, attentionNorm(x))
         return attended + feedForward(feedForwardNorm(attended))
     }
 }

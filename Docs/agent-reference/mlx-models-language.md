@@ -372,7 +372,34 @@ attention and feed-forward.
     1.26× and 1.57×; two proposals 1.38× and 1.56×, four 1.24× and 1.43×, six 0.91× and 1.25×. A draft
     opening pass costs 0.19 of a step and a chained step 0.071. Acceptance is 2.05 and 2.67 tokens a
     round at three proposals.
-  - The draft is trainable (the speculators release ships its training code); its recipe is not built.
+  - Training (`NFKMLXEagle3Training.swift`, 2026-12-17), ported from speculators 0.10.0's
+    `Eagle3DraftModel.forward` and its trainer. `unrolledLogits(tokens:states:steps:)` runs the draft over
+    one scored sequence for three steps: draft position i reads the state of position i and, at step s, the
+    token at i + 1 + s (0 past the end). Step 0 reads `fc` of the target states and each later step the
+    state step s − 1 carried out of position i, so a step-s query attends causally over step 0's keys and to
+    its own position's key at steps 1 through s, the key set of a chained proposal s deep. The tests pin
+    step 0 to the draft's own pass and step s to a chained proposal (relative 1e-5).
+    `NFKMLXEagle3Objective` is the eager `kl_div` loss: `KL(p_target ‖ p_draft)` per position in float32
+    over the draft vocabulary, the target's distribution taken from its own logits at positions 1 through
+    T − 1, masked over the prompt, weighted `γ^s` (γ = 1), summed, and divided by the T − 1 draft
+    positions, which is the trainer's per-row normalization for a row holding one sequence.
+  - `fineTune` trains `fc`, the norms, and the layers (`.reference`) or the layers alone; the embedding,
+    shared with the target, and `lm_head`, a copy of the target's rows, stay frozen. The reference
+    optimizers are `torch.optim.Muon` over every matrix (`NFKMLXMuon`, momentum 0.95, Nesterov, weight
+    decay 0.1, rate scaled `0.2 · √max(A, B)`) and AdamW (weight decay 0.01) over the norms, both at 1e-3,
+    under a linear warm-up over the first hundredth of the steps and a linear decay to zero, with the
+    gradient norm clipped at 1. mlx-swift's `Muon` folds weight decay into the gradient and scales the
+    rate only by the original rule, so `NFKMLXMuon` follows torch: bf16 Newton–Schulz, decoupled decay at
+    the unscaled rate. `save(to:dtype:)` writes the speculators layout (`layers.0.*` or `midlayer.*` as the
+    release stored it, `d2t`, `t2d`) without the shared embedding; `network(configurationJSON:target:draftVocabulary:)`
+    starts a draft from a `config.json`, and `draftVocabulary(tokenCounts:size:)` picks the vocabulary as
+    speculators does (most frequent first, a tie to the lower id, padded with the lowest unused ids).
+  - Measurement: `run_reference.py eagle3_loss` (speculators 0.10.0, tiny two-layer Llama draft, eager
+    attention, eager `kl_div`), record `IK_PARITY_EAGLE3_LOSS`: loss 1.5056667 vs 1.5056664 on identical
+    states and target logits; the 21 trained gradients within relative 1.62e-6 (worst
+    `layers.0.input_layernorm`), every cosine 0.9999999 or above. `run_reference.py muon_steps` (torch
+    2.15's `torch.optim.Muon`, four steps on a 24×40 and a 40×24 matrix, both rate rules), record
+    `IK_PARITY_MUON_STEPS`: the accumulated change within relative 1.43e-6 of torch's at every step.
   **The routed feed-forward** (`NFKLMMixtureFeedForward`: a router `gate`, experts stacked as one
   `[E, out, in]` tensor per projection in `NFKLMSwitchLinear`, dispatched through `gatherMM` /
   `gatherQuantizedMM`; `NFKLMQuantizedSwitchLinear` conforms to `Quantized` so `save` records it and

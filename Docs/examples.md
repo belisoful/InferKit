@@ -6313,6 +6313,28 @@ the adapted decoder through `NFKMLXGemma3.backend(model:)` over
 `NFKMLXGemma3.model(decoder:directoryURL:)`. `precision: .bfloat16` computes the passes in bfloat16 and
 is off by default.
 
+### Training an EAGLE-3 draft for your decoder
+
+An EAGLE-3 draft proposes a dense decoder's next tokens from that decoder's own hidden states.
+`NFKMLXEagle3Draft.fineTune` trains one against its target with speculators' recipe: each step runs the
+target over an example, and the draft unrolls three chained proposals over it, scored against the
+target's own next-token distribution. An example is a prompt's ids followed by a reply and the count of
+the prompt's tokens, which are not scored. Replies the target generated itself teach the draft what the
+target says. The target and the embedding it shares stay frozen.
+
+```swift
+let target = try NFKMLXLanguage.network(directoryURL: releaseDirectory)
+var draft = try NFKMLXEagle3Draft.load(directoryURL: draftRelease, precision: .float32, target: target)
+// or a new draft: the tokens the examples use most become its vocabulary
+draft = try NFKMLXEagle3Draft.network(configurationJSON: draftConfigJSON, target: target,
+                                      draftVocabulary: NFKMLXEagle3Draft.draftVocabulary(tokenCounts: counts, size: 32_000))
+try NFKMLXEagle3Draft.fineTune(draft, target: target, examples: { examples[$0 % examples.count] }, steps: 2_000)
+try draft.save(to: tunedDraft)              // a release that draftDirectoryURL: and the draft load option read
+```
+
+The optimizer is the reference's: Muon over the draft's matrices and AdamW over its norms at 1e-3, with
+a linear warm-up over the first hundredth of the steps and a linear decay to zero.
+
 ### Adapting a decision model to your own decisions
 
 Laya's own README says the base checkpoints are near chance on a new decision task and that the

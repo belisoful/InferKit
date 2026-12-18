@@ -43,6 +43,19 @@ enum NFKMLXReferenceOptimizers {
                        filters: [{ key, _ in exempt(key) }])
     }
 
+    /// speculators' optimizer pair: `torch.optim.Muon` over every trainable matrix (two dimensions, each
+    /// above one) whose path names no part in `adamWParts`, and `torch.optim.AdamW` over the rest. Both
+    /// take `learningRate`; Muon scales it to match AdamW's update size.
+    static func muonAdamW(learningRate: Float, weightDecay: Float, muonWeightDecay: Float,
+                          adamWParts: [String]) -> Optimizer {
+        let muon = NFKMLXMuon(learningRate: learningRate, weightDecay: muonWeightDecay, rateAdjustment: .matchRMSAdamW)
+        return MultiOptimizer(optimizers: [muon, adamW(learningRate: learningRate, weightDecay: weightDecay)],
+                              filters: [{ key, gradient in
+                                  gradient.ndim == 2 && Swift.min(gradient.dim(0), gradient.dim(1)) > 1
+                                      && !adamWParts.contains { key.contains($0) }
+                              }])
+    }
+
     /// `torch.optim.AdamW` over two parameter groups: `weightDecay` on every parameter the predicate
     /// does not exempt, none on the ones it does.
     static func adamW(learningRate: Float, weightDecay: Float,

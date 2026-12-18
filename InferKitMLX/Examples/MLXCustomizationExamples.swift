@@ -899,6 +899,50 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertLessThan(abs(net(input) - reloaded(input)).max().item(Float.self), 1e-4, "the merged checkpoint reloads")
     }
 
+    // Docs/examples.md: Training an EAGLE-3 draft for your decoder
+    func testExampleTrainingAnEagle3DraftForADecoder() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("eagle3-example-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // A release directory gives NFKMLXLanguage.network(directoryURL:) the real target; a tiny random net
+        // stands in here. Each example is a prompt's ids followed by the reply the target gave it.
+        let config = NFKMLXLanguageConfiguration(hiddenSize: 64, layerCount: 4, headCount: 4, keyValueHeadCount: 2,
+                                                 headDimensions: 16, intermediateSize: 96, vocabularySize: 128)
+        let target = try NFKMLXLanguage.network(weightsURL: nil, configuration: config)
+        let conversations: [(prompt: [Int32], reply: [Int32])] = [([3, 17, 42], [99, 7, 61, 5]), ([8, 6], [5, 4, 3, 2])]
+        var counts = [Int: Int]()
+        for turn in conversations {
+            for id in turn.prompt + turn.reply {
+                counts[Int(id), default: 0] += 1
+            }
+        }
+        let draftConfig: [String: Any] = [
+            "architectures": ["Eagle3Speculator"], "speculators_model_type": "eagle3", "norm_before_residual": true,
+            "transformer_layer_config": [
+                "model_type": "llama", "hidden_size": 64, "num_hidden_layers": 1, "num_attention_heads": 4,
+                "num_key_value_heads": 2, "head_dim": 16, "intermediate_size": 96, "vocab_size": 128,
+            ] as [String: Any],
+        ]
+        let draft = try NFKMLXEagle3Draft.network(
+            configurationJSON: JSONSerialization.data(withJSONObject: draftConfig), target: target,
+            draftVocabulary: NFKMLXEagle3Draft.draftVocabulary(tokenCounts: counts, size: 32))
+        let examples = conversations.map { (tokens: MLXArray($0.prompt + $0.reply), promptLength: $0.prompt.count) }
+        let history = try NFKMLXEagle3Draft.fineTune(draft, target: target, examples: { examples[$0 % examples.count] },
+                                                     steps: 4)
+        XCTAssertEqual(history.count, 4)
+
+        try draft.save(to: directory)
+        let reloaded = try NFKMLXEagle3Draft.load(directoryURL: directory, precision: .float32, target: target)
+        var options = NFKMLXGenerationOptions()
+        options.temperature = 0
+        options.maxTokens = 8
+        var report = NFKMLXSpeculativeReport()
+        let drafted = target.generate(prompt: [3, 17, 42], options: options, eagleDraft: reloaded, report: &report)
+        XCTAssertEqual(drafted, target.generate(prompt: [3, 17, 42], options: options), "a greedy drafted run is the target's")
+    }
+
     // Docs/examples.md: Retargeting a segmentation model to your own classes
     func testExampleSegmentationDataAndSamplerFeedTheTrainer() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

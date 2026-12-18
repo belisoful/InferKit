@@ -69,10 +69,19 @@ final class NFKEagle3FirstLayer: Module {
 
     func callAsFunction(embeddings: MLXArray, hidden: MLXArray, mask: MLXArray?,
                         cache: NFKMLXKeyValueCache) -> MLXArray {
+        callAsFunction(embeddings: embeddings, hidden: hidden) { attention, input in
+            attention(input, mask: mask, cache: cache, layer: 0, maskIsCausal: true)
+        }
+    }
+
+    /// The layer with `attend` computing its attention over the concatenated input, as a pass with its own
+    /// key arrangement needs.
+    func callAsFunction(embeddings: MLXArray, hidden: MLXArray,
+                        attend: (NFKLMAttention, MLXArray) -> MLXArray) -> MLXArray {
         let normalized = hiddenNorm(hidden)
         let residual = normBeforeResidual ? normalized : hidden
         let input = concatenated([embeddingNorm(embeddings), normalized], axis: -1)
-        let attended = residual + attention(input, mask: mask, cache: cache, layer: 0, maskIsCausal: true)
+        let attended = residual + attend(attention, input)
         return attended + feedForward(feedForwardNorm(attended))
     }
 }
@@ -119,6 +128,10 @@ public final class NFKMLXEagle3Draft: Module {
     let vocabulary: NFKEagle3VocabularyMap
     /// The target's embedding, which a release without its own reads in place of `embed_tokens`.
     var sharedEmbedding: Embedding?
+    /// The release's `config.json`, which ``save(to:dtype:)`` writes back.
+    var releaseConfiguration = Data()
+    /// The key prefix the release stores the first layer under: `layers.0.` or the EAGLE layout's `midlayer.`.
+    var firstLayerReleasePrefix = "layers.0."
 
     /// Builds a draft at `configuration` with an identity vocabulary map, or `targetIds` mapping each draft
     /// id to the target's. `ownsEmbedding` false leaves the embedding to the target's (``shareEmbedding(of:)``).
@@ -261,8 +274,12 @@ public extension NFKMLXEagle3Draft {
     static func load(directoryURL directory: URL, precision: NFKMLXWeightPrecision = .checkpoint,
                      target: NFKMLXLanguageNet? = nil) throws -> NFKMLXEagle3Draft {
         let configuration = try configuration(fromJSON: try configurationJSON(at: directory))
+        var storesMidlayer = false
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 remap: moduleKey(ofReleaseKey:))
+                                                                 remap: { key in
+            storesMidlayer = storesMidlayer || key.hasPrefix("midlayer.") || key.hasPrefix("model.midlayer.")
+            return moduleKey(ofReleaseKey: key)
+        })
         let offsets = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: .checkpoint,
                                                                   remap: { $0 == "d2t" ? $0 : nil })
         let ownsEmbedding = arrays.contains { $0.0 == "embed_tokens.weight" }
@@ -274,10 +291,13 @@ public extension NFKMLXEagle3Draft {
             zip(0..., offset.asType(.int64).asArray(Int64.self)).map { Int32($0 + Int($1)) }
         }
         let draft = NFKMLXEagle3Draft(configuration, targetIds: targetIds, ownsEmbedding: ownsEmbedding)
+        // The target's embedding is shared after the release's weights apply, which the release does not cover.
+        try NFKMLXWeights.apply(arrays, to: draft, verifyShapes: true)
         if let target, !ownsEmbedding {
             draft.shareEmbedding(of: target)
         }
-        try NFKMLXWeights.apply(arrays, to: draft, verifyShapes: true)
+        draft.releaseConfiguration = try Data(contentsOf: directory.appendingPathComponent("config.json"))
+        draft.firstLayerReleasePrefix = storesMidlayer ? "midlayer." : "layers.0."
         return draft
     }
 

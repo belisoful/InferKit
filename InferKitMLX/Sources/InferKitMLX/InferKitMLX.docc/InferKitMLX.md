@@ -904,6 +904,10 @@ The figures have three limits:
 - ``NFKMLXHybridLanguageNet``
 - ``NFKMLXGemma3Net``
 - ``NFKMLXCausalLanguageObjective``
+- ``NFKMLXEagle3Draft``
+- ``NFKMLXEagle3Objective``
+- ``NFKMLXEagle3Trainable``
+- ``NFKMLXMuon``
 - ``NFKMLXDemucsNet``
 - ``NFKMLXDenoiserObjective``
 - ``NFKMLXDenoiserAugmentation``
