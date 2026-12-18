@@ -86,12 +86,15 @@ enum NFKMLXOptionRegistrations {
 
     // MARK: - Names
 
+    /// The catalog's entries, built once for the registrations' many name lookups.
+    private static let catalogEntries = NFKMLXModelDescriptors.entries
+
     /// The registry names of the catalog entries in `families` that `include` accepts: each entry's own
     /// name and its variants' names.
     static func registryNames(families: Set<String>,
                               where include: (NFKMLXCatalogEntry) -> Bool = { _ in true }) -> [String] {
         var names = [String]()
-        for entry in NFKMLXModelDescriptors.entries where families.contains(entry.family) && include(entry) {
+        for entry in catalogEntries where families.contains(entry.family) && include(entry) {
             let variantNames = entry.variants.compactMap(\.registryName)
             for name in [entry.registryName ?? (variantNames.isEmpty ? entry.identifier : nil)].compactMap({ $0 })
                 + variantNames where !names.contains(name) {

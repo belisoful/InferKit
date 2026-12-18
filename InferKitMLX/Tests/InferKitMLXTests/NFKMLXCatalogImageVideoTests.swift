@@ -12,8 +12,10 @@ import InferKit
 
 final class NFKMLXCatalogImageVideoTests: XCTestCase {
 
+    private static let allEntries = NFKMLXCatalogImage.entries + NFKMLXCatalogVideo.entries
+
     private var entries: [NFKMLXCatalogEntry] {
-        NFKMLXCatalogImage.entries + NFKMLXCatalogVideo.entries
+        Self.allEntries
     }
 
     private func entry(_ name: String) -> NFKMLXCatalogEntry? {

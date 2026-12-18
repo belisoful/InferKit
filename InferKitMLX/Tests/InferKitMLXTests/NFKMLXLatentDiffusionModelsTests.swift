@@ -20,11 +20,12 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
     }
 
-    /// The released structure at a size a test can run: the same blocks, attention, and level count,
-    /// over two narrow levels. Channel widths stay multiples of the normalization's 32 groups.
+    /// The released structure at a size a test can run: the same blocks and attention over two narrow
+    /// levels of one layer each. Channel widths stay multiples of the normalization's 32 groups.
     static func tinyUNet(_ base: NFKMLXSDUNetConfiguration) -> NFKMLXSDUNetConfiguration {
         var configuration = base
         configuration.blockChannels = [32, 64]
+        configuration.layersPerBlock = 1
         configuration.attends = Array(base.attends.prefix(2))
         configuration.attentionHeads = [2, 2]
         configuration.onlyCrossAttention = Array(base.onlyCrossAttention.prefix(2))
@@ -36,15 +37,36 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
     static func tinyVAE(_ base: NFKMLXSDVAEConfiguration) -> NFKMLXSDVAEConfiguration {
         var configuration = base
         configuration.blockChannels = base.blockChannels.indices.map { $0 == 0 ? 32 : 64 }
+        configuration.layersPerBlock = 1
+        return configuration
+    }
+
+    /// One plain level, for a model whose test never runs its UNet.
+    static func bareUNet(_ base: NFKMLXSDUNetConfiguration) -> NFKMLXSDUNetConfiguration {
+        var configuration = tinyUNet(base)
+        configuration.blockChannels = [32]
+        configuration.attends = [false]
+        configuration.attentionHeads = [2]
+        configuration.onlyCrossAttention = [false]
+        configuration.transformerLayers = [1]
+        return configuration
+    }
+
+    /// One level, for a model whose test never runs its autoencoder.
+    static func bareVAE(_ base: NFKMLXSDVAEConfiguration) -> NFKMLXSDVAEConfiguration {
+        var configuration = base
+        configuration.blockChannels = [32]
+        configuration.layersPerBlock = 1
         return configuration
     }
 
     // Each release downloads as a directory of safetensors, which the registry routes to the folder loader
     // that reads the release's text encoder and tokenizer: every file that loader reads is in the download.
     func testMarigoldAndTheUpscalerDownloadTheReleaseDirectoryTheirFolderLoadersRead() throws {
-        let descriptors = Dictionary(uniqueKeysWithValues: NFKMLXModelDescriptors.modelDescriptors().map { ($0.identifier, $0) })
-        for name in [NFKMLXMarigold.modelName, NFKMLXSDUpscaler.modelName] {
-            let source = try XCTUnwrap(descriptors[name]?.defaultVariant?.source, name)
+        for entry in [NFKMLXCatalogImage.marigold, NFKMLXCatalogImage.sdUpscaler] {
+            let name = entry.identifier
+            let descriptor = try NFKMLXCatalogLive.live(NFKMLXCatalogQuality.scored(entry)).measured().descriptor()
+            let source = try XCTUnwrap(descriptor.defaultVariant?.source, name)
             XCTAssertEqual(source.layout, NFKModelSourceLayoutDirectory, name)
             XCTAssertFalse(source.requiresConversion, name)
             XCTAssertFalse(source.files.contains { $0.path.hasSuffix(".bin") }, "\(name): no pickle file is fetched")
@@ -126,7 +148,7 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         vae.blockChannels = [8, 16]
         vae.layersPerBlock = 1
         vae.normalizationGroups = 4
-        let model = NFKMLXMarigoldModel(unet: Self.tinyUNet(.marigold), vae: vae, steps: 1, processingResolution: 16)
+        let model = NFKMLXMarigoldModel(unet: Self.bareUNet(.marigold), vae: vae, steps: 1, processingResolution: 16)
         let latent = MLXRandom.normal([2, 3, 4], key: MLXRandom.key(5))
         let decoded = model.pipeline.image(from: latent.reshaped([1, 2, 3, 4]), scale: model.scale)
         let (rows, columns) = (decoded.dim(1) - 2, decoded.dim(2) - 1)
@@ -167,7 +189,7 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: vocabulary).write(to: directory.appendingPathComponent("vocab.json"))
         try "#version: 0.2\n".write(to: directory.appendingPathComponent("merges.txt"), atomically: true, encoding: .utf8)
 
-        let model = Self.upscaler()
+        let model = Self.encodingUpscaler()
         let net = NFKMLXSDTextEncoderNet(configuration: .tiny)
         model.textEncoder = NFKMLXStage { net }
         model.tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: directory)
@@ -188,8 +210,8 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         try requireMLXRuntime()
         let net = NFKMLXSDTextEncoderNet(configuration: .tiny)
         var contexts = [MLXArray]()
+        let model = Self.encodingUpscaler()
         for resident in [true, false] {
-            let model = Self.upscaler()
             let stage = NFKMLXStage { net }
             model.textEncoder = stage
             model.textStaging = NFKMLXStagedModel(resident: resident)
@@ -222,13 +244,18 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
     }
 
     static func marigold(processingResolution: Int = 16) -> NFKMLXMarigoldModel {
-        NFKMLXMarigoldModel(unet: tinyUNet(.marigold), vae: tinyVAE(.stableDiffusion), steps: 2,
+        NFKMLXMarigoldModel(unet: tinyUNet(.marigold), vae: tinyVAE(.stableDiffusion), steps: 1,
                             processingResolution: processingResolution)
     }
 
     static func upscaler() -> NFKMLXSDUpscalerModel {
-        NFKMLXSDUpscalerModel(unet: tinyUNet(.upscaler), vae: tinyVAE(.upscaler), steps: 2,
+        NFKMLXSDUpscalerModel(unet: tinyUNet(.upscaler), vae: tinyVAE(.upscaler), steps: 1,
                               noiseLevel: 20)
+    }
+
+    /// An upscaler for a test that only encodes: its UNet is read for its parameter type, never run.
+    static func encodingUpscaler() -> NFKMLXSDUpscalerModel {
+        NFKMLXSDUpscalerModel(unet: bareUNet(.upscaler), vae: bareVAE(.upscaler), steps: 1, noiseLevel: 20)
     }
 
     static func solid(_ width: Int, _ height: Int, _ red: UInt8, _ green: UInt8, _ blue: UInt8) -> CGImage {

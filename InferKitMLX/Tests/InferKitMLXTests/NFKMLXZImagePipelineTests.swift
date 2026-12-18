@@ -195,14 +195,14 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
     // staged one loads the text encoder once per image, both prompts together.
     func testStagingReleasesEachStageAndChangesNothing() throws {
         try requireMLXRuntime()
-        let tokenizer = try tokenizer()
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer(specials: ["<|im_start|>": 498, "<|im_end|>": 499])
         MLXRandom.seed(45)
         func captured(_ module: Module) -> [(String, MLXArray)] {
             let parameters = module.parameters().flattened()
             eval(parameters.map(\.1))
             return parameters
         }
-        let textConfiguration = textConfiguration(vocabulary: 151_936)
+        let textConfiguration = textConfiguration(vocabulary: 500)
         let decoderWeights = captured(NFKMLXLanguage.makeNet(textConfiguration))
         let transformerWeights = captured(NFKMLXZImageTransformerNet(.tiny))
         let vaeWeights = captured(NFKMLXSDAutoencoder(configuration: vaeConfiguration))
