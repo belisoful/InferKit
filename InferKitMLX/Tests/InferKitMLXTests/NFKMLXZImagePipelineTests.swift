@@ -227,7 +227,7 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
             if resident {
                 try generator.loadResident()
             }
-            generator.steps = 3
+            generator.steps = 1
             generator.guidance = 4
             return generator
         }
@@ -293,11 +293,13 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
         let net = NFKMLXZImageTransformerNet(configuration)
         try NFKMLXZImageRelease.loadTransformer(into: net, fromDirectory: directory, dtype: .bfloat16)
         let loaded = Dictionary(uniqueKeysWithValues: net.parameters().flattened())
-        for (key, value) in stored {
+        let expected = stored.map { $0.1.asType(.bfloat16).asType(.float32).reshaped([-1]) }
+        let read = stored.map { loaded[$0.0]?.asType(.float32).reshaped([-1]) }
+        eval(expected + read.compactMap { $0 })
+        for ((key, _), (converted, reference)) in zip(stored, zip(read, expected)) {
             let mine = try XCTUnwrap(loaded[key], key)
             XCTAssertEqual(mine.dtype, .bfloat16, key)
-            XCTAssertEqual(mine.asType(.float32).reshaped([-1]).asArray(Float.self),
-                           value.asType(.bfloat16).asType(.float32).reshaped([-1]).asArray(Float.self), key)
+            XCTAssertEqual(try XCTUnwrap(converted, key).asArray(Float.self), reference.asArray(Float.self), key)
         }
         let storedBytes = stored.reduce(0) { $0 + $1.1.nbytes }
         XCTAssertEqual(try NFKMLXStageWeights.bytes(inDirectory: directory, holding: .bfloat16), storedBytes / 2)

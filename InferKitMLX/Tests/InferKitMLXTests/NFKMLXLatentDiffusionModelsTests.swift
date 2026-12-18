@@ -88,7 +88,7 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
 
     func testMarigoldProducesADepthImageAtInputSize() throws {
         try requireMLXRuntime()
-        let backend = Self.marigold().makeBackend()
+        let backend = Self.marigold(unet: Self.bareUNet(.marigold)).makeBackend()
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(16, 16, 100, 140, 60)]))
         let output = try Self.cgImage(result.output(forKey: NFKOutputImage))
         XCTAssertEqual(output.width, 16, "depth returns at the input size")
@@ -97,14 +97,17 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
 
     func testMarigoldCheckpointRoundTripReproducesTheOutput() throws {
         try requireMLXRuntime()
-        let trained = Self.marigold()
+        // The loader's layout does not depend on the autoencoder's depth, so two levels stand in.
+        var vae = Self.tinyVAE(.stableDiffusion)
+        vae.blockChannels = [32, 64]
+        let trained = Self.marigold(vae: vae)
         let pytorchLayout = Dictionary(uniqueKeysWithValues: trained.pipeline.parameters().flattened()
             .map { key, value in (key, value.ndim == 4 ? value.transposed(0, 3, 1, 2) : value) })
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("marigold-\(UUID().uuidString).safetensors")
         defer { try? FileManager.default.removeItem(at: url) }
         try save(arrays: pytorchLayout, url: url)
 
-        let loaded = Self.marigold()
+        let loaded = Self.marigold(vae: vae)
         try loaded.pipeline.loadWeights(from: url)
 
         let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(16, 16, 100, 140, 60)])
@@ -115,7 +118,7 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
 
     func testUpscalerProducesAFourTimesImage() throws {
         try requireMLXRuntime()
-        let backend = Self.upscaler().makeBackend()
+        let backend = Self.upscaler(unet: Self.bareUNet(.upscaler)).makeBackend()
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(16, 16, 200, 100, 50)]))
         let output = try Self.cgImage(result.output(forKey: NFKOutputImage))
         XCTAssertEqual(output.width, 64, "×4 upscale of the 16-px input")
@@ -243,13 +246,14 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         }
     }
 
-    static func marigold(processingResolution: Int = 16) -> NFKMLXMarigoldModel {
-        NFKMLXMarigoldModel(unet: tinyUNet(.marigold), vae: tinyVAE(.stableDiffusion), steps: 1,
+    static func marigold(processingResolution: Int = 16, unet: NFKMLXSDUNetConfiguration = tinyUNet(.marigold),
+                         vae: NFKMLXSDVAEConfiguration = tinyVAE(.stableDiffusion)) -> NFKMLXMarigoldModel {
+        NFKMLXMarigoldModel(unet: unet, vae: vae, steps: 1,
                             processingResolution: processingResolution)
     }
 
-    static func upscaler() -> NFKMLXSDUpscalerModel {
-        NFKMLXSDUpscalerModel(unet: tinyUNet(.upscaler), vae: tinyVAE(.upscaler), steps: 1,
+    static func upscaler(unet: NFKMLXSDUNetConfiguration = tinyUNet(.upscaler)) -> NFKMLXSDUpscalerModel {
+        NFKMLXSDUpscalerModel(unet: unet, vae: tinyVAE(.upscaler), steps: 1,
                               noiseLevel: 20)
     }
 
