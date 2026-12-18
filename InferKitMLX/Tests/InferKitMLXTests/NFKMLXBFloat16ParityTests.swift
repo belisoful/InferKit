@@ -856,6 +856,20 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         }
     }
 
+    // The ×4 upscaler's OpenCLIP-H text encoder (`IK_VAL_SD_X4_UPSCALER_TEXT`'s `text_encoder/`, released
+    // float32) converted to bf16 as it is read, as `NFKModelPrecisionBFloat16` loads it, against transformers'
+    // `CLIPTextModel` at bf16 with eager attention (`clip_text_probe`, the float32 side on the same bf16
+    // weights), over one prompt padded to 77 tokens.
+    func testSDUpscalerTextEncoderInBFloat16MatchesTheBFloat16Reference() throws {
+        try requireMLXRuntime()
+        let directory = URL(fileURLWithPath: try existing(config["IK_VAL_SD_X4_UPSCALER_TEXT"], "IK_VAL_SD_X4_UPSCALER_TEXT"))
+        let net = try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion21,
+                                              weightsURL: directory.appendingPathComponent("text_encoder/model.safetensors"),
+                                              precision: .float32, castingTo: .bfloat16)
+        try clipText("sd-x4-upscaler-clip-h", net: net, half: try record("sd_x4_upscaler_clip_h_bf16.safetensors"),
+                     f32: try record("sd_x4_upscaler_clip_h_f32.safetensors"), dtype: .bfloat16)
+    }
+
     // A CLIP text tower at `dtype` against its `clip_text_probe` records: the embeddings, every layer, the
     // final norm, and the pooled end-of-text state (and a projecting tower's projection), then each piece of
     // the first and last layers on the reference's own input.

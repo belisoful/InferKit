@@ -304,23 +304,69 @@ public final class NFKMLXSDUpscaler: NSObject {
         NFKMLXSDUpscalerModel(steps: steps, noiseLevel: noiseLevel)
     }
 
-    /// Builds from a downloaded release directory: `unet/`, `vae/`, `text_encoder/`, and `tokenizer/`.
+    /// Builds from a downloaded release directory: `unet/`, `vae/`, `text_encoder/`, and `tokenizer/`,
+    /// with the text encoder at float32 and held as ``NFKMLXResidency/automatic`` holds it.
     ///
-    /// @discussion The networks load at float32 and the backend keeps the text encoder: a request's
-    /// `NFKInputPrompt` and `NFKInputNegativePrompt` condition the UNet, with classifier-free guidance
-    /// above a `NFKParameterGuidanceScale` of 1 (9 by default, the release pipeline's), as
+    /// @discussion The networks load at float32: a request's `NFKInputPrompt` and
+    /// `NFKInputNegativePrompt` condition the UNet, with classifier-free guidance above a
+    /// `NFKParameterGuidanceScale` of 1 (9 by default, the release pipeline's), as
     /// `StableDiffusionUpscalePipeline` runs. A request without a prompt conditions on the empty one.
     /// `noiseLevel` is the class the UNet conditions on, 20 in the release pipeline. Run inference off
     /// the render thread. Introduced in InferKit 0.4.0.
     @objc(backendWithDirectoryURL:noiseLevel:error:)
     public static func backend(directoryURL: URL, noiseLevel: Int) throws -> any NFKInferenceBackend {
+        try backend(directoryURL: directoryURL, noiseLevel: noiseLevel, residency: .automatic,
+                    textEncoderPrecision: nil)
+    }
+
+    /// Builds from a downloaded release directory as ``backend(directoryURL:noiseLevel:)`` does, with the
+    /// text encoder held as `residency` says and loaded at `textEncoderPrecision`.
+    ///
+    /// @discussion The model has two stages: the text encoder, and the UNet with the autoencoder.
+    /// - ``NFKMLXResidency/resident``: the text encoder stays loaded between requests.
+    /// - ``NFKMLXResidency/staged``, `paged`, and `streamed`: each request loads the text encoder, encodes
+    ///   its prompts, and releases it before the UNet runs. The UNet and the autoencoder stay loaded.
+    /// - ``NFKMLXResidency/automatic``: resident where both stages fit the working set together beside a
+    ///   catalog load's request memory, staged otherwise.
+    ///
+    /// `textEncoderPrecision` is an `NFKModelPrecision*` value. `NFKModelPrecisionFloat32`,
+    /// `NFKModelPrecisionCheckpoint` (the release's own float32), and nil load float32;
+    /// `NFKModelPrecisionBFloat16` converts the text encoder to bfloat16 as it is read, half the bytes, and
+    /// its prompt features feed the float32 UNet. Any other value throws. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:noiseLevel:residency:textEncoderPrecision:error:)
+    public static func backend(directoryURL: URL, noiseLevel: Int, residency: NFKMLXResidency,
+                               textEncoderPrecision: String?) throws -> any NFKInferenceBackend {
         let files = try NFKMLXSDReleaseFiles(directoryURL: directoryURL)
+        let precisionOption = textEncoderPrecision.map { [NFKModelLoadOptionPrecision: $0 as Any] } ?? [:]
+        let cast = try NFKMLXLoadOptions(precisionOption)
+            .cast(of: modelName, offering: [NFKModelPrecisionBFloat16: .bfloat16], reading: [NFKModelPrecisionFloat32])
+        let stages = [NFKMLXStageFootprint(bytes: try weightBytes(of: [files.textEncoder], holding: cast ?? .float32)),
+                      NFKMLXStageFootprint(bytes: try weightBytes(of: [files.unet, files.vae], holding: .float32))]
+        let plan = try NFKMLXResidencyBudget.plan(stages, residency: residency, budget: NFKMLXResidencyBudget.current())
+
         let model = makeModel(noiseLevel: noiseLevel)
         try model.pipeline.loadWeights(unetURL: files.unet, vaeURL: files.vae, precision: .float32)
-        model.textEncoder = try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion21,
-                                                        weightsURL: files.textEncoder)
+        let textEncoder = NFKMLXStage {
+            try NFKMLXSDTextEncoder.net(configuration: .stableDiffusion21, weightsURL: files.textEncoder,
+                                        precision: .float32, castingTo: cast)
+        }
+        model.textStaging = NFKMLXStagedModel(resident: plan.holdsStagesResident)
+        model.textEncoder = textEncoder
         model.tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: files.tokenizer)
+        if plan.holdsStagesResident {
+            try model.textStaging.use(textEncoder) { _ in }
+        }
         return model.makeBackend()
+    }
+
+    /// The bytes `files` hold with their floating tensors at `dtype`.
+    static func weightBytes(of files: [URL], holding dtype: DType) throws -> Int {
+        let widths = ["F64": 8, "F32": 4, "F16": 2, "BF16": 2]
+        return try files.reduce(0) { total, url in
+            try NFKMLXSafetensors.entries(inFile: url).values.reduce(total) { total, entry in
+                total + (widths[entry.dtype].map { entry.byteCount / $0 * dtype.size } ?? entry.byteCount)
+            }
+        }
     }
 
     /// Builds an SD ×4 latent-upscaler backend from a single checkpoint holding both networks. A nil
@@ -373,12 +419,15 @@ public final class NFKMLXSDUpscaler: NSObject {
     }
 
     /// Registers the ×4 latent upscaler (`sd-x4-upscaler`) with `NFKMLXModelRegistry`: a release
-    /// directory builds through ``backend(directoryURL:noiseLevel:)`` at the release's noise level, and
-    /// a single checkpoint through ``backend(weightsURL:)``.
+    /// directory builds through ``backend(directoryURL:noiseLevel:residency:textEncoderPrecision:)`` at the
+    /// release's noise level, with the residency and the precision `NFKModelLoadOptionResidency` and
+    /// `NFKModelLoadOptionPrecision` name, and a single checkpoint through ``backend(weightsURL:)``.
     @objc public static func register() {
-        NFKMLXModelRegistry.register(name: modelName) { weightsURL in
+        NFKMLXModelRegistry.register(name: modelName,
+                                     consumes: [NFKModelLoadOptionResidency, NFKModelLoadOptionPrecision]) { weightsURL, options in
             if let weightsURL, NFKMLXLatentModel.isDirectory(weightsURL) {
-                return try backend(directoryURL: weightsURL, noiseLevel: NFKMLXSDUpscalerModel.releaseNoiseLevel)
+                return try backend(directoryURL: weightsURL, noiseLevel: NFKMLXSDUpscalerModel.releaseNoiseLevel,
+                                   residency: options.residency, textEncoderPrecision: options.precisionName)
             }
             return try backend(weightsURL: weightsURL)
         }
@@ -398,9 +447,12 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
     static let betaStart: Float = 0.0001
     static let betaEnd: Float = 0.02
 
-    /// The release's text tower and vocabulary, for a model built from a release directory.
-    var textEncoder: NFKMLXSDTextEncoderNet?
+    /// The release's text tower, loaded on use and held as ``textStaging`` says, and its vocabulary, for a
+    /// model built from a release directory.
+    var textEncoder: NFKMLXStage<NFKMLXSDTextEncoderNet>?
     var tokenizer: NFKMLXSDPromptTokenizer?
+    /// Whether the text tower stays loaded between requests.
+    var textStaging = NFKMLXStagedModel(resident: true)
 
     /// The release's `vae/config.json` `sample_size`, which sizes diffusers' decode tiles.
     static let decodeTileSize = 256
@@ -439,13 +491,19 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
         return low * sqrtf(alphaBar) + noise * sqrtf(1 - alphaBar)
     }
 
-    /// The `[1, tokens, 1024]` embedding of a prompt through the release's text tower, or nil for a
-    /// model built without one. A model built without a tokenizer encodes the padding sequence.
-    func embedding(of prompt: String) -> MLXArray? {
+    /// The `[1, tokens, 1024]` embedding of each prompt through the release's text tower, at the UNet's
+    /// type, or nil for a model built without one. A model built without a tokenizer encodes the padding
+    /// sequence. A staged tower is released before this returns.
+    func embeddings(of prompts: [String]) throws -> [MLXArray]? {
         guard let textEncoder else { return nil }
-        let length = textEncoder.configuration.contextLength
-        let tokens = tokenizer?.tokens(for: prompt, contextLength: length) ?? Array(repeating: 0, count: length)
-        return textEncoder.encode(tokens).hidden
+        let dtype = NFKReferenceRounding.parameterType(of: pipeline.unet)
+        return try textStaging.with(textEncoder) { (net: NFKMLXSDTextEncoderNet) -> [MLXArray] in
+            let length = net.configuration.contextLength
+            return prompts.map { prompt in
+                let tokens = tokenizer?.tokens(for: prompt, contextLength: length) ?? Array(repeating: 0, count: length)
+                return net.encode(tokens).hidden.asType(dtype)
+            }
+        }
     }
 
     static let contextKey = "context"
@@ -458,11 +516,12 @@ final class NFKMLXSDUpscalerModel: NFKMLXLatentModel {
         let low = image.reshaped([1, image.shape[0], image.shape[1], image.shape[2]]) * 2 - 1
         var conditioning = ["low": noised(low)[0]]
         let prompt = request.prompt ?? "", negativePrompt = request.negativePrompt ?? ""
-        if let conditional = embedding(of: prompt) {
-            conditioning[Self.contextKey] = conditional
-            // An unconditional context equal to the conditional one guides nothing, so one pass runs.
-            if negativePrompt != prompt, let unconditional = embedding(of: negativePrompt) {
-                conditioning[Self.unconditionalContextKey] = unconditional
+        // An unconditional context equal to the conditional one guides nothing, so one pass runs.
+        let guides = negativePrompt != prompt
+        if let embeddings = try embeddings(of: guides ? [prompt, negativePrompt] : [prompt]) {
+            conditioning[Self.contextKey] = embeddings[0]
+            if guides {
+                conditioning[Self.unconditionalContextKey] = embeddings[1]
             }
         }
         return NFKDiffusionContext(conditioning: conditioning, width: image.shape[1], height: image.shape[0])

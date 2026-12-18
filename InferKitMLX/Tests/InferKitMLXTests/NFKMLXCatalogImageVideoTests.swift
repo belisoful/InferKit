@@ -312,7 +312,7 @@ final class NFKMLXCatalogImageVideoTests: XCTestCase {
             (NFKMLXCatalogImage.fluxDevName, 28, 3.5), (NFKMLXFlux.modelName, 4, 3.5),
             (NFKMLXFlux2.modelName, 4, 1), ("flux.2-klein-9b", 4, 1), ("flux.2-klein-9b-kv", 4, 1),
             ("flux.2-klein-base-4b", 50, 4), ("flux.2-klein-base-9b", 50, 4),
-            (NFKMLXZImageGenerator.modelName, 9, 0), (NFKMLXCatalogImage.zImageBaseName, 50, 4),
+            (NFKMLXZImageGenerator.modelName, 8, 0), (NFKMLXCatalogImage.zImageBaseName, 50, 4),
             (NFKMLXSD3Generator.modelName, 40, 4.5), ("sd3-medium", 28, 7),
             (NFKMLXSDUpscaler.modelName, 75, 9),
         ]

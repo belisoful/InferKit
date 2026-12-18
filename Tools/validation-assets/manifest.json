@@ -2119,6 +2119,24 @@
       "note": "The reference text-to-image pipeline for the `sd_text_encoder`, `sd_tokenizer`, and `sd_text_to_image` oracles."
     },
     {
+      "key": "SD_X4_UPSCALER_TEXT",
+      "directory": "sd-x4-upscaler-text",
+      "repo": "stabilityai/stable-diffusion-x4-upscaler",
+      "revision": "572c99286543a273bfd17fac263db5a77be12c4c",
+      "files": [
+        "text_encoder/config.json",
+        "text_encoder/model.safetensors",
+        "tokenizer/vocab.json",
+        "tokenizer/merges.txt",
+        "tokenizer/tokenizer_config.json",
+        "tokenizer/special_tokens_map.json"
+      ],
+      "config": {
+        "IK_VAL_SD_X4_UPSCALER_TEXT": ""
+      },
+      "note": "The ×4 upscaler's float32 OpenCLIP-H text encoder and its tokenizer, for the bf16 parity of `NFKModelPrecisionBFloat16` (records sd_x4_upscaler_clip_h_bf16 / _f32)."
+    },
+    {
       "key": "SD21",
       "directory": "sd21",
       "repo": "friedrichor/stable-diffusion-2-1-realistic",
@@ -8240,6 +8258,11 @@
       "records": "flux_clip_l_bf16 / flux_clip_l_f32",
       "environment": "llm",
       "command": "IK_PROBE_DTYPE=bfloat16 IK_PROBE_BLOCK_FLOOR=1 | (float32) clip_text_probe --checkpoint $IK_VAL_FLUX_SCHNELL_FULL/text_encoder (the tokenizer the sibling tokenizer/; one prompt padded to 77; the float32 run rounds every parameter to bf16 and back)"
+    },
+    {
+      "records": "sd_x4_upscaler_clip_h_bf16 / sd_x4_upscaler_clip_h_f32",
+      "environment": "llm",
+      "command": "IK_PROBE_DTYPE=bfloat16 IK_PROBE_BLOCK_FLOOR=1 | (float32) clip_text_probe --checkpoint $IK_VAL_SD_X4_UPSCALER_TEXT/text_encoder (stabilityai/stable-diffusion-x4-upscaler at 572c9928, the float32 model.safetensors; the tokenizer the sibling tokenizer/; one prompt padded to 77; the float32 run rounds every parameter to bf16 and back)"
     },
     {
       "records": "madlad_3b_bf16 / madlad_3b_f32",

@@ -33288,11 +33288,11 @@
       "variants" : [
         {
           "displayName" : "Marigold Depth v1.0",
-          "downloadBytes" : 5160012884,
+          "downloadBytes" : 5161600881,
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 11655970816,
             "stages" : [
               {
@@ -33312,9 +33312,50 @@
           "precision" : "float32",
           "registryName" : "marigold-depth",
           "residentBytes" : 5159856404,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
+              {
+                "bytes" : 888,
+                "optional" : false,
+                "path" : "unet/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 611,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 633,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 1059962,
+                "optional" : false,
+                "path" : "tokenizer/vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 524619,
+                "optional" : false,
+                "path" : "tokenizer/merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 824,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 460,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "role" : "tokenizer"
+              },
               {
                 "bytes" : 3463772592,
                 "optional" : false,
@@ -33338,10 +33379,10 @@
               }
             ],
             "kind" : "huggingface",
-            "layout" : "file",
+            "layout" : "directory",
             "measuredRevision" : "f4fc453d7d217cbe30ddcad3eb311d1ad9a11c4c",
             "repository" : "prs-eth/marigold-depth-v1-0",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -67377,6 +67418,13 @@
         "restrictsCommercialUse" : false,
         "url" : "https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler/blob/main/LICENSE.md"
       },
+      "memoryModel" : {
+        "precision" : "precision",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "unet" : "float32"
+        }
+      },
       "options" : [
         {
           "default" : 75,
@@ -67413,6 +67461,64 @@
           "kind" : "integer",
           "stage" : "request",
           "title" : "Seed"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 18795094548,
+                "residentBytes" : 3476447764
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 17433542572,
+                "residentBytes" : 2114895788
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 17433542572,
+                "residentBytes" : 2114895788
+              },
+              "title" : "As published",
+              "value" : "checkpoint"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 17433542572,
+                "residentBytes" : 2114895788
+              },
+              "title" : "BFloat16",
+              "value" : "bfloat16"
+            }
+          ],
+          "default" : "checkpoint",
+          "group" : "Loading",
+          "help" : "The precision the text_encoder loads at. As published keeps its own weights; another choice converts them as it loads. The other stages load as their parity records were measured.",
+          "key" : "precision",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Precision"
         }
       ],
       "outputModalities" : [
@@ -67437,7 +67543,8 @@
         "requiresAppleSilicon" : true
       },
       "residencies" : [
-        "resident"
+        "resident",
+        "staged"
       ],
       "standIn" : false,
       "summary" : "A latent-diffusion ×4 upscaler conditioned on the low-resolution image.",
@@ -67447,33 +67554,83 @@
       "variants" : [
         {
           "displayName" : "Stable Diffusion ×4 Upscaler",
-          "downloadBytes" : 2115002125,
+          "downloadBytes" : 3478187212,
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 15318646784,
             "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 680776296,
+                  "checkpoint" : 1361551976,
+                  "float32" : 1361551976
+                },
+                "id" : "text_encoder",
+                "title" : "text_encoder"
+              },
               {
                 "bytesByPrecision" : {
                   "bfloat16" : 1057447894,
                   "checkpoint" : 2114895788,
                   "float32" : 2114895788
                 },
-                "id" : "model",
-                "title" : "model"
+                "id" : "unet",
+                "title" : "unet, vae"
               }
             ]
           },
           "minimumMemoryBytes" : 25562952786,
-          "parameterCount" : 528723947,
+          "parameterCount" : 869111864,
           "peakBytes" : 17433542572,
           "precision" : "float32",
           "registryName" : "sd-x4-upscaler",
           "residentBytes" : 2114895788,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
+              {
+                "bytes" : 982,
+                "optional" : false,
+                "path" : "unet/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 587,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 634,
+                "optional" : false,
+                "path" : "text_encoder/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 1059962,
+                "optional" : false,
+                "path" : "tokenizer/vocab.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 524619,
+                "optional" : false,
+                "path" : "tokenizer/merges.txt",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 825,
+                "optional" : true,
+                "path" : "tokenizer/tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 460,
+                "optional" : true,
+                "path" : "tokenizer/special_tokens_map.json",
+                "role" : "tokenizer"
+              },
               {
                 "bytes" : 1893675621,
                 "optional" : false,
@@ -67487,13 +67644,20 @@
                 "path" : "vae/diffusion_pytorch_model.safetensors",
                 "role" : "weights",
                 "sha256" : "33478c297ec29218100f8ee86007b3ab4c2701896d5ca5c9e3a84fc29f678183"
+              },
+              {
+                "bytes" : 1361597018,
+                "optional" : false,
+                "path" : "text_encoder/model.safetensors",
+                "role" : "weights",
+                "sha256" : "cce6febb0b6d876ee5eb24af35e27e764eb4f9b1d0b7c026c8c3333d4cfc916c"
               }
             ],
             "kind" : "huggingface",
-            "layout" : "file",
+            "layout" : "directory",
             "measuredRevision" : "572c99286543a273bfd17fac263db5a77be12c4c",
             "repository" : "stabilityai/stable-diffusion-x4-upscaler",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -107702,7 +107866,7 @@
           "title" : "Seed"
         },
         {
-          "default" : 9,
+          "default" : 8,
           "help" : "The denoising steps the sampler runs.",
           "key" : "steps",
           "kind" : "integer",
@@ -107713,7 +107877,7 @@
         },
         {
           "default" : 0,
-          "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt. Turbo runs at 0.",
+          "help" : "The classifier-free guidance weight. Above 0 the image guides against the negative prompt. Turbo runs at 0.",
           "key" : "guidanceScale",
           "kind" : "number",
           "minimum" : 0,
@@ -107792,7 +107956,7 @@
       ],
       "presets" : [
         {
-          "help" : "Half the sampling steps, 4 in place of 9: a faster result with less detail.",
+          "help" : "Half the sampling steps, 4 in place of 8: a faster result with less detail.",
           "id" : "fast",
           "requestDefaults" : {
             "steps" : 4
@@ -107829,7 +107993,7 @@
         "streamed"
       ],
       "standIn" : false,
-      "summary" : "A distilled single-stream diffusion transformer that draws an image from a prompt in nine steps.",
+      "summary" : "A distilled single-stream diffusion transformer that draws an image from a prompt in eight steps.",
       "tasks" : [
         "text-to-image"
       ],
@@ -108061,7 +108225,7 @@
         },
         {
           "default" : 4,
-          "help" : "The classifier-free guidance weight. Above 1 the image guides against the negative prompt. Turbo runs at 0.",
+          "help" : "The classifier-free guidance weight. Above 0 the image guides against the negative prompt. Turbo runs at 0.",
           "key" : "guidanceScale",
           "kind" : "number",
           "minimum" : 0,

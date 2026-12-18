@@ -295,6 +295,14 @@ extension NFKMLXLoadPlan {
         NFKMLXFluxControlNetGenerator.modelName: staged(textEncoders(clip: .stored, t5: .float32), denoiser: [:],
                                                         controlNet: .stored, vae: .stored),
         NFKMLXSD3ControlNetGenerator.modelName: sd3(controlNet: .stored),
+        // The ×4 upscaler's float32 release: the text encoder loads first and the precision option converts
+        // it alone; the UNet and the autoencoder run together at float32.
+        NFKMLXSDUpscaler.modelName: {
+            var plan = NFKMLXLoadPlan(precision: .stored, directories: ["unet": .float32, "vae": .float32],
+                                      stages: [["text_encoder"], ["unet", "vae"]])
+            plan.castDirectories = ["text_encoder"]
+            return plan
+        }(),
     ]
 
     /// The families' plans. A family missing here loads its weights as stored.

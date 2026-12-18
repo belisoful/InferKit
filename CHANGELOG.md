@@ -721,6 +721,18 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   steps at guidance 1 and base 50 at 4; Z-Image base 50 at 4; SD3.5 Medium 40 at 4.5; SD3.5 Large guidance
   3.5; SD3.5 Large Turbo 4 at 0; LCM Dreamshaper v7 768 pixels.
 - Stable Diffusion 3 and its ControlNet refuse an image larger than the position table by name.
+- Z-Image follows diffusers 0.42.1's `ZImagePipeline`: the schedule shifts `linspace(1, 1/steps, steps)`, so
+  every step evaluates the transformer, and guidance applies above a scale of 0. Z-Image-Turbo defaults to 8
+  steps, the same eight evaluations at the same sigmas its card's 9 steps made under the ramp to sigma 0.
+  `NFKMLXFlowMatchConfiguration.rampEndsAtZero` is removed; `.zImage` and `.zImageTurbo` set
+  `rampEndsAtStepFraction`.
+- The model catalog downloads Marigold depth and the Stable Diffusion ×4 upscaler as release directories, so
+  a catalog load reaches `+backendWithDirectoryURL:error:` and `+backendWithDirectoryURL:noiseLevel:error:`,
+  which read the release's text encoder and tokenizer.
+- The ×4 upscaler's `+backendWithDirectoryURL:noiseLevel:residency:textEncoderPrecision:error:`, and the
+  `NFKModelLoadOptionResidency` and `NFKModelLoadOptionPrecision` load options, hold its text encoder
+  loaded between requests or load it for each request's prompts. `automatic` keeps it where both stages
+  fit, so a 32 GB Mac stages it. `NFKModelPrecisionBFloat16` loads the text encoder at bfloat16.
 
 #### Video models take requests as their references do
 

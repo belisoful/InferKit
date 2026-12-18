@@ -198,6 +198,8 @@ extension NFKMLXCatalogMeasurements {
         measuredFiles187,
         measuredFiles188,
         measuredFiles189,
+        measuredFiles190,
+        measuredFiles191,
     ] as [[NFKMLXMeasuredFile]]).joined())
 
     private static let measuredFiles0: [NFKMLXMeasuredFile] = [
@@ -2386,8 +2388,18 @@ extension NFKMLXCatalogMeasurements {
 
     private static let measuredFiles168: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "piddnad/DDColor-models", revision: nil, path: "ddcolor_paper.pth", bytes: 911950059, sha256: "789781789db1bafc2165e1cf9658580f871cce64a81901ec49127877813f10b9"),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "text_encoder/config.json", bytes: 633, sha256: nil),
         NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "text_encoder/model.safetensors", bytes: 1361597016, sha256: "1e4aa519f64dc6386f88221a66c106a09fa027b47a20cc0e126687695f2a6669"),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 460, sha256: nil),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 824, sha256: nil),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "unet/config.json", bytes: 888, sha256: nil),
         NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "unet/diffusion_pytorch_model.safetensors", bytes: 3463772592, sha256: "3416c9fde3f826a4cc29f1e65f6dc6c82aa01fa9d4efa89c27a35ca85ab96048"),
+        NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "vae/config.json", bytes: 611, sha256: nil),
+    ]
+
+    private static let measuredFiles169: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "prs-eth/marigold-depth-v1-0", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 334643276, sha256: "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815"),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "text_encoder/model.fp16.safetensors", bytes: 680821096, sha256: "681c555376658c81dc273f2d737a2aeb23ddb6d1d8e5b3a7064636d359a22668"),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "text_encoder/model.safetensors", bytes: 1361597018, sha256: "cce6febb0b6d876ee5eb24af35e27e764eb4f9b1d0b7c026c8c3333d4cfc916c"),
@@ -2395,12 +2407,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "tokenizer/special_tokens_map.json", bytes: 460, sha256: nil),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "tokenizer/tokenizer_config.json", bytes: 807, sha256: nil),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
-    ]
-
-    private static let measuredFiles169: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "unet/config.json", bytes: 911, sha256: nil),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "unet/diffusion_pytorch_model.fp16.safetensors", bytes: 1731904736, sha256: "28ec9cf3b239c0751c201b1f6fb46b551df5862731b30a37aa1360101cb3fbab"),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "unet/diffusion_pytorch_model.safetensors", bytes: 3463726498, sha256: "6dfae3e5f7d459b50f4b0850ead945972c75bb0e1897628933e169eb43974214"),
+    ]
+
+    private static let measuredFiles170: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "vae/config.json", bytes: 553, sha256: nil),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "vae/diffusion_pytorch_model.fp16.safetensors", bytes: 167335342, sha256: "3e4c08995484ee61270175e9e7a072b66a6e4eeb5f0c266667fe1f45b90daf9a"),
         NFKMLXMeasuredFile(location: "sd2-community/stable-diffusion-2-1-base", revision: "4e63672c03103b6c636b8fb4119ba982469b2955", path: "vae/diffusion_pytorch_model.safetensors", bytes: 334643276, sha256: "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815"),
@@ -2408,12 +2420,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "speechbrain/metricgan-plus-voicebank", revision: nil, path: "enhance_model.ckpt", bytes: 7586021, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/TripoSR", revision: "5b521936b01fbe1890f6f9baed0254ab6351c04a", path: "model.ckpt", bytes: 1677246742, sha256: "429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "text_encoder/model.fp16.safetensors", bytes: 246144152, sha256: "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd"),
-    ]
-
-    private static let measuredFiles170: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "text_encoder/model.safetensors", bytes: 492265168, sha256: "778d02eb9e707c3fbaae0b67b79ea0d1399b52e624fb634f2f19375ae7c047c3"),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "text_encoder_2/model.fp16.safetensors", bytes: 1389382176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "text_encoder_2/model.safetensors", bytes: 2778702264, sha256: "fa5b2e6f4c2efc2d82e4b8312faec1a5540eabfc6415126c9a05c8436a530ef4"),
+    ]
+
+    private static let measuredFiles171: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 586, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 704, sha256: nil),
@@ -2421,12 +2433,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer_2/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer_2/special_tokens_map.json", bytes: 460, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer_2/tokenizer_config.json", bytes: 855, sha256: nil),
-    ]
-
-    private static let measuredFiles171: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "tokenizer_2/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "unet/config.json", bytes: 1776, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "unet/diffusion_pytorch_model.fp16.safetensors", bytes: 5135149760, sha256: "48fa46161a745f48d4054df3fe13804ee255486bca893403b60373c188fd1bdb"),
+    ]
+
+    private static let measuredFiles172: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "unet/diffusion_pytorch_model.safetensors", bytes: 10270077736, sha256: "1968fc61aa8449ab3d3f9b9a05bce88c611760c01e0c4a7a3785911b546fe582"),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "vae/config.json", bytes: 607, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/sdxl-turbo", revision: nil, path: "vae/diffusion_pytorch_model.fp16.safetensors", bytes: 167335342, sha256: "02ee4bd18e5d16e7fe5fc5b85b4aefa2cba6db28897f674226c9d6ddd2f34f06"),
@@ -2434,12 +2446,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "LICENSE.md", bytes: 11852, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "model_index.json", bytes: 498, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "projection_model/config.json", bytes: 181, sha256: nil),
-    ]
-
-    private static let measuredFiles172: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "projection_model/diffusion_pytorch_model.safetensors", bytes: 1586944, sha256: "032102e2b0e4b9b9e19c648dc476345157b97906752a7b4b7a0133900f340926"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "scheduler/scheduler_config.json", bytes: 411, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "text_encoder/config.json", bytes: 1497, sha256: nil),
+    ]
+
+    private static let measuredFiles173: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "text_encoder/model.safetensors", bytes: 438525864, sha256: "095878c81d21f17d235e1b4aa20e9595289177e2658ef4dcec69fa5aa3b07ca2"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 2201, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "tokenizer/spiece.model", bytes: 791656, sha256: "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"),
@@ -2447,12 +2459,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 20768, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "transformer/config.json", bytes: 391, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "transformer/diffusion_pytorch_model.safetensors", bytes: 4227806200, sha256: "65ae9715febfeb2dc9f33aa506c2bda69fd2ddf8ebc483fb2df090df4ca506fd"),
-    ]
-
-    private static let measuredFiles173: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "vae/config.json", bytes: 350, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-audio-open-1.0", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 624490240, sha256: "2131cdb52020b2473707465449d8bdb4f6cca61c93150a947baca02bc58ffd7b"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "model_index.json", bytes: 706, sha256: nil),
+    ]
+
+    private static let measuredFiles174: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "scheduler/scheduler_config.json", bytes: 141, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "text_encoder/config.json", bytes: 574, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "text_encoder/model.safetensors", bytes: 247323896, sha256: "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"),
@@ -2460,12 +2472,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "text_encoder_2/model.safetensors", bytes: 1389382176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "text_encoder_3/config.json", bytes: 740, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "text_encoder_3/model.safetensors.index.json", bytes: 19885, sha256: nil),
-    ]
-
-    private static let measuredFiles174: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 588, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 705, sha256: nil),
+    ]
+
+    private static let measuredFiles175: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer_2/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer_2/special_tokens_map.json", bytes: 576, sha256: nil),
@@ -2473,12 +2485,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer_2/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "tokenizer_3/spiece.model", bytes: 791656, sha256: "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "transformer/config.json", bytes: 372, sha256: nil),
-    ]
-
-    private static let measuredFiles175: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "transformer/diffusion_pytorch_model.safetensors", bytes: 4169981408, sha256: "8b0e357dd04755fbfb067c63f4a883ac1de2942dd4a3240069874a17022e5418"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "vae/config.json", bytes: 739, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3-medium-diffusers", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 167666654, sha256: "f9b67a279283625caee39d61eacb5324243848477b4eb535355eaaa8423d4e09"),
+    ]
+
+    private static let measuredFiles176: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "model_index.json", bytes: 706, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "scheduler/scheduler_config.json", bytes: 141, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "text_encoder/config.json", bytes: 574, sha256: nil),
@@ -2486,12 +2498,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "text_encoder_2/config.json", bytes: 570, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "text_encoder_2/model.safetensors", bytes: 1389382176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "text_encoder_3/config.json", bytes: 740, sha256: nil),
-    ]
-
-    private static let measuredFiles176: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "text_encoder_3/model.safetensors.index.json", bytes: 19885, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 588, sha256: nil),
+    ]
+
+    private static let measuredFiles177: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 705, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer_2/merges.txt", bytes: 524619, sha256: nil),
@@ -2499,12 +2511,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer_2/tokenizer_config.json", bytes: 856, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer_2/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "tokenizer_3/spiece.model", bytes: 791656, sha256: "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"),
-    ]
-
-    private static let measuredFiles177: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "transformer/config.json", bytes: 397, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "transformer/diffusion_pytorch_model.safetensors.index.json", bytes: 126867, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "vae/config.json", bytes: 809, sha256: nil),
+    ]
+
+    private static let measuredFiles178: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 167666902, sha256: "8f53304a79335b55e13ec50f63e5157fee4deb2f30d5fae0654e2b2653c109dc"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-controlnet-canny", revision: nil, path: "config.json", bytes: 554, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-controlnet-canny", revision: nil, path: "diffusion_pytorch_model.safetensors", bytes: 8614110992, sha256: "5f2608a8af55f223250398e04e3c497aa194ddbcb70049f556194c4a2d333865"),
@@ -2512,12 +2524,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "scheduler/scheduler_config.json", bytes: 141, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "text_encoder/config.json", bytes: 574, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "text_encoder/model.safetensors", bytes: 247323896, sha256: "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"),
-    ]
-
-    private static let measuredFiles178: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "text_encoder_2/config.json", bytes: 570, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "text_encoder_2/model.safetensors", bytes: 1389382176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "text_encoder_3/config.json", bytes: 740, sha256: nil),
+    ]
+
+    private static let measuredFiles179: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "text_encoder_3/model.safetensors.index.json", bytes: 19885, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 588, sha256: nil),
@@ -2525,12 +2537,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer_2/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer_2/special_tokens_map.json", bytes: 576, sha256: nil),
-    ]
-
-    private static let measuredFiles179: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer_2/tokenizer_config.json", bytes: 856, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer_2/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "tokenizer_3/spiece.model", bytes: 791656, sha256: "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"),
+    ]
+
+    private static let measuredFiles180: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "transformer/config.json", bytes: 397, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "transformer/diffusion_pytorch_model.safetensors.index.json", bytes: 126867, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-large-turbo", revision: nil, path: "vae/config.json", bytes: 809, sha256: nil),
@@ -2538,12 +2550,12 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "model_index.json", bytes: 706, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "scheduler/scheduler_config.json", bytes: 141, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "text_encoder/config.json", bytes: 574, sha256: nil),
-    ]
-
-    private static let measuredFiles180: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "text_encoder/model.safetensors", bytes: 247323896, sha256: "71e183d11db0c6b6282a4d9e0abb74125edc8692393e89ed8ee5571005f35cb1"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "text_encoder_2/config.json", bytes: 570, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "text_encoder_2/model.safetensors", bytes: 1389382176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"),
+    ]
+
+    private static let measuredFiles181: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "text_encoder_3/config.json", bytes: 740, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "text_encoder_3/model.safetensors.index.json", bytes: 19885, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
@@ -2551,118 +2563,129 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 705, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer_2/merges.txt", bytes: 524619, sha256: nil),
-    ]
-
-    private static let measuredFiles181: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer_2/special_tokens_map.json", bytes: 576, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer_2/tokenizer_config.json", bytes: 856, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer_2/vocab.json", bytes: 1059962, sha256: nil),
+    ]
+
+    private static let measuredFiles182: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "tokenizer_3/spiece.model", bytes: 791656, sha256: "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "transformer/config.json", bytes: 524, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "transformer/diffusion_pytorch_model.safetensors", bytes: 4939433672, sha256: "f81eb93a348be218af757dd095cbda45090380d9bbda91049442e0e40bb4cc95"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "vae/config.json", bytes: 809, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-3.5-medium", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 167666902, sha256: "8f53304a79335b55e13ec50f63e5157fee4deb2f30d5fae0654e2b2653c109dc"),
-        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "unet/diffusion_pytorch_model.safetensors", bytes: 1893675621, sha256: "b6dc05aaae1ba43c230612932492a81e431126582481fd6c7d94c6b15f9ce584"),
-        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 221326504, sha256: "33478c297ec29218100f8ee86007b3ab4c2701896d5ca5c9e3a84fc29f678183"),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "text_encoder/config.json", bytes: 634, sha256: nil),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "text_encoder/model.safetensors", bytes: 1361597018, sha256: "cce6febb0b6d876ee5eb24af35e27e764eb4f9b1d0b7c026c8c3333d4cfc916c"),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 460, sha256: nil),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 825, sha256: nil),
     ]
 
-    private static let measuredFiles182: [NFKMLXMeasuredFile] = [
+    private static let measuredFiles183: [NFKMLXMeasuredFile] = [
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "unet/config.json", bytes: 982, sha256: nil),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "unet/diffusion_pytorch_model.safetensors", bytes: 1893675621, sha256: "b6dc05aaae1ba43c230612932492a81e431126582481fd6c7d94c6b15f9ce584"),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "vae/config.json", bytes: 587, sha256: nil),
+        NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-x4-upscaler", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 221326504, sha256: "33478c297ec29218100f8ee86007b3ab4c2701896d5ca5c9e3a84fc29f678183"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "text_encoder/model.fp16.safetensors", bytes: 246144152, sha256: "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "text_encoder/model.safetensors", bytes: 492265168, sha256: "5c3d6454dd2d23414b56aa1b5858a72487a656937847b6fea8d0606d7a42cdbc"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "text_encoder_2/model.fp16.safetensors", bytes: 1389382176, sha256: "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "text_encoder_2/model.safetensors", bytes: 2778702264, sha256: "3a6032f63d37ae02bbc74ccd6a27440578cd71701f96532229d0154f55a8d3ff"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
+    ]
+
+    private static let measuredFiles184: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 472, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 737, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer_2/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer_2/special_tokens_map.json", bytes: 460, sha256: nil),
-    ]
-
-    private static let measuredFiles183: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer_2/tokenizer_config.json", bytes: 725, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "tokenizer_2/vocab.json", bytes: 1059962, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "unet/config.json", bytes: 1680, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "unet/diffusion_pytorch_model.fp16.safetensors", bytes: 5135149760, sha256: "83e012a805b84c7ca28e5646747c90a243c65c8ba4f070e2d7ddc9d74661e139"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "unet/diffusion_pytorch_model.safetensors", bytes: 10270077736, sha256: "357650fbfb3c7b4d94c1f5fd7664da819ad1ff5a839430484b4ec422d03f710a"),
+    ]
+
+    private static let measuredFiles185: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "vae/config.json", bytes: 642, sha256: nil),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "vae/diffusion_pytorch_model.fp16.safetensors", bytes: 167335342, sha256: "bcb60880a46b63dea58e9bc591abe15f8350bde47b405f9c38f4be70c6161e68"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-diffusion-xl-base-1.0", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 334643268, sha256: "1598f3d24932bcfe6634e8b618ea1e30ab1d57f5aad13a6d2de446d2199f2341"),
         NFKMLXMeasuredFile(location: "stabilityai/stable-fast-3d", revision: "f0c9a8ffd62cb1bbc8a7a53c9f87a0be1b6be778", path: "model.safetensors", bytes: 4024289892, sha256: "a3416e1cf654e7d4f5e75f116cec2c3f0a14501a77d30c2f6068bbda178de388"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "text_encoder/config.json", bytes: 617, sha256: nil),
-    ]
-
-    private static let measuredFiles184: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "text_encoder/model.fp16.safetensors", bytes: 246144864, sha256: "77795e2023adcf39bc29a884661950380bd093cf0750a966d473d1718dc9ef4e"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 472, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 806, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
+    ]
+
+    private static let measuredFiles186: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "unet/config.json", bytes: 748, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "unet/diffusion_pytorch_model.fp16.safetensors", bytes: 1719154104, sha256: "24b788b4a777748377cc20364eea4ae113c8c42f4468c16bc8c02fdae5492af9"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "vae/config.json", bytes: 552, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-inpainting", revision: nil, path: "vae/diffusion_pytorch_model.fp16.safetensors", bytes: 167335342, sha256: "4fbcf0ebe55a0984f5a5e00d8c4521d52359af7229bb4d81890039d2aa16dd7c"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "text_encoder/model.fp16.safetensors", bytes: 246144864, sha256: "77795e2023adcf39bc29a884661950380bd093cf0750a966d473d1718dc9ef4e"),
-    ]
-
-    private static let measuredFiles185: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "text_encoder/model.safetensors", bytes: 492265874, sha256: "d008943c017f0092921106440254dbbe00b6a285f7883ec8ba160c3faad88334"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "tokenizer/merges.txt", bytes: 524619, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "tokenizer/special_tokens_map.json", bytes: 472, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "tokenizer/tokenizer_config.json", bytes: 806, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "tokenizer/vocab.json", bytes: 1059962, sha256: nil),
+    ]
+
+    private static let measuredFiles187: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "unet/config.json", bytes: 743, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "unet/diffusion_pytorch_model.fp16.safetensors", bytes: 1719125304, sha256: "c83908253f9a64d08c25fc90874c9c8aef9a329ce1ca5fb909d73b0c83d1ea21"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "unet/diffusion_pytorch_model.safetensors", bytes: 3438167540, sha256: "19da7aaa4b880e59d56843f1fcb4dd9b599c28a1d9d9af7c1143057c8ffae9f1"),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "vae/config.json", bytes: 547, sha256: nil),
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "vae/diffusion_pytorch_model.fp16.safetensors", bytes: 167335342, sha256: "4fbcf0ebe55a0984f5a5e00d8c4521d52359af7229bb4d81890039d2aa16dd7c"),
-    ]
-
-    private static let measuredFiles186: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "stable-diffusion-v1-5/stable-diffusion-v1-5", revision: nil, path: "vae/diffusion_pytorch_model.safetensors", bytes: 334643276, sha256: "a2b5134f4dbc140d9c11f11cba3233099e00af40f262f136c691fb7d38d2194c"),
         NFKMLXMeasuredFile(location: "taejunkim/allinone", revision: nil, path: "harmonix-fold0-0vra4ys2.pth", bytes: 1400571, sha256: "0db596dfb0995f41d62f6267d76a9d54c046f1649bd35e1dbeca0c5f9a7b8acd"),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-1.8B", revision: nil, path: "config.json", bytes: 1342, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-1.8B", revision: nil, path: "generation_config.json", bytes: 221, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-1.8B", revision: nil, path: "model.safetensors", bytes: 4077072784, sha256: "07736f560253d8c991616060fb2d855420957c268fa7d32fa8593df2f83b21ab"),
+    ]
+
+    private static let measuredFiles188: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-1.8B", revision: nil, path: "tokenizer.json", bytes: 9527287, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-1.8B", revision: nil, path: "tokenizer_config.json", bytes: 165815, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-7B", revision: nil, path: "config.json", bytes: 1349, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-7B", revision: nil, path: "generation_config.json", bytes: 217, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-7B", revision: nil, path: "model.safetensors.index.json", bytes: 29790, sha256: nil),
-    ]
-
-    private static let measuredFiles187: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-7B", revision: nil, path: "tokenizer.json", bytes: 16388221, sha256: "4185389a69284fdd3ebf737c6120bbeee36cbed9763151fa5bac5986a39e05d4"),
         NFKMLXMeasuredFile(location: "tencent/HY-MT1.5-7B", revision: nil, path: "tokenizer_config.json", bytes: 37763, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-7B", revision: nil, path: "config.json", bytes: 1335, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-7B", revision: nil, path: "generation_config.json", bytes: 205, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-7B", revision: nil, path: "model.safetensors.index.json", bytes: 27605, sha256: nil),
+    ]
+
+    private static let measuredFiles189: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-7B", revision: nil, path: "tokenizer.json", bytes: 16388221, sha256: "4185389a69284fdd3ebf737c6120bbeee36cbed9763151fa5bac5986a39e05d4"),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-7B", revision: nil, path: "tokenizer_config.json", bytes: 892, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-Chimera-7B", revision: nil, path: "config.json", bytes: 1335, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-Chimera-7B", revision: nil, path: "generation_config.json", bytes: 205, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-Chimera-7B", revision: nil, path: "model.safetensors.index.json", bytes: 27605, sha256: nil),
-    ]
-
-    private static let measuredFiles188: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-Chimera-7B", revision: nil, path: "tokenizer.json", bytes: 16388221, sha256: "4185389a69284fdd3ebf737c6120bbeee36cbed9763151fa5bac5986a39e05d4"),
         NFKMLXMeasuredFile(location: "tencent/Hunyuan-MT-Chimera-7B", revision: nil, path: "tokenizer_config.json", bytes: 892, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-1.8B", revision: nil, path: "config.json", bytes: 1348, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-1.8B", revision: nil, path: "generation_config.json", bytes: 221, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-1.8B", revision: nil, path: "model.safetensors", bytes: 4077072784, sha256: "29e9117a44c79f81857613601968ff482d8a23c2d6736a1710bba9e5ca4762e5"),
+    ]
+
+    private static let measuredFiles190: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-1.8B", revision: nil, path: "tokenizer.json", bytes: 9527287, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-1.8B", revision: nil, path: "tokenizer_config.json", bytes: 165815, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-30B-A3B", revision: nil, path: "config.json", bytes: 1127, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-30B-A3B", revision: nil, path: "model.safetensors.index.json", bytes: 1607405, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-30B-A3B", revision: nil, path: "tokenizer.json", bytes: 9527108, sha256: nil),
-    ]
-
-    private static let measuredFiles189: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-30B-A3B", revision: nil, path: "tokenizer_config.json", bytes: 165617, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-7B", revision: nil, path: "config.json", bytes: 1349, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-7B", revision: nil, path: "generation_config.json", bytes: 217, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-7B", revision: nil, path: "model.safetensors.index.json", bytes: 29790, sha256: nil),
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-7B", revision: nil, path: "tokenizer.json", bytes: 16388221, sha256: "4185389a69284fdd3ebf737c6120bbeee36cbed9763151fa5bac5986a39e05d4"),
+    ]
+
+    private static let measuredFiles191: [NFKMLXMeasuredFile] = [
         NFKMLXMeasuredFile(location: "tencent/Hy-MT2-7B", revision: nil, path: "tokenizer_config.json", bytes: 37763, sha256: nil),
         NFKMLXMeasuredFile(location: "unsloth/SmolLM2-135M-Instruct-GGUF", revision: nil, path: "SmolLM2-135M-Instruct-Q4_K_M.gguf", bytes: 105454144, sha256: "ed5fa30c487b282ec156c29062f1222e5c20875a944ac98289dbd242e947f747"),
         NFKMLXMeasuredFile(location: "usyd-community/vitpose-base", revision: nil, path: "model.safetensors", bytes: 360007012, sha256: "cd9a4e6cefc33c51ddcc32dd509fc4114b5845256463a69a10ea2dfde402b2f8"),
@@ -2894,7 +2917,7 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredVariant(model: "m2m100-1.2b", variant: "m2m100_1.2b", status: .measured, note: nil, commit: "7b36184180524c1a1bbfa37f120a608046250b98", downloadBytes: 4964363542, parameterCount: nil, tensorBytes: [:], opaqueBytes: ["": 4958230644], geometry: NFKMLXMeasuredGeometry(layerCount: 24, maximumPositions: 1024, vocabularySize: 128112)),
         NFKMLXMeasuredVariant(model: "madlad400-3b-mt", variant: "madlad400-3b-mt", status: .measured, note: nil, commit: "fa184c675da0b5c9e1c8694fccd4e12e2d422094", downloadBytes: 11766016607, parameterCount: 2940374016, tensorBytes: ["": ["F32": 11761496064]], opaqueBytes: [:], layers: ["": NFKMLXMeasuredLayers(count: 64, largestBytes: ["F32": 167786496], totalBytes: ["F32": 9664335872])], quantizableElements: ["": 2678063104], geometry: NFKMLXMeasuredGeometry(vocabularySize: 256000)),
         NFKMLXMeasuredVariant(model: "madlad400-7b-mt", variant: "madlad400-7b-mt", status: .measured, note: nil, commit: "1ff63ce7ddd571a69d45cad9672c553428419671", downloadBytes: 33191986614, parameterCount: 8296829952, tensorBytes: ["": ["F32": 33187319808]], opaqueBytes: [:], layers: ["": NFKMLXMeasuredLayers(count: 96, largestBytes: ["F32": 335570944], totalBytes: ["F32": 28992999424])], quantizableElements: ["": 8296333312], geometry: NFKMLXMeasuredGeometry(vocabularySize: 256000)),
-        NFKMLXMeasuredVariant(model: "marigold-depth", variant: "default", status: .measured, note: nil, commit: "f4fc453d7d217cbe30ddcad3eb311d1ad9a11c4c", downloadBytes: 5160012884, parameterCount: 1289964024, tensorBytes: ["text_encoder": ["F32": 1361551360, "I64": 616], "unet": ["F32": 3463688976], "vae": ["F32": 334615452]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 23, largestBytes: ["F32": 50384896], totalBytes: ["F32": 1158852608]), "unet": NFKMLXMeasuredLayers(count: 1, largestBytes: ["F32": 128537600], totalBytes: ["F32": 128537600])], quantizableElements: ["text_encoder": 289406976, "unet": 299171840, "vae": 2097152]),
+        NFKMLXMeasuredVariant(model: "marigold-depth", variant: "default", status: .measured, note: nil, commit: "f4fc453d7d217cbe30ddcad3eb311d1ad9a11c4c", downloadBytes: 5161600881, parameterCount: 1289964024, tensorBytes: ["text_encoder": ["F32": 1361551360, "I64": 616], "unet": ["F32": 3463688976], "vae": ["F32": 334615452]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 23, largestBytes: ["F32": 50384896], totalBytes: ["F32": 1158852608]), "unet": NFKMLXMeasuredLayers(count: 1, largestBytes: ["F32": 128537600], totalBytes: ["F32": 128537600])], quantizableElements: ["text_encoder": 289406976, "unet": 299171840, "vae": 2097152]),
         NFKMLXMeasuredVariant(model: "medgemma-2-26b-a4b-it", variant: "medgemma-2-26b-a4b-it", status: .measured, note: nil, commit: "7b3cfd24a9016d61812993108993b225c840f38e", downloadBytes: 51644308675, parameterCount: 25805936206, tensorBytes: ["": ["BF16": 51611872412]], opaqueBytes: [:], layers: ["": NFKMLXMeasuredLayers(count: 30, largestBytes: ["BF16": 1657026818], totalBytes: ["BF16": 48989882940])], expertBytes: ["": ["BF16": 45675970560]], quantizableElements: ["": 2067329024], geometry: NFKMLXMeasuredGeometry(layerCount: 30, attentionHeads: 16, keyValueHeads: 8, headDimension: 256, hiddenSize: 2816, maximumPositions: 262144, slidingWindow: 1024, sharedKeyValueLayers: 0, globalHeadDimension: 512, globalKeyValueHeads: 2, vocabularySize: 262144, layerTypes: ["sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention"])),
         NFKMLXMeasuredVariant(model: "medgemma-2-e4b-it", variant: "medgemma-2-e4b-it", status: .measured, note: nil, commit: "394ee9f08c07a240872abc64a7b63e0bb8cbc13b", downloadBytes: 16024793247, parameterCount: 7996157418, tensorBytes: ["": ["BF16": 15992314836]], opaqueBytes: [:], layers: ["": NFKMLXMeasuredLayers(count: 42, largestBytes: ["BF16": 212364290], totalBytes: ["BF16": 8001760340])], quantizableElements: ["": 4483448832], geometry: NFKMLXMeasuredGeometry(layerCount: 42, attentionHeads: 8, keyValueHeads: 2, headDimension: 256, hiddenSize: 2560, maximumPositions: 131072, slidingWindow: 512, sharedKeyValueLayers: 18, globalHeadDimension: 512, vocabularySize: 262144, layerTypes: ["sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "sliding_attention", "full_attention"])),
         NFKMLXMeasuredVariant(model: "metricgan-plus", variant: "voicebank", status: .measured, note: nil, commit: "a196ce26b3bdace6fa1d819017584bdbcce462a8", downloadBytes: 7586021, parameterCount: nil, tensorBytes: [:], opaqueBytes: ["": 7586021]),
@@ -3075,7 +3098,7 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredVariant(model: "sana", variant: "default", status: .measured, note: nil, commit: "28f3af7689de15f3883d5863059a2fca0aa9b829", downloadBytes: 8879252031, parameterCount: 3518340035, tensorBytes: ["text_encoder": ["BF16": 5228683776], "transformer": ["F32": 2366991488], "vae": ["F32": 1249001100]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 26, largestBytes: ["BF16": 155731968], totalBytes: ["BF16": 4049031168]), "transformer": NFKMLXMeasuredLayers(count: 28, largestBytes: ["F32": 82584576], totalBytes: ["F32": 2312368128])], quantizableElements: ["text_encoder": 2024275968, "transformer": 301289472, "vae": 70778880]),
         NFKMLXMeasuredVariant(model: "sana-1600m", variant: "default", status: .measured, note: nil, commit: "ac0da2ff55fbe434795be0dce883042e4d49e2fc", downloadBytes: 9721169152, parameterCount: 4531054915, tensorBytes: ["text_encoder": ["BF16": 5228683776], "transformer": ["F16": 3208925504], "vae": ["F32": 1249001100]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 26, largestBytes: ["BF16": 155731968], totalBytes: ["BF16": 4049031168]), "transformer": NFKMLXMeasuredLayers(count: 20, largestBytes: ["F16": 155841280], totalBytes: ["F16": 3116825600])], quantizableElements: ["text_encoder": 2024275968, "transformer": 843171840, "vae": 70778880]),
         NFKMLXMeasuredVariant(model: "sd-inpaint", variant: "default", status: .measured, note: nil, commit: "8a4288a76071f7280aedbdb3253bdb9e9d5d84bb", downloadBytes: 2134222086, parameterCount: 1066249784, tensorBytes: ["text_encoder": ["F16": 246120960, "I64": 616], "unet": ["F16": 1719070728], "vae": ["F16": 167307726]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 12, largestBytes: ["F16": 14175744], totalBytes: ["F16": 170108928]), "unet": NFKMLXMeasuredLayers(count: 1, largestBytes: ["F16": 62958080], totalBytes: ["F16": 62958080])], quantizableElements: ["text_encoder": 84934656, "unet": 268001280, "vae": 2097152]),
-        NFKMLXMeasuredVariant(model: "sd-x4-upscaler", variant: "default", status: .measured, note: nil, commit: "572c99286543a273bfd17fac263db5a77be12c4c", downloadBytes: 2115002125, parameterCount: 528723947, tensorBytes: ["unet": ["F32": 1893592080], "vae": ["F32": 221303708]], opaqueBytes: [:], layers: ["unet": NFKMLXMeasuredLayers(count: 1, largestBytes: ["F32": 83955712], totalBytes: ["F32": 83955712])], quantizableElements: ["unet": 220463104, "vae": 2097152]),
+        NFKMLXMeasuredVariant(model: "sd-x4-upscaler", variant: "default", status: .measured, note: nil, commit: "572c99286543a273bfd17fac263db5a77be12c4c", downloadBytes: 3478187212, parameterCount: 869111864, tensorBytes: ["text_encoder": ["F32": 1361551360, "I64": 616], "unet": ["F32": 1893592080], "vae": ["F32": 221303708]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 23, largestBytes: ["F32": 50384896], totalBytes: ["F32": 1158852608]), "unet": NFKMLXMeasuredLayers(count: 1, largestBytes: ["F32": 83955712], totalBytes: ["F32": 83955712])], quantizableElements: ["text_encoder": 289406976, "unet": 220463104, "vae": 2097152]),
         NFKMLXMeasuredVariant(model: "sd3", variant: "default", status: .measured, note: nil, commit: "b940f670f0eda2d07fbb75229e779da1ad11eb80", downloadBytes: 16272442490, parameterCount: 8134104419, tensorBytes: ["text_encoder": ["F16": 247300608], "text_encoder_2": ["F16": 1389319680], "text_encoder_3": ["F16": 9524621312], "transformer": ["BF16": 4939327872], "vae": ["BF16": 167639366]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 12, largestBytes: ["F16": 14175744], totalBytes: ["F16": 170108928]), "text_encoder_2": NFKMLXMeasuredLayers(count: 32, largestBytes: ["F16": 39354880], totalBytes: ["F16": 1259356160]), "text_encoder_3": NFKMLXMeasuredLayers(count: 24, largestBytes: ["F16": 385896448], totalBytes: ["F16": 9261420544]), "transformer": NFKMLXMeasuredLayers(count: 24, largestBytes: ["BF16": 203013888], totalBytes: ["BF16": 4447389952])], quantizableElements: ["text_encoder": 85524480, "text_encoder_2": 630784000, "text_encoder_3": 4762109952, "transformer": 1460502528, "vae": 2097152]),
         NFKMLXMeasuredVariant(model: "sd3-controlnet", variant: "default", status: .measured, note: nil, commit: "71511b9db86ecc71b307cf122dc4f8029ef212ec", downloadBytes: 36239952400, parameterCount: 15964240227, tensorBytes: ["": ["F32": 8614075904], "text_encoder": ["F16": 247300608], "text_encoder_2": ["F16": 1389319680], "text_encoder_3": ["F16": 9524621312], "transformer": ["BF16": 16292561536], "vae": ["BF16": 167639366]], opaqueBytes: [:], layers: ["": NFKMLXMeasuredLayers(count: 19, largestBytes: ["F32": 425998848], totalBytes: ["F32": 8093978112]), "text_encoder": NFKMLXMeasuredLayers(count: 12, largestBytes: ["F16": 14175744], totalBytes: ["F16": 170108928]), "text_encoder_2": NFKMLXMeasuredLayers(count: 32, largestBytes: ["F16": 39354880], totalBytes: ["F16": 1259356160]), "text_encoder_3": NFKMLXMeasuredLayers(count: 24, largestBytes: ["F16": 385896448], totalBytes: ["F16": 9261420544]), "transformer": NFKMLXMeasuredLayers(count: 38, largestBytes: ["BF16": 425999360], totalBytes: ["BF16": 16034146816])], quantizableElements: ["": 1460912128, "text_encoder": 85524480, "text_encoder_2": 630784000, "text_encoder_3": 4762109952, "transformer": 5341061120, "vae": 2097152], geometry: NFKMLXMeasuredGeometry(attentionHeads: 38)),
         NFKMLXMeasuredVariant(model: "sd3-medium", variant: "default", status: .measured, note: nil, commit: "ea42f8cef0f178587cf766dc8129abd379c90671", downloadBytes: 15502989756, parameterCount: 7749391587, tensorBytes: ["text_encoder": ["F16": 247300608], "text_encoder_2": ["F16": 1389319680], "text_encoder_3": ["F16": 9524621312], "transformer": ["F16": 4169902208], "vae": ["F16": 167639366]], opaqueBytes: [:], layers: ["text_encoder": NFKMLXMeasuredLayers(count: 12, largestBytes: ["F16": 14175744], totalBytes: ["F16": 170108928]), "text_encoder_2": NFKMLXMeasuredLayers(count: 32, largestBytes: ["F16": 39354880], totalBytes: ["F16": 1259356160]), "text_encoder_3": NFKMLXMeasuredLayers(count: 24, largestBytes: ["F16": 385896448], totalBytes: ["F16": 9261420544]), "transformer": NFKMLXMeasuredLayers(count: 24, largestBytes: ["F16": 169961472], totalBytes: ["F16": 4017702912])], quantizableElements: ["text_encoder": 85524480, "text_encoder_2": 630784000, "text_encoder_3": 4762109952, "transformer": 1337819136, "vae": 2097152]),

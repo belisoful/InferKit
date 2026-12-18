@@ -30323,12 +30323,16 @@ def run_z_image_pipeline(image, checkpoint):
     ships as `tokenizer/`). The Qwen3 text encoder, the S3-DiT and the Flux autoencoder are tiny random
     ones, so what this measures is the pipeline: the chat template with thinking enabled, the padded
     encode read at the penultimate hidden state and cut to the prompt's tokens, the static-shift flow
-    schedule ending at sigma 0, the `(1000 - t) / 1000` timestep, classifier-free guidance above a scale
-    of 1, the negated velocity, and the centered-latent decode. The loop runs twice: guided (scale 4,
-    with a negative prompt) and unguided (scale 0, the Turbo release's setting).
+    schedule over `linspace(1, 1/steps, steps)`, the `(1000 - t) / 1000` timestep, classifier-free
+    guidance above a scale of 0, the negated velocity, and the centered-latent decode. The loop runs three
+    times: guided (scale 4, with a negative prompt), guided at scale 0.5 (which only a gate above 0
+    guides), and unguided (scale 0, the Turbo release's setting).
+
+    Runs under the `flux3` env (diffusers 0.42.1). diffusers 0.36 ended the ramp at sigma 0 and guided
+    only above a scale of 1.
 
     The record carries the token ids, the prompt features, the starting latents, the final latents of
-    both runs, the decoded image, and the three models' weights in release naming.
+    the three runs, the decoded image, and the three models' weights in release naming.
     """
     import torch
     from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, ZImagePipeline, ZImageTransformer2DModel
@@ -30366,6 +30370,9 @@ def run_z_image_pipeline(image, checkpoint):
         extra["final_latents"] = pipeline(latents=latents.clone(), output_type="latent", return_dict=False,
                                           **guided)[0][0].contiguous()
         picture = pipeline(latents=latents.clone(), output_type="pt", return_dict=False, **guided)[0]
+        extra["final_latents_half_guided"] = pipeline(latents=latents.clone(), output_type="latent",
+                                                      return_dict=False,
+                                                      **dict(guided, guidance_scale=0.5))[0][0].contiguous()
         extra["final_latents_unguided"] = pipeline(latents=latents.clone(), output_type="latent",
                                                    return_dict=False, guidance_scale=0.0,
                                                    **arguments)[0][0].contiguous()

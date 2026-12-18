@@ -1652,10 +1652,10 @@
       "32" : "resident 13525278270 fits"
     },
     "sd-x4-upscaler/default" : {
-      "8" : "resident 17433542572 refused",
-      "16" : "resident 17433542572 refused",
-      "24" : "resident 17433542572 refused",
-      "32" : "resident 17433542572 fits"
+      "8" : "staged 17433542572 refused",
+      "16" : "staged 17433542572 refused",
+      "24" : "staged 17433542572 refused",
+      "32" : "staged 17433542572 fits"
     },
     "sd3-controlnet/default" : {
       "8" : "staged 32876598028 refused",

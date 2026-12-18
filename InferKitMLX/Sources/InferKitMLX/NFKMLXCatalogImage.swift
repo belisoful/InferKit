@@ -194,6 +194,19 @@ enum NFKMLXCatalogImage {
         .hub(repository, layout: NFKModelSourceLayoutFile, files: paths.map { file($0) }, requiresConversion: true)
     }
 
+    /// A one-tower Stable Diffusion release directory at full precision, the files `NFKMLXSDReleaseFiles`
+    /// reads: the UNet, the autoencoder, the text encoder, and the tokenizer.
+    static func stableDiffusionRelease(_ repository: String) -> NFKModelSource {
+        .hub(repository, layout: NFKModelSourceLayoutDirectory,
+             files: [file("unet/config.json"), file("vae/config.json"), file("text_encoder/config.json"),
+                     file("tokenizer/vocab.json"), file("tokenizer/merges.txt"),
+                     file("tokenizer/tokenizer_config.json", optional: true),
+                     file("tokenizer/special_tokens_map.json", optional: true),
+                     file("unet/diffusion_pytorch_model.safetensors"),
+                     file("vae/diffusion_pytorch_model.safetensors"),
+                     file("text_encoder/model.safetensors")])
+    }
+
     /// A release directory fetched as `NFKMLXReleaseDownload.directory(repo:revision:cacheDirectoryURL:required:optional:weights:)`
     /// fetches it. Weight candidates are alternatives, so several are each optional.
     static func hubRelease(_ repository: String, revision: String? = nil, required: [String],
@@ -499,8 +512,10 @@ enum NFKMLXCatalogImage {
         }
     }
 
+    /// The ×4 upscaler: the text encoder stays loaded or loads for each request, and takes the
+    /// precision option.
     static var sdUpscaler: NFKMLXCatalogEntry {
-        model(NFKMLXSDUpscaler.modelName, "Stable Diffusion ×4 Upscaler", family: "stable-diffusion",
+        var entry = model(NFKMLXSDUpscaler.modelName, "Stable Diffusion ×4 Upscaler", family: "stable-diffusion",
               summary: "A latent-diffusion ×4 upscaler conditioned on the low-resolution image.",
               tasks: [NFKModelTaskUpscaling],
               inputs: [imageInput("The image to enlarge."),
@@ -515,8 +530,11 @@ enum NFKMLXCatalogImage {
               license: .license(nil, name: "CreativeML Open RAIL++-M License",
                                 url: "https://huggingface.co/stabilityai/stable-diffusion-x4-upscaler/blob/main/LICENSE.md",
                                 note: "Use restrictions apply."),
-              source: hubFiles("stabilityai/stable-diffusion-x4-upscaler",
-                               ["unet/diffusion_pytorch_model.safetensors", "vae/diffusion_pytorch_model.safetensors"]))
+              source: stableDiffusionRelease("stabilityai/stable-diffusion-x4-upscaler"),
+              residencies: stagedResidencies)
+        entry.load = NFKMLXLoadProfile(precisions: [NFKModelPrecisionCheckpoint, NFKModelPrecisionBFloat16],
+                                       precisionStage: "text_encoder")
+        return entry
     }
 
     // MARK: - Restoration
@@ -858,9 +876,7 @@ enum NFKMLXCatalogImage {
                                            guidanceHelp: "The guidance weight the denoiser receives. Marigold does not apply it."),
               license: .license("Apache-2.0", name: "Apache License 2.0",
                                 url: "https://huggingface.co/prs-eth/marigold-depth-v1-0/blob/main/LICENSE.txt"),
-              source: hubFiles("prs-eth/marigold-depth-v1-0",
-                               ["unet/diffusion_pytorch_model.safetensors", "vae/diffusion_pytorch_model.safetensors",
-                                "text_encoder/model.safetensors"]))
+              source: stableDiffusionRelease("prs-eth/marigold-depth-v1-0"))
     }
 
     // MARK: - Semantic segmentation
@@ -2540,7 +2556,7 @@ enum NFKMLXCatalogImage {
         let releases: [(name: String, repository: String, displayName: String, summary: String, steps: Int,
                         guidance: Double)] = [
             (NFKMLXZImageGenerator.modelName, NFKMLXZImageGenerator.releaseRepo, "Z-Image-Turbo",
-             "A distilled single-stream diffusion transformer that draws an image from a prompt in nine steps.", 9, 0),
+             "A distilled single-stream diffusion transformer that draws an image from a prompt in eight steps.", 8, 0),
             (zImageBaseName, "Tongyi-MAI/Z-Image", "Z-Image",
              "A single-stream diffusion transformer that draws an image from a prompt.", 50, 4),
         ]
@@ -2551,7 +2567,7 @@ enum NFKMLXCatalogImage {
                               inputs: [promptInput, negativePromptInput], outputs: [generatedImageOutput],
                               parameters: generatorOptions(side: 1024, multiple: 16, steps: release.steps,
                                                            guidance: release.guidance,
-                                                           guidanceHelp: "The classifier-free guidance weight. Above 1 the image guides against the negative prompt. Turbo runs at 0."),
+                                                           guidanceHelp: "The classifier-free guidance weight. Above 0 the image guides against the negative prompt. Turbo runs at 0."),
                               license: .license("Apache-2.0", name: "Apache License 2.0",
                                                 url: "https://huggingface.co/\(release.repository)"),
                               source: hubRelease(release.repository, components: NFKMLXZImageGenerator.releaseComponents),

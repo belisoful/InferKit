@@ -2103,30 +2103,37 @@ A14B move from refused at 16 and 24 GB to streamed at 5.19 and 10.20 GB. The 14B
   block 1 beside the streamed minimum: blocks 2 to 5 stream at bfloat16, the experts stay whole, and the
   latents equal a held bfloat16 umT5's at the budget that holds the stage whole.
 
-Z-Image (`NFKMLXZImageGenerator`, `run_reference.py z_image_pipeline`, key `IK_PARITY_Z_IMAGE_PIPELINE`,
-tokenizer `IK_VAL_QWEN3_4B`): glue exact to double-precision noise (final latents 0.9999999999973, image
-0.9999999999999971; the guided and unguided records are 0.9958 apart, which the test asserts). What the
-glue had wrong before the oracle:
+Z-Image (`NFKMLXZImageGenerator`, `run_reference.py z_image_pipeline` under the `flux3` env, diffusers
+0.42.1; key `IK_PARITY_Z_IMAGE_PIPELINE_DIFFUSERS_042`, tokenizer `IK_VAL_QWEN3_4B`): glue exact to double-precision noise (prompt features 0.9999999999999991, final
+latents 0.9999999999801, unguided 0.9999999999830, image 0.9999999999999868; the guided latents against the
+unguided record are 0.99943 apart, the control the test asserts).
+The record runs guidance 4, 0.5, and 0. A half-scale run is within 0.99999 of the unguided one, so the
+test compares its guidance contribution, the half-scale latents minus the unguided ones: 0.999999998203. The earlier
+diffusers 0.36.0 record (`IK_PARITY_Z_IMAGE_PIPELINE`) measured final latents 0.9999999999973 and image
+0.9999999999999971. What the glue had wrong before the oracle:
 
 - The `.zImage` preset used dynamic shifting (base 0.5, max 1.15). Both releases state
-  `use_dynamic_shifting: false`, shift 3.0 (Turbo) and 6.0 (base), and the pipeline sets the
-  scheduler's `sigma_min` to 0 before building the schedule, so the ramp ends at 0 and the last step
-  moves nothing (`rampEndsAtZero`). The pipeline still computes `mu` and passes it; the static scheduler
-  ignores it. Turbo's published "9 steps" is 8 transformer evaluations for this reason.
-- Guidance applies only above a scale of 1 (`do_classifier_free_guidance`), with an empty negative prompt
-  by default; the pipeline guided whenever a negative embedding was given. `cfg_normalization` and
+  `use_dynamic_shifting: false`, shift 3.0 (Turbo) and 6.0 (base). diffusers 0.42.1's pipeline passes
+  `sigmas = linspace(1, 1/N, N)` in float32 (`get_default_z_image_sigmas`), which the scheduler shifts
+  and ends with 0, so every step evaluates the transformer (`.zImage` and `.zImageTurbo` set
+  `rampEndsAtStepFraction`). The pipeline still computes `mu` and passes it; the static scheduler
+  ignores it.
+- Guidance applies above a scale of 0 (`do_classifier_free_guidance`), with an empty negative prompt by
+  default; the pipeline guided whenever a negative embedding was given. `cfg_normalization` and
   `cfg_truncation` default off and are not ported.
 - The text step is `apply_chat_template(…, add_generation_prompt=True, enable_thinking=True)`, which adds
   nothing after `<|im_start|>assistant\n`; `hidden_states[-2]` is `layerStates` second to last (no final
   norm); the right-padded, masked batch is cut to each prompt's tokens, so the unpadded encode is equal.
 - The text encoder ships as `Qwen3Model` in `model_index.json` but its shards carry `Qwen3ForCausalLM`'s
   `model.` keys and a tied head, so the ordinary language loader reads it.
-- Each release's card sets its defaults: Turbo 9 steps at guidance 0, the base release 50 at 4 (its
-  card gives 28 to 50 steps and guidance 3 to 5, and its example runs 50 at 4). The factory tells them
-  apart by the scheduler's shift, 3 for Turbo and 6 for the base (`NFKMLXZImageRelease.sampling`).
-- The guidance gate and the sigma endpoints match diffusers 0.36.0, the oracle's version: guidance runs
-  above a scale of 1, and the ramp ends at sigma 0. diffusers 0.40 and later guide above 0 and build the
-  ramp as `linspace(1, 1/N, N)`. The port stays on 0.36.0 until the oracle is re-pinned.
+- Each release's card sets its defaults: Turbo 8 steps at guidance 0, the base release 50 at 4 (its
+  card gives 28 to 50 steps and guidance 3 to 5, and its example runs 50 at 4). Turbo's card says 9
+  steps, "8 DiT forwards", written for diffusers 0.36, whose ramp ended at sigma 0 and made the ninth
+  step move nothing. diffusers 0.42.1's own example runs 8, and its 8-step ramp equals the first 8
+  sigmas of 0.36's 9-step one, so the images are the same. The factory tells the releases apart by the
+  scheduler's shift, 3 for Turbo and 6 for the base (`NFKMLXZImageRelease.sampling`).
+- The guidance gate and the sigma endpoints follow diffusers 0.42.1, the oracle's pin. diffusers 0.36.0
+  guided only above a scale of 1 and set the scheduler's `sigma_min` to 0, so its ramp ended at sigma 0.
 - Z-Image-Turbo's transformer shards are float32 (24.6 GB). The generator loads them at bfloat16 through
   `NFKMLXReleaseWeights.arrays(inDirectory:converting:)`, which evaluates in ~256 MB groups; the planner
   weighs the stage from the shard headers at bfloat16 (`NFKMLXZImageTransformerNet.footprint(directory:converting:)`),

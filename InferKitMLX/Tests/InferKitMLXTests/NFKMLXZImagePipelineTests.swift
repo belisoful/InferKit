@@ -91,6 +91,18 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
         XCTAssertEqual(image.shape[3], 3)
     }
 
+    // diffusers 0.40 and later guide above a scale of 0, so a scale of 0.5 runs the negative prompt.
+    func testAGuidanceBelowOneStillGuides() throws {
+        try requireMLXRuntime()
+        let pipeline = pipeline()
+        let start = MLXRandom.normal([4, 1, 4, 4], key: MLXRandom.key(8))
+        let prompt = MLXRandom.normal([6, 24], key: MLXRandom.key(9))
+        let negative = MLXRandom.normal([6, 24], key: MLXRandom.key(10))
+        let guided = pipeline.denoise(start, promptEmbeds: prompt, negativeEmbeds: negative, steps: 1, guidance: 0.5)
+        let unguided = pipeline.denoise(start, promptEmbeds: prompt, negativeEmbeds: nil, steps: 1, guidance: 0.5)
+        XCTAssertGreaterThan(abs(guided - unguided).max().item(Float.self), 0)
+    }
+
     func testImageToImageGeneratesFromASource() throws {
         try requireMLXRuntime()
         let source = MLXRandom.normal([1, 8, 8, 3])                        // encodes to a 4×4 latent
@@ -126,8 +138,8 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
     // `run_reference.py z_image_pipeline` records the reference.
     func testThePipelineMatchesTheReference() throws {
         try requireMLXRuntime()
-        guard let path = NFKMLXValidationConfig.environment["IK_PARITY_Z_IMAGE_PIPELINE"] else {
-            throw XCTSkip("set IK_PARITY_Z_IMAGE_PIPELINE (run_reference.py z_image_pipeline)")
+        guard let path = NFKMLXValidationConfig.environment["IK_PARITY_Z_IMAGE_PIPELINE_DIFFUSERS_042"] else {
+            throw XCTSkip("set IK_PARITY_Z_IMAGE_PIPELINE_DIFFUSERS_042 (run_reference.py z_image_pipeline, flux3 env)")
         }
         let tokenizer = try tokenizer()
         let arrays = try MLX.loadArrays(url: URL(fileURLWithPath: path))
@@ -159,17 +171,22 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
         let start = try XCTUnwrap(arrays["latents"]).expandedDimensions(axis: 1)
         let guided = pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 4)
         let unguided = pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 0)
+        let halfGuided = pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 0.5)
         let guidedCosine = cosine(guided, try XCTUnwrap(arrays["final_latents"]))
         let unguidedCosine = cosine(unguided, try XCTUnwrap(arrays["final_latents_unguided"]))
+        // A half-scale run sits close to the unguided one, so its guidance's own contribution is compared.
+        let halfGuidanceCosine = cosine(halfGuided - unguided,
+                                        try XCTUnwrap(arrays["final_latents_half_guided"]) - XCTUnwrap(arrays["final_latents_unguided"]))
         let control = cosine(unguided, try XCTUnwrap(arrays["final_latents"]))
         let image = clip(pipeline.decode(guided)[0] / 2 + 0.5, min: 0, max: 1)
         let reference = try XCTUnwrap(arrays["image"])
         XCTAssertEqual(image.shape, reference.shape)
         let imageCosine = cosine(image, reference)
         print("VALIDATION PARITY z-image-pipeline: prompt features \(textCosine), final latents \(guidedCosine) "
-              + "(unguided \(unguidedCosine), control \(control)), image \(imageCosine)")
+              + "(unguided \(unguidedCosine), half-scale guidance \(halfGuidanceCosine), control \(control)), image \(imageCosine)")
         XCTAssertGreaterThan(guidedCosine, 0.99999, "the guided loop matches the reference")
         XCTAssertGreaterThan(unguidedCosine, 0.99999, "and the unguided one")
+        XCTAssertGreaterThan(halfGuidanceCosine, 0.99999, "a scale of 0.5 guides as the reference's does")
         XCTAssertLessThan(control, 0.9999, "the record separates guided from unguided")
         XCTAssertGreaterThan(imageCosine, 0.99999, "the centered-latent decode matches the reference")
     }
@@ -232,19 +249,21 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
                              "a side that is not a multiple of 16 is refused, as the reference refuses it")
     }
 
-    // The released scheduler configs: Turbo's static shift of 3 and the base release's 6, both over
-    // the ramp to sigma 0, so the last of nine Turbo steps moves nothing.
-    func testTheReleaseScheduleEndsAtSigmaZero() throws {
+    // The released scheduler configs, Turbo's static shift of 3 and the base release's 6, over the ramp
+    // diffusers 0.42.1's pipeline passes, `linspace(1, 1/steps, steps)`: every step moves the latent.
+    func testTheReleaseScheduleEndsAtOneOverTheStepCount() throws {
         var turbo = NFKMLXFlowMatchScheduler(.zImageTurbo)
         turbo.setTimesteps(5, sequenceLength: 4096)
-        let expected: [Float] = [1, 0.9, 0.75, 0.5, 0, 0]
+        let expected: [Float] = [1, 0.9230769872665405, 0.8181818127632141, 0.6666666865348816, 0.4285714626312256, 0]
+        XCTAssertEqual(turbo.sigmas.count, expected.count)
         for (mine, reference) in zip(turbo.sigmas, expected) {
             XCTAssertEqual(mine, reference, accuracy: 1e-6, "diffusers' sigmas at shift 3")
         }
         var base = NFKMLXFlowMatchScheduler(.zImage)
         base.setTimesteps(5, sequenceLength: 4096)
-        XCTAssertEqual(base.sigmas[1], 0.94736844, accuracy: 1e-6, "diffusers' second sigma at shift 6")
-        XCTAssertEqual(base.sigmas[4], 0)
+        XCTAssertEqual(base.sigmas[1], 0.9600000381469727, accuracy: 1e-6, "diffusers' second sigma at shift 6")
+        XCTAssertEqual(base.sigmas[4], 0.6000000238418579, accuracy: 1e-6, "and its last before 0")
+        XCTAssertEqual(base.sigmas[5], 0)
     }
 
     // A float32 transformer release read back through the config reader and the converting load: the

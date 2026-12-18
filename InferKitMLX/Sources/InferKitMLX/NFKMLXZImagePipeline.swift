@@ -13,7 +13,7 @@ import MLXRandom
 // diffusers' `ZImagePipeline` (`NFKMLXZImagePipelineTests`, the `z_image_pipeline` oracle).
 //
 // The caller supplies the caption embedding (the Qwen3-4B penultimate hidden states) rather than a
-// prompt; `NFKMLXZImageGenerator` runs that text step from a release. Above a guidance of 1, and with a
+// prompt; `NFKMLXZImageGenerator` runs that text step from a release. Above a guidance of 0, and with a
 // negative embedding, the conditional and unconditional predictions combine
 // `cond + guidance·(cond − uncond)`, and the flow velocity is negated before the Euler step, both the
 // reference's own conventions. The latents stay float32 across the loop and enter the transformer in
@@ -53,7 +53,7 @@ public final class NFKMLXZImagePipeline {
     }
 
     /// Generates an image from a caption embedding. `latentHeight`/`latentWidth` are the LATENT grid
-    /// dimensions (the VAE upsamples them by ``pixelsPerLatent``). A `negativeEmbeds` guides above a guidance of 1.
+    /// dimensions (the VAE upsamples them by ``pixelsPerLatent``). A `negativeEmbeds` guides above a guidance of 0.
     public func generate(promptEmbeds: MLXArray, negativeEmbeds: MLXArray?, latentHeight: Int,
                          latentWidth: Int, steps: Int = 20, guidance: Float = 4, seed: UInt64 = 0) -> MLXArray {
         MLXRandom.seed(seed)
@@ -109,7 +109,7 @@ public final class NFKMLXZImagePipeline {
                          promptEmbeds: MLXArray, negativeEmbeds: MLXArray?, guidance: Float) -> MLXArray {
         let dtype = NFKReferenceRounding.parameterType(of: holder.transformer)
         let promptEmbeds = promptEmbeds.asType(dtype)
-        let negativeEmbeds = guidance > 1 ? negativeEmbeds?.asType(dtype) : nil
+        let negativeEmbeds = guidance > 0 ? negativeEmbeds?.asType(dtype) : nil
         let train = Float(scheduler.configuration.trainTimesteps)
         var latent = start.asType(.float32)
         for index in startIndex ..< scheduler.timesteps.count {

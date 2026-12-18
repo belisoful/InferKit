@@ -61,7 +61,7 @@ final class NFKMLXZImageBackendTests: XCTestCase {
         let cgImage = image as! CGImage
         XCTAssertEqual(cgImage.width, 32)
         XCTAssertEqual(cgImage.height, 16)
-        XCTAssertEqual(generator.steps, 9, "the request's steps apply to that request only")
+        XCTAssertEqual(generator.steps, 8, "the request's steps apply to that request only")
         XCTAssertEqual(generator.guidance, 0)
     }
 
@@ -84,7 +84,7 @@ final class NFKMLXZImageBackendTests: XCTestCase {
             return try NFKMLXZImageRelease.sampling(fromHuggingFace: url)
         }
         let turbo = try sampling(shift: 3)
-        XCTAssertEqual(turbo.steps, 9)
+        XCTAssertEqual(turbo.steps, 8)
         XCTAssertEqual(turbo.guidance, 0)
         let base = try sampling(shift: 6)
         XCTAssertEqual(base.steps, 50)

@@ -377,6 +377,27 @@ The diffusion backend seam and schedulers, the SD networks and pipelines, IP-Ada
   The reference batches the two guidance passes; this port runs them in turn and combines them through
   `NFKReferenceRounding.guided`. The parity records cover the UNet forward only, so these sampling
   facts carry no end-to-end figure.
+  The catalog downloads each release as a directory (`NFKMLXCatalogImage.stableDiffusionRelease`): the
+  three components' configs and full-precision safetensors and the tokenizer's `vocab.json` and
+  `merges.txt`, no pickle file. The hub locator hands the snapshot directory to the registered factory,
+  which routes a directory to `backendWithDirectoryURL:` (Marigold) or `backendWithDirectoryURL:noiseLevel:`
+  (the upscaler, at the release's 20), so a catalog load reads the release's text encoder and tokenizer.
+  Marigold's download is 5.16 GB, the upscaler's 3.48 GB.
+  The upscaler's folder factory `backendWithDirectoryURL:noiseLevel:residency:textEncoderPrecision:error:`
+  (the registry reads `NFKModelLoadOptionResidency` and `NFKModelLoadOptionPrecision`) plans two stages,
+  the text encoder, and the UNet with the autoencoder:
+  - `resident` keeps the float32 text encoder (1.36 GB) loaded between requests;
+  - `staged` loads it for each request, encodes both prompts, and releases it before the UNet runs; the
+    UNet and the autoencoder stay loaded;
+  - `automatic`, the default, is resident where both stages fit beside a catalog load's request memory.
+  The catalog's estimate at its request size: resident 18.8 GB peak, staged 17.4 GB, so a 32 GB Mac
+  stages. `NFKModelPrecisionBFloat16` converts the text encoder alone as it is read (0.68 GB) and its
+  features feed the float32 UNet; float16 is refused. The bfloat16 tower is held to transformers'
+  `CLIPTextModel` at bfloat16 (`clip_text_probe`, `IK_VAL_SD_X4_UPSCALER_TEXT`, records
+  `sd_x4_upscaler_clip_h_bf16` / `_f32`): every layer within its block floor (24 of 24 seams, median
+  0.0128, worst layer 20 at 0.0813); the pooled state 3.522e-05 from float32, against the reference's own
+  3.589e-05.
+  Marigold encodes its empty prompt once at load and releases the encoder, so it takes neither option.
   Customization: trainable at `LoRA`, with no recipe written yet. prs-eth/Marigold at 2bfbdea
   (`src/trainer/marigold_depth_trainer.py`) trains the whole UNet with a masked latent MSE on the
   v-target, the autoencoder and the empty-text embedding frozen and no teacher; Adam at 3e-5 under its

@@ -25,17 +25,12 @@ public struct NFKMLXFlowMatchConfiguration: Sendable {
     ///
     /// @discussion The releases disagree. The scheduler's own default ends the ramp at its
     /// `sigma_min` (`1 / trainTimesteps`, shifted once more under a static shift), which is what the
-    /// LTX-Video and Stable Diffusion 3 pipelines use; the FLUX
-    /// and Qwen-Image pipelines pass an explicit ramp ending at `1 / steps` instead
-    /// (`np.linspace(1.0, 1 / num_inference_steps, num_inference_steps)`), so every sigma after the
-    /// first differs from the default schedule at the same step count, the last one most.
+    /// LTX-Video and Stable Diffusion 3 pipelines use; the FLUX,
+    /// Qwen-Image, and Z-Image pipelines pass an explicit ramp ending at `1 / steps` instead
+    /// (`np.linspace(1.0, 1 / num_inference_steps, num_inference_steps)`; Z-Image's is `torch.linspace`
+    /// in float32), so every sigma after the first differs from the default schedule at the same step
+    /// count, the last one most.
     public var rampEndsAtStepFraction: Bool
-    /// Whether the linear sigma ramp ends at 0.
-    ///
-    /// @discussion The Z-Image pipeline sets the scheduler's `sigma_min` to 0 before building the
-    /// schedule, so the last of its steps sits at sigma 0 and moves nothing: a release sampled at nine
-    /// steps evaluates its transformer eight times. Takes precedence over ``rampEndsAtStepFraction``.
-    public var rampEndsAtZero: Bool = false
     /// Whether `mu` comes from FLUX.2's empirical fit rather than the linear interpolation in
     /// sequence length every earlier release uses.
     ///
@@ -76,18 +71,16 @@ public struct NFKMLXFlowMatchConfiguration: Sendable {
         usesEmpiricalShift: true)
 
     /// Z-Image's schedule, the released `Tongyi-MAI/Z-Image` scheduler config: a static shift of 6.0
-    /// over a ramp ending at sigma 0.
-    public static let zImage = NFKMLXFlowMatchConfiguration.staticShiftToZero(6.0)
+    /// over the pipeline's ramp ending at `1 / steps`.
+    public static let zImage = NFKMLXFlowMatchConfiguration.staticShiftOverStepFraction(6.0)
 
-    /// Z-Image-Turbo's schedule, its released scheduler config: a static shift of 3.0 over a ramp
-    /// ending at sigma 0.
-    public static let zImageTurbo = NFKMLXFlowMatchConfiguration.staticShiftToZero(3.0)
+    /// Z-Image-Turbo's schedule, its released scheduler config: a static shift of 3.0 over the
+    /// pipeline's ramp ending at `1 / steps`.
+    public static let zImageTurbo = NFKMLXFlowMatchConfiguration.staticShiftOverStepFraction(3.0)
 
-    static func staticShiftToZero(_ shift: Float) -> NFKMLXFlowMatchConfiguration {
-        var configuration = NFKMLXFlowMatchConfiguration(baseShift: shift, shiftTerminal: nil,
-                                                         useDynamicShifting: false)
-        configuration.rampEndsAtZero = true
-        return configuration
+    static func staticShiftOverStepFraction(_ shift: Float) -> NFKMLXFlowMatchConfiguration {
+        NFKMLXFlowMatchConfiguration(baseShift: shift, shiftTerminal: nil, useDynamicShifting: false,
+                                     rampEndsAtStepFraction: true)
     }
 
     /// A static-shift flow schedule at SANA's `flow_shift` (3.0). SANA's released sampler is a
@@ -170,9 +163,7 @@ public struct NFKMLXFlowMatchScheduler {
         // `1/train` at construction and, under a static shift, shifts it there as well, so the ramp's
         // end is the shifted value and the shift below is applied to it a second time.
         let end: Float
-        if configuration.rampEndsAtZero {
-            end = 0
-        } else if configuration.rampEndsAtStepFraction {
+        if configuration.rampEndsAtStepFraction {
             end = 1 / Float(steps)
         } else if configuration.useDynamicShifting {
             end = 1 / train

@@ -39,6 +39,31 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         return configuration
     }
 
+    // Each release downloads as a directory of safetensors, which the registry routes to the folder loader
+    // that reads the release's text encoder and tokenizer: every file that loader reads is in the download.
+    func testMarigoldAndTheUpscalerDownloadTheReleaseDirectoryTheirFolderLoadersRead() throws {
+        let descriptors = Dictionary(uniqueKeysWithValues: NFKMLXModelDescriptors.modelDescriptors().map { ($0.identifier, $0) })
+        for name in [NFKMLXMarigold.modelName, NFKMLXSDUpscaler.modelName] {
+            let source = try XCTUnwrap(descriptors[name]?.defaultVariant?.source, name)
+            XCTAssertEqual(source.layout, NFKModelSourceLayoutDirectory, name)
+            XCTAssertFalse(source.requiresConversion, name)
+            XCTAssertFalse(source.files.contains { $0.path.hasSuffix(".bin") }, "\(name): no pickle file is fetched")
+            let required = source.files.filter { !$0.isOptional }.map(\.path)
+            XCTAssertTrue(required.contains("tokenizer/vocab.json") && required.contains("tokenizer/merges.txt"), name)
+
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)")
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            for path in required {
+                let url = directory.appendingPathComponent(path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: Data()))
+            }
+            let files = try NFKMLXSDReleaseFiles(directoryURL: directory)
+            XCTAssertEqual(files.textEncoder.lastPathComponent, "model.safetensors", name)
+            XCTAssertTrue(NFKMLXLatentModel.isDirectory(directory), "\(name): the registry routes it to the folder loader")
+        }
+    }
+
     func testMarigoldProducesADepthImageAtInputSize() throws {
         try requireMLXRuntime()
         let backend = Self.marigold().makeBackend()
@@ -143,7 +168,8 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
         try "#version: 0.2\n".write(to: directory.appendingPathComponent("merges.txt"), atomically: true, encoding: .utf8)
 
         let model = Self.upscaler()
-        model.textEncoder = NFKMLXSDTextEncoderNet(configuration: .tiny)
+        let net = NFKMLXSDTextEncoderNet(configuration: .tiny)
+        model.textEncoder = NFKMLXStage { net }
         model.tokenizer = try NFKMLXSDPromptTokenizer(directoryURL: directory)
         let image = MLXArray.zeros([4, 4, 3])
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a", NFKInputNegativePrompt: "b"])
@@ -155,6 +181,44 @@ final class NFKMLXLatentDiffusionModelsTests: XCTestCase {
                                         image: image)
         XCTAssertNil(unguided.conditioning[NFKMLXSDUpscalerModel.unconditionalContextKey],
                      "a negative prompt equal to the prompt guides nothing")
+    }
+
+    // A staged text encoder is released once the prompts are encoded, and encodes as a resident one does.
+    func testAStagedUpscalerReleasesItsTextEncoderAfterEncoding() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXSDTextEncoderNet(configuration: .tiny)
+        var contexts = [MLXArray]()
+        for resident in [true, false] {
+            let model = Self.upscaler()
+            let stage = NFKMLXStage { net }
+            model.textEncoder = stage
+            model.textStaging = NFKMLXStagedModel(resident: resident)
+            let context = try model.encode(request: NFKInferenceRequest(inputs: [NFKInputPrompt: "a"]),
+                                           image: MLXArray.zeros([4, 4, 3]))
+            contexts.append(try XCTUnwrap(context.conditioning[NFKMLXSDUpscalerModel.contextKey]))
+            XCTAssertEqual(stage.isHeld, resident, resident ? "a resident encoder stays loaded" : "a staged one is released")
+        }
+        XCTAssertEqual(abs(contexts[0] - contexts[1]).max().item(Float.self), 0)
+    }
+
+    // The registry hands the upscaler the residency and precision options, and a precision with no parity
+    // check is refused before any weight is read.
+    func testTheUpscalerTakesResidencyAndPrecisionAndRefusesFloat16() throws {
+        NFKMLXReferenceModels.registerAll()
+        let consumed = NFKMLXModelRegistry.consumedOptionKeys(forModelNamed: NFKMLXSDUpscaler.modelName)
+        XCTAssertTrue(consumed.contains(NFKModelLoadOptionResidency) && consumed.contains(NFKModelLoadOptionPrecision))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sd-x4-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        for path in ["unet/diffusion_pytorch_model.safetensors", "vae/diffusion_pytorch_model.safetensors",
+                     "text_encoder/model.safetensors"] {
+            let url = directory.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: Data()))
+        }
+        XCTAssertThrowsError(try NFKMLXSDUpscaler.backend(directoryURL: directory, noiseLevel: 20, residency: .staged,
+                                                         textEncoderPrecision: NFKModelPrecisionFloat16)) { error in
+            XCTAssertTrue("\(error)".contains(NFKModelPrecisionFloat16), "\(error)")
+        }
     }
 
     static func marigold(processingResolution: Int = 16) -> NFKMLXMarigoldModel {

@@ -53,14 +53,14 @@ enum NFKMLXZImageRelease {
         try NFKMLXZImageTransformerNet.loadWeights(into: net, from: directory, dtype: dtype, streamed: streamed)
     }
 
-    /// The schedule a `scheduler/scheduler_config.json` states, over the ramp to sigma 0 the pipeline
-    /// builds: a static shift (3 for Turbo, 6 for the base release), or the resolution-dependent one
+    /// The schedule a `scheduler/scheduler_config.json` states, over the ramp to `1 / steps` the pipeline
+    /// passes: a static shift (3 for Turbo, 6 for the base release), or the resolution-dependent one
     /// with the pipeline's own bounds where dynamic shifting is on.
     static func schedule(fromHuggingFace url: URL) throws -> NFKMLXFlowMatchConfiguration {
         let json = try NFKMLXWanRelease.json(url)
         let float = { (key: String, fallback: Float) in (json[key] as? NSNumber)?.floatValue ?? fallback }
         guard (json["use_dynamic_shifting"] as? Bool) == true else {
-            var schedule = NFKMLXFlowMatchConfiguration.staticShiftToZero(float("shift", 1))
+            var schedule = NFKMLXFlowMatchConfiguration.staticShiftOverStepFraction(float("shift", 1))
             schedule.trainTimesteps = json["num_train_timesteps"] as? Int ?? 1000
             return schedule
         }
@@ -69,7 +69,7 @@ enum NFKMLXZImageRelease {
             maxShift: float("max_shift", 1.15), baseSequenceLength: json["base_image_seq_len"] as? Int ?? 256,
             maxSequenceLength: json["max_image_seq_len"] as? Int ?? 4096, shiftTerminal: nil,
             useDynamicShifting: true)
-        schedule.rampEndsAtZero = true
+        schedule.rampEndsAtStepFraction = true
         return schedule
     }
 
@@ -77,11 +77,12 @@ enum NFKMLXZImageRelease {
     static let turboShift: Float = 3
 
     /// The steps and guidance the publisher samples a release at, told apart by the scheduler shift its
-    /// `scheduler/scheduler_config.json` states: Turbo's shift → its card's 9 steps at guidance 0; any
-    /// other shift → the base card's 50 steps at guidance 4.
+    /// `scheduler/scheduler_config.json` states: Turbo's shift → 8 steps at guidance 0, the 8 transformer
+    /// evaluations its card's 9 steps make under the ramp to sigma 0 it was published with; any other
+    /// shift → the base card's 50 steps at guidance 4.
     static func sampling(fromHuggingFace url: URL) throws -> (steps: Int, guidance: Float) {
         let shift = (try NFKMLXWanRelease.json(url)["shift"] as? NSNumber)?.floatValue
-        return shift == turboShift ? (9, 0) : (50, 4)
+        return shift == turboShift ? (8, 0) : (50, 4)
     }
 }
 
@@ -126,10 +127,10 @@ public final class NFKMLXZImageGenerator: NSObject {
     private let pipelineStage: NFKMLXStage<NFKMLXZImagePipeline>
     private let tokenizer: NFKTokenizer
 
-    /// The denoising steps. A release directory sets its publisher's setting: Turbo's 9, of which the last
-    /// lands on sigma 0 and evaluates nothing, or the base release's 50.
-    @objc public var steps: Int = 9
-    /// The classifier-free guidance scale. Above 1 the image guides against the negative prompt, or an
+    /// The denoising steps, each one transformer evaluation. A release directory sets its publisher's
+    /// setting: Turbo's 8, or the base release's 50.
+    @objc public var steps: Int = 8
+    /// The classifier-free guidance scale. Above 0 the image guides against the negative prompt, or an
     /// empty one where none is given. A release directory sets its publisher's setting: Turbo's 0, or the
     /// base release's 4.
     @objc public var guidance: Float = 0
@@ -340,14 +341,14 @@ public final class NFKMLXZImageGenerator: NSObject {
     /// Generates an image for `prompt`, `[height, width, 3]` RGB in `[0, 1]`.
     ///
     /// @discussion `width` and `height` are multiples of 16, which the reference requires. Above a
-    /// ``guidance`` of 1 the image guides against `negativePrompt`, or against an empty prompt where
+    /// ``guidance`` of 0 the image guides against `negativePrompt`, or against an empty prompt where
     /// none is given; both prompts encode from one load of the text encoder.
     public func image(forPrompt prompt: String, negativePrompt: String? = nil, width: Int = 1024,
                       height: Int = 1024, seed: UInt64 = 0) throws -> MLXArray {
         guard width > 0, height > 0, width % 16 == 0, height % 16 == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an image's sides are positive multiples of 16")
         }
-        let guides = guidance > 1
+        let guides = guidance > 0
         return try staging.exclusively {
             let prompts = guides ? [prompt, negativePrompt ?? ""] : [prompt]
             let features = try staging.with(textStage) { stage in
