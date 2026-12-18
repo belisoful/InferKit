@@ -21,6 +21,11 @@ import MLXNN
 /// `Docs/agent-reference/looped-depth-adapter-layout.md`.
 final class NFKMLXGatedWorkspaceBridge: NFKMLXLoopBridge {
 
+    /// The one-pass control: at T = 1 every adapter runs, the core's at a unit gate and the coda's as at T > 1,
+    /// with no entry and no mixer. An evaluation compares it with the looped runs to tell the loop's effect from
+    /// the adapters'. Off by default, where T = 1 is the stock decoder.
+    var onePassControl = false
+
     /// The sidecar's facts the forward reads.
     struct Sidecar: Equatable {
         let core: Range<Int>
@@ -279,7 +284,8 @@ final class NFKMLXGatedWorkspaceBridge: NFKMLXLoopBridge {
                 let passTable = try array("\(prefix)\(target).pass_delta").asType(.float32)
                 let remainingTable = try array("\(prefix)\(target).rem_delta").asType(.float32)
                 return {
-                    guard let position = NFKMLXLoopRun.position, let pass = position.pass, pass > 0 else { return .off }
+                    guard let position = NFKMLXLoopRun.position else { return bridge.onePassControl ? .unit : .off }
+                    guard let pass = position.pass, pass > 0 else { return .off }
                     let slots = bridge.slots(pass: pass, passes: position.passes)
                     return .vector(1 + passTable[slots.pass] + remainingTable[slots.remaining])
                 }
@@ -288,10 +294,8 @@ final class NFKMLXGatedWorkspaceBridge: NFKMLXLoopBridge {
         for step in 0 ..< sidecar.codaLayers {
             try place("coda.\(step).", layer: core.upperBound + step) { _ in
                 {
-                    guard let position = NFKMLXLoopRun.position, position.pass == nil, position.passes > 1 else {
-                        return .off
-                    }
-                    return .unit
+                    guard let position = NFKMLXLoopRun.position else { return bridge.onePassControl ? .unit : .off }
+                    return position.pass == nil && position.passes > 1 ? .unit : .off
                 }
             }
         }

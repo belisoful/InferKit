@@ -114,12 +114,30 @@ runs where `IK_VAL_LOOPED_QWEN3_8_27B` names `ckpt_final.safetensors`.
   Each pass adds 40.7 MiB of per-loop state here. Last-loop caching at T=3 keeps the
   one-pass cache and gives the same reply as per-loop, 4% slower.
 
-One prompt measures the mechanism, not a quality gain. A gain on reasoning needs a benchmark run
-(planned below) with the d=1 control.
+One prompt measures the mechanism, not a quality gain. The benchmark below measures the gain.
+
+Benchmark (`NFKMLXLoopBenchmarkTests.testTheLoopCountBenchmarkOnGSM8K`): the first 40 problems of the GSM8K
+test split, four arms, three samples per problem and arm at temperature 1, top-k 20, top-p 0.95.
+
+- Arms: T=1 (the stock decoder), the one-pass control, T=2, and T=3, per-loop caching, no extrapolation.
+- The one-pass control (`NFKMLXGatedWorkspaceBridge.onePassControl`, F11) runs every adapter at T = 1: the
+  core adapters at a unit gate and the coda adapters as at T > 1, with no entry and no mixer. It separates
+  the adapters' effect from the loop's.
+- The three samples of a problem decode as one batch. Step s of problem i draws with the same random key
+  under every arm, so the arms pair by problem and sample.
+- Thinking is capped at 2,048 tokens, after which `</think>` is forced; the answer is capped at 512 tokens.
+  The answer is the last `\boxed{}`, else the last number, compared with the reference number.
+- The summary prints each arm's accuracy, mean thinking tokens, and capped share, and exact two-sided sign
+  tests by problem and sample: each looped arm and the control against T=1, and each looped arm against the
+  control, for correctness and for fewer thinking tokens.
+- The run is resumable. `IK_BENCH_LOOP_QWEN3_8_27B` names a problem range (`0-10`, end excluded) and
+  `IK_BENCH_LOOP_RESULTS` a JSON-lines file; a problem and arm already in the file is skipped.
+- Not measured: the low-effort stock control and harder suites. At about 4 tokens/s for the 27B on a 32 GB
+  machine, the 40-problem run takes about 14 hours.
 
 Planned:
 
-- A reasoning benchmark across T, with the d=1 control, before any T above 1 is recommended.
+- The benchmark's result, and a recommended T for the 27B from it.
 - A load option and a catalog entry for the bridge, so the registry and an app reach it.
 
 - `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before the

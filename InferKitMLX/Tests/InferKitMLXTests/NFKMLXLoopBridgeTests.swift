@@ -289,6 +289,63 @@ final class NFKMLXLoopBridgeTests: XCTestCase {
         XCTAssertTrue(isOff(NFKMLXLoopRun.$position.withValue(Position(pass: nil, passes: 1)) { codaGate() }))
     }
 
+    // A batch of rows that share a prompt and then diverge gives each row what it gives alone, through a looped
+    // per-loop cache: the benchmark samples its seeds as one batch.
+    func testABatchGivesEachRowItsOwnLoopedDecode() throws {
+        try requireMLXRuntime()
+        let net = net()
+        try attach(net, gates: 0.2, adapters: 0.2, passes: 3)
+        let prompt = tokens(40, seed: 11)
+        let following: [[Int32]] = [[3, 9], [17, 2], [250, 250]]
+        func alone(_ row: [Int32]) -> [MLXArray] {
+            let cache = NFKMLXHybridCache(configuration: small, loopedDepth: net.activeLoopedDepth)
+            var steps = [net.prefill(prompt, cache: cache)]
+            for token in row {
+                steps.append(net.lastLogits(MLXArray([token]).reshaped([1, 1]), cache: cache)[0])
+            }
+            return steps
+        }
+        let cache = NFKMLXHybridCache(configuration: small, loopedDepth: net.activeLoopedDepth)
+        let batch = broadcast(MLXArray(prompt.map(Int32.init)).reshaped([1, prompt.count]), to: [3, prompt.count])
+        var batched = [net.lastLogits(batch, cache: cache)]
+        for step in 0 ..< 2 {
+            batched.append(net.lastLogits(MLXArray(following.map { $0[step] }).reshaped([3, 1]), cache: cache))
+        }
+        for (row, tokens) in following.enumerated() {
+            for (step, expected) in alone(tokens).enumerated() {
+                XCTAssertLessThan(worst(batched[step][row], expected.reshaped([-1])), 1e-4, "row \(row) step \(step)")
+            }
+        }
+    }
+
+    // The one-pass control runs every adapter at T = 1 and leaves the looped runs as they are.
+    func testTheOnePassControlRunsEveryAdapterAtOnePassOnly() throws {
+        try requireMLXRuntime()
+        let net = net()
+        let bridge = try attach(net, gates: 0.2, adapters: 0.2, passes: 3)
+        let sequence = tokens(24, seed: 9)
+        let looped = logits(net, sequence)
+        try net.setLoopedDepth(NFKMLXLoopedDepth(core: core, passes: 1, cacheMode: .perLoop))
+        let stock = logits(net, sequence)
+        bridge.onePassControl = true
+        let control = logits(net, sequence)
+        XCTAssertGreaterThan(worst(control, stock), 1e-4, "the control's adapters change the one-pass logits")
+        let layers = Dictionary(net.leafModules().flattened(), uniquingKeysWith: { first, _ in first })
+        let coreGate = try XCTUnwrap((layers["model.layers.5.mlp.up_proj"] as? NFKMLXAdaptedLinear)?
+            .detourList.detours.first?.gate)
+        typealias Position = NFKMLXLoopRun.Position
+        if case .unit = coreGate() {
+        } else {
+            XCTFail("the control runs the core adapter at a unit gate on a single-pass stack")
+        }
+        if case .off = NFKMLXLoopRun.$position.withValue(Position(pass: 0, passes: 3), operation: { coreGate() }) {
+        } else {
+            XCTFail("pass 0 of a looped run stays stock under the control")
+        }
+        try net.setLoopedDepth(NFKMLXLoopedDepth(core: core, passes: 3, cacheMode: .perLoop))
+        XCTAssertEqual(worst(logits(net, sequence), looped), 0, "the control leaves a looped run unchanged")
+    }
+
     // A per-loop cache through prefill and decode gives what the bridge's full-sequence forward gives.
     func testThePerLoopCacheGivesTheBridgedFullSequence() throws {
         try requireMLXRuntime()
