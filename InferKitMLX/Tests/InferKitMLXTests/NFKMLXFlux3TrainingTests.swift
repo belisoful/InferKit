@@ -209,9 +209,7 @@ final class NFKMLXFlux3TrainingTests: XCTestCase {
         defer { NFKMLXGPU.clearCache() }
         func gigabytes(_ bytes: Int) -> String { String(format: "%.2f", Double(bytes) / 1e9) }
         var bfloat16Peaks = [Int: Int]()
-        // The 4-bit base stops at 512 pixels: its 1024-pixel step outgrows a 32 GB machine (open; see the FLUX 3
-        // entry in mlx-models-dit-generation.md).
-        for (bits, sides) in [(nil, [32, 64]), (4, [32])] as [(Int?, [Int])] {
+        for (bits, sides) in [(nil, [32, 64]), (4, [32, 64])] as [(Int?, [Int])] {
             let label = bits.map { "flux3-qlora-\($0)bit" } ?? "flux3-lora-bfloat16"
             NFKMLXGPU.clearCache()
             NFKMLXGPU.resetPeakMemory()

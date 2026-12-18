@@ -29,7 +29,13 @@ enum NFKMLXBlockedAttention {
     /// Over two blocks the split costs more than it saves: Stable Audio's 1,024 tokens at 24 heads peak at
     /// 0.45 GB blocked against MLX's 0.32 GB.
     static func applies(to queries: MLXArray, mask: MLXArray?) -> Bool {
-        isTraining && queries.dtype == .float32 && queries.dim(-2) > 2 * queryBlock && mask?.dtype != .bool
+        queries.dtype == .float32 && spans(queries, mask: mask)
+    }
+
+    /// Whether a training run attends `queries` over more than two blocks under a mask this function takes,
+    /// whatever their type.
+    static func spans(_ queries: MLXArray, mask: MLXArray?) -> Bool {
+        isTraining && queries.dim(-2) > 2 * queryBlock && mask?.dtype != .bool
     }
 
     /// The queries each partial product of the key gradient sums over.
@@ -55,8 +61,12 @@ enum NFKMLXBlockedAttention {
     /// `queries` `[B, H, N, D]`, `keys` and `values` `[B, H, M, D]` → `[B, H, N, D]`, softmax attention at
     /// `scale` in blocks of `queryBlock` queries. `mask`, additive and broadcast against `[B, H, N, M]`,
     /// enters as a constant: it takes no gradient.
+    ///
+    /// `attend` forms one block's forward from its queries, the keys, the values, and its rows of the mask; nil
+    /// takes MLX's fused attention. The backward is the float32 softmax gradient either way.
     static func attention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
-                          mask: MLXArray? = nil, queryBlock: Int = queryBlock) -> MLXArray {
+                          mask: MLXArray? = nil, queryBlock: Int = queryBlock,
+                          attend: ((MLXArray, MLXArray, MLXArray, MLXArray?) -> MLXArray)? = nil) -> MLXArray {
         let rows = queries.dim(-2)
         let blocks = stride(from: 0, to: rows, by: queryBlock).map { $0 ..< min($0 + queryBlock, rows) }
         func blockMask(_ block: Range<Int>) -> MLXArray? {
@@ -72,8 +82,9 @@ enum NFKMLXBlockedAttention {
                     // block's scores exist at a time.
                     let queries = attended.last.map { depends(inputs: [q[.ellipsis, block, 0...]], dependencies: [$0])[0] }
                         ?? q[.ellipsis, block, 0...]
-                    attended.append(MLXFast.scaledDotProductAttention(queries: queries, keys: k, values: v,
-                                                                      scale: scale, mask: blockMask(block)))
+                    attended.append(attend?(queries, k, v, blockMask(block))
+                                    ?? MLXFast.scaledDotProductAttention(queries: queries, keys: k, values: v,
+                                                                         scale: scale, mask: blockMask(block)))
                 }
                 return [blocks.count == 1 ? attended[0] : concatenated(attended, axis: -2)]
             }

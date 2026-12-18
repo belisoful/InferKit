@@ -204,8 +204,11 @@ enum NFKReferenceRounding {
     /// rescaled when the max moves, each exponential as ``softmaxExponential(_:)`` takes it; the output
     /// divides by the sum and rounds once. At float16 the kernel's matrix products round as well: each
     /// block's raw scores, before the scale, and each block's product with the values, before it joins the
-    /// accumulator. A float32 input takes the fused kernel, or under ``NFKMLXBlockedAttention/isTraining``
-    /// and past two query blocks ``NFKMLXBlockedAttention/attention(queries:keys:values:scale:mask:queryBlock:)``.
+    /// accumulator. A float32 input takes the fused kernel. Under ``NFKMLXBlockedAttention/isTraining`` and
+    /// past two query blocks, either type takes ``NFKMLXBlockedAttention/attention(queries:keys:values:scale:mask:queryBlock:attend:)``,
+    /// whose backward holds one query block's float32 scores at a time; a half-precision input keeps this
+    /// forward for each block. Differentiated directly, this forward holds every key block's float32 scores
+    /// for the backward: a 4-bit FLUX 3 Image Klein step over 4,256 tokens outgrows 32 GB.
     /// `queryBlock` attends that many query rows at a time, each row computed as before, and evaluates each
     /// block before the next: MLX schedules one lazy graph as a whole and holds every block's float32
     /// scores at once, which over a long sequence is the whole score matrix. Without a `queryBlock`, a call
@@ -219,14 +222,30 @@ enum NFKReferenceRounding {
             }
             return unfusedBlockedAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
         }
+        if NFKMLXBlockedAttention.spans(queries, mask: mask) {
+            return NFKMLXBlockedAttention.attention(queries: queries, keys: keys, values: values, scale: scale,
+                                                    mask: mask) { q, k, v, blockMask in
+                reducedFlashAttention(queries: q, keys: k, values: v, scale: scale, mask: blockMask,
+                                      keyBlock: keyBlock, queryBlock: q.dim(-2))
+            }
+        }
+        return reducedFlashAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask,
+                                     keyBlock: keyBlock, queryBlock: queryBlock)
+    }
+
+    /// ``flashAttention(queries:keys:values:scale:mask:keyBlock:queryBlock:)`` over half-precision operands,
+    /// differentiated as written.
+    private static func reducedFlashAttention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
+                                              mask: MLXArray?, keyBlock: Int, queryBlock: Int?) -> MLXArray {
         let rows = queries.dim(-2)
         let queryBlock = queryBlock ?? automaticQueryBlock(queryShape: queries.shape, keyLength: keys.dim(-2))
         if let queryBlock, rows > queryBlock {
             let chunks = stride(from: 0, to: rows, by: queryBlock).map { start -> MLXArray in
                 let block = start ..< min(start + queryBlock, rows)
                 let blockMask = mask.map { $0.ndim >= 2 && $0.dim(-2) == rows ? $0[.ellipsis, block, 0...] : $0 }
-                let attended = flashAttention(queries: queries[.ellipsis, block, 0...], keys: keys, values: values,
-                                              scale: scale, mask: blockMask, keyBlock: keyBlock)
+                let attended = reducedFlashAttention(queries: queries[.ellipsis, block, 0...], keys: keys,
+                                                     values: values, scale: scale, mask: blockMask,
+                                                     keyBlock: keyBlock, queryBlock: nil)
                 eval(attended)
                 return attended
             }
