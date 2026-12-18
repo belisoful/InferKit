@@ -97,7 +97,7 @@ final class NFKMLXVoiceRestoreTests: XCTestCase {
     }
 
     // A request that sets the peak normalization gets the restored audio scaled to a peak of 1, as
-    // `inference_long.py` writes it. The same draw restored without it keeps the restoration's own level.
+    // `inference_long.py` writes it. A stand-in restoration step with its own level replaces the network.
     func testThePeakNormalizationParameterScalesTheRestoredAudio() throws {
         try requireMLXRuntime()
         let backend = Self.tinyBackend()
@@ -105,11 +105,14 @@ final class NFKMLXVoiceRestoreTests: XCTestCase {
         let input = try XCTUnwrap(NFKMLXWaveFile.read(wave)).samples
         let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave],
                                           parameters: [NFKMLXVoiceRestoreParameterKey.normalizesPeak: true])
-        NFKMLXRandom.seed(11)
-        let result = try backend.runInference(for: request)
-        NFKMLXRandom.seed(11)
-        let restored = backend.restore(input)
+        var received: [Float] = []
+        let restored = input.map { 1.7 * $0 + 0.05 }
+        let result = try backend.runInference(for: request) { samples in
+            received = samples
+            return samples.map { 1.7 * $0 + 0.05 }
+        }
 
+        XCTAssertEqual(received, input)
         let peak = restored.reduce(0) { max($0, abs($1)) }
         XCTAssertGreaterThan(abs(peak - 1), 1e-3, "the restoration's own level is not a peak of 1")
         let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)

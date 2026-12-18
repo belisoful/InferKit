@@ -209,6 +209,11 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try runInference(for: request, restore: restore)
+    }
+
+    /// The result of `request` with `restore` as the restoration step, which takes and returns a 24 kHz clip.
+    func runInference(for request: NFKInferenceRequest, restore: ([Float]) -> [Float]) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let input = sampleRate == 24000 ? samples : NFKMLXAudioRate.matched(samples, from: sampleRate, to: 24000)
         let restored = restore(input)
