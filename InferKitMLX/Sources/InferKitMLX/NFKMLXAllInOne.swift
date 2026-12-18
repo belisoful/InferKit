@@ -944,14 +944,21 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
     /// separator's training length, each shifted pass over the whole mixture as `demucs.separate` runs it.
     static func separate(_ clip: (samples: [Float], sampleRate: Int, channels: Int), with separator: NFKMLXHTDemucsNet,
                          to rate: Int, shifts: NFKMLXDemucsShifts = .none) throws -> [[Float]] {
-        let channels = separator.configuration.audioChannels
+        try separate(clip, configuration: separator.configuration, to: rate, shifts: shifts) { mix in
+            separator.separate(mix, padsToTrainingSegment: false)
+        }
+    }
+
+    /// The four stems of a mixture separated by `forward`, one pass of a separator with `configuration` over a
+    /// `[channels, samples]` segment returning `[sources, channels, samples]`.
+    static func separate(_ clip: (samples: [Float], sampleRate: Int, channels: Int),
+                         configuration: NFKMLXHTDemucsConfiguration, to rate: Int, shifts: NFKMLXDemucsShifts = .none,
+                         forward: @escaping (MLXArray) -> MLXArray) throws -> [[Float]] {
         guard let source = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(clip.samples, channels: clip.channels),
-                                                    to: channels) else {
+                                                    to: configuration.audioChannels) else {
             throw NFKMLXError.unsupportedInput
         }
         let matched = source.map { NFKMLXAudioRate.matched($0, from: clip.sampleRate, to: rate) }
-        let forward = { (mix: MLXArray) in separator.separate(mix, padsToTrainingSegment: false) }
-        let configuration = separator.configuration
         let separated = shifts.count == 0
             ? NFKMLXHTDemucsBackend.separate(matched, configuration: configuration, forward: forward)
             : NFKMLXHTDemucsBackend.separate(matched, configuration: configuration,

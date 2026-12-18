@@ -314,25 +314,33 @@ final class NFKMLXAllInOneTests: XCTestCase {
     }
 
     // A shifted separation of a mixture averages HT Demucs' whole-track passes, and each stem is the mean of
-    // its channels. A 200-sample maximum and a draw of 150 keep the shifted mixture inside one segment.
+    // its channels. A stand-in separator whose stems depend on the sample position makes the shift visible,
+    // and a 200-sample maximum with a draw of 150 keeps the shifted mixture inside one segment.
     func testAShiftedMixtureIsSeparatedAsHTDemucsShiftsATrack() throws {
         try requireMLXRuntime()
         let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 300, sampleRate: 44100)
+        let clip = try XCTUnwrap(NFKMLXWaveFile.readChannels(wave))
         let configuration = NFKMLXHTDemucsTests.segmentedConfiguration()
-        let separator = NFKMLXHTDemucs.makeNet(configuration)
-        let shifts = NFKMLXDemucsShifts(count: 1, maximum: 200, scope: .wholeTrack) { _ in 150 }
-        let stems = try NFKMLXAllInOneBackend.separate(try XCTUnwrap(NFKMLXWaveFile.readChannels(wave)), with: separator,
-                                                       to: 44100, shifts: shifts)
-
+        let scales: [Float] = [1, -2, 3, 0.5]
         var forwards: [Int] = []
-        let model = NFKMLXHTDemucsModel(forward: { mix in
+        let standIn = { (mix: MLXArray) -> MLXArray in
             forwards.append(mix.dim(1))
-            return separator.separate(mix, padsToTrainingSegment: false)
-        }, weights: [1, 1, 1, 1])
-        let expected = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration, models: [model], shifts: shifts)
-        XCTAssertEqual(forwards, [512])
-        for (stem, source) in zip(stems, [1, 0, 2, 3]) {
+            let position = MLXArray((0 ..< mix.dim(1)).map { Float($0) * 0.01 })
+            return stacked(scales.map { (mix + position) * $0 }, axis: 0)
+        }
+        let shifts = NFKMLXDemucsShifts(count: 1, maximum: 200, scope: .wholeTrack) { _ in 150 }
+        let stems = try NFKMLXAllInOneBackend.separate(clip, configuration: configuration, to: 44100, shifts: shifts,
+                                                       forward: standIn)
+        let unshifted = try NFKMLXAllInOneBackend.separate(clip, configuration: configuration, to: 44100,
+                                                           forward: standIn)
+
+        let model = NFKMLXHTDemucsModel(forward: standIn, weights: [1, 1, 1, 1])
+        let expected = NFKMLXHTDemucsBackend.separate(channels, configuration: configuration, models: [model],
+                                                      shifts: shifts)
+        XCTAssertEqual(forwards, [512, 512, 512])
+        for (stem, (unshiftedStem, source)) in zip(stems, zip(unshifted, [1, 0, 2, 3])) {
             XCTAssertEqual(stem, expected.mono(source: source), "source \(source)")
+            XCTAssertNotEqual(stem, unshiftedStem, "source \(source) is shifted")
         }
     }
 
