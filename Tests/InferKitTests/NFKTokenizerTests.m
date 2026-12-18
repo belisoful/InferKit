@@ -366,6 +366,24 @@
 	XCTAssertEqualObjects([merging encode:@"34"], expectedMerged);
 }
 
+- (void)testAMergeThatBeginsWithAHashApplies
+{
+	NSDictionary<NSString *, NSNumber *> *vocab = @{ @"#": @0, @"##": @1, @"###": @2, @"a": @3 };
+	NSData *vocabData = [NSJSONSerialization dataWithJSONObject:vocab options:0 error:NULL];
+	[vocabData writeToURL:[_directory URLByAppendingPathComponent:@"hash-vocab.json"] atomically:YES];
+	[@"#version: 0.2\n# #\n## #\n" writeToURL:[_directory URLByAppendingPathComponent:@"hash-merges.txt"]
+								 atomically:YES
+								   encoding:NSUTF8StringEncoding
+									  error:NULL];
+	NSError *error = nil;
+	NFKTokenizer *tokenizer = [NFKTokenizer tokenizerForManifest:@{ @"tokenizer": @{
+		@"type": @"bpe-bytelevel", @"vocab": @"hash-vocab.json", @"merges": @"hash-merges.txt",
+	} } directory:_directory error:&error];
+	XCTAssertNotNil(tokenizer, @"%@", error);
+	NSArray *expected = @[@2, @3];
+	XCTAssertEqualObjects([tokenizer encode:@"###a"], expected);
+}
+
 
 #pragma mark Bytes that are not whole characters
 

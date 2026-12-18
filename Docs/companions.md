@@ -680,7 +680,12 @@ models.
   decode, so a greedy run keeps the proposals that match the decoder's own argmax and produces the
   same tokens. `quantizesActivations` adds the rounding the release's inference code applies, and
   `computesInFloat32` opts out of bf16 at twice the bytes a step reads. A long prompt prefills in
-  chunks, and a release carrying an image tower accepts `NFKInputImage`.
+  chunks, and a release carrying an image tower accepts `NFKInputImage`. The V4.1 Flash snapshots
+  `-1017` and `-1214` register beside the first release; they share its architecture and files and
+  carry retrained weights and templates. A request's tools come back as DSML calls, its
+  `NFKParameterReasoningEffort` reaches the release template, and the reply's reasoning returns as
+  `NFKOutputReasoning`. A control token's spelling in a request's own text is ordinary text, as
+  1214's encoder tokenizes it.
 - **`NFKMLXLanguage.backend(ggufURL:)`** — text generation straight from a dense `llama` / `qwen2` /
   `qwen3` GGUF file through the native `NFKMLXGGUF` reader, undoing llama.cpp's rotary permutation and
   rebuilding the embedded tokenizer; at parity against transformers loading the same file.

@@ -243,7 +243,7 @@ The loaders below read one release, or a model type no judge can tell apart, and
 - Codestral Mamba (`mamba2`): its `config.json` writes `Infinity`, which the core resolver's JSON reader
   refuses before any judge. `NFKMLXMamba2Configuration.configuration(fromDirectory:)` patches the literal.
 - The Gemma 4 12B (`gemma4_unified`), TranslateGemma (a chat template's language table), EmbeddingGemma
-  (fixed geometry), DeepSeek V4 (one release per version, FP8 block scales), Pixtral, Phi-4-multimodal,
+  (fixed geometry), DeepSeek V4 and V4.1 (FP8 and four-bit block-scaled storage, which the shared quantization check refuses), Pixtral, Phi-4-multimodal,
   Florence-2, Voxtral, Granite Speech, Qwen4-Exp, Qwen3.5, MADLAD-400 (`t5` with the gated-GELU fixed),
   the Qwen3-VL embedder and reranker, ModernBERT, DeBERTa and Open-Jev, Table Transformer, V-JEPA 2, SAM 3,
   Sa2VA, ViTPose, Seed-X (a `mistral` release prompted by its model card over 28 languages), TripoSR

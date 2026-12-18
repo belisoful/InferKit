@@ -602,7 +602,8 @@ public extension NFKMLXDeepSeek {
         }
         return NFKMLXDeepSeekBackend(net: net, tokenizer: tokenizer, identifier: deepSeekModelName,
                                      images: images, draft: draft, options: resolved,
-                                     releaseDirectoryURL: directoryURL)
+                                     releaseDirectoryURL: directoryURL,
+                                     controlText: controlText(fromTokenizerJSON: tokenizerURL))
     }
 
     /// Builds a text-generation backend from a released directory, holding it as `residency` says.

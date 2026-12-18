@@ -451,26 +451,41 @@ extension NFKMLXDeepSeek {
     /// @discussion The release ships only `tokenizer.json`, so its vocabulary and merges are
     /// extracted into the `vocab.json` and `merges.txt` the core reader takes, and its added tokens
     /// are registered so that an id above the vocabulary decodes to its own literal rather than to
-    /// nothing. Introduced in 0.3.0.
+    /// nothing. Text splits by the release's own pre-tokenizer: DeepSeek's digit, kana and ideograph,
+    /// and punctuation-run `Split`s, which keep a punctuation run with the newlines after it and a
+    /// whitespace run whole. Nil when the file states a scheme the shared reader does not reproduce.
+    /// Introduced in 0.3.0.
     public static func tokenizer(fromTokenizerJSON url: URL) -> NFKTokenizer? {
         guard let json = tokenizerJSON(at: url) else { return nil }
         return tokenizer(fromTokenizerJSON: url, json: json)
     }
 
-    private static func tokenizer(fromTokenizerJSON url: URL,
-                                  json: [String: Any]) -> NFKTokenizer? {
-        guard let files = NFKMLXLanguage.byteLevelFiles(fromTokenizerJSON: url) else { return nil }
+    /// The release's tokenizer, splitting text by the pre-tokenizer its `tokenizer.json` states; without
+    /// `registersAddedTokens` it matches no added token, so it encodes every spelling as text. Nil when
+    /// the file states a scheme the shared reader does not reproduce.
+    static func tokenizer(fromTokenizerJSON url: URL, json: [String: Any],
+                          registersAddedTokens: Bool = true) -> NFKTokenizer? {
+        guard case .byteLevel(let pretokenization, let composes, let ignoresMerges)? =
+                try? NFKMLXLanguage.tokenizerScheme(tokenizerJSON: json, tokenizerConfiguration: nil),
+              let files = NFKMLXLanguage.byteLevelFiles(fromTokenizerJSON: url) else { return nil }
+        let added = registersAddedTokens ? addedTokens(json) : [:]
+        var spec: [String: Any] = ["type": "bpe-bytelevel", "pretokenizer": pretokenization,
+                                   "specialTokens": added, "ignoreMerges": ignoresMerges]
+        if composes { spec["normalizer"] = "nfc" }
+        let manifest: [String: Any] = ["tokenizer": spec]
+        defer { try? FileManager.default.removeItem(at: files) }
+        return try? NFKTokenizer(forManifest: manifest, directory: files)
+    }
+
+    /// Each added token's id, by its spelling.
+    static func addedTokens(_ json: [String: Any]) -> [String: Int] {
         var added = [String: Int]()
         for entry in (json["added_tokens"] as? [[String: Any]]) ?? [] {
             if let content = entry["content"] as? String, let id = entry["id"] as? Int {
                 added[content] = id
             }
         }
-        let manifest: [String: Any] = ["tokenizer": ["type": "bpe-bytelevel",
-                                                     "pretokenizer": "gpt2",
-                                                     "specialTokens": added]]
-        defer { try? FileManager.default.removeItem(at: files) }
-        return try? NFKTokenizer(forManifest: manifest, directory: files)
+        return added
     }
 
     /// Each id's own spelling in the vocabulary, which is the byte-level encoded form for a token

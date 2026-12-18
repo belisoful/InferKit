@@ -1485,7 +1485,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     /// request carries both, is flattened plainly, or rendered through the chat template when one is
     /// asked for, with the request's tools and its tool conversation in the shape templates read. A
     /// request without one has its `NFKInputPrompt` used verbatim. `source` names the backend whose
-    /// assistant turns get their reasoning back.
+    /// assistant turns get their reasoning back. `masking` rewrites the messages and the tools before a
+    /// Jinja template renders them.
     ///
     /// - Throws: the renderer's error for a Jinja template that does not render over the messages. The
     ///   ChatML form is one family's format, so no other template falls back to it.
@@ -1493,7 +1494,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
                        template: NFKMLXChatTemplate = .none,
                        variables: [String: Any] = [:],
                        source: String = "",
-                       toolCallFormat: NFKMLXToolCallFormat? = nil) throws -> String? {
+                       toolCallFormat: NFKMLXToolCallFormat? = nil,
+                       masking: (any NFKMLXPromptTextMasking)? = nil) throws -> String? {
         guard let original = request.messages else { return request.prompt }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: source)
         switch template {
@@ -1502,10 +1504,12 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         case .chatML:
             return chatMLPrompt(from: messages)
         case .jinja(let templateSource, let bosToken, let eosToken):
-            return try NFKMLXChatTemplateRenderer.render(templateSource, messages: messages,
+            let tools = NFKMLXToolCalling.templateTools(for: request)
+            return try NFKMLXChatTemplateRenderer.render(templateSource,
+                                                         messages: masking?.masked(messages: messages) ?? messages,
                                                          addGenerationPrompt: true,
                                                          bosToken: bosToken, eosToken: eosToken,
-                                                         tools: NFKMLXToolCalling.templateTools(for: request),
+                                                         tools: tools.map { masking?.masked(tools: $0) ?? $0 },
                                                          variables: variables)
         }
     }

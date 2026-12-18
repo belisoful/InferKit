@@ -23,7 +23,8 @@ import InferKit
 ///   Qwen3.5, Qwen4, Qwen3-Coder, and Nemotron 3 Nano. A value is read by its parameter's schema type.
 /// - ``gemma``: `<|tool_call>call:name{key:<|"|>value<|"|>}<tool_call|>`, Gemma 4.
 /// - ``harmony``: a `commentary` message addressed `to=functions.name`, gpt-oss.
-/// - ``deepSeek``: the `<｜tool▁call▁begin｜>` blocks of DeepSeek V3 and later.
+/// - ``deepSeek``: the `<｜tool▁call▁begin｜>` blocks of DeepSeek V3.
+/// - ``dsml``: the `<｜DSML｜ calls>` blocks of DeepSeek V4.1, one `invoke` per call.
 /// - ``mistral``: `[TOOL_CALLS]` followed by a JSON list, or by `name[ARGS]{…}`, Mistral Small 3 and
 ///   Pixtral 12B.
 /// - ``granite``: `<|tool_call|>` followed by a JSON list, Granite 3.
@@ -49,6 +50,15 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
     @objc public static let gemma = NFKMLXToolCallFormat("gemma")
     @objc public static let harmony = NFKMLXToolCallFormat("harmony")
     @objc public static let deepSeek = NFKMLXToolCallFormat("deepseek")
+
+    /// DeepSeek V4.1's syntax: one `<｜DSML｜ calls>` block holding an `invoke` element per call, each
+    /// parameter an element of its own.
+    ///
+    /// @discussion A parameter marked `string="true"` is its text as written; one marked
+    /// `string="false"` is JSON. Several calls in one block are parallel calls. The V4 spelling,
+    /// `<｜DSML｜tool_calls>` with no space before the tag names, reads the same way. Introduced in
+    /// InferKit 0.4.0.
+    @objc public static let dsml = NFKMLXToolCallFormat("dsml")
     @objc public static let mistral = NFKMLXToolCallFormat("mistral")
     @objc public static let granite = NFKMLXToolCallFormat("granite")
     @objc public static let llama = NFKMLXToolCallFormat("llama")
@@ -65,7 +75,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
     /// content. Introduced in InferKit 0.4.0.
     @objc public static let phi = NFKMLXToolCallFormat("phi")
 
-    static let all = [hermes, qwenXML, gemma, harmony, deepSeek, mistral, granite, llama, nemotron, phi]
+    static let all = [hermes, qwenXML, gemma, harmony, deepSeek, dsml, mistral, granite, llama, nemotron, phi]
 
     /// The format a release's chat template writes past calls in, or nil where it renders none.
     ///
@@ -77,6 +87,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         // gpt-oss writes the address in two pieces, `to=` and then `functions.` with the name.
         if template.contains("<|channel|>") && template.contains("functions.") { return harmony }
         if template.contains("tool▁call▁begin") { return deepSeek }
+        if template.contains("｜DSML｜") { return dsml }
         if template.contains("[TOOL_CALLS]") { return mistral }
         if template.contains("<|tool_call|>") { return granite }
         if template.contains("<TOOLCALL>") { return nemotron }
@@ -109,6 +120,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         case .harmony: return ["<|start|>", "<|channel|>", "<|message|>", "<|constrain|>", "<|end|>", "<|call|>", "<|return|>"]
         case .deepSeek: return ["<｜tool▁calls▁begin｜>", "<｜tool▁call▁begin｜>", "<｜tool▁sep｜>", "<｜tool▁call▁end｜>",
                                 "<｜tool▁calls▁end｜>"]
+        case .dsml: return ["｜DSML｜"]
         case .mistral: return ["[TOOL_CALLS]", "[ARGS]", "[CALL_ID]"]
         case .granite: return ["<|tool_call|>"]
         case .llama: return ["<|python_tag|>"]
@@ -143,6 +155,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         case .gemma: return readGemma(reply)
         case .harmony: return readHarmony(reply)
         case .deepSeek: return readDeepSeek(reply)
+        case .dsml: return readDSML(reply)
         case .mistral: return readMistral(reply)
         case .granite: return readJSONList(reply, after: "<|tool_call|>")
         case .llama: return readLlama(reply)
@@ -355,6 +368,37 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         guard !calls.isEmpty else { return (reply.trimmingCharacters(in: .whitespacesAndNewlines), []) }
         let firstMarker = ["<｜tool▁calls▁begin｜>", begin].compactMap { reply.range(of: $0)?.lowerBound }.min()!
         return (String(reply[..<firstMarker]).trimmingCharacters(in: .whitespacesAndNewlines), calls)
+    }
+
+    /// The calls in a reply's DSML block. A block the token limit cut reads up to where it stops, and
+    /// an `invoke` with no name to read leaves the block in the content.
+    private func readDSML(_ reply: String) -> (content: String, calls: [Call]) {
+        let spellings = [("<｜DSML｜ calls>", "</｜DSML｜ calls>"), ("<｜DSML｜tool_calls>", "</｜DSML｜tool_calls>")]
+        guard let (open, close) = spellings.first(where: { reply.contains($0.0) }) else {
+            return (reply.trimmingCharacters(in: .whitespacesAndNewlines), [])
+        }
+        return readSpans(reply, open: open, close: close) { body in
+            Self.dsmlInvocations(in: body).nilIfEmpty
+        }
+    }
+
+    /// Each `invoke` element of a DSML block, its parameters in the order the model wrote them.
+    private static func dsmlInvocations(in body: String) -> [Call] {
+        let dsmlInvoke = try! Regex(#"<｜DSML｜ ?invoke name="(.*?)">(.*?)(?:</｜DSML｜ ?invoke>|$)"#)
+            .dotMatchesNewlines()
+        let dsmlParameter = try! Regex(
+            #"<｜DSML｜ ?parameter name="(.*?)" string="(true|false)">(.*?)(?:</｜DSML｜ ?parameter>|$)"#)
+            .dotMatchesNewlines()
+        return body.matches(of: dsmlInvoke).compactMap { match -> Call? in
+            guard let name = match.output[1].substring, let fields = match.output[2].substring else { return nil }
+            let pairs: [(String, Any)] = fields.matches(of: dsmlParameter).compactMap { field in
+                guard let key = field.output[1].substring, let kind = field.output[2].substring,
+                      let value = field.output[3].substring else { return nil }
+                let text = String(value)
+                return (String(key), kind == "false" ? NFKJinjaOrderedJSON.parse(text) ?? text : text)
+            }
+            return Call(name: String(name), arguments: NFKJinjaOrderedObject(pairs: pairs))
+        }
     }
 
     private func readMistral(_ reply: String) -> (content: String, calls: [Call]) {

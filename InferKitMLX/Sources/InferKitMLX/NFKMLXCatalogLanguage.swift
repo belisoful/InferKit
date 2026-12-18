@@ -254,11 +254,18 @@ extension NFKMLXCatalogLanguage {
         }
     }
 
-    /// The DeepSeek V4 releases. V4.1 Flash carries an image tower.
+    /// The DeepSeek V4 releases. V4.1 Flash carries an image tower, and its 1017 and 1214 snapshots are
+    /// the same architecture retrained.
     fileprivate static var deepSeekReleases: [NFKMLXLanguageRelease] {
         [
             NFKMLXLanguageRelease(name: "deepseek-v4.1-flash", displayName: "DeepSeek V4.1 Flash",
                                   repository: "deepseek-ai/DeepSeek-V4.1-Flash", family: "deepseek-v4",
+                                  routesExperts: true, readsImages: true),
+            NFKMLXLanguageRelease(name: "deepseek-v4.1-flash-1017", displayName: "DeepSeek V4.1 Flash (1017)",
+                                  repository: "deepseek-ai/DeepSeek-V4.1-Flash-1017", family: "deepseek-v4",
+                                  routesExperts: true, readsImages: true),
+            NFKMLXLanguageRelease(name: "deepseek-v4.1-flash-1214", displayName: "DeepSeek V4.1 Flash (1214)",
+                                  repository: "deepseek-ai/DeepSeek-V4.1-Flash-1214", family: "deepseek-v4",
                                   routesExperts: true, readsImages: true),
             NFKMLXLanguageRelease(name: "deepseek-v4-flash-0731", displayName: "DeepSeek V4 Flash (0731)",
                                   repository: "deepseek-ai/DeepSeek-V4-Flash-0731", family: "deepseek-v4",
@@ -599,6 +606,12 @@ extension NFKMLXCatalogLanguage {
                           (NFKReasoningEffortDeep, "Deep")])
     }
 
+    fileprivate static func reasoningFormatOption() -> NFKModelOption {
+        .option(NFKMLXGenerationParameterKey.reasoningFormat, kind: NFKModelOptionKindChoice, title: "Reasoning format",
+                help: "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
+                choices: [("think", "think tags"), ("harmony", "Harmony channels"), ("none", "none")])
+    }
+
     fileprivate static func jsonSchemaOption() -> NFKModelOption {
         .option(NFKParameterJSONSchema, kind: NFKModelOptionKindJSON, title: "JSON Schema",
                 help: "A JSON Schema the reply conforms to, enforced while sampling.")
@@ -682,10 +695,7 @@ extension NFKMLXCatalogLanguage {
                     choices: [("json", "JSON"), ("json-object", "JSON object"), ("json-array", "JSON array")]),
             .option(NFKMLXGenerationParameterKey.choices, kind: NFKModelOptionKindTextList, title: "Choices (MLX)",
                     help: "The strings the reply must be one of, under the package's own key."),
-            .option(NFKMLXGenerationParameterKey.reasoningFormat, kind: NFKModelOptionKindChoice, title: "Reasoning format",
-                    help: "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
-                    choices: [("think", "think tags"), ("harmony", "Harmony channels"), ("none", "none")]),
-            toolCallFormatOption(), reasoningEffortOption(), conversationKeyOption(), toolsOption(),
+            reasoningFormatOption(), toolCallFormatOption(), reasoningEffortOption(), conversationKeyOption(), toolsOption(),
         ]
         let toolKeys: Set<String> = [NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
         return callsTools ? options : options.filter { !toolKeys.contains($0.key) }
@@ -1211,10 +1221,10 @@ extension NFKMLXCatalogLanguage {
             registryName: release.name,
             tasks: [NFKModelTaskTextGeneration] + (release.readsImages ? [NFKModelTaskVisionQuestionAnswering] : []),
             inputs: [promptInput, messagesInput] + (release.readsImages ? [imageInput()] : []),
-            outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
+            outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
             parameters: samplingOptions(release.sampling) + [maxTokensOption(), seedOption(), jsonSchemaOption(),
                          chatTemplateOption(), prefillChunkOption(), conversationKeyOption(), toolsOption(),
-                         toolCallFormatOption()],
+                         toolCallFormatOption(), reasoningFormatOption(), reasoningEffortOption()],
             variants: [variant(release, files: releaseFiles(required: NFKMLXDeepSeek.deepSeekRequiredFiles,
                                                             optional: NFKMLXDeepSeek.deepSeekOptionalFiles,
                                                             weights: NFKMLXDeepSeek.deepSeekWeightFiles))],

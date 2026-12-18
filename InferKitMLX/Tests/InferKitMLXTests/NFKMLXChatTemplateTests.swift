@@ -216,6 +216,15 @@ final class NFKMLXChatTemplateTests: XCTestCase {
                        "2026-01-15 09:30 January 15")
     }
 
+    func testAMappingSpreadsIntoKeywordArgumentsInCallOrder() throws {
+        let entries = "{% for k, v in d.items() %}{{ k }}={{ v }};{% endfor %}"
+        XCTAssertEqual(try evaluate("{% set d = dict({'a': 1}, z=2, b=3) %}" + entries), "a=1;z=2;b=3;")
+        XCTAssertEqual(try evaluate("{% set d = dict({'a': 1, 'z': 2}, **{'y': 4, 'a': 5}) %}" + entries), "a=5;z=2;y=4;",
+                       "DeepSeek V4's tool schemas grow through dict(schema, **{k: v})")
+        XCTAssertEqual(try evaluate("{% macro m(a, b=2) %}{{ a }}{{ b }}{% endmacro %}{{ m(**{'b': 7, 'a': 1}) }}"), "17")
+        XCTAssertThrowsError(try evaluate("{{ dict(**[1]) }}"))
+    }
+
     func testTheEnvironmentFunctionsAreDefined() throws {
         XCTAssertEqual(try evaluate("{{ strftime_now is defined }}|{{ raise_exception is defined }}|{{ range is defined }}|{{ namespace is defined }}"
                                     + "|{{ dict is defined }}|{{ cycler is defined }}|{{ raise is defined }}|{{ strftime_now is callable }}"

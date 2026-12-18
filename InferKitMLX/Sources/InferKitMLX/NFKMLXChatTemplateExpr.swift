@@ -114,6 +114,9 @@ struct NFKJinjaExprParser {
     private var pos = 0
     init(_ tokens: [NFKJinjaExprToken]) { self.tokens = tokens }
 
+    /// The keyword name a `**mapping` argument is held under; no identifier spells it.
+    static let spreadKeyword = "**"
+
     private var current: NFKJinjaExprToken { tokens[pos] }
     private mutating func advance() -> NFKJinjaExprToken { defer { pos += 1 }; return tokens[pos] }
 
@@ -341,7 +344,10 @@ struct NFKJinjaExprParser {
         var keyword: [(String, NFKJinjaExpr)] = []
         if !isOp(")") {
             repeat {
-                if case .identifier(let name) = current, case .op("=") = tokens[pos + 1] {
+                if isOp("**") {
+                    pos += 1
+                    keyword.append((NFKJinjaExprParser.spreadKeyword, try parseExpression()))
+                } else if case .identifier(let name) = current, case .op("=") = tokens[pos + 1] {
                     pos += 2
                     keyword.append((name, try parseExpression()))
                 } else {
@@ -591,7 +597,24 @@ final class NFKJinjaEvaluator {
 
     private func evaluateKeywords(_ kwargs: [(String, NFKJinjaExpr)]) throws -> [String: NFKJinjaValue] {
         var values: [String: NFKJinjaValue] = [:]
-        for (name, expr) in kwargs { values[name] = try evaluate(expr) }
+        for (name, value) in try orderedKeywords(kwargs) { values[name] = value }
+        return values
+    }
+
+    /// The keyword arguments in call order, with each `**mapping` spread into its pairs.
+    private func orderedKeywords(_ kwargs: [(String, NFKJinjaExpr)]) throws -> [(String, NFKJinjaValue)] {
+        var values: [(String, NFKJinjaValue)] = []
+        for (name, expr) in kwargs {
+            let value = try evaluate(expr)
+            guard name == NFKJinjaExprParser.spreadKeyword else {
+                values.append((name, value))
+                continue
+            }
+            guard case .dictionary(let map) = value else {
+                throw NFKJinjaError.syntax("argument after ** must be a mapping")
+            }
+            values += map.pairs
+        }
         return values
     }
 
@@ -1082,12 +1105,11 @@ final class NFKJinjaEvaluator {
         var name = variable
         if case .function(let bound)? = lookup(variable) { name = bound }
         let args = try argExprs.map(evaluate)
-        let kwargs = try evaluateKeywords(kwargExprs)
         switch name {
         case "namespace", "dict":
             var map = NFKJinjaMap()
             if case .dictionary(let initial)? = args.first { map = initial }
-            for (key, value) in kwargs.sorted(by: { $0.key < $1.key }) { map[key] = value }
+            for (key, value) in try orderedKeywords(kwargExprs) { map[key] = value }
             return name == "dict" ? .dictionary(map) : .namespace(NFKJinjaNamespace(map.dictionary))
         case "raise_exception", "raise":
             // A template guard raises on an unsupported conversation; surface it as an error.

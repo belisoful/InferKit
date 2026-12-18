@@ -60,6 +60,10 @@ factory is the public entry, so a new type needs no header change.
   (`mlx-companion.md`, "Release tokenizers"). Until 2026-10-20 the reader matched fragments of the
   regex, so Tekken and Granite 4.0 read as `qwen2` and Nemotron as `o200k`: each split multi-digit
   numbers differently from its release.
+  `merges.txt` skips only lines that begin with `#version`, as the `tokenizers` reader does: a merge may
+  itself begin with `#` (`# #` makes the Markdown heading marker `##` one token). Until 2026-12-18 every
+  line beginning with `#` was skipped, which dropped those merges from every byte-level vocabulary;
+  DeepSeek V4.1's `tokenize_prompt` record found it on the `## Tools` heading of its tool prompt.
 - `clip` → `NFKCLIPTokenizer`, which the CLIP image-text model and every Stable Diffusion text encoder
   take. It **subclasses** the byte-level tokenizer through four hooks — `normalizedText:`,
   `pretokenizationPattern`, `symbolsForWord:`, `finalizedText:` — because CLIP shares byte-level BPE

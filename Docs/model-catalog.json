@@ -5765,6 +5765,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -5794,6 +5798,48 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Tool-call format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "think tags",
+              "value" : "think"
+            },
+            {
+              "title" : "Harmony channels",
+              "value" : "harmony"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
+          "key" : "NFKMLXParameterReasoningFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
         },
         {
           "choices" : [
@@ -5853,6 +5899,13 @@
           "required" : false,
           "title" : "Assistant turn",
           "valueType" : "json"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -6118,6 +6171,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -6147,6 +6204,48 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Tool-call format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "think tags",
+              "value" : "think"
+            },
+            {
+              "title" : "Harmony channels",
+              "value" : "harmony"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
+          "key" : "NFKMLXParameterReasoningFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
         },
         {
           "choices" : [
@@ -6206,6 +6305,13 @@
           "required" : false,
           "title" : "Assistant turn",
           "valueType" : "json"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -6480,6 +6586,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -6509,6 +6619,48 @@
           "kind" : "choice",
           "stage" : "request",
           "title" : "Tool-call format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "think tags",
+              "value" : "think"
+            },
+            {
+              "title" : "Harmony channels",
+              "value" : "harmony"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
+          "key" : "NFKMLXParameterReasoningFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
         },
         {
           "choices" : [
@@ -6568,6 +6720,13 @@
           "required" : false,
           "title" : "Assistant turn",
           "valueType" : "json"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
         },
         {
           "help" : "The prompt and reply token counts.",
@@ -6683,6 +6842,836 @@
             "layout" : "directory",
             "measuredRevision" : "314113f8a7dadb388215396ba5fbee2c610a04d6",
             "repository" : "deepseek-ai/DeepSeek-V4.1-Flash",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "DeepSeek V4.1 Flash (1017)",
+      "engine" : "mlx",
+      "family" : "deepseek-v4",
+      "id" : "deepseek-v4.1-flash-1017",
+      "inputModalities" : [
+        "text",
+        "messages",
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text the model answers. A request carries it or a conversation.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation in the OpenAI message shape, rendered through the release's chat template.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        },
+        {
+          "help" : "An image the question is about.",
+          "key" : "image",
+          "required" : false,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "MIT",
+        "name" : "MIT License",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/main/LICENSE"
+      },
+      "memoryModel" : {
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "decoder" : "bfloat16"
+        }
+      },
+      "options" : [
+        {
+          "default" : 0,
+          "help" : "0 decodes greedily. A higher value divides the logits before sampling.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Temperature"
+        },
+        {
+          "default" : 1,
+          "help" : "Samples from the smallest set of tokens whose probability passes this. Ignored at temperature 0.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Top P"
+        },
+        {
+          "default" : 0,
+          "help" : "Samples from this many of the most probable tokens. 0 keeps every token. Ignored at temperature 0.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top K"
+        },
+        {
+          "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 1048576,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum tokens"
+        },
+        {
+          "help" : "The seed of a sampled run. The same seed repeats the run.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "help" : "A JSON Schema the reply conforms to, enforced while sampling.",
+          "key" : "jsonSchema",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "JSON Schema"
+        },
+        {
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
+          "key" : "NFKMLXParameterChatTemplate",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Chat template"
+        },
+        {
+          "help" : "The most prompt tokens one prefill pass runs, which bounds the peak memory of a long prompt.",
+          "key" : "NFKMLXParameterPrefillChunkSize",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Prefill chunk"
+        },
+        {
+          "help" : "A name for the conversation, whose prompt cache a later request of the same name continues from.",
+          "key" : "conversationKey",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Conversation key"
+        },
+        {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "think tags",
+              "value" : "think"
+            },
+            {
+              "title" : "Harmony channels",
+              "value" : "harmony"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
+          "key" : "NFKMLXParameterReasoningFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 714216631732,
+                "residentBytes" : 714216631732
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 422514322868,
+                "residentBytes" : 422514322868
+              },
+              "title" : "Paged",
+              "value" : "paged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        }
+      ],
+      "outputModalities" : [
+        "text",
+        "tool-calls",
+        "json"
+      ],
+      "outputs" : [
+        {
+          "help" : "The model's reply.",
+          "key" : "text",
+          "required" : true,
+          "title" : "Reply",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The prompt and reply token counts.",
+          "key" : "usage",
+          "required" : true,
+          "title" : "Usage",
+          "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
+        }
+      ],
+      "registryName" : "deepseek-v4.1-flash-1017",
+      "requirements" : {
+        "minimumMemoryBytes" : 502128576664,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "paged"
+      ],
+      "standIn" : false,
+      "summary" : "DeepSeek V4.1 Flash (1017), a mixture-of-experts decoder computed in bfloat16 as the release computes, with an image tower.",
+      "tasks" : [
+        "text-generation",
+        "vision-question-answering"
+      ],
+      "variants" : [
+        {
+          "displayName" : "DeepSeek V4.1 Flash (1017)",
+          "downloadBytes" : 510310566697,
+          "id" : "deepseek-v4.1-flash-1017",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 714216631732,
+                  "checkpoint" : 510286023000,
+                  "float32" : 1126284576600
+                },
+                "id" : "decoder",
+                "pageableBytesByPrecision" : {
+                  "bfloat16" : 295997276160,
+                  "checkpoint" : 295997276160,
+                  "float32" : 295997276160
+                },
+                "title" : "decoder"
+              }
+            ],
+            "vocabularySize" : 129280
+          },
+          "minimumMemoryBytes" : 502128576664,
+          "parameterCount" : 508182659298,
+          "peakBytes" : 714216631732,
+          "precision" : "float8_e4m3",
+          "registryName" : "deepseek-v4.1-flash-1017",
+          "residentBytes" : 714216631732,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 3311,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 6367257,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 801,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 16722,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "optional" : true,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 7470294,
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "08c8657f02291e11b6f6b63e0e16014f8e748518",
+            "repository" : "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "DeepSeek V4.1 Flash (1214)",
+      "engine" : "mlx",
+      "family" : "deepseek-v4",
+      "id" : "deepseek-v4.1-flash-1214",
+      "inputModalities" : [
+        "text",
+        "messages",
+        "image"
+      ],
+      "inputs" : [
+        {
+          "help" : "The text the model answers. A request carries it or a conversation.",
+          "key" : "prompt",
+          "required" : false,
+          "title" : "Prompt",
+          "valueType" : "text"
+        },
+        {
+          "help" : "A conversation in the OpenAI message shape, rendered through the release's chat template.",
+          "key" : "messages",
+          "required" : false,
+          "title" : "Conversation",
+          "valueType" : "messages"
+        },
+        {
+          "help" : "An image the question is about.",
+          "key" : "image",
+          "required" : false,
+          "title" : "Image",
+          "valueType" : "image"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "MIT",
+        "name" : "MIT License",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/main/LICENSE"
+      },
+      "memoryModel" : {
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "decoder" : "bfloat16"
+        }
+      },
+      "options" : [
+        {
+          "default" : 0,
+          "help" : "0 decodes greedily. A higher value divides the logits before sampling.",
+          "key" : "temperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Temperature"
+        },
+        {
+          "default" : 1,
+          "help" : "Samples from the smallest set of tokens whose probability passes this. Ignored at temperature 0.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Top P"
+        },
+        {
+          "default" : 0,
+          "help" : "Samples from this many of the most probable tokens. 0 keeps every token. Ignored at temperature 0.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top K"
+        },
+        {
+          "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
+          "key" : "maxTokens",
+          "kind" : "integer",
+          "maximum" : 1048576,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Maximum tokens"
+        },
+        {
+          "help" : "The seed of a sampled run. The same seed repeats the run.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "help" : "A JSON Schema the reply conforms to, enforced while sampling.",
+          "key" : "jsonSchema",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "JSON Schema"
+        },
+        {
+          "help" : "A Jinja chat template in place of the release's own, \"chatml\" for the ChatML template, or \"none\" for the joined messages. Any other value is refused.",
+          "key" : "NFKMLXParameterChatTemplate",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Chat template"
+        },
+        {
+          "help" : "The most prompt tokens one prefill pass runs, which bounds the peak memory of a long prompt.",
+          "key" : "NFKMLXParameterPrefillChunkSize",
+          "kind" : "integer",
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Prefill chunk"
+        },
+        {
+          "help" : "A name for the conversation, whose prompt cache a later request of the same name continues from.",
+          "key" : "conversationKey",
+          "kind" : "text",
+          "stage" : "request",
+          "title" : "Conversation key"
+        },
+        {
+          "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
+          "key" : "tools",
+          "kind" : "json",
+          "stage" : "request",
+          "title" : "Tools"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "hermes",
+              "value" : "hermes"
+            },
+            {
+              "title" : "qwen-xml",
+              "value" : "qwen-xml"
+            },
+            {
+              "title" : "gemma",
+              "value" : "gemma"
+            },
+            {
+              "title" : "harmony",
+              "value" : "harmony"
+            },
+            {
+              "title" : "deepseek",
+              "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
+              "title" : "mistral",
+              "value" : "mistral"
+            },
+            {
+              "title" : "granite",
+              "value" : "granite"
+            },
+            {
+              "title" : "llama",
+              "value" : "llama"
+            },
+            {
+              "title" : "nemotron",
+              "value" : "nemotron"
+            },
+            {
+              "title" : "phi",
+              "value" : "phi"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The syntax the model writes a tool call in. Without it the format comes from the release's chat template.",
+          "key" : "NFKMLXParameterToolCallFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Tool-call format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "think tags",
+              "value" : "think"
+            },
+            {
+              "title" : "Harmony channels",
+              "value" : "harmony"
+            },
+            {
+              "title" : "none",
+              "value" : "none"
+            }
+          ],
+          "help" : "The markers the model wraps its reasoning in. Without it the markers come from the release's chat template.",
+          "key" : "NFKMLXParameterReasoningFormat",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning format"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Light",
+              "value" : "light"
+            },
+            {
+              "title" : "Moderate",
+              "value" : "moderate"
+            },
+            {
+              "title" : "Deep",
+              "value" : "deep"
+            }
+          ],
+          "help" : "How much the model reasons before it answers, bound to the release chat template's thinking switch.",
+          "key" : "reasoningEffort",
+          "kind" : "choice",
+          "stage" : "request",
+          "title" : "Reasoning effort"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 714216631732,
+                "residentBytes" : 714216631732
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 422514322868,
+                "residentBytes" : 422514322868
+              },
+              "title" : "Paged",
+              "value" : "paged"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        }
+      ],
+      "outputModalities" : [
+        "text",
+        "tool-calls",
+        "json"
+      ],
+      "outputs" : [
+        {
+          "help" : "The model's reply.",
+          "key" : "text",
+          "required" : true,
+          "title" : "Reply",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The tools the model called, where a request offers tools.",
+          "key" : "toolCalls",
+          "required" : false,
+          "title" : "Tool calls",
+          "valueType" : "tool-calls"
+        },
+        {
+          "help" : "The assistant turn carrying the tool calls, ready to append to the conversation.",
+          "key" : "assistantMessage",
+          "required" : false,
+          "title" : "Assistant turn",
+          "valueType" : "json"
+        },
+        {
+          "help" : "The reasoning the model shows before its answer.",
+          "key" : "reasoning",
+          "required" : false,
+          "title" : "Reasoning",
+          "valueType" : "text"
+        },
+        {
+          "help" : "The prompt and reply token counts.",
+          "key" : "usage",
+          "required" : true,
+          "title" : "Usage",
+          "valueType" : "json"
+        },
+        {
+          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
+        }
+      ],
+      "registryName" : "deepseek-v4.1-flash-1214",
+      "requirements" : {
+        "minimumMemoryBytes" : 502128576664,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "paged"
+      ],
+      "standIn" : false,
+      "summary" : "DeepSeek V4.1 Flash (1214), a mixture-of-experts decoder computed in bfloat16 as the release computes, with an image tower.",
+      "tasks" : [
+        "text-generation",
+        "vision-question-answering"
+      ],
+      "variants" : [
+        {
+          "displayName" : "DeepSeek V4.1 Flash (1214)",
+          "downloadBytes" : 510310571684,
+          "id" : "deepseek-v4.1-flash-1214",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 714216631732,
+                  "checkpoint" : 510286023000,
+                  "float32" : 1126284576600
+                },
+                "id" : "decoder",
+                "pageableBytesByPrecision" : {
+                  "bfloat16" : 295997276160,
+                  "checkpoint" : 295997276160,
+                  "float32" : 295997276160
+                },
+                "title" : "decoder"
+              }
+            ],
+            "vocabularySize" : 129280
+          },
+          "minimumMemoryBytes" : 502128576664,
+          "parameterCount" : 508182659298,
+          "peakBytes" : 714216631732,
+          "precision" : "float8_e4m3",
+          "registryName" : "deepseek-v4.1-flash-1214",
+          "residentBytes" : 714216631732,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 3311,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 6367257,
+                "optional" : false,
+                "path" : "tokenizer.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 801,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 17077,
+                "optional" : true,
+                "path" : "chat_template.jinja",
+                "role" : "tokenizer"
+              },
+              {
+                "optional" : true,
+                "path" : "generation_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 7470294,
+                "optional" : true,
+                "path" : "model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "optional" : true,
+                "path" : "model.safetensors",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "1589ebaad349c28fa53ee02584ff0b48c1728522",
+            "repository" : "deepseek-ai/DeepSeek-V4.1-Flash-1214",
             "requiresConversion" : false
           }
         }
@@ -15810,6 +16799,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -16349,6 +17342,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -16752,6 +17749,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -17299,6 +18300,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -17736,6 +18741,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -18283,6 +19292,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -19204,6 +20217,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -19825,6 +20842,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -20168,6 +21189,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -33510,6 +34535,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -33888,6 +34917,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -35078,6 +36111,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -37867,6 +38904,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -38509,6 +39550,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -42168,6 +43213,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -42498,6 +43547,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -44895,6 +45948,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -45744,6 +46801,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -46679,6 +47740,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -47630,6 +48695,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -48483,6 +49552,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -49442,6 +50515,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -52493,6 +53570,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -52911,6 +53992,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -53292,6 +54377,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -53708,6 +54797,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -54466,6 +55559,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -55214,6 +56311,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -55865,6 +56966,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",
@@ -56625,6 +57730,10 @@
               "value" : "deepseek"
             },
             {
+              "title" : "dsml",
+              "value" : "dsml"
+            },
+            {
               "title" : "mistral",
               "value" : "mistral"
             },
@@ -57367,6 +58476,10 @@
             {
               "title" : "deepseek",
               "value" : "deepseek"
+            },
+            {
+              "title" : "dsml",
+              "value" : "dsml"
             },
             {
               "title" : "mistral",

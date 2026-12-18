@@ -191,7 +191,8 @@ static NSString * const kNFKHunyuanBPEPattern =
 	NSMutableDictionary<NSString *, NSNumber *> *ranks = [NSMutableDictionary dictionary];
 	__block NSInteger rank = 0;
 	[text enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
-		if (line.length == 0 || [line hasPrefix:@"#"]) {
+		// Only the "#version" header is skipped: a merge may itself begin with "#" ("# #").
+		if (line.length == 0 || [line hasPrefix:@"#version"]) {
 			return;
 		}
 		NSArray<NSString *> *parts = [line componentsSeparatedByString:@" "];

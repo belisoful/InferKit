@@ -35,8 +35,9 @@ public extension NFKMLXDeepSeek {
     /// @discussion The download fetches `config.json`, `tokenizer.json`, the `tokenizer_config.json`,
     /// `chat_template.jinja`, and `generation_config.json` the repo serves, and the weights the shard
     /// index names. A file already in the cache is not fetched again. The releases are
-    /// `deepseek-ai/DeepSeek-V4.1-Flash`, `deepseek-ai/DeepSeek-V4-Flash-0731`, and
-    /// `deepseek-ai/DeepSeek-V4-Pro-0813`; V4.1 Flash stores 510 GB. The call blocks on the network, so
+    /// `deepseek-ai/DeepSeek-V4.1-Flash` and its `-1017` and `-1214` snapshots,
+    /// `deepseek-ai/DeepSeek-V4-Flash-0731`, and `deepseek-ai/DeepSeek-V4-Pro-0813`; each V4.1 Flash
+    /// snapshot stores 510 GB. The call blocks on the network, so
     /// run it off the main and render threads. Introduced in InferKit 0.4.0.
     @objc(deepSeekBackendWithRepo:revision:cacheDirectoryURL:error:)
     static func deepSeekBackend(repo: String, revision: String?, cacheDirectoryURL: URL?) throws -> any NFKInferenceBackend {

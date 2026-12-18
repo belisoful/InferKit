@@ -187,12 +187,17 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
     private let releaseDirectoryURL: URL?
     /// The sampling the release's generation config sets: step 3 of ``NFKMLXGenerationOptions``' sampling order.
     private let releaseSampling: NFKMLXReleaseSampling?
+    /// The release's control tokens, which tokenize a prompt rendered from messages so that only the
+    /// template writes a control token. Nil tokenizes the rendered string whole.
+    private let controlText: NFKMLXDeepSeekControlText?
 
     init(net: NFKMLXDeepSeekNet, tokenizer: NFKTokenizer, identifier: String,
          images: NFKMLXDeepSeekImageStack? = nil, draft: NFKMLXDeepSeekDraftStack? = nil,
-         options: NFKMLXGenerationOptions = NFKMLXGenerationOptions(), releaseDirectoryURL: URL? = nil) {
+         options: NFKMLXGenerationOptions = NFKMLXGenerationOptions(), releaseDirectoryURL: URL? = nil,
+         controlText: NFKMLXDeepSeekControlText? = nil) {
         holder = NFKDeepSeekBackendHolder(net: net, tokenizer: tokenizer)
         self.identifier = identifier
+        self.controlText = controlText
         self.releaseDirectoryURL = releaseDirectoryURL
         releaseSampling = NFKMLXReleaseSampling(directoryURL: releaseDirectoryURL)
         self.images = images
@@ -236,6 +241,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
             NFKParameterJSONSchema, NFKMLXGenerationParameterKey.chatTemplate,
             NFKMLXGenerationParameterKey.prefillChunkSize, NFKParameterConversationKey,
             NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
+            NFKParameterReasoningEffort, NFKMLXGenerationParameterKey.reasoningFormat,
         ]
         if draft != nil { keys.insert(NFKMLXGenerationParameterKey.draftTokens) }
         return keys
@@ -365,9 +371,11 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
             : [NFKInputPrompt, NFKInputMessages, NFKInputImage]
     }
 
-    /// The result keys the backend writes: the reply, the tool calls and the assistant turn, and the usage.
-    /// Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { NFKMLXToolCalling.outputKeys.union([NFKOutputUsage, NFKOutputFinishReason]) }
+    /// The result keys the backend writes: the reply, the reasoning it showed, the tool calls and the
+    /// assistant turn, and the usage. Introduced in InferKit 0.4.0.
+    @objc public var supportedOutputKeys: Set<String> {
+        NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason])
+    }
 
     /// The input tokens a run of the request costs: its prompt rendered through the chat template the
     /// run uses, tools included, with a picture's span expanded as a run expands it. Runs no decoder.
@@ -395,10 +403,19 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         let (produced, cached) = generate(promptTokens, key: key, embeddings: embeddings, images: spanMask, options: options,
                                           conversation: NFKMLXConversation.name(of: request),
                                           reuses: NFKMLXConversation.reuses(request))
-        var outputs = NFKMLXToolCalling.outputs(answer: holder.tokenizer.decode(produced.map(NSNumber.init(value:))),
-                                                reasoning: "", request: request, format: toolCallFormat, source: identifier)
+        let decode = { [holder] (tokens: [Int]) in holder.tokenizer.decode(tokens.map(NSNumber.init(value:))) }
+        let reasoningFormat = NFKMLXLanguageBackend.reasoningFormat(for: options)
+        let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
+                                                                     opensChain: opensChain, produced: produced,
+                                                                     decode: decode)
+        var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
+                                                format: toolCallFormat, source: identifier)
+        if !reasoning.isEmpty {
+            outputs[NFKOutputReasoning] = reasoning
+        }
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cached,
-                                                      outputTokens: produced.count, reasoningTokens: nil)
+                                                      outputTokens: produced.count, reasoningTokens: reasoningTokens)
         outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
                                                                         outputs: outputs)
         return NFKInferenceResult(outputs: outputs)
@@ -409,7 +426,6 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
     private func preparedPrompt(for request: NFKInferenceRequest) throws
         -> (options: NFKMLXGenerationOptions, tokens: [Int], spans: [NFKMLXDeepSeekImageStack.Span]?,
             toolCallFormat: NFKMLXToolCallFormat?) {
-        try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
         var options = defaults.sampling(from: releaseSampling)
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber {
             options.temperature = value.floatValue
@@ -433,6 +449,11 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
            let format = NFKMLXToolCallFormat.named(value) {
             options.toolCallFormat = format
             options.toolCallFormatIsStated = true
+        }
+        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.reasoningFormat),
+           let format = NFKMLXReasoningFormat.named(value) {
+            options.reasoningFormat = format
+            options.reasoningFormatIsStated = true
         }
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.prefillChunkSize)
             as? NSNumber {
@@ -460,13 +481,22 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
             options.stopTokens = options.stopTokens.union(stops)
         }
         let toolCallFormat = NFKMLXLanguageBackend.toolCallFormat(for: options)
+        let variables = try NFKMLXLanguageBackend.templateVariables(for: request, template: options.chatTemplate)
+        // Only a template writes control tokens of its own; a raw prompt and a flattened message list
+        // are the caller's text, control tokens included.
+        let masking: NFKMLXDeepSeekControlText? = {
+            guard case .jinja = options.chatTemplate, request.messages != nil else { return nil }
+            return controlText
+        }()
         guard let text = try NFKMLXLanguageBackend.prompt(from: request,
                                                       template: options.chatTemplate,
+                                                      variables: variables,
                                                       source: identifier,
-                                                      toolCallFormat: toolCallFormat) else {
+                                                      toolCallFormat: toolCallFormat,
+                                                      masking: masking) else {
             throw NFKMLXError.unsupportedInput
         }
-        var promptTokens = holder.tokenizer.encode(text).map(\.intValue)
+        var promptTokens = masking?.tokens(of: text) ?? holder.tokenizer.encode(text).map(\.intValue)
         guard let value = request.input(forKey: NFKInputImage) else {
             return (options, promptTokens, nil, toolCallFormat)
         }

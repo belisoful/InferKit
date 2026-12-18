@@ -657,7 +657,9 @@ through `NFKMLXDeepSeekCache`, which carries what a step cannot recompute: each 
 window, the compressed key-value its four source layers publish, the index keys those sources
 publish, the group a compressor has pooled but not emitted, and the n-gram memory's id history. The
 factory derives the collapsed token map that memory addresses through from the release's own
-tokenizer.
+tokenizer. The same factories load the `-1017` and `-1214` snapshots. `NFKParameterReasoningEffort`
+reaches the release template's thinking switch and effort, the reply's reasoning returns under
+`NFKOutputReasoning`, and a tool request's DSML calls return under `NFKOutputToolCalls`.
 
 A load computes in bf16, the dtype the release declares and its own inference code runs in, and
 matches that code bit for bit. The release stores its weights fp8 and fp4, so a load needs two to four

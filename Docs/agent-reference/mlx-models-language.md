@@ -1585,6 +1585,53 @@ attention and feed-forward.
   ends the way a block scale's does; a release spells it `hc_attn_scale` and never collides, but a
   checkpoint written in the module's own layout spells it `hc_attn.scale`, and the decode skips
   every `.scale` as a companion. Both are told apart by what the module DECLARES, not by the suffix.
+  **Three V4.1 Flash snapshots ship, and they share every file but the weights and the template.**
+  `deepseek-v4.1-flash` (`314113f8`), `deepseek-v4.1-flash-1017` (`08c8657f`) and
+  `deepseek-v4.1-flash-1214` (`1589ebaa`) each store 96,085 tensors in 48 shards and 510,286,023,000
+  bytes, with the same `config.json`, `model.py`, `kernel.py`, `vision.py`, `engram.py` and tokenizer.
+  Every shard's bytes differ, so a measurement taken on one snapshot's weights holds the code for all
+  three and the weights for that one alone. The chat templates differ: 1017 raises the `medium` effort
+  from 62 to 75, and 1214 rewrites the encoder. 1214's `generate.py` also appends the end-of-sentence
+  token to a completion before parsing it, which changes nothing here because the reader stops there.
+  **The template reads the reasoning effort, so the backend binds it.** `thinking` /
+  `enable_thinking` switch reasoning on, and `reasoning_effort` takes `low`, `medium`, `high`, `max`
+  or an integer from 1 to 100. `NFKParameterReasoningEffort` reaches both through
+  `NFKMLXLanguageBackend.templateVariables(for:template:)`, the path the dense decoders take. A
+  reasoning prompt ends with `<think>`, so the reply splits into `NFKOutputReasoning` and the answer
+  as `thinkTags` splits any other release's.
+  **Tool calls are DSML.** A call block is `<｜DSML｜ calls>` around one `<｜DSML｜ invoke name="…">`
+  per call, and each argument is a `<｜DSML｜ parameter name="…" string="true|false">` whose value is
+  the text as written where `string` is true and JSON where it is false. Several invocations in one
+  block are parallel calls. V4 spells the same grammar with no space before the tag name
+  (`<｜DSML｜tool_calls>`), and `NFKMLXToolCallFormat.dsml` reads both. A template is detected as DSML
+  by its `｜DSML｜` literal.
+  **A control token is one only where the template writes it.** 1214's `tokenize_prompt` maps the
+  template's own markers to their added-token ids and encodes every other span with no added tokens,
+  so a user who types `<｜User｜>` sends ordinary text and opens no turn. An assistant turn keeps
+  the eight grounding markers (`<｜box｜>`, `<｜/box｜>`, `<｜ref｜>`, `<｜/ref｜>`, `<｜point｜>`,
+  `<｜/point｜>`, `<｜polygon｜>`, `<｜/polygon｜>`) in its content, reasoning and arguments, because the
+  model wrote them. `NFKMLXDeepSeekControlText` does the same without a second template pass: before
+  rendering it interleaves U+FDD0, a noncharacter, through every control spelling the request's own
+  text holds and doubles any U+FDD0 already there; after rendering it splits the prompt at the
+  spellings that still match, which are the template's, and decodes each gap back to its text before
+  encoding it plainly. Matching is leftmost-longest through the same length-sorted alternation the
+  core tokenizer segments with, so a prompt whose text holds no control spelling tokenizes exactly
+  as the whole string does. The image placeholder `<｜deepseek_image｜>` is never masked: the release
+  template refuses it in message text, and a raw prompt places a picture with it. The masking runs
+  for every V4.1 snapshot because it changes no ordinary prompt and closes the same injection in the
+  earlier two. A raw `NFKInputPrompt` is encoded as given, as the release's `encode` does.
+  The tokenizer splits text by the `pre_tokenizer` its `tokenizer.json` states, read through the shared
+  scheme reader: DeepSeek's three `Split`s (digit runs of up to three, kana and CJK ideograph runs, then
+  a pattern that keeps a punctuation run with the newlines after it and spaces with the newline they
+  precede) are the core's `hunyuan` pre-tokenization byte for byte. GPT-2's split, which the tokenizer
+  used before, cut `.\n\n` into `.` and `\n\n` and so wrote longer prompts than the release on every
+  turn boundary (the plainest case came to 42 ids where the release writes 40).
+  `NFKMLXDeepSeekEncodingTests` holds all three snapshots to their own `encoding.py`
+  (`Tools/reference-parity/generate_deepseek_v41_encoding.py`, record `IK_ENCODING_DEEPSEEK_V41_REF`,
+  tokenizer from `IK_ENCODING_DEEPSEEK_V41_1214`): the prompt `encode_messages` writes for six
+  conversations at four efforts, 1214's `tokenize_prompt` ids for the same prompts, and the reasoning,
+  answer and calls `parse_message_from_completion_text` reads from four completions. The record keeps
+  the jinja2 rendering of each release's template where it differs from the encoder's prompt.
 - `NFKMLXMamba` / `NFKMLXMamba2Net` / `NFKMLXMambaBackend` (`@objc`) — the Mamba-2 decoder
   (`Mamba2ForCausalLM`, Mistral's Codestral-Mamba), the toolkit's first state-space model. It is not
   the dense stack `NFKMLXLanguageNet` runs and not the gated delta-rule recurrence
@@ -1917,7 +1964,8 @@ attention and feed-forward.
 
   `NFKMLXToolCallFormat` reads the calls in the syntax the template shows: Hermes JSON (Qwen3,
   Qwen3-VL, Granite 4), XML parameters typed by the schema (Qwen3.5, Qwen4, Nemotron 3 Nano),
-  Gemma 4's `call:name{key:<|"|>…<|"|>}`, harmony, DeepSeek V3 and V3.1+, Mistral's list and `[ARGS]`
+  Gemma 4's `call:name{key:<|"|>…<|"|>}`, harmony, DeepSeek V3 and V3.1+, DeepSeek V4's DSML
+  (`dsml`), Mistral's list and `[ARGS]`
   forms, Granite 3, Llama, Nemotron Nano 2's `<TOOLCALL>` list, and Phi-4-mini's
   `<|tool_call|>[…]<|/tool_call|>` list (`phi`, which Phi-4-multimodal reads by default, since its
   template renders no call). Detection tests the XML

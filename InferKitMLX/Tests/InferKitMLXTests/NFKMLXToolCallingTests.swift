@@ -36,6 +36,8 @@ final class NFKMLXToolCallingTests: XCTestCase {
         XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: "{{- \"<|start|>assistant to=\" }}{{- \"functions.\" + tool_call.name + \"<|channel|>commentary \" }}"),
                        .harmony, "gpt-oss writes the address in two pieces")
         XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: "<｜tool▁call▁begin｜>"), .deepSeek)
+        XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: "{%- set DSML = \"｜DSML｜\" -%}"), .dsml)
+        XCTAssertEqual(NFKMLXToolCallFormat.named("dsml"), .some(.dsml))
         XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: "[TOOL_CALLS]"), .mistral)
         XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: "<|tool_call|>"), .granite)
         XCTAssertEqual(NFKMLXToolCallFormat.detected(inChatTemplate: "{{- '<TOOLCALL>[' -}}"), .nemotron)
@@ -196,6 +198,44 @@ final class NFKMLXToolCallingTests: XCTestCase {
         let older = NFKMLXToolCallFormat.deepSeek.read(v3, tools: weather)
         XCTAssertEqual(older.calls.first?.name, "get_weather")
         XCTAssertEqual(arguments(older.calls[0])["city"] as? String, "Hanoi")
+    }
+
+    func testDSMLBlocksReadEveryInvocationWithEachValueAsMarked() {
+        let reply = "Checking both.\n\n<｜DSML｜ calls>\n"
+            + "<｜DSML｜ invoke name=\"get_weather\">\n"
+            + "<｜DSML｜ parameter name=\"city\" string=\"true\">Seoul</｜DSML｜ parameter>\n"
+            + "<｜DSML｜ parameter name=\"days\" string=\"false\">3</｜DSML｜ parameter>\n"
+            + "</｜DSML｜ invoke>\n"
+            + "<｜DSML｜ invoke name=\"search\">\n"
+            + "<｜DSML｜ parameter name=\"query\" string=\"true\">a \"quoted\"\nline</｜DSML｜ parameter>\n"
+            + "<｜DSML｜ parameter name=\"filters\" string=\"false\">{\"site\": \"x\", \"top\": [1, 2]}</｜DSML｜ parameter>\n"
+            + "</｜DSML｜ invoke>\n</｜DSML｜ calls>"
+        let (content, calls) = NFKMLXToolCallFormat.dsml.read(reply, tools: weather)
+        XCTAssertEqual(content, "Checking both.")
+        XCTAssertEqual(calls.map(\.name), ["get_weather", "search"], "one block holds parallel calls")
+        XCTAssertEqual(calls[0].arguments.pairs.map(\.0), ["city", "days"], "the order the model wrote them")
+        XCTAssertEqual(arguments(calls[0])["city"] as? String, "Seoul")
+        XCTAssertEqual(arguments(calls[0])["days"] as? Int, 3, "string=\"false\" is JSON")
+        XCTAssertEqual(arguments(calls[1])["query"] as? String, "a \"quoted\"\nline", "string=\"true\" is the text as written")
+        let filters = arguments(calls[1])["filters"] as? [String: Any]
+        XCTAssertEqual(filters?["site"] as? String, "x")
+        XCTAssertEqual(filters?["top"] as? [Int], [1, 2])
+    }
+
+    func testDSMLReadsTheV4SpellingACutBlockAndPlainText() {
+        let v4 = "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"get_weather\">\n"
+            + "<｜DSML｜parameter name=\"city\" string=\"true\">Lima</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>"
+        XCTAssertEqual(arguments(NFKMLXToolCallFormat.dsml.read(v4, tools: weather).calls[0])["city"] as? String, "Lima")
+        let cut = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"city\" string=\"true\">Os"
+        let read = NFKMLXToolCallFormat.dsml.read(cut, tools: weather)
+        XCTAssertEqual(read.calls.first?.name, "get_weather", "a block the token limit cut reads up to where it stops")
+        XCTAssertEqual(arguments(read.calls[0])["city"] as? String, "Os")
+        let plain = NFKMLXToolCallFormat.dsml.read("  It is sunny.  ", tools: weather)
+        XCTAssertEqual(plain.content, "It is sunny.")
+        XCTAssertTrue(plain.calls.isEmpty)
+        let unnamed = "Text <｜DSML｜ calls>\nnothing here\n</｜DSML｜ calls>"
+        XCTAssertEqual(NFKMLXToolCallFormat.dsml.read(unnamed, tools: weather).content, unnamed,
+                       "a block with no invocation stays in the content")
     }
 
     func testMistralListAndArgsForms() {

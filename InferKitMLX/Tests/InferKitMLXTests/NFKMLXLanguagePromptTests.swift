@@ -92,6 +92,28 @@ final class NFKMLXLanguagePromptTests: XCTestCase {
         XCTAssertEqual(try backend.tokenCount(for: request).intValue, tokenizer.encode("helloll" + "he").count)
     }
 
+    // V4.1's template reads `enable_thinking` and `reasoning_effort`, so the backend binds them the way the
+    // language backend does rather than refusing the effort.
+    func testTheDeepSeekBackendBindsTheReasoningEffortItsTemplateReads() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXDeepSeekConfiguration(hiddenSize: 64, layerCount: 4, vocabularySize: 128,
+                                                        headCount: 4, headDimensions: 16, ropeHeadDimensions: 4,
+                                                        queryLoRARank: 16, outputLoRARank: 16, outputGroups: 2,
+                                                        slidingWindow: 8, routedExpertCount: 8, activatedExpertCount: 2,
+                                                        expertIntermediateSize: 32, hashLayerCount: 1)
+        let tokenizer = try byteLevelTokenizer()
+        let backend = NFKMLXDeepSeekBackend(net: try NFKMLXDeepSeek.makeNet(configuration), tokenizer: tokenizer,
+                                            identifier: "deepseek-small")
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKParameterReasoningEffort))
+        let template = "{{ 'hello' if enable_thinking else 'he' }}{{ 'll' if reasoning_effort == 'high' else 'o' }}"
+        func count(_ effort: String) throws -> Int {
+            try backend.tokenCount(for: chat(parameters: [NFKMLXGenerationParameterKey.chatTemplate: template,
+                                                          NFKParameterReasoningEffort: effort])).intValue
+        }
+        XCTAssertEqual(try count(NFKReasoningEffortDeep), tokenizer.encode("helloll").count)
+        XCTAssertEqual(try count(NFKReasoningEffortLight), tokenizer.encode("heo").count)
+    }
+
     func testTheDecoderBackendRendersItsTemplateWithTheReleaseMarkers() throws {
         try requireMLXRuntime()
         let net = NFKMLXLanguage.makeNet(.tiny)
