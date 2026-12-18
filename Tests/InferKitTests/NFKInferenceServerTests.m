@@ -421,6 +421,7 @@
 {
 	NFKServedStreamingBackend *backend = [[NFKServedStreamingBackend alloc] init];
 	backend.partials = @[ @"Hel", @"Hello", @"Hello, world" ];
+	backend.startGate = dispatch_semaphore_create(0);
 	NFKInferenceServer *server = [self startedServerHosting:@{ @"streamer": backend }];
 	NFKRemoteBackend *client = [NFKRemoteBackend backendWithEndpointURL:[[self providerFor:server] URLForPath:@"chat/completions"]];
 
@@ -438,6 +439,7 @@
 	job.completionHandler = ^(NFKInferenceJob *finished) {
 		[done fulfill];
 	};
+	dispatch_semaphore_signal(backend.startGate);
 	[self waitForExpectations:@[ done ] timeout:10];
 	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded, @"%@", job.error);
 	XCTAssertEqualObjects(job.result.text, @"Hello, world");

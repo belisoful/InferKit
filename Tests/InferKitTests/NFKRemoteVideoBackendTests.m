@@ -23,11 +23,18 @@
 @property (nonatomic, strong) NSURLRequest *downloadRequest;
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *downloadRequests;
 @property (nonatomic, copy) NSData *stagedClip;
+/*! When set, the first request waits until the test signals it. */
+@property (atomic, strong, nullable) dispatch_semaphore_t startGate;
 @end
 
 @implementation NFKStubVideoBackend
 - (NSDictionary *)sendJSONRequest:(NSURLRequest *)request error:(NSError **)outError
 {
+	dispatch_semaphore_t gate = self.startGate;
+	if (gate != nil) {
+		self.startGate = nil;
+		dispatch_semaphore_wait(gate, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+	}
 	if (self.jsonRequests == nil) {
 		self.jsonRequests = [NSMutableArray array];
 	}
@@ -95,10 +102,14 @@
 																			NFKParameterWidth: @1280, NFKParameterHeight: @720 }
 														  outputModality:NFKModalityVideo];
 	NSMutableArray<NSNumber *> *progress = [NSMutableArray array];
+	// The job starts at submit, so the stub holds the submit until the handlers are set.
+	dispatch_semaphore_t startGate = dispatch_semaphore_create(0);
+	self.backend.startGate = startGate;
 	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
 	job.progressHandler = ^(NFKInferenceJob *j) { @synchronized (progress) { [progress addObject:@(j.progress)]; } };
 	XCTestExpectation *ended = [self expectationWithDescription:@"job ended"];
 	job.completionHandler = ^(NFKInferenceJob *j) { [ended fulfill]; };
+	dispatch_semaphore_signal(startGate);
 	[self waitForExpectations:@[ ended ] timeout:10];
 
 	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded, @"%@", job.error);
