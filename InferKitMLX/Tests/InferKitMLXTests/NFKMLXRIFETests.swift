@@ -53,22 +53,19 @@ final class NFKMLXRIFETests: XCTestCase {
         XCTAssertLessThanOrEqual(try XCTUnwrap(values.max()), 1)
     }
 
-    func testInterpolatePadsWithZerosAsTheReferenceScriptDoes() throws {
+    func testThePaddingStepZeroPadsTheBottomAndRightAsTheReferenceScriptDoes() throws {
         try requireMLXRuntime()
-        let net = NFKMLXRIFE.makeNet()
-        let first = Self.gradient(height: 20, width: 24)
-        let second = 1 - first
+        let frame = Self.gradient(height: 20, width: 24) + 0.25
+        let result = NFKMLXRIFENet.paddedToNetworkSize(frame)
         let widths = [IntOrPair((0, 0)), IntOrPair((0, 12)), IntOrPair((0, 8)), IntOrPair((0, 0))]
-        func paddedFirst(_ mode: PadMode) -> MLXArray {
-            let (a, b) = (padded(first, widths: widths, mode: mode, value: MLXArray(Float(0))),
-                          padded(second, widths: widths, mode: mode, value: MLXArray(Float(0))))
-            return net.interpolate(a, b)[0..., ..<20, ..<24, 0...]
-        }
-        let middle = net.interpolate(first, second)
-        let (zeroPadded, edgePadded) = (paddedFirst(.constant), paddedFirst(.edge))
-        eval(middle, zeroPadded, edgePadded)
-        XCTAssertLessThan(abs(middle - zeroPadded).max().item(Float.self), 1e-5)
-        XCTAssertGreaterThan(abs(middle - edgePadded).max().item(Float.self), 1e-4, "edge padding gives another frame")
+        let edgePadded = padded(frame, widths: widths, mode: .edge)
+        eval(result, edgePadded)
+        XCTAssertEqual(result.shape, [1, 32, 32, 3])
+        XCTAssertEqual(result[0..., ..<20, ..<24, 0...].asArray(Float.self), frame.asArray(Float.self))
+        XCTAssertEqual(abs(result[0..., 20..., 0..., 0...]).max().item(Float.self), 0)
+        XCTAssertEqual(abs(result[0..., 0..., 24..., 0...]).max().item(Float.self), 0)
+        XCTAssertGreaterThan(abs(result - edgePadded).max().item(Float.self), 0.25, "edge padding gives another frame")
+        XCTAssertEqual(NFKMLXRIFENet.paddedToNetworkSize(result).shape, [1, 32, 32, 3])
     }
 
     func testACheckpointRoundTripReproducesTheForward() throws {

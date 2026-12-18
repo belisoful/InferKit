@@ -153,22 +153,25 @@ final class NFKMLXRIFENet: Module {
         return top * (1 - weightY) + bottom * weightY
     }
 
+    /// Pads a batched `[B, H, W, C]` frame at the bottom and right to multiples of 32, so the coarsest
+    /// path (÷4 by scale, ÷4 by `conv0`) stays integer. The reference's `inference_img.py` pads with
+    /// zeros.
+    static func paddedToNetworkSize(_ frame: MLXArray) -> MLXArray {
+        let multiple = 32
+        let padH = (multiple - frame.shape[1] % multiple) % multiple
+        let padW = (multiple - frame.shape[2] % multiple) % multiple
+        guard padH > 0 || padW > 0 else {
+            return frame
+        }
+        let widths = [IntOrPair((0, 0)), IntOrPair((0, padH)), IntOrPair((0, padW)), IntOrPair((0, 0))]
+        return padded(frame, widths: widths, mode: .constant, value: MLXArray(Float(0)))
+    }
+
     func interpolate(_ frame0: MLXArray, _ frame1: MLXArray) -> MLXArray {
         let unbatched = frame0.ndim == 3
         let (originalH, originalW) = (frame0.shape[unbatched ? 0 : 1], frame0.shape[unbatched ? 1 : 2])
-        var img0 = unbatched ? frame0.reshaped([1, originalH, originalW, 3]) : frame0
-        var img1 = unbatched ? frame1.reshaped([1, originalH, originalW, 3]) : frame1
-
-        // Pad to a multiple of 32 so the coarsest (÷4 by scale, ÷4 by conv0) path stays integer. The
-        // reference's `inference_img.py` pads the bottom and right with zeros before the network.
-        let multiple = 32
-        let padH = (multiple - originalH % multiple) % multiple
-        let padW = (multiple - originalW % multiple) % multiple
-        if padH > 0 || padW > 0 {
-            let widths = [IntOrPair((0, 0)), IntOrPair((0, padH)), IntOrPair((0, padW)), IntOrPair((0, 0))]
-            img0 = padded(img0, widths: widths, mode: .constant, value: MLXArray(Float(0)))
-            img1 = padded(img1, widths: widths, mode: .constant, value: MLXArray(Float(0)))
-        }
+        let img0 = Self.paddedToNetworkSize(unbatched ? frame0.reshaped([1, originalH, originalW, 3]) : frame0)
+        let img1 = Self.paddedToNetworkSize(unbatched ? frame1.reshaped([1, originalH, originalW, 3]) : frame1)
 
         /// Swaps the two halves of a four-channel flow field, so a result computed with the frames
         /// exchanged can be read in the original order.
