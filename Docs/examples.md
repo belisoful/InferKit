@@ -4851,6 +4851,13 @@ NFKInferenceResult *season = [astra runInferenceForRequest:
 NSString *cutoff = [season outputForKey:NFKOutputReasoningDeadline][@"deadline"];   // ISO 8601 UTC
 BOOL ranOut = [[season outputForKey:NFKOutputFinishReason] isEqual:NFKFinishReasonDeadline];
 
+// Astra also hears audio: readsAudio, set on the openai preset, sends NFKInputAudio inline. A service
+// whose Responses API takes no audio refuses it.
+NSString *heard = [[astra runInferenceForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"What interrupted the speaker, and when?",
+                                              NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:recordingURL] }]
+                                           error:&error] outputForKey:NFKOutputText];
+
 // Gemini's Interactions API: the output modality picks speech, an image, music, or video.
 NFKGeminiInteractionsBackend *gemini = [NFKGeminiInteractionsBackend backendWithAPIKey:key
                                                                              modelName:@"gemini-3.1-flash-tts-preview"];

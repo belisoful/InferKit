@@ -20,6 +20,7 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 @property (nonatomic, copy, readwrite) NSArray<NSData *> *imagePNGs;
 @property (nonatomic, copy, readwrite, nullable) NSData *audioData;
 @property (nonatomic, copy, readwrite, nullable) NSString *audioFormat;
+@property (nonatomic, readwrite) double audioSampleRate;
 @property (nonatomic, copy, readwrite) NSArray<NSDictionary<NSString *, id> *> *documents;
 @property (nonatomic, copy, readwrite, nullable) NSData *videoData;
 @property (nonatomic, copy, readwrite, nullable) NSString *videoFormat;
@@ -115,6 +116,7 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 			attachments.audioData = data;
 			NSString *extension = fileURL.pathExtension.lowercaseString;
 			attachments.audioFormat = extension.length > 0 ? extension : @"wav";
+			attachments.audioSampleRate = [(NFKAudioAsset *)audio sampleRate];
 		} else if ([audio isKindOfClass:NSData.class]) {
 			attachments.audioData = audio;
 			attachments.audioFormat = @"wav";

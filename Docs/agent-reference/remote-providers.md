@@ -403,6 +403,24 @@ shapes:
       `video_id`, and answers each read with a `video_read_call_output` (or
       `video_metadata_call_output`) item as a message that has a `type` and no `role`, which goes into
       `input` as written. The backend does not serve the reads from a local file.
+  - Audio understanding, on Responses only (the audio-understanding guide, read 2026-12-19 as its `.md`
+    twin, which names GPT-6.3 Astra as the one model that reads audio on Responses). The part
+    is `{type: input_audio, file_id}` for a Files API upload (`purpose: user_data`) or
+    `{type: input_audio, audio_url}` with a base64 data URL. Media types: `.wav` `audio/wav`, `.mp3`
+    `audio/mpeg`, `.m4a` `audio/mp4`, `.webm` `audio/webm`, `.ogg` `audio/ogg`, `.pcm` `audio/pcm`.
+    Raw PCM is mono signed 16-bit little-endian and adds `format: {type: audio/pcm, sample_rate}`,
+    8,000 to 48,000 Hz; the guide shows `format` on no other case. Limits: 20 minutes a recording,
+    100 MiB an upload, 50 MiB an inline data URL with its prefix, and 64 MiB of decoded audio a
+    request across every recording, earlier turns and tool results included, refused as
+    `audio_too_large`. No count limit. About 600 context tokens a minute; billing counts 1,200 input
+    tokens a minute, the 2x audio multiplier included. A `prompt_cache_breakpoint` on the audio item
+    caches it. The guide shows no audio output and no audio in a tool result. Built 2026-12-19:
+    `readsAudio`, set by `backendForProvider:` for openai only, sends `NFKInputAudio` as `audio_url`
+    (the extension picks the media type; NSData goes as `audio/wav`; a `.pcm` `NFKAudioAsset` adds
+    `format` with its sample rate when it states one) and an audio `NFKRemoteFile` by `file_id`, which
+    an `NFKRemoteFileStore` upload qualifies as because the store keeps its upload's MIME type. The
+    limits pass through unchecked. Every other preset still refuses `NFKInputAudio` and sends an audio
+    `NFKRemoteFile` as `input_file`. `NFKInputAudios` is not read by any remote chat backend.
   - Persistent reasoning (beta; the launch post calls it "persistent mode"):
     `reasoning: {experimental: {persistent: {deadline: "24h"}}}` with `background: true`, a
     `{type: clock}` tool, and no `reasoning.effort`. `"24h"` is the only value. The reply adds

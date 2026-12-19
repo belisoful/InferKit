@@ -1115,10 +1115,11 @@ final class InferKitSwiftExamples: XCTestCase {
         let responses = NFKRemoteResponsesBackend(for: .openAI, apiKey: "sk-…", modelName: "gpt-5.6-sol")
         XCTAssertEqual(responses?.endpointURL?.absoluteString, "https://api.openai.com/v1/responses")
 
-        // GPT-6.3 Astra reads an uploaded clip through the service's video_read tool, and works to a
-        // deadline as a background job the backend polls.
+        // GPT-6.3 Astra reads an uploaded clip through the service's video_read tool, hears audio, and
+        // works to a deadline as a background job the backend polls.
         let astra = NFKRemoteResponsesBackend(for: .openAI, apiKey: "sk-…", modelName: "gpt-6.3-astra")
         XCTAssertEqual(astra?.readsVideoThroughTool, true)
+        XCTAssertEqual(astra?.readsAudio, true)
         let rally = NFKRemoteFile(identifier: "file-abc123", mimeType: "video/mp4")
         let watch = NFKInferenceRequest(inputs: [NFKInputPrompt: "Where did each shot land?", NFKInputDocument: rally])
         XCTAssertNotNil(watch.input(forKey: NFKInputDocument))

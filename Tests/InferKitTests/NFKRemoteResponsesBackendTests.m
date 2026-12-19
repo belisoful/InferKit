@@ -20,6 +20,7 @@
 #import <InferKit/NFKVideoAsset.h>
 #import <InferKit/NFKToolMessages.h>
 #import <InferKit/NFKInferenceTool.h>
+#import <InferKit/NFKAudioAsset.h>
 #import "NFKTestClip.h"
 
 @interface NFKStubResponsesBackend : NFKRemoteResponsesBackend
@@ -143,6 +144,90 @@
 	XCTAssertEqualObjects([parts valueForKey:@"type"], (@[ @"input_text", @"input_image", @"input_image" ]));
 	XCTAssertNil(body[NFKParameterVideoFrameCount]);
 	[NSFileManager.defaultManager removeItemAtURL:clip error:NULL];
+}
+
+#pragma mark Audio
+
+- (NFKStubResponsesBackend *)openAIAstra
+{
+	NFKStubResponsesBackend *astra = [NFKStubResponsesBackend backendForProvider:NFKRemoteProvider.openAI apiKey:@"k" modelName:@"gpt-6.3-astra"];
+	astra.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"completed\",\"output\":[]}" ] mutableCopy];
+	return astra;
+}
+
+- (NSURL *)writeAudioBytes:(NSData *)bytes extension:(NSString *)extension
+{
+	NSString *name = [NSString stringWithFormat:@"responses-audio-%@.%@", NSUUID.UUID.UUIDString, extension];
+	NSURL *url = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:name];
+	XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+	return url;
+}
+
+- (NSDictionary *)lastPartSentBy:(NFKStubResponsesBackend *)backend forInputs:(NSDictionary *)inputs
+{
+	NSError *error = nil;
+	XCTAssertNotNil([backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs] error:&error], @"%@", error);
+	return [[backend bodyAt:backend.requests.count - 1][@"input"][0][@"content"] lastObject];
+}
+
+- (void)testTheOpenAIPresetSendsAudioInlineAsAnInputAudioPart
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	XCTAssertTrue(astra.readsAudio);
+	XCTAssertTrue([astra.supportedInputKeys containsObject:NFKInputAudio]);
+	NSData *bytes = [@"ID3 clip" dataUsingEncoding:NSUTF8StringEncoding];
+	NSString *encoded = [bytes base64EncodedStringWithOptions:0];
+	NSDictionary<NSString *, NSString *> *mediaTypes = @{ @"mp3": @"audio/mpeg", @"m4a": @"audio/mp4", @"wav": @"audio/wav",
+														  @"webm": @"audio/webm", @"ogg": @"audio/ogg", @"flac": @"audio/flac" };
+	for (NSString *extension in mediaTypes) {
+		NSURL *clip = [self writeAudioBytes:bytes extension:extension];
+		NSDictionary *part = [self lastPartSentBy:astra forInputs:@{ NFKInputPrompt: @"What interrupted the speaker?",
+																	  NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:clip] }];
+		NSString *expectedURL = [NSString stringWithFormat:@"data:%@;base64,%@", mediaTypes[extension], encoded];
+		XCTAssertEqualObjects(part, (@{ @"type": @"input_audio", @"audio_url": expectedURL }), @"%@", extension);
+		[NSFileManager.defaultManager removeItemAtURL:clip error:NULL];
+	}
+	NSDictionary *samples = [self lastPartSentBy:astra forInputs:@{ NFKInputPrompt: @"Transcribe.", NFKInputAudio: bytes }];
+	XCTAssertEqualObjects(samples[@"audio_url"], ([@"data:audio/wav;base64," stringByAppendingString:encoded]));
+	NSArray *parts = [astra bodyAt:astra.requests.count - 1][@"input"][0][@"content"];
+	XCTAssertEqualObjects([parts valueForKey:@"type"], (@[ @"input_text", @"input_audio" ]));
+}
+
+- (void)testRawPCMStatesItsFormatAndSampleRate
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	NSData *bytes = [NSMutableData dataWithLength:320];
+	NSURL *clip = [self writeAudioBytes:bytes extension:@"pcm"];
+	NFKAudioAsset *asset = [NFKAudioAsset audioAssetWithFileURL:clip durationSeconds:0.01 sampleRate:16000 channelCount:1];
+	NSDictionary *part = [self lastPartSentBy:astra forInputs:@{ NFKInputPrompt: @"Who speaks?", NFKInputAudio: asset }];
+	XCTAssertEqualObjects(part[@"audio_url"], ([@"data:audio/pcm;base64," stringByAppendingString:[bytes base64EncodedStringWithOptions:0]]));
+	XCTAssertEqualObjects(part[@"format"], (@{ @"type": @"audio/pcm", @"sample_rate": @16000 }));
+	NSDictionary *unstated = [self lastPartSentBy:astra forInputs:@{ NFKInputPrompt: @"Who speaks?",
+																	  NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:clip] }];
+	XCTAssertEqualObjects(unstated[@"format"], (@{ @"type": @"audio/pcm" }));
+	[NSFileManager.defaultManager removeItemAtURL:clip error:NULL];
+}
+
+- (void)testAnUploadedAudioFileGoesAsInputAudioByFileIdentifier
+{
+	NFKRemoteFile *upload = [NFKRemoteFile fileWithIdentifier:@"file-abc123" mimeType:@"audio/mpeg"];
+	NSDictionary *inputs = @{ NFKInputPrompt: @"When did it happen?", NFKInputDocument: upload };
+	NSDictionary *part = [self lastPartSentBy:[self openAIAstra] forInputs:inputs];
+	XCTAssertEqualObjects(part, (@{ @"type": @"input_audio", @"file_id": @"file-abc123" }));
+	self.backend.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"completed\",\"output\":[]}" ] mutableCopy];
+	XCTAssertEqualObjects([self lastPartSentBy:self.backend forInputs:inputs], (@{ @"type": @"input_file", @"file_id": @"file-abc123" }));
+}
+
+- (void)testAServiceWhoseResponsesTakeNoAudioRefusesIt
+{
+	NFKRemoteResponsesBackend *grok = [NFKRemoteResponsesBackend backendForProvider:NFKRemoteProvider.xAI apiKey:@"k" modelName:@"m"];
+	XCTAssertFalse(grok.readsAudio);
+	XCTAssertFalse([grok.supportedInputKeys containsObject:NFKInputAudio]);
+	NSError *error = nil;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hi",
+																			  NFKInputAudio: [NSData dataWithBytes:"RIFF" length:4] }];
+	XCTAssertNil([grok runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
 }
 
 #pragma mark Perplexity's Agent API

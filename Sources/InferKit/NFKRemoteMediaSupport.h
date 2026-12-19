@@ -28,6 +28,9 @@ NS_ASSUME_NONNULL_BEGIN
 /*! The audio's container from its file extension (wav, mp3), wav for in-memory samples. */
 @property (nonatomic, copy, readonly, nullable) NSString *audioFormat;
 
+/*! The sample rate an NFKAudioAsset under NFKInputAudio states, or 0 when it states none. */
+@property (nonatomic, readonly) double audioSampleRate;
+
 /*! The bytes of NFKInputVideo when it was kept whole rather than sampled, or nil. */
 @property (nonatomic, copy, readonly, nullable) NSData *videoData;
 

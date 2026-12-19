@@ -1177,6 +1177,14 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertTrue([astra.supportedOutputKeys containsObject:NFKOutputReasoningDeadline]);
 	XCTAssertEqualObjects(NFKFinishReasonDeadline, @"deadline");
 
+	// Astra also hears audio: readsAudio, set on the openai preset, sends NFKInputAudio inline. A
+	// service whose Responses API takes no audio refuses it.
+	XCTAssertTrue(astra.readsAudio);
+	XCTAssertTrue([astra.supportedInputKeys containsObject:NFKInputAudio]);
+	NFKInferenceRequest *listen = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"What interrupted the speaker, and when?",
+																			 NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:[NSURL fileURLWithPath:@"/tmp/call.mp3"]] }];
+	XCTAssertNotNil([listen inputForKey:NFKInputAudio]);
+
 	// Gemini's Interactions API: the output modality picks what comes back from one endpoint.
 	NFKGeminiInteractionsBackend *gemini = [NFKGeminiInteractionsBackend backendWithAPIKey:@"AIza…" modelName:@"gemini-3.1-flash-tts-preview"];
 	gemini.voice = @"Kore";

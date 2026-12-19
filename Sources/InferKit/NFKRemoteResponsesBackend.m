@@ -129,6 +129,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	backend.modelName = modelName;
 	backend.sessionHeaderName = provider.sessionHeaderName;
 	backend.readsVideoThroughTool = [provider.identifier isEqualToString:@"openai"];
+	backend.readsAudio = [provider.identifier isEqualToString:@"openai"];
 	return backend;
 }
 
@@ -174,8 +175,12 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 
 - (NSSet<NSString *> *)supportedInputKeys
 {
-	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
-								  NFKInputVideo, NFKInputDocument, NFKInputDocuments ]];
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
+																   NFKInputVideo, NFKInputDocument, NFKInputDocuments ]];
+	if (self.readsAudio) {
+		[keys addObject:NFKInputAudio];
+	}
+	return keys;
 }
 
 - (NSSet<NSString *> *)supportedOutputKeys
@@ -331,7 +336,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (attachments == nil) {
 		return nil;
 	}
-	if (attachments.audioData != nil) {
+	if (attachments.audioData != nil && !self.readsAudio) {
 		[self fail:outError code:kNFKError_InferenceUnsupported reason:@"the Responses API takes no audio; use a chat backend with an audio model"];
 		return nil;
 	}
@@ -417,6 +422,9 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 				[parts addObject:@{ @"type": @"input_image",
 									@"image_url": [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] }];
 			}
+			if (attachments.audioData != nil) {
+				[parts addObject:[self audioPartForAttachments:attachments]];
+			}
 			for (NSDictionary *document in attachments.documents) {
 				[parts addObject:[self filePartForDocument:document]];
 			}
@@ -501,11 +509,31 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return parts;
 }
 
+// OpenAI names .mp3 audio/mpeg and .m4a audio/mp4; any other extension goes as audio/{extension},
+// unchecked, so a format the service adds needs no change here. Raw PCM states its sample rate.
+- (NSDictionary *)audioPartForAttachments:(NFKRemoteAttachments *)attachments
+{
+	NSDictionary<NSString *, NSString *> *mediaSubtypes = @{ @"mp3": @"mpeg", @"m4a": @"mp4" };
+	NSString *format = attachments.audioFormat ?: @"wav";
+	NSString *mediaType = [@"audio/" stringByAppendingString:mediaSubtypes[format] ?: format];
+	NSMutableDictionary *part = [NSMutableDictionary dictionaryWithObject:@"input_audio" forKey:@"type"];
+	part[@"audio_url"] = [NSString stringWithFormat:@"data:%@;base64,%@", mediaType, [attachments.audioData base64EncodedStringWithOptions:0]];
+	if ([format isEqualToString:@"pcm"]) {
+		NSMutableDictionary *pcm = [NSMutableDictionary dictionaryWithObject:mediaType forKey:@"type"];
+		pcm[@"sample_rate"] = attachments.audioSampleRate > 0 ? @(llround(attachments.audioSampleRate)) : nil;
+		part[@"format"] = pcm;
+	}
+	return part;
+}
+
 - (NSDictionary *)filePartForDocument:(NSDictionary *)document
 {
 	NFKRemoteFile *file = document[@"fileReference"];
 	if (file != nil && self.readsVideoThroughTool && [file.mimeType hasPrefix:@"video/"]) {
 		return @{ @"type": @"input_video_reference", @"execution": @"server", @"file_id": file.identifier };
+	}
+	if (file != nil && self.readsAudio && [file.mimeType hasPrefix:@"audio/"]) {
+		return @{ @"type": @"input_audio", @"file_id": file.identifier };
 	}
 	if (file != nil) {
 		return [file.mimeType hasPrefix:@"image/"] ? @{ @"type": @"input_image", @"file_id": file.identifier }

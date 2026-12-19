@@ -41,7 +41,9 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 
 				The request reads NFKInputPrompt or NFKInputMessages (a leading system turn becomes
 				instructions), with NFKInputImage, NFKInputImages, and NFKInputDocument as
-				input_image and input_file parts on the last user turn. NFKParameterTools become
+				input_image and input_file parts on the last user turn. With readsAudio set,
+				NFKInputAudio rides there too as an input_audio part, and an audio NFKRemoteFile
+				under NFKInputDocument goes as input_audio by file_id. NFKParameterTools become
 				function tools; an entry already in the wire shape (it has a type) passes through,
 				which is how a caller asks for a built-in tool such as {type: web_search},
 				{type: code_interpreter}, or {type: image_generation}. NFKParameterJSONSchema becomes
@@ -109,6 +111,27 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 	backendForProvider:apiKey:modelName: sets it for the perplexity preset. Introduced in InferKit
 	0.4.0. */
 @property (nonatomic, assign) NFKRemoteResponsesDialect dialect;
+
+/*!
+	@property   readsAudio
+	@abstract   Whether the service's Responses API reads audio input.
+	@discussion Off by default; backendForProvider:apiKey:modelName: sets it for the openai preset,
+				whose gpt-6.3-astra reads audio on Responses. When set:
+				- NFKInputAudio → an input_audio part on the last user turn, the clip inline as
+				  audio_url, a data URL whose media type follows the file extension (.mp3 is
+				  audio/mpeg, .m4a audio/mp4, any other extension audio/{extension}, and NSData is
+				  audio/wav). A .pcm clip adds format {type: audio/pcm, sample_rate} with the
+				  NFKAudioAsset's sample rate, which the service reads as mono signed 16-bit
+				  little-endian samples.
+				- An NFKRemoteFile whose mimeType begins with audio/ → {type: input_audio,
+				  file_id}, naming a Files API upload (purpose user_data).
+				The service's limits pass through unchecked: OpenAI states 20 minutes a recording,
+				50 MiB an inline data URL, 100 MiB an upload, and 64 MiB of decoded audio a request,
+				earlier turns included, refused as audio_too_large.
+				When clear, a request carrying NFKInputAudio fails with kNFKError_InferenceUnsupported
+				and an audio NFKRemoteFile goes as input_file. Introduced in InferKit 0.4.0.
+*/
+@property (nonatomic, assign) BOOL readsAudio;
 
 /*! Runs the request as a background job the backend polls, rather than holding the connection open.
 	Off by default. A request with NFKParameterReasoningDeadline runs as one either way. */
