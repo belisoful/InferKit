@@ -82,7 +82,7 @@ Pure Apple frameworks, always available:
 - ``NFKRemoteOCRBackend`` — a document or image read into markdown, with a schema filled from it.
 - ``NFKRemoteClassifierBackend`` — a hosted classifier's scores as classifications.
 - ``NFKRemoteTokenCounter`` — what a request costs in the hosted model's own tokens.
-- ``NFKRealtimeSession`` — a live WebSocket session: spoken conversation, streaming transcription and
+- ``NFKRealtimeSession`` — a live WebSocket session: spoken conversation, full-duplex voice, streaming transcription and
   speech, live translation, and live music, one set of calls across the providers.
 - ``NFKRemoteFileStore`` — a hosted Files API: upload once, then name the file in requests.
 - ``NFKRemoteRetrievalStore`` — hosted retrieval stores: create, fill, search, and delete.

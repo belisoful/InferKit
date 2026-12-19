@@ -1144,6 +1144,12 @@ final class InferKitSwiftExamples: XCTestCase {
         let live = NFKRealtimeSession(for: .googleGemini, apiStyle: .geminiLive, apiKey: "AIza…", modelName: "gemini-4-live")
         live?.textHandler = { text, kind in _ = (text, kind) }
         XCTAssertEqual(live?.inputSampleRate, 16000)
+        let duplex = NFKRealtimeSession(for: .openAI, apiStyle: .openAILive, apiKey: "sk-…", modelName: "gpt-live-1.2")
+        duplex?.appendContext("The caller is a returning customer.", kind: .thinking, delegationIdentifier: nil)
+        XCTAssertEqual(duplex?.outputSampleRate, 24000)
+        let partner = NFKRealtimeSession(for: .googleGemini, apiStyle: .geminiLiveInteractions, apiKey: "AIza…", modelName: "gemini-live-duplex-1")
+        partner?.interactionIdentifier = nil
+        XCTAssertEqual(partner?.inputSampleRate, 16000)
 
         let files = NFKRemoteFileStore(for: .googleGemini, apiKey: "AIza…")
         XCTAssertEqual(files?.apiStyle, .gemini)

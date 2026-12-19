@@ -135,6 +135,17 @@
 @property (nonatomic, strong, nullable) NSMutableArray<NSData *> *metaHeldAudio;
 /*! finishInput ran before Meta's acknowledgement; endStream follows the held audio. */
 @property (nonatomic, assign) BOOL metaEndStreamHeld;
+/*! A Live Interactions connect is creating its interaction; events sent meanwhile are held. The three
+	creation properties are read and written inside @synchronized (self): the creation completes on a
+	background queue while the caller keeps sending. */
+@property (nonatomic, assign) BOOL interactionCreationPending;
+/*! Events sent while the interaction was being created, as JSON text, in the order they were sent. */
+@property (nonatomic, strong, nullable) NSMutableArray<NSString *> *heldInteractionEvents;
+/*! Counts connects and closes, so a creation that completes after a later close or connect is dropped. */
+@property (nonatomic, assign) NSUInteger connectionGeneration;
+/*! The source (user, model) of each open Live Interactions transcript, by transcript_id. Touched on the
+	socket's queue alone. */
+@property (nonatomic, strong, nullable) NSMutableDictionary<NSString *, NSString *> *interactionTranscriptSources;
 @end
 
 @implementation NFKRealtimeSession
@@ -173,6 +184,7 @@
 		@(NFKRealtimeAPIStyleTogetherSpeech): @[ @"together", @"audio/speech/websocket" ],
 		@(NFKRealtimeAPIStyleVLLMTranscription): @[ @"vllm", @"realtime" ],
 		@(NFKRealtimeAPIStyleMetaTranscription): @[ @"meta", @"asr/realtime" ],
+		@(NFKRealtimeAPIStyleOpenAILive): @[ @"openai", @"live/sessions" ],
 	};
 	if (apiStyle == NFKRealtimeAPIStyleGeminiLive || apiStyle == NFKRealtimeAPIStyleGeminiLiveMusic) {
 		if (![identifier isEqualToString:@"gemini"]) {
@@ -181,6 +193,9 @@
 		NSString *method = apiStyle == NFKRealtimeAPIStyleGeminiLive
 			? @"v1beta.GenerativeService.BidiGenerateContent" : @"v1alpha.GenerativeService.BidiGenerateMusic";
 		return [NSURL URLWithString:[@"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage." stringByAppendingString:method]];
+	}
+	if (apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions) {
+		return [identifier isEqualToString:@"gemini"] ? [NSURL URLWithString:@"wss://generativelanguage.googleapis.com/v1beta/interactions/live"] : nil;
 	}
 	NSArray<NSString *> *route = routes[@(apiStyle)];
 	if (route == nil || ![route[0] isEqualToString:identifier]) {
@@ -202,6 +217,7 @@
 		case NFKRealtimeAPIStyleOpenAITranslation:
 		case NFKRealtimeAPIStyleXAIConversation:
 		case NFKRealtimeAPIStyleMetaTranscription:
+		case NFKRealtimeAPIStyleOpenAILive:
 			return 24000;
 		default:
 			return 16000;
@@ -210,7 +226,14 @@
 
 - (NSUInteger)outputSampleRate
 {
-	return self.apiStyle == NFKRealtimeAPIStyleGeminiLiveMusic ? 48000 : 24000;
+	switch (self.apiStyle) {
+		case NFKRealtimeAPIStyleGeminiLiveMusic:
+			return 48000;
+		case NFKRealtimeAPIStyleOpenAILive:
+			return self.inputSampleRate;
+		default:
+			return 24000;
+	}
 }
 
 #pragma mark Connection
@@ -218,7 +241,28 @@
 - (void)connect
 {
 	self.geminiTurnAwaitsIdle = NO;
+	self.interactionTranscriptSources = [NSMutableDictionary dictionary];
 	[self resetMetaHandshake];
+	NSUInteger generation = [self beginConnectionGeneration];
+	if (self.apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions && self.interactionIdentifier.length == 0) {
+		[self createInteractionThenOpenForGeneration:generation];
+		return;
+	}
+	[self openSocket];
+}
+
+- (NSUInteger)beginConnectionGeneration
+{
+	@synchronized (self) {
+		self.connectionGeneration += 1;
+		self.interactionCreationPending = NO;
+		self.heldInteractionEvents = nil;
+		return self.connectionGeneration;
+	}
+}
+
+- (void)openSocket
+{
 	NSURLRequest *request = [self connectionRequest];
 	self.socket = [self socketForRequest:request];
 	__weak NFKRealtimeSession *weakSelf = self;
@@ -235,10 +279,135 @@
 		}
 	}];
 	self.connected = YES;
-	NSDictionary *configuration = [self configurationMessage];
+	// Sent past the hold, so interaction.connect precedes the events held while the interaction was created.
+	NSString *configuration = [self textForEvent:[self configurationMessage]];
 	if (configuration != nil) {
-		[self sendEvent:configuration];
+		[self.socket sendText:configuration];
 	}
+}
+
+#pragma mark Live Interactions creation
+
+// The interaction is created over REST before the socket opens; events sent meanwhile are held and
+// follow interaction.connect. A token minted for one interaction cannot create another.
+- (void)createInteractionThenOpenForGeneration:(NSUInteger)generation
+{
+	if (self.usesInteractionAuthToken) {
+		NSError *error = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure
+													reason:@"An auth_tokens/… key reaches only the interaction it was minted for; set interactionIdentifier."];
+		[self failConnectionWithError:error];
+		return;
+	}
+	@synchronized (self) {
+		self.interactionCreationPending = YES;
+		self.heldInteractionEvents = [NSMutableArray array];
+	}
+	NSURLRequest *request = [self interactionCreationRequest];
+	NSURLSession *URLSession = self.URLSession ?: NSURLSession.sharedSession;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		NSError *error = nil;
+		NSData *data = [NFKRemoteTransport sendRequest:request session:URLSession response:NULL error:&error];
+		id reply = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+		NSString *identifier = [reply isKindOfClass:NSDictionary.class] && [reply[@"id"] isKindOfClass:NSString.class] ? reply[@"id"] : nil;
+		if (identifier == nil && error == nil) {
+			error = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"The interaction was created without an id."];
+		}
+		[self finishInteractionCreationWithIdentifier:identifier error:error generation:generation];
+	});
+}
+
+- (void)finishInteractionCreationWithIdentifier:(nullable NSString *)identifier error:(nullable NSError *)error generation:(NSUInteger)generation
+{
+	@synchronized (self) {
+		if (generation != self.connectionGeneration) {
+			return;
+		}
+		if (identifier == nil) {
+			self.interactionCreationPending = NO;
+			self.heldInteractionEvents = nil;
+		}
+	}
+	if (identifier == nil) {
+		[self failConnectionWithError:error];
+		return;
+	}
+	self.interactionIdentifier = identifier;
+	[self openSocket];
+	@synchronized (self) {
+		for (NSString *text in self.heldInteractionEvents) {
+			[self.socket sendText:text];
+		}
+		self.heldInteractionEvents = nil;
+		self.interactionCreationPending = NO;
+	}
+}
+
+- (void)failConnectionWithError:(NSError *)error
+{
+	self.connected = NO;
+	if (self.errorHandler != nil) {
+		self.errorHandler(error);
+	}
+	if (self.closeHandler != nil) {
+		self.closeHandler(error);
+	}
+}
+
+// POST …/v1beta/interactions beside the socket's …/v1beta/interactions/live, on https (http for ws).
+- (NSURLRequest *)interactionCreationRequest
+{
+	NSURLComponents *components = [NSURLComponents componentsWithURL:self.endpointURL.URLByDeletingLastPathComponent resolvingAgainstBaseURL:NO];
+	components.scheme = [components.scheme isEqualToString:@"ws"] ? @"http" : @"https";
+	components.query = nil;
+	NSString *path = components.path;
+	components.path = [path hasSuffix:@"/"] ? [path substringToIndex:path.length - 1] : path;
+	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:components.URL];
+	request.HTTPMethod = @"POST";
+	[request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+	if (self.apiKey.length > 0) {
+		[request setValue:self.apiKey forHTTPHeaderField:@"x-goog-api-key"];
+	}
+	request.HTTPBody = [NSJSONSerialization dataWithJSONObject:[self interactionCreationBody] options:0 error:NULL];
+	return request;
+}
+
+// gemini-live-duplex-1 requires store: false. extraConfiguration's generation_config merges into the
+// body's, and its other fields sit at the top level.
+- (NSDictionary *)interactionCreationBody
+{
+	NSMutableDictionary *body = [NSMutableDictionary dictionary];
+	body[@"model"] = self.modelName;
+	body[@"store"] = @NO;
+	if (self.instructions.length > 0) {
+		body[@"system_instruction"] = self.instructions;
+	}
+	if (self.tools.count > 0) {
+		body[@"tools"] = [self functionToolsNamedInline:YES];
+	}
+	NSMutableDictionary *generation = [NSMutableDictionary dictionary];
+	NSMutableDictionary *speech = [NSMutableDictionary dictionary];
+	speech[@"voice"] = self.voice.length > 0 ? self.voice : nil;
+	speech[@"language"] = self.language.length > 0 ? self.language : nil;
+	if (speech.count > 0) {
+		generation[@"speech_config"] = speech;
+	}
+	generation[@"audio_config"] = @{ @"input_stream": [NSString stringWithFormat:@"audio/pcm;rate=%lu", (unsigned long)self.inputSampleRate] };
+	id extraGeneration = self.extraConfiguration[@"generation_config"];
+	if ([extraGeneration isKindOfClass:NSDictionary.class]) {
+		[generation addEntriesFromDictionary:extraGeneration];
+	}
+	body[@"generation_config"] = generation;
+	for (NSString *key in self.extraConfiguration) {
+		if (![key isEqualToString:@"generation_config"]) {
+			body[key] = self.extraConfiguration[key];
+		}
+	}
+	return body;
+}
+
+- (BOOL)usesInteractionAuthToken
+{
+	return self.apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions && [self.apiKey hasPrefix:@"auth_tokens/"];
 }
 
 - (id<NFKRealtimeSocket>)socketForRequest:(NSURLRequest *)request
@@ -246,8 +415,9 @@
 	return [[NFKRealtimeWebSocket alloc] initWithRequest:request session:self.URLSession];
 }
 
-// The query each style's handshake reads, and the key: Gemini's in the query, Meta's in its first
-// frame, every other's in a bearer header.
+// The query each style's handshake reads, and the key: Gemini Live's in the query, Live Interactions' in
+// an x-goog-api-key header (a token in the query), Meta's in its first frame, every other's in a bearer
+// header.
 - (NSURLRequest *)connectionRequest
 {
 	NSURL *endpoint = self.endpointURL;
@@ -292,17 +462,35 @@
 		case NFKRealtimeAPIStyleGeminiLiveMusic:
 			add(self.usesGeminiEphemeralToken ? @"access_token" : @"key", self.apiKey);
 			break;
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
+			if (self.usesInteractionAuthToken) {
+				add(@"auth_token", self.apiKey);
+			}
+			break;
 		case NFKRealtimeAPIStyleOpenAITranscription:
 		case NFKRealtimeAPIStyleVLLMTranscription:
 		case NFKRealtimeAPIStyleMetaTranscription:
+		case NFKRealtimeAPIStyleOpenAILive:
 			break;
 	}
 	components.queryItems = query.count > 0 ? query : nil;
 	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:components.URL ?: endpoint];
-	BOOL keyInQuery = self.apiStyle == NFKRealtimeAPIStyleGeminiLive || self.apiStyle == NFKRealtimeAPIStyleGeminiLiveMusic;
-	BOOL keyInFirstFrame = self.apiStyle == NFKRealtimeAPIStyleMetaTranscription;
-	if (!keyInQuery && !keyInFirstFrame && self.apiKey.length > 0) {
-		[request setValue:[@"Bearer " stringByAppendingString:self.apiKey] forHTTPHeaderField:@"Authorization"];
+	if (self.apiKey.length == 0) {
+		return request;
+	}
+	switch (self.apiStyle) {
+		case NFKRealtimeAPIStyleGeminiLive:
+		case NFKRealtimeAPIStyleGeminiLiveMusic:
+		case NFKRealtimeAPIStyleMetaTranscription:
+			break;
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
+			if (!self.usesInteractionAuthToken) {
+				[request setValue:self.apiKey forHTTPHeaderField:@"x-goog-api-key"];
+			}
+			break;
+		default:
+			[request setValue:[@"Bearer " stringByAppendingString:self.apiKey] forHTTPHeaderField:@"Authorization"];
+			break;
 	}
 	return request;
 }
@@ -366,6 +554,11 @@
 		}
 		case NFKRealtimeAPIStyleMetaTranscription:
 			return [self metaHandshake];
+		case NFKRealtimeAPIStyleOpenAILive:
+			message = @{ @"type": @"session.start", @"session": [self liveSessionStart] };
+			break;
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
+			return @{ @"event_type": @"interaction.connect", @"id": self.interactionIdentifier ?: @"" };
 		case NFKRealtimeAPIStyleXAITranscription:
 		case NFKRealtimeAPIStyleXAISpeech:
 		case NFKRealtimeAPIStyleTogetherTranscription:
@@ -380,6 +573,31 @@
 		return withExtras;
 	}
 	return message;
+}
+
+// GPT-Live's one audio format covers both directions. Function tools need a Responses delegation, which
+// runs them on the backend model the delegation names.
+- (NSDictionary *)liveSessionStart
+{
+	NSMutableDictionary *session = [NSMutableDictionary dictionary];
+	session[@"model"] = self.modelName;
+	if (self.instructions.length > 0) {
+		session[@"instructions"] = self.instructions;
+	}
+	NSMutableDictionary *audio = [NSMutableDictionary dictionaryWithObject:@{ @"type": @"audio/pcm", @"rate": @(self.inputSampleRate) } forKey:@"format"];
+	if (self.voice.length > 0) {
+		audio[@"output"] = @{ @"voice": self.voice };
+	}
+	session[@"audio"] = audio;
+	if (self.tools.count > 0) {
+		session[@"delegation"] = [self liveDelegationWithTools];
+	}
+	return session;
+}
+
+- (NSDictionary *)liveDelegationWithTools
+{
+	return @{ @"type": @"responses", @"responses": @{ @"model": @"gpt-6-luna", @"tools": [self functionToolsNamedInline:YES] } };
 }
 
 // Meta's socket reads the key from this frame and no header. The frame's fields sit at its top level,
@@ -535,13 +753,25 @@
 
 #pragma mark Sending
 
+- (nullable NSString *)textForEvent:(nullable NSDictionary *)event
+{
+	NSData *json = event != nil ? [NSJSONSerialization dataWithJSONObject:event options:0 error:NULL] : nil;
+	return json != nil ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+}
+
 - (void)sendEvent:(NSDictionary<NSString *, id> *)event
 {
-	NSData *json = [NSJSONSerialization dataWithJSONObject:event options:0 error:NULL];
-	NSString *text = json != nil ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
-	if (text != nil) {
-		[self.socket sendText:text];
+	NSString *text = [self textForEvent:event];
+	if (text == nil) {
+		return;
 	}
+	@synchronized (self) {
+		if (self.interactionCreationPending) {
+			[self.heldInteractionEvents addObject:text];
+			return;
+		}
+	}
+	[self.socket sendText:text];
 }
 
 - (void)appendAudio:(NSData *)pcm
@@ -565,6 +795,12 @@
 		case NFKRealtimeAPIStyleMistralTranscription:
 			[self sendEvent:@{ @"type": @"input_audio.append", @"audio": encoded }];
 			break;
+		case NFKRealtimeAPIStyleOpenAILive:
+			[self sendEvent:@{ @"type": @"session.input_audio.append", @"audio": encoded }];
+			break;
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
+			[self sendEvent:@{ @"event_type": @"input.audio.append", @"data": encoded }];
+			break;
 		case NFKRealtimeAPIStyleXAISpeech:
 		case NFKRealtimeAPIStyleTogetherSpeech:
 		case NFKRealtimeAPIStyleGeminiLiveMusic:
@@ -577,11 +813,12 @@
 
 - (void)appendVideoFrame:(NSData *)image mimeType:(NSString *)mimeType
 {
-	if (self.apiStyle != NFKRealtimeAPIStyleGeminiLive) {
-		return;
-	}
 	NSString *encoded = [image base64EncodedStringWithOptions:0];
-	[self sendEvent:@{ @"realtimeInput": @{ @"video": @{ @"data": encoded, @"mimeType": mimeType } } }];
+	if (self.apiStyle == NFKRealtimeAPIStyleGeminiLive) {
+		[self sendEvent:@{ @"realtimeInput": @{ @"video": @{ @"data": encoded, @"mimeType": mimeType } } }];
+	} else if (self.apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions) {
+		[self sendEvent:@{ @"event_type": @"input.video.append", @"mime_type": mimeType, @"data": encoded }];
+	}
 }
 
 - (void)commitAudio
@@ -601,6 +838,8 @@
 		case NFKRealtimeAPIStyleTogetherSpeech:
 		case NFKRealtimeAPIStyleGeminiLiveMusic:
 		case NFKRealtimeAPIStyleMetaTranscription:
+		case NFKRealtimeAPIStyleOpenAILive:
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
 			break;
 		default:
 			[self sendEvent:@{ @"type": @"input_audio_buffer.commit" }];
@@ -627,7 +866,11 @@
 			[self sendEvent:@{ @"type": @"input_audio_buffer.commit", @"final": @YES }];
 			break;
 		case NFKRealtimeAPIStyleOpenAITranslation:
+		case NFKRealtimeAPIStyleOpenAILive:
 			[self sendEvent:@{ @"type": @"session.close" }];
+			break;
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
+			[self sendEvent:@{ @"event_type": @"interaction.complete" }];
 			break;
 		case NFKRealtimeAPIStyleGeminiLive:
 			[self sendEvent:@{ @"realtimeInput": @{ @"audioStreamEnd": @YES } }];
@@ -655,6 +898,8 @@
 													 @"turnComplete": @YES } }];
 			break;
 		case NFKRealtimeAPIStyleMetaTranscription:
+		case NFKRealtimeAPIStyleOpenAILive:
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
 			break;
 		default:
 			[self sendEvent:@{ @"type": @"conversation.item.create",
@@ -666,9 +911,32 @@
 
 - (void)requestResponse
 {
-	if (self.apiStyle == NFKRealtimeAPIStyleOpenAIConversation || self.apiStyle == NFKRealtimeAPIStyleXAIConversation) {
-		[self sendEvent:@{ @"type": @"response.create" }];
+	switch (self.apiStyle) {
+		case NFKRealtimeAPIStyleOpenAIConversation:
+		case NFKRealtimeAPIStyleXAIConversation:
+		case NFKRealtimeAPIStyleOpenAILive:
+			[self sendEvent:@{ @"type": @"response.create" }];
+			break;
+		default:
+			break;
 	}
+}
+
+- (void)setInputMuted:(BOOL)muted
+{
+	if (self.apiStyle == NFKRealtimeAPIStyleOpenAILive) {
+		[self sendEvent:@{ @"type": muted ? @"session.input_audio.mute" : @"session.input_audio.unmute" }];
+	}
+}
+
+- (void)appendContext:(NSString *)text kind:(NFKRealtimeContextKind)kind delegationIdentifier:(nullable NSString *)delegationIdentifier
+{
+	if (self.apiStyle != NFKRealtimeAPIStyleOpenAILive) {
+		return;
+	}
+	NSString *type = kind == NFKRealtimeContextKindThinking ? @"session.thinking.append"
+				   : kind == NFKRealtimeContextKindCommentary ? @"session.commentary.append" : @"session.instructions.append";
+	[self sendEvent:@{ @"type": type, @"delegation_id": delegationIdentifier ?: (id)NSNull.null, @"content": text }];
 }
 
 - (void)updateInstructions:(nullable NSString *)instructions tools:(nullable NSArray<NSDictionary *> *)tools
@@ -690,9 +958,28 @@
 		case NFKRealtimeAPIStyleXAIConversation:
 			[self sendEvent:@{ @"type": @"session.update", @"session": [self sessionUpdateWithInstructions:instructions tools:tools] }];
 			break;
+		case NFKRealtimeAPIStyleGeminiLiveInteractions:
+			[self sendEvent:[self interactionUpdateWithInstructions:instructions tools:tools]];
+			break;
+		case NFKRealtimeAPIStyleOpenAILive:
+			// A running GPT-Live session changes its delegation's settings alone.
+			if (tools != nil) {
+				[self sendEvent:@{ @"type": @"session.update", @"session": @{ @"delegation": [self liveDelegationWithTools] } }];
+			}
+			break;
 		default:
 			break;
 	}
+}
+
+- (NSDictionary *)interactionUpdateWithInstructions:(nullable NSString *)instructions tools:(nullable NSArray<NSDictionary *> *)tools
+{
+	NSMutableDictionary *update = [NSMutableDictionary dictionaryWithObject:@"interaction.update" forKey:@"event_type"];
+	update[@"system_instruction"] = instructions;
+	if (tools != nil) {
+		update[@"tools"] = [self functionToolsNamedInline:YES];
+	}
+	return update;
 }
 
 // Gemini updates the fields the message carries; an empty tool list clears the tools.
@@ -731,6 +1018,16 @@
 		[self sendEvent:@{ @"toolResponse": @{ @"functionResponses": @[ response ] } }];
 		return;
 	}
+	if (self.apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions) {
+		[self sendEvent:@{ @"event_type": @"function_result", @"call_id": callIdentifier, @"name": name ?: @"",
+						   @"is_error": @NO, @"result": output }];
+		return;
+	}
+	if (self.apiStyle == NFKRealtimeAPIStyleOpenAILive) {
+		[self sendEvent:@{ @"type": @"response.item.create",
+						   @"item": @{ @"type": @"function_call_output", @"call_id": callIdentifier, @"output": output } }];
+		return;
+	}
 	[self sendEvent:@{ @"type": @"conversation.item.create",
 					   @"item": @{ @"type": @"function_call_output", @"call_id": callIdentifier, @"output": output } }];
 }
@@ -767,6 +1064,7 @@
 
 - (void)close
 {
+	[self beginConnectionGeneration];
 	[self.socket close];
 	self.connected = NO;
 	self.geminiTurnAwaitsIdle = NO;
@@ -794,7 +1092,83 @@
 		[self receiveMetaEvent:event];
 		return;
 	}
+	if (self.apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions) {
+		[self receiveInteractionEvent:event];
+		return;
+	}
+	if (self.apiStyle == NFKRealtimeAPIStyleOpenAILive && [event[@"type"] isEqual:@"response.event"]) {
+		[self receiveDelegatedResponseEvent:[event[@"event"] isKindOfClass:NSDictionary.class] ? event[@"event"] : @{}];
+		return;
+	}
 	[self receiveTypedEvent:event];
+}
+
+// A GPT-Live Responses delegation's events arrive wrapped in response.event. A function call is read from
+// its finished output item, the one place it is whole.
+- (void)receiveDelegatedResponseEvent:(NSDictionary *)event
+{
+	NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : @"";
+	if ([type isEqualToString:@"error"] || [type isEqualToString:@"response.failed"]) {
+		[self reportError:event];
+	} else if ([type isEqualToString:@"response.output_text.delta"]) {
+		[self reportText:event[@"delta"] kind:NFKRealtimeTextKindResponse];
+	} else if ([type isEqualToString:@"response.output_item.done"]) {
+		NSDictionary *item = [event[@"item"] isKindOfClass:NSDictionary.class] ? event[@"item"] : nil;
+		if ([item[@"type"] isEqual:@"function_call"]) {
+			[self reportToolCall:item[@"call_id"] name:item[@"name"] arguments:item[@"arguments"]];
+		}
+	}
+}
+
+// Live Interactions messages are keyed by event_type. A transcript names its source (user, model) on
+// output.transcript.start alone, so the source is kept by transcript_id until .stop. step.*, the
+// interaction's lifecycle events, and interaction.requires_reconnection reach eventHandler alone.
+- (void)receiveInteractionEvent:(NSDictionary *)event
+{
+	NSString *type = [event[@"event_type"] isKindOfClass:NSString.class] ? event[@"event_type"] : @"";
+	NSString *transcript = [event[@"transcript_id"] isKindOfClass:NSString.class] ? event[@"transcript_id"] : nil;
+	if ([type isEqualToString:@"output.audio.append"]) {
+		[self reportAudio:event[@"data"]];
+	} else if ([type isEqualToString:@"output.transcript.start"]) {
+		if (transcript != nil && [event[@"source"] isKindOfClass:NSString.class]) {
+			self.interactionTranscriptSources[transcript] = event[@"source"];
+		}
+	} else if ([type isEqualToString:@"output.transcript.delta"]) {
+		[self reportInteractionTranscript:event source:transcript != nil ? self.interactionTranscriptSources[transcript] : nil];
+	} else if ([type isEqualToString:@"output.transcript.stop"]) {
+		if (transcript != nil) {
+			[self.interactionTranscriptSources removeObjectForKey:transcript];
+		}
+	} else if ([type isEqualToString:@"function_call"]) {
+		[self reportToolCall:event[@"call_id"] name:event[@"name"] arguments:event[@"arguments"]];
+	} else if ([type isEqualToString:@"interaction.status_update"]) {
+		[self followInteractionStatus:event[@"status"] event:event];
+	} else if ([type isEqualToString:@"interaction.created"] && [event[@"interaction_id"] isKindOfClass:NSString.class]) {
+		self.interactionIdentifier = event[@"interaction_id"];
+	} else if ([type isEqualToString:@"error"]) {
+		[self reportError:event];
+	}
+}
+
+// A transcript whose start was not seen (a reconnect mid-transcript) is taken as the model's.
+- (void)reportInteractionTranscript:(NSDictionary *)event source:(nullable NSString *)source
+{
+	id named = [event[@"source"] isKindOfClass:NSString.class] ? event[@"source"] : source;
+	if (![named isEqual:@"user"]) {
+		[self reportText:event[@"text"] kind:NFKRealtimeTextKindOutputTranscript];
+		return;
+	}
+	BOOL final = [event[@"transcription_type"] isEqual:@"final"];
+	[self reportText:event[@"text"] kind:final ? NFKRealtimeTextKindInputTranscriptFinal : NFKRealtimeTextKindInputTranscript];
+}
+
+- (void)followInteractionStatus:(id)status event:(NSDictionary *)event
+{
+	if ([status isEqual:@"idle"]) {
+		[self reportTurn];
+	} else if ([status isEqual:@"failed"]) {
+		[self reportError:event];
+	}
 }
 
 - (void)receiveTypedEvent:(NSDictionary *)event

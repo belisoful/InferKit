@@ -36,7 +36,7 @@ misshapes part of it), **gap** (nothing reaches it).
 | text → embedding | `/embeddings` | covered |
 | text + image → video | `/videos` | covered; shuts down 2026-09-24 |
 | speech ↔ speech, realtime transcription, realtime translation | `wss …/v1/realtime`, `…/realtime/translations` | covered (`NFKRealtimeSession`) |
-| full-duplex voice, audio and text (`gpt-live-1.2`) | `wss …/v1/live/sessions` (`session.start`, `session.*` events; documented 2026-12-18) | gap (2026-12-18): a protocol `NFKRealtimeSession` does not speak yet |
+| full-duplex voice, audio and text (`gpt-live-1.2`) | `wss …/v1/live/sessions` (`session.start`, `session.*` events; documented 2026-12-18) | covered (`NFKRealtimeAPIStyleOpenAILive`, 2026-12-19): tools through a Responses delegation; client-mode delegation reaches `eventHandler` alone; unverified live |
 | full-duplex voice with video (`gpt-live-1.2`) | `/v1/live/sessions` (WebRTC SDP, an H.264 video track) | gap; WebRTC is outside the core's dependency rule |
 | video + text → text through the service's video reader (`gpt-6.3-astra`) | `/responses`, `video_read` tool + `input_video_reference` part | covered (2026-12-19): a video `NFKRemoteFile` on the openai preset (`readsVideoThroughTool`) goes as the reference with the tool, a background read sends `store: false`, and each `video_read_call_output` is its call's output under `NFKOutputServerToolResults`; client execution goes by wire shape, with its answers as input-item messages; unverified live |
 | persistent reasoning to a 24-hour deadline (`gpt-6.3-astra`, beta) | `/responses`, `reasoning.experimental.persistent`, `clock` tool, background | covered (2026-12-19): `NFKParameterReasoningDeadline` sends the setting with the clock as a polled background job, `NFKParameterRenewsReasoningDeadline` the `configuration_update`; the timing items come back under `NFKOutputReasoningDeadline` and replay in the assistant turn, and `reasoning_deadline_exceeded` is `NFKFinishReasonDeadline`; mid-turn steering over WebSocket is not built; unverified live |
@@ -88,7 +88,7 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 | live speech ↔ speech | Live `BidiGenerateContent` WebSocket | covered (`NFKRealtimeSession`; live video input by `appendVideoFrame:mimeType:`) |
 | live music | `BidiGenerateMusic` WebSocket (`lyria-realtime-exp`) | shut down 2026-12-15 with no successor; the style is kept and has no default model |
 | live speech → speech with background reasoning (`gemini-4-live` at a `thinkingLevel`, `gemini-3.8-live-extended-thinking`) | Live, `interactionStatus` | covered (2026-10-13; `gemini-4-live` 2026-12-04) |
-| full-duplex speech and 1 fps video → speech (`gemini-live-duplex-1`, 2026-12-16) | Live Interactions: `POST /v1beta/interactions`, then `wss …/v1beta/interactions/live` (`event_type` messages) or `:webrtc` | gap (2026-12-18): `BidiGenerateContent` does not serve it, and `NFKRealtimeSession` does not speak the Live Interactions protocol |
+| full-duplex speech and 1 fps video → speech (`gemini-live-duplex-1`, 2026-12-16) | Live Interactions: `POST /v1beta/interactions`, then `wss …/v1beta/interactions/live` (`event_type` messages) or `:webrtc` | covered (`NFKRealtimeAPIStyleGeminiLiveInteractions`, 2026-12-19): REST create, then `interaction.connect {id}`; the `:webrtc` route stays out; unverified live |
 | live speech → translated speech, live speech → text | Live (`gemini-4-live-translate`, `gemini-3.5-live-translate-preview`, `gemini-3.5-transcribe-live`) | covered (2026-10-13) |
 | live camera or screen frames → unprompted speech (`gemini-4-live` proactive video) | Live `proactivity {proactiveVideo}`, `realtimeInput.video` | covered (2026-12-04): `extraConfiguration` and `appendVideoFrame:mimeType:`; unverified live |
 | instructions and tools changed in an open session (`gemini-4-live`) | Live `contextUpdate` | covered (2026-12-04): `updateInstructions:tools:`; unverified live |
@@ -351,7 +351,7 @@ registered, so what a mode does depends on that backend.
   `prefix: true` on its `/beta` base, reachable through `NFKRemoteBackend` by endpoint and message
   shape).
 
-- **Phase 4 done (2026-09-22).** `NFKRealtimeSession` speaks thirteen realtime protocols (Meta's joined 2026-11-18) over
+- **Phase 4 done (2026-09-22).** `NFKRealtimeSession` speaks fifteen realtime protocols (Meta's joined 2026-11-18, GPT-Live and Gemini Live Interactions 2026-12-19) over
   `NFKRealtimeSocket`. Detail in `remote-providers.md` ("Realtime sessions").
 - **Phase 5 done (2026-09-22).** `NFKRemoteFileStore` with file references in every request shape,
   `NFKRemoteRetrievalStore`, and `NFKRemoteUsageReporter`. Detail in `remote-providers.md` ("Files,
@@ -365,7 +365,7 @@ registered, so what a mode does depends on that backend.
   `gpt-live-1.1` (read 2026-12-04) is served on the same route alone, and its standby rate applies to
   WebRTC sessions. On 2026-12-18 the live guides document a WebSocket at
   `wss://api.openai.com/v1/live/sessions` for `gpt-live-1.2`, audio and text only, which needs no media
-  stack; it is the open gap above. Video stays WebRTC-only.
+  stack; `NFKRealtimeAPIStyleOpenAILive` speaks it (2026-12-19). Video stays WebRTC-only.
 
 - **Together's code interpreter (`/tci/execute`): not implemented (decided 2026-09-22).** It runs code
   in a hosted sandbox rather than a model; the code execution that matters rides the service-run tools,

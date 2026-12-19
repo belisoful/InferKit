@@ -10,6 +10,7 @@
 #import <XCTest/XCTest.h>
 #import <InferKit/NFKRealtimeSession.h>
 #import <InferKit/NFKRemoteProvider.h>
+#import "NFKStubHubProtocol.h"
 
 /*! A socket that records what is sent and hands the session whatever the test pushes. */
 @interface NFKScriptedSocket : NSObject <NFKRealtimeSocket>
@@ -20,6 +21,9 @@
 @property (nonatomic, strong) NSMutableArray *sentFrames;
 @property (nonatomic, copy) void (^messageHandler)(NSString *, NSData *);
 @property (nonatomic, assign) BOOL closed;
+/*! Fulfilled when the socket has sent expectedEventCount text frames. */
+@property (nonatomic, strong, nullable) XCTestExpectation *eventsSent;
+@property (nonatomic, assign) NSUInteger expectedEventCount;
 @end
 
 @implementation NFKScriptedSocket
@@ -35,6 +39,9 @@
 	NSDictionary *event = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
 	[self.sentEvents addObject:event];
 	[self.sentFrames addObject:event];
+	if (self.sentEvents.count == self.expectedEventCount) {
+		[self.eventsSent fulfill];
+	}
 }
 - (void)sendData:(NSData *)data
 {
@@ -53,15 +60,25 @@
 
 @interface NFKScriptedSession : NFKRealtimeSession
 @property (nonatomic, strong) NFKScriptedSocket *scripted;
+/*! Handed to the socket the session opens, for a socket that opens off the test's thread. */
+@property (nonatomic, strong, nullable) XCTestExpectation *eventsSent;
+@property (nonatomic, assign) NSUInteger expectedEventCount;
 @end
 
 @implementation NFKScriptedSession
 - (id<NFKRealtimeSocket>)socketForRequest:(NSURLRequest *)request
 {
-	self.scripted = [[NFKScriptedSocket alloc] init];
-	self.scripted.request = request;
-	return self.scripted;
+	NFKScriptedSocket *socket = [[NFKScriptedSocket alloc] init];
+	socket.request = request;
+	socket.eventsSent = self.eventsSent;
+	socket.expectedEventCount = self.expectedEventCount;
+	self.scripted = socket;
+	return socket;
 }
+@end
+
+@interface NFKRealtimeSession (NFKRealtimeSessionTests)
+- (NSDictionary *)interactionCreationBody;
 @end
 
 @interface NFKRealtimeWebSocket (NFKRealtimeSessionTests)
@@ -337,7 +354,7 @@
 }
 
 // Proactive video is a setup field; the frames it watches go out as realtimeInput video.
-- (void)testGeminiLiveSendsVideoFramesAndEveryOtherStyleSendsNone
+- (void)testGeminiLiveSendsVideoFramesAndAnOpenAIConversationSendsNone
 {
 	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
 	session.extraConfiguration = @{ @"proactivity": @{ @"proactiveVideo": @YES } };
@@ -723,6 +740,280 @@
 	[session close];
 	XCTAssertTrue(session.scripted.closed);
 	XCTAssertFalse(session.isConnected);
+}
+
+#pragma mark GPT-Live
+
+- (void)testGPTLiveStartsItsSessionWithoutAQueryAndDelegatesItsTools
+{
+	XCTAssertEqualObjects([NFKRealtimeSession sessionForProvider:NFKRemoteProvider.openAI apiStyle:NFKRealtimeAPIStyleOpenAILive apiKey:@"k" modelName:@"gpt-live-1.2"].endpointURL.absoluteString,
+						  @"wss://api.openai.com/v1/live/sessions");
+	XCTAssertNil([NFKRealtimeSession sessionForProvider:NFKRemoteProvider.xAI apiStyle:NFKRealtimeAPIStyleOpenAILive apiKey:@"k" modelName:@"m"]);
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
+	session.instructions = @"Be brief.";
+	session.voice = @"marin";
+	session.tools = @[ @{ @"name": @"lookup", @"parameters": @{ @"type": @"object" } } ];
+	session.extraConfiguration = @{ @"speech_eagerness": @"high", @"store": @YES };
+	[session connect];
+
+	XCTAssertEqualObjects(session.scripted.request.URL.absoluteString, @"wss://api.openai.com/v1/live/sessions");
+	XCTAssertEqualObjects([session.scripted.request valueForHTTPHeaderField:@"Authorization"], @"Bearer k");
+	NSDictionary *start = session.scripted.sentEvents.firstObject;
+	XCTAssertEqualObjects(start[@"type"], @"session.start");
+	NSDictionary *configured = start[@"session"];
+	XCTAssertEqualObjects(configured[@"model"], @"gpt-live-1.2");
+	XCTAssertEqualObjects(configured[@"instructions"], @"Be brief.");
+	XCTAssertEqualObjects(configured[@"audio"], (@{ @"format": @{ @"type": @"audio/pcm", @"rate": @24000 }, @"output": @{ @"voice": @"marin" } }));
+	XCTAssertEqualObjects(configured[@"delegation"][@"type"], @"responses");
+	XCTAssertEqualObjects(configured[@"delegation"][@"responses"][@"tools"][0][@"type"], @"function");
+	XCTAssertEqualObjects(configured[@"delegation"][@"responses"][@"tools"][0][@"name"], @"lookup");
+	XCTAssertEqualObjects(configured[@"speech_eagerness"], @"high");
+	XCTAssertEqualObjects(configured[@"store"], @YES);
+	XCTAssertEqual(session.outputSampleRate, 24000u);
+}
+
+- (void)testGPTLiveAtSixteenKilohertzStatesTheRateForBothDirections
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
+	session.inputSampleRate = 16000;
+	[session connect];
+	NSDictionary *configured = session.scripted.sentEvents.firstObject[@"session"];
+	XCTAssertEqualObjects(configured[@"audio"], (@{ @"format": @{ @"type": @"audio/pcm", @"rate": @16000 } }));
+	XCTAssertNil(configured[@"delegation"]);
+	XCTAssertNil(configured[@"instructions"]);
+	XCTAssertEqual(session.outputSampleRate, 16000u);
+}
+
+- (void)testGPTLiveSendsItsClientEvents
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
+	[session connect];
+	[session appendAudio:[@"pcm" dataUsingEncoding:NSUTF8StringEncoding]];
+	[session commitAudio];
+	[session sendText:@"typed"];
+	[session setInputMuted:YES];
+	[session setInputMuted:NO];
+	[session appendContext:@"Use metric units." kind:NFKRealtimeContextKindInstructions delegationIdentifier:nil];
+	[session appendContext:@"The order shipped." kind:NFKRealtimeContextKindThinking delegationIdentifier:@"del_1"];
+	[session appendContext:@"Still checking." kind:NFKRealtimeContextKindCommentary delegationIdentifier:@"del_1"];
+	[session updateInstructions:@"ignored" tools:nil];
+	[session updateInstructions:nil tools:@[ @{ @"name": @"refund" } ]];
+	[session sendToolResult:@"{\"ok\":true}" forCallIdentifier:@"call_1" name:@"lookup"];
+	[session requestResponse];
+	[session finishInput];
+
+	NSArray<NSDictionary *> *sent = session.scripted.sentEvents;
+	XCTAssertEqual(sent.count, 11u);
+	XCTAssertEqualObjects(sent[1], (@{ @"type": @"session.input_audio.append", @"audio": [self base64:@"pcm"] }));
+	XCTAssertEqualObjects(sent[2], (@{ @"type": @"session.input_audio.mute" }));
+	XCTAssertEqualObjects(sent[3], (@{ @"type": @"session.input_audio.unmute" }));
+	XCTAssertEqualObjects(sent[4], (@{ @"type": @"session.instructions.append", @"delegation_id": NSNull.null, @"content": @"Use metric units." }));
+	XCTAssertEqualObjects(sent[5], (@{ @"type": @"session.thinking.append", @"delegation_id": @"del_1", @"content": @"The order shipped." }));
+	XCTAssertEqualObjects(sent[6][@"type"], @"session.commentary.append");
+	XCTAssertEqualObjects(sent[7][@"type"], @"session.update");
+	XCTAssertEqualObjects(sent[7][@"session"][@"delegation"][@"responses"][@"tools"][0][@"name"], @"refund");
+	XCTAssertEqualObjects(sent[8], (@{ @"type": @"response.item.create",
+									   @"item": @{ @"type": @"function_call_output", @"call_id": @"call_1", @"output": @"{\"ok\":true}" } }));
+	XCTAssertEqualObjects(sent[9], (@{ @"type": @"response.create" }));
+	XCTAssertEqualObjects(sent[10], (@{ @"type": @"session.close" }));
+}
+
+- (void)testGPTLiveReportsAudioTranscriptsAndTheDelegatedRunsCallsAndText
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
+	NSMutableData *audio = [NSMutableData data];
+	NSMutableArray<NSString *> *texts = [NSMutableArray array];
+	__block NSDictionary *call = nil;
+	__block NSUInteger turns = 0;
+	__block NSError *reported = nil;
+	session.audioHandler = ^(NSData *pcm) { [audio appendData:pcm]; };
+	session.textHandler = ^(NSString *text, NFKRealtimeTextKind kind) { [texts addObject:[NSString stringWithFormat:@"%ld:%@", (long)kind, text]]; };
+	session.toolCallHandler = ^(NSDictionary *toolCall) { call = toolCall; };
+	session.turnHandler = ^{ turns++; };
+	session.errorHandler = ^(NSError *error) { reported = error; };
+	[session connect];
+
+	[session.scripted push:@"{\"type\":\"session.started\",\"session\":{\"id\":\"sess_1\"}}"];
+	[session.scripted push:[NSString stringWithFormat:@"{\"type\":\"session.output_audio.delta\",\"delta\":\"%@\"}", [self base64:@"out"]]];
+	[session.scripted push:@"{\"type\":\"session.input_transcript.delta\",\"delta\":\"hi\",\"start_ms\":0,\"end_ms\":400}"];
+	[session.scripted push:@"{\"type\":\"session.output_transcript.delta\",\"delta\":\"hello\",\"start_ms\":500,\"end_ms\":900}"];
+	[session.scripted push:@"{\"type\":\"response.event\",\"delegation_id\":\"del_1\",\"event\":{\"type\":\"response.output_text.delta\",\"delta\":\"Found it.\"}}"];
+	[session.scripted push:@"{\"type\":\"response.event\",\"delegation_id\":\"del_1\",\"event\":{\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"order\\\"}\"}}}"];
+	[session.scripted push:@"{\"type\":\"response.event\",\"delegation_id\":\"del_1\",\"event\":{\"type\":\"response.completed\"}}"];
+	[session.scripted push:@"{\"type\":\"error\",\"error\":{\"code\":\"immutable_field_update\",\"message\":\"delegation is immutable\"}}"];
+
+	XCTAssertEqualObjects(audio, [@"out" dataUsingEncoding:NSUTF8StringEncoding]);
+	XCTAssertEqualObjects(texts, (@[ [NSString stringWithFormat:@"%ld:hi", (long)NFKRealtimeTextKindInputTranscript],
+									[NSString stringWithFormat:@"%ld:hello", (long)NFKRealtimeTextKindOutputTranscript],
+									[NSString stringWithFormat:@"%ld:Found it.", (long)NFKRealtimeTextKindResponse] ]));
+	XCTAssertEqualObjects(call, (@{ @"id": @"call_1", @"name": @"lookup", @"arguments": @{ @"q": @"order" } }));
+	XCTAssertEqual(turns, 0u);
+	XCTAssertEqualObjects(reported.localizedDescription, @"delegation is immutable");
+}
+
+#pragma mark Gemini Live Interactions
+
+- (NFKScriptedSession *)interactionSessionAttachedTo:(nullable NSString *)identifier
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLiveInteractions model:@"gemini-live-duplex-1"];
+	session.interactionIdentifier = identifier;
+	return session;
+}
+
+- (void)testLiveInteractionsAttachesToAnInteractionWithItsKeyInAHeader
+{
+	XCTAssertEqualObjects([NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini apiStyle:NFKRealtimeAPIStyleGeminiLiveInteractions apiKey:@"k" modelName:@"m"].endpointURL.absoluteString,
+						  @"wss://generativelanguage.googleapis.com/v1beta/interactions/live");
+	XCTAssertNil([NFKRealtimeSession sessionForProvider:NFKRemoteProvider.openAI apiStyle:NFKRealtimeAPIStyleGeminiLiveInteractions apiKey:@"k" modelName:@"m"]);
+	NFKScriptedSession *session = [self interactionSessionAttachedTo:@"v1_abc"];
+	[session connect];
+	XCTAssertEqualObjects(session.scripted.request.URL.absoluteString, @"wss://generativelanguage.googleapis.com/v1beta/interactions/live");
+	XCTAssertEqualObjects([session.scripted.request valueForHTTPHeaderField:@"x-goog-api-key"], @"k");
+	XCTAssertNil([session.scripted.request valueForHTTPHeaderField:@"Authorization"]);
+	XCTAssertEqualObjects(session.scripted.sentEvents.firstObject, (@{ @"event_type": @"interaction.connect", @"id": @"v1_abc" }));
+	XCTAssertEqual(session.inputSampleRate, 16000u);
+	XCTAssertEqual(session.outputSampleRate, 24000u);
+}
+
+- (void)testLiveInteractionsTakesATokenInTheQueryAndRefusesToCreateWithOne
+{
+	NFKScriptedSession *attached = [self interactionSessionAttachedTo:@"v1_abc"];
+	attached.apiKey = @"auth_tokens/t";
+	[attached connect];
+	XCTAssertEqualObjects(attached.scripted.request.URL.query, @"auth_token=auth_tokens/t");
+	XCTAssertNil([attached.scripted.request valueForHTTPHeaderField:@"x-goog-api-key"]);
+
+	NFKScriptedSession *creating = [self interactionSessionAttachedTo:nil];
+	creating.apiKey = @"auth_tokens/t";
+	__block NSError *closedWith = nil;
+	creating.closeHandler = ^(NSError *error) { closedWith = error; };
+	[creating connect];
+	XCTAssertNil(creating.scripted);
+	XCTAssertTrue([closedWith.localizedDescription containsString:@"interactionIdentifier"]);
+}
+
+- (void)testLiveInteractionsSendsItsClientEvents
+{
+	NFKScriptedSession *session = [self interactionSessionAttachedTo:@"v1_abc"];
+	[session connect];
+	[session appendAudio:[@"pcm" dataUsingEncoding:NSUTF8StringEncoding]];
+	[session appendVideoFrame:[@"jpg" dataUsingEncoding:NSUTF8StringEncoding] mimeType:@"image/jpeg"];
+	[session commitAudio];
+	[session sendText:@"typed"];
+	[session requestResponse];
+	[session sendToolResult:@"{\"temp\":21}" forCallIdentifier:@"fc_1" name:@"weather"];
+	[session updateInstructions:nil tools:@[ @{ @"name": @"weather" } ]];
+	[session finishInput];
+
+	NSArray<NSDictionary *> *sent = session.scripted.sentEvents;
+	XCTAssertEqual(sent.count, 6u);
+	XCTAssertEqualObjects(sent[1], (@{ @"event_type": @"input.audio.append", @"data": [self base64:@"pcm"] }));
+	XCTAssertEqualObjects(sent[2], (@{ @"event_type": @"input.video.append", @"mime_type": @"image/jpeg", @"data": [self base64:@"jpg"] }));
+	XCTAssertEqualObjects(sent[3], (@{ @"event_type": @"function_result", @"call_id": @"fc_1", @"name": @"weather", @"is_error": @NO, @"result": @"{\"temp\":21}" }));
+	XCTAssertEqualObjects(sent[4][@"event_type"], @"interaction.update");
+	XCTAssertNil(sent[4][@"system_instruction"]);
+	XCTAssertEqualObjects(sent[4][@"tools"], (@[ @{ @"type": @"function", @"name": @"weather", @"parameters": @{ @"type": @"object", @"properties": @{} } } ]));
+	XCTAssertEqualObjects(sent[5], (@{ @"event_type": @"interaction.complete" }));
+}
+
+- (void)testLiveInteractionsReportsAudioTranscriptsByTheirSourceCallsAndStatus
+{
+	NFKScriptedSession *session = [self interactionSessionAttachedTo:@"v1_abc"];
+	NSMutableData *audio = [NSMutableData data];
+	NSMutableArray<NSString *> *texts = [NSMutableArray array];
+	__block NSDictionary *call = nil;
+	__block NSUInteger turns = 0;
+	NSMutableArray<NSError *> *errors = [NSMutableArray array];
+	session.audioHandler = ^(NSData *pcm) { [audio appendData:pcm]; };
+	session.textHandler = ^(NSString *text, NFKRealtimeTextKind kind) { [texts addObject:[NSString stringWithFormat:@"%ld:%@", (long)kind, text]]; };
+	session.toolCallHandler = ^(NSDictionary *toolCall) { call = toolCall; };
+	session.turnHandler = ^{ turns++; };
+	session.errorHandler = ^(NSError *error) { [errors addObject:error]; };
+	[session connect];
+
+	[session.scripted push:@"{\"event_type\":\"interaction.connected\"}"];
+	[session.scripted push:[NSString stringWithFormat:@"{\"event_type\":\"output.audio.append\",\"mime_type\":\"audio/pcm;rate=24000\",\"data\":\"%@\"}", [self base64:@"out"]]];
+	[session.scripted push:@"{\"event_type\":\"output.transcript.start\",\"transcript_id\":\"t1\",\"source\":\"user\"}"];
+	[session.scripted push:@"{\"event_type\":\"output.transcript.delta\",\"transcript_id\":\"t1\",\"transcription_type\":\"interim\",\"text\":\"what's the\"}"];
+	[session.scripted push:@"{\"event_type\":\"output.transcript.delta\",\"transcript_id\":\"t1\",\"transcription_type\":\"final\",\"text\":\"what's the weather\"}"];
+	[session.scripted push:@"{\"event_type\":\"output.transcript.stop\",\"transcript_id\":\"t1\"}"];
+	[session.scripted push:@"{\"event_type\":\"output.transcript.start\",\"transcript_id\":\"t2\",\"source\":\"model\"}"];
+	[session.scripted push:@"{\"event_type\":\"output.transcript.delta\",\"transcript_id\":\"t2\",\"transcription_type\":\"interim\",\"text\":\"Let me check.\"}"];
+	[session.scripted push:@"{\"event_type\":\"function_call\",\"call_id\":\"fc_1\",\"name\":\"weather\",\"arguments\":{\"city\":\"Oslo\"}}"];
+	[session.scripted push:@"{\"event_type\":\"step.start\"}"];
+	[session.scripted push:@"{\"event_type\":\"interaction.status_update\",\"status\":\"in_progress\"}"];
+	[session.scripted push:@"{\"event_type\":\"interaction.status_update\",\"status\":\"idle\"}"];
+	[session.scripted push:@"{\"event_type\":\"interaction.status_update\",\"status\":\"failed\"}"];
+	[session.scripted push:@"{\"event_type\":\"error\",\"error\":{\"code\":\"INVALID_ARGUMENT\",\"message\":\"bad frame\"}}"];
+
+	XCTAssertEqualObjects(audio, [@"out" dataUsingEncoding:NSUTF8StringEncoding]);
+	XCTAssertEqualObjects(texts, (@[ [NSString stringWithFormat:@"%ld:what's the", (long)NFKRealtimeTextKindInputTranscript],
+									[NSString stringWithFormat:@"%ld:what's the weather", (long)NFKRealtimeTextKindInputTranscriptFinal],
+									[NSString stringWithFormat:@"%ld:Let me check.", (long)NFKRealtimeTextKindOutputTranscript] ]));
+	XCTAssertEqualObjects(call, (@{ @"id": @"fc_1", @"name": @"weather", @"arguments": @{ @"city": @"Oslo" } }));
+	XCTAssertEqual(turns, 1u);
+	XCTAssertEqual(errors.count, 2u);
+	XCTAssertEqualObjects(errors.lastObject.localizedDescription, @"bad frame");
+}
+
+- (void)testLiveInteractionsCreatesItsInteractionFromTheSessionsProperties
+{
+	NFKScriptedSession *session = [self interactionSessionAttachedTo:nil];
+	session.instructions = @"Model backchannel frequency: LOW.";
+	session.voice = @"Fola";
+	session.language = @"en-US";
+	session.tools = @[ @{ @"name": @"weather" } ];
+	session.extraConfiguration = @{ @"generation_config": @{ @"thinking_level": @"low" } };
+	NSDictionary *body = [session interactionCreationBody];
+	XCTAssertEqualObjects(body[@"model"], @"gemini-live-duplex-1");
+	XCTAssertEqualObjects(body[@"store"], @NO);
+	XCTAssertEqualObjects(body[@"system_instruction"], @"Model backchannel frequency: LOW.");
+	XCTAssertEqualObjects(body[@"tools"][0][@"type"], @"function");
+	XCTAssertEqualObjects(body[@"generation_config"], (@{ @"speech_config": @{ @"voice": @"Fola", @"language": @"en-US" },
+														  @"audio_config": @{ @"input_stream": @"audio/pcm;rate=16000" },
+														  @"thinking_level": @"low" }));
+}
+
+- (void)testLiveInteractionsCreatesTheInteractionThenConnectsAndSendsWhatWasHeld
+{
+	[NFKStubHubProtocol reset];
+	[NFKStubHubProtocol setResponse:[NFKStubHubResponse responseWithStatus:200 body:[@"{\"id\":\"v1_new\"}" dataUsingEncoding:NSUTF8StringEncoding]]
+							forPath:@"/v1beta/interactions"];
+	NFKScriptedSession *session = [self interactionSessionAttachedTo:nil];
+	session.endpointURL = [NSURL URLWithString:@"ws://hub.test/v1beta/interactions/live"];
+	session.URLSession = [NFKStubHubProtocol session];
+	session.eventsSent = [self expectationWithDescription:@"connect and the held audio"];
+	session.expectedEventCount = 2;
+	[session connect];
+	[session appendAudio:[@"pcm" dataUsingEncoding:NSUTF8StringEncoding]];
+	[self waitForExpectations:@[ session.eventsSent ] timeout:10];
+
+	NSURLRequest *creation = [NFKStubHubProtocol requestsForPath:@"/v1beta/interactions"].firstObject;
+	XCTAssertEqualObjects(creation.HTTPMethod, @"POST");
+	XCTAssertEqualObjects(creation.URL.absoluteString, @"http://hub.test/v1beta/interactions");
+	XCTAssertEqualObjects([creation valueForHTTPHeaderField:@"x-goog-api-key"], @"k");
+	XCTAssertEqualObjects(session.interactionIdentifier, @"v1_new");
+	XCTAssertEqualObjects(session.scripted.sentEvents[0], (@{ @"event_type": @"interaction.connect", @"id": @"v1_new" }));
+	XCTAssertEqualObjects(session.scripted.sentEvents[1][@"event_type"], @"input.audio.append");
+	[NFKStubHubProtocol reset];
+}
+
+- (void)testAFailedInteractionCreationReachesTheErrorAndCloseHandlersAndOpensNoSocket
+{
+	[NFKStubHubProtocol reset];
+	NFKScriptedSession *session = [self interactionSessionAttachedTo:nil];
+	session.endpointURL = [NSURL URLWithString:@"ws://hub.test/v1beta/interactions/live"];
+	session.URLSession = [NFKStubHubProtocol session];
+	XCTestExpectation *closed = [self expectationWithDescription:@"closed"];
+	__block NSError *reported = nil;
+	session.errorHandler = ^(NSError *error) { reported = error; };
+	session.closeHandler = ^(NSError *error) { [closed fulfill]; };
+	[session connect];
+	[self waitForExpectations:@[ closed ] timeout:10];
+	XCTAssertNotNil(reported);
+	XCTAssertNil(session.scripted);
+	XCTAssertFalse(session.isConnected);
+	[NFKStubHubProtocol reset];
 }
 
 @end

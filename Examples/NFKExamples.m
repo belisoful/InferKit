@@ -1246,6 +1246,22 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertEqualObjects(watcher.instructions, @"Describe only what changed.");
 	XCTAssertEqual(watcher.inputSampleRate, 16000);
 
+	// Full duplex: GPT-Live and Gemini Live Duplex listen and speak at once, with no turn to commit.
+	NFKRealtimeSession *duplex = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.openAI
+															   apiStyle:NFKRealtimeAPIStyleOpenAILive
+																 apiKey:@"sk-…" modelName:@"gpt-live-1.2"];
+	duplex.voice = @"marin";
+	duplex.extraConfiguration = @{ @"speech_eagerness": @"low" };
+	XCTAssertEqualObjects(duplex.endpointURL.absoluteString, @"wss://api.openai.com/v1/live/sessions");
+	XCTAssertEqual(duplex.outputSampleRate, 24000);
+	NFKRealtimeSession *partner = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini
+																apiStyle:NFKRealtimeAPIStyleGeminiLiveInteractions
+																  apiKey:@"AIza…" modelName:@"gemini-live-duplex-1"];
+	partner.voice = @"Fola";
+	partner.extraConfiguration = @{ @"generation_config": @{ @"thinking_level": @"low" } };
+	XCTAssertEqualObjects(partner.endpointURL.absoluteString, @"wss://generativelanguage.googleapis.com/v1beta/interactions/live");
+	XCTAssertEqual(partner.inputSampleRate, 16000);
+
 	// A file uploaded once and named by reference in later requests, on every service with a Files API.
 	NFKRemoteFileStore *files = [NFKRemoteFileStore fileStoreForProvider:NFKRemoteProvider.anthropic apiKey:@"sk-ant-…"];
 	XCTAssertEqual(files.apiStyle, NFKRemoteFileStoreAPIStyleAnthropic);

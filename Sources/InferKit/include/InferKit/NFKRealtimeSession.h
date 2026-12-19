@@ -83,6 +83,13 @@ NS_ASSUME_NONNULL_BEGIN
 	@constant   NFKRealtimeAPIStyleVLLMTranscription vLLM's realtime transcription (ws …/v1/realtime).
 	@constant   NFKRealtimeAPIStyleMetaTranscription Meta's realtime speech to text
 				(wss …/v1/asr/realtime): the key in the first frame, audio as binary frames.
+	@constant   NFKRealtimeAPIStyleOpenAILive OpenAI's GPT-Live over WebSocket
+				(wss …/v1/live/sessions): full-duplex speech and text, with function tools through
+				Responses delegation. Introduced in InferKit 0.4.0.
+	@constant   NFKRealtimeAPIStyleGeminiLiveInteractions Gemini's Live Interactions
+				(wss …/v1beta/interactions/live) for gemini-live-duplex-1: an interaction created over
+				REST, then full-duplex speech and camera frames on the socket. Introduced in InferKit
+				0.4.0.
 	Introduced in InferKit 0.4.0.
 */
 typedef NS_ENUM(NSInteger, NFKRealtimeAPIStyle) {
@@ -99,6 +106,8 @@ typedef NS_ENUM(NSInteger, NFKRealtimeAPIStyle) {
 	NFKRealtimeAPIStyleTogetherSpeech,
 	NFKRealtimeAPIStyleVLLMTranscription,
 	NFKRealtimeAPIStyleMetaTranscription,
+	NFKRealtimeAPIStyleOpenAILive,
+	NFKRealtimeAPIStyleGeminiLiveInteractions,
 };
 
 /*!
@@ -122,6 +131,23 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 };
 
 /*!
+	@enum       NFKRealtimeContextKind
+	@abstract   The kind of context appendContext:kind:delegationIdentifier: adds to a GPT-Live session.
+	@constant   NFKRealtimeContextKindInstructions An instruction the model follows from now on
+				(session.instructions.append).
+	@constant   NFKRealtimeContextKindThinking Context the model uses without saying it
+				(session.thinking.append).
+	@constant   NFKRealtimeContextKindCommentary Content the model may say aloud, paraphrased
+				(session.commentary.append).
+	Introduced in InferKit 0.4.0.
+*/
+typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
+	NFKRealtimeContextKindInstructions = 0,
+	NFKRealtimeContextKindThinking,
+	NFKRealtimeContextKindCommentary,
+};
+
+/*!
 	@class      NFKRealtimeSession
 	@abstract   A live, two-way session with a hosted model over a WebSocket: a spoken conversation,
 				streaming transcription, streaming speech, live translation, or live music.
@@ -130,8 +156,8 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 				apiStyle, behind the same calls and handlers:
 
 				- appendAudio: sends 16-bit little-endian mono PCM at inputSampleRate
-				- appendVideoFrame:mimeType: sends a camera or screen frame to a Gemini Live
-				  conversation
+				- appendVideoFrame:mimeType: sends a camera or screen frame to a Gemini Live or Live
+				  Interactions conversation
 				- commitAudio ends an utterance where the service waits for one; finishInput ends the
 				  stream of audio or text
 				- sendText: sends a user turn in a conversation, or text to speak in a speech session
@@ -139,6 +165,8 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 				- sendToolResult:forCallIdentifier: answers a function call
 				- updateInstructions:tools: changes a conversation's instructions or tools while it
 				  is open
+				- setInputMuted: and appendContext:kind:delegationIdentifier: steer a GPT-Live
+				  session
 				- setMusicPrompts:, setMusicConfiguration:, and playMusic / pauseMusic / stopMusic /
 				  resetMusicContext steer a live-music session
 
@@ -196,8 +224,54 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 				- the acknowledgement {sessionId}, speechStart, speechEnd, speaker, and audioProgress
 				  arrive on eventHandler alone. A sessionId query on endpointURL names the session.
 
-				OpenAI's WebRTC-only GPT-Live sessions are not reachable here: WebRTC needs a media
-				stack outside the core's dependencies. Introduced in InferKit 0.4.0.
+				OpenAI's GPT-Live (NFKRealtimeAPIStyleOpenAILive, gpt-live-1.2) is full duplex: it
+				listens and speaks at once and has no turn boundary, so turnHandler does not run.
+				- connect sends session.start {model, instructions, audio {format, output.voice},
+				  delegation}. The audio format is 16-bit PCM at inputSampleRate (24000 or 16000) and
+				  applies to both directions, so outputSampleRate equals inputSampleRate. tools go to
+				  a Responses delegation (delegation.responses {model: gpt-6-luna, tools}).
+				  extraConfiguration merges into the session object: speech_eagerness, store, input
+				  (seed messages), a delegation of the caller's own, or an audio object for G.711
+				  (audio/pcmu or audio/pcma at 8000, with inputSampleRate 8000).
+				- appendAudio: sends session.input_audio.append; setInputMuted: mutes and unmutes
+				  it; finishInput sends session.close, after which the service sends
+				  session.closed and closes. commitAudio and sendText send nothing.
+				- appendContext:kind:delegationIdentifier: adds instructions, thinking, or commentary.
+				- updateInstructions:tools: sends a session.update for tools; the service does not
+				  change the instructions of a running session.
+				- a delegated Responses run arrives in response.event: its function call reaches
+				  toolCallHandler, sendToolResult:forCallIdentifier:name: answers it with
+				  response.item.create, and requestResponse resumes the run once every pending call
+				  is answered. Its text reaches textHandler as NFKRealtimeTextKindResponse.
+				Video goes only over WebRTC, which needs a media stack outside the core's
+				dependencies, so this style carries no video.
+
+				Gemini's Live Interactions (NFKRealtimeAPIStyleGeminiLiveInteractions,
+				gemini-live-duplex-1) binds a socket to an interaction:
+				- connect with no interactionIdentifier first creates the interaction with POST
+				  …/v1beta/interactions {model, store: false, system_instruction, tools,
+				  generation_config {speech_config {voice, language}, audio_config.input_stream}},
+				  then opens the socket and sends interaction.connect {id}. extraConfiguration merges
+				  into the creation body, and its generation_config (thinking_level) into the
+				  body's. Calls made before the socket opens are held and sent after
+				  interaction.connect, in order. A failed creation reaches errorHandler and
+				  closeHandler.
+				- connect with an interactionIdentifier attaches to that interaction, which is how a
+				  caller reconnects after interaction.requires_reconnection and the close that
+				  follows. An apiKey of the form auth_tokens/… is a token minted for one interaction
+				  and travels as the auth_token query; it needs interactionIdentifier.
+				- appendAudio: sends input.audio.append. Turn-taking is the service's: the caller
+				  keeps sending audio, zero PCM in silence every 100 to 500 ms, or inference stalls.
+				- appendVideoFrame:mimeType: sends input.video.append, a JPEG at most once a second.
+				- sendToolResult:forCallIdentifier:name: sends function_result; updateInstructions:tools:
+				  sends interaction.update; finishInput sends interaction.complete. commitAudio,
+				  sendText, and requestResponse send nothing. interaction.cancel and
+				  interaction.disconnect go through sendEvent:.
+				- output.audio.append reaches audioHandler at 24 kHz; a transcript from the user is
+				  NFKRealtimeTextKindInputTranscript, or NFKRealtimeTextKindInputTranscriptFinal when
+				  final, and one from the model NFKRealtimeTextKindOutputTranscript; function_call reaches toolCallHandler; an
+				  interaction.status_update to idle runs turnHandler, and one to failed errorHandler.
+				Introduced in InferKit 0.4.0.
 */
 @interface NFKRealtimeSession : NSObject
 
@@ -236,8 +310,14 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 	and the other transcription services. */
 @property (nonatomic, assign) NSUInteger inputSampleRate;
 
-/*! The sample rate of the audio audioHandler receives: 24000, or 48000 (stereo) for live music. */
+/*! The sample rate of the audio audioHandler receives: 24000, 48000 (stereo) for live music, or
+	inputSampleRate for GPT-Live, whose one audio format covers both directions. */
 @property (nonatomic, readonly) NSUInteger outputSampleRate;
+
+/*! The Live Interactions interaction the session attaches to. connect sets it from the interaction it
+	creates; set it to attach to an existing one, or to nil to create a new one. Introduced in InferKit
+	0.4.0. */
+@property (nonatomic, copy, nullable) NSString *interactionIdentifier;
 
 /*! Fields merged into the session's configuration message as the service spells them. */
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *extraConfiguration;
@@ -260,9 +340,10 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 	@method     sessionForProvider:apiStyle:apiKey:modelName:
 	@abstract   A session pointed at the provider's realtime endpoint for the style, or nil when the
 				provider does not serve it.
-	@discussion openai serves the three OpenAI styles; xai its conversation, transcription, and
-				speech; gemini Live and live music; mistral, vllm, and meta transcription; together
-				transcription and speech. A provider's pinnedCertificateSHA256 sets URLSession to
+	@discussion openai serves the four OpenAI styles, GPT-Live among them; xai its conversation,
+				transcription, and speech; gemini Live, Live Interactions, and live music; mistral,
+				vllm, and meta transcription; together transcription and speech. A provider's
+				pinnedCertificateSHA256 sets URLSession to
 				NFKRemoteTransport's pinned session for that fingerprint.
 */
 + (nullable instancetype)sessionForProvider:(NFKRemoteProvider *)provider
@@ -277,7 +358,8 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 - (void)appendAudio:(NSData *)pcm;
 
 /*!
-	@abstract   Sends one frame of a camera or screen feed to a Gemini Live conversation.
+	@abstract   Sends one frame of a camera or screen feed to a Gemini Live or Live Interactions
+				conversation.
 	@param      image The frame, encoded as a JPEG or PNG image.
 	@param      mimeType The image's MIME type, for example image/jpeg.
 	@discussion The service reads at most one frame per second. Every other style sends nothing.
@@ -291,6 +373,20 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 /*! Ends the input stream: no more audio (or, for speech, text) follows. */
 - (void)finishInput;
 
+/*! Mutes or unmutes a GPT-Live session's input audio. Every other style sends nothing. Introduced in
+	InferKit 0.4.0. */
+- (void)setInputMuted:(BOOL)muted;
+
+/*!
+	@abstract   Adds context to a GPT-Live session while it runs.
+	@param      text The content, up to 500 tokens.
+	@param      kind What the content is to the model.
+	@param      delegationIdentifier The delegation the content belongs to, from a
+				session.delegation.created event, or nil for the whole session.
+	@discussion Every other style sends nothing. Introduced in InferKit 0.4.0.
+*/
+- (void)appendContext:(NSString *)text kind:(NFKRealtimeContextKind)kind delegationIdentifier:(nullable NSString *)delegationIdentifier;
+
 /*! Sends a user turn in a conversation, or text to speak in a speech session. */
 - (void)sendText:(NSString *)text;
 
@@ -303,7 +399,11 @@ typedef NS_ENUM(NSInteger, NFKRealtimeTextKind) {
 	@param      tools The new function tools, which replace the current ones; an empty array clears
 				them, and nil keeps them.
 	@discussion - Gemini Live (gemini-4-live) → a contextUpdate message.
+				- Gemini Live Interactions → an interaction.update that carries the given fields;
+				  gemini-live-duplex-1 takes a tools-only update.
 				- OpenAI and xAI conversations → a session.update that carries the given fields.
+				- GPT-Live → a session.update of the Responses delegation's tools; instructions send
+				  nothing.
 				- Every other style sends nothing.
 
 				The instructions and tools properties take the new values, so a later connect

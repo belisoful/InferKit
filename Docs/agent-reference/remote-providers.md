@@ -457,9 +457,36 @@ shapes:
   - $0.05 a minute active audio, $0.07 with video, $0.02 standby, billed per second; a WebRTC session
     bills 15 s at creation, credited later. `gpt-live-1` is deprecated (notice 2026-12-01, shutdown
     2027-06-01, replacement `gpt-live-1.1`).
-  - Not built. `NFKRealtimeSession`'s styles speak `/v1/realtime`; the GPT-Live WebSocket is a new
-    protocol for it (audio and text, no video). The pages do not say whether `gpt-live-1` or `1.1`
-    accept the WebSocket.
+  - Built 2026-12-19 as `NFKRealtimeAPIStyleOpenAILive`; see "Realtime sessions". The pages do not say
+    whether `gpt-live-1` or `1.1` accept the WebSocket.
+  - Re-read 2026-12-19 (voice-websockets and live-conversations in full, live and live-delegation, the
+    last verbatim to about 40,000 of 61,000 characters):
+    - `session.start` is `{type, event_id, session: {…}}`: the fields sit under `session`. The format
+      is `session.audio.format {type, rate}` and covers input and output; no `audio.input` exists.
+      `delegation` omitted or null is client mode; `delegation.responses` takes `model` (marked
+      required; `gpt-6-luna` is the guide's default), `instructions`, `tools`, `tool_choice`,
+      `parallel_tool_calls`, `max_output_tokens`, `service_tier`, `reasoning`, `text`, and
+      `include_input_audio`. Seed `input` items are `{type: message, role, content: [{type: input_text,
+      text}]}`. Wait for `session.started` before sending; a fork is
+      `wss …/v1/live/sessions/{id}/fork`.
+    - Client events not in the first reading: `response.item.create {item}` (Responses mode; a function
+      result is `{type: function_call_output, call_id, output}`, and `response.create` resumes the run
+      once every pending call has a result). `session.update` changes `delegation.responses` alone.
+      The append events carry `{event_id, delegation_id, content}`, `delegation_id` null for the whole
+      session, `content` up to 500 tokens.
+    - Server events not in the first reading: `session.usage.updated {usage.seconds, context_window
+      {usage_ratio}}`, `session.delegation.created {offset_ms, delegation {id, target: client |
+      responses}}`, `session.paused` / `.resumed` (standby, tied to WebRTC), and append
+      acknowledgements carrying `client_event_id`. `session.output_audio.delta` carries `delta`; the
+      transcript deltas carry `delta`, `start_ms`, `end_ms`. `response.event` is `{delegation_id,
+      event}`; a function call arrives as the inner `response.output_item.done` with a
+      `function_call` item. `error` is `{error: {type, code, message, param, client_event_id}}`.
+    - No event marks the end of a spoken turn or of output audio.
+    - Unconfirmed: whether `event_id` is required (the session sends none), the shapes of
+      `session.input_audio.unmute` and the WebSocket `session.update` envelope (sent as
+      `{type: session.update, session: {delegation}}`), how a client-mode delegation receives its task
+      (`session.delegation.created` carries no task text), and the delegation model's default (the
+      session names `gpt-6-luna` when it sends tools).
 - **xAI:** "presencePenalty, frequencyPenalty, and stop cannot be used with reasoning models"
   (grok-4.5 / 4.6 / 4.7, the 4.20 reasoning models). `NFKRemoteModelRefusesStopSequences` covers
   `grok-4…` and `grok-3-mini…` except names containing `non-reasoning`; the backend drops `stop` and cuts
@@ -924,7 +951,7 @@ Anthropic reads `citations[]` on text blocks (and `citations_delta` when streame
   llama.cpp `/tokenize {content}` → `tokens`; Meta `responses/input_tokens` (the Responses run body)
   → `input_tokens`.
 
-**Realtime sessions (`NFKRealtimeSession`, 2026-09-22).** One class, thirteen protocols (Meta's speech to text joined 2026-11-18; see "Meta's Model API"); the socket is
+**Realtime sessions (`NFKRealtimeSession`, 2026-09-22).** One class, fifteen protocols (Meta's speech to text joined 2026-11-18; see "Meta's Model API"; GPT-Live and Gemini Live Interactions 2026-12-19, below); the socket is
 `NFKRealtimeSocket` (`NFKRealtimeWebSocket` on `NSURLSessionWebSocketTask`, one receive per message),
 and `socketForRequest:` is the test seam. `sessionForProvider:apiStyle:apiKey:modelName:` builds the ws(s) URL from the
 provider's base (`http` → `ws`, else `wss`); Gemini's two sockets are fixed `…/ws/google.ai.
@@ -966,6 +993,45 @@ The gap reopens when Mistral publishes a reference or an SDK client for the sock
 request to that path answers with something other than 403 (a 403 means the path exists and is
 withheld, a 404 that it does not exist). Gemini frames may arrive binary; both are
 parsed as JSON.
+
+Full-duplex styles (2026-12-19). Neither has a turn to commit: `commitAudio` and `sendText` send
+nothing, and audio streams the whole session. The wire contracts and what is unconfirmed are in
+"GPT-Live 1.2" and "Gemini Live Duplex 1".
+- GPT-Live (`NFKRealtimeAPIStyleOpenAILive`, `openai` preset, `wss …/v1/live/sessions`, no query,
+  Bearer). Connect sends `session.start {session: {model, instructions, audio: {format: {type:
+  audio/pcm, rate}, output: {voice}}, delegation}}`; `tools` become `delegation {type: responses,
+  responses: {model: gpt-6-luna, tools}}`, and `extraConfiguration` merges into `session`. The one
+  format covers both directions, so `outputSampleRate` is `inputSampleRate` (24000 by default).
+  Sending: `session.input_audio.append {audio}`, `setInputMuted:` → `.mute` / `.unmute`,
+  `appendContext:kind:delegationIdentifier:` → `session.{instructions,thinking,commentary}.append
+  {delegation_id, content}`, `sendToolResult:…` → `response.item.create {item: function_call_output}`,
+  `requestResponse` → `response.create`, `updateInstructions:tools:` → `session.update {session:
+  {delegation}}` for tools only, `finishInput` → `session.close`. Receiving: the shared typed reader
+  takes `session.output_audio.delta`, `session.input_transcript.delta`, `session.output_transcript.delta`,
+  and `error`; `response.event` is unwrapped, its `response.output_item.done` function call goes to
+  `toolCallHandler` and its `response.output_text.delta` to `NFKRealtimeTextKindResponse`. No event
+  ends a turn, so `turnHandler` does not run.
+- Gemini Live Interactions (`NFKRealtimeAPIStyleGeminiLiveInteractions`, `gemini` preset, fixed
+  `wss://generativelanguage.googleapis.com/v1beta/interactions/live`, `x-goog-api-key`; an
+  `auth_tokens/…` key goes as `?auth_token=` and needs `interactionIdentifier`). With no
+  `interactionIdentifier`, `connect` POSTs `{model, store: false, system_instruction, tools,
+  generation_config {speech_config {voice, language}, audio_config {input_stream:
+  audio/pcm;rate=N}}}` to the socket URL's parent on https (http for ws), merging
+  `extraConfiguration` (its `generation_config` into the body's), through
+  `NFKRemoteTransport sendRequest:` on a user-initiated queue. The reply's `id` becomes
+  `interactionIdentifier`; the socket then opens and sends `interaction.connect {id}`, then every
+  event sent meanwhile (held as JSON text under `@synchronized`). A close or a new connect during
+  the creation drops its result (a generation counter). A failed creation reaches `errorHandler` and
+  `closeHandler` and opens no socket. Sending: `input.audio.append {data}`, `input.video.append
+  {mime_type, data}`, `function_result {call_id, name, is_error: false, result}`,
+  `interaction.update {system_instruction, tools}`, `finishInput` → `interaction.complete`.
+  Receiving: `output.audio.append` → audio; a transcript's `source` from `.start` is kept by
+  `transcript_id` until `.stop`, user deltas are input transcript (final when `transcription_type` is
+  `final`) and every other delta output transcript; `function_call` → `toolCallHandler`;
+  `interaction.status_update` `idle` → `turnHandler`, `failed` → `errorHandler`; `interaction.created`
+  sets `interactionIdentifier`; `error` → `errorHandler`. `interaction.requires_reconnection` reaches
+  `eventHandler` alone; the caller reconnects by calling `connect` again, which attaches to the kept
+  id.
 
 Gemini Live, 2026-10-13 audit (`ai.google.dev/api/live` updated 2026-10-09, the thinking,
 live-translate, live-transcribe, and ephemeral-token guides, google-genai v2.30.1):
@@ -1029,8 +1095,8 @@ The Interactions backend's music path reaches it by model name, unverified live.
 Gemini Live Duplex 1, 2026-12-16 (`gemini-live-duplex-1`; the announcement, the model page, and the
 duplex and Live Interactions guides, read 2026-12-18 as their `.md` twins; the last only in part): a
 full-duplex model on `v1beta` that listens, watches, and speaks at once. It is served on the Live
-Interactions API alone; `BidiGenerateContent` does not serve it, so `NFKRealtimeSession` does not reach
-it.
+Interactions API alone; `BidiGenerateContent` does not serve it. `NFKRealtimeAPIStyleGeminiLiveInteractions`
+reaches it (2026-12-19; see "Realtime sessions").
 - Creating: `POST /v1beta/interactions` with `model`, `store: false` (required), and optionally
   `system_instruction`, `tools` (functions and `google_search`), and `generation_config`
   (`thinking_level` `low`, `medium` (the default), or `high`; `minimal` answers `INVALID_ARGUMENT`;
@@ -1058,6 +1124,33 @@ it.
   plugins yet.
 - `gemini-live-1` (stable) is the companion model on `BidiGenerateContent`, beside `gemini-4-live`;
   the session reaches it by name.
+- Re-read 2026-12-19 (the duplex and Live Interactions guides, both in full):
+  - The creation reply is `{id}`. `system_instruction` is a plain string in every example.
+    `speech_config` is an object or a one-element array (the duplex examples use the array); custom
+    tools are `{type: function, name, description, parameters}`. VAD settings are not taken on duplex.
+  - Binding: the SDKs' `interactions.connect(id)` sends `interaction.connect` with the field `id`
+    ("Attaches a WebSocket client to a pre-created interaction"); the server answers
+    `interaction.connected`, which omits the id. The alternative, `interaction.create {model, store,
+    system_instruction, tools, generation_config}` over the socket, answered by `interaction.created
+    {interaction_id}`, is documented on the Live Interactions page and not shown for duplex. The URL
+    carries no interaction id. The session uses the REST create and `interaction.connect`.
+  - Messages: `input.video.append` takes an optional `stream_id`, one frame a second per stream.
+    `output.audio.start` and `.append` carry `mime_type` and `stream_id`; `.append` carries `data`.
+    `output.transcript.start {transcript_id, source}`, `.delta {transcript_id, transcription_type:
+    interim | final, text}`, `.stop {transcript_id}`. `function_call {call_id, name, arguments}`.
+    `interaction.status_update {status}`: `in_progress`, `requires_action`, `idle`, `completed`,
+    `failed`, `cancelled`. `interaction.update` on duplex takes a tools-only update and is refused on a
+    token's session. `interaction.disconnect` detaches without ending, and duplex then ends after its
+    60 s idle timeout.
+  - Reconnection: `interaction.requires_reconnection` precedes a clean 1000 close; the client
+    reconnects to the same id, one transport at a time, and the SDK does not reconnect on its own. On a
+    warm reconnect `output.audio.start` is not sent again.
+  - Unconfirmed: the `error` shape (`error.code` and `error.message` in the table, `event.error` in
+    the duplex examples; the session reads both), whether `idle` marks a turn on duplex (the Live
+    Interactions page says so for thinking levels with `gemini-live-1` examples), whether a model
+    transcript's `final` delta repeats its interim text, the `result` type of `function_result` (sent
+    as the caller's string), the usage field names, the `step.*` fields, and whether audio may follow
+    `interaction.connect` before `interaction.connected` (the session sends it at once).
 
 Nano Banana 3, 2026-12-11 (`gemini-nano-banana-3`; the model page and the image-generation guide, read
 as their `.md` twins; the guide's examples send `Api-Revision: 2026-05-20`, which the backends do not):

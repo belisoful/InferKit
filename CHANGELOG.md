@@ -11,6 +11,21 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### Full-duplex realtime sessions: GPT-Live and Gemini Live Duplex
+
+- `NFKRealtimeAPIStyleOpenAILive` speaks OpenAI's GPT-Live WebSocket (`wss …/v1/live/sessions`,
+  `gpt-live-1.2`): `session.start` on connect, audio in and out at one shared rate, input and output
+  transcripts, and function tools through a Responses delegation whose calls reach `toolCallHandler`.
+  `setInputMuted:` and `appendContext:kind:delegationIdentifier:` (`NFKRealtimeContextKind`) mute the
+  input and add instructions, thinking, or commentary while the session runs. Video stays on WebRTC,
+  which the core does not speak.
+- `NFKRealtimeAPIStyleGeminiLiveInteractions` speaks Gemini's Live Interactions socket
+  (`wss …/v1beta/interactions/live`, `gemini-live-duplex-1`). `connect` creates the interaction over
+  REST and attaches the socket with `interaction.connect`, holding what is sent meanwhile;
+  `interactionIdentifier` names the interaction and reattaches to it after
+  `interaction.requires_reconnection`. Audio, camera frames, transcripts by speaker, function calls,
+  and results go through the session's usual calls and handlers.
+
 #### Black Forest Labs' FLUX API
 
 - `NFKRemoteProvider.blackForestLabs` (`bfl`, `https://api.bfl.ai/v1`, the new

@@ -4953,6 +4953,27 @@ dictation.closeHandler = ^(NSError *closeError) { /* nil after the service's nor
 [dictation appendAudio:microphonePCM];     // 16-bit mono at dictation.inputSampleRate (24 kHz)
 [dictation finishInput];                   // endStream; keep the session until closeHandler runs
 
+// Full duplex: GPT-Live and Gemini Live Duplex listen and speak at once, with no turn to commit.
+NFKRealtimeSession *duplex = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.openAI
+                                                           apiStyle:NFKRealtimeAPIStyleOpenAILive
+                                                             apiKey:key modelName:@"gpt-live-1.2"];
+duplex.voice = @"marin";
+duplex.extraConfiguration = @{ @"speech_eagerness": @"low" };
+[duplex connect];                          // session.start
+[duplex appendAudio:microphonePCM];        // 24 kHz, or 16 kHz when inputSampleRate says so
+[duplex appendContext:@"The caller is a returning customer." kind:NFKRealtimeContextKindThinking
+ delegationIdentifier:nil];
+[duplex finishInput];                      // session.close
+
+NFKRealtimeSession *partner = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini
+                                                            apiStyle:NFKRealtimeAPIStyleGeminiLiveInteractions
+                                                              apiKey:key modelName:@"gemini-live-duplex-1"];
+partner.voice = @"Fola";
+partner.extraConfiguration = @{ @"generation_config": @{ @"thinking_level": @"low" } };
+[partner connect];                         // creates the interaction, then attaches the socket to it
+[partner appendAudio:microphonePCM];       // 16 kHz; zero PCM in silence keeps inference running
+[partner appendVideoFrame:cameraJPEG mimeType:@"image/jpeg"];   // at most one frame per second
+
 // Files: upload once, then name the file in any request that takes a document or image.
 NFKRemoteFileStore *files = [NFKRemoteFileStore fileStoreForProvider:NFKRemoteProvider.anthropic apiKey:key];
 NFKRemoteFile *contract = [files uploadFileAtURL:pdfURL purpose:nil error:&error];
