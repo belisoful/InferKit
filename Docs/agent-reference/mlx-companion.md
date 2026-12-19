@@ -658,8 +658,9 @@ The budget:
   budgets: equal plans, held layers, and stage checks, and identical refusal sentences.
 - `NFKMLXResidencyBudget.loadOverhead` is a `@TaskLocal` that `plan` passes to the core as
   `planForStages:residency:budget:overhead:error:`. The registry's build closure sets it from
-  `NFKMLXLoadOptions.loadOverheadBytes`, which the catalog build fills from the request's estimate, so the
-  first build and every build after an unload plan with the overhead the estimate counts. A planner that
+  `NFKMLXLoadOptions.loadOverheadBytes`, which the catalog build fills from the request's estimate and
+  `NFKMLXHub.backend(for:variant:…)` from the variant's facts, so the first build and every build after an
+  unload plan with the overhead the estimate counts. A planner that
   runs on a request instead of at build (Music 3) takes the value at build and runs its plan inside
   `holdingLoadOverhead(_:_:)`; a detached task does not inherit a task-local value.
 - A machine that reports no budget gets two answers. It is not held resident, and no larger precision

@@ -605,7 +605,8 @@ the same figure, so the load takes the placement its estimate states:
 - `paged` → the cache takes half of what the largest stage leaves once the overhead is counted.
 - a wider precision → taken where it fits beside the overhead.
 
-A refusal checks the stages alone. A load outside the catalog plans with no overhead.
+A refusal checks the stages alone. `NFKMLXHub`'s `backend(for:variant:…)` plans with the variant's overhead
+as a catalog build does. A factory called directly plans with no overhead.
 
 A stage with a wider precision takes it where that fits: in order while the total still fits when
 resident, alone when staged or paged, never without a budget. A refusal is

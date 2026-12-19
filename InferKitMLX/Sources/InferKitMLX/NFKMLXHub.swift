@@ -96,8 +96,9 @@ public final class NFKMLXHub: NSObject {
     /// @discussion The returned download reports progress and cancels. A nil `variantIdentifier`
     /// takes the default variant. The call fails at once, before any transfer, when the variant does
     /// not exist, names no registered model, or has no source. A source that requires conversion fails
-    /// with `NFKDownloadErrorRequiresConversion`. `completionHandler` runs on a background queue after
-    /// the download's last progress report.
+    /// with `NFKDownloadErrorRequiresConversion`. The build plans with the variant's load overhead, as a
+    /// catalog build does, so it takes the placement the variant's memory estimate states.
+    /// `completionHandler` runs on a background queue after the download's last progress report.
     ///
     /// Introduced in InferKit 0.4.0.
     @objc(backendForModel:variant:cacheDirectoryURL:progressHandler:completionHandler:)
@@ -139,7 +140,9 @@ public final class NFKMLXHub: NSObject {
                 return
             }
             do {
-                completionHandler(try NFKMLXModelRegistry.backend(named: registryName, weightsURL: url, loadOptions: nil,
+                var options = NFKMLXLoadOptions()
+                options.loadOverheadBytes = NFKMLXModelDescriptors.loadOverheadBytes(of: variant)
+                completionHandler(try NFKMLXModelRegistry.backend(named: registryName, weightsURL: url, loadOptions: options,
                                                                   listing: listed), nil)
             } catch {
                 completionHandler(nil, error)

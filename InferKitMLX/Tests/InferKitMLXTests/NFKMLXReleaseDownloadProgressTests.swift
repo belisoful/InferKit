@@ -434,6 +434,46 @@ final class NFKMLXReleaseDownloadProgressTests: XCTestCase {
         XCTAssertEqual(hub.downloadStatus(source: source).presence.rawValue, NFKDownloadPresence.complete.rawValue)
     }
 
+    func testTheCatalogCallBuildsWithTheVariantsLoadOverhead() throws {
+        NFKStubReleaseProtocol.serve(repo: repo, files: files)
+        let name = "release-progress-\(UUID().uuidString)"
+        nonisolated(unsafe) var planned: Int?
+        NFKMLXModelRegistry.register(name: name) { _ in
+            planned = NFKMLXResidencyBudget.loadOverhead
+            return NFKPassthroughBackend()
+        }
+        defer { NFKMLXModelRegistry.unregisterModel(named: name) }
+        let source = NFKModelSource(kind: NFKModelSourceKindHuggingFace, repository: repo, revision: nil, url: nil,
+                                    layout: NFKModelSourceLayoutDirectory,
+                                    files: [NFKModelFile(path: "config.json", role: NFKModelFileRoleConfig)],
+                                    requiresConversion: false, extensions: nil)
+        let overhead = 3 << 30
+        let facts = NFKModelMemoryFacts(stages: [], keyValueByteCountPerToken: nil, boundedKeyValueByteCount: nil,
+                                        maximumContextLength: nil, vocabularySize: nil,
+                                        loadOverheadByteCount: overhead, basis: nil, extensions: nil)
+        let variant = NFKModelVariant(identifier: "default", displayName: nil, isDefault: true, registryName: nil,
+                                      source: source, downloadByteCount: nil, residentByteCount: nil, peakByteCount: nil,
+                                      parameterCount: nil, precision: NFKModelPrecisionBFloat16, minimumMemoryByteCount: nil,
+                                      license: nil, memoryFacts: facts, extensions: nil)
+        let model = NFKModelDescriptor(identifier: "release-model", displayName: "Release model", family: "release",
+                                       summary: nil, engine: NFKModelEngineMLX, registryName: name,
+                                       providerClassName: nil, tasks: [NFKModelTaskTextGeneration],
+                                       inputModalities: nil, outputModalities: nil, inputs: nil, outputs: nil,
+                                       options: nil, variants: [variant], license: nil, requirements: nil,
+                                       residencies: nil, memoryModel: nil, presets: nil, standIn: false,
+                                       introducedVersion: nil, extensions: nil)
+
+        let done = expectation(description: "backend")
+        _ = NFKMLXReleaseDownload.using(hub) {
+            NFKMLXHub.backend(for: model, variant: nil, cacheDirectoryURL: nil, progressHandler: nil) { built, error in
+                XCTAssertNotNil(built, "\(String(describing: error))")
+                done.fulfill()
+            }
+        }
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(planned, overhead, "the build plans with the overhead the variant's estimate counts")
+    }
+
     func testTheCatalogCallFailsAtOnceForAnUnregisteredModel() throws {
         let source = NFKModelSource(kind: NFKModelSourceKindHuggingFace, repository: repo, revision: nil, url: nil,
                                     layout: NFKModelSourceLayoutDirectory, files: nil, requiresConversion: false,

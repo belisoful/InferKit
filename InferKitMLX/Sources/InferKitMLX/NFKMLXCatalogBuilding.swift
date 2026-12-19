@@ -61,13 +61,18 @@ extension NFKMLXModelDescriptors {
     }
 
     /// The load overhead the request's estimate counts: its `NFKModelMemoryComponentLoadOverhead`, else the
-    /// variant's measured `loadOverheadByteCount`, else what its declared peak holds beyond its resident
-    /// bytes.
+    /// variant's own figure.
     static func loadOverheadBytes(of request: NFKModelBuildRequest) -> Int {
         if let counted = request.memoryEstimate?.components[NFKModelMemoryComponentLoadOverhead] {
             return counted.intValue
         }
-        guard let variant = request.variant else {
+        return loadOverheadBytes(of: request.variant)
+    }
+
+    /// The load overhead a variant's default request counts: its measured `loadOverheadByteCount`, else what
+    /// its declared peak holds beyond its resident bytes, else 0.
+    static func loadOverheadBytes(of variant: NFKModelVariant?) -> Int {
+        guard let variant else {
             return 0
         }
         if let facts = variant.memoryFacts {

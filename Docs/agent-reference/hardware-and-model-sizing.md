@@ -180,8 +180,9 @@ that every `NFKMLXResidencyBudget.plan` in the factory reads, the build after an
 therefore takes the placement its estimate states (`NFKMLXModelBuilderTests`). Under `.automatic`,
 `NFKMLXLayerStream.plannedLayers` and MADLAD plan before their resident check when an overhead is set,
 DeepSeek counts it before holding its experts stored, and Music 3 takes it at build for the plan it
-makes on each run. A load outside the catalog (a factory called directly, `NFKMLXHub`) plans with no
-overhead, as before.
+makes on each run. `NFKMLXHub.backend(for:variant:…)` passes the variant's overhead the same way. A factory
+called directly plans with no overhead: it names no variant, and the figure is the variant's default
+request's.
 
 Twenty variants took no figure because their reference request exceeded a Mac. Their defaults now run
 in pieces, and each model's entry states how and its figure (2026-12-05):
