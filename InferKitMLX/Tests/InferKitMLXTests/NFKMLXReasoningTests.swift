@@ -156,6 +156,16 @@ final class NFKMLXReasoningTests: XCTestCase {
         XCTAssertEqual(variables["reasoning_effort"] as? String, "low")
     }
 
+    // DeepSeek V4.1's 1017 and 1214 templates take `none` as chat, as DeepSeek's Chat Completions adapter does.
+    func testTheNoneLevelTurnsThinkingOff() throws {
+        let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "why"],
+                                          parameters: [NFKParameterReasoningEffort: "none"])
+        let variables = try NFKMLXLanguageBackend.templateVariables(
+            for: request, template: .jinja(template: "{{ '' }}"))
+        XCTAssertEqual(variables["enable_thinking"] as? Bool, false)
+        XCTAssertEqual(variables["reasoning_effort"] as? String, "none")
+    }
+
     func testALevelTheContractDoesNotNameGoesOutAsWritten() {
         XCTAssertEqual(NFKMLXLanguageBackend.harmonyLevel(for: "minimal"), "minimal")
         XCTAssertEqual(NFKMLXLanguageBackend.harmonyLevel(for: NFKReasoningEffortModerate), "medium")

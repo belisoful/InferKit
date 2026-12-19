@@ -901,7 +901,7 @@ enum NFKMLXToolCalling {
             case "tool":
                 let identifier = message["tool_call_id"] as? String ?? ""
                 if !placed.contains(identifier) {
-                    prepared.append(answer(message, in: messages))
+                    prepared.append(answer(message, in: messages, format: format))
                 }
             case "assistant":
                 let turns = assistantMessages(message, format: format, source: source)
@@ -914,7 +914,7 @@ enum NFKMLXToolCalling {
                     prepared.append(turn)
                     let identifier = ((turn["tool_calls"] as? [[String: Any]])?.first?["id"] as? String) ?? ""
                     if let reply = answers.first(where: { $0["tool_call_id"] as? String == identifier }) {
-                        prepared.append(answer(reply, in: messages))
+                        prepared.append(answer(reply, in: messages, format: format))
                         placed.insert(identifier)
                     }
                 }
@@ -925,12 +925,28 @@ enum NFKMLXToolCalling {
         return prepared
     }
 
-    private static func answer(_ message: [String: Any], in conversation: [[String: Any]]) -> [String: Any] {
-        var text = NFKToolMessages.text(ofToolMessage: message)
-        if NFKToolMessages.isErrorToolMessage(message) { text = "Error: " + text }
-        var answer: [String: Any] = ["role": "tool", "tool_call_id": message["tool_call_id"] ?? "", "content": text]
+    private static func answer(_ message: [String: Any], in conversation: [[String: Any]],
+                               format: NFKMLXToolCallFormat?) -> [String: Any] {
+        let prefix = NFKToolMessages.isErrorToolMessage(message) ? "Error: " : ""
+        var answer: [String: Any] = ["role": "tool", "tool_call_id": message["tool_call_id"] ?? "",
+                                     "content": prefix + NFKToolMessages.text(ofToolMessage: message)]
         answer["name"] = NFKToolMessages.toolName(ofMessage: message, inConversation: conversation)
+        // A DSML template joins a result's blocks with a blank line, which a flattened string cannot carry.
+        if format == .dsml, let blocks = textBlocks(ofToolMessage: message, prefix: prefix) {
+            answer["content"] = blocks
+        }
         return answer
+    }
+
+    /// A tool result's text parts as `{"type": "text", "text": …}` blocks, the error prefix on the first, or
+    /// nil when its content is not a part list.
+    private static func textBlocks(ofToolMessage message: [String: Any], prefix: String) -> [[String: Any]]? {
+        guard let parts = message["content"] as? [[String: Any]] else { return nil }
+        let texts = parts.compactMap { $0["text"] as? String }
+        guard !texts.isEmpty else { return nil }
+        return texts.enumerated().map { index, text in
+            ["type": "text", "text": index == 0 ? prefix + text : text]
+        }
     }
 
     private static func assistantMessages(_ message: [String: Any], format: NFKMLXToolCallFormat?,

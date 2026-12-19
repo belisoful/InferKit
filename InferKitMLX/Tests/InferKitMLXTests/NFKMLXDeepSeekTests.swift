@@ -225,6 +225,16 @@ final class NFKMLXDeepSeekTests: XCTestCase {
         try assertEveryTensorAccounted(release: "1", label: "deepseek-v4.1-flash")
     }
 
+    // The 1017 and 1214 snapshots retrain V4.1 Flash with its configuration unchanged. Their indexes name
+    // the same tensors with vision blocks in other shards, so each is held to its own index.
+    func testEveryV41_1017TensorIsDeclaredOrNamed() throws {
+        try assertEveryTensorAccounted(release: "1_1017", label: "deepseek-v4.1-flash-1017")
+    }
+
+    func testEveryV41_1214TensorIsDeclaredOrNamed() throws {
+        try assertEveryTensorAccounted(release: "1_1214", label: "deepseek-v4.1-flash-1214")
+    }
+
     // The same assertion for V4.1, whose storage differs in a way the shape check cannot see: the
     // block scales are not blocked alike. An attention weight carries one scale per 32x32 block,
     // while a routed expert and the n-gram table carry one per ROW per 32 columns — finer, and a

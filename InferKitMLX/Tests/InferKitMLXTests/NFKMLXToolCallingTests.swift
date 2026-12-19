@@ -318,6 +318,24 @@ final class NFKMLXToolCallingTests: XCTestCase {
 
     // MARK: The conversation and the outputs
 
+    func testADSMLToolResultKeepsItsTextBlocks() throws {
+        let failed = NFKToolMessages.message(forToolCallIdentifier: "c1", name: "read",
+                                             result: NFKToolResult(text: "no file", outputs: nil, imagePNGs: nil, isError: true))
+        let blocks: [String: Any] = ["role": "tool", "tool_call_id": "c2",
+                                     "content": [["type": "text", "text": "Line one."], ["type": "text", "text": "Line two."]]]
+        let conversation: [[String: Any]] = [["role": "user", "content": "Read."], failed, blocks]
+
+        let dsml = NFKMLXToolCalling.templateMessages(conversation, format: .dsml, source: "deepseek")
+        let kept = try XCTUnwrap(dsml[2]["content"] as? [[String: Any]], "the template joins the blocks itself")
+        XCTAssertEqual(kept.map { $0["text"] as? String }, ["Line one.", "Line two."])
+        XCTAssertEqual(kept.map { $0["type"] as? String }, ["text", "text"])
+        XCTAssertEqual(dsml[1]["content"] as? String ?? (dsml[1]["content"] as? [[String: Any]])?.first?["text"] as? String,
+                       "Error: no file")
+
+        let hermes = NFKMLXToolCalling.templateMessages(conversation, format: .hermes, source: "qwen")
+        XCTAssertEqual(hermes[2]["content"] as? String, "Line one.\nLine two.", "another format reads one string")
+    }
+
     func testTheConversationIsPreparedInTheShapeTemplatesRead() throws {
         let calling = NFKToolMessages.assistantMessage(withText: nil,
                                                        toolCalls: [["id": "c1", "name": "get_weather", "argumentsJSON": "{\"days\": 2, \"city\": \"Paris\"}"],

@@ -1632,6 +1632,24 @@ attention and feed-forward.
   conversations at four efforts, 1214's `tokenize_prompt` ids for the same prompts, and the reasoning,
   answer and calls `parse_message_from_completion_text` reads from four completions. The record keeps
   the jinja2 rendering of each release's template where it differs from the encoder's prompt.
+  **The templates' other constructs are held by a second record** (`--constructs`, record
+  `IK_ENCODING_DEEPSEEK_V41_CONSTRUCTS_REF`), eight cases per snapshot. All three templates share them:
+  - A tool's `namespace` (a name, or an object whose `description` is prefixed to the tool's) and an
+    `ns::name` qualified name. A declaration in `NFKParameterTools` carries `namespace` as written, and
+    a call names its tool by the qualified name. The release's parser splits `ns::name` into a name and
+    a namespace; the DSML reader returns the qualified name, which is the name the tool was declared by.
+  - A user turn's `task` (`query`, `read_url`, `action`, and the three the template also names) writes
+    its task token where the assistant turn would open, and `action` opens the turn first. A message's
+    `task` key reaches the template as written.
+  - A tool result whose content is a list of text parts. The template joins the parts with a blank
+    line, so the DSML format passes the parts as a block list where every other format flattens them
+    to one string with single newlines. The 1017 and 1214 templates also read a tool message's
+    `content_blocks` key; the test renders that branch directly and holds it to the same prompt.
+  - An integer effort (1 to 100) and the `thinking` alias, which no request binds; the test states them
+    as template variables. The base template ignores `thinking`.
+  - The effort `none`. The 1017 and 1214 templates take it as chat, and `templateVariables` binds
+    `enable_thinking` false for it as for light. Every snapshot's encoder refuses `none`, and the base
+    template refuses it too, so that case holds each template's own rendering or refusal.
 - `NFKMLXMamba` / `NFKMLXMamba2Net` / `NFKMLXMambaBackend` (`@objc`) — the Mamba-2 decoder
   (`Mamba2ForCausalLM`, Mistral's Codestral-Mamba), the toolkit's first state-space model. It is not
   the dense stack `NFKMLXLanguageNet` runs and not the gated delta-rule recurrence

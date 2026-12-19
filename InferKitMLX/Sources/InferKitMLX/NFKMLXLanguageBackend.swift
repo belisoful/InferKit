@@ -1216,8 +1216,9 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     /// @discussion The release's template is what takes the effort, and the two shipped families
     /// spell it differently: Qwen3 tests an `enable_thinking` flag and closes the block when it is
     /// false, while gpt-oss writes a `reasoning_effort` level into its system message. Both are
-    /// bound, and a template that reads neither renders unchanged. A request that names an effort
-    /// without a template to read it is refused, since the level would reach the model nowhere.
+    /// bound, and a template that reads neither renders unchanged. `none`, a level a release names for
+    /// itself, turns thinking off as light does. A request that names an effort without a template to
+    /// read it is refused, since the level would reach the model nowhere.
     static func templateVariables(for request: NFKInferenceRequest,
                                   template: NFKMLXChatTemplate) throws -> [String: Any] {
         guard let effort = request.parameter(forKey: NFKParameterReasoningEffort) else {
@@ -1232,7 +1233,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
                 "a reasoning effort reaches the model through the release's chat template; "
                 + "set NFKMLXParameterChatTemplate to it")
         }
-        return ["enable_thinking": level != NFKReasoningEffortLight,
+        return ["enable_thinking": level != NFKReasoningEffortLight && level != "none",
                 "reasoning_effort": Self.harmonyLevel(for: level)]
     }
 
