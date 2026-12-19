@@ -4834,6 +4834,23 @@ NFKInferenceResult *answer = [responses runInferenceForRequest:
 NSArray *sources = [answer outputForKey:NFKOutputCitations];            // url_citation annotations
 NSString *next = [answer outputForKey:NFKOutputResponseIdentifier];
 
+// GPT-6.3 Astra reads an uploaded clip with the service's video_read tool, which the openai preset adds
+// for a video file. A deadline lets it work on a hard task for up to a day as a background job the
+// backend polls; the service answers its own clock, and a turn the deadline cuts short says so.
+NFKRemoteFileStore *openAIFiles = [NFKRemoteFileStore fileStoreForProvider:NFKRemoteProvider.openAI apiKey:key];
+NFKRemoteFile *rally = [openAIFiles uploadFileAtURL:clipURL purpose:@"user_data" error:&error];   // video/mp4
+NFKRemoteResponsesBackend *astra = [NFKRemoteResponsesBackend backendForProvider:NFKRemoteProvider.openAI
+                                                                          apiKey:key modelName:@"gpt-6.3-astra"];
+NFKInferenceResult *watched = [astra runInferenceForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Where did each shot land?", NFKInputDocument: rally }]
+                                                      error:&error];
+NSArray *reads = [watched outputForKey:NFKOutputServerToolResults];     // each video_read_call with its frames
+NFKInferenceResult *season = [astra runInferenceForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Schedule an 11-week season for 12 teams." }
+                                parameters:@{ NFKParameterReasoningDeadline: @"24h" }] error:&error];
+NSString *cutoff = [season outputForKey:NFKOutputReasoningDeadline][@"deadline"];   // ISO 8601 UTC
+BOOL ranOut = [[season outputForKey:NFKOutputFinishReason] isEqual:NFKFinishReasonDeadline];
+
 // Gemini's Interactions API: the output modality picks speech, an image, music, or video.
 NFKGeminiInteractionsBackend *gemini = [NFKGeminiInteractionsBackend backendWithAPIKey:key
                                                                              modelName:@"gemini-3.1-flash-tts-preview"];

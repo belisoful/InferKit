@@ -374,6 +374,7 @@ NSString *NFKFinishReasonForProviderValue(id value)
 			@"SAFETY": NFKFinishReasonContentFilter, @"RECITATION": NFKFinishReasonContentFilter,
 			@"BLOCKLIST": NFKFinishReasonContentFilter, @"PROHIBITED_CONTENT": NFKFinishReasonContentFilter,
 			@"SPII": NFKFinishReasonContentFilter, @"IMAGE_SAFETY": NFKFinishReasonContentFilter,
+			@"reasoning_deadline_exceeded": NFKFinishReasonDeadline,
 		};
 	});
 	return reasons[value];

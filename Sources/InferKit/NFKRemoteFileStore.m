@@ -232,7 +232,20 @@ static NSString * _Nullable NFKRemoteFileString(id value)
 	request.HTTPBody = body;
 	[request setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
 	NSDictionary *record = [self JSONForRequest:request error:outError];
-	return record != nil ? [self fileFromRecord:record error:outError] : nil;
+	NFKRemoteFile *file = record != nil ? [self fileFromRecord:record error:outError] : nil;
+	return file != nil ? [self file:file typedAs:type] : nil;
+}
+
+// OpenAI's record names no MIME type, so the uploaded file keeps the one it went up with, which is
+// how a request tells a video reference from a document.
+- (NFKRemoteFile *)file:(NFKRemoteFile *)file typedAs:(NSString *)mimeType
+{
+	if (file.mimeType != nil) {
+		return file;
+	}
+	return [[NFKRemoteFile alloc] initWithIdentifier:file.identifier filename:file.filename byteCount:file.byteCount mimeType:mimeType
+											 purpose:file.purpose createdAt:file.createdAt expiresAt:file.expiresAt uri:file.uri
+											   state:file.state downloadable:file.isDownloadable raw:file.raw];
 }
 
 // Gemini's resumable upload: a start request names the file and answers with an upload URL, then

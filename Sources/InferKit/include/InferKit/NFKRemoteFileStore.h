@@ -140,7 +140,8 @@ typedef NS_ENUM(NSInteger, NFKRemoteFileStoreAPIStyle) {
 + (nullable instancetype)fileStoreForProvider:(NFKRemoteProvider *)provider apiKey:(nullable NSString *)apiKey;
 
 /*! Uploads bytes under a name. purpose nil takes defaultPurpose; expiresAfter 0 keeps the service's
-	default lifetime, where the service takes one. */
+	default lifetime, where the service takes one. mimeType nil takes the type of the name's extension.
+	The file returned carries the MIME type it went up with when the service's record names none. */
 - (nullable NFKRemoteFile *)uploadData:(NSData *)data
 							  filename:(NSString *)filename
 							  mimeType:(nullable NSString *)mimeType

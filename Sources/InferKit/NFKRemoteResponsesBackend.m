@@ -31,7 +31,8 @@ static NSSet<NSString *> *NFKResponsesMappedParameters(void)
 		NSMutableArray<NSString *> *keys = [@[ NFKParameterTools, NFKParameterJSONSchema, NFKParameterReasoningEffort,
 											   NFKParameterMaxTokens, NFKParameterTemperature, NFKParameterTopP,
 											   NFKParameterPreviousResponseIdentifier, NFKParameterMCPServers, NFKParameterSkills,
-											   NFKParameterVideoFrameCount ] mutableCopy];
+											   NFKParameterVideoFrameCount, NFKParameterReasoningDeadline,
+											   NFKParameterRenewsReasoningDeadline ] mutableCopy];
 		[keys addObjectsFromArray:NFKRemotePromptCacheParameterKeys()];
 		mapped = [NSSet setWithArray:keys];
 	});
@@ -42,6 +43,58 @@ static NSSet<NSString *> *NFKResponsesMappedParameters(void)
 static BOOL NFKResponsesIsTerminalStatus(id status)
 {
 	return [@[ @"completed", @"failed", @"cancelled", @"incomplete" ] containsObject:status ?: @""];
+}
+
+/*! The request's NFKParameterReasoningDeadline, or nil. */
+static NSString *NFKResponsesReasoningDeadline(NFKInferenceRequest *request)
+{
+	id deadline = request.parameters[NFKParameterReasoningDeadline];
+	return [deadline isKindOfClass:NSString.class] && [deadline length] > 0 ? deadline : nil;
+}
+
+/*! The configuration_update item that renews the request's reasoning deadline, or nil when the
+	request renews none. */
+static NSDictionary *NFKResponsesDeadlineRenewal(NFKInferenceRequest *request)
+{
+	NSString *deadline = NFKResponsesReasoningDeadline(request);
+	if (deadline == nil || ![request.parameters[NFKParameterRenewsReasoningDeadline] boolValue]) {
+		return nil;
+	}
+	return @{ @"type": @"configuration_update", @"reasoning": @{ @"experimental": @{ @"persistent": @{ @"deadline": deadline } } } };
+}
+
+/*! The execution of the first video the input items name, an input_video_reference part or a
+	replayed video_read_call, or nil when they name none. */
+static NSString *NFKResponsesVideoReadExecution(NSArray *items)
+{
+	for (NSDictionary *item in [items isKindOfClass:NSArray.class] ? items : @[]) {
+		if (![item isKindOfClass:NSDictionary.class]) {
+			continue;
+		}
+		NSMutableArray *candidates = [NSMutableArray arrayWithObject:item];
+		if ([item[@"content"] isKindOfClass:NSArray.class]) {
+			[candidates addObjectsFromArray:item[@"content"]];
+		}
+		for (NSDictionary *candidate in candidates) {
+			BOOL names = [candidate isKindOfClass:NSDictionary.class]
+				&& ([candidate[@"type"] isEqual:@"input_video_reference"] || [candidate[@"type"] isEqual:@"video_read_call"]);
+			if (names) {
+				return [candidate[@"execution"] isKindOfClass:NSString.class] ? candidate[@"execution"] : @"server";
+			}
+		}
+	}
+	return nil;
+}
+
+/*! Whether a tool of the wire type is among the tools. */
+static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
+{
+	for (NSDictionary *tool in [tools isKindOfClass:NSArray.class] ? tools : @[]) {
+		if ([tool isKindOfClass:NSDictionary.class] && [tool[@"type"] isEqual:type]) {
+			return YES;
+		}
+	}
+	return NO;
 }
 
 @implementation NFKRemoteResponsesBackend
@@ -75,6 +128,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 	backend.apiKey = apiKey;
 	backend.modelName = modelName;
 	backend.sessionHeaderName = provider.sessionHeaderName;
+	backend.readsVideoThroughTool = [provider.identifier isEqualToString:@"openai"];
 	return backend;
 }
 
@@ -129,7 +183,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputStructured, NFKOutputReasoning, NFKOutputToolCalls,
 								  NFKOutputAssistantMessage, NFKOutputCitations, NFKOutputServerToolResults,
 								  NFKOutputImage, NFKOutputImages, NFKOutputResponseIdentifier, NFKOutputUsage, NFKOutputFinishReason,
-								  NFKRemoteBackendRawKey ]];
+								  NFKOutputReasoningDeadline, NFKRemoteBackendRawKey ]];
 }
 
 - (nullable NFKInferenceResult *)runInferenceForRequest:(NFKInferenceRequest *)request
@@ -140,17 +194,24 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 		return nil;
 	}
 	NSDictionary *reply = [self JSONForRequest:urlRequest error:outError];
-	while (reply != nil && self.runsInBackground && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
+	BOOL background = [self runsInBackgroundForRequest:request];
+	while (reply != nil && background && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
 		[NSThread sleepForTimeInterval:self.pollInterval];
 		reply = [self JSONForRequest:[self pollRequestForReply:reply] error:outError];
 	}
-	return reply != nil ? [self resultFromReply:reply expectsStructured:[self expectsStructured:request] error:outError] : nil;
+	return reply != nil ? [self resultFromReply:reply request:request error:outError] : nil;
+}
+
+// A turn with a reasoning deadline can outlast any connection, so it runs as a background job.
+- (BOOL)runsInBackgroundForRequest:(NFKInferenceRequest *)request
+{
+	return self.runsInBackground || NFKResponsesReasoningDeadline(request) != nil;
 }
 
 - (NFKInferenceJob *)submitInferenceJobForRequest:(NFKInferenceRequest *)request
 {
 	NFKInferenceJob *job = [[NFKInferenceJob alloc] init];
-	if (self.runsInBackground) {
+	if ([self runsInBackgroundForRequest:request]) {
 		NFKJobDispatchGuarded(job, ^{
 			[self runBackgroundJob:job forRequest:request];
 		});
@@ -163,7 +224,6 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 		return job;
 	}
 	[job reportProgress:-1.0];
-	BOOL expectsStructured = [self expectsStructured:request];
 	NSMutableString *text = [NSMutableString string];
 	NSMutableString *reasoning = [NSMutableString string];
 	__block NSDictionary *completed = nil;
@@ -209,7 +269,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 			NFKInferenceResult *result = nil;
 			if (failure == nil) {
 				result = completed != nil
-					? [self resultFromReply:completed expectsStructured:expectsStructured error:&failure]
+					? [self resultFromReply:completed request:request error:&failure]
 					: [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: [text copy] }];
 			}
 			if (result != nil) {
@@ -249,7 +309,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 		[NSThread sleepForTimeInterval:self.pollInterval];
 		reply = [self JSONForRequest:[self pollRequestForReply:reply] error:&error];
 	}
-	NFKInferenceResult *result = reply != nil ? [self resultFromReply:reply expectsStructured:[self expectsStructured:request] error:&error] : nil;
+	NFKInferenceResult *result = reply != nil ? [self resultFromReply:reply request:request error:&error] : nil;
 	if (result != nil) {
 		[job finishWithResult:result];
 	} else {
@@ -285,7 +345,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 	if (streaming) {
 		body[@"stream"] = @YES;
 	}
-	if (self.runsInBackground) {
+	if ([self runsInBackgroundForRequest:request]) {
 		body[@"background"] = @YES;
 	}
 	NSError *encodeError = nil;
@@ -310,7 +370,8 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 // A system turn becomes instructions; each other turn an input message whose text is input_text
 // (output_text for the assistant's); the media ride on the last user turn. A tool conversation's
 // calls are function_call items and their answers function_call_output items; an assistant turn this
-// endpoint wrote replays its own output items, reasoning included.
+// endpoint wrote replays its own output items, reasoning included. A message that is an input item
+// (a type and no role) goes as written, and a deadline renewal follows the rest.
 - (BOOL)addInputForRequest:(NFKInferenceRequest *)request attachments:(NFKRemoteAttachments *)attachments to:(NSMutableDictionary *)body
 {
 	NSArray *messages = request.messages;
@@ -320,6 +381,10 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 	NSMutableArray *items = [NSMutableArray array];
 	for (NSDictionary *message in messages) {
 		if (![message isKindOfClass:NSDictionary.class]) {
+			continue;
+		}
+		if (message[@"role"] == nil && [message[@"type"] isKindOfClass:NSString.class]) {
+			[items addObject:NFKMessageWithoutMetadata(message)];
 			continue;
 		}
 		if ([message[@"role"] isEqual:@"system"] && [message[@"content"] isKindOfClass:NSString.class]) {
@@ -360,6 +425,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 			items[last] = message;
 		}
 	}
+	[items addObjectsFromArray:[self inputItemsRecordedWithReplyOf:request]];
 	body[@"input"] = items;
 	return YES;
 }
@@ -438,6 +504,9 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 - (NSDictionary *)filePartForDocument:(NSDictionary *)document
 {
 	NFKRemoteFile *file = document[@"fileReference"];
+	if (file != nil && self.readsVideoThroughTool && [file.mimeType hasPrefix:@"video/"]) {
+		return @{ @"type": @"input_video_reference", @"execution": @"server", @"file_id": file.identifier };
+	}
 	if (file != nil) {
 		return [file.mimeType hasPrefix:@"image/"] ? @{ @"type": @"input_image", @"file_id": file.identifier }
 												   : @{ @"type": @"input_file", @"file_id": file.identifier };
@@ -482,11 +551,24 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 		body[@"text"] = @{ @"format": @{ @"type": @"json_schema", @"name": @"response", @"schema": schema } };
 	}
 	NSString *effort = [parameters[NFKParameterReasoningEffort] isKindOfClass:NSString.class] ? parameters[NFKParameterReasoningEffort] : nil;
+	NSMutableDictionary *reasoning = [NSMutableDictionary dictionary];
 	if (effort != nil) {
 		NSDictionary<NSString *, NSString *> *levels = @{ NFKReasoningEffortLight: @"low", NFKReasoningEffortModerate: @"medium",
 														  NFKReasoningEffortDeep: @"high" };
-		body[@"reasoning"] = perplexity ? @{ @"effort": levels[effort] ?: effort }
-										: @{ @"effort": levels[effort] ?: effort, @"summary": @"auto" };
+		reasoning[@"effort"] = levels[effort] ?: effort;
+		reasoning[@"summary"] = perplexity ? nil : @"auto";
+	}
+	NSString *deadline = NFKResponsesReasoningDeadline(request);
+	if (deadline != nil) {
+		reasoning[@"experimental"] = @{ @"persistent": @{ @"deadline": deadline } };
+	}
+	if (reasoning.count > 0) {
+		body[@"reasoning"] = reasoning;
+	}
+	[self addServiceToolsForDeadline:deadline to:body];
+	// The service refuses a background job that reads video unless it keeps nothing.
+	if ([self runsInBackgroundForRequest:request] && NFKResponsesHasToolOfType(body[@"tools"], @"video_read")) {
+		body[@"store"] = @NO;
 	}
 	body[@"max_output_tokens"] = parameters[NFKParameterMaxTokens];
 	body[@"previous_response_id"] = parameters[NFKParameterPreviousResponseIdentifier];
@@ -509,6 +591,31 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 			body[key] = parameters[key];
 		}
 	}
+}
+
+// The service's clock goes with a reasoning deadline, and its video reader with a video the input
+// names, in that video's execution, unless the caller named the tool.
+- (void)addServiceToolsForDeadline:(nullable NSString *)deadline to:(NSMutableDictionary *)body
+{
+	NSMutableArray *tools = [body[@"tools"] mutableCopy] ?: [NSMutableArray array];
+	if (deadline != nil && !NFKResponsesHasToolOfType(tools, @"clock")) {
+		[tools addObject:@{ @"type": @"clock" }];
+	}
+	NSString *execution = NFKResponsesVideoReadExecution(body[@"input"]);
+	if (execution != nil && !NFKResponsesHasToolOfType(tools, @"video_read")) {
+		[tools addObject:@{ @"type": @"video_read", @"execution": execution }];
+	}
+	if (tools.count > 0) {
+		body[@"tools"] = tools;
+	}
+}
+
+/*! The input items the request adds after its messages, which the reply's assistant turn records
+	ahead of its output so a replayed history keeps them in place: the deadline renewal. */
+- (NSArray<NSDictionary *> *)inputItemsRecordedWithReplyOf:(NFKInferenceRequest *)request
+{
+	NSDictionary *renewal = NFKResponsesDeadlineRenewal(request);
+	return renewal != nil ? @[ renewal ] : @[];
 }
 
 /*! Perplexity's skills: a custom skill as {type: custom, id, version?}, and an entry that carries a
@@ -637,18 +744,20 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 
 #pragma mark Response
 
-// The reply is a list of output items: messages, reasoning, function calls, and each built-in tool's
-// call with its result.
-- (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply expectsStructured:(BOOL)expectsStructured error:(NSError * _Nullable *)outError
+// The reply is a list of output items: messages, reasoning, function calls, each built-in tool's
+// call with its result, and the timing items of a turn with a reasoning deadline.
+- (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
 	if ([reply[@"status"] isEqual:@"failed"]) {
 		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:[self failureReasonInReply:reply] ?: @"the response failed"];
 	}
+	BOOL expectsStructured = [self expectsStructured:request];
 	NSMutableArray<NSString *> *texts = [NSMutableArray array];
 	NSMutableArray<NSString *> *summaries = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *toolCalls = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *citations = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *serverTools = [NSMutableArray array];
+	NSMutableDictionary<NSString *, NSString *> *deadline = [NSMutableDictionary dictionary];
 	NSMutableArray *images = [NSMutableArray array];
 	for (NSDictionary *item in [reply[@"output"] isKindOfClass:NSArray.class] ? reply[@"output"] : @[]) {
 		if (![item isKindOfClass:NSDictionary.class]) {
@@ -689,9 +798,16 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 		} else if ([type hasSuffix:@"_call"]) {
 			NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObject:item forKey:@"raw"];
 			entry[@"name"] = type;
-			entry[@"input"] = item[@"action"] ?: item[@"code"] ?: item[@"queries"] ?: item[@"arguments"];
+			entry[@"input"] = item[@"action"] ?: item[@"code"] ?: item[@"queries"] ?: item[@"arguments"] ?: [self readRequestOfVideoCall:item];
 			entry[@"output"] = item[@"results"] ?: item[@"outputs"] ?: item[@"output"];
 			[serverTools addObject:entry];
+		} else if ([type hasSuffix:@"_call_output"]) {
+			[self addCallOutput:item to:serverTools];
+			if ([type isEqualToString:@"clock_call_output"] && [item[@"output"] isKindOfClass:NSString.class]) {
+				deadline[@"currentTime"] = item[@"output"];
+			}
+		} else if ([type isEqualToString:@"reasoning_deadline"] || [type isEqualToString:@"current_time_reminder"]) {
+			[self addTimingItem:item to:deadline];
 		} else if ([type hasSuffix:@"_results"] || [type isEqualToString:@"tool_search_output"]) {
 			// Perplexity's Agent API reports a tool's run as its result item alone: search_results,
 			// fetch_url_results, sandbox_results, and their kin.
@@ -720,8 +836,12 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 		outputs[NFKOutputToolCalls] = toolCalls;
 	}
 	NSArray *outputItems = [reply[@"output"] isKindOfClass:NSArray.class] ? reply[@"output"] : @[];
+	NSArray *turn = [[self inputItemsRecordedWithReplyOf:request] arrayByAddingObjectsFromArray:outputItems];
 	outputs[NFKOutputAssistantMessage] = NFKAssistantMessage(text, toolCalls, NFKProviderTurnFormatOpenAIResponses,
-															 self.endpointURL.absoluteString, outputItems);
+															 self.endpointURL.absoluteString, turn);
+	if (deadline.count > 0) {
+		outputs[NFKOutputReasoningDeadline] = [deadline copy];
+	}
 	if (citations.count > 0) {
 		outputs[NFKOutputCitations] = citations;
 	}
@@ -750,6 +870,50 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 	NSDictionary *incomplete = [reply[@"incomplete_details"] isKindOfClass:NSDictionary.class] ? reply[@"incomplete_details"] : nil;
 	id finish = [reply[@"status"] isEqual:@"incomplete"] ? incomplete[@"reason"] : reply[@"status"];
 	return NFKResultWithFinishReason([NFKInferenceResult resultWithOutputs:outputs], finish);
+}
+
+/*! What a video_read_call asked of the clip (video_id, start_seconds, end_seconds, modalities, frames,
+	compression), or nil for another item. */
+- (nullable NSDictionary *)readRequestOfVideoCall:(NSDictionary *)item
+{
+	if (![item[@"type"] isEqual:@"video_read_call"]) {
+		return nil;
+	}
+	NSMutableDictionary *read = [NSMutableDictionary dictionary];
+	for (NSString *key in @[ @"video_id", @"start_seconds", @"end_seconds", @"modalities", @"frames", @"compression" ]) {
+		read[key] = item[key];
+	}
+	return read;
+}
+
+// A call's result item names its call by call_id; the result becomes that call's output. A result
+// whose call is not in the reply stands alone.
+- (void)addCallOutput:(NSDictionary *)item to:(NSMutableArray<NSDictionary *> *)serverTools
+{
+	id callIdentifier = item[@"call_id"];
+	for (NSInteger index = (NSInteger)serverTools.count - 1; index >= 0 && callIdentifier != nil; index--) {
+		NSMutableDictionary *entry = [serverTools[index] mutableCopy];
+		if (![entry[@"raw"][@"call_id"] isEqual:callIdentifier]) {
+			continue;
+		}
+		entry[@"output"] = item[@"output"];
+		serverTools[index] = entry;
+		return;
+	}
+	NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObject:item forKey:@"raw"];
+	entry[@"name"] = item[@"type"];
+	entry[@"output"] = item[@"output"];
+	[serverTools addObject:entry];
+}
+
+- (void)addTimingItem:(NSDictionary *)item to:(NSMutableDictionary<NSString *, NSString *> *)deadline
+{
+	if ([item[@"type"] isEqual:@"current_time_reminder"]) {
+		deadline[@"currentTime"] = [item[@"current_time"] isKindOfClass:NSString.class] ? item[@"current_time"] : deadline[@"currentTime"];
+		return;
+	}
+	deadline[@"deadline"] = [item[@"deadline"] isKindOfClass:NSString.class] ? item[@"deadline"] : nil;
+	deadline[@"reason"] = [item[@"reason"] isKindOfClass:NSString.class] ? item[@"reason"] : nil;
 }
 
 - (void)addCitationsOfPart:(NSDictionary *)part to:(NSMutableArray<NSDictionary *> *)citations
@@ -822,7 +986,7 @@ static BOOL NFKResponsesIsTerminalStatus(id status)
 											 request:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
-	return [self resultFromReply:reply expectsStructured:[self expectsStructured:request] error:outError];
+	return [self resultFromReply:reply request:request error:outError];
 }
 
 @end

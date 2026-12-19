@@ -1161,6 +1161,22 @@ static NFKMesh *ExampleSheetMesh(void)
 																			  NFKParameterReasoningEffort: NFKReasoningEffortDeep }];
 	XCTAssertNotNil(research);
 
+	// GPT-6.3 Astra reads an uploaded clip with the service's video_read tool, which the openai preset
+	// adds for a video file. A deadline lets it work on a hard task for up to a day as a background job
+	// the backend polls; the service answers its own clock, and a turn the deadline cuts short says so.
+	NFKRemoteResponsesBackend *astra = [NFKRemoteResponsesBackend backendForProvider:NFKRemoteProvider.openAI
+																			  apiKey:@"sk-…" modelName:@"gpt-6.3-astra"];
+	XCTAssertTrue(astra.readsVideoThroughTool);
+	NFKRemoteFile *rally = [NFKRemoteFile fileWithIdentifier:@"file-abc123" mimeType:@"video/mp4"];
+	NFKInferenceRequest *watch = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Where did each shot land?", NFKInputDocument: rally }];
+	XCTAssertNotNil(watch);
+	NFKInferenceRequest *season = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Schedule an 11-week season for 12 teams." }
+															  parameters:@{ NFKParameterReasoningDeadline: @"24h" }];
+	XCTAssertTrue([astra.supportedParameterKeys containsObject:NFKParameterReasoningDeadline]);
+	XCTAssertEqualObjects([season parameterForKey:NFKParameterReasoningDeadline], @"24h");
+	XCTAssertTrue([astra.supportedOutputKeys containsObject:NFKOutputReasoningDeadline]);
+	XCTAssertEqualObjects(NFKFinishReasonDeadline, @"deadline");
+
 	// Gemini's Interactions API: the output modality picks what comes back from one endpoint.
 	NFKGeminiInteractionsBackend *gemini = [NFKGeminiInteractionsBackend backendWithAPIKey:@"AIza…" modelName:@"gemini-3.1-flash-tts-preview"];
 	gemini.voice = @"Kore";

@@ -76,6 +76,8 @@ NSString * const NFKParameterMaxTokens			= @"maxTokens";
 NSString * const NFKParameterRepetitionPenalty	= @"repetitionPenalty";
 NSString * const NFKParameterStopSequences		= @"stopSequences";
 NSString * const NFKParameterReasoningEffort		= @"reasoningEffort";
+NSString * const NFKParameterReasoningDeadline	= @"reasoningDeadline";
+NSString * const NFKParameterRenewsReasoningDeadline = @"renewsReasoningDeadline";
 
 NSString * const NFKReasoningEffortLight		= @"light";
 NSString * const NFKReasoningEffortModerate		= @"moderate";
@@ -111,6 +113,7 @@ NSString * const NFKOutputTempo				= @"tempo";
 NSString * const NFKOutputMesh				= @"mesh";
 NSString * const NFKOutputGaussianSplats	= @"gaussianSplats";
 NSString * const NFKOutputReasoning			= @"reasoning";
+NSString * const NFKOutputReasoningDeadline	= @"reasoningDeadlineReport";
 NSString * const NFKOutputAnswers			= @"answers";
 NSString * const NFKOutputUsage				= @"usage";
 NSString * const NFKOutputFinishReason		= @"finishReason";
@@ -119,6 +122,7 @@ NSString * const NFKFinishReasonLength		= @"length";
 NSString * const NFKFinishReasonStopSequence	= @"stop_sequence";
 NSString * const NFKFinishReasonToolCalls	= @"tool_calls";
 NSString * const NFKFinishReasonContentFilter	= @"content_filter";
+NSString * const NFKFinishReasonDeadline		= @"deadline";
 
 NSString * const NFKUsageInputTokens		= @"inputTokens";
 NSString * const NFKUsageCachedTokens		= @"cachedTokens";

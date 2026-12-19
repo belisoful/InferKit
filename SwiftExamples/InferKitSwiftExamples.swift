@@ -1115,6 +1115,18 @@ final class InferKitSwiftExamples: XCTestCase {
         let responses = NFKRemoteResponsesBackend(for: .openAI, apiKey: "sk-…", modelName: "gpt-5.6-sol")
         XCTAssertEqual(responses?.endpointURL?.absoluteString, "https://api.openai.com/v1/responses")
 
+        // GPT-6.3 Astra reads an uploaded clip through the service's video_read tool, and works to a
+        // deadline as a background job the backend polls.
+        let astra = NFKRemoteResponsesBackend(for: .openAI, apiKey: "sk-…", modelName: "gpt-6.3-astra")
+        XCTAssertEqual(astra?.readsVideoThroughTool, true)
+        let rally = NFKRemoteFile(identifier: "file-abc123", mimeType: "video/mp4")
+        let watch = NFKInferenceRequest(inputs: [NFKInputPrompt: "Where did each shot land?", NFKInputDocument: rally])
+        XCTAssertNotNil(watch.input(forKey: NFKInputDocument))
+        let season = NFKInferenceRequest(inputs: [NFKInputPrompt: "Schedule an 11-week season for 12 teams."],
+                                         parameters: [NFKParameterReasoningDeadline: "24h"])
+        XCTAssertEqual(season.parameter(forKey: NFKParameterReasoningDeadline) as? String, "24h")
+        XCTAssertEqual(NFKFinishReasonDeadline, "deadline")
+
         let gemini = NFKGeminiInteractionsBackend(apiKey: "AIza…", modelName: "gemini-nano-banana-2.1")
         let draw = NFKInferenceRequest(inputs: [NFKInputPrompt: "a lighthouse"],
                                        parameters: [NFKParameterAspectRatio: "16:9"],

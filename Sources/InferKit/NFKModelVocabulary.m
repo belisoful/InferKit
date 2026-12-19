@@ -237,6 +237,8 @@ static NSDictionary<NSString *, NSString *> *NFKRequestKeyValueTypes(void)
 			NFKParameterRepetitionPenalty:			NFKModelValueTypeNumber,
 			NFKParameterStopSequences:				NFKModelValueTypeTextList,
 			NFKParameterReasoningEffort:			NFKModelValueTypeText,
+			NFKParameterReasoningDeadline:			NFKModelValueTypeText,
+			NFKParameterRenewsReasoningDeadline:	NFKModelValueTypeBoolean,
 		};
 	});
 	return types;
@@ -279,6 +281,7 @@ static NSDictionary<NSString *, NSString *> *NFKResultKeyValueTypes(void)
 			NFKOutputGaussianSplats:				NFKModelValueTypeGaussianSplats,
 			NFKOutputAnswers:						NFKModelValueTypeAnswers,
 			NFKOutputReasoning:						NFKModelValueTypeText,
+			NFKOutputReasoningDeadline:				NFKModelValueTypeJSON,
 			NFKOutputUsage:							NFKModelValueTypeJSON,
 			NFKOutputFinishReason:					NFKModelValueTypeText,
 		};

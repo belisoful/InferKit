@@ -384,8 +384,25 @@ shapes:
     `{start_seconds, audio_url}`). The model picks the frame rate. A failed read still reports
     `status: completed`, with the reason in `output`. With `execution: client` the app serves the reads
     and answers `video_metadata_call_output` items itself. Background mode with video reads requires
-    `store: false`. Frames bill as image input and audio at about 20 input tokens a second. Not built:
-    the backend sends a video `NFKRemoteFile` as `input_file`, and the `_call_output` items are not read.
+    `store: false`. Frames bill as image input and audio at about 20 input tokens a second.
+    Built 2026-12-19 (stub-transport tests; unverified live):
+    - `readsVideoThroughTool`, which `backendForProvider:` sets for openai alone, sends an
+      `NFKRemoteFile` whose `mimeType` starts `video/` as `input_video_reference {execution: server,
+      file_id}`. Off, as on Meta and every other preset, the file stays `input_file`. OpenAI's upload
+      record names no MIME type, so `NFKRemoteFileStore` keeps the type the upload went up with.
+    - A video the input names (that part, a caller-written one, or a replayed `video_read_call`) adds
+      `{type: video_read, execution}` in the video's execution unless the tools already name one. A
+      continuation over `previous_response_id` that sends no video names the tool itself.
+    - A background run whose tools include `video_read` sends `store: false`; a caller's `store`
+      parameter wins.
+    - Each `*_call_output` item becomes the `output` of the server-tool entry with its `call_id`: a
+      read's `{frames, audio}` object, or the failure string. A `video_read_call` entry's `input` is the
+      read it asked for (`video_id`, `start_seconds`, `end_seconds`, `modalities`, `frames`,
+      `compression`).
+    - Client execution goes by wire shape: the caller writes the part with `execution: client` and a
+      `video_id`, and answers each read with a `video_read_call_output` (or
+      `video_metadata_call_output`) item as a message that has a `type` and no `role`, which goes into
+      `input` as written. The backend does not serve the reads from a local file.
   - Persistent reasoning (beta; the launch post calls it "persistent mode"):
     `reasoning: {experimental: {persistent: {deadline: "24h"}}}` with `background: true`, a
     `{type: clock}` tool, and no `reasoning.effort`. `"24h"` is the only value. The reply adds
@@ -394,9 +411,25 @@ shapes:
     `incomplete` with `incomplete_details.reason: reasoning_deadline_exceeded`, and a tool result sent
     after it answers 400. Each continuation repeats the `reasoning` settings and the tools. Not with the
     Conversations API or `truncation`. Over WebSocket, `response.steer` adds input to a running turn.
-    A `reasoning` parameter passes by name and replaces the one the backend builds, the clock tool goes
-    by wire shape, and `runsInBackground` sets `background`. The timing items are not read, and the
-    pages do not say whether the client answers a `clock_call`.
+    The guide says the client sends no result for a `clock_call`; the service answers it with the
+    `clock_call_output`. Built 2026-12-19 (stub-transport tests; unverified live):
+    - `NFKParameterReasoningDeadline` (the service's string, `"24h"`) becomes
+      `reasoning.experimental.persistent.deadline`, adds `{type: clock}` unless the tools name it, and
+      runs the request as a background job whatever `runsInBackground` says, polled like any other, a
+      stream included. `NFKParameterReasoningEffort` beside it goes out too, and the service refuses
+      the pair. A continuation repeats the parameter, which repeats the settings and the clock.
+    - `NFKParameterRenewsReasoningDeadline` appends `{type: configuration_update, reasoning:
+      {experimental: {persistent: {deadline}}}}` after the request's input, which follows a tool
+      result. The reply's assistant turn (`NFKOutputAssistantMessage`) records the update ahead of its
+      output items, so a replayed history puts it back between the tool result and the reply.
+    - `reasoning_deadline` and `current_time_reminder` items, and a `clock_call_output`'s time, come
+      back under `NFKOutputReasoningDeadline` as `{deadline, reason, currentTime}` strings. The
+      `clock_call` and its output are a server-tool entry. Every timing item replays in the assistant
+      turn.
+    - `incomplete_details.reason: reasoning_deadline_exceeded` maps to `NFKFinishReasonDeadline`; the
+      background job finishes with its partial result and that reason, not an error.
+    - A message that is an input item (`type`, no `role`) goes into `input` as written, which is how a
+      `configuration_update` for an effort change reaches the service.
   - Per million tokens, unchanged from GPT-6.2 Astra: $8 input, $0.40 cached, $40 output; past 272,000
     input tokens, $16, $0.80, and $60 for the whole request. Batch is half the standard rate, Fast mode
     twice it, and an eligible background request 30% (2-hour window) or 40% (8-hour window) below it.
@@ -727,7 +760,9 @@ Anthropic reads `citations[]` on text blocks (and `citations_delta` when streame
   reasoning families lose `temperature` / `top_p` unless the effort is `none`, as on chat. Output items:
   `message` (text, `url_citation` annotations, `refusal` → kNFKError_InferenceRefused), `reasoning`
   (`summary[].text`), `function_call` (`call_id`, JSON-string `arguments`), `image_generation_call`
-  (`result` base64), any other `*_call` → server tool results. Background: `background: true`, then
+  (`result` base64), any other `*_call` → server tool results, with a `*_call_output` item as the
+  output of the call it names by `call_id`. A message with a `type` and no `role` is an input item and
+  goes as written. Background: `background: true`, then
   `GET /responses/{id}` until `completed` / `failed` / `cancelled` / `incomplete`; cancelling the job
   posts `/responses/{id}/cancel`. Stream: `response.output_text.delta`, `response.reasoning*.delta`,
   `response.completed` / `.incomplete` carry the whole response, `response.failed` / `error`.

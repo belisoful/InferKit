@@ -41,6 +41,10 @@
 	XCTAssertEqualObjects(NFKUsageCachedTokens, @"cachedTokens");
 	XCTAssertEqualObjects(NFKUsageOutputTokens, @"outputTokens");
 	XCTAssertEqualObjects(NFKUsageReasoningTokens, @"reasoningTokens");
+	XCTAssertEqualObjects(NFKParameterReasoningDeadline, @"reasoningDeadline");
+	XCTAssertEqualObjects(NFKParameterRenewsReasoningDeadline, @"renewsReasoningDeadline");
+	XCTAssertEqualObjects(NFKOutputReasoningDeadline, @"reasoningDeadlineReport");
+	XCTAssertEqualObjects(NFKFinishReasonDeadline, @"deadline");
 }
 
 - (void)testARequestBuiltFromTheVocabularyReadsBack

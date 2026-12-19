@@ -53,15 +53,34 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 				and NFKParameterPromptCachePrewarm prompt_cache_options. A cache breakpoint is a
 				prompt_cache_breakpoint on an input_text part the caller writes, which passes
 				through; the instructions take none, so a cached preamble goes in a developer turn
-				whose content is parts. Every other parameter goes out under its own name.
+				whose content is parts. NFKParameterReasoningDeadline becomes
+				reasoning.experimental.persistent.deadline, adds the service's {type: clock} tool, and
+				runs the turn as a background job; NFKParameterRenewsReasoningDeadline appends the
+				configuration_update item that restarts the deadline. A message under
+				NFKInputMessages that has a type and no role is an input item and goes as written: a
+				configuration_update, or a video_read_call_output an app that reads its own video
+				sends. Every other parameter goes out under its own name.
+
+				With readsVideoThroughTool, an NFKRemoteFile of a video type is an
+				input_video_reference part the service's video_read tool reads. A video the input
+				names, as that part, a caller-written one, or a replayed video_read_call, adds
+				{type: video_read, execution} in the video's execution unless the tools name one, and
+				a background job that reads video sends store: false.
 
 				The reply's text comes back under NFKOutputText, its reasoning summaries under
 				NFKOutputReasoning, function calls under NFKOutputToolCalls, a parsed schema reply
 				under NFKOutputStructured, url_citation annotations under NFKOutputCitations, images
 				from the image_generation tool under NFKOutputImage (and NFKOutputImages), each
 				built-in tool's call under NFKOutputServerToolResults, the token counts under
-				NFKOutputUsage, and the reply's id under NFKOutputResponseIdentifier. A refusal fails
-				with kNFKError_InferenceRefused.
+				NFKOutputUsage, and the reply's id under NFKOutputResponseIdentifier. A tool's result
+				item (video_read_call_output, clock_call_output) becomes the output of the call with its
+				call_id; a video_read_call's input is the read it asked for, and its output the
+				service's {frames, audio}, or a string that says why the read failed. A turn's
+				reasoning_deadline and current_time_reminder items come back under
+				NFKOutputReasoningDeadline, and a turn its deadline cut short finishes with
+				NFKFinishReasonDeadline. The assistant turn under NFKOutputAssistantMessage replays
+				every output item, the timing items included, and a deadline renewal ahead of them. A
+				refusal fails with kNFKError_InferenceRefused.
 
 				runsInBackground submits the request as a background job and polls it until it ends,
 				which is what a long -pro request needs. submitInferenceJobForRequest: streams the
@@ -92,8 +111,14 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 @property (nonatomic, assign) NFKRemoteResponsesDialect dialect;
 
 /*! Runs the request as a background job the backend polls, rather than holding the connection open.
-	Off by default. */
+	Off by default. A request with NFKParameterReasoningDeadline runs as one either way. */
 @property (nonatomic, assign) BOOL runsInBackground;
+
+/*! Sends an NFKRemoteFile of a video type as an input_video_reference part that the service's
+	video_read tool reads, {type, execution: server, file_id}, with the tool. Off, the file goes as
+	input_file. backendForProvider:apiKey:modelName: sets it for openai, whose models read an uploaded
+	clip (purpose user_data) this way. Introduced in InferKit 0.4.0. */
+@property (nonatomic, assign) BOOL readsVideoThroughTool;
 
 /*! Seconds between polls of a background job. Defaults to 2. */
 @property (nonatomic, assign) NSTimeInterval pollInterval;

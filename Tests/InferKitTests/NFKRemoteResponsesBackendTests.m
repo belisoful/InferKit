@@ -18,12 +18,15 @@
 #import <InferKit/NFKRemoteFileStore.h>
 #import <InferKit/NFKModelDescriptor.h>
 #import <InferKit/NFKVideoAsset.h>
+#import <InferKit/NFKToolMessages.h>
+#import <InferKit/NFKInferenceTool.h>
 #import "NFKTestClip.h"
 
 @interface NFKStubResponsesBackend : NFKRemoteResponsesBackend
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *requests;
 @property (nonatomic, strong) NSMutableArray<NSString *> *stagedBodies;
 @property (nonatomic, copy) NSArray<NSString *> *stagedLines;
+@property (nonatomic, strong) dispatch_semaphore_t startGate;
 @end
 
 @implementation NFKStubResponsesBackend
@@ -31,6 +34,9 @@
 {
 	if (self.requests == nil) {
 		self.requests = [NSMutableArray array];
+	}
+	if (self.requests.count == 0 && self.startGate != nil) {
+		dispatch_semaphore_wait(self.startGate, DISPATCH_TIME_FOREVER);
 	}
 	[self.requests addObject:request];
 	if (outResponse != NULL) {
@@ -386,6 +392,196 @@
 	XCTAssertEqual(self.backend.requests.count, 3);
 	XCTAssertEqualObjects(self.backend.requests[1].URL.absoluteString, @"https://api.openai.com/v1/responses/resp_bg");
 	XCTAssertEqualObjects(self.backend.requests[1].HTTPMethod, @"GET");
+}
+
+#pragma mark GPT-6.3 Astra: video reads and persistent reasoning
+
+- (NSString *)JSONText:(id)object
+{
+	return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object options:0 error:NULL] encoding:NSUTF8StringEncoding];
+}
+
+- (void)testAnUploadedVideoGoesToTheServicesVideoReaderOnOpenAIAndAsAFileElsewhere
+{
+	XCTAssertTrue([NFKRemoteResponsesBackend backendForProvider:NFKRemoteProvider.openAI apiKey:@"k" modelName:@"gpt-6.3-astra"].readsVideoThroughTool);
+	XCTAssertFalse([NFKRemoteResponsesBackend backendForProvider:NFKRemoteProvider.meta apiKey:@"k" modelName:@"muse-spark-1.3"].readsVideoThroughTool);
+	NFKRemoteFile *clip = [NFKRemoteFile fileWithIdentifier:@"file-abc123" mimeType:@"video/mp4"];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Where did each shot land?", NFKInputDocument: clip }];
+	self.backend.modelName = @"gpt-6.3-astra";
+	self.backend.readsVideoThroughTool = YES;
+	self.backend.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"completed\",\"output\":[]}" ] mutableCopy];
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:NULL]);
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"input"][0][@"content"][1], (@{ @"type": @"input_video_reference", @"execution": @"server", @"file_id": @"file-abc123" }));
+	XCTAssertEqualObjects(body[@"tools"], (@[ @{ @"type": @"video_read", @"execution": @"server" } ]));
+	XCTAssertNil(body[@"store"]);
+
+	self.backend.readsVideoThroughTool = NO;
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:NULL]);
+	body = [self.backend bodyAt:1];
+	XCTAssertEqualObjects(body[@"input"][0][@"content"][1], (@{ @"type": @"input_file", @"file_id": @"file-abc123" }));
+	XCTAssertNil(body[@"tools"]);
+}
+
+- (void)testABackgroundVideoReadKeepsNothingUnlessTheCallerSaysOtherwise
+{
+	self.backend.readsVideoThroughTool = YES;
+	self.backend.runsInBackground = YES;
+	NSDictionary *inputs = @{ NFKInputPrompt: @"Summarize.", NFKInputDocument: [NFKRemoteFile fileWithIdentifier:@"file-v" mimeType:@"video/quicktime"] };
+	NSDictionary *videoTool = @{ @"type": @"video_read", @"execution": @"server" };
+	self.backend.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"completed\",\"output\":[]}" ] mutableCopy];
+	XCTAssertNotNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs
+																				 parameters:@{ NFKParameterTools: @[ videoTool ] }] error:NULL]);
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"store"], @NO);
+	XCTAssertEqualObjects(body[@"tools"], (@[ videoTool ]), @"the caller's own video_read tool is not repeated");
+	XCTAssertNotNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs parameters:@{ @"store": @YES }] error:NULL]);
+	XCTAssertEqualObjects([self.backend bodyAt:1][@"store"], @YES);
+}
+
+// An app that reads its own video writes the reference with execution: client, and answers each read
+// with a video_read_call_output item in the conversation.
+- (void)testAnAppReadingItsOwnVideoGetsTheToolInItsExecutionAndSendsItsAnswersAsItems
+{
+	NSDictionary *read = @{ @"type": @"video_read_call", @"id": @"vrc_1", @"call_id": @"call_1", @"execution": @"client", @"status": @"completed",
+							@"video_id": @"checkout", @"start_seconds": @1, @"end_seconds": @3, @"modalities": @[ @"frames", @"audio" ],
+							@"frames": @{ @"fps": @2, @"size": @{ @"width": @768, @"height": @432 } }, @"compression": @0.05 };
+	NSDictionary *answer = @{ @"type": @"video_read_call_output", @"call_id": @"call_1", @"execution": @"client", @"status": @"completed",
+							  @"output": @{ @"frames": @[ @{ @"timestamp_seconds": @1, @"image_url": @"data:image/jpeg;base64,AA==" } ],
+											@"audio": @{ @"start_seconds": @1, @"audio_url": @"data:audio/wav;base64,AA==" } } };
+	NSDictionary *assistant = [NFKToolMessages assistantMessageWithText:nil toolCalls:nil record:@[ read ] format:@"openai-responses"
+																 source:self.backend.endpointURL.absoluteString];
+	NSArray *messages = @[ @{ @"role": @"user", @"content": @[ @{ @"type": @"input_video_reference", @"execution": @"client", @"video_id": @"checkout" },
+															 @{ @"type": @"input_text", @"text": @"What is the price?" } ] },
+						   assistant, answer ];
+	self.backend.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"completed\",\"output\":[]}" ] mutableCopy];
+	XCTAssertNotNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL]);
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"input"][1], read);
+	XCTAssertEqualObjects(body[@"input"][2], answer);
+	XCTAssertEqualObjects(body[@"tools"], (@[ @{ @"type": @"video_read", @"execution": @"client" } ]));
+}
+
+- (void)testAVideoReadsResultBecomesTheOutputOfItsCallAndAFailedReadSaysWhy
+{
+	NSDictionary *frames = @{ @"frames": @[ @{ @"timestamp_seconds": @12.5, @"image_url": @"https://files.example/f1.jpg" } ],
+							  @"audio": @{ @"start_seconds": @12, @"audio_url": @"https://files.example/a1.wav" } };
+	NSDictionary *reply = @{ @"id": @"resp_v", @"status": @"completed", @"output": @[
+		@{ @"type": @"video_read_call", @"id": @"vrc_1", @"call_id": @"call_1", @"execution": @"server", @"status": @"completed",
+		   @"video_id": @"file-abc123", @"start_seconds": @12, @"end_seconds": @13, @"modalities": @[ @"frames", @"audio" ],
+		   @"frames": @{ @"fps": @2, @"size": @{ @"width": @768, @"height": @432 } }, @"compression": @0.05 },
+		@{ @"type": @"video_read_call_output", @"call_id": @"call_1", @"execution": @"server", @"status": @"completed", @"output": frames },
+		@{ @"type": @"video_read_call", @"id": @"vrc_2", @"call_id": @"call_2", @"execution": @"server", @"status": @"completed",
+		   @"video_id": @"file-abc123", @"start_seconds": @0, @"end_seconds": @600, @"modalities": @[ @"frames" ] },
+		@{ @"type": @"video_read_call_output", @"call_id": @"call_2", @"execution": @"server", @"status": @"completed",
+		   @"output": @"The interval is too long; ask for a shorter one." },
+		@{ @"type": @"message", @"content": @[ @{ @"type": @"output_text", @"text": @"It landed deep." } ] } ] };
+	self.backend.stagedBodies = [@[ [self JSONText:reply] ] mutableCopy];
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Where?" }] error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	NSArray *reads = [result outputForKey:NFKOutputServerToolResults];
+	XCTAssertEqual(reads.count, 2, @"each result joins its call");
+	XCTAssertEqualObjects(reads[0][@"name"], @"video_read_call");
+	XCTAssertEqualObjects(reads[0][@"input"][@"start_seconds"], @12);
+	XCTAssertEqualObjects(reads[0][@"input"][@"compression"], @0.05);
+	XCTAssertEqualObjects(reads[0][@"output"], frames);
+	XCTAssertEqualObjects(reads[1][@"output"], @"The interval is too long; ask for a shorter one.");
+	XCTAssertEqualObjects(result.text, @"It landed deep.");
+}
+
+- (void)testAReasoningDeadlineRunsInTheBackgroundWithTheClockAndReportsItsTimes
+{
+	self.backend.modelName = @"gpt-6.3-astra";
+	NSDictionary *done = @{ @"id": @"resp_p", @"status": @"completed", @"output": @[
+		@{ @"type": @"reasoning_deadline", @"id": @"rd_1", @"deadline": @"2026-12-08T14:00:00Z", @"reason": @"activated" },
+		@{ @"type": @"current_time_reminder", @"id": @"ctr_1", @"current_time": @"2026-12-07T14:00:00Z" },
+		@{ @"type": @"clock_call", @"id": @"cc_1", @"call_id": @"call_1" },
+		@{ @"type": @"clock_call_output", @"id": @"cco_1", @"call_id": @"call_1", @"output": @"2026-12-07T14:20:00Z" },
+		@{ @"type": @"message", @"content": @[ @{ @"type": @"output_text", @"text": @"Season scheduled." } ] } ] };
+	self.backend.stagedBodies = [@[ @"{\"id\":\"resp_p\",\"status\":\"queued\"}", [self JSONText:done] ] mutableCopy];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Schedule an 11-week season for 12 teams." }
+															   parameters:@{ NFKParameterReasoningDeadline: @"24h", NFKParameterTemperature: @0.2 }];
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:request error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"reasoning"], (@{ @"experimental": @{ @"persistent": @{ @"deadline": @"24h" } } }), @"no effort beside a deadline");
+	XCTAssertEqualObjects(body[@"tools"], (@[ @{ @"type": @"clock" } ]));
+	XCTAssertEqualObjects(body[@"background"], @YES);
+	XCTAssertNil(body[@"temperature"]);
+	XCTAssertNil(body[NFKParameterReasoningDeadline]);
+	XCTAssertEqualObjects(self.backend.requests[1].HTTPMethod, @"GET", @"the backend polls the job");
+	XCTAssertEqualObjects([result outputForKey:NFKOutputReasoningDeadline],
+						  (@{ @"deadline": @"2026-12-08T14:00:00Z", @"reason": @"activated", @"currentTime": @"2026-12-07T14:20:00Z" }));
+	NSArray *ran = [result outputForKey:NFKOutputServerToolResults];
+	XCTAssertEqual(ran.count, 1);
+	XCTAssertEqualObjects(ran[0][@"name"], @"clock_call");
+	XCTAssertEqualObjects(ran[0][@"output"], @"2026-12-07T14:20:00Z", @"the service answers its own clock");
+	XCTAssertNil(result.toolCalls);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputFinishReason], NFKFinishReasonStop);
+}
+
+- (void)testATurnPastItsDeadlineEndsTheBackgroundJobWithTheDeadlineReason
+{
+	self.backend.modelName = @"gpt-6.3-astra";
+	self.backend.stagedBodies = [@[ @"{\"id\":\"resp_d\",\"status\":\"in_progress\"}",
+									(@"{\"id\":\"resp_d\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"reasoning_deadline_exceeded\"},"
+									 "\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Partial plan.\"}]}]}") ] mutableCopy];
+	dispatch_semaphore_t startGate = dispatch_semaphore_create(0);
+	self.backend.startGate = startGate;
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Migrate the code base." }
+																							  parameters:@{ NFKParameterReasoningDeadline: @"24h" }]];
+	XCTestExpectation *ended = [self expectationWithDescription:@"job ended"];
+	job.completionHandler = ^(NFKInferenceJob *finished) { [ended fulfill]; };
+	dispatch_semaphore_signal(startGate);
+	[self waitForExpectations:@[ ended ] timeout:10];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded, @"%@", job.error);
+	XCTAssertEqualObjects([job.result outputForKey:NFKOutputFinishReason], NFKFinishReasonDeadline);
+	XCTAssertEqualObjects(job.result.text, @"Partial plan.");
+	XCTAssertEqualObjects([self.backend bodyAt:0][@"background"], @YES, @"a deadline turn runs in the background, never as a stream");
+	XCTAssertNil([self.backend bodyAt:0][@"stream"]);
+	XCTAssertEqual(self.backend.requests.count, 2);
+}
+
+// A renewal follows the tool result; the reply's assistant turn records it ahead of the output, so a
+// replayed history keeps it in place beside the timing items.
+- (void)testARenewalFollowsTheToolResultAndAReplayedHistoryKeepsItAndTheTimingItemsInPlace
+{
+	self.backend.modelName = @"gpt-6.3-astra";
+	NSDictionary *call = @{ @"type": @"function_call", @"id": @"fc_1", @"call_id": @"call_9", @"name": @"run_tests", @"arguments": @"{}" };
+	NSDictionary *first = @{ @"id": @"resp_1", @"status": @"completed", @"output": @[
+		@{ @"type": @"reasoning_deadline", @"id": @"rd_1", @"deadline": @"2026-12-08T14:00:00Z", @"reason": @"activated" }, call ] };
+	NSDictionary *second = @{ @"id": @"resp_2", @"status": @"completed", @"output": @[
+		@{ @"type": @"reasoning_deadline", @"id": @"rd_2", @"deadline": @"2026-12-09T13:00:00Z", @"reason": @"updated" },
+		@{ @"type": @"message", @"content": @[ @{ @"type": @"output_text", @"text": @"Fixed." } ] } ] };
+	self.backend.stagedBodies = [@[ [self JSONText:first], [self JSONText:second], @"{\"id\":\"resp_3\",\"status\":\"completed\",\"output\":[]}" ] mutableCopy];
+	NSDictionary *persistent = @{ NFKParameterReasoningDeadline: @"24h" };
+	NSMutableArray *messages = [NSMutableArray arrayWithObject:@{ @"role": @"user", @"content": @"Fix the leap year check." }];
+	NFKInferenceResult *asked = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }
+																							   parameters:persistent] error:NULL];
+	[messages addObject:[asked outputForKey:NFKOutputAssistantMessage]];
+	[messages addObject:[NFKToolMessages messageForToolCallIdentifier:@"call_9" name:@"run_tests" result:[NFKToolResult resultWithText:@"3 passed"]]];
+	NSMutableDictionary *renewing = [persistent mutableCopy];
+	renewing[NFKParameterRenewsReasoningDeadline] = @YES;
+	NFKInferenceResult *answered = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }
+																								  parameters:renewing] error:NULL];
+	NSDictionary *renewal = @{ @"type": @"configuration_update", @"reasoning": @{ @"experimental": @{ @"persistent": @{ @"deadline": @"24h" } } } };
+	NSArray *sent = [self.backend bodyAt:1][@"input"];
+	XCTAssertEqualObjects([sent valueForKey:@"type"], (@[ NSNull.null, @"reasoning_deadline", @"function_call", @"function_call_output",
+														  @"configuration_update" ]));
+	XCTAssertEqualObjects(sent.lastObject, renewal);
+	XCTAssertEqualObjects([answered outputForKey:NFKOutputReasoningDeadline][@"reason"], @"updated");
+
+	[messages addObject:[answered outputForKey:NFKOutputAssistantMessage]];
+	[messages addObject:@{ @"role": @"user", @"content": @"Now add a test for 2100." }];
+	XCTAssertNotNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }
+																					 parameters:persistent] error:NULL]);
+	NSArray *replayed = [self.backend bodyAt:2][@"input"];
+	XCTAssertEqualObjects([replayed valueForKey:@"type"], (@[ NSNull.null, @"reasoning_deadline", @"function_call", @"function_call_output",
+															  @"configuration_update", @"reasoning_deadline", @"message", NSNull.null ]));
+	XCTAssertEqualObjects(replayed[4], renewal);
+	XCTAssertEqualObjects([self.backend bodyAt:2][@"tools"], (@[ @{ @"type": @"clock" } ]), @"each continuation repeats the clock");
 }
 
 - (void)testTheStreamGrowsTextAndReasoningAndEndsWithTheCompletedResponse

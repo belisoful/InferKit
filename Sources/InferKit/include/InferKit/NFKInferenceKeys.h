@@ -267,6 +267,19 @@ extern NSString * const NFKParameterStopSequences;
 	caller reaches a level only one provider names. A backend that cannot reason refuses the key
 	rather than answering without it. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKParameterReasoningEffort;
+/*! How long a reasoning model may keep working on one turn (NSString, in the service's own form):
+	OpenAI's persistent reasoning, reasoning.experimental.persistent.deadline, where "24h" is the one
+	value the service takes. The turn runs as a background job the backend polls, with the service's
+	clock tool, which the service answers itself. The service refuses it beside
+	NFKParameterReasoningEffort. A continuation repeats it,
+	since the service reads the setting from each request. The turn's deadline comes back under
+	NFKOutputReasoningDeadline, and a turn the deadline cut short ends with NFKFinishReasonDeadline.
+	Introduced in InferKit 0.4.0. */
+extern NSString * const NFKParameterReasoningDeadline;
+/*! Whether the request restarts the turn's NFKParameterReasoningDeadline window (NSNumber, BOOL): a
+	configuration_update input item, after the request's input, that sets the deadline again. Without
+	NFKParameterReasoningDeadline the key sends nothing. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKParameterRenewsReasoningDeadline;
 
 /*! The least reasoning: a short chain, for a question that needs little of it. */
 extern NSString * const NFKReasoningEffortLight;
@@ -382,6 +395,12 @@ extern NSString * const NFKOutputAnswers;
 	NFKOutputText. Present only where the provider returns it; a provider that hides its reasoning
 	reports the tokens it spent under NFKOutputUsage and nothing here. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKOutputReasoning;
+/*! The turn's NFKParameterReasoningDeadline as the service reports it (NSDictionary of NSString, each
+	time in ISO 8601 UTC): "deadline", the cutoff; "reason", why the service set it (OpenAI's activated,
+	turn_start, or updated); and "currentTime", the latest time the service gave the model. Present when
+	the reply carries any of them. A reply without "deadline" leaves the earlier cutoff in force.
+	Introduced in InferKit 0.4.0. */
+extern NSString * const NFKOutputReasoningDeadline;
 
 /*! What the turn cost in tokens (NSDictionary of NSNumber keyed by NFKUsageInputTokens,
 	NFKUsageCachedTokens, NFKUsageOutputTokens, and NFKUsageReasoningTokens). A backend fills the
@@ -404,6 +423,9 @@ extern NSString * const NFKFinishReasonStopSequence;
 extern NSString * const NFKFinishReasonToolCalls;
 /*! "content_filter": the provider withheld or cut the reply. */
 extern NSString * const NFKFinishReasonContentFilter;
+/*! "deadline": the turn reached its NFKParameterReasoningDeadline before the model finished.
+	Introduced in InferKit 0.4.0. */
+extern NSString * const NFKFinishReasonDeadline;
 
 /*! The tokens the request cost, the cached ones included (NSNumber). */
 extern NSString * const NFKUsageInputTokens;

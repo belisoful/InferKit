@@ -134,6 +134,7 @@
 	XCTAssertEqual(file.byteCount, 8);
 	XCTAssertEqualObjects(file.createdAt, [NSDate dateWithTimeIntervalSince1970:1700000000]);
 	XCTAssertTrue(file.isDownloadable);
+	XCTAssertEqualObjects(file.mimeType, @"application/pdf", @"OpenAI's record names no type, so the file keeps the one it went up with");
 }
 
 - (void)testAnthropicUploadsWithoutAPurposeAndKeepsItsUploadsFromDownload
