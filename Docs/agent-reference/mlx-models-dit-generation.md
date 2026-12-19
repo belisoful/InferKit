@@ -1907,13 +1907,12 @@ arithmetic as before.
   `run_reference.py flux3_lora`, `IK_PARITY_FLUX3_LORA`: prediction 0.9999999999999928, loss 4.5289316 against
   4.5289316, lowest adapter gradient 0.999999999999482, the saved file reloaded to 0.9999999999999928. A step on
   the released base transformer (`testFlux3LoRAStepsOnReleasedWeights`, rank 4, 160 text tokens, block recompute
-  on): at bfloat16, 512 pixels peak 13.75 GB at 7.8 s a step and 1024 pixels peak 16.75 GB at 36.4 s, with
+  on): at bfloat16, 512 pixels peak 13.75 GB at 10.1 s a step and 1024 pixels peak 16.75 GB at 45.8 s, with
   10,039,296 trainable parameters. Over a 4-bit base packed as it is read (QLoRA, built at a 3.36 GB peak), 512
-  pixels peak 5.32 GB at 8.3 s. At 1024 pixels the 4-bit step outgrows a 32 GB machine (37.9 GB, killed by the
-  swap watchdog) while the bfloat16 one holds 16.75 GB. A one-layer probe holds a further float32
-  `[tokens, 3072]` buffer in each packed 3072-input layer's backward pass (52.3 MB at 4256 tokens), which over the
-  adapted layers matches the growth. The cause is open (follow-up `flux3-qlora-memory`), so the test steps the
-  4-bit base at 512 pixels only.
+  pixels peak 5.02 GB at 10.5 s and 1024 pixels 8.33 GB at 51.9 s. The 4-bit adapters leave the attention's
+  operands in bfloat16, whose training attention takes `NFKMLXBlockedAttention`'s backward with the
+  reference-rounding forward (`mlx-training.md`, "A long attention trains in query blocks"); differentiated
+  directly, that forward held every key block's float32 scores and the 1024-pixel step passed 37.9 GB.
 
 - `NFKMLXSD3Pipeline` / `NFKMLXFluxPipeline` — the SD3 and FLUX text-to-image pipeline glue, chaining
   the transformer (denoised over the rectified-flow schedule) and the autoencoder. The caller supplies

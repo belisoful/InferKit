@@ -167,9 +167,14 @@ Animate 14B's geometry (40 heads, 9,360 tokens, one score matrix 14.0 GB) peaked
 inputs, and chained at 4.97 GB. Its gradients match MLX's within 1e-5 relative, masked or not
 (`NFKMLXBlockedAttentionTests`).
 
-`NFKMLXBlockedAttention.isTraining`, a task-local, routes `NFKReferenceRounding.flashAttention`'s float32
-path, and TRELLIS's and TripoSG's dense attention, through it for an attention longer than two blocks; an
-inference on another task keeps MLX's attention. The recipes that set it for their run: Wan, Wan Animate, Wan
+`NFKMLXBlockedAttention.isTraining`, a task-local, routes `NFKReferenceRounding.flashAttention`, and
+TRELLIS's and TripoSG's dense attention, through it for an attention longer than two blocks; an inference on
+another task keeps MLX's attention. A half-precision `flashAttention` keeps its reference-rounding forward
+for each query block and takes the blocked float32 backward (2026-12-18). A 4-bit base's adapters leave the
+queries, keys, and values in bfloat16, and that forward differentiated directly holds every key block's
+float32 scores: a 4-bit FLUX 3 Image Klein step at 1024 pixels passed 32 GB before and peaks at 8.33 GB
+blocked. The forward stays within a bfloat16 step of the unblocked one and the gradients within 1e-2
+relative of float32 attention's (`NFKMLXBlockedAttentionTests`). The recipes that set it for their run: Wan, Wan Animate, Wan
 Dancer, Wan S2V, Self-Forcing, SkyReels V3 Avatar, LTX-2, LTX-Video, FLUX 3 Image Klein, TRELLIS (both flows,
 and Hi3DGen's through them), Stable Audio, and TripoSG. A backward's peak above its inputs, measured at each release's geometry:
 
