@@ -4805,8 +4805,8 @@ Three more services round out the remote surface:
 
 ```objc
 // Text/image → video, the job-style shape: submit, poll, download. Gemini's Veo through its
-// Sora-compatible path; naming xAI, Together, or OpenRouter instead reaches their video APIs with
-// the same request, and apiStyle:NFKRemoteVideoAPIStyleGeminiVeo reaches Veo's native API.
+// Sora-compatible path; naming xAI, Together, OpenRouter, or Meta instead reaches their video APIs
+// with the same request, and apiStyle:NFKRemoteVideoAPIStyleGeminiVeo reaches Veo's native API.
 NFKRemoteVideoBackend *director = [NFKRemoteVideoBackend backendForProvider:NFKRemoteProvider.googleGemini
                                                                      apiKey:key modelName:@"veo-3.1-generate-preview"];
 NFKInferenceJob *shoot = [director submitInferenceJobForRequest:

@@ -1134,6 +1134,9 @@ static NFKMesh *ExampleSheetMesh(void)
 	// The same request reaches another service by naming it; the backend speaks each one's shape.
 	NFKRemoteVideoBackend *grok = [NFKRemoteVideoBackend backendForProvider:NFKRemoteProvider.xAI apiKey:@"xai-…" modelName:@"grok-imagine-video-1.5"];
 	XCTAssertEqual(grok.apiStyle, NFKRemoteVideoAPIStyleXAI);
+	NFKRemoteVideoBackend *muse = [NFKRemoteVideoBackend backendForProvider:NFKRemoteProvider.meta apiKey:@"LLM_…" modelName:@"muse-video-2.0"];
+	XCTAssertEqual(muse.apiStyle, NFKRemoteVideoAPIStyleMeta);
+	XCTAssertEqualObjects(muse.submitURL.absoluteString, @"https://api.meta.ai/v1/videos");
 	NFKRemoteVideoBackend *veo = [NFKRemoteVideoBackend backendForProvider:NFKRemoteProvider.googleGemini apiStyle:NFKRemoteVideoAPIStyleGeminiVeo
 																	apiKey:@"AIza…" modelName:@"veo-3.1-generate-preview"];
 	XCTAssertEqualObjects(veo.submitURL.absoluteString, @"https://generativelanguage.googleapis.com/v1beta/models");

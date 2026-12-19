@@ -366,6 +366,67 @@ shapes:
     the uncached rate.
   - Per million tokens: Astra $8 input, $0.40 cached, $40 output; Sol $2, $0.10, $10. Input past
     272K tokens doubles the input rate and raises output 1.5 times for the whole request.
+- **GPT-6.3 Astra (`gpt-6.3-astra`; the launch post, model page, "Using GPT-6.3" migration guide, and
+  the persistent-reasoning, video-understanding, reasoning, and pricing guides, read 2026-12-18 as their
+  `developers.openai.com` `.md` twins):** the `gpt-6` prefix rules cover it. No Sol or Luna 6.3 and no
+  snapshot id is listed.
+  - Chat Completions, Responses, and Batch; no Realtime and no fine-tuning. Context 1,050,000 tokens,
+    input up to 922,000, output up to 128,000. Text, image, and audio in; text out. Knowledge cutoff
+    2026-05-18.
+  - Efforts `low`, `medium`, `high`, `xhigh`, and `max`; `none` and `minimal` are not listed. Pro mode
+    (`reasoning.mode: pro`) is not supported, and the migration guide says to remove it. The guide also
+    says to send `service_tier: fast` where `ultrafast` was sent; Ultrafast is not offered for 6.3.
+  - Video is read by a service-run tool, on Responses only: `{type: video_read, execution: server}` in
+    `tools`, and the clip as an `input_video_reference` part `{type, execution: server, file_id}` naming
+    a Files API upload (`purpose: user_data`). The reply adds `video_read_call` items (`video_id`,
+    `start_seconds`, `end_seconds`, `modalities`, `frames {fps, size, crop}`, `compression`) and
+    `video_read_call_output` items (`frames` of `{timestamp_seconds, image_url}`, `audio` of
+    `{start_seconds, audio_url}`). The model picks the frame rate. A failed read still reports
+    `status: completed`, with the reason in `output`. With `execution: client` the app serves the reads
+    and answers `video_metadata_call_output` items itself. Background mode with video reads requires
+    `store: false`. Frames bill as image input and audio at about 20 input tokens a second. Not built:
+    the backend sends a video `NFKRemoteFile` as `input_file`, and the `_call_output` items are not read.
+  - Persistent reasoning (beta; the launch post calls it "persistent mode"):
+    `reasoning: {experimental: {persistent: {deadline: "24h"}}}` with `background: true`, a
+    `{type: clock}` tool, and no `reasoning.effort`. `"24h"` is the only value. The reply adds
+    `reasoning_deadline`, `current_time_reminder`, `clock_call`, and `clock_call_output` items. A
+    `configuration_update` input item renews the deadline mid-turn. A turn past the deadline ends
+    `incomplete` with `incomplete_details.reason: reasoning_deadline_exceeded`, and a tool result sent
+    after it answers 400. Each continuation repeats the `reasoning` settings and the tools. Not with the
+    Conversations API or `truncation`. Over WebSocket, `response.steer` adds input to a running turn.
+    A `reasoning` parameter passes by name and replaces the one the backend builds, the clock tool goes
+    by wire shape, and `runsInBackground` sets `background`. The timing items are not read, and the
+    pages do not say whether the client answers a `clock_call`.
+  - Per million tokens, unchanged from GPT-6.2 Astra: $8 input, $0.40 cached, $40 output; past 272,000
+    input tokens, $16, $0.80, and $60 for the whole request. Batch is half the standard rate, Fast mode
+    twice it, and an eligible background request 30% (2-hour window) or 40% (8-hour window) below it.
+  - No retirement date for `gpt-6.2-astra` is stated.
+- **GPT-Live 1.2 (`gpt-live-1.2`, released 2026-12-18; the announcement, model page, and the live,
+  live-conversations, voice-webrtc, voice-websockets, pricing, and deprecations guides read 2026-12-18
+  as their `.md` twins, the last only in part):** audio, text, and video in; audio and text out; full
+  duplex, with function calling through delegation. GA or preview is not stated.
+  - The live guides now document a WebSocket beside WebRTC: `wss://api.openai.com/v1/live/sessions`, no
+    query parameters, `Authorization: Bearer`. This is not the Realtime API's `/v1/realtime`: the first
+    message is `session.start`, and the events are `session.*`. Client: `session.start`,
+    `session.update` (only the fields marked changeable), `session.close`, `session.input_audio.append
+    {audio}` (base64), `.mute`, `.unmute`, `session.instructions.append`, `session.thinking.append`,
+    `session.commentary.append`, and `response.create`. Server: `session.started`, `session.updated`,
+    `session.closed`, `session.output_audio.delta`, `session.input_transcript.delta`,
+    `session.output_transcript.delta {delta, start_ms, end_ms}`, `session.thinking.appended`,
+    `session.input_audio.muted` / `.unmuted`, `response.event` (a nested Responses event), and `error`.
+  - Session fields: `model`, `instructions` (up to 16,384 tokens), `input` (up to 128 messages, 8,192
+    tokens), `audio.format` (`audio/pcm` at 24 kHz by default or 16 kHz, `audio/pcmu` or `audio/pcma` at
+    8 kHz, fixed at start), `audio.output.voice` (default `marin`), `speech_eagerness` (`low`, `medium`,
+    `high`), `delegation {type: client | responses}` with tools under `delegation.responses.tools`, and
+    `store` (default false).
+  - Video goes only over WebRTC: a send-only H.264 video track on the same peer connection. The
+    WebSocket page lists no video event.
+  - $0.05 a minute active audio, $0.07 with video, $0.02 standby, billed per second; a WebRTC session
+    bills 15 s at creation, credited later. `gpt-live-1` is deprecated (notice 2026-12-01, shutdown
+    2027-06-01, replacement `gpt-live-1.1`).
+  - Not built. `NFKRealtimeSession`'s styles speak `/v1/realtime`; the GPT-Live WebSocket is a new
+    protocol for it (audio and text, no video). The pages do not say whether `gpt-live-1` or `1.1`
+    accept the WebSocket.
 - **xAI:** "presencePenalty, frequencyPenalty, and stop cannot be used with reasoning models"
   (grok-4.5 / 4.6 / 4.7, the 4.20 reasoning models). `NFKRemoteModelRefusesStopSequences` covers
   `grok-4…` and `grok-3-mini…` except names containing `non-reasoning`; the backend drops `stop` and cuts
@@ -378,6 +439,17 @@ shapes:
   returns `message.content` as chunks, `{type: thinking, thinking: [{type: text, text}]}` then
   `{type: text, text}`, blocking and streamed; `appendContentChunks:toText:reasoning:` reads both into
   the text and `NFKOutputReasoning`. Its effort values are `none|minimal|low|medium|high|xhigh`.
+- **Mistral 5 (`mistral-5-nano`, `mistral-5-flash`; the announcement and both model pages, read
+  2026-12-18):** public previews released 2026-12-17 with NVIDIA, version v5.0. Each page also shows
+  `mistral-5-0-nano` / `mistral-5-0-flash` without saying what that string is. Both serve chat
+  completions, function calling, structured outputs, Agents and Conversations, connectors, prefix, and
+  batches; FIM is not listed. Context 1M tokens and output up to 256K. Neither page names a
+  `reasoning_effort` or a thinking switch. Per million tokens: Nano $0.105 input, $0.0125 cached, $0.30
+  output; Flash $0.21, $0.025, $0.60. The weights are open (see `Docs/porting-candidates.md`). The
+  presets need no change: the model name is the caller's.
+- **Mistral retirements (the models page, read 2026-12-18):** `codestral-2508` / `codestral-latest`
+  retire 2026-12-31 with no replacement named; `mistral-medium-3-5` / `mistral-medium-latest` and
+  `mistral-large-2512` retire 2027-04-30 in favor of Mistral Large 4.
 - **Gemini (OpenAI layer):** current `gemini-4-argon` (GA 2026-10-13), `gemini-3.8-flash`,
   `gemini-3.6-flash`, `3.5-flash-lite`, `3.1-pro-preview`, `3.1-flash-lite`; `gemini-3.7-flash` and
   `gemini-3.5-flash` were deprecated 2026-10-08 and their names route to 3.8 and 3.6. The 2.0 models
@@ -400,6 +472,24 @@ shapes:
   - Carbon ignores `temperature`, `top_p`, and `top_k`. Hydrogen and Neon ignore an in-range value
     and answer 400 to an out-of-range one. The backends send what the request carries.
   - Explicit caching is not supported on Carbon; implicit caching is.
+- **Gemini Helium (`gemini-helium`; the announcement, the model page, "what's new in Gemini Helium",
+  the long-decode guide, pricing, and deprecations, read 2026-12-18 as their `.md` twins):** stable,
+  released 2026-12-18 on the free and paid tiers, on generateContent and Interactions. The id has no
+  `gemini-4-` prefix. It succeeds Gemini 4 Hydrogen, which has no shutdown date.
+  - Text, image, video, audio, and documents (PDF, Office, OpenDocument) in; text out. Context
+    1,048,576 tokens shared by input and output; 65,536 output tokens a request, or up to the rest of
+    the context through long decode (Interactions `background: true` with `max_output_tokens` above
+    65,536, or `requires_continuation` with a `continuation_token`).
+  - `thinking_level` takes `minimal`, `low`, `medium`, `high` (the default), and `xhigh`; `minimal` is
+    new against Hydrogen. The backends pass the level as written.
+  - The migration section says to remove `temperature`, `top_p`, and `top_k`; `top_k` answers 400 on
+    Interactions. The backends send what the request carries.
+  - No Live API, no explicit caching (implicit only), and no image or audio output. A video's
+    `processing` defaults to `auto`, except on a background request, where it is `static`. A PDF reads
+    as `page_image` by default.
+  - Per million tokens: $1.50 input, $7.50 output including thinking, $0.075 cached; Batch and Flex
+    half, Priority $2.70 and $13.50. No long-context tier is listed.
+  - Not stated: whether the OpenAI layer serves it.
 - **Gemini changes since the 2026-10-13 audit (changelog read 2026-11-18):**
   - 2026-10-26: new paid-tier projects store generateContent requests by default; `store: false`
     opts out, and it passes by name.
@@ -450,6 +540,23 @@ shapes:
 - **DeepSeek:** `deepseek-flash` (V4.1-Flash) and `deepseek-v4-pro`; effort `none|low|high|max`
   (`medium` is not listed), and thinking mode ignores `temperature`. Only `json_object` is documented,
   so a `json_schema` response format may be refused (unverified).
+- **DeepSeek V4.1-Flash-1214 (the 2026-12-14 news page, changelog, pricing, chat-completion reference,
+  and thinking guide, read 2026-12-18):** `deepseek-flash` now serves DeepSeek-V4.1-Flash-1214;
+  `deepseek-v4-pro` serves V4-Pro-0813. The ids, the request shape, and the prices are unchanged.
+  - The model issues parallel tool calls and runs longer computer-use tasks. No request field names
+    parallel calls; `parallel_tool_calls` is not documented.
+  - `reasoning_effort` takes `none`, `low`, `high` (the default), and `max`; `minimal` maps to `low`
+    and `medium` and `xhigh` to `high`. A `thinking {type: enabled | disabled}` field wins over the
+    effort. `tool_choice` `required` or a named function answers 400 in thinking mode. With `tools`,
+    every earlier `reasoning_content` goes back, or the request answers 400.
+  - `max_tokens` runs to 393,216; the default is 8K without thinking, 64K with it, and 128K at `max`.
+    The context is 1M. `frequency_penalty` and `presence_penalty` are deprecated with no effect.
+  - `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` are retired; requests to them are served
+    by V4.1-Flash-1214 at the Flash price. `deepseek-flash` reads images; `deepseek-v4-pro` does not.
+  - Per million tokens, `deepseek-flash`: $0.15 input on a cache miss, $0.003 on a hit, $0.60 output
+    off-peak, doubled at peak (01:00–04:00 and 06:00–10:00 UTC on weekdays).
+  - The weights are a new release, `deepseek-ai/DeepSeek-V4.1-Flash-1214` (see
+    `Docs/porting-candidates.md`, Tier B notes).
 - **Groq:** `max_tokens` is deprecated for `max_completion_tokens`, not refused; `openai/gpt-oss-*`
   take `low|medium|high`, `qwen/qwen3.8-27b` `none|default|low|medium|high`.
 - **Together / OpenRouter:** both accept the request shape. OpenRouter lists `anthropic/claude-opus-5.5`,
@@ -869,6 +976,53 @@ live-translate, live-transcribe, and ephemeral-token guides, google-genai v2.30.
 - Lyria RealTime: `lyria-realtime-exp` was its one model, and Google shuts it down on 2026-12-15 with no
   successor named (the Lyria RealTime page, read 2026-12-11). The music style keeps its protocol and
   has no default model, so a session names one. `RESET_CONTEXT` applies a bpm or scale change.
+  The deprecations table (read 2026-12-18) lists its replacement as "None" and the `BidiGenerateMusic`
+  API as shut down; the music-generation guide points non-realtime use to `lyria-4`, `lyria-3.5`, or
+  `lyria-3-clip-preview`.
+
+Lyria 4, 2026-12-15 (`lyria-4`; the announcement and the model page read 2026-12-18, the
+music-generation guide read in part): stable, `v1beta`, paid tier only, $0.10 a song billed per request,
+each edit turn included. Interactions (`POST /v1beta/interactions`, with `previous_interaction_id` for
+multi-turn edits, `background`, and `stream`) and generateContent (multi-turn edits through
+`thought_signature`). Text and instrumental audio in (WAV or MP3, 3 s to about 5 minutes, through the
+Files API or inline; a vocal upload fails with `prohibited_content`); 48 kHz stereo audio (MP3 at 192
+kbps by default, WAV through `response_format {type: audio, mime_type: audio/wav}`) and a text song plan
+out. The prompt sets the length, about 45 s to 5 minutes; no duration field exists. Edits replace,
+extend, or change one stem a call; no stem field is named. No thinking, tools, caching, Batch, or Live.
+The Interactions backend's music path reaches it by model name, unverified live.
+
+Gemini Live Duplex 1, 2026-12-16 (`gemini-live-duplex-1`; the announcement, the model page, and the
+duplex and Live Interactions guides, read 2026-12-18 as their `.md` twins; the last only in part): a
+full-duplex model on `v1beta` that listens, watches, and speaks at once. It is served on the Live
+Interactions API alone; `BidiGenerateContent` does not serve it, so `NFKRealtimeSession` does not reach
+it.
+- Creating: `POST /v1beta/interactions` with `model`, `store: false` (required), and optionally
+  `system_instruction`, `tools` (functions and `google_search`), and `generation_config`
+  (`thinking_level` `low`, `medium` (the default), or `high`; `minimal` answers `INVALID_ARGUMENT`;
+  `speech_config {voice, language}`, default voice `Fola`; `audio_config.input_stream`, default
+  `audio/pcm;rate=16000`). `POST …/interactions/{id}/auth_tokens` mints a token for a browser (30
+  minutes by default, 20 hours at most); `POST …/interactions/{id}:webrtc` takes `{offer_sdp}`.
+- The WebSocket is `wss://generativelanguage.googleapis.com/v1beta/interactions/live`, with
+  `x-goog-api-key` or an `auth_token` query. Messages are keyed by `event_type`. Client:
+  `input.audio.append {data}` (16 kHz 16-bit mono PCM), `input.video.append {mime_type: image/jpeg,
+  data}` (at most one frame a second; more are dropped), `function_result {call_id, name, is_error,
+  result}`, `interaction.update`, `interaction.complete`, `interaction.cancel`, and
+  `interaction.disconnect`. Server: `output.audio.append` (24 kHz PCM), `output.transcript.start`,
+  `.delta`, `.stop` (with `source` `user` or `model`), `function_call`, `step.start`, `.delta`, `.stop`,
+  `interaction.status_update` (cumulative audio seconds and thinking tokens, about every 15 s),
+  `interaction.requires_reconnection`, `interaction.completed`, `interaction.cancelled`, and `error`.
+  The guide's summarized part also names `interaction.create`, `interaction.connect`,
+  `interaction.created`, `interaction.connected`, and `output.audio.start`.
+- Turn-taking is automatic: no manual VAD, no `output.interrupted`, and no mid-session text turns. A
+  client keeps sending audio, zero PCM in silence every 100 to 500 ms, or inference stalls. Backchannel
+  and interruption frequency are steered by fixed lines in `system_instruction` ("Model backchannel
+  frequency: LOW." / "HIGH.", then "Model interruption frequency: …"), set at creation only. A leg runs
+  up to 60 minutes and the session up to 24 hours while connected; it ends after 60 s idle.
+- Paid tier: $0.09 a minute of audio, $0.105 with video, billed per second; thinking $1.50 input and
+  $7.50 output per million tokens. Free tier: free. No Vertex AI, no 8 kHz telephony, and no partner
+  plugins yet.
+- `gemini-live-1` (stable) is the companion model on `BidiGenerateContent`, beside `gemini-4-live`;
+  the session reaches it by name.
 
 Nano Banana 3, 2026-12-11 (`gemini-nano-banana-3`; the model page and the image-generation guide, read
 as their `.md` twins; the guide's examples send `Api-Revision: 2026-05-20`, which the backends do not):
@@ -1699,6 +1853,9 @@ of 1.3 and 1.2, and `muse-ember-1.0` (released the week of 2026-11-09) take text
 audio, and PDF input and write text, with a 1,048,576-token context, on Responses, chat completions,
 and Messages. Ember's output limit is 524,288 tokens; the others' is not stated. `muse-image-1.0`
 writes images, `muse-voice-transcribe-1.0` transcribes, and `sam-3.1` answers on Responses only.
+`muse-video-2.0` and `muse-image-2.0` were announced 2026-12-16 (the newsroom post, the `muse-video`,
+`muse-image`, `models`, and `pricing-rate-limits` pages, and the videos and images API reference,
+read 2026-12-18); neither page labels them a preview.
 `GET /v1/models` lists `{id, object, created, owned_by}` newest first, which the catalog reads.
 
 *What the preset reaches.*
@@ -1798,6 +1955,37 @@ writes images, `muse-voice-transcribe-1.0` transcribes, and `sam-3.1` answers on
   sends `stream: true` without `partial_images` and reads the `image_generation.completed` and
   `image_edit.completed` events, by the `type` in the data or the name on the `event:` line.
   `usage` is not read into `NFKOutputUsage`.
+  - `muse-image-2.0` (2026-12-16) takes the same endpoints with `size` as an exact `WxH` (aspect 1:4 to
+    4:1, 262,144 to 4,608,000 pixels; an out-of-range size answers 400 naming the nearest) or `auto`,
+    `n` 1 to 10, and 1 to 10 input images named `@Image1` onward in the prompt. It answers 400 to
+    `stream: true`, any `temperature`, `tool_enablement: true`, and `response_format: url`, so a caller
+    leaves `streams` off for it; the style passes what it is given. It has no Responses or chat route,
+    no mask, and no `reasoning_strength`. $0.01 an image, the Muse Image 1 rate. It is covered by zero
+    data retention.
+- Video (`NFKRemoteVideoAPIStyleMeta`, `muse-video-2.0`, 2026-12-18). `POST /v1/videos` takes JSON
+  only (the OpenAI SDK's multipart form is refused); `GET /v1/videos/{id}` polls; `GET
+  /v1/videos/{id}/content` downloads the MP4 (H.264 at 24 fps with an AAC track); `GET /v1/videos`
+  lists newest first. No delete, no webhook, and no stream are documented. The job reports `status`
+  `queued`, `in_progress`, `completed`, or `failed`, `progress` 0 until the end and then 100, `seconds`
+  as a string, `size`, and `error {code, message, retryable, block_reasons}`; a render takes one to four
+  minutes and the docs say to poll every 10 to 20 s. A finished clip is kept 30 days.
+  - Fields: `model`, `prompt` (up to 32,000 characters; media are named `@Image1`, `@Video1`,
+    `@Audio1`), `duration` (whole seconds 4 to 30, default 10, or `auto`), `resolution` (`720p` only),
+    `ratio` (`16:9`, `4:3`, `1:1`, `3:4`, `9:16`, `21:9`, or `auto`; at 720p these are 1280x720,
+    960x720, 720x720, 720x960, 720x1280, and 1680x720), `reference_images` (up to 20, each `image_url`
+    or `file_id`), `reference_videos` (up to 5, each `video_url`, `file_id`, or `video_id`; 24 fps, at
+    least 4 s), `reference_audios` (up to 5), `previous_video` (one clip to continue from its last
+    frame), `moderation` (`low` or `auto`), and `safety_identifier`. A URL field also takes a base64
+    `data:` URL. No seed, sample count, audio switch, last frame, or negative prompt is documented.
+  - The style sends `model`, `prompt`, `duration`, `resolution` (named, or the size's short side), and
+    `ratio` (named, or the size reduced; 1680x720 reduces to 7:3 and goes as `21:9`). `NFKInputImage`
+    leads `reference_images`, followed by `NFKInputImages`, each a PNG data URL. An extension sends the
+    source as `previous_video` and an edit as the one `reference_videos` entry: `{video_id}` for
+    `NFKParameterSourceVideoIdentifier`, otherwise `{video_url}` with a hosted clip's URL or a local
+    file inline. An edit or extension with neither fails before the submit. Other parameters go by
+    name. The clip is fetched from `/content` with the key; the job's `data.url` is not read.
+  - $0.08 a second generated and $0.08 a second of input video; reference images and the audio track
+    are included. Not covered by zero data retention. No rate limit is listed for it.
 
 - The streamed transcript (`streams` on `NFKRemoteTranscriptionAPIStyleMeta`). `Accept:
   text/event-stream` on the same request returns `ServerMessage` events; the request part has no

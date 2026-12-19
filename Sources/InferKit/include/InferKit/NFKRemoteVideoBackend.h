@@ -30,6 +30,9 @@ NS_ASSUME_NONNULL_BEGIN
 				references under media, and the clip at outputs.video_url.
 	@constant   NFKRemoteVideoAPIStyleOpenRouter OpenRouter's /videos: a job to poll and the clips at
 				unsigned_urls; edits and extensions take the earlier job's identifier.
+	@constant   NFKRemoteVideoAPIStyleMeta Meta's videos API: a JSON POST /videos with reference
+				images, previous_video to continue a clip, and reference_videos to edit one; poll
+				/videos/{id} and download /videos/{id}/content.
 */
 typedef NS_ENUM(NSInteger, NFKRemoteVideoAPIStyle) {
 	NFKRemoteVideoAPIStyleOpenAI = 0,
@@ -38,6 +41,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteVideoAPIStyle) {
 	NFKRemoteVideoAPIStyleXAI,
 	NFKRemoteVideoAPIStyleTogether,
 	NFKRemoteVideoAPIStyleOpenRouter,
+	NFKRemoteVideoAPIStyleMeta,
 };
 
 /*!
@@ -88,7 +92,7 @@ typedef NS_ENUM(NSInteger, NFKRemoteVideoAPIStyle) {
 	@abstract   A backend for the provider's video service in its default style, or nil for a
 				provider that serves none.
 	@discussion gemini → NFKRemoteVideoAPIStyleGeminiSoraCompatible; openai →
-				NFKRemoteVideoAPIStyleOpenAI; xai, together, and openrouter → their own styles.
+				NFKRemoteVideoAPIStyleOpenAI; xai, together, openrouter, and meta → their own styles.
 				Every other preset returns nil.
 */
 + (nullable instancetype)backendForProvider:(NFKRemoteProvider *)provider

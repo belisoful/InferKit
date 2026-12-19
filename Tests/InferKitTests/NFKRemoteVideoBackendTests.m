@@ -203,7 +203,8 @@
 														@"gemini": @"https://generativelanguage.googleapis.com/v1beta/openai/videos",
 														@"xai": @"https://api.x.ai/v1/videos/generations",
 														@"together": @"https://api.together.xyz/v2/videos",
-														@"openrouter": @"https://openrouter.ai/api/v1/videos" };
+														@"openrouter": @"https://openrouter.ai/api/v1/videos",
+													@"meta": @"https://api.meta.ai/v1/videos" };
 	for (NSString *identifier in expected) {
 		NFKRemoteVideoBackend *backend = [NFKRemoteVideoBackend backendForProvider:[NFKRemoteProvider providerWithIdentifier:identifier]
 																			apiKey:@"k" modelName:@"m"];
@@ -465,6 +466,76 @@
 	XCTAssertEqualObjects(router.downloadRequest.URL.absoluteString, @"https://openrouter.ai/api/v1/videos/gen-vid-1/content?index=0");
 	XCTAssertEqualObjects(router.downloadRequest.allHTTPHeaderFields[@"Authorization"], @"Bearer k");
 	CGImageRelease(first);
+}
+
+// Meta: a JSON submit, the first frame leading the reference images, and the clip at /content.
+- (void)testMetaSendsReferenceImagesAndARatioAndDownloadsTheContent
+{
+	NFKStubVideoBackend *meta = [self stubForProvider:NFKRemoteProvider.meta style:NFKRemoteVideoAPIStyleMeta model:@"muse-video-2.0"];
+	meta.stagedJSON = [@[ @{ @"type": @"video", @"id": @"vid_1", @"object": @"video", @"status": @"queued", @"progress": @0 },
+						  @{ @"id": @"vid_1", @"status": @"in_progress", @"progress": @0 },
+						  @{ @"id": @"vid_1", @"status": @"completed", @"progress": @100, @"seconds": @"10", @"size": @"1680x720" } ] mutableCopy];
+	CGImageRef first = [self newSquare];
+	CGImageRef reference = [self newSquare];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"@Image1 walks into @Image2",
+																			  NFKInputImage: (__bridge id)first,
+																			  NFKInputImages: @[ (__bridge id)reference ] }
+																parameters:@{ NFKParameterWidth: @1680, NFKParameterHeight: @720,
+																			  NFKParameterDurationSeconds: @10, NFKParameterSeed: @3,
+																			  @"moderation": @"low" }
+															outputModality:NFKModalityVideo];
+	NSError *error = nil;
+	NFKInferenceResult *result = [meta runInferenceForRequest:request error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	NSURLRequest *submit = meta.jsonRequests.firstObject;
+	XCTAssertEqualObjects(submit.URL.absoluteString, @"https://api.meta.ai/v1/videos");
+	XCTAssertEqualObjects([submit valueForHTTPHeaderField:@"Content-Type"], @"application/json", @"the service refuses a multipart submit");
+	NSDictionary *body = [self bodyOf:submit];
+	XCTAssertEqualObjects(body[@"model"], @"muse-video-2.0");
+	XCTAssertEqualObjects(body[@"duration"], @10);
+	XCTAssertEqualObjects(body[@"resolution"], @"720p");
+	XCTAssertEqualObjects(body[@"ratio"], @"21:9", @"Meta's 21:9 output is 1680x720");
+	XCTAssertEqualObjects(body[@"moderation"], @"low");
+	XCTAssertNil(body[@"seed"], @"Meta takes no seed");
+	NSArray *references = body[@"reference_images"];
+	XCTAssertEqual(references.count, 2u, @"the first frame, then the references");
+	XCTAssertTrue([references.firstObject[@"image_url"] hasPrefix:@"data:image/png;base64,"]);
+	XCTAssertEqualObjects(meta.jsonRequests[1].URL.absoluteString, @"https://api.meta.ai/v1/videos/vid_1");
+	XCTAssertEqualObjects(meta.downloadRequest.URL.absoluteString, @"https://api.meta.ai/v1/videos/vid_1/content");
+	XCTAssertEqualObjects(meta.downloadRequest.allHTTPHeaderFields[@"Authorization"], @"Bearer k");
+	XCTAssertNotNil([result outputForKey:NFKOutputVideo]);
+	CGImageRelease(first);
+	CGImageRelease(reference);
+}
+
+- (void)testMetaContinuesAClipByItsIdAndEditsAHostedClip
+{
+	NFKStubVideoBackend *meta = [self stubForProvider:NFKRemoteProvider.meta style:NFKRemoteVideoAPIStyleMeta model:@"muse-video-2.0"];
+	meta.stagedJSON = [@[ @{ @"id": @"vid_2", @"status": @"completed" } ] mutableCopy];
+	[meta runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"keep going" }
+															 parameters:@{ NFKParameterVideoOperation: NFKVideoOperationExtend,
+																		   NFKParameterSourceVideoIdentifier: @"vid_1" }] error:NULL];
+	NSDictionary *body = [self bodyOf:meta.jsonRequests.firstObject];
+	XCTAssertEqualObjects(meta.jsonRequests.firstObject.URL.absoluteString, @"https://api.meta.ai/v1/videos", @"one path for every operation");
+	XCTAssertEqualObjects(body[@"previous_video"], (@{ @"video_id": @"vid_1" }));
+	XCTAssertNil(body[@"reference_videos"]);
+
+	meta.jsonRequests = nil;
+	meta.stagedJSON = [@[ @{ @"id": @"vid_3", @"status": @"completed" } ] mutableCopy];
+	NFKVideoAsset *hosted = [NFKVideoAsset videoAssetWithFileURL:[NSURL URLWithString:@"https://example.com/clip.mp4"]];
+	[meta runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"make @Video1 night", NFKInputVideo: hosted }
+															 parameters:@{ NFKParameterVideoOperation: NFKVideoOperationEdit }] error:NULL];
+	body = [self bodyOf:meta.jsonRequests.firstObject];
+	XCTAssertEqualObjects(body[@"reference_videos"], (@[ @{ @"video_url": @"https://example.com/clip.mp4" } ]));
+	XCTAssertNil(body[@"previous_video"]);
+
+	meta.jsonRequests = nil;
+	NSError *error = nil;
+	NFKInferenceRequest *edit = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }
+															parameters:@{ NFKParameterVideoOperation: NFKVideoOperationEdit }];
+	XCTAssertNil([meta runInferenceForRequest:edit error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported, @"an edit needs a clip");
+	XCTAssertEqual(meta.jsonRequests.count, 0u, @"refused before the submit");
 }
 
 - (void)testOpenAIEditsAndExtendsByTheJobsIdentifier

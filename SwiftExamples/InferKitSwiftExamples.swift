@@ -1091,6 +1091,8 @@ final class InferKitSwiftExamples: XCTestCase {
         let director = NFKRemoteVideoBackend(for: .googleGemini, apiKey: "AIza…", modelName: "veo-3.1-generate-preview")
         XCTAssertEqual(director?.submitURL?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/openai/videos")
         XCTAssertEqual(director?.apiStyle, .geminiSoraCompatible)
+        let muse = NFKRemoteVideoBackend(for: .meta, apiKey: "LLM_…", modelName: "muse-video-2.0")
+        XCTAssertEqual(muse?.apiStyle, .meta)
         let veo = NFKRemoteVideoBackend(for: .googleGemini, apiStyle: .geminiVeo, apiKey: "AIza…", modelName: "veo-3.1-generate-preview")
         XCTAssertEqual(veo?.submitURL?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/models")
         let ranker = NFKRemoteReranker(for: .together, apiKey: "k", modelName: "Salesforce/Llama-Rank-V1")

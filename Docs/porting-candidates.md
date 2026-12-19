@@ -267,6 +267,7 @@ Notes:
 | Model | Vendor | License | Status |
 |-------|--------|---------|--------|
 | **DeepSeek V4.1 Flash** — SHIPPED (`NFKMLXDeepSeek`) | DeepSeek | MIT | The decoder, image tower, aligner, and DSpark draft stack match the release's own `inference/model.py`, bit-exact in bf16. Experts and n-gram tables page. The full released weights (510.3 GB) are not in the model store, and the release is held structurally, not run |
+| **Mistral 5 Nano / Flash (preview)** — CANDIDATE | Mistral AI with NVIDIA | Mistral Ecosystem Open-Weight 5 License (`license: other`, a modified MIT), not gated | `mistralai/NemoChonk-Nano-95B-A7B-Preview` (95.2B, 6.7B active, 63.3 GB) and `mistralai/NemoChonk-Flash-422B-A24B-Preview` (422.1B, 24.1B active, 258.3 GB), released 2026-12-16 in Mistral's native layout (`params.json`, `consolidated-*.safetensors`, `tekken.json`; no `config.json`). Nano: 72 layers, width 3072, 16 heads over one key-value head of 256, 512 routed experts top-10 plus one shared expert through a 768-wide latent, squared-ReLU, `dsa` (top-2048, fp8 indexer), `gdp`, and a `hybrid_layer_pattern`, a 30-layer vision tower (patch 14, image 1540), a 3-deep multi-token-prediction head, vocabulary 262,144, context 1,048,576. Routed experts are MXFP4; Nano's other weights are fp8 e4m3. No `transformers` or vLLM reference is named yet, and the `dsa`, `gdp`, and layer-pattern fields are undefined on the pages read 2026-12-18 |
 | **Qwen3.8-Flash-Next** — SHIPPED (`NFKMLXQwen4Exp`) | Alibaba Qwen | other | The `qwen4_exp` architecture at reference parity on a tiny oracle; the 180B release is held structurally |
 | **FLUX.2 [dev]** — PARTIAL (`NFKMLXFlux2`) | Black Forest Labs | FLUX Non-Commercial, gated | [klein] 4B runs end to end at released-weight parity. [dev] needs Mistral-Small 3 as its text encoder and a 60 GB bf16 transformer, which exceeds a 32 GB machine |
 | **LTX-2.5** — SHIPPED (`NFKMLXLTX2Generator`, `ltx-2.5`, `ltx-2.5-full`) | Lightricks | LTX-2.x Community License, gated | End to end with LTX-2.3: every stage at reference parity, the distilled transformer's sigma schedule and unguided defaults, the SFT `transformer_full/` guided over the dynamically shifted schedule, the duration head and the prompt enhancer on their released weights, and LoRA / QLoRA fine-tuning against Lightricks' trainer with both autoencoders' encoders. Not built here: the diffusion decoder and the latent upsamplers |
@@ -275,6 +276,15 @@ Notes:
 
 Notes:
 
+- DeepSeek released `deepseek-ai/DeepSeek-V4.1-Flash-1214` on 2026-12-14 (sha `1589ebaa`, MIT), the
+  checkpoint behind the API's `deepseek-flash` from that date, after `-1017` on 2026-11-10. Both keep the
+  original's `deepseek_v41` config and parameter counts (763,205,315,794), so the shipped loader and its
+  structural check apply. The chat template changed: `reasoning_effort` maps through an `effort_map`
+  (`none`/`medium`/`high`/`xhigh` 75, `minimal`/`low` 50, `max` 100), `thinking` and `enable_thinking`
+  are aliases, tool names may carry a `ns::` namespace, task tokens (`<｜action｜>`, `<｜query｜>`,
+  `<｜read_url｜>`) appear, and tool results render through a `content_blocks` branch. The backend reads
+  each release's own `chat_template.jinja`. Neither `-1017` nor `-1214` is in the catalog or the
+  download factories' release list yet (checked 2026-12-18 against the Hugging Face detail endpoint).
 - The survey described DeepSeek V4.1 Flash as a 552B causal encoder-decoder. The release is a 763B
   decoder that extends V4 with n-gram memory, a vision tower, and DSpark speculation. V4 Flash and V4
   Pro, including the Pro 0813 draft stack, were brought to the same release-code parity alongside it.

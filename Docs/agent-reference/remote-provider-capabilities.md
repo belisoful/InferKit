@@ -36,7 +36,10 @@ misshapes part of it), **gap** (nothing reaches it).
 | text → embedding | `/embeddings` | covered |
 | text + image → video | `/videos` | covered; shuts down 2026-09-24 |
 | speech ↔ speech, realtime transcription, realtime translation | `wss …/v1/realtime`, `…/realtime/translations` | covered (`NFKRealtimeSession`) |
-| full-duplex voice | `/v1/live/sessions` (WebRTC SDP) | gap; WebRTC is outside the core's dependency rule |
+| full-duplex voice, audio and text (`gpt-live-1.2`) | `wss …/v1/live/sessions` (`session.start`, `session.*` events; documented 2026-12-18) | gap (2026-12-18): a protocol `NFKRealtimeSession` does not speak yet |
+| full-duplex voice with video (`gpt-live-1.2`) | `/v1/live/sessions` (WebRTC SDP, an H.264 video track) | gap; WebRTC is outside the core's dependency rule |
+| video + text → text through the service's video reader (`gpt-6.3-astra`) | `/responses`, `video_read` tool + `input_video_reference` part | partial (2026-12-18): the tool goes by wire shape and `video_read_call` items reach `NFKOutputServerToolResults`; a video `NFKRemoteFile` goes as `input_file`, and the `_call_output` items are not read |
+| persistent reasoning to a 24-hour deadline (`gpt-6.3-astra`, beta) | `/responses`, `reasoning.experimental.persistent`, `clock` tool, background | partial (2026-12-18): the fields pass by name and `runsInBackground` polls; the timing items are not read |
 | batches of chat, Responses, embedding, completion, moderation, and image (generate; edit as JSON) requests | `/v1/files` (`purpose: batch`) + `/v1/batches` | covered (`NFKRemoteBatch`, OpenAI style, 2026-10-23; images 2026-10-24); no video batch, since `/v1/videos` answers 404 (the Videos API was removed 2026-09-24) |
 
 ### Anthropic (`anthropic`)
@@ -63,7 +66,7 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 |---|---|---|
 | text + image + audio + video + PDF → text, tools, structured output | Interactions / OpenAI-layer chat | covered (`NFKGeminiInteractionsBackend`) |
 | text + image + audio + video + PDF → text, tools, thinking, structured output, grounding | `/v1beta/models/{id}:generateContent` | covered (`NFKGeminiGenerateContentBackend`) |
-| long decode to 1M output tokens (`gemini-4-argon`, `-carbon`, `-hydrogen`, `-neon`) | Interactions background hops; generateContent `continuationToken` | covered (both backends, 2026-10-13) |
+| long decode to 1M output tokens (`gemini-4-argon`, `-carbon`, `-hydrogen`, `-neon`, `gemini-helium`) | Interactions background hops; generateContent `continuationToken` | covered (both backends, 2026-10-13) |
 | text + image + audio + video + PDF → typed decisions (noul, choice, score) | `/v1beta/decisions` (`gemini-decision-1`, Beta, 2026-11-11) | covered (`NFKGeminiDecisionsBackend`, 2026-11-18) |
 | text → cited report (Deep Research agents) | Interactions `agent` + `agent_config {type: deep-research}` | covered (`agentName`, 2026-10-13) |
 | text + image → code and files in a hosted sandbox (Antigravity agent; e.g. a CAD script and its STL) | Interactions `agent` + `environment`; `/v1beta/environments` files | covered (`agentName`, `NFKGeminiEnvironmentStore`, 2026-10-13) |
@@ -77,6 +80,7 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 | voice editing of a text by spoken instructions | `transcription_config.mode {type: smart, source_text}` on `gemini-3.5-transcribe`; `inputAudioTranscription {mode: SMART, sourceText}` on `-transcribe-live` (2026-11-17) | covered for `gemini-3.5-transcribe` (Interactions, `source_text` parameter, 2026-11-18); the Live model by `extraConfiguration`, with no session support |
 | audio → text with diarization and word times | Interactions `transcription_config` (`gemini-3.5-transcribe`) | covered (Interactions) |
 | text (+ images) → music | Interactions (`lyria-3.5`, `lyria-3-*`) | covered |
+| text + instrumental audio → music, stem and section edits (`lyria-4`, 2026-12-15) | Interactions with `previous_interaction_id`; generateContent | covered by model name (2026-12-18); unverified live |
 | text + image + video + audio → video, video editing | Interactions (`gemini-omni-1.2-flash`; 1.1 routes to it from 2026-12-03) | covered (Interactions, background); Google names Omni the default video model over Veo |
 | text + images → video | Veo `predictLongRunning` / OpenAI-layer `videos` | covered (`NFKRemoteVideoBackend`) |
 | text + image + audio + video + PDF → embedding | `:embedContent` (`gemini-embedding-2`) | covered (native `embedContent`, the preset's default) |
@@ -84,6 +88,7 @@ The Interactions API (`POST /v1beta/interactions`, GA 2026-06) is Google's recom
 | live speech ↔ speech | Live `BidiGenerateContent` WebSocket | covered (`NFKRealtimeSession`; live video input by `appendVideoFrame:mimeType:`) |
 | live music | `BidiGenerateMusic` WebSocket (`lyria-realtime-exp`) | shut down 2026-12-15 with no successor; the style is kept and has no default model |
 | live speech → speech with background reasoning (`gemini-4-live` at a `thinkingLevel`, `gemini-3.8-live-extended-thinking`) | Live, `interactionStatus` | covered (2026-10-13; `gemini-4-live` 2026-12-04) |
+| full-duplex speech and 1 fps video → speech (`gemini-live-duplex-1`, 2026-12-16) | Live Interactions: `POST /v1beta/interactions`, then `wss …/v1beta/interactions/live` (`event_type` messages) or `:webrtc` | gap (2026-12-18): `BidiGenerateContent` does not serve it, and `NFKRealtimeSession` does not speak the Live Interactions protocol |
 | live speech → translated speech, live speech → text | Live (`gemini-4-live-translate`, `gemini-3.5-live-translate-preview`, `gemini-3.5-transcribe-live`) | covered (2026-10-13) |
 | live camera or screen frames → unprompted speech (`gemini-4-live` proactive video) | Live `proactivity {proactiveVideo}`, `realtimeInput.video` | covered (2026-12-04): `extraConfiguration` and `appendVideoFrame:mimeType:`; unverified live |
 | instructions and tools changed in an open session (`gemini-4-live`) | Live `contextUpdate` | covered (2026-12-04): `updateInstructions:tools:`; unverified live |
@@ -278,7 +283,9 @@ Meta's Model API at `https://api.meta.ai/v1`, added 2026-11-18 with Muse Ember's
 | token count | `/messages/count_tokens` | covered (`-[NFKAnthropicBackend tokenCountForRequest:error:]`); `NFKRemoteTokenCounter` does not reach it |
 | text + image + video + PDF → text, tools, reasoning effort, structured output (Anthropic format) | `/messages` | covered (`NFKAnthropicBackend`, Bearer key, 2026-11-18); stop sequences applied to the reply; a video goes whole as the route's `video` block |
 | image or video → boxes and masks (`sam-3.1`) | `/responses` | gap (the reply is text) |
-| batches, video | `/batches`, `/videos` | registered by probe, undocumented |
+| text + reference images, video, and audio → video, continuation, edit (`muse-video-2.0`, 2026-12-16) | `/videos`, `/videos/{id}`, `/videos/{id}/content` | covered (`NFKRemoteVideoAPIStyleMeta`, 2026-12-18); reference audio goes by name; unverified live |
+| text + up to 10 images → image (`muse-image-2.0`, 2026-12-16) | `/images/generations`, `/images/edits` | covered (`NFKRemoteImageAPIStyleMeta`); no streaming on this model; unverified live |
+| batches | `/batches` | registered by probe, undocumented |
 
 ### Perplexity (`perplexity`)
 
@@ -356,7 +363,9 @@ registered, so what a mode does depends on that backend.
   needs a media stack the core does not take as a dependency. Revisit if a repository issue asks for
   it; until then the WebSocket realtime styles in `NFKRealtimeSession` are the live-voice path.
   `gpt-live-1.1` (read 2026-12-04) is served on the same route alone, and its standby rate applies to
-  WebRTC sessions.
+  WebRTC sessions. On 2026-12-18 the live guides document a WebSocket at
+  `wss://api.openai.com/v1/live/sessions` for `gpt-live-1.2`, audio and text only, which needs no media
+  stack; it is the open gap above. Video stays WebRTC-only.
 
 - **Together's code interpreter (`/tci/execute`): not implemented (decided 2026-09-22).** It runs code
   in a hosted sandbox rather than a model; the code execution that matters rides the service-run tools,

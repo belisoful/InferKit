@@ -95,7 +95,8 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 													  @"gemini": @(NFKRemoteVideoAPIStyleGeminiSoraCompatible),
 													  @"xai": @(NFKRemoteVideoAPIStyleXAI),
 													  @"together": @(NFKRemoteVideoAPIStyleTogether),
-													  @"openrouter": @(NFKRemoteVideoAPIStyleOpenRouter) };
+													  @"openrouter": @(NFKRemoteVideoAPIStyleOpenRouter),
+													  @"meta": @(NFKRemoteVideoAPIStyleMeta) };
 	return styles[provider.identifier];
 }
 
@@ -117,6 +118,8 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 			return [identifier isEqualToString:@"together"] ? [versionRoot URLByAppendingPathComponent:@"v2/videos"] : nil;
 		case NFKRemoteVideoAPIStyleOpenRouter:
 			return [identifier isEqualToString:@"openrouter"] ? [provider URLForPath:@"videos"] : nil;
+		case NFKRemoteVideoAPIStyleMeta:
+			return [identifier isEqualToString:@"meta"] ? [provider URLForPath:@"videos"] : nil;
 	}
 	return nil;
 }
@@ -190,6 +193,9 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 				? nil : @"xAI edits and extends the clip under NFKInputVideo";
 		case NFKRemoteVideoAPIStyleTogether:
 			return sourceURL != nil ? nil : @"Together reads the source clip from a URL: NFKInputVideo must be a hosted clip";
+		case NFKRemoteVideoAPIStyleMeta:
+			return [self metaSourceVideoForRequest:request] != nil
+				? nil : @"Meta edits and continues the clip under NFKInputVideo or the video named by NFKParameterSourceVideoIdentifier";
 	}
 	return nil;
 }
@@ -329,6 +335,8 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 			return [self togetherBodyForRequest:request];
 		case NFKRemoteVideoAPIStyleOpenRouter:
 			return [self openRouterBodyForRequest:request];
+		case NFKRemoteVideoAPIStyleMeta:
+			return [self metaBodyForRequest:request];
 	}
 	return @{};
 }
@@ -582,6 +590,55 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 	return body;
 }
 
+// Meta has no first-frame field: the first frame leads the reference images, which a prompt names as
+// @Image1 onward. A clip to continue is previous_video; a clip to edit is a reference video.
+- (NSDictionary<NSString *, id> *)metaBodyForRequest:(NFKInferenceRequest *)request
+{
+	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
+	if (self.modelName.length > 0) {
+		body[@"model"] = self.modelName;
+	}
+	body[@"prompt"] = request.prompt ?: @"";
+	body[@"duration"] = [self numberForKey:NFKParameterDurationSeconds request:request];
+	body[@"resolution"] = [self resolutionForRequest:request];
+	NSString *ratio = [self aspectRatioForRequest:request];
+	// Meta names its 1680x720 output 21:9, a size that reduces to 7:3.
+	body[@"ratio"] = [ratio isEqualToString:@"7:3"] ? @"21:9" : ratio;
+	NSMutableArray<NSData *> *images = [NSMutableArray array];
+	NSData *first = [self PNGForInputKey:NFKInputImage request:request];
+	if (first != nil) {
+		[images addObject:first];
+	}
+	[images addObjectsFromArray:[self referencePNGsForRequest:request]];
+	NSMutableArray *references = [NSMutableArray array];
+	for (NSData *png in images) {
+		[references addObject:@{ @"image_url": NFKRemoteVideoImageDataURI(png) }];
+	}
+	if (references.count > 0) {
+		body[@"reference_images"] = references;
+	}
+	NSString *operation = [self operationForRequest:request];
+	NSDictionary *source = [self metaSourceVideoForRequest:request];
+	if ([operation isEqualToString:NFKVideoOperationExtend] && source != nil) {
+		body[@"previous_video"] = source;
+	} else if ([operation isEqualToString:NFKVideoOperationEdit] && source != nil) {
+		body[@"reference_videos"] = @[ source ];
+	}
+	[self addUnmappedParametersOfRequest:request to:body];
+	return body;
+}
+
+// A video the service made goes by its id; any other clip by its URL, a local file inline.
+- (nullable NSDictionary<NSString *, NSString *> *)metaSourceVideoForRequest:(NFKInferenceRequest *)request
+{
+	NSString *identifier = [self sourceIdentifierForRequest:request];
+	if (identifier != nil) {
+		return @{ @"video_id": identifier };
+	}
+	NSString *url = [self sourceVideoURLStringForRequest:request allowingInlineData:YES];
+	return url != nil ? @{ @"video_url": url } : nil;
+}
+
 #pragma mark Submit requests
 
 - (NSURLRequest *)submitRequestForRequest:(NFKInferenceRequest *)request
@@ -601,6 +658,7 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 									 body:[self xAIBodyForRequest:request]];
 		case NFKRemoteVideoAPIStyleTogether:
 		case NFKRemoteVideoAPIStyleOpenRouter:
+		case NFKRemoteVideoAPIStyleMeta:
 			return [self JSONRequestToURL:self.submitURL body:[self submitBodyForRequest:request]];
 	}
 	return [self JSONRequestToURL:self.submitURL body:[self submitBodyForRequest:request]];
@@ -795,7 +853,8 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 {
 	NSMutableArray<NSString *> *locations = [NSMutableArray array];
 	switch (self.apiStyle) {
-		case NFKRemoteVideoAPIStyleOpenAI: {
+		case NFKRemoteVideoAPIStyleOpenAI:
+		case NFKRemoteVideoAPIStyleMeta: {
 			NSString *identifier = [self jobIdentifierFromResponse:response];
 			if (identifier.length > 0) {
 				NSURL *content = [[self.submitURL URLByAppendingPathComponent:identifier] URLByAppendingPathComponent:@"content"];
