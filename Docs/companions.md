@@ -732,6 +732,16 @@ models.
   `TableTransformerForObjectDetection` on the released weights. Retargets to your own document classes on
   the device with the authors' DETR objective: `network(directoryURL:labels:)`, `fineTune`, then
   `save(_:toDirectoryURL:release:)`, which the same factory loads.
+- **`NFKMLXGroundingDINO`** — open-vocabulary detection under Apache-2.0 (Grounding DINO, IDEA
+  Research; `NFKMLXGroundingDINOVariant` `.tiny` / `.base`): a Swin backbone and a BERT text tower fused
+  by a six-layer encoder, then a two-stage decoder that boxes what each phrase names. A request carries
+  the image and a list of phrases under `NFKInputPrompt`; each phrase runs as the zero-shot pipeline runs
+  it, and the boxes above `NFKMLXGroundingDINOParameterKey.boxThreshold` arrive under
+  `NFKOutputDetections` with the phrase as their label. `backend(directoryURL:)` reads the release's
+  `config.json`; the download factory fetches either release. Both releases are at reference parity
+  against transformers' `GroundingDinoForObjectDetection`. Fine-tunes on the device against transformers'
+  current objective: `model(directoryURL:weightsURL:)`, `fineTune`, then `save(to:)`, which
+  `backend(directoryURL:weightsURL:)` loads.
 - **`NFKMLXRetinaFace`** — real face detection with five-point landmarks (mobile0.25, the detector the
   CodeFormer reference pipeline uses); `retinaface-mobile025`. `NFKMLXPhotoFaceBackend` restores every
   face in a photograph through `NFKMLXFaceAlignment` (RetinaFace or a weight-free Vision detector) and

@@ -3245,6 +3245,122 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         XCTAssertGreaterThan(meanError, 4, "MLX's GPU error function reads high where its expm1f reduces by ln 2's high part")
     }
 
+    private func float32Digest(_ y: MLXArray) -> String {
+        SHA256.hash(data: y.asType(.float32).asArray(Float.self).withUnsafeBufferPointer { Data(buffer: $0) })
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    // torch's float32 `sin` and `cos`, Sleef's `sinf` and `cosf`, at x = (i − 4096)/64 and (i − 4096)/1024 for i in
+    // 0..<8192, against the SHA-256 of torch's output. MLX's GPU `sin` and `cos` round apart from torch's.
+    func testReferenceArithmeticComputesTorchsSineAndCosine() throws {
+        try requireMLXRuntime()
+        let cases: [(Float, String, String)] = [
+            (64, "e2868db6717f3314d0b55f9eb313dd9203c9629e87f73e284ad8e0e2d6feeba3", "1ceb3d726cd164733a5cf302f790ec46700802cc6687846aa6b22ac245d25184"),
+            (1024, "96b04b16af7c9408bb6fe827bcc2d6e0f2983717b0b628b761f811dab9166cdd", "3dbd3df439537e4ae4011550173f7b7be72755c602bc9a22e20d746a719c8de7"),
+        ]
+        for (scale, sines, cosines) in cases {
+            let x = MLXArray((0 ..< 8192).map { Float($0 - 4096) / scale })
+            XCTAssertEqual(float32Digest(NFKReferenceRounding.torchSinusoid(x, sine: true)), sines, "sin x / \(scale)")
+            XCTAssertEqual(float32Digest(NFKReferenceRounding.torchSinusoid(x, sine: false)), cosines, "cos x / \(scale)")
+            XCTAssertNotEqual(float32Digest(sin(x)), sines, "x / \(scale): the grid tells MLX's sin from torch's")
+        }
+    }
+
+    // torch's float32 `log`, Sleef's `logf`, at x = (i + 1)/64 and (i + 1)/8192 for i in 0..<8192, against the
+    // SHA-256 of torch's output, and at its edges.
+    func testReferenceArithmeticComputesTorchsLog() throws {
+        try requireMLXRuntime()
+        for (scale, expected) in [(Float(64), "65da086442d37c70d64f36d1c8077936f19e1a71cd0e972a5768cae187f1e802"), (8192, "fd2bb6e4738ad2d9a7d6cdde2ffeaec4dc1e395c841b3324f37e7d8db46632c6")] {
+            let x = MLXArray((0 ..< 8192).map { Float($0 + 1) / scale })
+            XCTAssertEqual(float32Digest(NFKReferenceRounding.torchLog(x)), expected, "x / \(scale)")
+        }
+        let subnormal = Float.leastNormalMagnitude / 1024
+        let edges = NFKReferenceRounding.torchLog(MLXArray([0, Float.infinity, 1, subnormal])).asArray(Float.self)
+        XCTAssertEqual(Array(edges[0 ..< 3]), [-.infinity, .infinity, 0])
+        XCTAssertEqual(edges[3], Float(log(Double(subnormal))), accuracy: 1e-4)
+        XCTAssertTrue(NFKReferenceRounding.torchLog(MLXArray([-1] as [Float])).item(Float.self).isNaN)
+    }
+
+    // torch's float32 `sigmoid`, `1 / (1 + exp(0 − x))` with Sleef's `expf`, at x = (i − 4096)/256 for i in
+    // 0..<8192, against the SHA-256 of torch's output. MLX's `sigmoid` rounds apart from torch's.
+    func testReferenceArithmeticComputesTorchsSigmoid() throws {
+        try requireMLXRuntime()
+        let x = MLXArray((0 ..< 8192).map { Float($0 - 4096) / 256 })
+        let expected = "a55a4642ba64335671a1ebcbc96e668d2d0de022abf85595c0769c8d5a5ee428"
+        XCTAssertEqual(float32Digest(NFKReferenceRounding.torchSigmoid(x)), expected)
+        XCTAssertNotEqual(float32Digest(sigmoid(x)), expected, "the grid tells MLX's sigmoid from torch's")
+    }
+
+    // torch's float32 power, Sleef's `powf`, as transformers raises a sine embedding's frequencies:
+    // `temperature ** (2 · ⌊k / 2⌋ / features)`, against the SHA-256 of torch's table. The float64 power rounded
+    // once sets 6 of the 128 at temperature 20 one unit apart.
+    func testReferenceArithmeticComputesTorchsPower() {
+        let cases: [(Float, Int, String)] = [
+            (20, 128, "d636d423be34ec059894c17a4f45677ce0037a466443209f20c0be6558cf53fd"),
+            (10000, 128, "13ee1dd16e12260306b09a95bee057ca8b9ee4be7c90b484764e904f2268223c"),
+            (10000, 256, "052b078c3d35143b89100f837ce1d1e318b0d73982d76bc75b68e8868c3e9a1e"),
+        ]
+        for (temperature, features, expected) in cases {
+            let exponents = (0 ..< features).map { Float(2 * ($0 / 2)) / Float(features) }
+            let table = exponents.map { NFKReferenceRounding.torchPower(temperature, $0) }
+            let digest = SHA256.hash(data: table.withUnsafeBufferPointer { Data(buffer: $0) })
+                .map { String(format: "%02x", $0) }.joined()
+            XCTAssertEqual(digest, expected, "\(temperature), \(features) features")
+        }
+        let wide = (0 ..< 128).map { Float(pow(20.0, Double(2 * ($0 / 2)) / 128)) }
+        let torch = (0 ..< 128).map { NFKReferenceRounding.torchPower(20, Float(2 * ($0 / 2)) / 128) }
+        XCTAssertEqual(zip(wide, torch).filter { $0 != $1 }.count, 6, "the float64 power rounded once")
+    }
+
+    // torch's float32 `group_norm` over `[1, C, H, W]` with C 64, H 5, W 7 and C 256, H 13, W 13 in 32 groups, the
+    // input, weight, and bias exact formulas, against the SHA-256 of torch's output read channels last. torch forms
+    // each group's moments in one row pass, its `rstd` in float64, and the output as one fused multiply-add.
+    func testReferenceArithmeticComputesTorchsGroupNorm() throws {
+        try requireMLXRuntime()
+        let cases: [(Int, Int, Int, String)] = [
+            (64, 5, 7, "4d8e42375e2cab1bbdbfbc4ff2567a72b19639af0f3f47cfc2d8aeae9936f388"),
+            (256, 13, 13, "1f3bd886281bbe9b0bf363d13514dca658c9f8a2a3987315ad351467ca166d24"),
+        ]
+        for (channels, height, width, expected) in cases {
+            var values = [Float]()
+            for h in 0 ..< height {
+                for w in 0 ..< width {
+                    for c in 0 ..< channels {
+                        values.append(Float((c * 131 + h * 31 + w * 7) % 257 - 128) / 32)
+                    }
+                }
+            }
+            let x = MLXArray(values, [1, height, width, channels])
+            let weight = MLXArray((0 ..< channels).map { 1 + Float($0) / 64 })
+            let bias = MLXArray((0 ..< channels).map { Float($0) / 128 - 0.25 })
+            let y = NFKReferenceRounding.torchGroupNorm(x, groups: 32, weight: weight, bias: bias, eps: 1e-5)
+            XCTAssertEqual(float32Digest(y), expected, "C \(channels), \(height)×\(width)")
+            let norm = GroupNorm(groupCount: 32, dimensions: channels, eps: 1e-5, pytorchCompatible: true)
+            norm.update(parameters: ModuleParameters.unflattened(["weight": weight, "bias": bias]))
+            XCTAssertNotEqual(float32Digest(norm(x)), expected, "C \(channels): the case tells MLX's group norm from torch's")
+        }
+    }
+
+    func testTheGroundingKernelsTakeTheGradientsOfTheirOperations() throws {
+        try requireMLXRuntime()
+        let x = MLXArray((1 ..< 65).map { Float($0) / 16 })
+        func close(_ a: MLXArray, _ b: MLXArray) -> Bool { allClose(a, b, rtol: 1e-5, atol: 1e-6).item(Bool.self) }
+        XCTAssertTrue(close(grad({ NFKReferenceRounding.torchSinusoid($0, sine: true).sum() })(x), cos(x)))
+        XCTAssertTrue(close(grad({ NFKReferenceRounding.torchSinusoid($0, sine: false).sum() })(x), -sin(x)))
+        XCTAssertTrue(close(grad({ NFKReferenceRounding.torchLog($0).sum() })(x), 1 / x))
+        XCTAssertTrue(close(grad({ NFKReferenceRounding.torchSigmoid($0).sum() })(x),
+                            grad({ sigmoid($0).sum() })(x)))
+        MLXRandom.seed(9)
+        let features = MLXRandom.normal([1, 6, 5, 64]), probe = MLXRandom.normal([1, 6, 5, 64])
+        let weight = MLXRandom.normal([64]) * 0.2 + 1, bias = MLXRandom.normal([64]) * 0.1
+        let norm = GroupNorm(groupCount: 32, dimensions: 64, eps: 1e-5, pytorchCompatible: true)
+        norm.update(parameters: ModuleParameters.unflattened(["weight": weight, "bias": bias]))
+        let kernel = grad({ (NFKReferenceRounding.torchGroupNorm($0, groups: 32, weight: weight, bias: bias, eps: 1e-5)
+            * probe).sum() })(features)
+        XCTAssertTrue(allClose(kernel, grad({ (norm($0) * probe).sum() })(features), rtol: 1e-4, atol: 1e-5)
+            .item(Bool.self))
+    }
+
     // torch's `layer_norm` over float16, bf16, and float32 rows of 320, 1,001, and 7 (whole vectors, a
     // remainder, and a row narrower than a vector), and over rows without the affine at Wan's widths, each
     // input, weight, and bias an exact formula, against the SHA-256 of torch's output. A float32 row is read

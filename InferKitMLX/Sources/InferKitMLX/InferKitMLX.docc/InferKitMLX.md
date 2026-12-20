@@ -237,6 +237,9 @@ The figures have three limits:
 - ``NFKMLXTableTransformerSizing``
 - ``NFKMLXTableTransformerBackend``
 - ``NFKMLXTableTransformerProcessor``
+- ``NFKMLXGroundingDINO``
+- ``NFKMLXGroundingDINOVariant``
+- ``NFKMLXGroundingDINOParameterKey``
 - ``NFKMLXPose``
 - ``NFKMLXVitPose``
 - ``NFKMLXVitPoseBackend``
@@ -790,6 +793,15 @@ The figures have three limits:
 - ``NFKMLXTableTransformerNet``
 - ``NFKMLXTableTransformerObjective``
 - ``NFKMLXTableTransformerTrainable``
+- ``NFKMLXGroundingDINONet``
+- ``NFKMLXGroundingDINOConfiguration``
+- ``NFKMLXGroundingDINOImageFeatures``
+- ``NFKMLXGroundingDINOText``
+- ``NFKMLXGroundingDINOOutput``
+- ``NFKMLXGroundingDINOObjective``
+- ``NFKMLXGroundingDINOTarget``
+- ``NFKMLXGroundingDINOExample``
+- ``NFKMLXGroundingDINOTrainable``
 - ``NFKMLXTrOCRObjective``
 - ``NFKMLXTrOCRTrainable``
 - ``NFKMLXVJEPA2Net``

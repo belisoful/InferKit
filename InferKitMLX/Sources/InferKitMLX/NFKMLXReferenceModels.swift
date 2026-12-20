@@ -165,6 +165,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXTimesFM.register()
         NFKMLXSANAGenerator.register()
         NFKMLXSAM3.register()
+        NFKMLXGroundingDINO.register()
         NFKMLXFluxControlNetGenerator.register()
         NFKMLXSD3ControlNetGenerator.register()
         NFKMLXFastSpeech2.register()

@@ -204,9 +204,10 @@ final class NFKSwinPatchMerging: Module {
     @ModuleInfo(key: "reduction") var reduction: Linear
     @ModuleInfo(key: "norm") var norm: LayerNorm
 
-    init(dimensions: Int) {
+    /// `norm` normalizes the concatenated `4 · dimensions` channels; MLXNN's `LayerNorm` when `nil`.
+    init(dimensions: Int, norm: LayerNorm? = nil) {
         _reduction.wrappedValue = NFKTrainingLinear(4 * dimensions, 2 * dimensions, bias: false)
-        _norm.wrappedValue = LayerNorm(dimensions: 4 * dimensions)
+        _norm.wrappedValue = norm ?? LayerNorm(dimensions: 4 * dimensions)
     }
 
     /// `x`: `[1, H*W, C]`. Returns `[1, (H/2)*(W/2), 2C]`.

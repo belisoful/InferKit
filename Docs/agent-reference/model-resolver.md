@@ -230,6 +230,7 @@ The judgment is a shared core and one judge per family:
 | `qwen3VL` | `…Vision.swift` | Qwen3-VL | `qwen3_vl`, `qwen3_vl_moe` on the 30B-A3B |
 | `smolVLM` | `…Vision.swift` | SmolVLM2 | `smolvlm` |
 | `trocr` | `…Vision.swift` | TrOCR | `vision-encoder-decoder` |
+| `groundingDINO` | `…Vision.swift` | Grounding DINO | `grounding-dino` |
 | `marian` | `…Translation.swift` | OPUS-MT | `marian` |
 | `m2m100` | `…Translation.swift` | M2M-100 and SMaLL-100 | `m2m_100` |
 | `nllb` | `…Translation.swift` | NLLB-200 | `m2m_100` |
@@ -388,6 +389,14 @@ SmolVLM2's `text_config` takes the language decoders' refusals, its tokenizer th
 TrOCR states the generic `vision-encoder-decoder` model type. The judgment requires a ViT or DeiT
 encoder and a `trocr` decoder, refuses another pair (Donut, ViT-GPT2), and requires RoBERTa's
 `vocab.json` and `merges.txt` or XLM-R's `sentencepiece.bpe.model`.
+
+Grounding DINO reads through `NFKMLXGroundingDINOConfiguration.read(json:)`, which refuses each field the
+network builds at one value: the two-stage head with its box heads shared across decoder layers and not
+with the encoder's, four feature levels, the sine position, ReLU, a Swin backbone at stages 2–4 with
+patch 4, MLP ratio 4, and no absolute embedding, and a BERT text tower with GELU and absolute positions.
+The judgment also refuses a processor other than 800 by at most 1333 with ImageNet's normalization, a
+tokenizer other than uncased BERT WordPiece, a repository without `vocab.txt`, and weights whose box head
+is under neither released layout (`bbox_embed.0.` or `model.decoder.bbox_embed.0.`).
 
 ### The translators
 

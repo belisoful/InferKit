@@ -6790,6 +6790,49 @@
         "IK_PARITY_LTX2_REAL_DFR_LORA": "records/ltx2_real_dfr_lora.safetensors"
       },
       "note": "LTX-2.5's distilled transformer (37.98 GB bf16, gated), the one DFR samples with; the folder also holds an 8-shard set its index does not name, which is not fetched. IK_VAL_LTX2_5_TRANSFORMER is the parent of transformer/. IK_PARITY_LTX2_REAL_DFR_LORA is `run_reference.py ltx2_real_dfr_lora --checkpoint <that parent>` (ltxtrain env, reads IK_VAL_LTX2_5_IC_LORA), held by NFKMLXLTX2DFRTests.testDetailingLoRAOnTheReleasedTransformer, which streams every block from the release (run under LMC)."
+    },
+    {
+      "key": "GROUNDING_DINO_TINY",
+      "repo": "IDEA-Research/grounding-dino-tiny",
+      "revision": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "directory": "grounding-dino-tiny",
+      "files": [
+        "added_tokens.json",
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.txt"
+      ],
+      "config": {
+        "IK_VAL_GROUNDING_DINO_TINY": "",
+        "IK_PARITY_GROUNDING_DINO_TINY": "records/grounding-dino-tiny.safetensors",
+        "IK_PARITY_GROUNDING_DINO_TINY_ORDERS": "records/grounding-dino-tiny-orders.safetensors"
+      },
+      "note": "Grounding DINO Tiny (IDEA-Research/grounding-dino-tiny, Apache-2.0): the Swin-T backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-tiny.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-tiny-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order."
+    },
+    {
+      "key": "GROUNDING_DINO_BASE",
+      "repo": "IDEA-Research/grounding-dino-base",
+      "revision": "12bdfa3120f3e7ec7b434d90674b3396eccf88eb",
+      "directory": "grounding-dino-base",
+      "files": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.txt"
+      ],
+      "config": {
+        "IK_VAL_GROUNDING_DINO_BASE": "",
+        "IK_PARITY_GROUNDING_DINO_BASE": "records/grounding-dino-base.safetensors",
+        "IK_PARITY_GROUNDING_DINO_BASE_ORDERS": "records/grounding-dino-base-orders.safetensors"
+      },
+      "note": "Grounding DINO Base (IDEA-Research/grounding-dino-base, Apache-2.0): the Swin-B backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-base.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-base-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order."
     }
   ],
   "oracle_environments": {
@@ -7470,6 +7513,23 @@
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/speculatorsvenv && ~/.inferkit-validation/speculatorsvenv/bin/pip install speculators==0.10.0 torch==2.15.0 transformers==5.22.1 safetensors pillow",
       "modes": [
         "eagle3_loss"
+      ]
+    },
+    "grounding_dino": {
+      "interpreter": "~/.inferkit-validation/midi3dvenv/bin/python",
+      "why": "Grounding DINO's inference reference: transformers 4.45.2, the version MIDI-3D's segmentation script pins, with torch 2.14.1, pillow 13.0.0, numpy 2.5.4, scipy 1.18.1, and safetensors 0.8.0. The example scene comes from MIDI-3D's repository (IK_MIDI3D_SRC).",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/midi3dvenv, then pip install the packages above at their versions.",
+      "modes": [
+        "grounding_dino",
+        "grounding_dino_floor_orders"
+      ]
+    },
+    "gdino": {
+      "interpreter": "~/.inferkit-validation/gdinovenv/bin/python",
+      "why": "Grounding DINO's training objective as current transformers computes it (PR #31828: the label maps, the text mask, and the selected proposals' terms), which transformers 4.45.2 predates: transformers 5.27.0 with torch 2.15.0, scipy 1.18.1 (the Hungarian match), numpy 2.5.5, pillow 13.0.0, and safetensors 0.8.0.",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/gdinovenv, then pip install the packages above at their versions.",
+      "modes": [
+        "grounding_dino_loss"
       ]
     }
   },
@@ -9020,6 +9080,7 @@
     {"key": "IK_PARITY_NEMOTRON_ASR_TOKENIZER", "record": "records/nemotron-asr-tokenizer.safetensors", "environment": "nemo", "command": "nemotron_asr_tokenizer --checkpoint $IK_VAL_NEMOTRON_ASR_STREAMING (29 transcripts: their UTF-8 bytes, tokenizers' tokenizer.json ids and normalized text, and NeMo's SentencePieceTokenizer ids from the .nemo's tokenizer.model beside the release)"},
     {"key": "IK_PARITY_QWEN3TTS_LOSS", "record": "records/qwen3tts-loss.safetensors", "environment": "llm", "command": "qwen3tts_loss --checkpoint $IK_QWEN3TTS_SRC (the tiny Base model of `qwen3tts`, one utterance collated by the reference's finetuning/dataset.py, the objective as sft_12hz.py intends it, and the shipped script's loss as the control)"},
     {"key": "IK_PARITY_EAGLE3_LOSS", "record": "records/eagle3-loss.safetensors", "environment": "speculators", "command": "eagle3_loss --checkpoint /tmp (speculators' Eagle3DraftModel forward over a tiny two-layer Llama draft, three unrolled steps, eager attention and the eager kl_div loss: the unshifted tokens, states, and loss mask, the target's draft-vocabulary logits, the summed loss over the draft positions, and the gradient of every trained parameter)"},
-    {"key": "IK_PARITY_MUON_STEPS", "record": "records/muon-steps.safetensors", "environment": "flux3", "command": "muon_steps --checkpoint /tmp (torch.optim.Muon over four seeded gradients on a 24x40 and a 40x24 matrix at lr 0.02, momentum 0.95, Nesterov, weight decay 0.1, under the original and match_rms_adamw rate adjustments)"}
+    {"key": "IK_PARITY_MUON_STEPS", "record": "records/muon-steps.safetensors", "environment": "flux3", "command": "muon_steps --checkpoint /tmp (torch.optim.Muon over four seeded gradients on a 24x40 and a 40x24 matrix at lr 0.02, momentum 0.95, Nesterov, weight decay 0.1, under the original and match_rms_adamw rate adjustments)"},
+    {"key": "IK_PARITY_GROUNDING_DINO_LOSS", "record": "records/grounding-dino-loss.safetensors", "environment": "gdino", "command": "grounding_dino_loss --checkpoint $IK_VAL_GROUNDING_DINO_TINY (transformers' current objective: the predictions, the matches, each term of loss_dict, the total, and three parameters' gradients, with IK_MIDI3D_SRC set for the example scene)"}
   ]
 }

@@ -457,6 +457,82 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (`IK_{VAL,PARITY}_TABLE_TRANSFORMER_{DETECTION,V11_ALL,V11_FIN,V11_PUB}`). Oracle: `run_reference.py table_transformer`
   under the `llm` oracle env (transformers, needs Pillow), which records the preprocessed pixels, the
   backbone feature map, the encoder and decoder outputs, the boxes, and the post-processed detections.
+- `NFKMLXGroundingDINO` (`@objc`) — open-vocabulary detection (`GroundingDinoForObjectDetection`,
+  IDEA-Research/grounding-dino-tiny and -base, Apache-2.0), ported into `MLXNN` from transformers 4.45.2,
+  the version MIDI-3D's segmentation pins. `NFKMLXGroundingDINONet` holds:
+  - a Swin backbone (Swin-T window 7 for tiny, Swin-B window 12 for base) whose stages 2–4 pass through
+    `hidden_states_norms`. transformers builds it with `always_partition=True`, so no window clamps to the
+    feature size and `NFKSwinOps` applies as BiRefNet uses it; only the key names differ;
+  - four levels: a 1×1 convolution and `GroupNorm(32, 256)` per stage, plus a 3×3 stride-2 convolution on
+    the last stage, each with a 2π-normalized sine position at temperature 20 (the y features first) plus
+    `level_embed`;
+  - a BERT-base text tower under the special-token block mask (`[CLS]`, `[SEP]`, `.`, `?` close a phrase)
+    with positions that restart per phrase, the mask added as `(1 − m) · finfo.min`, then `text_projection`
+    to 256;
+  - six encoder layers, each fusion (the bi-attention with its global-max shift, a ±50000 clamp, and
+    1e-4 gates), then the text enhancer (post-norm, four heads, a sine position of the position ids at
+    temperature 10000), then deformable attention (eight heads, four levels, four points);
+  - the two-stage selection: proposals at the pixel centers with width 0.05 · 2^level, valid inside
+    (0.01, 0.99), scored against the encoder's text; the top 900 by maximum logit give the reference
+    points, and `query_position_embeddings` the targets;
+  - six decoder layers with text cross-attention and iterative box refinement through the shared
+    `bbox_embed`.
+  The image preparation follows `GroundingDinoImageProcessor`: shortest edge 800, longest at most 1333
+  (`get_size_with_aspect_ratio` with Python's round-half-even), Pillow bilinear on bytes, rescale in float64,
+  then ImageNet's normalization. The backend follows the zero-shot pipeline: one forward per phrase with a
+  trailing period, score = sigmoid of the maximum logit, kept above `NFKMLXGroundingDINOParameterKey.boxThreshold`
+  (0.3), sorted by score with ties in phrase and query order. The image features run once per request.
+  One hazard is load-bearing for the seams: the top 900 selection has near ties at float32, so the decoder
+  seams are measured over the reference's selection (`ranking:`), and the float64 floor run keeps the
+  float32 run's selection.
+- **Customization: full, against transformers' current objective** (developer decision 2026-12-10).
+  transformers 4.45.2's `loss_labels` reads class indices against token logits; PR #31828 replaced it with
+  the label maps, the text mask, the selected proposals' terms, and `loss_ce` weighted 2. The recipe holds
+  to transformers 5.27: the matcher's costs 1 / 5 / 2 (class, L1, GIoU), the class cost the focal terms
+  averaged over each phrase's tokens, a sigmoid focal loss summed over every query and token over the box
+  count, and the three terms on the selected proposals (the query embeddings against the projected text,
+  boxes the decoder's starting reference) at the same weights. The optimizer is the paper's Table 8:
+  AdamW at 1e-4 with both backbones at 1e-5, weight decay 1e-4, the gradient norm clipped at 0.1. The
+  reference's dropout (0.1) and fusion drop-path (0.1) are not applied. `model(directoryURL:weightsURL:)`
+  builds, `fineTune` trains through `NFKMLXFineTune.run`, and `save(to:)` writes a file
+  `backend(directoryURL:weightsURL:)` loads.
+- **Runtime capabilities.** The releases publish float32 weights, and the model loads them at float32.
+  It takes no lower precision or weight quantization: the 900-query selection ranks near ties at float32
+  already, so a lower precision changes which proposals reach the decoder, and the weights (689 MB tiny,
+  933 MB base) fit every tier at float32. It takes no residency for the same size reason. It is a
+  detector without a decoder loop, so streamed generation, the key-value cache options, and a draft model
+  do not apply.
+- **Parity** (`NFKMLXGroundingDINOParityTests`, MIDI-3D's example scene, the labels chair, dog, potted plant,
+  and table, the decoder started from the reference's 900 proposals). The reference runs float32 on the CPU
+  under transformers 4.45.2 and torch 2.14; the float64 rerun is the truth. The order record reruns the model
+  in float32 once per fixed summation order (24 runs, torch's own first), and each seam is held to the
+  farthest run's distance from float64. One rerun, `mlx`, sums every product, convolution, and attention as
+  MLX's kernels do: the GEMM's split-K bounds and its fused multiply-add chain (a compiled kernel the oracle
+  checks against MLX before it runs), the convolutions' order, and the fused attention.
+  - Reference arithmetic (developer decision 2026-12-16: the parity tests run in it). The port matches the `mlx`
+    rerun bit for bit at all 161 seams of both releases that the oracle records with
+    `IK_GROUNDING_DINO_ORDERS_EARLY=1`, from the Swin stages through every encoder layer, the seams inside the
+    first, the two-stage logits, each decoder layer, and the four labels' logits and boxes. The keyed order
+    record holds the decoder's seams, the labels', and the coarsest backbone and projection maps, and
+    `testThe{Tiny,Base}SeamsFollowTheMLXRerun` holds each of them to 0 differing elements. Every seam is
+    therefore within the widest rerun. The
+    labels' logits and boxes reach cosines 0.9999999944 (tiny) and 0.9999999985 (base) or closer against the
+    reference, at most 1.24 (tiny) and 4.58 (base, label 0's logits) times torch's own distance from float64,
+    where the `mlx` rerun stands at the same multiples. The lowest decoder seam is 0.9999956 (tiny) and
+    0.9999991 (base).
+  - What reaching it took, seam by seam against the `mlx` rerun: torch 2.13's fused moments in the layer and
+    group norms, torch's group norm with its float64 `rstd`, Sleef's `sinf` and `cosf` in the sine position
+    embeddings, Sleef's `powf` in their frequencies (6 of the 128 at temperature 20 sit one unit from the
+    float64 power), torch's `grid_sample` weights in the deformable sampling, the sampled points added in
+    order, and Sleef's `logf` with torch's `1 / (1 + exp(0 − x))` in the proposals, the box refinements, and
+    the reference points. The kernels are in `mlx-companion.md`.
+  - Fast arithmetic (the default), reported by `testThe{Tiny,Base}FastArithmeticIsMeasured`, which assert
+    nothing. Seven seams of tiny and five of base sit beyond the widest rerun, all in the decoder and the
+    labels' outputs, at most 1.94 (tiny) and 1.16 (base) times its distance from float64, both at label 3's
+    `decoder.delta4`. The labels' logits and boxes reach cosines 0.99999995 (tiny) and 0.99999999 (base) or
+    closer, at most 8.27 (tiny, label 3's boxes) and 6.79 (base, label 0's logits) times torch's own distance
+    from float64. The pipeline's detections match the record's labels and pixel boxes exactly
+    (`testThe{Tiny,Base}DetectionsMatchThePipeline`, run in the default arithmetic).
 - `NFKMLXPose` (`@objc`) — real top-down pose estimation (SimpleBaseline): `NFKMLXResNetBackbone` as
   ResNet-50 and a transposed-convolution head produce one heatmap per joint in `MLXNN`; the argmax of
   each heatmap is a joint location, refined a quarter cell toward its larger neighbor as the reference
@@ -530,6 +606,8 @@ the model's own default, with no range check.
 - `confidenceThreshold`: YOLOv8 (its configuration's 0.25), the YOLO generations (0.25), RT-DETR and
   RT-DETRv2 (0.3), RF-DETR and its segmentation (0.3), the Table Transformer
   (`NFKMLXTableTransformer.confidenceThreshold`, 0.6), and RetinaFace (0.8).
+  Grounding DINO reads its own key, `NFKMLXGroundingDINOParameterKey.boxThreshold` (0.3), the zero-shot
+  pipeline's `threshold`.
 - `overlapThreshold`, the non-max suppression IoU: only where suppression runs. That is YOLOv8 (0.7),
   YOLOv9, YOLO11, and YOLO12 (0.7), and RetinaFace (0.4). YOLOv10 and YOLO26 (`NFKYOLOGraphs.isEndToEnd`)
   and the DETR family emit one box per query. Their backends and catalog entries leave the key out;

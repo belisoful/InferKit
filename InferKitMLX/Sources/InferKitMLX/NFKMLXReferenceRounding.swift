@@ -478,7 +478,7 @@ enum NFKReferenceRounding {
 
 /// MLXNN's `LayerNorm`, rounding as torch's `layer_norm` does in half precision: normalized and
 /// scaled in float32, rounded once, by the arithmetic ``NFKMLXHalfPrecision/arithmetic`` selects
-/// (``NFKReferenceRounding/layerNorm(_:weight:bias:eps:)``). MLX's fused kernel rounds a half-precision
+/// (``NFKReferenceRounding/layerNorm(_:weight:bias:eps:moments:)``). MLX's fused kernel rounds a half-precision
 /// input differently. A float32 input takes the fused kernel unchanged.
 final class NFKLayerNorm: LayerNorm {
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
@@ -493,6 +493,18 @@ final class NFKGroupNorm: GroupNorm {
     override func callAsFunction(_ x: MLXArray) -> MLXArray {
         guard NFKReferenceRounding.isReduced(x) else { return super.callAsFunction(x) }
         return super.callAsFunction(x.asType(.float32)).asType(x.dtype)
+    }
+}
+
+/// MLXNN's PyTorch-compatible `GroupNorm`, taking torch's float32 group norm
+/// (``NFKReferenceRounding/torchGroupNorm(_:groups:weight:bias:eps:)``) on a float32 input when
+/// ``NFKMLXHalfPrecision/arithmetic`` is `reference`.
+final class NFKReferenceGroupNorm: GroupNorm {
+    override func callAsFunction(_ x: MLXArray) -> MLXArray {
+        guard x.dtype == .float32, pytorchCompatible, NFKMLXHalfPrecision.arithmetic == .reference else {
+            return super.callAsFunction(x)
+        }
+        return NFKReferenceRounding.torchGroupNorm(x, groups: groupCount, weight: weight, bias: bias, eps: eps)
     }
 }
 

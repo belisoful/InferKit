@@ -194,4 +194,48 @@ final class NFKMLXRepositoryMatchingVisionTests: XCTestCase {
         try NFKMLXRepositoryFixture.assertRefusal(.unsupportedTokenizer, try trOCRRepository(tokenizerClass: "BertTokenizer"),
                                                   template: "trocr-base-printed")
     }
+
+    private static func groundingDINO(_ overrides: [String: Any] = [:], swin: [String: Any] = [:]) -> [String: Any] {
+        var backbone: [String: Any] = ["model_type": "swin", "out_features": ["stage2", "stage3", "stage4"],
+                                       "depths": [2, 2, 6, 2], "num_heads": [3, 6, 12, 24]]
+        backbone.merge(swin) { $1 }
+        var configuration: [String: Any] = ["model_type": "grounding-dino", "architectures": ["GroundingDinoForObjectDetection"],
+                                            "backbone_config": backbone, "text_config": ["model_type": "bert"],
+                                            "two_stage": true, "d_model": 256, "layer_norm_eps": 1e-5]
+        configuration.merge(overrides) { $1 }
+        return configuration
+    }
+
+    private func groundingDINORepository(_ configuration: [String: Any] = groundingDINO(),
+                                         processor: [String: Any] = ["size": ["shortest_edge": 800, "longest_edge": 1333]],
+                                         boxHead: String = "bbox_embed.0.layers.0.weight") throws -> NFKModelRepository {
+        let files: [String: Data] = [
+            "config.json": NFKMLXRepositoryFixture.json(configuration),
+            "preprocessor_config.json": NFKMLXRepositoryFixture.json(processor),
+            "tokenizer_config.json": NFKMLXRepositoryFixture.json(["tokenizer_class": "BertTokenizer", "do_lower_case": true]),
+            "vocab.txt": Data("[PAD]\n".utf8),
+            "model.safetensors": NFKMLXRepositoryFixture.safetensors([(boxHead, [256, 256])], dtype: "F32", elementBytes: 4)]
+        return try fixture.repository("org/grounding-dino-tiny", files: files, configuration: configuration, license: nil)
+    }
+
+    func testAGroundingDINORepositoryIsRead() throws {
+        let descriptor = try NFKMLXModelDescriptors.descriptor(
+            for: try groundingDINORepository(), matching: try NFKMLXRepositoryFixture.template("grounding-dino-tiny"))
+        XCTAssertEqual(descriptor.family, "grounding-dino")
+    }
+
+    func testAGroundingDINOFieldTheNetworkDoesNotBuildIsRefused() throws {
+        for configuration in [Self.groundingDINO(["two_stage": false]), Self.groundingDINO(["activation_function": "gelu"]),
+                              Self.groundingDINO(swin: ["use_absolute_embeddings": true]),
+                              Self.groundingDINO(["text_config": ["model_type": "roberta"]])] {
+            try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration, try groundingDINORepository(configuration),
+                                                      template: "grounding-dino-tiny")
+        }
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration,
+                                                  try groundingDINORepository(processor: ["size": ["shortest_edge": 640]]),
+                                                  template: "grounding-dino-tiny")
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedWeightFormat,
+                                                  try groundingDINORepository(boxHead: "head.weight"),
+                                                  template: "grounding-dino-tiny")
+    }
 }

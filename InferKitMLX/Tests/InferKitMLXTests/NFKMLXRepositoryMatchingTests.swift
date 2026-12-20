@@ -613,6 +613,8 @@ final class NFKMLXRepositoryMatchingTests: XCTestCase {
         (NFKMLXQwen3TTSRelease.base1_7B.modelName, "IK_VAL_QWEN3TTS_17B_BASE"),
         (NFKMLXQwen3TTSRelease.customVoice1_7B.modelName, "IK_VAL_QWEN3TTS_17B_CUSTOM"),
         (NFKMLXQwen3TTSRelease.voiceDesign1_7B.modelName, "IK_VAL_QWEN3TTS_17B_DESIGN"),
+        (NFKMLXGroundingDINO.tinyModelName, "IK_VAL_GROUNDING_DINO_TINY"),
+        (NFKMLXGroundingDINO.baseModelName, "IK_VAL_GROUNDING_DINO_BASE"),
     ]
 
     func testEveryStoredReleaseIsReadByItsOwnFamilysJudgment() throws {

@@ -144,8 +144,12 @@ final class NFKMLXTripoSGRanks {
     /// reference's own run, ties counting half.
     private(set) var differences = [(name: String, difference: Double)]()
 
+    /// Each seam's port distance from the float64 result as a multiple of the farthest of the reference's runs.
+    private(set) var widestShares = [(name: String, share: Double)]()
+
     /// Records seam `name` from the port's, the reference's, and each rerun's distance from the float64 result.
     func record(_ name: String, port: Double, reference: Double, reruns: [Double]) {
+        widestShares.append((name, port / reruns.reduce(reference, max)))
         func share(_ distance: Double) -> Double {
             reruns.reduce(0) { $0 + ($1 < distance ? 1 : $1 == distance ? 0.5 : 0) } / Double(reruns.count)
         }

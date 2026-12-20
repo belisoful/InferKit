@@ -21757,6 +21757,314 @@
       ]
     },
     {
+      "displayName" : "Grounding DINO Base",
+      "engine" : "mlx",
+      "family" : "grounding-dino",
+      "id" : "grounding-dino-base",
+      "inputModalities" : [
+        "image",
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "The image to search.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        },
+        {
+          "help" : "The phrases to find, as a list or one string separated by periods.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Phrases",
+          "valueType" : "text"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/IDEA-Research/grounding-dino-base"
+      },
+      "modelTypes" : [
+        "grounding-dino"
+      ],
+      "options" : [
+        {
+          "default" : 0.29999999999999999,
+          "help" : "The score a box must exceed to be returned.",
+          "key" : "NFKMLXParameterGroundingDINOBoxThreshold",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Box threshold"
+        }
+      ],
+      "outputModalities" : [
+        "detections"
+      ],
+      "outputs" : [
+        {
+          "help" : "A box, the phrase, and a score for each object found, most confident first.",
+          "key" : "detections",
+          "required" : true,
+          "title" : "Objects",
+          "valueType" : "detections"
+        }
+      ],
+      "registryName" : "grounding-dino-base",
+      "requirements" : {
+        "minimumMemoryBytes" : 2195845120,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "An open-vocabulary detector that boxes each object a short phrase names.",
+      "tasks" : [
+        "object-detection"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Grounding DINO Base",
+          "downloadBytes" : 933635936,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 468607744,
+                  "checkpoint" : 933234176,
+                  "float32" : 933234176
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 2195845120,
+          "parameterCount" : 232810880,
+          "peakBytes" : 933234176,
+          "precision" : "float32",
+          "registryName" : "grounding-dino-base",
+          "residentBytes" : 933234176,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 1737,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 231508,
+                "optional" : false,
+                "path" : "vocab.txt",
+                "role" : "other"
+              },
+              {
+                "bytes" : 1237,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 125,
+                "optional" : true,
+                "path" : "special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 457,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 933400872,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "5548f844c928c4b6f411fa8cbcc2bfa8dbbba437cb1d513975519f93c2a9ed21"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "12bdfa3120f3e7ec7b434d90674b3396eccf88eb",
+            "repository" : "IDEA-Research/grounding-dino-base",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Grounding DINO Tiny",
+      "engine" : "mlx",
+      "family" : "grounding-dino",
+      "id" : "grounding-dino-tiny",
+      "inputModalities" : [
+        "image",
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "The image to search.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        },
+        {
+          "help" : "The phrases to find, as a list or one string separated by periods.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Phrases",
+          "valueType" : "text"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/IDEA-Research/grounding-dino-tiny"
+      },
+      "modelTypes" : [
+        "grounding-dino"
+      ],
+      "options" : [
+        {
+          "default" : 0.29999999999999999,
+          "help" : "The score a box must exceed to be returned.",
+          "key" : "NFKMLXParameterGroundingDINOBoxThreshold",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Box threshold"
+        }
+      ],
+      "outputModalities" : [
+        "detections"
+      ],
+      "outputs" : [
+        {
+          "help" : "A box, the phrase, and a score for each object found, most confident first.",
+          "key" : "detections",
+          "required" : true,
+          "title" : "Objects",
+          "valueType" : "detections"
+        }
+      ],
+      "registryName" : "grounding-dino-tiny",
+      "requirements" : {
+        "minimumMemoryBytes" : 1621710250,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "An open-vocabulary detector that boxes each object a short phrase names.",
+      "tasks" : [
+        "object-detection"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Grounding DINO Tiny",
+          "downloadBytes" : 689594067,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 344728676,
+                  "checkpoint" : 689226856,
+                  "float32" : 689226856
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 1621710250,
+          "parameterCount" : 172277902,
+          "peakBytes" : 689226856,
+          "precision" : "float32",
+          "registryName" : "grounding-dino-tiny",
+          "residentBytes" : 689226856,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 1644,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 231508,
+                "optional" : false,
+                "path" : "vocab.txt",
+                "role" : "other"
+              },
+              {
+                "bytes" : 1237,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 125,
+                "optional" : true,
+                "path" : "special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 457,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 689359096,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "1a2412ef99bd74bcd3c2a246fa1e48581f8889a1300c9051974741314fc042f3"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+            "repository" : "IDEA-Research/grounding-dino-tiny",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "GTCRN",
       "engine" : "mlx",
       "family" : "gtcrn",

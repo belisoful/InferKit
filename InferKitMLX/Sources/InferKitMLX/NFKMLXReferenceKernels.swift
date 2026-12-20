@@ -15,6 +15,16 @@ import MLXNN
 // and all 32 write the outputs. A Metal kernel cannot dispatch on the CPU stream, so the CPU stream takes MLX
 // operations. A kernel's gradient is the gradient of the MLX operations it stands for.
 
+/// The arithmetic of torch's CPU row moments (`RowwiseMoments`), the mean and variance its layer norm reads.
+/// Introduced in InferKit 0.4.0.
+enum NFKTorchMoments {
+    /// torch 2.9 and earlier: each step of the Welford update and of a merge of partial moments rounds.
+    case rounded
+    /// torch 2.13 and later: the Welford update fuses both multiply-adds, and a merge fuses its second moment's
+    /// spread into the sum of the two second moments.
+    case fused
+}
+
 extension NFKReferenceRounding {
 
     /// The float32 exponentials of a half-precision attention's softmax, as ``NFKMLXHalfPrecision/arithmetic``
@@ -65,11 +75,12 @@ extension NFKReferenceRounding {
     }
 
     /// torch's `layer_norm` over the last axis of a half-precision or float32 `x`, rounded to `x`'s type, as
-    /// ``NFKMLXHalfPrecision/arithmetic`` selects: torch's arithmetic (``torchLayerNorm(_:weight:bias:eps:)``)
-    /// or MLX's fused kernel in float32, rounded once.
-    static func layerNorm(_ x: MLXArray, weight: MLXArray?, bias: MLXArray?, eps: Float) -> MLXArray {
+    /// ``NFKMLXHalfPrecision/arithmetic`` selects: torch's arithmetic (``torchLayerNorm(_:weight:bias:eps:moments:)``)
+    /// or MLX's fused kernel in float32, rounded once. `moments` is the torch release's moment arithmetic.
+    static func layerNorm(_ x: MLXArray, weight: MLXArray?, bias: MLXArray?, eps: Float,
+                          moments: NFKTorchMoments = .rounded) -> MLXArray {
         if NFKMLXHalfPrecision.arithmetic == .reference {
-            return torchLayerNorm(x, weight: weight, bias: bias, eps: eps)
+            return torchLayerNorm(x, weight: weight, bias: bias, eps: eps, moments: moments)
         }
         return MLXFast.layerNorm(x.asType(.float32), weight: weight?.asType(.float32),
                                  bias: bias?.asType(.float32), eps: eps).asType(x.dtype)
@@ -94,6 +105,114 @@ extension NFKReferenceRounding {
     static func torchExpm1(_ x: MLXArray) -> MLXArray {
         guard NFKMLXDevice.currentType == .gpu, x.size > 0 else { return expm1(x) }
         return torchExpm1Function([x])[0]
+    }
+
+    /// torch's float32 `sin` (`sine: true`) or `cos` of `x`: Sleef's `sinf` and `cosf` (`Sleef_sinf4_u10`,
+    /// `Sleef_cosf4_u10`). The argument is reduced by the nearest multiple of π (sine) or odd multiple of π/2
+    /// (cosine) in three parts carried in double-float arithmetic, then a degree-9 odd polynomial whose last two
+    /// terms carry double-float is rounded once. torch matches this exactly below 125 in magnitude. From 125 on,
+    /// Sleef reduces by a table of 2/π's bits and this kernel keeps the three-part reduction. On the CPU stream it
+    /// takes MLX's `sin` and `cos`.
+    static func torchSinusoid(_ x: MLXArray, sine: Bool) -> MLXArray {
+        let wide = x.asType(.float32)
+        guard NFKMLXDevice.currentType == .gpu, wide.size > 0 else { return sine ? MLX.sin(wide) : MLX.cos(wide) }
+        return (sine ? torchSineFunction : torchCosineFunction)([wide])[0]
+    }
+
+    /// torch's float32 `sigmoid` of `x`, `1 / (1 + exp(0 − x))` with Sleef's `expf` (``torchExp(_:)``), each step
+    /// rounded. torch takes the C library's exponential for the elements past a tensor's last whole 8, which this
+    /// kernel does not follow. On the CPU stream it takes MLX's `sigmoid`.
+    static func torchSigmoid(_ x: MLXArray) -> MLXArray {
+        let wide = x.asType(.float32)
+        guard NFKMLXDevice.currentType == .gpu, wide.size > 0 else { return MLX.sigmoid(wide) }
+        return torchSigmoidFunction([wide])[0]
+    }
+
+    /// torch's float32 `log` of `x`: Sleef's `logf` (`Sleef_logf4_u10`). The exponent splits off against 0.75,
+    /// `(m − 1) / (m + 1)` forms in double-float arithmetic, and an odd series in it adds to `e · ln 2` with its
+    /// leading terms in double-float before one rounding. torch takes the C library's logarithm for the elements past
+    /// a tensor's last whole 8, which this kernel does not follow. On the CPU stream it takes MLX's `log`.
+    static func torchLog(_ x: MLXArray) -> MLXArray {
+        let wide = x.asType(.float32)
+        guard NFKMLXDevice.currentType == .gpu, wide.size > 0 else { return MLX.log(wide) }
+        return torchLogFunction([wide])[0]
+    }
+
+    /// torch's float32 `pow` of a positive `base` (Sleef's `powf`, `Sleef_powf4_u10`), on the host:
+    /// `exp(y · log(base))` with the logarithm and the exponential in double-float arithmetic and one rounding.
+    /// The logarithm splits off the base's power of two against 0.75 and sums the mantissa's `atanh` series, its
+    /// last terms in double-float. The exponential reduces by both parts of ln 2. For a constant table such as a
+    /// sine embedding's frequencies, which torch raises in float32.
+    static func torchPower(_ base: Float, _ exponent: Float) -> Float {
+        typealias Pair = (hi: Float, lo: Float)
+        func add2(_ x: Float, _ y: Float) -> Pair {
+            let s = x + y, v = s - x
+            return (s, (x - (s - v)) + (y - v))
+        }
+        func add2(_ x: Pair, _ y: Float) -> Pair {
+            let s = x.hi + y, v = s - x.hi
+            return (s, ((x.hi - (s - v)) + (y - v)) + x.lo)
+        }
+        func add2(_ x: Pair, _ y: Pair) -> Pair {
+            let s = x.hi + y.hi, v = s - x.hi
+            return (s, ((x.hi - (s - v)) + (y.hi - v)) + (x.lo + y.lo))
+        }
+        func add(_ x: Pair, _ y: Pair) -> Pair {
+            let s = x.hi + y.hi
+            return (s, (((x.hi - s) + y.hi) + x.lo) + y.lo)
+        }
+        func add(_ x: Float, _ y: Pair) -> Pair {
+            let s = x + y.hi
+            return (s, ((x - s) + y.hi) + y.lo)
+        }
+        func multiply(_ x: Pair, _ y: Float) -> Pair {
+            let s = x.hi * y
+            return (s, (-s).addingProduct(x.hi, y).addingProduct(x.lo, y))
+        }
+        func multiply(_ x: Pair, _ y: Pair) -> Pair {
+            let s = x.hi * y.hi
+            return (s, (-s).addingProduct(x.hi, y.hi).addingProduct(x.lo, y.hi).addingProduct(x.hi, y.lo))
+        }
+        func square(_ x: Pair) -> Pair {
+            let s = x.hi * x.hi
+            return (s, (-s).addingProduct(x.hi, x.hi).addingProduct(x.hi + x.hi, x.lo))
+        }
+        func divide(_ n: Pair, _ d: Pair) -> Pair {
+            let t = 1 / d.hi
+            let s = n.hi * t
+            let u = (-s).addingProduct(t, n.hi)
+            let v = Float(1).addingProduct(-d.hi, t).addingProduct(-d.lo, t)
+            return (s, u.addingProduct(n.lo, t).addingProduct(s, v))
+        }
+        func exponentOf(_ d: Float) -> Int { Int((d.bitPattern >> 23) & 0xff) - 0x7f }
+
+        let magnitude = abs(base)
+        let e = exponentOf(magnitude * Float(1 / 0.75))
+        let m = magnitude * Float(sign: .plus, exponent: -e, significand: 1)
+        var logarithm = multiply((0.69314718246459960938, -1.904654323148236017e-09), Float(e))
+        let x = divide(add2(-1, m), add2(1, m))
+        let x2 = square(x)
+        var t: Float = 0.240320354700088500976562
+        t = Float(0.285112679004669189453125).addingProduct(t, x2.hi)
+        t = Float(0.400007992982864379882812).addingProduct(t, x2.hi)
+        logarithm = add(logarithm, (x.hi * 2, x.lo * 2))
+        logarithm = add(logarithm, multiply(multiply(x2, x), add2(multiply(x2, t),
+                                                                  (0.66666662693023681640625, 3.69183861259614332084311e-09))))
+
+        let d = multiply(logarithm, exponent)
+        let n = ((d.hi + d.lo) * Float(1.442695040888963407359924681001892137426645954152985934135449406931))
+            .rounded(.toNearestOrEven)
+        var r = add2(d, n * -0.693145751953125)
+        r = add2(r, n * -1.428606765330187045e-06)
+        let normalized = r.hi + r.lo
+        r = (normalized, (r.hi - normalized) + r.lo)
+        var u: Float = 0.00136324646882712841033936
+        for c: Float in [0.00836596917361021041870117, 0.0416710823774337768554688, 0.166665524244308471679688,
+                         0.499999850988388061523438] {
+            u = c.addingProduct(u, r.hi)
+        }
+        let series = add(1, add(r, multiply(square(r), u)))
+        return (series.hi + series.lo) * Float(sign: .plus, exponent: Int(n), significand: 1)
     }
 
     /// `exp(x)` in `x`'s type, as ``NFKMLXHalfPrecision/arithmetic`` selects: torch's vectorized exponential
@@ -223,15 +342,50 @@ extension NFKReferenceRounding {
     /// lanes' join, each remaining element's second moment, and a half-precision row narrower than 8) fuse
     /// their multiply-adds. The kernel computes a row's chunks in parallel and replays torch's cascade over
     /// them, for rows of up to 32 chunks (4,096 half-precision values, 2,048 float32 ones); a wider row's lanes
-    /// compute their chunks in order. On the CPU stream it takes MLX's fused kernel in float32, rounded once.
-    static func torchLayerNorm(_ x: MLXArray, weight: MLXArray?, bias: MLXArray?, eps: Float) -> MLXArray {
+    /// compute their chunks in order. `moments` selects the release's moment arithmetic: torch 2.13 fuses the
+    /// Welford update's multiply-adds and a merge's second moment (``NFKTorchMoments``). On the CPU stream it
+    /// takes MLX's fused kernel in float32, rounded once.
+    static func torchLayerNorm(_ x: MLXArray, weight: MLXArray?, bias: MLXArray?, eps: Float,
+                               moments: NFKTorchMoments = .rounded) -> MLXArray {
         guard NFKMLXDevice.currentType == .gpu, x.size > 0 else {
             return MLXFast.layerNorm(x.asType(.float32), weight: weight?.asType(.float32),
                                      bias: bias?.asType(.float32), eps: eps).asType(x.dtype)
         }
         let width = x.dim(-1)
-        return torchLayerNormFunction([x, weight ?? MLXArray.ones([width], dtype: x.dtype),
-                                       bias ?? MLXArray.zeros([width], dtype: x.dtype), MLXArray([eps])])[0]
+        let function = moments == .fused ? torchFusedLayerNormFunction : torchLayerNormFunction
+        return function([x, weight ?? MLXArray.ones([width], dtype: x.dtype),
+                         bias ?? MLXArray.zeros([width], dtype: x.dtype), MLXArray([eps])])[0]
+    }
+
+    /// torch's CPU `group_norm` of a float32 channels-last `x` `[batch, …, channels]` in `groups` groups, a missing
+    /// `weight` 1 and a missing `bias` 0.
+    ///
+    /// @discussion torch reads each group's channels of a contiguous `[batch, channels, …]` tensor as one row and
+    /// sums its moments as ``torchLayerNorm(_:weight:bias:eps:moments:)`` sums a float32 row with `.fused` moments
+    /// (torch 2.13). `rstd = 1 / sqrt(max(variance, 0) + eps)` is formed in float64 with the module's float64 `eps`
+    /// and rounded once, on the CPU stream. Each channel takes `scale = rstd · weight` and
+    /// `bias = fma(−scale, mean, bias)`, and its values `fma(x, scale, bias)`. On the CPU stream it
+    /// takes MLX operations in float32.
+    static func torchGroupNorm(_ x: MLXArray, groups: Int, weight: MLXArray?, bias: MLXArray?, eps: Float) -> MLXArray {
+        let batch = x.dim(0), channels = x.dim(-1)
+        let area = x.size / (batch * channels)
+        let planar = x.reshaped([batch, area, channels]).transposed(0, 2, 1).reshaped([batch * groups, -1])
+        let grouped = [groups, channels / groups]
+        let inputs = [planar.asType(.float32), (weight ?? MLXArray.ones([channels])).asType(.float32).reshaped(grouped),
+                      (bias ?? MLXArray.zeros([channels])).asType(.float32).reshaped(grouped), MLXArray(floatParts(eps)),
+                      MLXArray([Int32(batch * groups), Int32(planar.dim(1)), Int32(groups), Int32(area)])]
+        let normalized = NFKMLXDevice.currentType == .gpu && x.size > 0
+            ? torchGroupNormFunction(inputs)[0] : groupNormOperations(inputs)[0]
+        return normalized.reshaped([batch, channels, area]).transposed(0, 2, 1).reshaped(x.shape)
+    }
+
+    /// The three float32 parts, largest first, whose float64 sum is exactly the float64 nearest the decimal `eps`
+    /// prints as: the `double` a torch module's `eps` holds.
+    private static func floatParts(_ eps: Float) -> [Float] {
+        let wide = Double("\(eps)") ?? Double(eps)
+        let high = Float(wide)
+        let middle = Float(wide - Double(high))
+        return [high, middle, Float(wide - Double(high) - Double(middle))]
     }
 
     /// Sleef's `expf` from MLX operations, each rounding.
@@ -322,6 +476,41 @@ extension NFKReferenceRounding {
         VJP { primals, cotangents in [cotangents[0] * exp(primals[0])] }
     }
 
+    private static let torchSigmoidFunction = NFKMLXCustomFunction.make {
+        Forward { inputs in
+            torchSigmoidKernel([inputs[0]], grid: (inputs[0].size, 1, 1), threadGroup: (256, 1, 1),
+                               outputShapes: [inputs[0].shape], outputDTypes: [.float32])
+        }
+        VJP { primals, cotangents in
+            let y = MLX.sigmoid(primals[0])
+            return [cotangents[0] * y * (1 - y)]
+        }
+    }
+
+    private static let torchLogFunction = NFKMLXCustomFunction.make {
+        Forward { inputs in
+            torchLogKernel([inputs[0]], grid: (inputs[0].size, 1, 1), threadGroup: (256, 1, 1),
+                           outputShapes: [inputs[0].shape], outputDTypes: [.float32])
+        }
+        VJP { primals, cotangents in [cotangents[0] / primals[0]] }
+    }
+
+    private static let torchSineFunction = NFKMLXCustomFunction.make {
+        Forward { inputs in
+            torchSinusoidKernel([inputs[0]], template: [("SINE", true)], grid: (inputs[0].size, 1, 1),
+                                threadGroup: (256, 1, 1), outputShapes: [inputs[0].shape], outputDTypes: [.float32])
+        }
+        VJP { primals, cotangents in [cotangents[0] * MLX.cos(primals[0])] }
+    }
+
+    private static let torchCosineFunction = NFKMLXCustomFunction.make {
+        Forward { inputs in
+            torchSinusoidKernel([inputs[0]], template: [("SINE", false)], grid: (inputs[0].size, 1, 1),
+                                threadGroup: (256, 1, 1), outputShapes: [inputs[0].shape], outputDTypes: [.float32])
+        }
+        VJP { primals, cotangents in [-cotangents[0] * MLX.sin(primals[0])] }
+    }
+
     private static let torchSiLUFunction = NFKMLXCustomFunction.make {
         Forward { inputs in
             torchSiLUKernel([inputs[0]], template: [("T", inputs[0].dtype)], grid: (inputs[0].size, 1, 1),
@@ -385,17 +574,59 @@ extension NFKReferenceRounding {
         VJP { primals, cotangents in vjp(windowPoolOperations, primals: primals, cotangents: cotangents).1 }
     }
 
-    private static let torchLayerNormFunction = NFKMLXCustomFunction.make {
+    private static let torchGroupNormFunction = NFKMLXCustomFunction.make {
         Forward { inputs in
             let x = inputs[0]
-            let width = x.dim(-1), rows = x.size / width
-            let normalized = torchLayerNormKernel(
-                [x.reshaped([rows, width]), inputs[1], inputs[2], inputs[3], MLXArray([Int32(rows), Int32(width)])],
-                template: [("T", x.dtype), ("H", x.dtype == .float32 ? 1 : 2)], grid: (rows * 32, 1, 1),
-                threadGroup: (32, 1, 1), outputShapes: [[rows, width]], outputDTypes: [x.dtype])[0]
-            return [normalized.reshaped(x.shape)]
+            let rows = x.dim(0)
+            let template: [(String, any KernelTemplateArg)] = [("T", DType.float32), ("H", 1), ("F", 1)]
+            let moments = torchRowMomentsKernel(
+                [x, inputs[3], inputs[4]], template: template, grid: (rows * 32, 1, 1), threadGroup: (32, 1, 1),
+                outputShapes: [[rows, 2]], outputDTypes: [.float32])[0]
+            let epsilon = inputs[3].asType(.float64, stream: .cpu).sum(stream: .cpu)
+            let variance = maximum(moments[0..., 1].asType(.float64, stream: .cpu), MLXArray(Double(0)), stream: .cpu)
+            let rstd = MLX.divide(MLXArray(Double(1)), sqrt(MLX.add(variance, epsilon, stream: .cpu), stream: .cpu),
+                                  stream: .cpu).asType(.float32, stream: .cpu)
+            return torchGroupNormKernel(
+                [x, moments[0..., 0], rstd, inputs[1], inputs[2], inputs[4]], grid: (x.size, 1, 1),
+                threadGroup: (256, 1, 1), outputShapes: [x.shape], outputDTypes: [.float32])
         }
-        VJP { primals, cotangents in vjp(layerNormOperations, primals: primals, cotangents: cotangents).1 }
+        VJP { primals, cotangents in vjp(groupNormOperations, primals: primals, cotangents: cotangents).1 }
+    }
+
+    /// torch's group norm of `[x, weight, bias, epsilon, shape]` from MLX operations: the gradient of the
+    /// group-norm kernels. `x` is `[batch · groups, channels / groups · area]`, `weight` and `bias`
+    /// `[groups, channels / groups]`, and `epsilon` the three float32 parts of torch's float64 `eps`.
+    private static func groupNormOperations(_ inputs: [MLXArray]) -> [MLXArray] {
+        let x = inputs[0]
+        let (groups, perGroup) = (inputs[1].dim(0), inputs[1].dim(1))
+        let rows = x.dim(0), area = x.dim(1) / perGroup
+        let mean = x.mean(axis: -1, keepDims: true)
+        let centered = x - mean
+        let normalized = (centered * rsqrt(centered.square().mean(axis: -1, keepDims: true) + inputs[3].sum()))
+            .reshaped([rows / groups, groups, perGroup, area])
+        let weight = inputs[1].reshaped([1, groups, perGroup, 1]), bias = inputs[2].reshaped([1, groups, perGroup, 1])
+        return [(normalized * weight + bias).reshaped([rows, -1])]
+    }
+
+    private static let torchLayerNormFunction = layerNormFunction(fused: 0)
+    private static let torchFusedLayerNormFunction = layerNormFunction(fused: 1)
+
+    private static func layerNormFunction(fused: Int) -> ([MLXArray]) -> [MLXArray] {
+        NFKMLXCustomFunction.make {
+            Forward { inputs in
+                let x = inputs[0]
+                let width = x.dim(-1), rows = x.size / width
+                let shape = MLXArray([Int32(rows), Int32(width)])
+                let template: [(String, any KernelTemplateArg)] = [("T", x.dtype), ("H", x.dtype == .float32 ? 1 : 2),
+                                                                   ("F", fused)]
+                let normalized = torchLayerNormKernel(
+                    [x.reshaped([rows, width]), inputs[1], inputs[2], inputs[3], shape], template: template,
+                    grid: (rows * 32, 1, 1), threadGroup: (32, 1, 1), outputShapes: [[rows, width]],
+                    outputDTypes: [x.dtype])[0]
+                return [normalized.reshaped(x.shape)]
+            }
+            VJP { primals, cotangents in vjp(layerNormOperations, primals: primals, cotangents: cotangents).1 }
+        }
     }
 
     /// Turns off Metal's fusing of a multiply and an add written in one expression. Each reference kernel rounds
@@ -555,6 +786,124 @@ extension NFKReferenceRounding {
             return r;
         }
         """
+
+    /// Sleef's `sinf` and `cosf` in Metal over the double-float helpers of ``torchExpm1Header``. The reduction
+    /// constants are π's high, middle, and low float parts (halved for the cosine's π/2 steps).
+    private static let torchSinusoidHeader = torchExpm1Header + """
+        inline float2 nfk_df_add_ff(const float x, const float y) {
+            const float s = x + y;
+            return float2(s, (x - s) + y);
+        }
+        inline float2 nfk_df_add_df_f(const float2 x, const float y) {
+            const float s = x.x + y;
+            return float2(s, ((x.x - s) + y) + x.y);
+        }
+        inline float nfk_df_mul_to_float(const float2 x, const float2 y) {
+            return fma(x.x, y.x, fma(x.y, y.x, x.x * y.y));
+        }
+        constant float nfk_pi_a = 3.1414794921875f;
+        constant float nfk_pi_b = 0.00011315941810607910156f;
+        constant float nfk_pi_c = 1.9841872589410058936e-09f;
+        inline float nfk_sinusoid_polynomial(const float2 t) {
+            const float2 s = nfk_df_square(t);
+            float u = 2.6083159809786593541503e-06f;
+            u = fma(u, s.x, -0.0001981069071916863322258f);
+            u = fma(u, s.x, 0.00833307858556509017944336f);
+            const float2 x = nfk_df_add(1.0f, nfk_df_mul(nfk_df_add_ff(-0.166666597127914428710938f, u * s.x), s));
+            return nfk_df_mul_to_float(t, x);
+        }
+        inline float nfk_torch_sinf(const float d) {
+            const float u = rint(d * 0.318309886183790671537767526745028724f);
+            const int q = int(u);
+            const float v = fma(u, -nfk_pi_a, d);
+            float2 s = float2(v, 0.0f);
+            s = nfk_df_add2(s, u * -nfk_pi_b);
+            s = nfk_df_add_df_f(s, u * -nfk_pi_c);
+            float r = nfk_sinusoid_polynomial(s);
+            if ((q & 1) != 0) { r = -r; }
+            if (as_type<uint>(d) == 0x80000000u) { r = d; }
+            return r;
+        }
+        inline float nfk_torch_cosf(const float d) {
+            const float dq = fma(rint(fma(d, 0.318309886183790671537767526745028724f, -0.5f)), 2.0f, 1.0f);
+            const int q = int(rint(dq));
+            float2 s = nfk_df_add2(float2(d, 0.0f), dq * (-nfk_pi_a * 0.5f));
+            s = nfk_df_add2(s, dq * (-nfk_pi_b * 0.5f));
+            s = nfk_df_add2(s, dq * (-nfk_pi_c * 0.5f));
+            float r = nfk_sinusoid_polynomial(s);
+            if ((q & 2) == 0) { r = -r; }
+            return r;
+        }
+        """
+
+    /// Sleef's `logf` in Metal over the double-float helpers of ``torchSinusoidHeader``.
+    private static let torchLogHeader = torchSinusoidHeader + """
+        inline float2 nfk_df_add_dd(const float2 x, const float2 y) {
+            const float s = x.x + y.x;
+            return float2(s, (((x.x - s) + y.x) + x.y) + y.y);
+        }
+        inline float2 nfk_df_div(const float2 n, const float2 d) {
+            const float t = 1.0f / d.x;
+            const float s = n.x * t;
+            const float u = fma(t, n.x, -s);
+            const float v = fma(-d.y, t, fma(-d.x, t, 1.0f));
+            return float2(s, fma(s, v, fma(n.y, t, u)));
+        }
+        inline float nfk_torch_logf(const float value) {
+            // The GPU flushes subnormal arithmetic to zero, so a subnormal argument's 2^64 scaling is built from
+            // its fraction bits: fraction · 2^-149 · 2^64 is the float fraction · 2^-85, exact and normal.
+            const uint bits = as_type<uint>(value);
+            const uint magnitude = bits & 0x7fffffffu;
+            const bool tiny = (bits & 0x7f800000u) == 0u;
+            const float d = tiny ? float(bits & 0x007fffffu) * as_type<float>(0x15000000u) : value;
+            int e = int((as_type<uint>(d * 1.33333337306976318359375f) >> 23) & 0xffu) - 0x7f;
+            const float m = as_type<float>(as_type<int>(d) - (e << 23));
+            if (tiny) { e -= 64; }
+            float2 s = nfk_df_mul(float2(0.69314718246459960938f, -1.904654323148236017e-09f), float(e));
+            const float2 x = nfk_df_div(nfk_df_add2(float2(-1.0f, 0.0f), m), nfk_df_add2(float2(1.0f, 0.0f), m));
+            const float x2 = x.x * x.x;
+            float t = 0.3027294874f;
+            t = fma(t, x2, 0.3996108174f);
+            t = fma(t, x2, 0.6666694880f);
+            s = nfk_df_add_dd(s, float2(x.x * 2.0f, x.y * 2.0f));
+            s = nfk_df_add_df_f(s, (x2 * x.x) * t);
+            float r = s.x + s.y;
+            if (magnitude == 0x7f800000u) { r = INFINITY; }
+            if ((bits >> 31) != 0u || magnitude > 0x7f800000u) { r = NAN; }
+            if (magnitude == 0u) { r = -INFINITY; }
+            return r;
+        }
+        """
+
+    private static let torchLogKernel = MLXFast.metalKernel(
+        name: "nfk_torch_log",
+        inputNames: ["x"],
+        outputNames: ["y"],
+        source: """
+            uint index = thread_position_in_grid.x;
+            y[index] = nfk_torch_logf(x[index]);
+        """,
+        header: torchLogHeader)
+
+    private static let torchSigmoidKernel = MLXFast.metalKernel(
+        name: "nfk_torch_sigmoid",
+        inputNames: ["x"],
+        outputNames: ["y"],
+        source: """
+            uint index = thread_position_in_grid.x;
+            y[index] = 1.0f / (1.0f + nfk_torch_expf(0.0f - x[index]));
+        """,
+        header: torchExpHeader)
+
+    private static let torchSinusoidKernel = MLXFast.metalKernel(
+        name: "nfk_torch_sinusoid",
+        inputNames: ["x"],
+        outputNames: ["y"],
+        source: """
+            uint index = thread_position_in_grid.x;
+            y[index] = SINE ? nfk_torch_sinf(x[index]) : nfk_torch_cosf(x[index]);
+        """,
+        header: torchSinusoidHeader)
 
     private static let torchExpm1Kernel = MLXFast.metalKernel(
         name: "nfk_torch_expm1",
@@ -855,11 +1204,53 @@ extension NFKReferenceRounding {
 
     // Each vector step is its own statement, so the compiler fuses no multiply-add torch's vector code
     // rounds; `fma` marks each one torch's scalar code fuses.
-    private static let torchLayerNormKernel = MLXFast.metalKernel(
-        name: "nfk_torch_layer_norm",
-        inputNames: ["x", "gamma", "beta", "epsilon", "shape"],
-        outputNames: ["y"],
-        source: """
+    /// The Welford update and the merge of two partial moments torch's `RowwiseMoments` vector code takes, every
+    /// step rounded (`F` 0, torch 2.9 and earlier) or with torch 2.13's fused multiply-adds (`F` 1).
+    private static let torchMomentsHeader = metalContractOff + """
+        template <int F>
+        inline void nfk_welford(thread float& m1, thread float& m2, float value, float c) {
+            const float delta = value - m1;
+            if (F) {
+                m1 = fma(c, delta, m1);
+                const float residual = value - m1;
+                m2 = fma(delta, residual, m2);
+            } else {
+                const float step = delta * c;
+                m1 = m1 + step;
+                const float residual = value - m1;
+                const float product = delta * residual;
+                m2 = m2 + product;
+            }
+        }
+
+        template <int F>
+        inline void nfk_merge(thread float& m1, thread float& m2, thread int& count, float m1_add, float m2_add,
+                              int count_add) {
+            const int total = count + count_add;
+            const float weight = total == 0 ? 0.0f : metal::precise::divide(float(count_add), float(total));
+            const float delta = m1_add - m1;
+            const float step = weight * delta;
+            if (F) {
+                const float base = m2 + m2_add;
+                const float shifted = delta * float(count);
+                m1 = m1 + step;
+                m2 = fma(shifted, step, base);
+            } else {
+                m1 = m1 + step;
+                const float square = delta * delta;
+                const float scaled = square * weight;
+                const float spread = scaled * float(count);
+                const float inner = m2_add + spread;
+                m2 = m2 + inner;
+            }
+            count = total;
+        }
+
+        """
+
+    /// The start of a row-per-threadgroup kernel over `x` `[rows, N]` (`shape` `[rows, N, …]`, 32 threads): torch's
+    /// `RowwiseMoments` of row `row`, leaving `stats` `[rstd, −rstd · mean, mean, variance]` for every thread.
+    private static let torchRowMomentsSource = """
             const uint row = threadgroup_position_in_grid.x;
             const uint t = thread_position_in_threadgroup.x;
             const int rows = shape[0];
@@ -873,7 +1264,7 @@ extension NFKReferenceRounding {
             threadgroup float chunk_m2[32][2][4];
             threadgroup float lane_m1[4];
             threadgroup float lane_m2[4];
-            threadgroup float stats[3];
+            threadgroup float stats[4];
             float c[16];
             for (int j = 0; j < 16; ++j) { c[j] = metal::precise::divide(1.0f, float(j + 1)); }
             const int lane = int(t) % 4;
@@ -885,12 +1276,7 @@ extension NFKReferenceRounding {
                         float m2v = 0.0f;
                         for (int j = 0; j < m0; ++j) {
                             const float value = float(X[(i * 16 + j) * 4 * H + half_index * 4 + lane]);
-                            const float delta = value - m1v;
-                            const float step = delta * c[j];
-                            m1v = m1v + step;
-                            const float residual = value - m1v;
-                            const float product = delta * residual;
-                            m2v = m2v + product;
+                            nfk_welford<F>(m1v, m2v, value, c[j]);
                         }
                         chunk_m1[i][half_index][lane] = m1v;
                         chunk_m2[i][half_index][lane] = m2v;
@@ -915,57 +1301,22 @@ extension NFKReferenceRounding {
                         } else {
                             for (int j = 0; j < m0; ++j) {
                                 const float value = float(X[(i * 16 + j) * 4 * H + half_index * 4 + lane]);
-                                const float delta = value - m1v;
-                                const float step = delta * c[j];
-                                m1v = m1v + step;
-                                const float residual = value - m1v;
-                                const float product = delta * residual;
-                                m2v = m2v + product;
+                                nfk_welford<F>(m1v, m2v, value, c[j]);
                             }
                         }
-                        const int total = m0s[0] + m0;
-                        const float weight = total == 0 ? 0.0f : metal::precise::divide(float(m0), float(total));
-                        const float delta = m1v - m1s[0];
-                        const float step = weight * delta;
-                        m1s[0] = m1s[0] + step;
-                        const float square = delta * delta;
-                        const float scaled = square * weight;
-                        const float spread = scaled * float(m0s[0]);
-                        const float inner = m2v + spread;
-                        m2s[0] = m2s[0] + inner;
-                        m0s[0] = total;
+                        nfk_merge<F>(m1s[0], m2s[0], m0s[0], m1v, m2v, m0);
                     }
                     int mask = i + 1;
                     for (int j = 1; j < depth && (mask & 1) == 0; ++j) {
-                        const int total = m0s[j] + m0s[j - 1];
-                        const float weight = total == 0 ? 0.0f : metal::precise::divide(float(m0s[j - 1]), float(total));
-                        const float delta = m1s[j - 1] - m1s[j];
-                        const float step = weight * delta;
-                        m1s[j] = m1s[j] + step;
-                        const float square = delta * delta;
-                        const float scaled = square * weight;
-                        const float spread = scaled * float(m0s[j]);
-                        const float inner = m2s[j - 1] + spread;
-                        m2s[j] = m2s[j] + inner;
+                        nfk_merge<F>(m1s[j], m2s[j], m0s[j], m1s[j - 1], m2s[j - 1], m0s[j - 1]);
                         m1s[j - 1] = 0.0f;
                         m2s[j - 1] = 0.0f;
-                        m0s[j] = total;
                         m0s[j - 1] = 0;
                         mask >>= 1;
                     }
                 }
                 for (int d = 1; d < depth; ++d) {
-                    const int total = m0s[0] + m0s[d];
-                    const float weight = total == 0 ? 0.0f : metal::precise::divide(float(m0s[d]), float(total));
-                    const float delta = m1s[d] - m1s[0];
-                    const float step = weight * delta;
-                    m1s[0] = m1s[0] + step;
-                    const float square = delta * delta;
-                    const float scaled = square * weight;
-                    const float spread = scaled * float(m0s[0]);
-                    const float inner = m2s[d] + spread;
-                    m2s[0] = m2s[0] + inner;
-                    m0s[0] = total;
+                    nfk_merge<F>(m1s[0], m2s[0], m0s[0], m1s[d], m2s[d], m0s[d]);
                 }
                 lane_m1[t] = m1s[0];
                 lane_m2[t] = m2s[0];
@@ -1000,8 +1351,17 @@ extension NFKReferenceRounding {
                 stats[0] = rstd;
                 stats[1] = -rstd * mean;
                 stats[2] = mean;
+                stats[3] = variance;
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        """
+
+    private static let torchLayerNormKernel = MLXFast.metalKernel(
+        name: "nfk_torch_layer_norm",
+        inputNames: ["x", "gamma", "beta", "epsilon", "shape"],
+        outputNames: ["y"],
+        source: torchRowMomentsSource + """
             const float rstd = stats[0];
             const float shift = stats[1];
             const float mean = stats[2];
@@ -1023,6 +1383,37 @@ extension NFKReferenceRounding {
                 }
                 Y[k] = T(value);
             }
+        """,
+        header: torchMomentsHeader)
+
+    private static let torchRowMomentsKernel = MLXFast.metalKernel(
+        name: "nfk_torch_row_moments",
+        inputNames: ["x", "epsilon", "shape"],
+        outputNames: ["moments"],
+        source: torchRowMomentsSource + """
+            if (t == 0) {
+                moments[2 * row] = stats[2];
+                moments[2 * row + 1] = stats[3];
+            }
+        """,
+        header: torchMomentsHeader)
+
+    // `shape` is `[rows, N, groups, area]`; each row is one group's `N / area` channels of `area` values each.
+    private static let torchGroupNormKernel = MLXFast.metalKernel(
+        name: "nfk_torch_group_norm",
+        inputNames: ["x", "mean", "rstd", "gamma", "beta", "shape"],
+        outputNames: ["y"],
+        source: """
+            const uint index = thread_position_in_grid.x;
+            const int N = shape[1];
+            if (index >= uint(shape[0]) * uint(N)) { return; }
+            const int row = int(index / uint(N));
+            const int k = int(index % uint(N));
+            const int area = shape[3];
+            const int channel = (row % shape[2]) * (N / area) + k / area;
+            const float scale = rstd[row] * gamma[channel];
+            const float bias = fma(-scale, mean[row], beta[channel]);
+            y[index] = fma(x[index], scale, bias);
         """,
         header: metalContractOff)
 }

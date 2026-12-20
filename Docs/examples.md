@@ -1313,6 +1313,25 @@ NSArray<NFKDetection *> *structure = [result outputForKey:NFKOutputDetections]; 
 Every seam is at reference parity against transformers' own `TableTransformerForObjectDetection` on the
 released weights, and the backend recognizes a clean grid end to end as a table with its rows and columns.
 
+### Open-vocabulary detection (`NFKMLXGroundingDINO`)
+
+Grounding DINO boxes whatever a list of phrases names. A Swin backbone reads the image, a BERT tower
+reads each phrase, and a fusion encoder and a two-stage decoder return the boxes that match the phrase.
+Each detection carries its phrase as the label.
+
+```objc
+id<NFKInferenceBackend> groundingDINO = [NFKMLXGroundingDINO backendWithDirectoryURL:releaseDirectory error:&error];
+NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{
+    NFKInputImage: (__bridge id)cgImage,
+    NFKInputPrompt: @[@"chair", @"potted plant"]
+}];
+NFKInferenceResult *result = [groundingDINO runInferenceForRequest:request error:&error];
+NSArray<NFKDetection *> *objects = [result outputForKey:NFKOutputDetections];   // label "chair", "potted plant"
+```
+
+Both releases are at reference parity against transformers' `GroundingDinoForObjectDetection`, and the
+backend returns the zero-shot pipeline's detections on the released weights.
+
 ### Vision-language (`NFKMLXGemma3`, the 4B)
 
 Gemma 3 4B answers a question about an image. The SigLIP so400m tower reads the picture at 896×896, the

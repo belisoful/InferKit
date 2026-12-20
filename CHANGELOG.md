@@ -778,6 +778,28 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   Each crashed the process.
 - V-JEPA 2 reads a clip's first frames and resizes with antialiasing, as the reference processor does.
 
+#### Grounding DINO detects what a list of phrases names
+
+- `NFKMLXGroundingDINO` (`@objc`; `grounding-dino-tiny`, `grounding-dino-base`) ports IDEA Research's
+  open-vocabulary detector: a Swin backbone, a BERT text tower, a fusion encoder, and a two-stage decoder.
+  A request carries `NFKInputImage` and phrases under `NFKInputPrompt`; the boxes above
+  `NFKMLXGroundingDINOParameterKey.boxThreshold` arrive under `NFKOutputDetections`, labeled by phrase,
+  as the zero-shot pipeline returns them. In `NFKMLXHalfPrecision.arithmetic = .reference` every recorded seam of
+  both releases sits within the reference's widest summation-order rerun, and the port reproduces the rerun
+  that sums as MLX does bit for bit. The labels' logits and boxes reach cosines 0.9999999944 (tiny) and
+  0.9999999985 (base) against the reference. In the default fast arithmetic they reach 0.99999995 and
+  0.99999999, and the detections match the pipeline's labels and pixel boxes.
+- The reference arithmetic gains torch's float32 group norm (`NFKReferenceGroupNorm`), torch 2.13's fused
+  layer-norm moments, and Sleef's `sinf`, `cosf`, `logf`, and `powf` with torch's `sigmoid`, each matching
+  torch 2.14's CPU kernels.
+- The factories read a release directory (`backendWithDirectoryURL:error:`) or download either release
+  (`backendWithVariant:repo:revision:cacheDirectoryURL:error:` and its asynchronous peer). A family judge
+  reads other `grounding-dino` repositories and refuses the configurations the network does not build.
+- Fine-tuning follows transformers' current objective, with the paper's optimizer groups:
+  `model(directoryURL:weightsURL:)`, `fineTune`, then `save(to:)`, which
+  `backendWithDirectoryURL:weightsURL:error:` loads. `NFKMLXGroundingDINONet` and
+  `NFKMLXGroundingDINOObjective` are public for a training loop of one's own.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of

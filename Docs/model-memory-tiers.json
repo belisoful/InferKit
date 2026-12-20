@@ -571,6 +571,18 @@
       "24" : "resident 7821073024 fits",
       "32" : "resident 7821073024 fits"
     },
+    "grounding-dino-base/default" : {
+      "8" : "resident 933234176 fits",
+      "16" : "resident 933234176 fits",
+      "24" : "resident 933234176 fits",
+      "32" : "resident 933234176 fits"
+    },
+    "grounding-dino-tiny/default" : {
+      "8" : "resident 689226856 fits",
+      "16" : "resident 689226856 fits",
+      "24" : "resident 689226856 fits",
+      "32" : "resident 689226856 fits"
+    },
     "gtcrn/dns3" : {
       "8" : "resident 334026987 fits",
       "16" : "resident 334026987 fits",

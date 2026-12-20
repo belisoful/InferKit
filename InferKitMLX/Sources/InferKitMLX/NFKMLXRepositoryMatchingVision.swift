@@ -89,6 +89,37 @@ extension NFKMLXFamilyJudge {
             return Reading()
         })
 
+    /// Grounding DINO (`grounding-dino`), read by ``NFKMLXGroundingDINOConfiguration/read(json:)``, which
+    /// refuses every field the network builds at one value, its processor and tokenizer by the checks the
+    /// loader runs. The loader maps the box head from either released layout (`bbox_embed.0.` or
+    /// `model.decoder.bbox_embed.N.`), so a repository holding neither is refused.
+    static let groundingDINO: NFKMLXFamilyJudge = NFKMLXFamilyJudge(
+        reads: { $0.family == "grounding-dino" && !$0.modelTypes.isEmpty },
+        verify: { repository, template in
+            let name = repository.repository
+            try NFKMLXRepositoryJudgment.verifyFloatWeights(of: repository.configuration, repository: name)
+            guard repository.file(atPath: "vocab.txt") != nil else {
+                throw NFKMLXRepositoryJudgment.refusal(.unsupportedTokenizer,
+                    "\(name) has no vocab.txt, the WordPiece vocabulary the loader reads")
+            }
+            _ = try NFKMLXRepositoryJudgment.reading(repository, template: template) {
+                let configuration = try NFKMLXGroundingDINOConfiguration.read(json: repository.configuration)
+                for (file, verify) in [("preprocessor_config.json", NFKMLXGroundingDINOConfiguration.verifyProcessor(json:)),
+                                       ("tokenizer_config.json", NFKMLXGroundingDINOConfiguration.verifyTokenizer(json:))]
+                where repository.file(atPath: file) != nil {
+                    try verify(try repository.jsonObjectOfFile(atPath: file) as? [String: Any] ?? [:])
+                }
+                return configuration
+            }
+            return Reading()
+        },
+        verifyTensors: { tensors, repository in
+            guard tensors.contains(where: { $0.name.hasPrefix("bbox_embed.0.") || $0.name.hasPrefix("model.decoder.bbox_embed.0.") }) else {
+                throw NFKMLXRepositoryJudgment.refusal(.unsupportedWeightFormat,
+                    "\(repository.repository) stores its box head outside bbox_embed.0. and model.decoder.bbox_embed.0., where the loader reads it")
+            }
+        })
+
     /// SmolVLM2 (`smolvlm`), its `text_config` read by ``NFKMLXLanguage/configuration(fromJSON:)`` with the
     /// dense decoder's refusals, its SigLIP tower by the tower reader, and its tokenizer by the release
     /// reader (`NFKMLXLanguage.tokenizerScheme(tokenizerJSON:tokenizerConfiguration:)`), which the loader

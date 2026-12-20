@@ -90,7 +90,7 @@ public struct NFKMLXSD3Configuration: Sendable {
 
 /// An affine-free layer normalization over the last axis (the reference's `elementwise_affine=False`),
 /// computed in float32 and rounded once on a half-precision input, as torch's `layer_norm` is
-/// (``NFKReferenceRounding/layerNorm(_:weight:bias:eps:)``).
+/// (``NFKReferenceRounding/layerNorm(_:weight:bias:eps:moments:)``).
 func sd3AffineFreeLayerNorm(_ x: MLXArray, eps: Float = 1e-6) -> MLXArray {
     if NFKReferenceRounding.isReduced(x) {
         return NFKReferenceRounding.layerNorm(x, weight: nil, bias: nil, eps: eps)

@@ -1194,7 +1194,7 @@ enum NFKMLXCatalogImage {
 
     static var detectors: [NFKMLXCatalogEntry] {
         yoloV8Entries + yoloGenerationEntries + rtDetrEntries + rfDetrEntries + rfDetrSegmentationEntries
-            + tableTransformerEntries
+            + tableTransformerEntries + groundingDINOEntries
     }
 
     static func detectionEntry(_ name: String, _ displayName: String, family: String, summary: String,
@@ -1303,6 +1303,29 @@ enum NFKMLXCatalogImage {
                                   license: .license("Apache-2.0", name: "Apache License 2.0",
                                                     url: "https://github.com/lyuwenyu/RT-DETR/blob/main/LICENSE"),
                                   source: hubFile(release.repository, "model.safetensors", requiresConversion: false))
+        }
+    }
+
+    static var groundingDINOEntries: [NFKMLXCatalogEntry] {
+        [(NFKMLXGroundingDINOVariant.tiny, "Grounding DINO Tiny"), (.base, "Grounding DINO Base")].map { variant, displayName in
+            var entry = model(NFKMLXGroundingDINO.modelName(variant: variant), displayName, family: "grounding-dino",
+                              summary: "An open-vocabulary detector that boxes each object a short phrase names.",
+                              tasks: [NFKModelTaskObjectDetection],
+                              inputs: [imageInput("The image to search."),
+                                       .input(NFKInputPrompt, required: true, title: "Phrases",
+                                              help: "The phrases to find, as a list or one string separated by periods.")],
+                              outputs: [.output(NFKOutputDetections, required: true, title: "Objects",
+                                                help: "A box, the phrase, and a score for each object found, most confident first.")],
+                              parameters: [.option(NFKMLXGroundingDINOParameterKey.boxThreshold, kind: NFKModelOptionKindNumber,
+                                                   title: "Box threshold",
+                                                   help: "The score a box must exceed to be returned.",
+                                                   defaultValue: 0.3, minimum: 0, maximum: 1, step: 0.05)],
+                              license: .license("Apache-2.0", name: "Apache License 2.0",
+                                                url: "https://huggingface.co/\(NFKMLXGroundingDINO.releaseRepo(variant: variant))"),
+                              source: hubRelease(NFKMLXGroundingDINO.releaseRepo(variant: variant),
+                                                 components: NFKMLXGroundingDINO.releaseComponents))
+            entry.modelTypes = ["grounding-dino"]
+            return entry
         }
     }
 

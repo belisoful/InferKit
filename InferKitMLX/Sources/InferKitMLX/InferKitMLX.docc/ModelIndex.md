@@ -346,6 +346,7 @@ let crop = try NFKMLXFaceAlignment.alignedCrop(from: image, face: face)
 | SimpleBaseline pose | ``NFKMLXPose`` | `NFKMLXPoseNet` over `NFKMLXResNetBackbone` | `NFKMLXPoseConfiguration.simpleBaseline` (ResNet-50, 256×192) | `pose-simplebaseline` | ``NFKMLXPoseBackend`` (`jointNames:`) |
 | ViTPose | ``NFKMLXVitPose`` | `NFKMLXVitPoseNet` | ``NFKMLXVitPoseVariant`` `.baseSimple` / `.base` (ViT-B 256×192; ``NFKMLXVitPoseDecoder`` `.simple` / `.classic`) | `vitpose-base-simple` · `vitpose-base` | ``NFKMLXVitPoseBackend`` (`jointNames:`); `backend(directoryURL:jointNames:)` reads a release's own `config.json` |
 | Table Transformer | ``NFKMLXTableTransformer`` | `NFKMLXTableTransformerNet` | read from the release's `config.json` (geometry + `id2label`) | `backend(directoryURL:)`; retargeted: `network(directoryURL:labels:)`, `fineTune`, `save(_:toDirectoryURL:release:)` | ``NFKMLXTableTransformerBackend``; table-structure recognition (Table Transformer, Microsoft), no NMS; per request: `NFKMLXDetectionParameterKey.confidenceThreshold` |
+| Grounding DINO | ``NFKMLXGroundingDINO`` | ``NFKMLXGroundingDINONet`` | read from the release's `config.json`; ``NFKMLXGroundingDINOVariant`` `.tiny` / `.base` for a download | `grounding-dino-tiny` · `grounding-dino-base`; `backend(directoryURL:)`; fine-tuned: `model(directoryURL:weightsURL:)`, `fineTune`, `save(to:)`, `backend(directoryURL:weightsURL:)` | its own; open-vocabulary detection of `NFKInputPrompt`'s phrases; per request: ``NFKMLXGroundingDINOParameterKey/boxThreshold`` |
 
 ```swift
 // YOLOv8
@@ -370,6 +371,8 @@ let backend = try NFKMLXPose.backend(weightsURL: url, jointNames: nil)
 let backend = try NFKMLXVitPose.backend(variant: .base, weightsURL: url, jointNames: nil)
 // Table Transformer (table structure) · reads the release's config.json
 let backend = try NFKMLXTableTransformer.backend(directoryURL: dir)
+// Grounding DINO · reads the release's config.json
+let backend = try NFKMLXGroundingDINO.backend(directoryURL: dir)
 ```
 
 ```objc
@@ -391,6 +394,8 @@ let backend = try NFKMLXTableTransformer.backend(directoryURL: dir)
 [NFKMLXVitPose backendWithVariant:NFKMLXVitPoseVariantBase weightsURL:url jointNames:nil error:&error]
 // Table Transformer (table structure) · reads the release's config.json
 [NFKMLXTableTransformer backendWithDirectoryURL:dir error:&error]
+// Grounding DINO · reads the release's config.json
+[NFKMLXGroundingDINO backendWithDirectoryURL:dir error:&error]
 ```
 
 

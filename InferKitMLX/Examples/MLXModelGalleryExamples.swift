@@ -321,6 +321,41 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(vitPoseClassic.backendIdentifier, "vitpose-base")
     }
 
+    // Grounding DINO boxes what a list of phrases names. The released detector loads from its release
+    // directory; a small network of the same layout shows the forward a training loop reads.
+    func testGroundingDINO() throws {
+        try requireMLXRuntime()
+        var geometry = NFKMLXGroundingDINOConfiguration(swinEmbedDimensions: 32, swinDepths: [1, 2, 1, 1],
+                                                        swinHeads: [1, 2, 4, 8], swinWindowSize: 2)
+        geometry.modelDimensions = 64
+        geometry.encoderLayers = 1
+        geometry.decoderLayers = 2
+        geometry.encoderHeads = 4
+        geometry.decoderHeads = 4
+        geometry.encoderFeedForward = 128
+        geometry.decoderFeedForward = 128
+        geometry.queries = 10
+        geometry.textHidden = 32
+        geometry.textLayers = 1
+        geometry.textHeads = 2
+        geometry.textIntermediate = 64
+        geometry.textVocabulary = 1100
+        geometry.textPositions = 32
+        let net = NFKMLXGroundingDINONet(geometry)
+        let image = net.imageFeatures(MLXRandom.normal([1, 64, 64, 3]))
+        let output = net.detect(image, text: NFKMLXGroundingDINOText(ids: [101, 700, 1012, 102], maxLength: 256))
+        XCTAssertEqual(output.logits.shape, [10, 4], "one score per query and phrase token")
+        XCTAssertEqual(output.boxes.shape, [10, 4], "one (cx, cy, w, h) box per query")
+
+        guard let release = validationPath("IK_VAL_GROUNDING_DINO_TINY") else {
+            throw XCTSkip("set IK_VAL_GROUNDING_DINO_TINY")
+        }
+        let detector = try NFKMLXGroundingDINO.backend(directoryURL: URL(fileURLWithPath: release))
+        XCTAssertEqual(detector.backendIdentifier, NFKMLXGroundingDINO.tinyModelName)
+        let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(64), NFKInputPrompt: ["chair", "dog"]])
+        XCTAssertNotNil(try detector.runInference(for: request).detections, "detections (possibly empty)")
+    }
+
     // MARK: Embeddings (image+text → shared space)
 
     func testCLIPEmbeddings() throws {

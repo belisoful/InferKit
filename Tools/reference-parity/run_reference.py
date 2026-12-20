@@ -9322,6 +9322,8 @@ def _block_floor_hooks(blocks, keys, extra, batched=True, indices=None, finals=N
 #   added in order, as MLX's GPU matmul sums; `split2` and `split4` split the convolutions' input channels too.
 # - `two-pass`: torch's own products and convolutions, the moment and softmax sums two-pass by torch's float32
 #   `sum`.
+# - `mlx`: the products and the convolutions in the order MLX's float32 GPU kernels take on the M1 Max that runs
+#   the tests (`_mlx_product`, `_mlx_convolution`), each product fused into its running sum.
 # The set grew four times after a result fell short of the port, each addition a real kernel's reduction: the
 # split and layer-norm orders after SD 1.5's first order floor, measured exactly from MLX's GPU matmul and
 # torch's CPU layer norm; the attention products after the second; and the group-norm moments, the convolution
@@ -9330,12 +9332,15 @@ def _block_floor_hooks(blocks, keys, extra, batched=True, indices=None, finals=N
 # from it in 794 of SD 1.5's 327,680 first self-attention elements at torch's own order; that difference is part
 # of the floor. Beside the paired orders, each group reruns alone in each of its orders with the others torch's
 # own (`products.<order>`, `moments.<order>`, `convolutions.<order>`), since how the groups pair moves the
-# farthest rerun; these joined after SD 2.1's end-to-end distance stood 7% past the paired set's farthest.
+# farthest rerun; these joined after SD 2.1's end-to-end distance stood 7% past the paired set's farthest. The
+# `mlx` order joined after Grounding DINO's Swin blocks stood past the farthest rerun in torch's float32 norm
+# and softmax arithmetic, replayed from MLX's kernels and matched element for element on Grounding DINO's,
+# DINOv2's, and CLIP's shapes (`NFKMLXFloat32ProductOrderTests`).
 _SUMMATION_ORDERS = ("sequential", "pairwise", "tile8", "tile16", "tile32", "tile64", "split2", "split4",
-                     "split8", "float64", "two-pass")
+                     "split8", "float64", "two-pass", "mlx")
 _LINEAR_ORDER = {order: order for order in _SUMMATION_ORDERS if order != "two-pass"}
 _MOMENT_ORDER = {"sequential": "sequential", "pairwise": "pairwise", "float64": "float64", "two-pass": "two-pass"}
-_CONV_ORDER = {"split2": "split2", "split4": "split4", "float64": "float64"}
+_CONV_ORDER = {"split2": "split2", "split4": "split4", "float64": "float64", "mlx": "mlx"}
 
 
 def _summation_reruns():
@@ -9382,10 +9387,188 @@ def _pairwise_sum(terms):
     return terms[..., 0]
 
 
+def _mlx_split_bounds(m, n, k, batch):
+    """The bounds over `k` of the split-K parts MLX's float32 GPU matmul sums an `m`×`k` by `k`×`n` product over
+    `batch` matrices in, or `None` for its regular kernel, as its dispatch chooses on the M1 Max (`matmul.cpp`,
+    device class `s`): one matrix whose 16-wide tiles number at most 2,048, with at least eight 16-wide blocks
+    of `k` and `k` at least `m` and `n`. The part count is the blocks per 32-wide tile pair rounded up to a power
+    of two, from 2 to 32. Every part but the last holds the same whole number of blocks; the last holds the
+    rest."""
+    blocks = k // 16
+    if batch != 1 or -(-m // 16) * -(-n // 16) > 2048 or blocks < 8 or k < max(m, n):
+        return None
+    quotient = blocks // (-(-m // 32) * -(-n // 32))
+    power = 0 if quotient == 0 else 1 << (quotient - 1).bit_length()
+    parts = min(max(2, power), 32)
+    size = (blocks // parts) * 16
+    return [part * size for part in range(parts)] + [k]
+
+
+_FUSED_CHAIN_SOURCE = r"""
+#include <dispatch/dispatch.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+void fused_chain(const float *a, const float *b, float *out, long batches, long rows, long inner, long outputs,
+                 const long *order, const long *bounds, long parts) {
+    dispatch_apply((size_t)(batches * rows), DISPATCH_APPLY_AUTO, ^(size_t index) {
+        const float *input = a + (long)index * inner;
+        const float *columns = b + ((long)index / rows) * inner * outputs;
+        float *total = out + (long)index * outputs;
+        float *part = malloc(sizeof(float) * outputs);
+        for (long p = 0; p < parts; p++) {
+            for (long position = bounds[p]; position < bounds[p + 1]; position++) {
+                const float x = input[order[position]], *weights = columns + order[position] * outputs;
+                if (position == bounds[p]) {
+                    for (long j = 0; j < outputs; j++) {
+                        part[j] = x * weights[j];
+                    }
+                } else {
+                    for (long j = 0; j < outputs; j++) {
+                        part[j] = fmaf(x, weights[j], part[j]);
+                    }
+                }
+            }
+            if (p == 0) {
+                memcpy(total, part, sizeof(float) * outputs);
+            } else {
+                for (long j = 0; j < outputs; j++) {
+                    total[j] = total[j] + part[j];
+                }
+            }
+        }
+        free(part);
+    });
+}
+"""
+
+_FUSED_CHAIN_LIBRARY = []
+
+
+def _fused_chain_library():
+    """`_FUSED_CHAIN_SOURCE` built once per process with `cc` and checked against exact arithmetic
+    (`_check_fused_chain`). Contraction is off, so a part's first product rounds alone; every later product goes
+    through `fmaf`, one rounding of the exact product and sum. One row per Grand Central Dispatch block."""
+    if not _FUSED_CHAIN_LIBRARY:
+        import ctypes
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="fused-chain-") as directory:
+            source, binary = os.path.join(directory, "fused.c"), os.path.join(directory, "fused.dylib")
+            with open(source, "w") as handle:
+                handle.write(_FUSED_CHAIN_SOURCE)
+            subprocess.run(["cc", "-O3", "-ffp-contract=off", "-shared", "-fPIC", "-o", binary, source], check=True)
+            library = ctypes.CDLL(binary)
+        library.fused_chain.argtypes = [ctypes.c_void_p] * 3 + [ctypes.c_long] * 4 + [ctypes.c_void_p] * 2 + [
+            ctypes.c_long]
+        _FUSED_CHAIN_LIBRARY.append(library)
+        _check_fused_chain()
+    return _FUSED_CHAIN_LIBRARY[0]
+
+
+def _mlx_chain(a, b, indices, bounds=None):
+    """The sum of `a[..., :, i] · b[..., i, :]` over `indices` as MLX's float32 GPU kernels take it: within each
+    part of `indices` that `bounds` delimits (positions into `indices`; one part for `None`), a running sum from
+    the first product, rounded, with each later product fused into it in one rounding; the parts' sums added in
+    order. The batch axes broadcast. Runs through `_fused_chain_library`."""
+    order = torch.tensor(list(indices), dtype=torch.long)
+    bounds = torch.tensor([0, len(order)] if bounds is None else list(bounds), dtype=torch.long)
+    batch = torch.broadcast_shapes(a.shape[:-2], b.shape[:-2])
+    m, k, n = a.shape[-2], a.shape[-1], b.shape[-1]
+    left = a.float().expand(batch + (m, k)).reshape(-1, m, k).contiguous()
+    right = b.float().expand(batch + (k, n)).reshape(-1, k, n).contiguous()
+    total = torch.empty(left.shape[0], m, n)
+    _fused_chain_library().fused_chain(left.data_ptr(), right.data_ptr(), total.data_ptr(), left.shape[0], m, k, n,
+                                       order.data_ptr(), bounds.data_ptr(), len(bounds) - 1)
+    return total.reshape(batch + (m, n))
+
+
+def _check_fused_chain():
+    """Raises unless `_mlx_chain` equals the exactly rounded chain on small cases: random terms in a permuted
+    order over two parts, a broadcast batch axis, and a sum that a float64 sum rounds onto a float32 halfway
+    point, which only a fused step rounds correctly."""
+    from fractions import Fraction
+
+    def rounded(value):
+        low = np.float32(float(value))
+        options = (low, np.nextafter(low, np.float32(np.inf)), np.nextafter(low, np.float32(-np.inf)))
+        return min(options, key=lambda v: (abs(Fraction(float(v)) - value), int(np.array(v).view(np.int32)) & 1))
+
+    def exact(a, b, order, bounds):
+        a, b = a.numpy(), b.numpy()
+        out = np.zeros(a.shape[:-1] + (b.shape[-1],), dtype=np.float32)
+        for index in np.ndindex(*out.shape):
+            row, column = a[index[:-1]], b[index[:-2]][:, index[-1]] if b.ndim > 2 else b[:, index[-1]]
+            total = None
+            for start, end in zip(bounds, bounds[1:]):
+                part = rounded(Fraction(float(row[order[start]])) * Fraction(float(column[order[start]])))
+                for k in order[start + 1:end]:
+                    part = rounded(Fraction(float(row[k])) * Fraction(float(column[k])) + Fraction(float(part)))
+                total = part if total is None else np.float32(total + part)
+            out[index] = total
+        return torch.from_numpy(out)
+
+    generator = torch.Generator().manual_seed(0)
+    order = [3, 7, 0, 9, 1, 4, 8, 2, 6, 5]
+    a, b = torch.randn(2, 3, 10, generator=generator), torch.randn(10, 4, generator=generator)
+    near = torch.tensor([[1 + 2.0 ** -23, 2.0 ** -12 * (1 + 2.0 ** -18)]])
+    far = torch.tensor([[1.0], [-2.0 ** -12 * (1 - 2.0 ** -18)]])
+    cases = [(a, b, order, [0, 4, 10]), (a[0], b, list(range(10)), [0, 10]), (near, far, [0, 1], [0, 2])]
+    for left, right, indices, bounds in cases:
+        if not torch.equal(_mlx_chain(left, right, indices, bounds), exact(left, right, indices, bounds)):
+            raise RuntimeError(f"the fused chain differs from exact arithmetic on {tuple(left.shape)}")
+    if _mlx_chain(near, far, [0, 1]).item() != 1 + 2.0 ** -23:
+        raise RuntimeError("the fused chain rounds the halfway case twice")
+
+
+def _mlx_product(a, b, batch):
+    """`a` [..., M, K] times `b` [..., K, N] over `batch` matrices in MLX's float32 GPU order: the split-K parts
+    of `_mlx_split_bounds`, each a fused running sum, added in order; else one fused running sum over the
+    kernel's 16-wide blocks of K after the tail past the last whole block, which the kernel sums first."""
+    m, k, n = a.shape[-2], a.shape[-1], b.shape[-1]
+    bounds = _mlx_split_bounds(m, n, k, batch)
+    if bounds is None:
+        aligned = k - k % 16
+        return _mlx_chain(a, b, list(range(aligned, k)) + list(range(aligned)))
+    return _mlx_chain(a, b, range(k), bounds)
+
+
+def _mlx_convolution(x, weight, stride, padding, dilation):
+    """The ungrouped two-dimensional convolution of `x` [N, C, H, W] by `weight` [O, C, kh, kw], without a bias,
+    in the order MLX's float32 implicit-GEMM convolution sums it (`conv.cpp`, `steel_conv*.h`): one fused
+    running sum over the input channels in chunks of 16, a chunk of at most four channels whole, each chunk over
+    the kernel's rows, then columns, then the chunk's channels, the chunks in order. `None` for a convolution
+    MLX routes elsewhere: a 3×3, stride-1 convolution of 32-aligned channels over at least 4,096 input pixels
+    with at least 256 channels in and out (Winograd), or a dilated input."""
+    import torch.nn.functional as F
+
+    if isinstance(padding, str):
+        return None
+    channels, outputs, (kh, kw) = x.shape[1], weight.shape[0], weight.shape[2:]
+    stride, padding, dilation = (torch.nn.modules.utils._pair(v) for v in (stride, padding, dilation))
+    winograd = ((kh, kw) == (3, 3) and stride == (1, 1) and dilation == (1, 1) and channels % 32 == 0
+                and outputs % 32 == 0 and x.shape[0] * x.shape[2] * x.shape[3] >= 4096 and channels + outputs >= 256)
+    if winograd:
+        return None
+    columns = F.unfold(x.float(), (kh, kw), dilation=dilation, padding=padding, stride=stride)  # [N, C·kh·kw, L]
+    chunk = channels if channels <= 4 else 16
+    order = [c * kh * kw + position for first in range(0, channels, chunk) for position in range(kh * kw)
+             for c in range(first, min(first + chunk, channels))]
+    flat = weight.float().reshape(outputs, -1)
+    total = _mlx_chain(flat[None], columns, order)                                    # [N, O, L]
+    height = (x.shape[2] + 2 * padding[0] - dilation[0] * (kh - 1) - 1) // stride[0] + 1
+    width = (x.shape[3] + 2 * padding[1] - dilation[1] * (kw - 1) - 1) // stride[1] + 1
+    return total.reshape(x.shape[0], outputs, height, width)
+
+
 def _ordered_product(x, weight, order):
     """`x · weightᵀ` over the last axis of `x`, summed in the linear order `order`."""
     if order == "float64":
         return x.double() @ weight.double().T
+    if order == "mlx":
+        rows = x.reshape(-1, x.shape[-1]).float()
+        return _mlx_product(rows, weight.float().T, 1).reshape(x.shape[:-1] + (weight.shape[0],))
     x, weight = x.float(), weight.float().T
     if order == "sequential":
         total = torch.zeros(x.shape[:-1] + (weight.shape[1],))
@@ -9483,8 +9666,9 @@ def _ordered_group_norm(module, order):
 
 def _ordered_conv2d(module, order):
     """A `forward` for the half-precision `nn.Conv2d` `module` summed over its input channels in the convolution
-    order `order`: in float64 for `float64`, or for `split2` / `split4` as that many equal channel parts, each
-    torch's float32 convolution, added in order, the bias after. Rounded once, as `_widened_convolutions`
+    order `order`: in float64 for `float64`, for `split2` / `split4` as that many equal channel parts, each
+    torch's float32 convolution, added in order, the bias after, and for `mlx` as `_mlx_convolution` sums it,
+    the bias after, or as torch's where MLX routes it elsewhere. Rounded once, as `_widened_convolutions`
     rounds."""
     import torch.nn.functional as F
 
@@ -9492,6 +9676,14 @@ def _ordered_conv2d(module, order):
         if module.groups != 1 or module.padding_mode != "zeros":
             raise ValueError("the ordered convolution covers an ungrouped, zero-padded convolution only")
         arguments = (module.stride, module.padding, module.dilation, 1)
+        if order == "mlx":
+            total = _mlx_convolution(x, module.weight, *arguments[:3])
+            if total is None:
+                return module._conv_forward(x.float(), module.weight.float(),
+                                            None if module.bias is None else module.bias.float()).to(x.dtype)
+            if module.bias is not None:
+                total = total + module.bias.float().reshape(1, -1, 1, 1)
+            return total.to(x.dtype)
         if order == "float64":
             bias = None if module.bias is None else module.bias.double()
             return F.conv2d(x.double(), module.weight.double(), bias, *arguments).float().to(x.dtype)
@@ -9516,6 +9708,14 @@ def _ordered_matmul(a, b, order):
     if order == "float64":
         return a.double() @ b.double()
     a, b = a.float(), b.float()
+    if order == "mlx":
+        if b.dim() == 2:
+            # MLX folds the leading axes of `a` into its rows when `b` is one shared matrix.
+            return _mlx_product(a.reshape(-1, a.shape[-1]), b, 1).reshape(a.shape[:-1] + (b.shape[-1],))
+        batch = 1
+        for size in torch.broadcast_shapes(a.shape[:-2], b.shape[:-2]):
+            batch *= size
+        return _mlx_product(a, b, batch)
 
     def running(start, end):
         total = None
@@ -9548,27 +9748,32 @@ def _ordered_matmul(a, b, order):
 
 
 def _ordered_flash_attention(order, softmax_order=None, key_block=512):
-    """`F.scaled_dot_product_attention` as torch's CPU flash kernel computes it at a half precision, with `QKᵀ`
-    and `P·V` summed in the linear order `order` (`None`, torch's float32 matmul) and each key block's softmax
-    sum in the moment order `softmax_order` (`None`, torch's). Keys run in blocks of 512 with an online softmax
-    in float32. At float16 the raw scores and each block's `P·V` round to float16; at bf16 only the exponentials
-    round before their product with the values. No mask, causal flag, or dropout."""
+    """`F.scaled_dot_product_attention` as torch's CPU flash kernel computes it, with `QKᵀ` and `P·V` summed in
+    the linear order `order` (`None`, torch's float32 matmul) and each key block's softmax sum in the moment order
+    `softmax_order` (`None`, torch's). Keys run in blocks of 512 with an online softmax in float32. At float16 the
+    raw scores and each block's `P·V` round to float16; at bf16 only the exponentials round before their product
+    with the values; at float32 nothing rounds between the steps. A mask adds to the scaled scores, a boolean
+    mask as 0 where it is true and -inf where it is false. No causal flag or dropout."""
     def attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False):
-        if attn_mask is not None or is_causal or dropout_p or enable_gqa or query.dtype == torch.float32:
-            raise ValueError("the ordered flash model covers an unmasked half-precision attention only")
-        half = query.dtype
-        fp16 = half == torch.float16
+        if is_causal or dropout_p or enable_gqa:
+            raise ValueError("the ordered flash model covers attention without a causal flag or dropout only")
+        precision = query.dtype
+        fp16 = precision == torch.float16
         scale = scale if scale is not None else query.shape[-1] ** -0.5
+        if attn_mask is not None and attn_mask.dtype == torch.bool:
+            attn_mask = torch.zeros(attn_mask.shape, dtype=torch.float32).masked_fill(~attn_mask, float("-inf"))
         keys_t = key.transpose(-1, -2)
         peak = total = accumulated = None
         for start in range(0, key.shape[-2], key_block):
             raw = _ordered_matmul(query, keys_t[..., start:start + key_block], order).float()
-            scores = (raw.to(half).float() if fp16 else raw) * scale
+            scores = (raw.to(precision).float() if fp16 else raw) * scale
+            if attn_mask is not None:
+                scores = scores + attn_mask[..., start:start + key_block].float()
             block_peak = scores.amax(-1, keepdim=True)
             new_peak = block_peak if peak is None else torch.maximum(peak, block_peak)
             weights = torch.exp(scores - new_peak)
-            products = _ordered_matmul(weights.to(half), value[..., start:start + key_block, :], order).float()
-            products = products.to(half).float() if fp16 else products
+            products = _ordered_matmul(weights.to(precision), value[..., start:start + key_block, :], order).float()
+            products = products.to(precision).float() if fp16 else products
             block_total = (weights.sum(-1, keepdim=True) if softmax_order is None
                            else _moment_sum(weights, softmax_order).float()[..., None])
             if peak is None:
@@ -9578,7 +9783,7 @@ def _ordered_flash_attention(order, softmax_order=None, key_block=512):
                 total = total * correction + block_total
                 accumulated = accumulated * correction + products
             peak = new_peak
-        return (accumulated / total).to(half)
+        return (accumulated / total).to(precision)
     return attention
 
 
@@ -19904,9 +20109,10 @@ def run_rf_detr_real(image, checkpoint):
 
 def _ordered_conv_forward(module, order):
     """A `_conv_forward` for the float32 convolution `module`, summed over its input channels in the convolution
-    order `order`: in float64 for `float64`, or for `split2` / `split4` as that many equal channel parts added in
-    order, the bias after. A grouped convolution has one input channel per output and keeps torch's sum for a
-    split."""
+    order `order`: in float64 for `float64`, for `split2` / `split4` as that many equal channel parts added in
+    order, the bias after, and for `mlx` as `_mlx_convolution` sums a two-dimensional one, the bias after. A
+    grouped convolution has one input channel per output and keeps torch's sum for a split or `mlx`, as do a
+    one-dimensional convolution and a two-dimensional one MLX routes outside `_mlx_convolution` for `mlx`."""
     import torch.nn.functional as F
 
     convolve = F.conv1d if isinstance(module, torch.nn.Conv1d) else F.conv2d
@@ -19918,6 +20124,11 @@ def _ordered_conv_forward(module, order):
             return convolve(x.double(), weight.double(), wide_bias, *arguments).to(x.dtype)
         if module.groups != 1:
             return convolve(x, weight, bias, *arguments)
+        if order == "mlx":
+            total = None if convolve is F.conv1d else _mlx_convolution(x, weight, *arguments[:3])
+            if total is None:
+                return convolve(x, weight, bias, *arguments)
+            return (total if bias is None else total + bias.float().reshape(1, -1, 1, 1)).to(x.dtype)
         bounds = torch.linspace(0, x.shape[1], int(order[len("split"):]) + 1).round().long().tolist()
         total = None
         for start, end in zip(bounds, bounds[1:]):
@@ -41399,6 +41610,434 @@ def run_muon_steps(image, checkpoint):
 
 CHECKPOINT_MODELS["eagle3_loss"] = run_eagle3_loss
 CHECKPOINT_MODELS["muon_steps"] = run_muon_steps
+
+
+GROUNDING_DINO_SCENE = "Cartoon-Style/00"
+GROUNDING_DINO_LABELS = ("chair", "dog", "potted plant", "table")
+
+
+def _grounding_dino_forward(model, inputs, precision, fixed=None, encoder_layers=(0, 5), inner_layers=()):
+    """`run_grounding_dino`'s forward over the processed labels `inputs`: each label's logits and boxes, label 0's
+    seams, and each label's top-k; `fixed` replaces the top-k, and `encoder_layers` names the encoder layers whose
+    outputs are seams. Each encoder layer `inner_layers` names adds the seams inside it,
+    `encoder.layerJ.fusion.attention.{vision,text}` (the bidirectional attention's outputs),
+    `encoder.layerJ.fusion.{vision,text}`, `encoder.layerJ.enhancer.text`, and `encoder.layerJ.deformable.attention`
+    (the deformable attention's output before its residual) with its `query`, `value`, `offsets`, and `logits`
+    projections and its weighted samples before the output projection (`sampled`) as `.attention.<seam>`."""
+
+    def nhwc(x):
+        return x.permute(0, 2, 3, 1)
+
+    seams = {}
+    model = model.to(precision)
+    inner = model.model
+    handles = [
+        inner.backbone.conv_encoder.register_forward_hook(
+            lambda m, i, o: seams.update({f"backbone.stage{k + 2}": nhwc(f) for k, (f, _) in enumerate(o)})),
+        inner.text_backbone.register_forward_hook(lambda m, i, o: seams.__setitem__("text.bert", o[0])),
+        inner.text_projection.register_forward_hook(lambda m, i, o: seams.__setitem__("text.projected", o)),
+    ]
+    for level, projection in enumerate(inner.input_proj_vision):
+        handles.append(projection.register_forward_hook(
+            lambda m, i, o, level=level: seams.__setitem__(f"proj.level{level}", nhwc(o))))
+    for layer in inner_layers:
+        prefix, part = f"encoder.layer{layer}", inner.encoder.layers[layer]
+        handles += [
+            part.fusion_layer.attn.register_forward_hook(lambda m, i, o, p=prefix: seams.update({
+                f"{p}.fusion.attention.vision": o[0][0], f"{p}.fusion.attention.text": o[1][0]})),
+            part.fusion_layer.register_forward_hook(lambda m, i, o, p=prefix: seams.update({
+                f"{p}.fusion.vision": o[0][0], f"{p}.fusion.text": o[1][0]})),
+            part.text_enhancer_layer.register_forward_hook(
+                lambda m, i, o, p=prefix: seams.__setitem__(f"{p}.enhancer.text", o[0])),
+            part.deformable_layer.self_attn.register_forward_hook(
+                lambda m, i, o, p=prefix: seams.__setitem__(f"{p}.deformable.attention", o[0])),
+            part.deformable_layer.self_attn.sampling_offsets.register_forward_hook(lambda m, i, o, p=prefix: seams.update({
+                f"{p}.deformable.attention.query": i[0], f"{p}.deformable.attention.offsets": o})),
+            part.deformable_layer.self_attn.value_proj.register_forward_hook(
+                lambda m, i, o, p=prefix: seams.__setitem__(f"{p}.deformable.attention.value", o)),
+            part.deformable_layer.self_attn.attention_weights.register_forward_hook(
+                lambda m, i, o, p=prefix: seams.__setitem__(f"{p}.deformable.attention.logits", o)),
+            part.deformable_layer.self_attn.output_proj.register_forward_pre_hook(
+                lambda m, i, p=prefix: seams.__setitem__(f"{p}.deformable.attention.sampled", i[0])),
+        ]
+    for layer in encoder_layers:
+        handles.append(inner.encoder.layers[layer].register_forward_hook(
+            lambda m, i, o, layer=layer: seams.update({f"encoder.layer{layer}.vision": o[0][0],
+                                                       f"encoder.layer{layer}.text": o[0][1]})))
+    decoding = {}
+    decoder_handles = []
+    for layer, decoder_layer in enumerate(inner.decoder.layers):
+        decoder_handles.append(decoder_layer.register_forward_pre_hook(
+            lambda m, args, kwargs, layer=layer: decoding.update({
+                f"decoder.reference{layer}": kwargs["reference_points"][:, :, 0],
+                f"decoder.position{layer}": kwargs["position_embeddings"]}), with_kwargs=True))
+        decoder_handles.append(decoder_layer.register_forward_hook(
+            lambda m, i, o, layer=layer: decoding.__setitem__(f"decoder.layer{layer}", o[0])))
+    refinements = {"count": 0}
+
+    def refinement(module, inputs, output):
+        if refinements["count"] < len(inner.decoder.layers):
+            decoding[f"decoder.delta{refinements['count']}"] = output
+        refinements["count"] += 1
+
+    for head in {id(head): head for head in inner.decoder.bbox_embed}.values():
+        decoder_handles.append(head.register_forward_hook(refinement))
+    original_topk = torch.topk
+    results = {}
+    try:
+        for index, batch in enumerate(inputs):
+            chosen = {}
+
+            def topk(values, k, dim=None, **kwargs):
+                if k != model.config.num_queries:
+                    return original_topk(values, k, dim=dim, **kwargs)
+                indices = (fixed[index].long().reshape(1, -1) if fixed is not None
+                           else original_topk(values, k, dim=dim, **kwargs)[1])
+                chosen["topk"] = indices
+                return torch.gather(values, dim, indices), indices
+
+            torch.topk = topk
+            with torch.no_grad():
+                output = model(pixel_values=batch["pixel_values"].to(precision), input_ids=batch["input_ids"],
+                               token_type_ids=batch["token_type_ids"], attention_mask=batch["attention_mask"],
+                               pixel_mask=batch["pixel_mask"], return_dict=True)
+            torch.topk = original_topk
+            tokens = batch["input_ids"].shape[1]
+            results[f"label{index}.logits"] = output.logits[0, :, :tokens]
+            results[f"label{index}.boxes"] = output.pred_boxes[0]
+            results[f"label{index}.two_stage.topk"] = chosen["topk"][0].int()
+            results.update({f"label{index}.{name}": value[0] for name, value in decoding.items()})
+            if index == 0:
+                results.update({name: value[0].clone() for name, value in decoding.items()})
+            decoding.clear()
+            refinements["count"] = 0
+            if index == 0:
+                results["two_stage.logits"] = output.enc_outputs_class[0, :, :tokens]
+                results["two_stage.coordinates"] = output.enc_outputs_coord_logits[0]
+                for handle in handles:
+                    handle.remove()
+                handles = []
+                results.update({name: value[0] for name, value in seams.items()
+                                if not name.startswith(("backbone", "proj"))})
+                results.update({name: value for name, value in seams.items()
+                                if name.startswith(("backbone", "proj"))})
+    finally:
+        torch.topk = original_topk
+        for handle in handles + decoder_handles:
+            handle.remove()
+    return results
+
+
+def run_grounding_dino(image, checkpoint):
+    """Grounding DINO (transformers 4.45.2, the version MIDI-3D pins) on MIDI-3D's example scene
+    `GROUNDING_DINO_SCENE` (IK_MIDI3D_SRC) with GROUNDING_DINO_LABELS. `checkpoint` is a release directory
+    (tiny or base); `image` is unused. The labels go through the zero-shot detection pipeline as MIDI's
+    `scripts/grounding_sam.py` calls it (a trailing period, threshold 0.3) and through the model one label at a
+    time. Records:
+      - `rgb` (the scene's bytes, int32 [H, W, 3]), `pixel_values` ([1, H, W, 3]), and `labelK.input_ids`;
+      - each label's `labelK.logits` ([Q, T]), `labelK.boxes` ([Q, 4], center and size), and
+        `labelK.two_stage.topk` (the 900 proposals the decoder starts from, int32);
+      - label 0's seams: `backbone.stage{2,3,4}` and `proj.level{0,1,2,3}` ([1, H, W, C]), `text.bert`,
+        `text.projected`, `encoder.layer{0,5}.vision`, `encoder.layer{0,5}.text`, `two_stage.logits` ([S, T]),
+        `two_stage.coordinates` ([S, 4], infinite where a proposal is invalid), and per decoder layer K (0 to 5)
+        its input boxes `decoder.referenceK` ([Q, 4]), its query position `decoder.positionK` ([Q, C]), its
+        output `decoder.layerK`, and the box head's refinement of that output `decoder.deltaK` ([Q, 4], before
+        the input boxes' logit is added), which every label also records under its own prefix
+        (`labelJ.decoder.layerK`);
+      - the pipeline's detections: `pipeline.scores`, `pipeline.labels` (label indices, int32), and
+        `pipeline.boxes` (pixel corners as the pipeline truncates them, int32);
+      - every float seam rerun in float64 with each label's top-k fixed to the float32 run's, as its float32
+        rounding under `f64.<seam>` and the float32 residual under `f64.<seam>.residual`."""
+    import gc
+    from PIL import Image
+    from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor, pipeline
+    source = _trellis_setting("IK_MIDI3D_SRC")
+    photo = Image.open(os.path.join(source, "assets", "example_data", GROUNDING_DINO_SCENE + "_rgb.png")).convert("RGB")
+    queries = [label + "." for label in GROUNDING_DINO_LABELS]
+    extra = {"rgb": torch.from_numpy(np.asarray(photo).astype(np.int32))}
+
+    detector = pipeline(model=checkpoint, task="zero-shot-object-detection", device="cpu")
+    found = detector(photo, candidate_labels=queries, threshold=0.3)
+    extra["pipeline.scores"] = torch.tensor([entry["score"] for entry in found], dtype=torch.float32).reshape(-1)
+    extra["pipeline.labels"] = torch.tensor([queries.index(entry["label"]) for entry in found],
+                                            dtype=torch.int32).reshape(-1)
+    extra["pipeline.boxes"] = torch.tensor([[entry["box"][k] for k in ("xmin", "ymin", "xmax", "ymax")]
+                                            for entry in found], dtype=torch.int32).reshape(-1, 4)
+    print(f"grounding dino pipeline: {len(found)} detections, "
+          + ", ".join(f"{entry['label']} {entry['score']:.4f}" for entry in found))
+    del detector
+    gc.collect()
+
+    processor = AutoProcessor.from_pretrained(checkpoint)
+    inputs = [processor(images=photo, text=query, return_tensors="pt") for query in queries]
+    extra["pixel_values"] = inputs[0]["pixel_values"].permute(0, 2, 3, 1).contiguous()
+    for index, batch in enumerate(inputs):
+        extra[f"label{index}.input_ids"] = batch["input_ids"][0].int()
+
+    model = AutoModelForZeroShotObjectDetection.from_pretrained(checkpoint).eval().requires_grad_(False)
+    single = _grounding_dino_forward(model, inputs, torch.float32)
+    extra.update({name: value.contiguous() for name, value in single.items()})
+    fixed = [single[f"label{index}.two_stage.topk"] for index in range(len(queries))]
+    double = _grounding_dino_forward(_trellis_widen(model), inputs, torch.float64, fixed=fixed)
+    for name, value in double.items():
+        if not value.is_floating_point():
+            continue
+        exact = value.double()
+        extra["f64." + name] = exact.float()
+        extra["f64." + name + ".residual"] = (exact - exact.float().double()).float()
+        reference = single[name].double()
+        finite = torch.isfinite(exact) & torch.isfinite(reference)
+        print(f"grounding dino floor {name}: {_trellis_separation(reference[finite], exact[finite]):.4e}")
+    _triposg_finish(extra)
+    return single["label0.logits"].clone()
+
+
+CHECKPOINT_MODELS["grounding_dino"] = run_grounding_dino
+
+
+def _grounding_dino_orders(spec):
+    """A context in which the reductions of Grounding DINO that `_ordered_attention` and `_set_orders` do not reach
+    sum as the rerun `spec` (products, moments, convolutions) names. In its products order: `torch.matmul` and the
+    `@` operator on float matrices, which carry the attention of the Swin windows, the text tower, and the
+    decoder's self- and text attention, and the contrastive logits; and the deformable attention's weighted sum
+    over its levels and points (`multi_scale_deformable_attention`), as a product over those 16 terms. In its
+    moments order: `F.softmax` over the last axis. `None` leaves torch's own. A matmul inside an ordered product
+    runs as torch's, so the ordered products' own tiles keep their order. For `mlx` the deformable sum takes the
+    port's form, which multiplies and sums with MLX's elementwise and reduction operations and no matmul."""
+    import contextlib
+    import torch.nn.functional as F
+    from transformers.models.grounding_dino import modeling_grounding_dino as module
+
+    products, softmax_order, _ = spec or (None, None, None)
+    originals = (torch.matmul, torch.Tensor.__matmul__, F.softmax, module.multi_scale_deformable_attention)
+    busy = [False]
+
+    def matmul(a, b, *, out=None):
+        if (busy[0] or out is not None or a.dim() < 2 or b.dim() < 2
+                or not (a.is_floating_point() and b.is_floating_point())):
+            return originals[0](a, b) if out is None else originals[0](a, b, out=out)
+        busy[0] = True
+        try:
+            return _ordered_matmul(a, b, products).to(torch.promote_types(a.dtype, b.dtype))
+        finally:
+            busy[0] = False
+
+    def softmax(input, dim=None, _stacklevel=3, dtype=None):
+        if dim not in (-1, input.dim() - 1) or dtype is not None:
+            return originals[2](input, dim=dim, _stacklevel=_stacklevel, dtype=dtype)
+        wide = input.float()
+        weights = torch.exp(wide - wide.amax(-1, keepdim=True))
+        return (weights / _moment_sum(weights, softmax_order).float()[..., None]).to(input.dtype)
+
+    def deformable(value, value_spatial_shapes, sampling_locations, attention_weights):
+        batch_size, _, num_heads, hidden_dim = value.shape
+        _, num_queries, num_heads, num_levels, num_points, _ = sampling_locations.shape
+        value_list = value.split([height.item() * width.item() for height, width in value_spatial_shapes], dim=1)
+        sampling_grids = 2 * sampling_locations - 1
+        sampled = []
+        for level_id, (height, width) in enumerate(value_spatial_shapes):
+            value_l = value_list[level_id].flatten(2).transpose(1, 2).reshape(batch_size * num_heads, hidden_dim,
+                                                                               height, width)
+            grid_l = sampling_grids[:, :, :, level_id].transpose(1, 2).flatten(0, 1)
+            sampled.append(F.grid_sample(value_l, grid_l, mode="bilinear", padding_mode="zeros", align_corners=False))
+        weights = attention_weights.transpose(1, 2).reshape(batch_size * num_heads, 1, num_queries,
+                                                            num_levels * num_points)
+        if products == "mlx":
+            # The port's form: per level, each point's product rounded and the points summed in order, then
+            # the levels added in order.
+            level_weights = weights.reshape(batch_size * num_heads, 1, num_queries, num_levels, num_points)
+            output = None
+            for level_id, values in enumerate(sampled):
+                contribution = None
+                for point in range(num_points):
+                    term = values[..., point] * level_weights[..., level_id, point]
+                    contribution = term if contribution is None else contribution + term
+                output = contribution if output is None else output + contribution
+            return output.reshape(batch_size, num_heads * hidden_dim, num_queries).transpose(1, 2).contiguous()
+        terms = torch.stack(sampled, dim=-2).flatten(-2)
+        output = _ordered_matmul(terms[..., None, :], weights[..., :, None], products).to(terms.dtype)
+        return output.reshape(batch_size, num_heads * hidden_dim, num_queries).transpose(1, 2).contiguous()
+
+    @contextlib.contextmanager
+    def ordered():
+        if products is not None:
+            torch.matmul = matmul
+            torch.Tensor.__matmul__ = lambda self, other: matmul(self, other)
+            module.multi_scale_deformable_attention = deformable
+        if softmax_order is not None:
+            F.softmax = softmax
+        try:
+            yield
+        finally:
+            torch.matmul, torch.Tensor.__matmul__, F.softmax, module.multi_scale_deformable_attention = originals
+
+    return ordered()
+
+
+def run_grounding_dino_floor_orders(image, checkpoint):
+    """The reference's order floor for Grounding DINO's float32 record: `checkpoint` is the tiny or base release,
+    and the record is the parity key whose release it is (IK_PARITY_GROUNDING_DINO_TINY or _BASE); `image` is
+    unused. The model reruns in float32 on the record's inputs once per rerun of `_SUMMATION_RERUNS`, each
+    label's top-k fixed to the record's, with every linear, layer norm, convolution, and attention summing as
+    `_set_orders`, `_ordered_attention`, and `_grounding_dino_orders` set it. Each rerun records the seams that follow the decoder's queries,
+    `labelK.logits`, `labelK.boxes`, `labelK.decoder.{reference,position,layer,delta}J` and their unprefixed
+    copies, and the backbone's and projections' coarsest maps `backbone.stage4`, `proj.level2`, and
+    `proj.level3`, as `<seam>.order.<name>`; with `IK_GROUNDING_DINO_ORDERS_EARLY=1`, label 0's every seam from
+    the backbone through the decoder (`backbone.*`, `proj.*`, `text.*`, every encoder layer's
+    `encoder.layerJ.{vision,text}`, the seams inside encoder layer 0, `two_stage.logits`, and `decoder.*`). The first run is torch's own and must
+    reproduce the record exactly at every seam the record holds.
+    Each rerun prints its distance from float64 as a multiple of the record's at the boxes and logits. With
+    `IK_GROUNDING_DINO_ORDERS` set to rerun names separated by commas, only those reruns run; with
+    `IK_GROUNDING_DINO_ORDERS_FROM` set to an earlier order record, its reruns join the output, and a rerun both
+    hold raises."""
+    import gc
+    import time
+    from PIL import Image
+    from safetensors.torch import load_file
+    from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+    _check_compiled_product()
+    size = next(name for name in ("TINY", "BASE") if os.path.realpath(_trellis_setting(f"IK_VAL_GROUNDING_DINO_{name}"))
+                == os.path.realpath(checkpoint))
+    record = load_file(_trellis_setting(f"IK_PARITY_GROUNDING_DINO_{size}"))
+    source = _trellis_setting("IK_MIDI3D_SRC")
+    photo = Image.open(os.path.join(source, "assets", "example_data", GROUNDING_DINO_SCENE + "_rgb.png")).convert("RGB")
+    queries = [label + "." for label in GROUNDING_DINO_LABELS]
+    processor = AutoProcessor.from_pretrained(checkpoint)
+    inputs = [processor(images=photo, text=query, return_tensors="pt") for query in queries]
+    if not torch.equal(inputs[0]["pixel_values"].permute(0, 2, 3, 1), record["pixel_values"]):
+        raise RuntimeError("the processed scene differs from the record's pixel values")
+    fixed = [record[f"label{index}.two_stage.topk"] for index in range(len(queries))]
+    model = AutoModelForZeroShotObjectDetection.from_pretrained(checkpoint).eval().requires_grad_(False)
+
+    early = os.environ.get("IK_GROUNDING_DINO_ORDERS_EARLY") == "1"
+    unprefixed = (("decoder.", "backbone.", "proj.", "text.", "encoder.", "two_stage.logits") if early
+                  else ("decoder.", "backbone.stage4", "proj.level2", "proj.level3"))
+    encoder_layers = range(len(model.model.encoder.layers)) if early else (0, 5)
+
+    def kept(name):
+        return (name.startswith(unprefixed)
+                or (name.startswith("label") and name.split(".", 1)[1].startswith(("logits", "boxes", "decoder."))))
+
+    def rerun(spec):
+        _set_orders(model, spec)
+        with _ordered_attention(spec), _grounding_dino_orders(spec):
+            results = _grounding_dino_forward(model, inputs, torch.float32, fixed=fixed, encoder_layers=encoder_layers,
+                                              inner_layers=(0,) if early else ())
+        return {name: value.detach().contiguous().clone() for name, value in results.items()
+                if value.is_floating_point() and kept(name)}
+
+    own = rerun(None)
+    recorded = [name for name in own if name in record]
+    for name in recorded:
+        if not torch.equal(own[name], record[name]):
+            raise RuntimeError(f"torch's own run does not reproduce the record at {name}")
+    print(f"grounding dino orders {size.lower()}: torch's own run reproduces the record at {len(recorded)} seams, "
+          f"and {len(own) - len(recorded)} more seams have no record")
+    chosen = [name for name in os.environ.get("IK_GROUNDING_DINO_ORDERS", "").split(",") if name]
+    unknown = set(chosen) - {name for name, _ in _SUMMATION_RERUNS}
+    if unknown:
+        raise ValueError(f"IK_GROUNDING_DINO_ORDERS names no rerun {sorted(unknown)}")
+    earlier = os.environ.get("IK_GROUNDING_DINO_ORDERS_FROM")
+    extra = {key: value for key, value in load_file(earlier).items() if ".order." in key} if earlier else {}
+    for name, spec in _SUMMATION_RERUNS:
+        if chosen and name not in chosen:
+            continue
+        if any(key.endswith(f".order.{name}") for key in extra):
+            raise RuntimeError(f"the earlier order record already holds the rerun {name}")
+        started = time.time()
+        values = rerun(spec)
+        for seam, value in values.items():
+            extra[f"{seam}.order.{name}"] = value
+        ratios = []
+        for seam in [f"label{index}.{part}" for index in range(len(queries)) for part in ("boxes", "logits")]:
+            exact = record["f64." + seam].double() + record["f64." + seam + ".residual"].double()
+            ratios.append(f"{seam} {_trellis_separation(values[seam].double(), exact) / _trellis_separation(record[seam].double(), exact):.3f}")
+        print(f"grounding dino orders {name} ({time.time() - started:.0f} s): " + ", ".join(ratios))
+        gc.collect()
+    _set_orders(model, None)
+    _triposg_finish(extra)
+    return torch.zeros(1)
+
+
+CHECKPOINT_MODELS["grounding_dino_floor_orders"] = run_grounding_dino_floor_orders
+
+
+GROUNDING_DINO_TARGETS = ((0, (0.383, 0.548, 0.392, 0.425)), (1, (0.430, 0.537, 0.170, 0.140)),
+                          (2, (0.150, 0.577, 0.155, 0.307)), (2, (0.861, 0.554, 0.155, 0.353)),
+                          (3, (0.689, 0.676, 0.150, 0.157)))
+
+
+def run_grounding_dino_loss(image, checkpoint):
+    """Grounding DINO's training objective in current transformers (5.x, after PR #31828), run with the
+    gdinovenv environment on MIDI-3D's example scene `GROUNDING_DINO_SCENE` with the prompt built from
+    GROUNDING_DINO_LABELS and the boxes GROUNDING_DINO_TARGETS (phrase index, normalized center and size).
+    `checkpoint` is a release directory; `image` is unused. The model runs in eval mode, so dropout is off.
+    Records:
+      - the inputs: `pixel_values` ([1, H, W, 3]), `input_ids`, `target.phrases` (int32), `target.boxes`;
+      - the predictions the objective reads: `logits` ([Q, T]), `pred_boxes`, `encoder_logits` ([Q, T]),
+        `encoder_pred_boxes`, and `two_stage.topk` (int32);
+      - the objective: `loss` and each term of `loss_dict` under `loss.<name>`, with the matches under
+        `match.queries`, `match.targets`, `match_enc.queries`, and `match_enc.targets` (int32);
+      - the gradients of the total at `grad.<parameter>` for a box-head weight, the query embeddings, and the
+        last fusion layer's vision gate."""
+    from PIL import Image
+    from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+    from transformers.loss.loss_grounding_dino import GroundingDinoHungarianMatcher
+    from transformers.models.grounding_dino.modeling_grounding_dino import build_label_maps
+    source = _trellis_setting("IK_MIDI3D_SRC")
+    photo = Image.open(os.path.join(source, "assets", "example_data", GROUNDING_DINO_SCENE + "_rgb.png")).convert("RGB")
+    processor = AutoProcessor.from_pretrained(checkpoint)
+    batch = processor(images=photo, text=[list(GROUNDING_DINO_LABELS)], return_tensors="pt")
+    phrases = torch.tensor([phrase for phrase, _ in GROUNDING_DINO_TARGETS], dtype=torch.int64)
+    boxes = torch.tensor([box for _, box in GROUNDING_DINO_TARGETS], dtype=torch.float32)
+    labels = [{"class_labels": phrases, "boxes": boxes}]
+    model = AutoModelForZeroShotObjectDetection.from_pretrained(checkpoint).eval()
+    chosen = {}
+    original_topk = torch.topk
+
+    def topk(values, k, dim=None, **kwargs):
+        result = original_topk(values, k, dim=dim, **kwargs)
+        if k == model.config.num_queries:
+            chosen["topk"] = result[1]
+        return result
+
+    torch.topk = topk
+    try:
+        output = model(**batch, labels=labels, return_dict=True)
+    finally:
+        torch.topk = original_topk
+    tokens = batch["input_ids"].shape[1]
+    extra = {"pixel_values": batch["pixel_values"].permute(0, 2, 3, 1).contiguous(),
+             "input_ids": batch["input_ids"][0].int(), "target.phrases": phrases.int(), "target.boxes": boxes,
+             "logits": output.logits[0, :, :tokens].detach(), "pred_boxes": output.pred_boxes[0].detach(),
+             "encoder_logits": output.encoder_logits[0, :, :tokens].detach(),
+             "encoder_pred_boxes": output.encoder_pred_boxes[0].detach(), "two_stage.topk": chosen["topk"][0].int(),
+             "loss": output.loss.detach().reshape(1)}
+    for name, value in output.loss_dict.items():
+        extra[f"loss.{name}"] = value.detach().float().reshape(1)
+    matcher = GroundingDinoHungarianMatcher(class_cost=model.config.class_cost, bbox_cost=model.config.bbox_cost,
+                                            giou_cost=model.config.giou_cost)
+    label_maps = build_label_maps(output.logits, batch["input_ids"])
+    for prefix, logits, predicted in (("match", output.logits, output.pred_boxes),
+                                      ("match_enc", output.encoder_logits, output.encoder_pred_boxes)):
+        (queries, targets), = matcher({"logits": logits.detach(), "pred_boxes": predicted.detach(),
+                                       "label_maps": label_maps}, labels)
+        extra[f"{prefix}.queries"] = queries.int()
+        extra[f"{prefix}.targets"] = targets.int()
+    output.loss.backward()
+    parameters = dict(model.named_parameters())
+    for name, aliases in (("bbox_embed.0.layers.2.weight", ("model.decoder.bbox_embed.0.layers.2.weight",)),
+                          ("model.query_position_embeddings.weight", ()),
+                          ("model.encoder.layers.5.fusion_layer.vision_param", ())):
+        found = next(parameters[key] for key in (name,) + aliases if key in parameters)
+        extra[f"grad.{name}"] = found.grad.detach().clone()
+    print("grounding dino loss: " + ", ".join(f"{name} {value.item():.6f}" for name, value in output.loss_dict.items())
+          + f"; total {output.loss.item():.6f}")
+    _triposg_finish(extra)
+    return output.logits[0, :, :tokens].detach().clone()
+
+
+CHECKPOINT_MODELS["grounding_dino_loss"] = run_grounding_dino_loss
 
 
 if __name__ == "__main__":
