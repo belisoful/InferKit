@@ -201,6 +201,32 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	return @"remote-transcription";
 }
 
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	return self.apiStyle == NFKRemoteTranscriptionAPIStyleOpenAI
+		? [NSSet setWithArray:@[ NFKInputAudio, NFKInputPrompt ]] : [NSSet setWithObject:NFKInputAudio];
+}
+
+// xAI and Meta have no field that asks for word timing. The OpenAI style's temperature carries the
+// endpoint's own name.
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	NSMutableSet<NSString *> *keys = [NFKTranscriptionMappedParameters() mutableCopy];
+	switch (self.apiStyle) {
+		case NFKRemoteTranscriptionAPIStyleOpenAI:
+			[keys addObject:NFKParameterTemperature];
+			break;
+		case NFKRemoteTranscriptionAPIStyleXAI:
+		case NFKRemoteTranscriptionAPIStyleMeta:
+			[keys removeObject:NFKParameterWordTimestamps];
+			break;
+		case NFKRemoteTranscriptionAPIStyleMistral:
+		case NFKRemoteTranscriptionAPIStyleElevenLabs:
+			break;
+	}
+	return keys;
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputStructured, NFKOutputWords, NFKOutputSegments ]];

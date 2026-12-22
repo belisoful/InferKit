@@ -73,6 +73,16 @@
 	return @"remote-ocr";
 }
 
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	return [NSSet setWithArray:@[ NFKInputDocument, NFKInputImage ]];
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	return [NSSet setWithObject:NFKParameterJSONSchema];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputImages, NFKOutputStructured, NFKRemoteBackendRawKey ]];

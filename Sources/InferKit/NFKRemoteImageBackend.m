@@ -190,6 +190,45 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 	return @"remote-image";
 }
 
+// The source images need an edits endpoint, and only the OpenAI-style edit takes a mask.
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithObject:NFKInputPrompt];
+	if (self.editsURL != nil) {
+		[keys addObjectsFromArray:@[ NFKInputImage, NFKInputImages ]];
+	}
+	if (self.editsURL != nil && self.apiStyle == NFKRemoteImageAPIStyleOpenAI) {
+		[keys addObject:NFKInputMask];
+	}
+	if (self.apiStyle == NFKRemoteImageAPIStyleTogether) {
+		[keys addObject:NFKInputNegativePrompt];
+	}
+	return keys;
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKParameterWidth, NFKParameterHeight,
+																   NFKParameterSampleCount, NFKParameterOutputFormat ]];
+	switch (self.apiStyle) {
+		case NFKRemoteImageAPIStyleOpenAI:
+			[keys addObjectsFromArray:@[ NFKParameterAspectRatio, NFKParameterSeed, NFKParameterSteps ]];
+			break;
+		case NFKRemoteImageAPIStyleXAI:
+			[keys addObjectsFromArray:@[ NFKParameterAspectRatio, NFKParameterResolution ]];
+			break;
+		case NFKRemoteImageAPIStyleTogether:
+			[keys addObjectsFromArray:@[ NFKParameterAspectRatio, NFKParameterSeed, NFKParameterSteps, NFKParameterGuidanceScale ]];
+			break;
+		case NFKRemoteImageAPIStyleOpenRouter:
+			[keys addObjectsFromArray:@[ NFKParameterAspectRatio, NFKParameterResolution, NFKParameterSeed ]];
+			break;
+		case NFKRemoteImageAPIStyleMeta:
+			break;
+	}
+	return keys;
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputImage, NFKOutputImages, NFKOutputVideo, NFKOutputVideos, NFKOutputText,

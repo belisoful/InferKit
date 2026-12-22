@@ -796,6 +796,13 @@ Anthropic reads `citations[]` on text blocks (and `citations_delta` when streame
   reads (2026-10-25). `NFKModelDescriptor`'s `derivedFromBackend:` builds a model's inputs and options from
   them, so a client that declares none offers an app no option fields. A key a client samples or translates
   (`NFKParameterVideoFrameCount`) is in its mapped set, or it also leaks to the service under its own name.
+- The single-purpose backends declare both sets by `apiStyle` (2026-12-22). `NFKRemoteDeclaredKeysTests`
+  sets one key at a time and compares the request with the one sent without it, so a style that starts or
+  stops reading a key fails until its set follows. The same class fails when a backend with a
+  `backendForProvider:` factory declares no inputs. Two keys carry the endpoint's own name and pass through:
+  `NFKParameterEmbeddingDimensions` (`dimensions`) and, on OpenAI-style transcription,
+  `NFKParameterTemperature`. The OpenAI-style embedding takes a video only as sampled frames, beside
+  `NFKParameterVideoFrameCount`, and offers neither key.
 - `NFKRemoteResponsesBackend` (`/responses`; openai, xai, groq, deepseek, openrouter, lmstudio, ollama,
   vllm, llamacpp): a leading system turn → `instructions`; turns → `{role, content: [input_text |
   output_text]}` with `input_image` (data URL) and `input_file {filename, file_data}` on the last user

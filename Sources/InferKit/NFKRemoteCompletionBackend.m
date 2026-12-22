@@ -16,6 +16,18 @@
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKJobGuard.h"
 
+/*! The contract keys this backend translates; every other parameter goes out under its own name. */
+static NSSet<NSString *> *NFKCompletionMappedParameters(void)
+{
+	static NSSet<NSString *> *mapped;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		mapped = [NSSet setWithArray:@[ NFKParameterMaxTokens, NFKParameterTemperature, NFKParameterTopP,
+										NFKParameterTopK, NFKParameterStopSequences, NFKParameterSeed ]];
+	});
+	return mapped;
+}
+
 @implementation NFKRemoteCompletionBackend
 
 @synthesize session = _session;
@@ -81,6 +93,16 @@
 - (NSString *)backendIdentifier
 {
 	return @"remote-completion";
+}
+
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputSuffix ]];
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	return NFKCompletionMappedParameters();
 }
 
 - (NSSet<NSString *> *)supportedOutputKeys
@@ -226,8 +248,7 @@
 	body[@"top_k"] = parameters[NFKParameterTopK];
 	body[@"stop"] = parameters[NFKParameterStopSequences];
 	body[self.apiStyle == NFKRemoteCompletionAPIStyleMistral ? @"random_seed" : @"seed"] = parameters[NFKParameterSeed];
-	NSSet<NSString *> *mapped = [NSSet setWithArray:@[ NFKParameterMaxTokens, NFKParameterTemperature, NFKParameterTopP,
-													   NFKParameterTopK, NFKParameterStopSequences, NFKParameterSeed ]];
+	NSSet<NSString *> *mapped = NFKCompletionMappedParameters();
 	for (NSString *key in parameters) {
 		if (![mapped containsObject:key]) {
 			body[key] = parameters[key];

@@ -11,6 +11,18 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### The hosted media and text backends declare what they read
+
+- `NFKRemoteSpeechBackend`, `NFKRemoteTranscriptionBackend`, `NFKRemoteImageBackend`,
+  `NFKRemoteVideoBackend`, `NFKRemoteOCRBackend`, `NFKRemoteEmbeddingBackend`,
+  `NFKRemoteModerationBackend`, `NFKRemoteClassifierBackend`, and `NFKRemoteCompletionBackend` declare
+  `supportedInputKeys` and `supportedParameterKeys`. A descriptor derived from one lists the inputs and
+  options its request reads. Before, it listed outputs alone.
+- The sets follow `apiStyle`. An image backend without an edits endpoint offers no source image, and
+  ElevenLabs' sound effect and music models offer a duration where its speech models offer a language.
+- The embedding backend samples a video's frames by `NFKParameterVideoFrameCount` and no longer sends the
+  key to the service as a field of its own.
+
 #### Full-duplex realtime sessions: GPT-Live and Gemini Live Duplex
 
 - `NFKRealtimeAPIStyleOpenAILive` speaks OpenAI's GPT-Live WebSocket (`wss …/v1/live/sessions`,

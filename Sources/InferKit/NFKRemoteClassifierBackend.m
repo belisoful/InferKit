@@ -71,6 +71,18 @@
 	return @"remote-classifier";
 }
 
+// vLLM's classify route reads text alone.
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	return self.apiStyle == NFKRemoteClassifierAPIStyleMistral
+		? [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages ]] : [NSSet setWithObject:NFKInputPrompt];
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	return [NSSet set];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputClassifications, NFKRemoteBackendRawKey ]];

@@ -109,6 +109,25 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 	return @"remote-embedding";
 }
 
+// Video and documents travel on Gemini's native style alone. The other style takes a video only as the
+// frames NFKParameterVideoFrameCount samples, so it offers neither key.
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
+																   NFKInputAudio ]];
+	if (self.apiStyle == NFKRemoteEmbeddingAPIStyleGeminiNative) {
+		[keys addObjectsFromArray:@[ NFKInputVideo, NFKInputDocument, NFKInputDocuments ]];
+	}
+	return keys;
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	return self.apiStyle == NFKRemoteEmbeddingAPIStyleGeminiNative
+		? [NSSet setWithArray:@[ NFKParameterEmbeddingDimensions, NFKParameterVideoFrameCount ]]
+		: [NSSet setWithObject:NFKParameterEmbeddingDimensions];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputEmbedding, NFKRemoteBackendRawKey ]];
@@ -265,6 +284,9 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 {
 	NSMutableDictionary<NSString *, id> *options = [NSMutableDictionary dictionary];
 	for (NSString *key in parameters) {
+		if ([key isEqualToString:NFKParameterVideoFrameCount]) {
+			continue;
+		}
 		NSString *name = [key isEqualToString:@"dimensions"] ? @"outputDimensionality"
 					   : [key isEqualToString:@"task_type"] ? @"taskType" : key;
 		options[name] = parameters[key];
@@ -330,9 +352,12 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 			body[@"model"] = self.modelName;
 		}
 		body[@"input"] = input;
-		// Parameters fold into the body so a caller sets dimensions, encoding_format, and similar.
+		// Parameters fold into the body so a caller sets dimensions, encoding_format, and similar. The
+		// frame count is read here, where a video's frames are sampled.
 		for (NSString *key in parameters) {
-			body[key] = parameters[key];
+			if (![key isEqualToString:NFKParameterVideoFrameCount]) {
+				body[key] = parameters[key];
+			}
 		}
 		NSError *encodeError = nil;
 		NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];

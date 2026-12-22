@@ -139,6 +139,67 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 	return @"remote-video";
 }
 
+// A style without NFKInputVideo edits and extends a clip its service made, by NFKParameterSourceVideoIdentifier.
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKInputPrompt, NFKInputImage ]];
+	switch (self.apiStyle) {
+		case NFKRemoteVideoAPIStyleOpenAI:
+			break;
+		case NFKRemoteVideoAPIStyleGeminiSoraCompatible:
+			[keys addObjectsFromArray:@[ NFKInputImages, NFKInputLastFrame, NFKInputNegativePrompt ]];
+			break;
+		case NFKRemoteVideoAPIStyleGeminiVeo:
+		case NFKRemoteVideoAPIStyleTogether:
+			[keys addObjectsFromArray:@[ NFKInputImages, NFKInputLastFrame, NFKInputNegativePrompt, NFKInputVideo ]];
+			break;
+		case NFKRemoteVideoAPIStyleXAI:
+			[keys addObjectsFromArray:@[ NFKInputImages, NFKInputLastFrame, NFKInputVideo ]];
+			break;
+		case NFKRemoteVideoAPIStyleOpenRouter:
+			[keys addObjectsFromArray:@[ NFKInputImages, NFKInputLastFrame ]];
+			break;
+		case NFKRemoteVideoAPIStyleMeta:
+			[keys addObjectsFromArray:@[ NFKInputImages, NFKInputVideo ]];
+			break;
+	}
+	return keys;
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKParameterDurationSeconds, NFKParameterWidth, NFKParameterHeight,
+																   NFKParameterVideoOperation ]];
+	if (self.apiStyle != NFKRemoteVideoAPIStyleTogether) {
+		[keys addObject:NFKParameterSourceVideoIdentifier];
+	}
+	if (self.apiStyle != NFKRemoteVideoAPIStyleOpenAI) {
+		[keys addObjectsFromArray:@[ NFKParameterAspectRatio, NFKParameterResolution ]];
+	}
+	switch (self.apiStyle) {
+		case NFKRemoteVideoAPIStyleOpenAI:
+		case NFKRemoteVideoAPIStyleMeta:
+			break;
+		case NFKRemoteVideoAPIStyleGeminiSoraCompatible:
+			[keys addObjectsFromArray:@[ NFKParameterFramesPerSecond, NFKParameterSeed ]];
+			break;
+		case NFKRemoteVideoAPIStyleGeminiVeo:
+			[keys addObjectsFromArray:@[ NFKParameterSampleCount, NFKParameterSeed ]];
+			break;
+		case NFKRemoteVideoAPIStyleXAI:
+			[keys addObject:NFKParameterGenerateAudio];
+			break;
+		case NFKRemoteVideoAPIStyleTogether:
+			[keys addObjectsFromArray:@[ NFKParameterFramesPerSecond, NFKParameterSeed, NFKParameterSteps, NFKParameterGuidanceScale,
+										 NFKParameterGenerateAudio, NFKParameterOutputFormat ]];
+			break;
+		case NFKRemoteVideoAPIStyleOpenRouter:
+			[keys addObjectsFromArray:@[ NFKParameterSeed, NFKParameterGenerateAudio ]];
+			break;
+	}
+	return keys;
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputVideo, NFKOutputVideos ]];

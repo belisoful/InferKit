@@ -237,6 +237,45 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	return @"remote-speech";
 }
 
+// A reference clip goes out on the OpenAI and Mistral styles alone, and ElevenLabs takes audio for its
+// voice changer and audio isolation.
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKInputPrompt, NFKInputMessages ]];
+	switch (self.apiStyle) {
+		case NFKRemoteSpeechAPIStyleOpenAI:
+		case NFKRemoteSpeechAPIStyleMistral:
+			[keys addObject:NFKInputVoiceReference];
+			break;
+		case NFKRemoteSpeechAPIStyleElevenLabs:
+			[keys addObject:NFKInputAudio];
+			break;
+		case NFKRemoteSpeechAPIStyleXAI:
+		case NFKRemoteSpeechAPIStyleModelStudio:
+			break;
+	}
+	return keys;
+}
+
+// ElevenLabs' sound effect and music models take a duration where its speech models take a language.
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	switch (self.apiStyle) {
+		case NFKRemoteSpeechAPIStyleOpenAI:
+		case NFKRemoteSpeechAPIStyleXAI:
+		case NFKRemoteSpeechAPIStyleModelStudio:
+			break;
+		case NFKRemoteSpeechAPIStyleMistral:
+			return [NSSet setWithObject:NFKParameterVoice];
+		case NFKRemoteSpeechAPIStyleElevenLabs:
+			if (self.elevenLabsModelOperation != NFKElevenLabsOperationSpeech) {
+				return [NSSet setWithArray:@[ NFKParameterVoice, NFKParameterSampleRate, NFKParameterDurationSeconds ]];
+			}
+			break;
+	}
+	return [NSSet setWithArray:@[ NFKParameterVoice, NFKParameterSourceLanguage, NFKParameterSampleRate ]];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithObject:NFKOutputAudio];
@@ -598,6 +637,12 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	if ([request inputForKey:NFKInputAudio] != nil) {
 		return [self voiceForRequest:request].length > 0 ? NFKElevenLabsOperationVoiceChange : NFKElevenLabsOperationIsolation;
 	}
+	return self.elevenLabsModelOperation;
+}
+
+/*! The route the model's own name picks, for a request that carries text. */
+- (NFKElevenLabsOperation)elevenLabsModelOperation
+{
 	if ([self.modelName hasPrefix:@"eleven_text_to_sound"]) {
 		return NFKElevenLabsOperationSoundEffect;
 	}

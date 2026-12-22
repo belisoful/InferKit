@@ -73,6 +73,16 @@
 	return @"remote-moderation";
 }
 
+- (NSSet<NSString *> *)supportedInputKeys
+{
+	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage ]];
+}
+
+- (NSSet<NSString *> *)supportedParameterKeys
+{
+	return [NSSet set];
+}
+
 - (NSSet<NSString *> *)supportedOutputKeys
 {
 	return [NSSet setWithArray:@[ NFKOutputClassifications, NFKOutputStructured ]];
