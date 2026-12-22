@@ -1590,7 +1590,10 @@ attention and feed-forward.
   `deepseek-v4.1-flash-1214` (`1589ebaa`) each store 96,085 tensors in 48 shards and 510,286,023,000
   bytes, with the same `config.json`, `model.py`, `kernel.py`, `vision.py`, `engram.py` and tokenizer.
   Every shard's bytes differ, so a measurement taken on one snapshot's weights holds the code for all
-  three and the weights for that one alone. The chat templates differ: 1017 raises the `medium` effort
+  three and the weights for that one alone. The shard headers agree byte for byte: every tensor's name,
+  shape and dtype is the same in all three, and only the index places 256 vision tensors in other shards.
+  `NFKMLXDeepSeekTests` holds each snapshot to its own headers and index (`IK_SHAPES_`, `IK_INDEX_` and
+  `IK_CONFIG_DEEPSEEK_V41_1017` / `_1214`). The chat templates differ: 1017 raises the `medium` effort
   from 62 to 75, and 1214 rewrites the encoder. 1214's `generate.py` also appends the end-of-sentence
   token to a completion before parsing it, which changes nothing here because the reader stops there.
   **The template reads the reasoning effort, so the backend binds it.** `thinking` /

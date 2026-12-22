@@ -226,9 +226,17 @@ final class NFKMLXDeepSeekTests: XCTestCase {
     }
 
     // The 1017 and 1214 snapshots retrain V4.1 Flash with its configuration unchanged. Their indexes name
-    // the same tensors with vision blocks in other shards, so each is held to its own index.
+    // the same tensors with vision blocks in other shards, so each is held to its own headers and index.
+    func testTheV41_1017SnapshotMatchesStructurally() throws {
+        try assertDeclaredParametersMatch(release: "1_1017", label: "deepseek-v4.1-flash-1017")
+    }
+
     func testEveryV41_1017TensorIsDeclaredOrNamed() throws {
         try assertEveryTensorAccounted(release: "1_1017", label: "deepseek-v4.1-flash-1017")
+    }
+
+    func testTheV41_1214SnapshotMatchesStructurally() throws {
+        try assertDeclaredParametersMatch(release: "1_1214", label: "deepseek-v4.1-flash-1214")
     }
 
     func testEveryV41_1214TensorIsDeclaredOrNamed() throws {
@@ -507,7 +515,8 @@ final class NFKMLXDeepSeekTests: XCTestCase {
     // error. The structural test could not catch it — it checks the shapes the release HAS, not the
     // shape the block size implies — so the two are compared here directly.
     func testTheBlockSizeAgreesWithTheStoredScaleShapes() throws {
-        for (suffix, label) in [("", "deepseek-v4"), ("_PRO", "deepseek-v4-pro"), ("1", "deepseek-v4.1")] {
+        for (suffix, label) in [("", "deepseek-v4"), ("_PRO", "deepseek-v4-pro"), ("1", "deepseek-v4.1"),
+                                ("1_1017", "deepseek-v4.1-1017"), ("1_1214", "deepseek-v4.1-1214")] {
             guard let (geometry, shapes) = try? released(suffix) else { continue }
             let block = geometry.fp8BlockSize
             var checked = 0
