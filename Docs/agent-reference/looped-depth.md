@@ -127,17 +127,46 @@ test split, four arms, three samples per problem and arm at temperature 1, top-k
   under every arm, so the arms pair by problem and sample.
 - Thinking is capped at 2,048 tokens, after which `</think>` is forced; the answer is capped at 512 tokens.
   The answer is the last `\boxed{}`, else the last number, compared with the reference number.
-- The summary prints each arm's accuracy, mean thinking tokens, and capped share, and exact two-sided sign
-  tests by problem and sample: each looped arm and the control against T=1, and each looped arm against the
-  control, for correctness and for fewer thinking tokens.
-- The run is resumable. `IK_BENCH_LOOP_QWEN3_8_27B` names a problem range (`0-10`, end excluded) and
-  `IK_BENCH_LOOP_RESULTS` a JSON-lines file; a problem and arm already in the file is skipped.
-- Not measured: the low-effort stock control and harder suites. At about 4 tokens/s for the 27B on a 32 GB
-  machine, the 40-problem run takes about 14 hours.
+- The summary prints each arm's accuracy, mean thinking tokens, capped share, and rate, and exact two-sided
+  sign tests by problem: each looped arm and the control against T=1, and each looped arm against the control,
+  for correctness and for fewer thinking tokens. The samples of one problem share a prompt, so each problem
+  counts once.
+- The run is resumable. `IK_BENCH_LOOP_QWEN3_8_27B` names the problems (`0-10`, end excluded, or `3,8`),
+  `IK_BENCH_LOOP_ARMS` the arms (`t1,t3`; all by default), and `IK_BENCH_LOOP_RESULTS` a JSON-lines file; a
+  problem and arm already in the file is skipped.
+
+Result on GSM8K, 40 problems, Qwen3.8-27B at 4 bits on an M1 Max with 32 GB:
+
+| Arm | Correct | Mean thinking tokens | Thinking against T=1 | Time per step against T=1 |
+|---|---|---|---|---|
+| T=1 | 117 of 120 | 207.5 | 1 | 1 |
+| Control | 118 of 120 | 218.1 | 1.05 (p 0.52) | 1.07 |
+| T=2 | 118 of 120 | 226.1 | 1.11 (p 0.0022) | 1.52 |
+| T=3 | 119 of 120 | 238.4 | 1.14 (p 0.017) | 2.10 |
+
+- The thinking ratio is the geometric mean over problems, with the sign test by problem. T=3 also thinks
+  longer than the control (1.09, p 0.0095); T=2 against the control is not significant (1.07, p 0.081).
+- Every wrong answer is on one problem, item 12, and no arm differs significantly in accuracy. The set is at
+  the model's ceiling, so it measures cost and not a quality gain.
+- No reply reaches the thinking budget.
+- A looped arm saves time only where it writes few enough tokens to pay for its passes: at most 0.65 of T=1's
+  at T=2, and 0.47 at T=3. On GSM8K it writes more, so T=1 is the setting for short problems.
+
+AIME 2026 (`testTheLoopCountBenchmarkOnAIME2026`): the 30 problems of AIME I and II, whose answers are integers
+from 0 to 999, with the same arms, samples, and sampling. `IK_BENCH_LOOP_AIME_2026` names the problems and
+`IK_VAL_AIME_2026` the file (`math-ai/aime26` at `79037aeb`).
+
+- Thinking is capped at 8,192 tokens. A reply still thinking at 1,024, 2,048, or 4,096 tokens also answers
+  there: `</think>` and an opened `\boxed{}` are fed, eight greedy tokens are read, and the cache returns to
+  where it was. The probes give accuracy at each budget from one run, and their time is left out.
+- A step at T=3 takes about twice a step at T=1, so T=3 at one budget and T=1 at the next compare at about
+  equal time.
+- The problems predate the base model's release, so it may have seen them.
+- Not measured: the low-effort stock control.
 
 Planned:
 
-- The benchmark's result, and a recommended T for the 27B from it.
+- The AIME 2026 result, and a recommended T for long reasoning on the 27B from it.
 - A load option and a catalog entry for the bridge, so the registry and an app reach it.
 
 - `loopThinkingWindow` (`NSNumber` integer: the thinking tokens that run at full depth before the

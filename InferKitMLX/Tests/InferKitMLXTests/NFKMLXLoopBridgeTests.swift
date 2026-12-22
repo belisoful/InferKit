@@ -318,6 +318,31 @@ final class NFKMLXLoopBridgeTests: XCTestCase {
         }
     }
 
+    // The loop-count benchmark reads an answer part way through a reply, and the reply goes on as if it had not.
+    func testABenchmarkProbeLeavesTheLoopedDecodeAsItWas() throws {
+        try requireMLXRuntime()
+        let net = net()
+        try attach(net, gates: 0.2, adapters: 0.2, passes: 3)
+        let prompt = tokens(40, seed: 12)
+        func decoded(probes: Bool) -> [MLXArray] {
+            let cache = NFKMLXHybridCache(configuration: small, loopedDepth: net.activeLoopedDepth)
+            let batch = broadcast(MLXArray(prompt.map(Int32.init)).reshaped([1, prompt.count]), to: [2, prompt.count])
+            var steps = [net.lastLogits(batch, cache: cache)]
+            for next in [[3, 9], [17, 2]] as [[Int32]] {
+                if probes {
+                    let answers = NFKMLXLoopBenchmarkTests.probe(net, cache: cache, rows: 2, opening: [5, 6, 7], length: 4)
+                    XCTAssertEqual(answers.map(\.count), [4, 4])
+                }
+                steps.append(net.lastLogits(MLXArray(next).reshaped([2, 1]), cache: cache))
+            }
+            XCTAssertEqual(cache.offset, prompt.count + 2)
+            return steps
+        }
+        for (step, (probed, plain)) in zip(decoded(probes: true), decoded(probes: false)).enumerated() {
+            XCTAssertLessThan(worst(probed, plain), 1e-4, "step \(step)")
+        }
+    }
+
     // The one-pass control runs every adapter at T = 1 and leaves the looped runs as they are.
     func testTheOnePassControlRunsEveryAdapterAtOnePassOnly() throws {
         try requireMLXRuntime()
