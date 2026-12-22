@@ -60,6 +60,61 @@ enum NFKMLXBicubic {
         }
         return out
     }
+
+    /// Resamples the float32 `[H, W, C]` `values` to `height` × `width` in torch's CPU float32 arithmetic
+    /// (`upsample_bicubic2d`, `align_corners=False`), bit for bit: each output's four source rows interpolated
+    /// across the width, then the four results down the height. Each coefficient and each tap is a fused
+    /// multiply-add, the first tap a rounded product. Returns `[height, width, C]`.
+    /// Introduced in InferKit 0.4.0.
+    static func torchResize(_ values: [Float], rows h: Int, columns w: Int, channels c: Int,
+                            height: Int, width: Int) -> [Float] {
+        let a: Float = -0.75
+        func near(_ x: Float) -> Float {
+            let inner: Float = (-(a + 3)).addingProduct(a + 2, x) * x
+            return Float(1).addingProduct(inner, x)
+        }
+        func far(_ x: Float) -> Float {
+            (-4 * a).addingProduct((8 * a).addingProduct((-5 * a).addingProduct(a, x), x), x)
+        }
+        func axis(_ outSize: Int, _ inSize: Int) -> (indices: [[Int]], taps: [[Float]]) {
+            let scale = Float(inSize) / Float(outSize)
+            var indices = [[Int]](), taps = [[Float]]()
+            for out in 0 ..< outSize {
+                let source = scale * (Float(out) + 0.5) - 0.5
+                let base = Int(source.rounded(.down))
+                let t = min(max(source - Float(base), 0), 1)
+                let (x1, x2) = (t, 1 - t)
+                taps.append([far(x1 + 1), near(x1), near(x2), far(x2 + 1)])
+                indices.append((0 ..< 4).map { min(max(base - 1 + $0, 0), inSize - 1) })
+            }
+            return (indices, taps)
+        }
+        let (rowIndices, rowTaps) = axis(height, h)
+        let (columnIndices, columnTaps) = axis(width, w)
+        var out = [Float](repeating: 0, count: height * width * c)
+        var inner = [Float](repeating: 0, count: 4)
+        for oy in 0 ..< height {
+            for ox in 0 ..< width {
+                let target = (oy * width + ox) * c
+                for channel in 0 ..< c {
+                    for ky in 0 ..< 4 {
+                        let row = rowIndices[oy][ky] * w
+                        var total = values[(row + columnIndices[ox][0]) * c + channel] * columnTaps[ox][0]
+                        for kx in 1 ..< 4 {
+                            total = total.addingProduct(values[(row + columnIndices[ox][kx]) * c + channel], columnTaps[ox][kx])
+                        }
+                        inner[ky] = total
+                    }
+                    var total = inner[0] * rowTaps[oy][0]
+                    for ky in 1 ..< 4 {
+                        total = total.addingProduct(inner[ky], rowTaps[oy][ky])
+                    }
+                    out[target + channel] = total
+                }
+            }
+        }
+        return out
+    }
 }
 
 /// The two-layer MLP each Hiera block ends with.

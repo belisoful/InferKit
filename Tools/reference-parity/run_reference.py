@@ -33,6 +33,7 @@ Requires: torch, safetensors, transformers.
 
 import argparse
 import collections.abc
+import contextlib
 import itertools
 import json
 import math
@@ -9357,6 +9358,45 @@ def _summation_reruns():
 
 _SUMMATION_RERUNS = _summation_reruns()
 
+# The reruns in MLX's float32 GPU layer norm (`_mlx_layer_norm`), which an order floor runs where the port's fast
+# arithmetic takes that kernel: `moments.mlx` sets every layer norm alone, and `mlx-fast` sets the layer norms
+# beside the `mlx` products and convolutions. Attention, group norms, and the softmax stay torch's own.
+_MLX_NORM_RERUNS = [("moments.mlx", (None, "mlx", None)), ("mlx-fast", ("mlx", "mlx", "mlx"))]
+
+# The reruns whose attention is MLX's fused float32 kernel, run by MLX Python (`_mlx_python_attention`).
+_MLX_ATTENTION_RERUNS = [("mlx-attention", ("mlx", "mlx", "mlx"))]
+
+
+@contextlib.contextmanager
+def _mlx_python_attention():
+    """A context in which an unmasked float32 `F.scaled_dot_product_attention` runs MLX's fused GPU kernel
+    (`mx.fast.scaled_dot_product_attention`) through MLX Python, found at IK_MLX_SITE (a site-packages
+    directory, appended to the path). `NFKMLXFloat32AttentionOrderTests` measures that kernel against
+    mlx-swift's."""
+    import torch.nn.functional as F
+    site = os.environ.get("IK_MLX_SITE")
+    if not site:
+        raise RuntimeError("the MLX attention rerun needs IK_MLX_SITE, MLX Python's site-packages")
+    if site not in sys.path:
+        sys.path.append(site)
+    import mlx.core as mx
+    original = F.scaled_dot_product_attention
+
+    def attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False):
+        if (attn_mask is not None or dropout_p or is_causal or enable_gqa or query.dtype != torch.float32):
+            raise ValueError("the MLX attention covers an unmasked float32 attention only")
+        scale = query.shape[-1] ** -0.5 if scale is None else scale
+        q, k, v = (mx.array(t.detach().contiguous().numpy()) for t in (query, key, value))
+        out = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale)
+        mx.eval(out)
+        return torch.from_numpy(np.array(out, copy=True))
+
+    F.scaled_dot_product_attention = attention
+    try:
+        yield
+    finally:
+        F.scaled_dot_product_attention = original
+
 
 def _moment_sum(terms, order):
     """The sum of `terms` over its last axis in the moment order `order`: in float64 for `float64`, else in
@@ -9402,6 +9442,29 @@ def _mlx_split_bounds(m, n, k, batch):
     parts = min(max(2, power), 32)
     size = (blocks // parts) * 16
     return [part * size for part in range(parts)] + [k]
+
+
+def _fused_sum(term, total):
+    """`term + total` rounded once to float32, for a float64 `term` and a float32 `total`. A plain float64 sum
+    rounds twice and misses a fused multiply-add only where it lands on a float32 halfway point (its 29 low
+    fraction bits `1 << 28`) or below float32's normal range. There the sum is rounded to odd from its exact
+    error (TwoSum), which float32 then rounds correctly."""
+    total = total.double()
+    rounded = term + total
+    bits = rounded.view(torch.int64)
+    suspect = torch.bitwise_and(bits, 0x1FFFFFFF) == 0x10000000
+    suspect |= (rounded.abs() < 2.0 ** -126) & (rounded != 0)
+    if not bool(suspect.any()):
+        return rounded.float()
+    index = suspect.nonzero(as_tuple=True)
+    t, s, r = term.expand_as(rounded)[index], total.expand_as(rounded)[index], rounded[index]
+    shifted = r - t
+    error = (t - (r - shifted)) + (s - shifted)
+    step = torch.where((error > 0) == (r > 0), 1, -1)
+    odd = torch.where((error != 0) & (bits[index] % 2 == 0), bits[index] + step, bits[index])
+    bits = bits.clone()
+    bits[index] = odd
+    return bits.view(torch.float64).float()
 
 
 _FUSED_CHAIN_SOURCE = r"""
@@ -9615,10 +9678,55 @@ def _ordered_linear(module, order):
     return forward
 
 
+def _mlx_layer_norm(x, weight, bias, eps):
+    """`x` [..., n] normalized over its last axis in MLX's float32 GPU layer norm (`layer_norm_single_row`, n at
+    most 6,656) as the fast-math Metal library compiles it, matched element for element at widths 100, 768, and
+    1024 (`NFKMLXFloat32LayerNormOrderTests`). Each thread holds 8 consecutive values, zero past the row, and sums
+    them last to first; the threads' sums, zero-padded to whole SIMD groups of 32, add in a pairwise tree, which
+    is the order of MLX's doubling SIMD reductions within and across groups. The mean is that sum times the
+    rounded reciprocal of n. The centered squares, zero past the row, fuse into each thread's sum last to first
+    and reduce the same way; the variance fuses that sum by the reciprocal with `eps`; `rstd` is its reciprocal
+    square root rounded once; the output is `fma(γ, (x − mean) · rstd, β)`."""
+    x = x.float()
+    width = x.shape[-1]
+    if width > 6656:
+        raise ValueError("the MLX layer-norm model covers the single-row kernel, at most 6,656 wide")
+    threads = -(-width // 8)
+    padded = -(-threads // 32) * 32 * 8 - width
+    reciprocal = torch.tensor(1 / width, dtype=torch.float32)
+
+    def held(values):
+        return torch.nn.functional.pad(values, (0, padded)).reshape(values.shape[:-1] + (-1, 8))
+
+    lanes = held(x)
+    total = lanes[..., 7]
+    for i in range(6, -1, -1):
+        total = total + lanes[..., i]
+    mean = _pairwise_sum(total) * reciprocal
+    centered = x - mean[..., None]
+    lanes = held(centered).double()
+    squares = (lanes[..., 7] * lanes[..., 7]).float()
+    for i in range(6, -1, -1):
+        squares = _fused_sum(lanes[..., i] * lanes[..., i], squares)
+    summed = _pairwise_sum(squares)
+    variance = _fused_sum(summed.double() * reciprocal.double(), torch.full_like(summed, eps))
+    rstd = (1 / variance.double().sqrt()).float()
+    y = centered * rstd[..., None]
+    if weight is None:
+        return y if bias is None else y + bias.float()
+    if bias is None:
+        return y * weight.float()
+    return _fused_sum(weight.double() * y.double(), bias.float().expand_as(y))
+
+
 def _ordered_layer_norm(module, order):
     """A `forward` for the half-precision `nn.LayerNorm` `module` with its mean and variance summed two-pass in
     the norm order `order`, then formed as torch's CPU kernel forms it in float32: `rstd = 1 / sqrt(var + eps)`
-    and `((x · rstd) + (−rstd · mean)) · γ + β`, each step rounded, the result rounded once."""
+    and `((x · rstd) + (−rstd · mean)) · γ + β`, each step rounded, the result rounded once. For `mlx`, the
+    normalization `_mlx_layer_norm` forms, rounded once to the input's type."""
+    if order == "mlx":
+        return lambda x: _mlx_layer_norm(x, module.weight, module.bias, module.eps).to(x.dtype)
+
     def total(terms):
         return _moment_sum(terms, order)
 
@@ -9797,6 +9905,7 @@ def _ordered_attention(spec):
     import torch.nn.functional as F
 
     products, softmax_order, _ = spec or (None, None, None)
+    softmax_order = None if softmax_order == "mlx" else softmax_order
 
     def softmax(self, dim=-1, dtype=None):
         if dim not in (-1, self.dim() - 1) or dtype is not None:
@@ -9846,7 +9955,7 @@ def _set_orders(model, spec):
             sub.forward = _ordered_linear(sub, products)
         if isinstance(sub, torch.nn.LayerNorm) and moments is not None:
             sub.forward = _ordered_layer_norm(sub, moments)
-        if isinstance(sub, torch.nn.GroupNorm) and moments is not None:
+        if isinstance(sub, torch.nn.GroupNorm) and moments not in (None, "mlx"):
             sub.forward = _ordered_group_norm(sub, moments)
         if isinstance(sub, torch.nn.Conv2d) and convolutions is not None:
             sub.forward = _ordered_conv2d(sub, convolutions)
@@ -36227,6 +36336,527 @@ def run_triposg_decimate(image, checkpoint):
 
 
 CHECKPOINT_MODELS["triposg_decimate"] = run_triposg_decimate
+
+
+MIDI3D_SEED = 42
+MIDI3D_STEPS = 50
+MIDI3D_GUIDANCE = 7.0
+MIDI3D_SCENE = "Cartoon-Style/00"
+MIDI3D_BLOCKS = ["blocks.8", "blocks.9", "blocks.10", "blocks.11", "blocks.12"]
+
+
+def _midi3d_reference():
+    """The MIDI-3D reference (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at b6ec9f6) made importable: its source
+    and `midi3d_shims/` (a gradio stand-in for the script's unused import) on the path, and the script
+    `scripts/inference_midi.py` loaded as a module."""
+    import importlib
+    here = os.path.dirname(os.path.abspath(__file__))
+    source = _trellis_setting("IK_MIDI3D_SRC")
+    for path in (source, os.path.join(here, "midi3d_shims")):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    return source, importlib.import_module("scripts.inference_midi")
+
+
+def run_midi3d(image, checkpoint):
+    """MIDI-3D image to scene through the reference's entry point, `scripts/inference_midi.py`'s `run_midi`
+    (seed 42, 50 steps, guidance 7, no image padding), on the CPU at float32 with the release in `checkpoint`
+    (IK_VAL_MIDI3D), widened from its stored bfloat16. The pipeline is built as the script's
+    `prepare_pipeline` builds it, from the local release: `MIDIPipeline.from_pretrained` then
+    `init_custom_adapter` with the multi-instance self-attention on blocks 8 to 12. The scene is the
+    release's `assets/example_data/Cartoon-Style/00` (`_rgb.png` and `_seg.png`); `image` is unused.
+
+    The record holds:
+      - `input.rgb` [1024, 1024, 3] and `input.labels` [1024, 1024] (the segmentation converted to `L`);
+        `objects` (the count) and per object k `prep.object{k}.rgb` and `prep.object{k}.mask`;
+      - CLIP: `clip.pixel_values` [n, 3, 224, 224], `clip.embeddings`, `clip.layer{0,11,23}`, and `clip.out`
+        [n, 768] (`image_embeds`);
+      - DINOv2: `dino.pixel_values` [n, 7, 512, 512], `dino.pos`, `dino.embeddings`, `dino.layer{0,11,23}`,
+        and `dino.out` [n, 1297, 1024];
+      - the sampler as `_triposg_record_sampler` records it, with `cond` [2n, 1, 768] and `cond2`
+        [2n, 1297, 1024] as call 0 reads them, and call 0's `call0.block8` and `call0.block12`;
+        `latents_final` [n, 2048, 64];
+      - the decoder on the fixed query set for object 0 (`obj0.` prefix, `_triposg_probe`);
+      - extraction: `decode.bbox_min`, `decode.bbox_max` [n, 3] (the progressive box), object 0's
+        `obj0.coarse` and `obj0.fine` [257³] (the decoder's output on each grid) and `obj0.smoothed`; per
+        object `mesh{k}.mc_vertices`, `mesh{k}.mc_faces` (marching cubes' output), `mesh{k}.vertices`, and
+        `mesh{k}.faces` (the scene's mesh after trimesh's processing).
+    IK_MIDI3D_STEPS overrides the step count for a diagnostic run, whose record is not the parity record. In a
+    diagnostic run an object whose field has no surface at level 0 gets an empty mesh and `mesh{k}.mc_empty`."""
+    import gc
+    from PIL import Image
+
+    source, script = _midi3d_reference()
+    from midi.pipelines import pipeline_midi
+    extra = {}
+    put = _triposg_put(extra)
+    steps = int(os.environ.get("IK_MIDI3D_STEPS", MIDI3D_STEPS))
+    put("steps", torch.tensor([steps]))
+    scene = os.path.join(source, "assets", "example_data", MIDI3D_SCENE)
+    rgb_image, seg_image = Image.open(scene + "_rgb.png"), Image.open(scene + "_seg.png")
+    put("input.rgb", np.array(rgb_image.convert("RGB")))
+    put("input.labels", np.array(seg_image.convert("L")))
+
+    split = script.split_rgb_mask
+
+    def recorded_split(rgb, seg):
+        instance_rgbs, instance_masks, scene_rgbs = split(rgb, seg)
+        put("objects", torch.tensor([len(instance_rgbs)]))
+        for index, (instance, mask) in enumerate(zip(instance_rgbs, instance_masks)):
+            put(f"prep.object{index}.rgb", np.array(instance))
+            put(f"prep.object{index}.mask", np.array(mask))
+        return instance_rgbs, instance_masks, scene_rgbs
+
+    script.split_rgb_mask = recorded_split
+
+    pipe = pipeline_midi.MIDIPipeline.from_pretrained(checkpoint).to("cpu", torch.float32)
+    pipe.init_custom_adapter(set_self_attn_module_names=MIDI3D_BLOCKS)
+    pipe.set_progress_bar_config(disable=True)
+
+    clip = pipe.image_encoder_1
+    clip.register_forward_pre_hook(lambda module, args: put("clip.pixel_values", args[0]))
+    clip.vision_model.embeddings.register_forward_hook(lambda module, inputs, output: put("clip.embeddings", output))
+    for index in (0, 11, 23):
+        clip.vision_model.encoder.layers[index].register_forward_hook(
+            lambda module, inputs, output, index=index: put(f"clip.layer{index}", output[0] if isinstance(output, tuple) else output))
+    clip.register_forward_hook(lambda module, inputs, output: put("clip.out", output.image_embeds))
+    _triposg_record_dino(pipe.image_encoder_2, put, "dino.", "dino.out")
+
+    encode_2 = pipe.encode_image_2
+
+    def encode_image_2(*args, **kwargs):
+        embeds = encode_2(*args, **kwargs)
+        pipe.image_encoder_1 = None
+        pipe.image_encoder_2 = None
+        gc.collect()
+        return embeds
+
+    pipe.encode_image_2 = encode_image_2
+    state = _triposg_record_sampler(pipe, put, keep={0, 1, 2}, conditions={"cond": "cond", "cond2": "cond2"})
+    once = {"block8": False, "block12": False}
+    for index in (8, 12):
+        def hook(module, inputs, output, name=f"block{index}"):
+            if not once[name]:
+                once[name] = True
+                put(f"call0.{name}", output)
+        pipe.transformer.blocks[index].register_forward_hook(hook)
+
+    decode_latents = pipe.decode_latents
+    vae_decode = pipe.vae.decode
+    reads = {"count": 0}
+
+    def recorded_vae_decode(latents, sampled_points=None, **kwargs):
+        output = vae_decode(latents, sampled_points=sampled_points, **kwargs)
+        put("obj0.coarse" if reads["count"] == 0 else "obj0.fine", output.sample[0].squeeze(-1))
+        reads["count"] += 1
+        return output
+
+    def recorded_decode_latents(latents, *args, **kwargs):
+        put("latents_final", latents)
+        _triposg_finish_sampler(pipe, state, put)
+        pipe.transformer = None
+        gc.collect()
+        _triposg_probe(pipe.vae, latents[0:1], put, "obj0.")
+        pipe.vae.decode = recorded_vae_decode
+        result = decode_latents(latents, *args, **kwargs)
+        pipe.vae.decode = vae_decode
+        _, _, _, bbox_mins, bbox_maxs = result
+        put("decode.bbox_min", np.stack(bbox_mins))
+        put("decode.bbox_max", np.stack(bbox_maxs))
+        return result
+
+    pipe.decode_latents = recorded_decode_latents
+
+    smooth = script.smooth_gpu
+    marching_cubes = script.measure.marching_cubes
+    meshes = {"count": 0}
+
+    def recorded_smooth(grid, **kwargs):
+        smoothed = smooth(grid, **kwargs)
+        if meshes["count"] == 0:
+            put("obj0.smoothed", smoothed.reshape(-1))
+        return smoothed
+
+    def recorded_marching_cubes(volume, level, **kwargs):
+        if steps != MIDI3D_STEPS and not volume.min() <= level <= volume.max():
+            # A diagnostic run's few steps can leave an object's field without a surface; its sampler
+            # records are what the run is for, so the object gets an empty mesh.
+            put(f"mesh{meshes['count']}.mc_empty", torch.tensor([1]))
+            meshes["count"] += 1
+            return (np.zeros((0, 3), np.float32), np.zeros((0, 3), np.int32),
+                    np.zeros((0, 3), np.float32), np.zeros((0,), np.float32))
+        result = marching_cubes(volume, level, **kwargs)
+        put(f"mesh{meshes['count']}.mc_vertices", result[0])
+        put(f"mesh{meshes['count']}.mc_faces", result[1].astype(np.int64))
+        meshes["count"] += 1
+        return result
+
+    script.smooth_gpu = recorded_smooth
+    script.measure.marching_cubes = recorded_marching_cubes
+    try:
+        with torch.no_grad():
+            result = script.run_midi(pipe, rgb_image=rgb_image, seg_image=seg_image, seed=MIDI3D_SEED,
+                                     num_inference_steps=steps, guidance_scale=MIDI3D_GUIDANCE, do_image_padding=False)
+    finally:
+        script.measure.marching_cubes = marching_cubes
+    for index, mesh in enumerate(result.geometry.values()):
+        put(f"mesh{index}.vertices", np.asarray(mesh.vertices, dtype=np.float32))
+        put(f"mesh{index}.faces", np.asarray(mesh.faces, dtype=np.int64))
+    _triposg_finish(extra)
+    return extra["latents_final"].clone()
+
+
+CHECKPOINT_MODELS["midi3d"] = run_midi3d
+
+
+def _midi3d_floor(checkpoint, part):
+    """The reference's own float32-against-float64 spread at the seams the MIDI-3D tests compare, recorded as
+    `_triposg_floor` records TripoSG's: the reference's code rerun in float64 (`_triposg_float64`, the networks
+    widened by `_trellis_widen`) on the inputs the float32 record (IK_PARITY_MIDI3D) holds, each seam's float64
+    result as its float32 rounding under the record's name and the float32 residual under `<name>.residual`.
+    The transformer carries the multi-instance self-attention on blocks 8 to 12 as `init_custom_adapter` sets it,
+    and each call reads `num_instances` from the record's `objects`, as `run_midi` passes it. A part fits one
+    run's time and memory:
+      - "main": CLIP's vision tower from `clip.pixel_values` (`clip.embeddings`, `clip.layer{0,11,23}`,
+        `clip.out`); DINOv2 from `dino.pixel_values` (`dino.pos`, `dino.embeddings`, `dino.layer{0,11,23}`,
+        `dino.out`); and object 0's decoder seams on the fixed query set from `latents_final` (`obj0.post_quant`,
+        `obj0.kv`, `obj0.cross_k`, `obj0.cross_v`, `obj0.probe.embed`, `obj0.probe.logits`);
+      - "dit": the transformer's recorded calls (`callK.out`, from `callK.x`, `callK.t`, `cond`, and `cond2`)
+        and call 0's inner seams (`call0.temb`, `call0.proj_in`, `call0.block{0,8,9,10,11,12,20}`,
+        `call0.block11.skip`, `call0.norm_out`);
+      - "sampling": the guided chain from `noise`, first in float32 (checked against `latents_final`, kept as
+        `latents_final.steps32`), then in float64 (`latents_final`, every step's latents as
+        `latents_final.steps`).
+    Extraction runs on the CPU in float32 on the recorded grids, so its seams need no floor."""
+    import gc
+    import re
+    from safetensors.torch import load_file
+    _midi3d_reference()
+    from midi.models.attention_processor import MIAttnProcessor2_0
+    from midi.models.autoencoders import TripoSGVAEModel
+    from midi.models.transformers import TripoSGDiTModel, set_transformer_attn_processor
+    reads = {"main": ("clip.", "dino.", "latents_final", "obj0."),
+             "dit": ("call", "cond", "objects"),
+             "sampling": ("noise", "timesteps", "sigmas", "cond", "latents_final", "objects")}[part.split("_")[0]]
+    record = {k: v.double() if v.is_floating_point() else v
+              for k, v in load_file(_trellis_setting("IK_PARITY_MIDI3D")).items() if k.startswith(reads)}
+    extra = {}
+    floors = {}
+
+    def put(seam, value):
+        exact = value.detach().double()
+        extra[seam] = exact.float()
+        extra[seam + ".residual"] = (exact - exact.float().double()).float()
+        reference = record[seam].double()
+        if exact.numel() <= 8:
+            floors[seam] = ((reference.reshape(-1) - exact.reshape(-1)).abs() / exact.reshape(-1).abs()).max().item()
+            print(f"midi3d floor {seam}: largest relative error {floors[seam]:.4e}")
+        else:
+            floors[seam] = _trellis_separation(reference, exact)
+            print(f"midi3d floor {seam}: {floors[seam]:.4e}")
+
+    def hooked(module, seam, pick=lambda output: output[0] if isinstance(output, tuple) else output):
+        return module.register_forward_hook(lambda m, i, o: put(seam, pick(o)))
+
+    def transformer():
+        model = TripoSGDiTModel.from_pretrained(checkpoint, subfolder="transformer").float().eval()
+        alone = lambda name, hs, cad, ap: MIAttnProcessor2_0(use_mi=False)
+        set_transformer_attn_processor(model, set_self_attn_proc_func=alone, set_cross_attn_1_proc_func=alone,
+                                       set_cross_attn_2_proc_func=alone)
+        set_transformer_attn_processor(model, set_self_attn_proc_func=lambda name, hs, cad, ap: MIAttnProcessor2_0(),
+                                       set_self_attn_module_names=MIDI3D_BLOCKS)
+        return model.requires_grad_(False)
+
+    instances = {"num_instances": int(record["objects"].reshape(-1)[0])} if "objects" in record else None
+
+    def chain(model, precision, start=0, stop=None, latents=None):
+        latents = (record["noise"] if latents is None else latents).to(precision)
+        timesteps, sigmas = record["timesteps"].to(precision), record["sigmas"].to(precision)
+        first, second = record["cond"].to(precision), record["cond2"].to(precision)
+        steps = []
+        with torch.no_grad():
+            for index in range(start, timesteps.shape[0] if stop is None else stop):
+                batch = torch.cat([latents] * 2)
+                velocity = model(batch, timesteps[index].expand(batch.shape[0]), encoder_hidden_states=first,
+                                 encoder_hidden_states_2=second, attention_kwargs=instances, return_dict=False)[0]
+                unconditional, conditional = velocity.chunk(2)
+                guided = unconditional + MIDI3D_GUIDANCE * (conditional - unconditional)
+                latents = (latents.to(precision) + (sigmas[index] - sigmas[index + 1]) * guided).to(guided.dtype)
+                steps.append(latents)
+        return latents, torch.stack(steps)
+
+    if part == "main":
+        from transformers import CLIPVisionModelWithProjection, Dinov2Model
+        _triposg_float64()
+        clip = _trellis_widen(CLIPVisionModelWithProjection.from_pretrained(
+            os.path.join(checkpoint, "image_encoder_1")).eval())
+        handles = [hooked(clip.vision_model.embeddings, "clip.embeddings")]
+        for index in (0, 11, 23):
+            handles.append(hooked(clip.vision_model.encoder.layers[index], f"clip.layer{index}"))
+        with torch.no_grad():
+            put("clip.out", clip(record["clip.pixel_values"]).image_embeds)
+        for handle in handles:
+            handle.remove()
+        del clip
+        gc.collect()
+        dino = _trellis_widen(Dinov2Model.from_pretrained(os.path.join(checkpoint, "image_encoder_2")).eval())
+        handles = [hooked(dino.embeddings, "dino.embeddings")]
+        for index in (0, 11, 23):
+            handles.append(hooked(dino.encoder.layer[index], f"dino.layer{index}"))
+        interpolate = dino.embeddings.interpolate_pos_encoding
+
+        def recorded_interpolate(*args, **kwargs):
+            table = interpolate(*args, **kwargs)
+            put("dino.pos", table)
+            return table
+
+        dino.embeddings.interpolate_pos_encoding = recorded_interpolate
+        with torch.no_grad():
+            put("dino.out", dino(record["dino.pixel_values"]).last_hidden_state)
+        for handle in handles:
+            handle.remove()
+        del dino
+        gc.collect()
+        vae = _trellis_widen(TripoSGVAEModel.from_pretrained(checkpoint, subfolder="vae").eval())
+        decoder = vae.decoder
+        handles = [hooked(vae.post_quant, "obj0.post_quant"), hooked(decoder.blocks[-2], "obj0.kv"),
+                   hooked(decoder.blocks[-1].attn2.to_k, "obj0.cross_k"),
+                   hooked(decoder.blocks[-1].attn2.to_v, "obj0.cross_v"),
+                   hooked(vae.embedder, "obj0.probe.embed", lambda output: output[0])]
+        with torch.no_grad():
+            logits = vae.decode(record["latents_final"][0:1], record["obj0.probe.points"][None], num_chunks=8192).sample
+        for handle in handles:
+            handle.remove()
+        put("obj0.probe.logits", logits[0])
+    elif part == "dit":
+        _triposg_float64()
+        model = _trellis_widen(transformer())
+        handles = []
+        for seam, module, pick in (("temb", model.time_proj, lambda output: output.unsqueeze(1)),
+                                   ("proj_in", model.proj_in, None),
+                                   ("block11.skip", model.blocks[11].skip_norm, None),
+                                   ("norm_out", model.norm_out, None)):
+            if "call0." + seam in record:
+                handles.append(hooked(module, "call0." + seam, pick or (lambda output: output)))
+        for index in (0, 8, 9, 10, 11, 12, 20):
+            if f"call0.block{index}" in record:
+                handles.append(hooked(model.blocks[index], f"call0.block{index}"))
+        calls = sorted((name[:-2] for name in record if re.fullmatch(r"call\d+\.x", name)), key=lambda call: int(call[4:]))
+        with torch.no_grad():
+            for call in calls:
+                prefix = f"{call}."
+                out = model(record[prefix + "x"], record[prefix + "t"], encoder_hidden_states=record["cond"],
+                            encoder_hidden_states_2=record["cond2"], attention_kwargs=instances, return_dict=False)[0]
+                if call == "call0":
+                    for handle in handles:
+                        handle.remove()
+                put(prefix + "out", out)
+    elif part in ("sampling", "sampling_a", "sampling_b"):
+        import time
+        half = record["timesteps"].shape[0] // 2
+        model = transformer()
+        if part != "sampling_b":
+            started = time.monotonic()
+            samples, steps = chain(model, torch.float32)
+            print(f"midi3d floor sampling: float32 chain {time.monotonic() - started:.1f} s over {steps.shape[0]} steps")
+            verdict = "reproduces" if torch.equal(samples, record["latents_final"].float()) else "does not reproduce"
+            print(f"midi3d floor latents_final: the float32 chain {verdict} the record")
+            extra["latents_final.steps32"] = steps.float()
+        _triposg_float64()
+        model = _trellis_widen(model)
+        if part == "sampling_b":
+            first = load_file(os.environ["IK_MIDI3D_FLOOR_SAMPLING_A"])
+            start, latents, earlier = half, first.pop("latents_state").double(), first.pop("latents_state.steps").double()
+            extra.update({name: value for name, value in first.items() if name not in ("floors", "input_image", "output")})
+        else:
+            start, latents, earlier = 0, None, None
+        stop = half if part == "sampling_a" else None
+        started = time.monotonic()
+        samples, steps = chain(model, torch.float64, start=start, stop=stop, latents=latents)
+        print(f"midi3d floor sampling: float64 chain {time.monotonic() - started:.1f} s over {steps.shape[0]} steps")
+        if part == "sampling_a":
+            extra["latents_state"] = samples.double()
+            extra["latents_state.steps"] = steps.double()
+            globals()["_keep_dtype"] = {"latents_state", "latents_state.steps"}
+        else:
+            exact = steps.double() if earlier is None else torch.cat([earlier, steps.double()])
+            put("latents_final", samples)
+            extra["latents_final.steps"] = exact.float()
+            extra["latents_final.steps.residual"] = (exact - exact.float().double()).float()
+    else:
+        raise ValueError(f"unknown MIDI-3D floor part {part}")
+    extra["floors"] = torch.tensor([floors[name] for name in sorted(floors)], dtype=torch.float64).float()
+    print("midi3d floor order: " + ", ".join(sorted(floors)))
+    _triposg_finish(extra)
+    return next(iter(extra.values())).clone()
+
+
+def run_midi3d_floor(image, checkpoint):
+    """`_midi3d_floor`'s main part: CLIP, DINOv2, and object 0's decoder seams. `image` unused."""
+    return _midi3d_floor(checkpoint, "main")
+
+
+def run_midi3d_floor_dit(image, checkpoint):
+    """`_midi3d_floor`'s transformer calls. `image` unused."""
+    return _midi3d_floor(checkpoint, "dit")
+
+
+def run_midi3d_floor_sampling(image, checkpoint):
+    """`_midi3d_floor`'s guided chain. `image` unused."""
+    return _midi3d_floor(checkpoint, "sampling")
+
+
+def run_midi3d_floor_sampling_a(image, checkpoint):
+    """`_midi3d_floor`'s guided chain, first run of two: the float32 chain and the float64 chain's first half of
+    the steps, which leaves its latents in float64 (`latents_state`) and its steps (`latents_state.steps`) for
+    `midi3d_floor_sampling_b`. Two runs fit a 50-step chain to a 3-hour limit. `image` unused."""
+    return _midi3d_floor(checkpoint, "sampling_a")
+
+
+def run_midi3d_floor_sampling_b(image, checkpoint):
+    """`_midi3d_floor`'s guided chain, second run: the float64 chain continued from `midi3d_floor_sampling_a`'s
+    record (IK_MIDI3D_FLOOR_SAMPLING_A) for the remaining steps. The record it writes holds what
+    `midi3d_floor_sampling` writes in one run. `image` unused."""
+    return _midi3d_floor(checkpoint, "sampling_b")
+
+
+def run_midi3d_floor_orders(image, checkpoint):
+    """The image encoders' order floor (IK_PARITY_MIDI3D; `checkpoint` is the release, `image` unused): CLIP's
+    vision tower on `clip.pixel_values` and DINOv2 on `dino.pixel_values`, in float32, rerun once per rerun of
+    `_SUMMATION_RERUNS` with every linear, layer norm, convolution, and attention summing as `_set_orders` and
+    `_ordered_attention` set it. Each rerun records the seams the image-encoder test compares that a reduction
+    reaches, `clip.embeddings`, `clip.layer{0,11,23}`, `clip.out`, `dino.embeddings`, `dino.layer{0,11,23}`, and
+    `dino.out`, as `<seam>.order.<name>`. `dino.pos`, a bicubic resampling of the stored table, sums nothing
+    an order names and has no rerun. The first run is torch's own and must reproduce the record exactly. Where
+    IK_PARITY_MIDI3D_FLOOR resolves, each rerun's distance from float64 prints as a multiple of the record's
+    (`_trellis_separation`). A part fits one run's time: IK_MIDI3D_ORDERS_TOWER (`clip` or `dino`) runs one
+    tower, IK_MIDI3D_ORDERS_RERUNS (`first-last`, inclusive indices into `_SUMMATION_RERUNS`) runs a range
+    of the reruns, and IK_MIDI3D_ORDERS_NAMES (comma-separated rerun names, from `_SUMMATION_RERUNS` or
+    `_MLX_NORM_RERUNS` or `_MLX_ATTENTION_RERUNS`) runs the reruns it names in place of a range;
+    `midi3d_floor_orders_merge` joins the
+    parts' records."""
+    import gc
+    import time
+    from safetensors.torch import load_file
+    from transformers import CLIPVisionModelWithProjection, Dinov2Model
+    _midi3d_reference()
+    _check_compiled_product()
+    record = {k: v for k, v in load_file(_trellis_setting("IK_PARITY_MIDI3D")).items()
+              if k.startswith(("clip.", "dino."))}
+    floors = _triposg_optional_record("IK_PARITY_MIDI3D_FLOOR")
+    tower = os.environ.get("IK_MIDI3D_ORDERS_TOWER")
+    first, last = (int(bound) for bound in os.environ.get(
+        "IK_MIDI3D_ORDERS_RERUNS", f"0-{len(_SUMMATION_RERUNS) - 1}").split("-"))
+    reruns = _SUMMATION_RERUNS[first:last + 1]
+    if os.environ.get("IK_MIDI3D_ORDERS_NAMES"):
+        names = os.environ["IK_MIDI3D_ORDERS_NAMES"].split(",")
+        available = _SUMMATION_RERUNS + _MLX_NORM_RERUNS + _MLX_ATTENTION_RERUNS
+        unknown = sorted(set(names) - {name for name, _ in available})
+        if unknown:
+            raise ValueError(f"IK_MIDI3D_ORDERS_NAMES names reruns the order floor lacks: {unknown}")
+        reruns = [(name, spec) for name, spec in available if name in names]
+    print(f"midi3d orders part: {tower or 'both towers'}, reruns "
+          + ", ".join(name for name, _ in reruns))
+    extra = {}
+
+    def towers():
+        if tower == "dino":
+            yield from dinov2()
+            return
+        clip = CLIPVisionModelWithProjection.from_pretrained(os.path.join(checkpoint, "image_encoder_1")).float().eval()
+        seams = {"clip.embeddings": clip.vision_model.embeddings}
+        seams.update({f"clip.layer{k}": clip.vision_model.encoder.layers[k] for k in (0, 11, 23)})
+        yield clip, seams, lambda model: model(record["clip.pixel_values"]).image_embeds, "clip.out"
+        del clip
+        gc.collect()
+        if tower != "clip":
+            yield from dinov2()
+
+    def dinov2():
+        dino = Dinov2Model.from_pretrained(os.path.join(checkpoint, "image_encoder_2")).float().eval()
+        seams = {"dino.embeddings": dino.embeddings}
+        seams.update({f"dino.layer{k}": dino.encoder.layer[k] for k in (0, 11, 23)})
+        yield dino, seams, lambda model: model(record["dino.pixel_values"]).last_hidden_state, "dino.out"
+
+    for model, seams, run, out in towers():
+        model.requires_grad_(False)
+        seen = {}
+        for seam, module in seams.items():
+            module.register_forward_hook(lambda m, i, o, seam=seam: seen.__setitem__(
+                seam, (o[0] if isinstance(o, tuple) else o).detach().clone()))
+
+        def rerun(spec, name=None):
+            seen.clear()
+            _set_orders(model, spec)
+            mlx_attention = name in {rerun_name for rerun_name, _ in _MLX_ATTENTION_RERUNS}
+            with (torch.no_grad(), _ordered_attention(spec),
+                  _mlx_python_attention() if mlx_attention else contextlib.nullcontext()):
+                seen[out] = run(model).detach().clone()
+            return dict(seen)
+
+        own = rerun(None)
+        for seam, value in own.items():
+            if not torch.equal(value, record[seam]):
+                raise RuntimeError(f"torch's own run does not reproduce the record at {seam}")
+        print(f"midi3d orders {out.split('.')[0]}: torch's own run reproduces the record")
+        for name, spec in reruns:
+            started = time.time()
+            values = rerun(spec, name)
+            for seam, value in values.items():
+                extra[f"{seam}.order.{name}"] = value
+            if floors is not None:
+                ratios = []
+                for seam, value in values.items():
+                    exact = floors[seam].double() + floors[seam + ".residual"].double()
+                    ratios.append(f"{seam} {_trellis_separation(value.double(), exact) / _trellis_separation(record[seam].double(), exact):.3f}")
+                print(f"midi3d orders {name} ({time.time() - started:.0f} s): " + ", ".join(ratios))
+            else:
+                print(f"midi3d orders {name}: {time.time() - started:.0f} s")
+        _set_orders(model, None)
+    _triposg_finish(extra)
+    return torch.zeros(1)
+
+
+CHECKPOINT_MODELS["midi3d_floor"] = run_midi3d_floor
+CHECKPOINT_MODELS["midi3d_floor_orders"] = run_midi3d_floor_orders
+
+
+def run_midi3d_floor_orders_merge(image, checkpoint):
+    """Joins the records `midi3d_floor_orders` writes in parts (IK_MIDI3D_ORDERS_PARTS, comma-separated paths)
+    into one order record; `image` and `checkpoint` are unused. Every seam the image-encoder test compares that a
+    reduction reaches must carry every rerun of `_SUMMATION_RERUNS` exactly once, and every rerun of
+    `_MLX_NORM_RERUNS` and `_MLX_ATTENTION_RERUNS` that any part carries. A rerun named in IK_MIDI3D_ORDERS_REPLACE (comma-separated) may
+    appear in more than one part, and a later part's replaces an earlier one's. The keys every record carries
+    (`input_image`, `output`) are left to the merged record's own."""
+    from safetensors.torch import load_file
+    replaced = set(filter(None, os.environ.get("IK_MIDI3D_ORDERS_REPLACE", "").split(",")))
+    merged = {}
+    for path in os.environ["IK_MIDI3D_ORDERS_PARTS"].split(","):
+        for key, value in load_file(path).items():
+            if ".order." not in key:
+                continue
+            if key in merged and key.split(".order.")[1] not in replaced:
+                raise RuntimeError(f"{key} appears in more than one part")
+            merged[key] = value
+    seams = (["clip.embeddings"] + [f"clip.layer{k}" for k in (0, 11, 23)] + ["clip.out", "dino.embeddings"]
+             + [f"dino.layer{k}" for k in (0, 11, 23)] + ["dino.out"])
+    carried = {key.split(".order.")[1] for key in merged}
+    required = [name for name, _ in _SUMMATION_RERUNS] + [name for name, _ in _MLX_NORM_RERUNS + _MLX_ATTENTION_RERUNS
+                                                          if name in carried]
+    missing = [f"{seam}.order.{name}" for seam in seams for name in required
+               if f"{seam}.order.{name}" not in merged]
+    if missing or len(merged) != len(seams) * len(required):
+        raise RuntimeError(f"the parts leave {len(missing)} reruns missing, {missing[:4]}, and hold {len(merged)} keys")
+    print(f"midi3d orders merged: {len(merged)} reruns of {len(seams)} seams, reruns {', '.join(required)}")
+    _triposg_finish(merged)
+    return torch.zeros(1)
+
+
+CHECKPOINT_MODELS["midi3d_floor_orders_merge"] = run_midi3d_floor_orders_merge
+CHECKPOINT_MODELS["midi3d_floor_dit"] = run_midi3d_floor_dit
+CHECKPOINT_MODELS["midi3d_floor_sampling"] = run_midi3d_floor_sampling
+CHECKPOINT_MODELS["midi3d_floor_sampling_a"] = run_midi3d_floor_sampling_a
+CHECKPOINT_MODELS["midi3d_floor_sampling_b"] = run_midi3d_floor_sampling_b
 
 
 def _ltx2_diffusion_decoder_tiny(**over):

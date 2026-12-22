@@ -31,6 +31,7 @@ NSString * const NFKModelValueTypeWords				= @"words";
 NSString * const NFKModelValueTypeMIDI				= @"midi";
 NSString * const NFKModelValueTypeBeats				= @"beats";
 NSString * const NFKModelValueTypeMesh				= @"mesh";
+NSString * const NFKModelValueTypeMeshes			= @"meshes";
 NSString * const NFKModelValueTypeGaussianSplats	= @"gaussianSplats";
 NSString * const NFKModelValueTypeQuestions			= @"questions";
 NSString * const NFKModelValueTypeAnswers			= @"answers";
@@ -278,6 +279,7 @@ static NSDictionary<NSString *, NSString *> *NFKResultKeyValueTypes(void)
 			NFKOutputBeats:							NFKModelValueTypeBeats,
 			NFKOutputTempo:							NFKModelValueTypeNumber,
 			NFKOutputMesh:							NFKModelValueTypeMesh,
+			NFKOutputMeshes:						NFKModelValueTypeMeshes,
 			NFKOutputGaussianSplats:				NFKModelValueTypeGaussianSplats,
 			NFKOutputAnswers:						NFKModelValueTypeAnswers,
 			NFKOutputReasoning:						NFKModelValueTypeText,

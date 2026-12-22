@@ -103,6 +103,20 @@
 	return [value isKindOfClass:NFKMesh.class] ? value : nil;
 }
 
+- (nullable NSArray<NFKMesh *> *)meshes
+{
+	id value = _outputs[NFKOutputMeshes];
+	if (![value isKindOfClass:NSArray.class]) {
+		return nil;
+	}
+	for (id element in (NSArray *)value) {
+		if (![element isKindOfClass:NFKMesh.class]) {
+			return nil;
+		}
+	}
+	return value;
+}
+
 - (nullable NFKGaussianSplats *)gaussianSplats
 {
 	id value = _outputs[NFKOutputGaussianSplats];

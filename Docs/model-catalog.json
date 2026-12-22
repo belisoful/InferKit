@@ -35710,6 +35710,438 @@
       ]
     },
     {
+      "adapterBases" : [
+        "VAST-AI/MIDI-3D"
+      ],
+      "displayName" : "MIDI-3D",
+      "engine" : "mlx",
+      "family" : "midi-3d",
+      "id" : "midi-3d",
+      "inputModalities" : [
+        "image",
+        "mask"
+      ],
+      "inputs" : [
+        {
+          "help" : "The scene, read as RGB.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        },
+        {
+          "help" : "A label map of the image's size. Its luminance names each pixel's object, 0 for none; every distinct nonzero level is one object, in ascending order.",
+          "key" : "mask",
+          "required" : true,
+          "title" : "Segmentation",
+          "valueType" : "mask"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "note" : "CLIP ViT-L/14 is OpenAI's, under MIT; DINOv2 ViT-L/14 is Meta's, under Apache-2.0.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://www.apache.org/licenses/LICENSE-2.0"
+      },
+      "memoryModel" : {
+        "adapters" : "adapters",
+        "quantizationBits" : "quantizationBits",
+        "residency" : "residency",
+        "stagePrecisions" : {
+          "image_encoder_1" : "float32",
+          "image_encoder_2" : "float32",
+          "transformer" : "float32",
+          "vae" : "float32"
+        }
+      },
+      "options" : [
+        {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
+          "default" : 50,
+          "help" : "The rectified flow's sampling steps.",
+          "key" : "midi3DSteps",
+          "kind" : "integer",
+          "maximum" : 100,
+          "minimum" : 1,
+          "stage" : "request",
+          "title" : "Steps"
+        },
+        {
+          "default" : 7,
+          "help" : "The classifier-free guidance strength against the zero conditions. At 1 or less the sampler runs without guidance.",
+          "key" : "midi3DGuidance",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Guidance"
+        },
+        {
+          "default" : 8,
+          "help" : "Each object's extraction reads a grid of 2^depth + 1 points a side, twice. Memory and time grow with its cube.",
+          "key" : "midi3DOctreeDepth",
+          "kind" : "integer",
+          "maximum" : 9,
+          "minimum" : 2,
+          "stage" : "request",
+          "title" : "Grid depth"
+        },
+        {
+          "default" : false,
+          "help" : "Grows the image on white about objects near its border before conditioning.",
+          "key" : "midi3DPadsImage",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Pad image"
+        },
+        {
+          "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
+          "key" : "adapterStrengths",
+          "kind" : "number-list",
+          "maximum" : 2,
+          "minimum" : -2,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Adapter strengths"
+        },
+        {
+          "choices" : [
+            {
+              "title" : "Automatic",
+              "value" : "automatic"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 10134845188,
+                "residentBytes" : 10134845188
+              },
+              "title" : "Resident",
+              "value" : "resident"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 6727646464,
+                "residentBytes" : 6727646464
+              },
+              "title" : "Staged",
+              "value" : "staged"
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1220685824,
+                "residentBytes" : 1220685824
+              },
+              "title" : "Streamed",
+              "value" : "streamed"
+            }
+          ],
+          "default" : "automatic",
+          "group" : "Loading",
+          "help" : "How the model holds its weights. Automatic holds every stage where the stages fit this Mac, and otherwise pages, streams, or stages them.",
+          "key" : "residency",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Residency"
+        },
+        {
+          "choices" : [
+            {
+              "memory" : {
+                "peakBytes" : 6727646464,
+                "residentBytes" : 6727646464
+              },
+              "title" : "None",
+              "value" : 0
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1789328640,
+                "residentBytes" : 1789328640
+              },
+              "title" : "8-bit",
+              "value" : 8
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1369046272,
+                "residentBytes" : 1369046272
+              },
+              "title" : "6-bit",
+              "value" : 6
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1220685824,
+                "residentBytes" : 1220685824
+              },
+              "title" : "5-bit",
+              "value" : 5
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1220685824,
+                "residentBytes" : 1220685824
+              },
+              "title" : "4-bit",
+              "value" : 4
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1220685824,
+                "residentBytes" : 1220685824
+              },
+              "title" : "3-bit",
+              "value" : 3
+            },
+            {
+              "memory" : {
+                "peakBytes" : 1220685824,
+                "residentBytes" : 1220685824
+              },
+              "title" : "2-bit",
+              "value" : 2
+            }
+          ],
+          "default" : 0,
+          "group" : "Loading",
+          "help" : "Packs the decoder's weights to 2 to 8 bits in groups of 64 as it loads. Every width approximates the published weights, and fewer bits hold less memory and lose more precision.",
+          "key" : "quantizationBits",
+          "kind" : "choice",
+          "stage" : "load",
+          "title" : "Weight quantization"
+        },
+        {
+          "group" : "Loading",
+          "help" : "LoRA adapters held beside the weights, in order: an array of {path, strength}, each path a safetensors file and strength 1 as trained. The adapters stack, and a request changes their strengths through adapterStrengths without a reload.",
+          "key" : "adapters",
+          "kind" : "json",
+          "stage" : "load",
+          "title" : "Adapters"
+        }
+      ],
+      "outputModalities" : [
+        "meshes",
+        "mesh"
+      ],
+      "outputs" : [
+        {
+          "help" : "Each object's surface as a triangle mesh without colors, in ascending label order, in the scene's frame (glTF's, y up).",
+          "key" : "meshes",
+          "required" : true,
+          "title" : "Objects",
+          "valueType" : "meshes"
+        },
+        {
+          "help" : "Every object's mesh merged into one, in the same order.",
+          "key" : "mesh",
+          "required" : true,
+          "title" : "Scene",
+          "valueType" : "mesh"
+        }
+      ],
+      "registryName" : "midi-3d",
+      "requirements" : {
+        "minimumMemoryBytes" : 12967780895,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident",
+        "staged",
+        "streamed"
+      ],
+      "standIn" : false,
+      "summary" : "A generator of a scene's objects as 3D surfaces from one image and its segmentation, each object attending to the others so they share one frame.",
+      "tasks" : [
+        "image-to-3d"
+      ],
+      "variants" : [
+        {
+          "displayName" : "MIDI-3D",
+          "downloadBytes" : 5067636176,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 607932416,
+                  "checkpoint" : 607932416,
+                  "float32" : 1215864832
+                },
+                "id" : "image_encoder_1",
+                "title" : "image_encoder_1"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 610342912,
+                  "checkpoint" : 610342912,
+                  "float32" : 1220685824
+                },
+                "id" : "image_encoder_2",
+                "title" : "image_encoder_2"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 3363823232,
+                  "checkpoint" : 3363823232,
+                  "float32" : 6727646464
+                },
+                "id" : "transformer",
+                "largestLayerBytesByPrecision" : {
+                  "bfloat16" : 165754368,
+                  "checkpoint" : 165754368,
+                  "float32" : 331508736
+                },
+                "layerBytesByPrecision" : {
+                  "bfloat16" : 3296157184,
+                  "checkpoint" : 3296157184,
+                  "float32" : 6592314368
+                },
+                "layerCount" : 21,
+                "quantizableElements" : 1681129472,
+                "title" : "transformer"
+              },
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 485324034,
+                  "checkpoint" : 485324034,
+                  "float32" : 970648068
+                },
+                "id" : "vae",
+                "title" : "vae"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 12967780895,
+          "parameterCount" : 2533711297,
+          "peakBytes" : 6727646464,
+          "precision" : "bfloat16",
+          "registryName" : "midi-3d",
+          "residentBytes" : 6727646464,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 663,
+                "optional" : false,
+                "path" : "model_index.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 158,
+                "optional" : false,
+                "path" : "scheduler/scheduler_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 466,
+                "optional" : false,
+                "path" : "feature_extractor_1/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 436,
+                "optional" : false,
+                "path" : "feature_extractor_2/preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 222,
+                "optional" : false,
+                "path" : "transformer/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 3363898656,
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "92c7177fa8f3a4b70b29b12c36725fee71c10b404f5cbe4edcdf1daa3c713b1b"
+              },
+              {
+                "optional" : true,
+                "path" : "transformer/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 335,
+                "optional" : false,
+                "path" : "vae/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 485361730,
+                "optional" : true,
+                "path" : "vae/diffusion_pytorch_model.safetensors",
+                "role" : "weights",
+                "sha256" : "826352fb8e5dd13d190cbb679c790f6caf7ed4048c949c00e326cb203e30e56d"
+              },
+              {
+                "optional" : true,
+                "path" : "vae/diffusion_pytorch_model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 522,
+                "optional" : false,
+                "path" : "image_encoder_1/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 607980488,
+                "optional" : true,
+                "path" : "image_encoder_1/model.safetensors",
+                "role" : "weights",
+                "sha256" : "e4b33d864f89a793357a768cb07d0dc18d6a14e6664f4110a0d535ca9ba78da8"
+              },
+              {
+                "optional" : true,
+                "path" : "image_encoder_1/model.safetensors.index.json",
+                "role" : "weights"
+              },
+              {
+                "bytes" : 1060,
+                "optional" : false,
+                "path" : "image_encoder_2/config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 610391440,
+                "optional" : true,
+                "path" : "image_encoder_2/model.safetensors",
+                "role" : "weights",
+                "sha256" : "a354885ca4601d0eb89aa2ec4f5a32a56a9e7a92c725c6faadb2f783b0bb65ba"
+              },
+              {
+                "optional" : true,
+                "path" : "image_encoder_2/model.safetensors.index.json",
+                "role" : "weights"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "repository" : "VAST-AI/MIDI-3D",
+            "requiresConversion" : false,
+            "revision" : "194c4af7479412b28ac5d20bf2467e3c30054150"
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "Mimi",
       "engine" : "mlx",
       "family" : "mimi",

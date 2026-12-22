@@ -865,6 +865,12 @@
       "24" : "resident 60014821 fits",
       "32" : "resident 60014821 fits"
     },
+    "midi-3d/default" : {
+      "8" : "streamed 2397571811 fits",
+      "16" : "streamed 5206186130 fits",
+      "24" : "resident 10134845188 fits",
+      "32" : "resident 10134845188 fits"
+    },
     "mimi/mimi" : {
       "8" : "resident 2876022148 refused",
       "16" : "resident 2876022148 fits",

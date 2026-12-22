@@ -28,6 +28,8 @@ public struct NFKMLXDinov2Configuration: Sendable, Equatable {
     /// The register tokens inserted after the class token; 0 for `Dinov2Model`.
     public var registerTokens = 0
     public var layerNormEps: Float = 1e-6
+    /// The channels a pixel carries into the patch embedding: 3, or 7 for MIDI-3D's object, scene, and mask.
+    public var channels = 3
 
     public init() {}
 
@@ -53,10 +55,10 @@ public struct NFKMLXDinov2Configuration: Sendable, Equatable {
         }
         guard !(json["use_swiglu_ffn"] as? Bool ?? false), json["hidden_act"] as? String ?? "gelu" == "gelu",
               json["qkv_bias"] as? Bool ?? true, (json["layerscale_value"] as? NSNumber) != nil,
-              json["num_channels"] as? Int ?? 3 == 3, json["apply_layernorm"] as? Bool ?? true else {
+              json["num_channels"] as? Int ?? 3 >= 1, json["apply_layernorm"] as? Bool ?? true else {
             throw NFKMLXError.unsupportedConfiguration(
                 "\(url.lastPathComponent) sets a SwiGLU feed-forward, an activation, a layer scale, an attention bias, "
-                + "an input channel count, or a final norm the port does not read")
+                + "no input channels, or a final norm the port does not read")
         }
         self.init()
         width = json["hidden_size"] as? Int ?? width
@@ -67,6 +69,7 @@ public struct NFKMLXDinov2Configuration: Sendable, Equatable {
         imageSize = json["image_size"] as? Int ?? imageSize
         registerTokens = json["num_register_tokens"] as? Int ?? 0
         layerNormEps = (json["layer_norm_eps"] as? NSNumber)?.floatValue ?? layerNormEps
+        channels = json["num_channels"] as? Int ?? channels
         guard width % heads == 0, imageSize % patchSize == 0 else {
             throw NFKMLXError.unsupportedConfiguration("\(url.lastPathComponent) states a width or grid the heads or patches do not divide")
         }
@@ -77,7 +80,7 @@ final class NFKDinov2PatchEmbeddings: Module {
     @ModuleInfo(key: "projection") var projection: Conv2d
 
     init(_ configuration: NFKMLXDinov2Configuration) {
-        _projection.wrappedValue = Conv2d(inputChannels: 3, outputChannels: configuration.width,
+        _projection.wrappedValue = Conv2d(inputChannels: configuration.channels, outputChannels: configuration.width,
                                           kernelSize: .init(configuration.patchSize), stride: .init(configuration.patchSize))
     }
 }
@@ -135,9 +138,11 @@ final class NFKDinov2Attention: Module {
         let (batch, length, width) = (x.dim(0), x.dim(1), x.dim(2))
         let headWidth = width / heads
         func split(_ y: MLXArray) -> MLXArray { y.reshaped([batch, length, heads, headWidth]).transposed(0, 2, 1, 3) }
-        let attended = MLXFast.scaledDotProductAttention(queries: split(attention.query(x)), keys: split(attention.key(x)),
-                                                         values: split(attention.value(x)),
-                                                         scale: 1 / Float(headWidth).squareRoot(), mask: nil)
+        let (queries, keys, values) = (split(attention.query(x)), split(attention.key(x)), split(attention.value(x)))
+        let scale = 1 / Float(headWidth).squareRoot()
+        let attended = NFKReferenceRounding.isReduced(x)
+            ? MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
+            : NFKReferenceRounding.float32FlashAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
         return output.dense(attended.transposed(0, 2, 1, 3).reshaped([batch, length, width]))
     }
 }
@@ -164,20 +169,31 @@ final class NFKDinov2MLP: Module {
     func callAsFunction(_ x: MLXArray) -> MLXArray { fc2(NFKReferenceRounding.gelu(fc1(x))) }
 }
 
+/// MLXNN's `LayerNorm` as DINOv2 takes it: a half-precision input as ``NFKLayerNorm`` takes it, and a float32 one
+/// in the arithmetic ``NFKMLXHalfPrecision/arithmetic`` selects (``NFKReferenceRounding/layerNorm(_:weight:bias:eps:moments:)``).
+final class NFKDinov2LayerNorm: LayerNorm {
+    override func callAsFunction(_ x: MLXArray) -> MLXArray {
+        guard NFKReferenceRounding.isReduced(x) || NFKMLXHalfPrecision.arithmetic == .reference else {
+            return super.callAsFunction(x)
+        }
+        return NFKReferenceRounding.layerNorm(x, weight: weight, bias: bias, eps: eps, moments: .fused)
+    }
+}
+
 final class NFKDinov2Layer: Module {
-    @ModuleInfo(key: "norm1") var norm1: NFKLayerNorm
+    @ModuleInfo(key: "norm1") var norm1: NFKDinov2LayerNorm
     @ModuleInfo(key: "attention") var attention: NFKDinov2Attention
     @ModuleInfo(key: "layer_scale1") var scale1: NFKDinov2LayerScale
-    @ModuleInfo(key: "norm2") var norm2: NFKLayerNorm
+    @ModuleInfo(key: "norm2") var norm2: NFKDinov2LayerNorm
     @ModuleInfo(key: "mlp") var mlp: NFKDinov2MLP
     @ModuleInfo(key: "layer_scale2") var scale2: NFKDinov2LayerScale
 
     init(_ configuration: NFKMLXDinov2Configuration) {
         let width = configuration.width
-        _norm1.wrappedValue = NFKLayerNorm(dimensions: width, eps: configuration.layerNormEps)
+        _norm1.wrappedValue = NFKDinov2LayerNorm(dimensions: width, eps: configuration.layerNormEps)
         _attention.wrappedValue = NFKDinov2Attention(width: width, heads: configuration.heads)
         _scale1.wrappedValue = NFKDinov2LayerScale(width: width)
-        _norm2.wrappedValue = NFKLayerNorm(dimensions: width, eps: configuration.layerNormEps)
+        _norm2.wrappedValue = NFKDinov2LayerNorm(dimensions: width, eps: configuration.layerNormEps)
         _mlp.wrappedValue = NFKDinov2MLP(width: width, hidden: width * configuration.mlpRatio)
         _scale2.wrappedValue = NFKDinov2LayerScale(width: width)
     }
@@ -235,7 +251,7 @@ final class NFKDinov2PositionCache: @unchecked Sendable {
 public final class NFKMLXDinov2Model: Module {
     @ModuleInfo(key: "embeddings") var embeddings: NFKDinov2Embeddings
     @ModuleInfo(key: "encoder") var encoder: NFKDinov2Encoder
-    @ModuleInfo(key: "layernorm") var layerNorm: NFKLayerNorm
+    @ModuleInfo(key: "layernorm") var layerNorm: NFKDinov2LayerNorm
 
     public let configuration: NFKMLXDinov2Configuration
     private let resampled = NFKDinov2PositionCache()
@@ -244,7 +260,7 @@ public final class NFKMLXDinov2Model: Module {
         self.configuration = configuration
         _embeddings.wrappedValue = NFKDinov2Embeddings(configuration)
         _encoder.wrappedValue = NFKDinov2Encoder(configuration)
-        _layerNorm.wrappedValue = NFKLayerNorm(dimensions: configuration.width, eps: configuration.layerNormEps)
+        _layerNorm.wrappedValue = NFKDinov2LayerNorm(dimensions: configuration.width, eps: configuration.layerNormEps)
     }
 
     /// `last_hidden_state` `[N, 1 + registers + h·w, width]` (class, registers, patches) for normalized
@@ -254,7 +270,7 @@ public final class NFKMLXDinov2Model: Module {
     }
 
     /// The position table for a `rows × columns` patch grid: the stored table where the grid is the trained
-    /// square, else its patch part resampled bicubically.
+    /// square, else its patch part resampled bicubically in torch's float32 arithmetic (`NFKMLXBicubic.torchResize`).
     func positions(rows: Int, columns: Int) -> MLXArray {
         let grid = configuration.positionGrid
         let table = embeddings.positions
@@ -263,8 +279,10 @@ public final class NFKMLXDinov2Model: Module {
         }
         let width = configuration.width
         return resampled.table(rows: rows, columns: columns) {
-            let patches = table[0..., 1...].asType(.float32).reshaped([1, grid, grid, width])
-            let resized = NFKMLXBicubic.resize(patches, height: rows, width: columns).reshaped([1, rows * columns, width])
+            let patches = table[0, 1...].asType(.float32).asArray(Float.self)
+            let values = NFKMLXBicubic.torchResize(patches, rows: grid, columns: grid, channels: width,
+                                                   height: rows, width: columns)
+            let resized = MLXArray(values, [1, rows * columns, width])
             return concatenated([table[0..., 0 ..< 1], resized.asType(table.dtype)], axis: 1)
         }
     }

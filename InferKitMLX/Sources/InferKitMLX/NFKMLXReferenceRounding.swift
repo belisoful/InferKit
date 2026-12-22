@@ -251,6 +251,24 @@ enum NFKReferenceRounding {
             }
             return concatenated(chunks, axis: -2)
         }
+        return torchFlashBlocks(queries: queries, keys: keys, values: values, scale: scale, mask: mask, keyBlock: keyBlock)
+    }
+
+    /// torch's CPU flash `scaled_dot_product_attention` on float32 operands, walked as
+    /// ``flashAttention(queries:keys:values:scale:mask:keyBlock:queryBlock:)`` walks half-precision ones: blocks of
+    /// `keyBlock` keys, each block's scores scaled with the mask added, the running maximum and the sum of the
+    /// exponentials updated, each exponential torch's (``torchExp(_:)``), and the accumulator rescaled when the
+    /// maximum moves. With ``NFKMLXHalfPrecision/arithmetic`` set to `fast` it takes MLX's fused kernel.
+    static func float32FlashAttention(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
+                                      mask: MLXArray?, keyBlock: Int = 512) -> MLXArray {
+        guard NFKMLXHalfPrecision.arithmetic == .reference else {
+            return MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: mask)
+        }
+        return torchFlashBlocks(queries: queries, keys: keys, values: values, scale: scale, mask: mask, keyBlock: keyBlock)
+    }
+
+    private static func torchFlashBlocks(queries: MLXArray, keys: MLXArray, values: MLXArray, scale: Float,
+                                         mask: MLXArray?, keyBlock: Int) -> MLXArray {
         let wideQueries = queries.asType(.float32)
         let wideKeys = keys.asType(.float32), wideValues = values.asType(.float32)
         let wideMask = mask?.asType(.float32)

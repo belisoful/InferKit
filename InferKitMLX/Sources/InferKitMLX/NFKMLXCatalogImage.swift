@@ -1849,7 +1849,43 @@ enum NFKMLXCatalogImage {
          trellis(.textXLarge, "TRELLIS text (xlarge)", summary: "A generator of a 3D object, as a vertex-colored mesh and Gaussians, from a prompt; 1280-wide flows."),
          hi3dgen,
          tripoSG(.base, "TripoSG", summary: "A generator of a 3D object's surface from one image, through a rectified flow over a set of latent tokens."),
-         tripoSG(.scribble, "TripoSG scribble", summary: "A generator of a 3D object's surface from a scribble and a prompt, through a rectified flow over a set of latent tokens.")]
+         tripoSG(.scribble, "TripoSG scribble", summary: "A generator of a 3D object's surface from a scribble and a prompt, through a rectified flow over a set of latent tokens."),
+         midi3D]
+    }
+
+    /// MIDI-3D: TripoSG's transformer and autoencoder with scene attention, CLIP's image tower, and a
+    /// seven-channel DINOv2.
+    static var midi3D: NFKMLXCatalogEntry {
+        let sampling = NFKMLXTripoSGSampling.base
+        var entry = model(NFKMLXMIDI3DFactory.modelName, "MIDI-3D", family: "midi-3d",
+                          summary: "A generator of a scene's objects as 3D surfaces from one image and its segmentation, each object attending to the others so they share one frame.",
+                          tasks: [NFKModelTaskImageTo3D],
+                          inputs: [imageInput("The scene, read as RGB."),
+                                   .input(NFKInputMask, required: true, title: "Segmentation",
+                                          help: "A label map of the image's size. Its luminance names each pixel's object, 0 for none; every distinct nonzero level is one object, in ascending order.")],
+                          outputs: [.output(NFKOutputMeshes, required: true, title: "Objects",
+                                            help: "Each object's surface as a triangle mesh without colors, in ascending label order, in the scene's frame (glTF's, y up)."),
+                                    .output(NFKOutputMesh, required: true, title: "Scene",
+                                            help: "Every object's mesh merged into one, in the same order.")],
+                          parameters: [
+                              seedOption(42),
+                              .option(NFKMLXMIDI3DParameterKey.steps, kind: NFKModelOptionKindInteger, title: "Steps",
+                                      help: "The rectified flow's sampling steps.", defaultValue: sampling.steps, minimum: 1, maximum: 100),
+                              .option(NFKMLXMIDI3DParameterKey.guidance, kind: NFKModelOptionKindNumber, title: "Guidance",
+                                      help: "The classifier-free guidance strength against the zero conditions. At 1 or less the sampler runs without guidance.",
+                                      defaultValue: Double(sampling.guidance), minimum: 0),
+                              .option(NFKMLXMIDI3DParameterKey.octreeDepth, kind: NFKModelOptionKindInteger, title: "Grid depth",
+                                      help: "Each object's extraction reads a grid of 2^depth + 1 points a side, twice. Memory and time grow with its cube.",
+                                      defaultValue: NFKMIDI3DSurface.defaultOctreeDepth, minimum: 2, maximum: 9),
+                              .option(NFKMLXMIDI3DParameterKey.padsImage, kind: NFKModelOptionKindBoolean, title: "Pad image",
+                                      help: "Grows the image on white about objects near its border before conditioning.", defaultValue: false),
+                          ],
+                          license: .apache2(note: "CLIP ViT-L/14 is OpenAI's, under MIT; DINOv2 ViT-L/14 is Meta's, under Apache-2.0."),
+                          source: .hub(NFKMLXMIDI3DFactory.repo, revision: NFKMLXMIDI3DFactory.revision, layout: NFKModelSourceLayoutDirectory,
+                                       files: componentFiles(NFKMLXMIDI3DFactory.components)),
+                          residencies: streamedStageResidencies)
+        entry.takesAdapters(trainedOn: [NFKMLXMIDI3DFactory.repo])
+        return entry
     }
 
     /// A TripoSG release: its transformer, autoencoder, and DINOv2 encoder, CLIP's text tower for scribble,

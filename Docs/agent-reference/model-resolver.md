@@ -257,7 +257,10 @@ The loaders below read one release, or a model type no judge can tell apart, and
   configuration does, so the type tells it from no other Wan release), and TripoSG (two releases in a diffusers
   layout whose `model_index.json` names `TripoSGPipeline` or `TripoSGScribblePipeline` and states no
   `model_type`, its pipeline, transformer, autoencoder, and scheduler configurations read and refused field by
-  field by `NFKMLXTripoSGRelease`, and BiRefNet's weights from their own repository).
+  field by `NFKMLXTripoSGRelease`, and BiRefNet's weights from their own repository), and MIDI-3D (one release in
+  a diffusers layout whose `model_index.json` names `MIDIPipeline` and states no `model_type`, its pipeline,
+  transformer, autoencoder, scheduler, CLIP, DINOv2, and both processors' configurations read and refused field by
+  field by `NFKMLXMIDI3DRelease`; the scene attention's blocks are the release script's, not a configuration field).
 - BAGEL-7B-MoT (`NFKMLXBagel`). Its root `config.json` states `model_type` `bagel` and names its parts by
   file (`llm_config.json`, a `qwen2` with QK-norm and a `*_moe_gen` weight set the file does not state;
   `vit_config.json`, read with one layer fewer than it states). Its shard index maps the network to

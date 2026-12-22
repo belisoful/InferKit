@@ -113,7 +113,8 @@ static NSString * _Nullable NFKValueCodingElementTag(NSString *valueType)
 													NFKModelValueTypeClassifications: @"classification",
 													NFKModelValueTypeSegments: @"audioSegment",
 													NFKModelValueTypeWords: @"audioSegment",
-													NFKModelValueTypeBeats: @"musicBeat" };
+													NFKModelValueTypeBeats: @"musicBeat",
+													NFKModelValueTypeMeshes: @"mesh" };
 	return tags[valueType];
 }
 
@@ -123,7 +124,8 @@ static NSString * _Nullable NFKValueCodingSingular(NSString *valueType)
 	NSDictionary<NSString *, NSString *> *singulars = @{ NFKModelValueTypeImages: NFKModelValueTypeImage,
 														 NFKModelValueTypeAudios: NFKModelValueTypeAudio,
 														 NFKModelValueTypeVideos: NFKModelValueTypeVideo,
-														 NFKModelValueTypeDocuments: NFKModelValueTypeDocument };
+														 NFKModelValueTypeDocuments: NFKModelValueTypeDocument,
+														 NFKModelValueTypeMeshes: NFKModelValueTypeMesh };
 	return singulars[valueType];
 }
 

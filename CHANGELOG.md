@@ -466,6 +466,12 @@ Runtime:
   `NFKInferenceResult.gaussianSplats`), and it crosses the plugin and server wire. `NFKModelTaskTextTo3D`
   names prompt-to-object generation.
 
+#### A scene's objects as meshes
+
+- `NFKOutputMeshes` holds a generated scene's objects, one `NFKMesh` per object in the scene's frame (value
+  type `NFKModelValueTypeMeshes`; `NFKInferenceResult.meshes`). The server's file form writes each object's
+  mesh to its own file, and a single mesh file reads as a scene of one object.
+
 ### InferKitAppleSwift (companion)
 
 #### Apple's prompted segmenter
@@ -1300,6 +1306,20 @@ Runtime:
   step on the released transformer peaks at 7.97 GB, 4.63 GB over a bfloat16 base, and 3.90 GB over an 8-bit one.
   Adapters save in diffusers' layout and are held beside the transformer through the factory or the
   catalog's `NFKModelLoadOptionAdapters`. `NFKMLXTripoSGFineTuning` runs the whole path from Objective-C.
+
+#### MIDI-3D generates a scene's objects from an image and its segmentation
+
+- `NFKMLXMIDI3DFactory` builds MIDI-3D (`midi-3d`). The backend reads a photograph under `NFKInputImage` and a
+  label map under `NFKInputMask`, one object per nonzero label. TripoSG's transformer samples one latent set per
+  object, conditioned on CLIP ViT-L/14's embedding of the object and on a seven-channel DINOv2's tokens of the
+  object, the scene, and the mask; blocks 8 to 12 attend across the scene's objects. Each object's surface is
+  extracted on a grid fitted to it, and the backend returns one `NFKMesh` per object under `NFKOutputMeshes` and
+  their merge under `NFKOutputMesh`. The stages load together, one at a time, or with the transformer streamed,
+  and the transformer quantizes. Against the reference's float32 run, the image encoders reach 0.99999999995106
+  or closer, the sampler's final latents 0.99974059332358 after 50 steps, and the extraction matches bit for bit.
+- `NFKMLXMIDI3DTraining` fine-tunes the transformer with LoRA over whole scenes, padding or subsetting each to a
+  step's object count as MIDI-3D's data module does. `NFKMLXMIDI3DFineTuning` runs the whole path from
+  Objective-C, and the factory holds the trained adapters beside the released transformer.
 
 #### Pillow's resize takes Pillow's pass order
 

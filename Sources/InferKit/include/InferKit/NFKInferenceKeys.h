@@ -382,6 +382,10 @@ extern NSString * const NFKOutputTempo;
 /*! A generated object (NFKMesh), for a 3D-generation backend that turns an image or a prompt into a
     triangle mesh. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKOutputMesh;
+/*! The objects of a generated scene (NSArray<NFKMesh *>), one mesh an object in the scene's frame, for a
+	3D-generation backend that turns an image into several objects. The backend's NFKOutputMesh holds
+	them merged. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKOutputMeshes;
 
 /*! Generated Gaussians (NFKGaussianSplats), for a 3D-generation backend that turns an image or a
     prompt into a Gaussian splatting scene. Introduced in InferKit 0.4.0. */

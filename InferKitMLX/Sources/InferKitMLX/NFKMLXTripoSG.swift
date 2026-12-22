@@ -44,6 +44,9 @@ public struct NFKMLXTripoSGConfiguration: Sendable, Equatable {
     public var pointFeatureChannels = 3
     /// The latent tokens a run samples: 2048 for the image release, 512 for scribble.
     public var tokens = 2048
+    /// The blocks whose self-attention spans every object of a scene: each object's queries read the keys
+    /// and values of all the scene's objects (MIDI-3D's blocks 8 to 12). Empty for TripoSG's releases.
+    public var multiInstanceBlocks: [Int] = []
 
     public init() {}
 
@@ -341,15 +344,21 @@ final class NFKTripoSGAttention: Module {
         return (keys.transposed(0, 2, 1, 3), values.transposed(0, 2, 1, 3))
     }
 
-    /// The attention of `x` `[B, L, width]` over `context` (cross-attention) or over itself.
-    func callAsFunction(_ x: MLXArray, context: MLXArray? = nil) -> MLXArray {
+    /// The attention of `x` `[B, L, width]` over `context` (cross-attention) or over itself. A self-attention
+    /// given `instanceGroups` lets each shared run's samples read the keys and values of the whole run.
+    func callAsFunction(_ x: MLXArray, context: MLXArray? = nil, instanceGroups: [NFKMLXTripoSGInstanceGroup]? = nil) -> MLXArray {
         guard isCross else {
             var (queries, keys, values) = Self.interleavedSelfHeads(toQ(x), toK(x), toV(x), heads: heads)
             if let normQ, let normK {
                 queries = normQ(queries)
                 keys = normK(keys)
             }
-            return attendHeads(queries.transposed(0, 2, 1, 3), keys: keys.transposed(0, 2, 1, 3), values: values.transposed(0, 2, 1, 3))
+            let (q, k, v) = (queries.transposed(0, 2, 1, 3), keys.transposed(0, 2, 1, 3), values.transposed(0, 2, 1, 3))
+            guard let instanceGroups else {
+                return attendHeads(q, keys: k, values: v)
+            }
+            return toOut[0](Self.grouped(q, keys: k, values: v, groups: instanceGroups).transposed(0, 2, 1, 3)
+                .reshaped([x.dim(0), x.dim(1), heads * headWidth]))
         }
         guard let context else {
             preconditionFailure("a cross-attention reads a context")
@@ -371,11 +380,39 @@ final class NFKTripoSGAttention: Module {
     /// Scaled dot-product attention over heads `[B, H, L, D]`, projected out.
     private func attendHeads(_ queries: MLXArray, keys: MLXArray, values: MLXArray) -> MLXArray {
         let (batch, length, d) = (queries.dim(0), queries.dim(2), queries.dim(3))
-        let scale = 1 / Float(d).squareRoot()
-        let out = NFKMLXBlockedAttention.applies(to: queries, mask: nil)
+        let out = Self.scaledDotProduct(queries, keys: keys, values: values)
+        return toOut[0](out.transposed(0, 2, 1, 3).reshaped([batch, length, heads * d]))
+    }
+
+    /// Scaled dot-product attention over heads `[B, H, L, D]` against keys and values `[B, H, M, D]`.
+    static func scaledDotProduct(_ queries: MLXArray, keys: MLXArray, values: MLXArray) -> MLXArray {
+        let scale = 1 / Float(queries.dim(3)).squareRoot()
+        return NFKMLXBlockedAttention.applies(to: queries, mask: nil)
             ? NFKMLXBlockedAttention.attention(queries: queries, keys: keys, values: values, scale: scale)
             : MLXFast.scaledDotProductAttention(queries: queries, keys: keys, values: values, scale: scale, mask: nil)
-        return toOut[0](out.transposed(0, 2, 1, 3).reshaped([batch, length, heads * d]))
+    }
+
+    /// The attention of heads `[B, H, L, D]` run by run: a shared run of n samples reads its n samples' keys
+    /// and values laid end to end (`[1, H, n · L, D]`, sample-major), a separate run attends sample by sample.
+    static func grouped(_ queries: MLXArray, keys: MLXArray, values: MLXArray, groups: [NFKMLXTripoSGInstanceGroup]) -> MLXArray {
+        let (batch, heads, length, d) = (keys.dim(0), keys.dim(1), keys.dim(2), keys.dim(3))
+        precondition(groups.reduce(0) { $0 + $1.count } == batch, "the instance groups cover the batch")
+        var outputs = [MLXArray]()
+        var start = 0
+        for group in groups where group.count > 0 {
+            let range = start ..< start + group.count
+            start += group.count
+            guard group.shared else {
+                outputs.append(scaledDotProduct(queries[range], keys: keys[range], values: values[range]))
+                continue
+            }
+            func scene(_ t: MLXArray) -> MLXArray {
+                let joined = t[range].transposed(1, 0, 2, 3).reshaped([1, heads, group.count * length, d])
+                return broadcast(joined, to: [group.count, heads, group.count * length, d])
+            }
+            outputs.append(scaledDotProduct(queries[range], keys: scene(keys), values: scene(values)))
+        }
+        return outputs.count == 1 ? outputs[0] : concatenated(outputs, axis: 0)
     }
 }
 
@@ -431,7 +468,11 @@ final class NFKTripoSGBlock: Module {
     @ModuleInfo(key: "skip_linear") var skipLinear: Linear?
     @ModuleInfo(key: "skip_norm") var skipNorm: NFKTripoSGWideLayerNorm?
 
-    init(_ configuration: NFKMLXTripoSGConfiguration, skips: Bool) {
+    /// Whether the block's self-attention spans every object of a scene.
+    let sharesInstances: Bool
+
+    init(_ configuration: NFKMLXTripoSGConfiguration, skips: Bool, sharesInstances: Bool = false) {
+        self.sharesInstances = sharesInstances
         let width = configuration.width, heads = configuration.heads
         _norm1.wrappedValue = NFKTripoSGWideLayerNorm(dimensions: width)
         _attn1.wrappedValue = NFKTripoSGAttention(width: width, heads: heads, contextWidth: nil, headNorm: true)
@@ -457,7 +498,7 @@ final class NFKTripoSGBlock: Module {
 
     func callAsFunction(_ x: MLXArray, conditions: NFKTripoSGConditions, skip: MLXArray?) -> MLXArray {
         var h = skip.map { joined(x, skip: $0) } ?? x
-        h = h + attn1(norm1(h))
+        h = h + attn1(norm1(h), instanceGroups: sharesInstances ? conditions.instanceGroups : nil)
         if let attn22, let norm22, let second = conditions.second {
             h = h + attn2(norm2(h), context: conditions.first) * conditions.firstScale
                 + attn22(norm22(h), context: second) * conditions.secondScale
@@ -475,12 +516,38 @@ struct NFKTripoSGConditions {
     let second: MLXArray?
     let firstScale: Float
     let secondScale: Float
+    /// How the batch divides into scenes for the multi-instance blocks; nil where each sample attends alone.
+    let instanceGroups: [NFKMLXTripoSGInstanceGroup]?
 
-    init(first: MLXArray, second: MLXArray? = nil, firstScale: Float = 1, secondScale: Float = 1) {
+    init(first: MLXArray, second: MLXArray? = nil, firstScale: Float = 1, secondScale: Float = 1,
+         instanceGroups: [NFKMLXTripoSGInstanceGroup]? = nil) {
         self.first = first
         self.second = second
         self.firstScale = firstScale
         self.secondScale = secondScale
+        self.instanceGroups = instanceGroups
+    }
+}
+
+/// A run of consecutive samples in a batch, as a multi-instance self-attention reads it. Introduced in
+/// InferKit 0.4.0.
+///
+/// @discussion A shared run is one scene's objects: each object's queries read the keys and values of every
+/// object in the run, concatenated in batch order. A separate run's samples attend alone, as MIDI-3D's
+/// training pads a scene to a fixed batch.
+public struct NFKMLXTripoSGInstanceGroup: Sendable, Equatable {
+    public var count: Int
+    public var shared: Bool
+
+    public init(count: Int, shared: Bool) {
+        self.count = count
+        self.shared = shared
+    }
+
+    /// One shared run of `objects` per scene copy: `copies` is 2 under classifier-free guidance, which
+    /// stacks the unconditional scene before the conditional one.
+    public static func scenes(objects: Int, copies: Int) -> [NFKMLXTripoSGInstanceGroup] {
+        Array(repeating: NFKMLXTripoSGInstanceGroup(count: objects, shared: true), count: copies)
     }
 }
 
@@ -516,7 +583,10 @@ public final class NFKMLXTripoSGTransformer: Module {
         self.configuration = configuration
         _timeProjection.wrappedValue = NFKTripoSGTimestepEmbedding(width: configuration.width)
         _projIn.wrappedValue = NFKTrainingLinear(configuration.latentChannels, configuration.width)
-        _blocks.wrappedValue = (0 ..< configuration.layers).map { NFKTripoSGBlock(configuration, skips: $0 > configuration.layers / 2) }
+        _blocks.wrappedValue = (0 ..< configuration.layers).map {
+            NFKTripoSGBlock(configuration, skips: $0 > configuration.layers / 2,
+                            sharesInstances: configuration.multiInstanceBlocks.contains($0))
+        }
         _normOut.wrappedValue = NFKLayerNorm(dimensions: configuration.width, eps: 1e-5)
         _projOut.wrappedValue = NFKTrainingLinear(configuration.width, configuration.latentChannels)
     }
@@ -541,7 +611,8 @@ public final class NFKMLXTripoSGTransformer: Module {
         let dtype = self.dtype
         let count = latents.dim(1)
         let conditions = NFKTripoSGConditions(first: conditions.first.asType(dtype), second: conditions.second?.asType(dtype),
-                                              firstScale: conditions.firstScale, secondScale: conditions.secondScale)
+                                              firstScale: conditions.firstScale, secondScale: conditions.secondScale,
+                                              instanceGroups: conditions.instanceGroups)
         let token = timeProjection(timestep, width: configuration.width, dtype: dtype)
         observe?("temb", token)
         let projected = projIn(latents.asType(dtype))
@@ -903,8 +974,9 @@ public struct NFKMLXTripoSGSampling: Sendable, Equatable {
         sigmas.dropLast().map { $0 * Float(trainTimesteps) }
     }
 
-    /// The latents after every step from `noise` `[1, N, C]`. `velocity(x, t)` evaluates the transformer at
-    /// latents `[B, N, C]` and timesteps `[B]`; under guidance B is 2, the unconditional half first. `observe`
+    /// The latents after every step from `noise` `[S, N, C]` (S is 1, or a scene's objects). `velocity(x, t)`
+    /// evaluates the transformer at latents `[B, N, C]` and timesteps `[B]`; under guidance B is 2S, the
+    /// unconditional half first. `observe`
     /// receives each step's index and its seams: `x`, `t`, `out`, `guided`, and `latents_after`.
     func sample(_ noise: MLXArray, velocity: (MLXArray, MLXArray) throws -> MLXArray,
                 observe: ((Int, String, MLXArray) -> Void)? = nil) rethrows -> MLXArray {
@@ -919,7 +991,8 @@ public struct NFKMLXTripoSGSampling: Sendable, Equatable {
             observe?(step, "out", out)
             var guided = out
             if guides {
-                let unconditional = out[0 ..< 1], conditional = out[1 ..< 2]
+                let samples = x.dim(0)
+                let unconditional = out[0 ..< samples], conditional = out[samples ..< 2 * samples]
                 guided = unconditional + MLXArray(guidance) * (conditional - unconditional)
             }
             observe?(step, "guided", guided)

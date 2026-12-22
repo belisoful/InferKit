@@ -74,6 +74,10 @@ NS_ASSUME_NONNULL_BEGIN
 	Introduced in InferKit 0.4.0. */
 @property (nonatomic, readonly, nullable) NFKMesh *mesh;
 
+/*! Convenience for NFKOutputMeshes: the scene's objects, or nil when absent or not an array of meshes.
+	Introduced in InferKit 0.4.0. */
+@property (nonatomic, readonly, nullable) NSArray<NFKMesh *> *meshes;
+
 /*! Convenience for NFKOutputGaussianSplats: the generated Gaussians, or nil when absent or of another
 	type. Introduced in InferKit 0.4.0. */
 @property (nonatomic, readonly, nullable) NFKGaussianSplats *gaussianSplats;

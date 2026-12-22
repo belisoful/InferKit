@@ -317,6 +317,9 @@ struct NFKMLXLoadProfile {
         "triposg": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D], precisions: [NFKModelPrecisionFloat32],
                                       defaultPrecision: NFKModelPrecisionFloat32, quantizes: true,
                                       streamedStages: ["transformer"])],
+        "midi-3d": [NFKMLXLoadProfile(tasks: [NFKModelTaskImageTo3D], precisions: [NFKModelPrecisionFloat32],
+                                      defaultPrecision: NFKModelPrecisionFloat32, quantizes: true,
+                                      streamedStages: ["transformer"])],
         "stablenormal": [NFKMLXLoadProfile(tasks: [NFKModelTaskNormalEstimation], precisions: [NFKModelPrecisionFloat32],
                                            defaultPrecision: NFKModelPrecisionFloat32)],
         // The transformer streams its blocks, and T5-XXL (`text_encoder_2`, beside CLIP-L in the first stage) the

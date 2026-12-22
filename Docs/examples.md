@@ -2643,6 +2643,28 @@ of depth 9; scribble samples 16 steps without guidance and extracts by hierarchi
 `NFKMLXTripoSGParameterKey` overrides each (`.steps`, `.guidance`, `.extraction`, `.octreeDepth`), `.faces`
 simplifies the mesh to that face count, and `NFKParameterSeed` sets the noise (42).
 
+MIDI-3D (`NFKMLXMIDI3DFactory`) generates a scene's objects from a photograph and its segmentation. The
+segmentation is a label map under `NFKInputMask` whose luminance names each pixel's object, 0 for none. The result
+holds one `NFKMesh` per object under `NFKOutputMeshes`, in ascending label order and in one frame, and their merge
+under `NFKOutputMesh`. The directory factory reads the release (`VAST-AI/MIDI-3D`); the download factory fetches it.
+
+<!-- objc-check: given NSURL *outputDirectory; NSURL *midi3DDirectoryURL; CGImageRef labelMap = NULL; -->
+```objc
+id<NFKInferenceBackend> scene = [NFKMLXMIDI3DFactory backendWithDirectoryURL:midi3DDirectoryURL
+                                                                   residency:NFKMLXResidencyAutomatic error:&error];
+NFKInferenceRequest *segmented = [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)photo,
+                                                                           NFKInputMask: (__bridge id)labelMap }];
+NFKInferenceResult *objects = [scene runInferenceForRequest:segmented error:&error];
+[objects.meshes enumerateObjectsUsingBlock:^(NFKMesh *mesh, NSUInteger index, BOOL *stop) {
+	[mesh writeToURL:[outputDirectory URLByAppendingPathComponent:[NSString stringWithFormat:@"object-%lu.glb", (unsigned long)index]]
+			   error:NULL];
+}];
+```
+
+The sampler runs 50 steps at guidance 7, and each object's extraction reads a grid of 2^8 + 1 points a side, twice.
+`NFKMLXMIDI3DParameterKey` overrides them (`.steps`, `.guidance`, `.octreeDepth`), `.padsImage` grows the image about
+objects near its border first, and `NFKParameterSeed` sets the noise (42).
+
 ### Simplifying a mesh (`NFKMeshSimplifier`)
 
 A generated mesh holds hundreds of thousands of faces. `meshBySimplifyingToFaceCount:options:error:`
@@ -5503,6 +5525,7 @@ let hi3dgen = try NFKMLXHi3DGenFactory.backend(directoryURL: hi3dgenDir, normalD
                                                birefnetWeightsURL: birefnetURL, residency: .staged)  // "hi3dgen"; the mesh and the normal map it conditions on
 let tripoSG = try NFKMLXTripoSGFactory.backend(directoryURL: tripoSGDir, birefnetWeightsURL: birefnetURL,
                                                residency: .staged)  // "triposg"; .backend(variant: .scribble, …) is "triposg-scribble"
+let midi3D = try NFKMLXMIDI3DFactory.backend(directoryURL: midi3DDir, residency: .staged)  // "midi-3d"; a photo and its label map under NFKInputMask, one mesh an object under NFKOutputMeshes
 
 // Matting (plate → foreground image + alpha under NFKOutputMask)
 let cutout   = try NFKMLXU2Net.backend(variant: .full, weightsURL: nil)        // "u2net"

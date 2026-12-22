@@ -185,6 +185,7 @@ let backend = try NFKMLXBiSeNetV2.backend(weightsURL: url)
 | Stable Fast 3D | ``NFKMLXStableFast3D`` | ``NFKMLXStableFast3DNet`` | `NFKMLXStableFast3DConfiguration.released`; `network(weightsURL:configuration:)` builds it | `stable-fast-3d` | ``NFKMLXStableFast3DBackend`` |
 | Hi3DGen | ``NFKMLXHi3DGenFactory`` | ``NFKMLXHi3DGenPipeline`` (BiRefNet, StableNormal-turbo, ``NFKMLXTrellisPipeline`` with marching-cubes extraction) | ``NFKMLXTrellisConfiguration`` read from the release's `pipeline.json`; the app's sampler settings (50 and 6 steps, guidance 3); `condition(rgba:width:height:)` makes a training condition for ``NFKMLXTrellisTraining`` | `hi3dgen` | ``NFKMLXHi3DGenBackend`` |
 | TripoSG | ``NFKMLXTripoSGFactory`` | ``NFKMLXTripoSGPipeline`` (BiRefNet, DINOv2, CLIP's text tower for scribble, ``NFKMLXTripoSGTransformer``, ``NFKMLXTripoSGAutoencoder``) | `NFKMLXTripoSGConfiguration.base` / `.scribble`, read from the release's `model_index.json` and component configurations; the entry points' sampler settings (`NFKMLXTripoSGSampling.base` / `.scribble`); `NFKMLXTripoSGTraining.network(directoryURL:)` builds the trainable transformer and `network(weightsURL:configuration:)` reloads a merged one | `triposg`, `triposg-scribble` | ``NFKMLXTripoSGBackend`` |
+| MIDI-3D | ``NFKMLXMIDI3DFactory`` | ``NFKMLXMIDI3DPipeline`` (CLIP's image tower, ``NFKMLXMIDI3DImageEncoder``; a seven-channel DINOv2; ``NFKMLXTripoSGTransformer`` with scene attention on blocks 8 to 12; ``NFKMLXTripoSGAutoencoder``) | read from the release's `model_index.json` and component configurations; `NFKMLXMIDI3DTraining.network(directoryURL:)` builds the trainable transformer | `midi-3d` | ``NFKMLXMIDI3DBackend`` |
 
 ```swift
 let backend = try NFKMLXTripoSR.backend(weightsURL: url)
@@ -243,6 +244,19 @@ let mesh = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputIm
 //                residency:NFKMLXResidencyAutomatic error:&error]
 // held adapters: [NFKMLXTripoSGFactory backendWithVariant:… adapterURLs:@[ adapter ] strengths:@[ @1 ] error:&error]
 // NFKMLXTripoSGParameterKey.steps / .guidance / .extraction / .octreeDepth / .faces
+```
+
+```swift
+let backend = try NFKMLXMIDI3DFactory.backend(directoryURL: releaseDirectory, residency: .automatic)
+let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: photo, NFKInputMask: labelMap]))
+let objects = result.meshes   // one NFKMesh per object under NFKOutputMeshes; result.mesh merges them
+```
+
+```objc
+[NFKMLXMIDI3DFactory backendWithDirectoryURL:releaseDirectory residency:NFKMLXResidencyAutomatic error:&error]
+// the download: [NFKMLXMIDI3DFactory backendWithRepo:nil revision:nil cacheDirectoryURL:nil residency:NFKMLXResidencyAutomatic error:&error]
+// held adapters: [NFKMLXMIDI3DFactory backendWithDirectoryURL:… residency:… adapterURLs:@[ adapter ] strengths:@[ @1 ] error:&error]
+// NFKMLXMIDI3DParameterKey.steps / .guidance / .octreeDepth / .padsImage
 ```
 
 ### Matting, segmentation, and faces

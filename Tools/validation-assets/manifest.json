@@ -6649,6 +6649,37 @@
       "note": "TripoSG-scribble (VAST-AI/TripoSG-scribble, MIT), float16 weights the port reads at float32: the CLIP text tower and tokenizer for the prompt, DINOv2 ViT-L/14 (Meta, Apache-2.0) for the scribble, the transformer with its second cross-attention, and the autoencoder's decoder. The parity record comes from `run_reference.py triposg_scribble --plate subject --size 512 --checkpoint <this directory>` under the `triposg` oracle environment. The floor records come from `triposg_floor_scribble` and `triposg_floor_scribble_sampling` with the same arguments."
     },
     {
+      "key": "MIDI3D",
+      "repo": "VAST-AI/MIDI-3D",
+      "revision": "194c4af7479412b28ac5d20bf2467e3c30054150",
+      "directory": "midi-3d",
+      "files": [
+        "README.md",
+        "feature_extractor_1/preprocessor_config.json",
+        "feature_extractor_2/preprocessor_config.json",
+        "image_encoder_1/config.json",
+        "image_encoder_1/model.safetensors",
+        "image_encoder_2/config.json",
+        "image_encoder_2/model.safetensors",
+        "model_index.json",
+        "scheduler/scheduler_config.json",
+        "transformer/config.json",
+        "transformer/diffusion_pytorch_model.safetensors",
+        "vae/config.json",
+        "vae/diffusion_pytorch_model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_MIDI3D": "",
+        "IK_PARITY_MIDI3D": "records/midi3d.safetensors",
+        "IK_PARITY_MIDI3D_FLOOR": "records/midi3d-floor.safetensors",
+        "IK_PARITY_MIDI3D_FLOOR_DIT": "records/midi3d-floor-dit.safetensors",
+        "IK_PARITY_MIDI3D_FLOOR_SAMPLING": "records/midi3d-floor-sampling.safetensors",
+        "IK_PARITY_MIDI3D_FLOOR_ORDERS": "records/midi3d-floor-orders.safetensors",
+        "IK_MLX_SDPA_RECORD": "records/mlx-sdpa-record.safetensors"
+      },
+      "note": "MIDI-3D (VAST-AI/MIDI-3D, Apache-2.0), bfloat16 weights the port reads at float32: CLIP ViT-L/14 with its projection (image_encoder_1) and DINOv2 ViT-L/14 widened to seven input channels (image_encoder_2) for each object's condition, TripoSG's 21-block transformer with both cross-attentions and the multi-instance self-attention on blocks 8 to 12, and TripoSG's autoencoder. The parity record comes from `run_reference.py midi3d records/midi3d.safetensors --checkpoint <this directory>` under the `midi3d` oracle environment, which reads IK_MIDI3D_SRC for the reference's own `scripts/inference_midi.py` and its example scene Cartoon-Style/00 (four objects). The floor records come from `midi3d_floor`, `midi3d_floor_dit`, and `midi3d_floor_sampling` with the same arguments and IK_PARITY_MIDI3D set, each the reference rerun in float64 on the record's inputs. At 50 steps `midi3d_floor_sampling` runs as `midi3d_floor_sampling_a`, then `midi3d_floor_sampling_b` with IK_MIDI3D_FLOOR_SAMPLING_A naming the first run's record, and the second run writes the sampling floor record. The order record comes from `midi3d_floor_orders` with the same arguments and IK_PARITY_MIDI3D set: the image encoders rerun in float32 once per fixed summation order. At one run's time it runs in parts, IK_MIDI3D_ORDERS_TOWER naming the tower and IK_MIDI3D_ORDERS_RERUNS a range of the reruns, and `midi3d_floor_orders_merge` with IK_MIDI3D_ORDERS_PARTS naming the parts' records writes the order record. IK_MIDI3D_STEPS=2 makes a diagnostic record, which is not the parity record. The attention record (IK_MLX_SDPA_RECORD) is MLX Python's fused float32 attention at the image towers' shapes on seeded inputs, from `mlx_sdpa_record.py <record>` under the mlxlm interpreter; NFKMLXFloat32AttentionOrderTests reads it with IK_MLX_PRODUCT_ORDER=1."
+    },
+    {
       "key": "YOSO_NORMAL",
       "repo": "Stable-X/yoso-normal-v1-8-1",
       "revision": "4dd7d000d76febb68254ebe27251c2cb79dc1c2a",
@@ -6856,7 +6887,8 @@
       "create": "/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv mlxlmvenv && ./mlxlmvenv/bin/pip install \"mlx-lm==0.32.2\" \"mlx==0.32.2\" \"mlx-metal==0.32.2\" \"transformers==5.20.2\" numpy safetensors",
       "modes": [
         "Tools/reference-parity/mlx_lm_logits.py",
-        "Tools/reference-parity/mlx_lm_seams.py"
+        "Tools/reference-parity/mlx_lm_seams.py",
+        "Tools/reference-parity/mlx_sdpa_record.py"
       ]
     },
     "llm": {
@@ -7435,6 +7467,21 @@
         "triposg_floor_block",
         "triposg_floor_orders",
         "triposg_decimate"
+      ]
+    },
+    "midi3d": {
+      "interpreter": "~/.inferkit-validation/midi3dvenv/bin/python",
+      "why": "MIDI-3D (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at b6ec9f6) runs on the versions its release pins: diffusers 0.32.2 and transformers 4.45.2, whose DINOv2 position-embedding interpolation the seven-channel encoder depends on, with torch 2.14.1, torchvision 0.29.2, torch_cluster 1.6.3, numpy 2.5.4, scipy 1.18.1, scikit-image 0.26.0 (Lewiner marching cubes), trimesh 5.2.0, pillow 13.0.0, safetensors 0.8.0, einops, omegaconf, jaxtyping, and peft 0.22.0. Tools/reference-parity/midi3d_shims stands in for gradio, which the script imports and never calls.",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/midi3dvenv, then pip install the packages above at their versions (torch_cluster with FORCE_CUDA=0 and --no-build-isolation).",
+      "modes": [
+        "midi3d",
+        "midi3d_floor",
+        "midi3d_floor_dit",
+        "midi3d_floor_sampling",
+        "midi3d_floor_sampling_a",
+        "midi3d_floor_sampling_b",
+        "midi3d_floor_orders",
+        "midi3d_floor_orders_merge"
       ]
     },
     "ltxtrain": {

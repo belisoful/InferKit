@@ -64,7 +64,9 @@ object from one image or a prompt as a vertex-colored `NFKMesh` and an `NFKGauss
 image's normal map with StableNormal-turbo and generates a vertex-colored `NFKMesh` from it with TRELLIS's
 stages, returning the normal map under `NFKOutputImage` beside the mesh. ``NFKMLXTripoSGFactory`` generates an
 object's surface from one image, or from a scribble and a prompt, as an `NFKMesh` through a rectified flow over
-a set of latent tokens and an occupancy decoder.
+a set of latent tokens and an occupancy decoder. ``NFKMLXMIDI3DFactory`` generates a scene's objects from a
+photograph and its segmentation, one `NFKMesh` per object under `NFKOutputMeshes` in one frame, through
+TripoSG's transformer with attention across the objects.
 
 | Model | Name | Task |
 | --- | --- | --- |
@@ -74,6 +76,7 @@ a set of latent tokens and an occupancy decoder.
 | ``NFKMLXTrellisFactory`` | `trellis-text-base`, `trellis-text-large`, `trellis-text-xlarge` | text-to-3D generation (vertex-colored mesh and 3D Gaussians) |
 | ``NFKMLXHi3DGenFactory`` | `hi3dgen` | image-to-3D generation through a normal map (vertex-colored mesh) |
 | ``NFKMLXTripoSGFactory`` | `triposg`, `triposg-scribble` | image-to-3D generation from one image, or from a scribble and a prompt (mesh) |
+| ``NFKMLXMIDI3DFactory`` | `midi-3d` | image-to-scene generation from one image and its segmentation (a mesh per object) |
 
 ### Image → map
 

@@ -185,6 +185,18 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(scribble.supportedInputKeys, [NFKInputImage, NFKInputPrompt])
     }
 
+    // MIDI-3D reads a photograph and its segmentation, and returns one mesh an object and their merge.
+    func testMIDI3DRelease() throws {
+        try requireMLXRuntime()
+        guard let release = validationPath("IK_VAL_MIDI3D") else {
+            throw XCTSkip("set IK_VAL_MIDI3D")
+        }
+        let midi = try NFKMLXMIDI3DFactory.backend(directoryURL: URL(fileURLWithPath: release), residency: .staged)
+        XCTAssertEqual(midi.backendIdentifier, "midi-3d")
+        XCTAssertEqual(midi.supportedInputKeys, [NFKInputImage, NFKInputMask])
+        XCTAssertEqual(midi.supportedOutputKeys, [NFKOutputMeshes, NFKOutputMesh])
+    }
+
     // MARK: Depth (image → grayscale depth)
 
     func testDepthModels() throws {

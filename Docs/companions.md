@@ -476,6 +476,15 @@ models.
   together or one at a time, and the transformer streams the blocks it cannot hold (`NFKMLXResidency`).
   `NFKMLXTripoSGTraining` fine-tunes the transformer with LoRA, and a backend holds the trained adapters beside
   the released weights.
+- **`NFKMLXMIDI3DFactory`** — MIDI-3D (`midi-3d`), a generator of a scene's objects from one photograph and its
+  segmentation. The segmentation is a label map under `NFKInputMask`; each nonzero label is one object. TripoSG's
+  transformer samples one latent set per object, conditioned on CLIP's embedding of the object and on DINOv2's
+  tokens of the object, the whole scene, and the object's mask; five of its blocks let every object attend to
+  every object of the scene, which places them in one frame. The autoencoder's decoder reads each object's
+  occupancy on a grid fitted to the object, and marching cubes extracts its surface. The backend returns one
+  `NFKMesh` per object under `NFKOutputMeshes` and their merge under `NFKOutputMesh`. The stages load together or
+  one at a time, and the transformer streams the blocks it cannot hold. `NFKMLXMIDI3DTraining` fine-tunes the
+  transformer with LoRA over whole scenes, and a backend holds the trained adapters beside the released weights.
 - **`NFKMLXU2Net`** — a real single-forward background remover: the U²-Net nested-U saliency network
   in MLXNN, run through the matting backend (plate → foreground + alpha cutout). Full `u2net` + light `u2netp`.
 - **`NFKMLXBiRefNet`** — high-resolution background removal (MIT): a Swin-v1-L backbone, a neck that

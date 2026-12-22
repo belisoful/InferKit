@@ -74,6 +74,8 @@ extern NSString * const NFKModelValueTypeMIDI;
 extern NSString * const NFKModelValueTypeBeats;
 /*! A triangle mesh (NFKMesh). Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeMesh;
+/*! Triangle meshes (NSArray<NFKMesh *>). Introduced in InferKit 0.4.0. */
+extern NSString * const NFKModelValueTypeMeshes;
 /*! Gaussians for splatting (NFKGaussianSplats). Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeGaussianSplats;
 /*! Typed questions for a decision model (NSDictionary of NFKDecisionQuestion). Introduced in

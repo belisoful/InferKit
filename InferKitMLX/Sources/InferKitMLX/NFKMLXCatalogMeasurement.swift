@@ -317,6 +317,8 @@ extension NFKMLXLoadPlan {
         // the autoencoder.
         "triposg": NFKMLXLoadPlan(precision: .float32,
                                   stages: [[""], ["image_encoder_dinov2"], ["text_encoder"], ["transformer"], ["vae"]]),
+        "midi-3d": NFKMLXLoadPlan(precision: .float32,
+                                  stages: [[""], ["image_encoder_1"], ["image_encoder_2"], ["transformer"], ["vae"]]),
         // The decoder loads as stored and the image and speech towers at float32, from the same shards.
         "phi-4-multimodal": .unknown,
         "flux": staged(textEncoders(clip: .stored, t5: .float32), denoiser: [:], controlNet: nil, vae: .stored),

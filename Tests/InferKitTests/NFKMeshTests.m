@@ -156,6 +156,40 @@ static void NFKAssertMeshesClose(XCTestCase *test, NFKMesh *a, NFKMesh *b, float
 	XCTAssertEqualObjects(NFKModelTaskImageTo3D, @"image-to-3d");
 }
 
+- (void)testTheSceneKeyHoldsOneMeshAnObject
+{
+	NSArray<NFKMesh *> *scene = @[ self.bareTriangle, self.tetrahedron ];
+	NFKInferenceResult *result = [[NFKInferenceResult alloc] initWithOutputs:@{ NFKOutputMeshes: scene }];
+	XCTAssertEqualObjects(result.meshes, scene);
+	NSArray *mixed = @[ self.bareTriangle, @"not a mesh" ];
+	XCTAssertNil([[NFKInferenceResult alloc] initWithOutputs:@{ NFKOutputMeshes: mixed }].meshes);
+	XCTAssertNil([[NFKInferenceResult alloc] initWithOutputs:@{ NFKOutputMeshes: self.bareTriangle }].meshes);
+	XCTAssertEqualObjects(NFKModelValueTypeForOutputKey(NFKOutputMeshes), NFKModelValueTypeMeshes);
+}
+
+- (void)testTheSceneCarriesEachMeshInItsOwnFile
+{
+	NSArray<NFKMesh *> *scene = @[ self.tetrahedron, self.tetrahedron ];
+	NSError *error = nil;
+	NSURL *directory = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+	XCTAssertTrue([NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error], @"%@", error);
+	NFKValueCoding *files = [[NFKValueCoding alloc] initWithDirectoryURL:directory];
+	NSArray<NSDictionary *> *entries = [files JSONValueForValue:scene key:NFKOutputMeshes error:&error];
+	XCTAssertEqual(entries.count, 2u, @"%@", error);
+	XCTAssertNotEqualObjects(entries.firstObject[@"path"], entries.lastObject[@"path"]);
+	NSArray<NFKMesh *> *decoded = [files valueOfType:NFKModelValueTypeMeshes fromJSONValue:entries error:&error];
+	XCTAssertEqual(decoded.count, 2u, @"%@", error);
+	for (NFKMesh *mesh in decoded) {
+		NFKAssertMeshesClose(self, scene.firstObject, mesh, 0.5f / 255 + 1e-6f);
+	}
+
+	NSURL *obj = [directory URLByAppendingPathComponent:@"object.obj"];
+	XCTAssertTrue([scene.firstObject writeToURL:obj error:&error], @"%@", error);
+	NSArray<NFKMesh *> *fromFile = [files valueOfType:NFKModelValueTypeMeshes fromFileURL:obj error:&error];
+	XCTAssertEqual(fromFile.count, 1u, @"a single file reads as a scene of one object: %@", error);
+	[NSFileManager.defaultManager removeItemAtURL:directory error:NULL];
+}
+
 #pragma mark - Files
 
 - (void)testOBJRoundTripKeepsEveryAttribute

@@ -716,3 +716,74 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     backward with its blocked attention (about 1 GB), and the adapters with their AdamW moments (0.12 GB at
     rank 16). Preparing the data runs before the transformer loads and stays below it: DINOv2 about 1.3 GB,
     the encoder about 0.4 GB over 20,480 points.
+- `NFKMLXMIDI3DFactory` (`@objc`) — MIDI-3D (VAST-AI, Apache-2.0), a generator of a scene's objects from one
+  photograph and its segmentation, built on TripoSG's transformer and autoencoder. The release is
+  `VAST-AI/MIDI-3D` at `194c4af7` (bfloat16, read at float32; 5.07 GB as loaded); the reference is
+  `VAST-AI-Research/MIDI-3D` at `b6ec9f6` (`scripts/inference_midi.py`). `+register` under `midi-3d`. The
+  factories: `backendWithDirectoryURL:residency:error:` and its `precision:quantizationBits:` and
+  `adapterURLs:strengths:` forms, and the download `backendWithRepo:revision:cacheDirectoryURL:residency:error:`
+  with its `completionHandler:` peer. Inputs `NFKInputImage` and `NFKInputMask` (a label map; each nonzero label
+  is one object, in ascending order); outputs `NFKOutputMeshes` (one `NFKMesh` per object, in the scene's frame)
+  and `NFKOutputMesh` (their merge); parameters `NFKMLXMIDI3DParameterKey` (steps 50, guidance 7, octree depth 8,
+  the script's `--do-image-padding`) and `NFKParameterSeed` (42). `NFKMLXMIDI3D.swift` holds the release reader,
+  the preparation, the CLIP encoder, and the extraction; `NFKMLXMIDI3DPipeline.swift` the stages,
+  `NFKMLXMIDI3DBackend.swift` the backend and factories, and `NFKMLXMIDI3DTraining.swift` the customization.
+  - The conditions, per object: CLIP ViT-L/14 with its projection (`image_encoder_1`, quick GELU, 224 bicubic
+    with a center crop) embeds the object on white as one 768-wide token, the transformer's first
+    cross-attention; DINOv2 ViT-L/14 without registers, its patch embedding widened to seven channels
+    (`image_encoder_2`), reads the object on white, the whole scene (each at 512 bicubic with a center crop,
+    ImageNet normalization), and the object's 0/1 mask resized by torch's nearest straight to 512 × 512, as
+    1,297 tokens for the second cross-attention. Zeros of both are the unconditional input guidance pairs with.
+  - The transformer is TripoSG's (21 blocks, width 2048, skips into blocks 11 to 20) with both cross-attentions.
+    Blocks 8 to 12 run the multi-instance self-attention the script installs (`init_custom_adapter`): each
+    object's queries attend to the keys and values of every object of its scene, concatenated in object order.
+    A scene of n objects samples one batch of n latents, 2n under guidance, each guidance copy its own scene.
+    The schedule is TripoSG's rectified flow (shift 2).
+  - Extraction follows the release, object by object: the decoder's field on numpy's float32 grid of 257 points
+    a side over ±1.005, the box of the points whose SDF is at most 0 grown by 0.05, the field again on a grid
+    over that box, a 3 × 3 × 3 mean with zero padding (the release's "gaussian" at σ = 1), and scikit-image's
+    Lewiner marching cubes at 0 with its default descent, then trimesh's vertex merge. An object with no
+    occupied point reads the box the object before it read, as the release's loop variable carries it.
+  - Universal runner: the loader lists no `modelTypes`. The release is a diffusers layout whose
+    `model_index.json` names `MIDIPipeline` and states no `model_type`; `NFKMLXMIDI3DRelease` refuses a field of
+    the pipeline, transformer, autoencoder, scheduler, CLIP, DINOv2, or either processor that it does not read
+    (`model-resolver.md`).
+  - Runtime: four stages (CLIP, DINOv2, the transformer, the decoder) held resident or staged, each released
+    before the next loads. `.streamed` holds the transformer's first blocks that fit and reads the others from
+    the release on every pass; `.paged` stages. The transformer's linear layers pack as TripoSG's do, and the
+    factories load at bfloat16 and float16 as well; the catalog offers float32 alone (`familyProfiles["midi-3d"]`)
+    until a parity check holds the half precisions, and streams the transformer in the 8 GB and 16 GB tiers. A
+    key-value cache, a draft model, and streamed partial results do not apply, as for TripoSG.
+  - Parity (float32 on the GPU against the reference's float32 CPU run, `NFKMLXMIDI3DParityTests`, scene
+    `Cartoon-Style/00`, four objects). Each seam is held to twice the reference's own float32 distance from its
+    float64 rerun, and an image-encoder seam to the farthest of its fixed-summation-order reruns.
+    - Preparation: each object's image and mask and both towers' pixels match byte for byte, and the schedule's
+      timesteps and sigmas match exactly.
+    - Image encoders: CLIP's output 0.99999999999142 (0.58 times the reference's distance from float64) and
+      DINOv2's 0.99999999995106 (1.58). DINOv2's embeddings stand at 2.58 and its layer 11 at 3.29 times, each
+      within its farthest summation-order rerun. In the reference arithmetic DINOv2's output is
+      0.99999999994791 (1.10). MLX's fused attention matches MLX Python's at both towers' shapes, 0 of
+      1,402,880 and 0 of 263,168 values differing (`NFKMLXFloat32AttentionOrderTests`, run with
+      IK_MLX_PRODUCT_ORDER=1).
+    - Transformer, the recorded calls: the first call's output 0.99999999999955 and the last's
+      0.99999999999858, every recorded seam at most 1.00 times its floor.
+    - Sampler, 50 steps at guidance 7 from the recorded noise: the first guided velocity 0.99999999998750, the
+      last 0.99778750616108 (1.31), and the final latents 0.99974059332358 (1.55).
+    - Decoder: the quantized projection 0.99999999999983, the keys and values 0.99999999998957 (1.94), the
+      occupancy logits 0.99999999999994 (1.08), and the smoothed field 0.99999999999962 (1.02).
+    - Extraction: the fitted box bit for bit, marching cubes' vertices bit for bit and its faces identical, and
+      the processed mesh bit for bit.
+    - End to end from the recorded latents, each object's mesh has the reference's vertex and face counts:
+      134,585 and 269,274; 286,902 and 573,812; 146,435 and 292,874; 179,678 and 359,420.
+  - **Customization: LoRA over whole scenes.** MIDI-3D at `b6ec9f6` publishes its training configuration and
+    data module, and its `training_step` reads `# coming soon!`. `NFKMLXMIDI3DTraining` runs
+    `NFKMLXTripoSGTraining`'s assembled objective, measured against MIDI-3D's published pieces (see TripoSG's
+    entry), over a batch of one scene: each object draws its own level and noise, both conditions drop to zeros
+    together for the whole scene with probability 0.1, and the objects share the scene attention of blocks 8
+    to 12. `instancesPerStep` pads a short scene with its own objects drawn with replacement, which attend
+    alone, and keeps a random subset of a long one, as the data module's `padding` and
+    `num_instances_per_batch` do. Each object's latents come from TripoSG's surface encoder over its mesh in the
+    scene's frame. The recipe, `NFKMLXMIDI3DTraining.fineTune`, runs through `NFKMLXFineTune.run`;
+    `NFKMLXMIDI3DFineTuning` (`fineTuneWithDirectoryURL:images:segmentations:meshes:options:adapterURL:error:`)
+    runs the whole path from Objective-C, with its settings on `NFKMLXMIDI3DFineTuneOptions`, and the factory's
+    `adapterURLs:strengths:` form holds the trained adapters beside the released transformer.

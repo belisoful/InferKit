@@ -58,6 +58,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXTrellisFactory.register()
         NFKMLXHi3DGenFactory.register()
         NFKMLXTripoSGFactory.register()
+        NFKMLXMIDI3DFactory.register()
         NFKMLXDepthAnything3.register()
         NFKMLXU2Net.register()
         NFKMLXISNet.register()
