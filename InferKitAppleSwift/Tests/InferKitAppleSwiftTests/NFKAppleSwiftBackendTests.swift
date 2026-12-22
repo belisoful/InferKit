@@ -306,6 +306,125 @@ final class NFKAppleSwiftBackendTests: XCTestCase {
         XCTAssertEqual(backend.backendIdentifier, "apple-translation")
     }
 
+    // MARK: The iterative segmenter
+
+    func testTheSegmenterReportsItsContract() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        let backend = NFKVisionIterativeSegmentationBackend()
+        XCTAssertEqual(backend.backendIdentifier, "vision-iterative-segmentation")
+        XCTAssertEqual(backend.supportedInputKeys, [NFKInputImage])
+        XCTAssertEqual(backend.supportedOutputKeys, [NFKOutputMask])
+        XCTAssertEqual(backend.quality, .balanced)
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKVisionIterativeSegmentationParameterKey.seedPoint))
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKVisionIterativeSegmentationParameterKey.seedBox))
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
+    func testTheSegmenterNeedsAnImageAndASeed() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        let backend = NFKVisionIterativeSegmentationBackend()
+        let picture = try image(width: 64, height: 64)
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:]))) { error in
+            XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceMissingInput.rawValue)
+        }
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: picture]))) { error in
+            XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceMissingInput.rawValue)
+            XCTAssertTrue((error as NSError).localizedDescription.contains("SeedPoint"),
+                          (error as NSError).localizedDescription)
+        }
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
+    // The contract normalizes from the top left and Vision from the lower left. A missing flip
+    // segments whatever sits at the mirrored height, which looks like a plausible mask, so the flip
+    // is checked on its own.
+    func testTheSeedGeometryIsFlippedForVision() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        typealias Backend = NFKVisionIterativeSegmentationBackend
+        let point = Backend.flipped(CGPoint(x: 0.25, y: 0.1))
+        XCTAssertEqual(point.x, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(point.y, 0.9, accuracy: 1e-9, "a point near the top of the picture is near the top for Vision")
+
+        let box = Backend.flipped(CGRect(x: 0.2, y: 0.1, width: 0.4, height: 0.3))
+        XCTAssertEqual(box.cgRect.origin.x, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(box.cgRect.origin.y, 0.6, accuracy: 1e-9, "the box's lower edge counted from the bottom")
+        XCTAssertEqual(box.cgRect.size.width, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(box.cgRect.size.height, 0.3, accuracy: 1e-9)
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
+    func testASeedPointAndItsRefinementsReachTheRequest() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        typealias Key = NFKVisionIterativeSegmentationParameterKey
+        typealias Backend = NFKVisionIterativeSegmentationBackend
+        let request = NFKInferenceRequest(inputs: [:],
+                                          parameters: [Key.seedPoint: [0.5, 0.4],
+                                                       Key.includedPoints: [[0.1, 0.2], [0.3, 0.4]],
+                                                       Key.excludedPoints: [[0.9, 0.9]],
+                                                       Key.regionOfInterest: [0, 0, 0.5, 0.5]])
+        let prompt = try Backend.prompt(in: request)
+        XCTAssertEqual(prompt.seedPoint?.x, 0.5)
+        XCTAssertEqual(prompt.included.count, 2)
+        XCTAssertEqual(prompt.excluded.count, 1)
+        XCTAssertNotNil(prompt.regionOfInterest)
+        XCTAssertNil(prompt.seedBox)
+
+        // The Vision request takes them all, which is what `addIncludedPoint` throwing would deny.
+        let segmentation = try Backend.request(for: prompt, quality: .fast)
+        XCTAssertEqual(segmentation.qualityLevel, .fast)
+        XCTAssertEqual(segmentation.regionOfInterest.cgRect.size.width, 0.5, accuracy: 1e-9)
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
+    // The segmenter runs a model the system downloads. The test never starts that download: it runs
+    // only where the assets are already on the machine, and reports what the state was otherwise.
+    func testASeededSubjectComesBackAsAMask() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        let backend = NFKVisionIterativeSegmentationBackend()
+        let state = backend.assetState
+        try XCTSkipUnless(state == .ready, "the segmenter's assets are \(state.rawValue), not on the machine")
+
+        let picture = try image(width: 320, height: 320) { context in
+            context.setFillColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
+            context.setFillColor(red: 0.9, green: 0.2, blue: 0.2, alpha: 1)
+            context.fillEllipse(in: CGRect(x: 96, y: 96, width: 128, height: 128))
+        }
+        let request = NFKInferenceRequest(
+            inputs: [NFKInputImage: picture],
+            parameters: [NFKVisionIterativeSegmentationParameterKey.seedPoint: [0.5, 0.5]])
+        let result = try backend.runInference(for: request)
+        let mask = try XCTUnwrap(result.output(forKey: NFKOutputMask) as! CGImage?)
+        XCTAssertGreaterThan(mask.width, 0)
+        XCTAssertGreaterThan(mask.height, 0)
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
     func testLinkingThisPackageActivatesTranscription() throws {
         XCTAssertTrue(NFKDynamicBackend.isProviderAvailable("NFKSpeechAnalyzerProvider"))
         XCTAssertTrue(NFKDynamicBackend.isCapabilityAvailable(NFKCapabilityTranscription))

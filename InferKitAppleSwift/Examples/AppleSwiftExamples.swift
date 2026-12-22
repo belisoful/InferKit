@@ -29,6 +29,28 @@ final class AppleSwiftExamples: XCTestCase {
         // The verdict arrives as one classification labeled "smudge", whose confidence is the answer.
     }
 
+    // Docs/examples.md: Masking the subject a caller points at
+    func testExampleSegmentingASeededSubject() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        let backend = NFKVisionIterativeSegmentationBackend()
+        XCTAssertEqual(backend.backendIdentifier, "vision-iterative-segmentation")
+
+        // The seed and its refinements are normalized 0...1 from the top left, as every box and point
+        // in the contract is. prepare() fetches the model the segmenter runs, once.
+        typealias Key = NFKVisionIterativeSegmentationParameterKey
+        let request = NFKInferenceRequest(inputs: [:],
+                                          parameters: [Key.seedPoint: [0.5, 0.4],
+                                                       Key.excludedPoints: [[0.1, 0.1]]])
+        XCTAssertNotNil(request.parameter(forKey: Key.seedPoint))
+        // let mask = try backend.runInference(for: request).output(forKey: NFKOutputMask)
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
     // Docs/examples.md: Transcribing with SpeechAnalyzer
     func testExampleTranscribingWithTheAnalyzer() {
         let backend = NFKSpeechAnalyzerBackend(locale: Locale(identifier: "en-US"))

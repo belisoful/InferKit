@@ -41,6 +41,20 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - The backend counts the frames the synthesizer delivered against the frames it wrote, and fails when
   they differ. Both counts come from the write callback, so this catches a buffer the file refused.
 
+#### Apple's last two frame processors
+
+- `NFKVideoToolboxBackend` gained `NFKVideoToolboxTaskMotionBlur` (macOS 15.4 / iOS 26) and
+  `NFKVideoToolboxTaskTemporalNoiseFilter` (macOS 26 / iOS 26), which completes VideoToolbox's
+  processor set. Both read frames in presentation order under `NFKInputImages`: blur smears the second
+  of two or the middle of three along the motion around it, and the filter denoises the last frame
+  from the frames before it, as many as the processor accepts.
+- `motionBlurStrength` (1 to 100, 50 by default) and `noiseFilterStrength` (0 to 1, 0.5 by default) set
+  the defaults, and `NFKVideoToolboxParameterMotionBlurStrength` and
+  `NFKVideoToolboxParameterNoiseFilterStrength` override them per request. Both clamp to the
+  processor's range. The catalog carries them as `videotoolbox-motion-blur` and
+  `videotoolbox-temporal-noise-filter`.
+- Nothing in the toolkit synthesizes motion blur, and NAFNet is the alternative for denoising a still.
+
 #### The hosted media and text backends declare what they read
 
 - `NFKRemoteSpeechBackend`, `NFKRemoteTranscriptionBackend`, `NFKRemoteImageBackend`,
@@ -304,6 +318,21 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   archives. A backend returns it under `NFKOutputGaussianSplats` (value type `NFKModelValueTypeGaussianSplats`;
   `NFKInferenceResult.gaussianSplats`), and it crosses the plugin and server wire. `NFKModelTaskTextTo3D`
   names prompt-to-object generation.
+
+### InferKitAppleSwift (companion)
+
+#### Apple's prompted segmenter
+
+- `NFKVisionIterativeSegmentationBackend` wraps Vision's `GenerateIterativeSegmentationRequest`
+  (macOS 27 / iOS 27): a seed point or seed box starts a mask, and
+  `NFKVisionIterativeSegmentationParameterKey.includedPoints` and `.excludedPoints` refine it, the way
+  SAM takes a prompt. The mask arrives under `NFKOutputMask` as a gray `CGImage`. Every point and box
+  is normalized 0...1 from the top left, as the rest of the contract is, and is flipped for Vision.
+- The segmenter runs a model the system downloads. `assetState` reports what the assets are doing
+  within a bounded wait, `prepare()` fetches them, and a fetch still running reports
+  `kNFKError_InferenceNotReady`. The quality levels are the core's `NFKVisionSegmentationQuality`.
+- The catalog lists the engine as `vision-iterative-segmentation` on macOS 27, where its request
+  exists. The type needs a build against the macOS 27 SDK; the package floor stays at macOS 26.
 
 ### InferKitMLX (companion)
 

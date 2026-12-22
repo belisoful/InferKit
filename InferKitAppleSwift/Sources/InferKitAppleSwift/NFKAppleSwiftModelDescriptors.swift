@@ -10,7 +10,8 @@ import InferKit
 /// builds their backends.
 ///
 /// The shared catalog looks this class up by name, so linking the package is what lists the engines:
-/// `apple-speech-analyzer`, `apple-translation`, `vision-document`, and `vision-smudge`. Each
+/// `apple-speech-analyzer`, `apple-translation`, `vision-document`, `vision-smudge`, and, on
+/// macOS 27, `vision-iterative-segmentation`. Each
 /// descriptor's identifier is its backend's `backendIdentifier` and its registry name, its engine is
 /// `NFKModelEngineAppleSwift`, and its inputs, options, and outputs are the key sets of the backend
 /// `backend(named:)` builds. Each has one variant whose source is `NFKModelSourceKindSystem`, because
@@ -27,6 +28,8 @@ public final class NFKAppleSwiftModelDescriptors: NSObject, NFKModelDescriptorPr
         let tasks: [String]
         let providerClassName: String?
         var requiredOptions: Set<String> = []
+        /// The oldest OS the engine runs on, where it is not the package's own floor.
+        var minimumOSVersions: [String: String] = ["macOS": "26.0", "iOS": "26.0"]
         /// The engine's own title and help for a parameter, where the shared description does not fit.
         var optionDescriptions: [String: (title: String, help: String)] = [:]
         /// How the engine runs on a live source, for an engine whose backend opens a live stream.
@@ -42,7 +45,40 @@ public final class NFKAppleSwiftModelDescriptors: NSObject, NFKModelDescriptorPr
         note: "Fed faster than real time; the wall time until the transcript reaches the last word, over the chunks fed.",
         extensions: nil)
 
-    private static let engines: [Engine] = [
+    /// The engines this package lists. The iterative segmenter joins them on macOS 27, where its
+    /// Vision request exists; below that the type cannot be built, so the catalog does not list it.
+    private static var engines: [Engine] {
+        var engines = baseEngines
+        #if compiler(>=6.4)
+        if #available(macOS 27, iOS 27, *) {
+            engines.append(Engine(identifier: "vision-iterative-segmentation",
+                                  displayName: "Vision Iterative Segmentation",
+                                  family: "apple-vision",
+                                  summary: "Masks the subject a caller points at, refined by further points.",
+                                  tasks: [NFKModelTaskSegmentation], providerClassName: nil,
+                                  minimumOSVersions: ["macOS": "27.0", "iOS": "27.0"],
+                                  optionDescriptions: iterativeSegmentationDescriptions,
+                                  build: { NFKVisionIterativeSegmentationBackend() }))
+        }
+        #endif
+        return engines
+    }
+
+    /// The engine's own titles and help for the seed and the refinements, which no other engine reads.
+    private static let iterativeSegmentationDescriptions: [String: (title: String, help: String)] = [
+        NFKVisionIterativeSegmentationParameterKey.seedPoint:
+            ("Seed point", "A point on the subject, as [x, y] normalized 0...1 from the top left."),
+        NFKVisionIterativeSegmentationParameterKey.seedBox:
+            ("Seed box", "A box around the subject, as [x, y, width, height] normalized 0...1 from the top left."),
+        NFKVisionIterativeSegmentationParameterKey.includedPoints:
+            ("Included points", "Points the mask must cover, each [x, y] normalized 0...1 from the top left."),
+        NFKVisionIterativeSegmentationParameterKey.excludedPoints:
+            ("Excluded points", "Points the mask must leave out, each [x, y] normalized 0...1 from the top left."),
+        NFKVisionIterativeSegmentationParameterKey.regionOfInterest:
+            ("Region of interest", "The part of the image to read, as [x, y, width, height] normalized 0...1 from the top left."),
+    ]
+
+    private static let baseEngines: [Engine] = [
         Engine(identifier: "apple-speech-analyzer", displayName: "Apple Speech Analyzer", family: "apple-speech",
                summary: "Transcribes speech on device with Apple's speech analyzer, with a time range for each span.",
                tasks: [NFKModelTaskTranscription], providerClassName: "NFKSpeechAnalyzerProvider",
@@ -145,7 +181,7 @@ public final class NFKAppleSwiftModelDescriptors: NSObject, NFKModelDescriptorPr
                                       restrictsCommercialUse: false,
                                       note: "The model is part of the operating system and runs under its license.",
                                       extensions: nil)
-        let requirements = NFKModelRequirements(minimumOSVersions: ["macOS": "26.0", "iOS": "26.0"],
+        let requirements = NFKModelRequirements(minimumOSVersions: engine.minimumOSVersions,
                                                 requiresAppleSilicon: false, minimumMemoryByteCount: nil,
                                                 extensions: nil)
         return NFKModelDescriptor(identifier: engine.identifier,

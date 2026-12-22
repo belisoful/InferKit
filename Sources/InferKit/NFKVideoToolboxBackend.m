@@ -19,11 +19,18 @@
 	#define NFK_VT_HAS_SUPER_RESOLUTION 0
 	#define NFK_VT_HAS_OPTICAL_FLOW 0
 	#define NFK_VT_HAS_FRAME_RATE_CONVERSION 0
+	#define NFK_VT_HAS_MOTION_BLUR 0
+	#define NFK_VT_HAS_NOISE_FILTER 0
 #else
 	#define NFK_VT_HAS_SUPER_RESOLUTION 1
 	#define NFK_VT_HAS_OPTICAL_FLOW 1
 	#define NFK_VT_HAS_FRAME_RATE_CONVERSION 1
+	#define NFK_VT_HAS_MOTION_BLUR 1
+	#define NFK_VT_HAS_NOISE_FILTER 1
 #endif
+
+NSString * const NFKVideoToolboxParameterMotionBlurStrength = @"NFKVideoToolboxMotionBlurStrength";
+NSString * const NFKVideoToolboxParameterNoiseFilterStrength = @"NFKVideoToolboxNoiseFilterStrength";
 
 @interface NFKVideoToolboxBackend ()
 /*! The frame rate converter's held session and its configuration, read and written on converterLock. */
@@ -54,6 +61,8 @@
 	if (self != nil) {
 		_scaleFactor = 0;
 		_flowScale = 32.0;
+		_motionBlurStrength = 50;
+		_noiseFilterStrength = 0.5;
 		_converterIdleTimeout = 30.0;
 		_converterLock = [[NSObject alloc] init];
 	}
@@ -87,7 +96,16 @@
 
 - (NSSet<NSString *> *)supportedParameterKeys
 {
-	return self.task == NFKVideoToolboxTaskFrameInterpolation ? [NSSet setWithObject:NFKParameterTimestep] : [NSSet set];
+	switch (self.task) {
+		case NFKVideoToolboxTaskFrameInterpolation:
+			return [NSSet setWithObject:NFKParameterTimestep];
+		case NFKVideoToolboxTaskMotionBlur:
+			return [NSSet setWithObject:NFKVideoToolboxParameterMotionBlurStrength];
+		case NFKVideoToolboxTaskTemporalNoiseFilter:
+			return [NSSet setWithObject:NFKVideoToolboxParameterNoiseFilterStrength];
+		default:
+			return [NSSet set];
+	}
 }
 
 - (BOOL)isReady
@@ -109,6 +127,20 @@
 #if NFK_VT_HAS_OPTICAL_FLOW
 			if (@available(macOS 15.4, iOS 26.0, *)) {
 				return VTOpticalFlowConfiguration.isSupported;
+			}
+#endif
+			return NO;
+		case NFKVideoToolboxTaskMotionBlur:
+#if NFK_VT_HAS_MOTION_BLUR
+			if (@available(macOS 15.4, iOS 26.0, *)) {
+				return VTMotionBlurConfiguration.isSupported;
+			}
+#endif
+			return NO;
+		case NFKVideoToolboxTaskTemporalNoiseFilter:
+#if NFK_VT_HAS_NOISE_FILTER
+			if (@available(macOS 26.0, iOS 26.0, *)) {
+				return VTTemporalNoiseFilterConfiguration.isSupported;
 			}
 #endif
 			return NO;
@@ -172,6 +204,10 @@
 			return [self runInterpolationForRequest:request error:outError];
 		case NFKVideoToolboxTaskOpticalFlow:
 			return [self runOpticalFlowForRequest:request error:outError];
+		case NFKVideoToolboxTaskMotionBlur:
+			return [self runMotionBlurForRequest:request error:outError];
+		case NFKVideoToolboxTaskTemporalNoiseFilter:
+			return [self runNoiseFilterForRequest:request error:outError];
 	}
 	[self failWithError:outError code:kNFKError_InferenceUnsupported reason:@"unknown frame-processor task"];
 	return nil;
@@ -531,6 +567,176 @@
 	return nil;
 }
 
+- (nullable NFKInferenceResult *)runMotionBlurForRequest:(NFKInferenceRequest *)request
+												   error:(NSError **)outError
+{
+#if NFK_VT_HAS_MOTION_BLUR
+	if (@available(macOS 15.4, iOS 26.0, *)) {
+		NSArray *frames = [self frameBuffersForRequest:request minimum:2 error:outError];
+		if (frames == nil) {
+			return nil;
+		}
+		// Two frames blur the second one and three blur the middle one, so the frame to blur is the
+		// second either way and the others are its neighbors.
+		CVPixelBufferRef source = (__bridge CVPixelBufferRef)frames[1];
+
+		VTMotionBlurConfiguration *configuration =
+			[[VTMotionBlurConfiguration alloc] initWithFrameWidth:(NSInteger)CVPixelBufferGetWidth(source)
+													  frameHeight:(NSInteger)CVPixelBufferGetHeight(source)
+											   usePrecomputedFlow:NO
+											qualityPrioritization:VTMotionBlurConfigurationQualityPrioritizationNormal
+														 revision:VTMotionBlurConfiguration.defaultRevision];
+		if (configuration == nil) {
+			[self failWithError:outError
+						   code:kNFKError_InferenceUnsupported
+						 reason:@"the motion-blur processor does not take this frame size"];
+			return nil;
+		}
+
+		NSArray *readings = [self buffers:frames transferredToAttributes:configuration.sourcePixelBufferAttributes];
+		CVPixelBufferRef destination = [self bufferMatchingAttributes:configuration.destinationPixelBufferAttributes
+															 fallback:source];
+		VTFrameProcessorFrame *previousFrame = [self frameWithBuffer:(__bridge CVPixelBufferRef)readings.firstObject
+																time:CMTimeMake(0, 600)];
+		VTFrameProcessorFrame *sourceFrame = [self frameWithBuffer:(__bridge CVPixelBufferRef)(readings.count > 1 ? readings[1] : nil)
+															 time:CMTimeMake(600, 600)];
+		VTFrameProcessorFrame *nextFrame = readings.count > 2
+			? [self frameWithBuffer:(__bridge CVPixelBufferRef)readings[2] time:CMTimeMake(1200, 600)]
+			: nil;
+		VTFrameProcessorFrame *destinationFrame = [self frameWithBuffer:destination time:CMTimeMake(600, 600)];
+		if (readings.count != frames.count || destination == NULL || previousFrame == nil
+				|| sourceFrame == nil || destinationFrame == nil) {
+			CVPixelBufferRelease(destination);
+			[self failWithError:outError code:kNFKError_InferenceBackendFailure reason:@"the frames could not be allocated"];
+			return nil;
+		}
+
+		VTMotionBlurParameters *parameters =
+			[[VTMotionBlurParameters alloc] initWithSourceFrame:sourceFrame
+													  nextFrame:nextFrame
+												  previousFrame:previousFrame
+												nextOpticalFlow:nil
+											previousOpticalFlow:nil
+											 motionBlurStrength:[self blurStrengthForRequest:request]
+												 submissionMode:VTMotionBlurParametersSubmissionModeRandom
+											   destinationFrame:destinationFrame];
+		NFKInferenceResult *result = [self runConfiguration:configuration parameters:parameters outputs:nil error:outError];
+		if (result != nil) {
+			result = [self resultWithBufferConvertedToBGRA:destination error:outError];
+		}
+		CVPixelBufferRelease(destination);
+		return result;
+	}
+#endif
+	[self failWithError:outError code:kNFKError_InferenceUnsupported reason:@"motion blur needs macOS 15.4 or iOS 26"];
+	return nil;
+}
+
+- (nullable NFKInferenceResult *)runNoiseFilterForRequest:(NFKInferenceRequest *)request
+													error:(NSError **)outError
+{
+#if NFK_VT_HAS_NOISE_FILTER
+	if (@available(macOS 26.0, iOS 26.0, *)) {
+		NSArray *frames = [self frameBuffersForRequest:request minimum:1 error:outError];
+		if (frames == nil) {
+			return nil;
+		}
+		// The newest frame is the one denoised; the frames before it are its references.
+		CVPixelBufferRef source = (__bridge CVPixelBufferRef)frames.lastObject;
+		NSInteger width = (NSInteger)CVPixelBufferGetWidth(source);
+		NSInteger height = (NSInteger)CVPixelBufferGetHeight(source);
+		CMVideoDimensions smallest = VTTemporalNoiseFilterConfiguration.minimumDimensions;
+		CMVideoDimensions largest = VTTemporalNoiseFilterConfiguration.maximumDimensions;
+		if (width < smallest.width || height < smallest.height || width > largest.width || height > largest.height) {
+			NSString *reason = [NSString stringWithFormat:@"the noise filter takes frames from %d by %d to %d by %d",
+								smallest.width, smallest.height, largest.width, largest.height];
+			[self failWithError:outError code:kNFKError_InferenceUnsupported reason:reason];
+			return nil;
+		}
+
+		NSNumber *sourceFormat = VTTemporalNoiseFilterConfiguration.supportedSourcePixelFormats.firstObject;
+		if (sourceFormat == nil) {
+			[self failWithError:outError
+						   code:kNFKError_InferenceUnsupported
+						 reason:@"the noise filter publishes no source pixel format"];
+			return nil;
+		}
+		VTTemporalNoiseFilterConfiguration *configuration =
+			[[VTTemporalNoiseFilterConfiguration alloc] initWithFrameWidth:width
+															  frameHeight:height
+														sourcePixelFormat:(OSType)sourceFormat.unsignedIntValue];
+		if (configuration == nil) {
+			[self failWithError:outError
+						   code:kNFKError_InferenceUnsupported
+						 reason:@"the noise filter does not take this frame size"];
+			return nil;
+		}
+
+		// The processor states how many references it reads; the frames nearest the source are the
+		// ones kept when a caller hands over more.
+		NSUInteger referenceCount = MIN((NSUInteger)MAX(configuration.previousFrameCount, 0), frames.count - 1);
+		NSArray *kept = [frames subarrayWithRange:NSMakeRange(frames.count - 1 - referenceCount, referenceCount + 1)];
+		NSArray *readings = [self buffers:kept transferredToAttributes:configuration.sourcePixelBufferAttributes];
+		CVPixelBufferRef destination = [self bufferMatchingAttributes:configuration.destinationPixelBufferAttributes
+															 fallback:source];
+		NSMutableArray<VTFrameProcessorFrame *> *references = [NSMutableArray array];
+		for (NSUInteger index = 0; index + 1 < readings.count; index += 1) {
+			VTFrameProcessorFrame *frame = [self frameWithBuffer:(__bridge CVPixelBufferRef)readings[index]
+														   time:CMTimeMake((int64_t)index * 600, 600)];
+			if (frame != nil) {
+				[references addObject:frame];
+			}
+		}
+		VTFrameProcessorFrame *sourceFrame = [self frameWithBuffer:(__bridge CVPixelBufferRef)readings.lastObject
+															 time:CMTimeMake((int64_t)referenceCount * 600, 600)];
+		VTFrameProcessorFrame *destinationFrame = [self frameWithBuffer:destination
+																  time:CMTimeMake((int64_t)referenceCount * 600, 600)];
+		if (readings.count != kept.count || references.count != referenceCount || destination == NULL
+				|| sourceFrame == nil || destinationFrame == nil) {
+			CVPixelBufferRelease(destination);
+			[self failWithError:outError code:kNFKError_InferenceBackendFailure reason:@"the frames could not be allocated"];
+			return nil;
+		}
+
+		VTTemporalNoiseFilterParameters *parameters =
+			[[VTTemporalNoiseFilterParameters alloc] initWithSourceFrame:sourceFrame
+															 nextFrames:@[]
+														 previousFrames:references
+													   destinationFrame:destinationFrame
+														 filterStrength:[self noiseStrengthForRequest:request]
+													   hasDiscontinuity:YES];
+		NFKInferenceResult *result = [self runConfiguration:configuration parameters:parameters outputs:nil error:outError];
+		if (result != nil) {
+			result = [self resultWithBufferConvertedToBGRA:destination error:outError];
+		}
+		CVPixelBufferRelease(destination);
+		return result;
+	}
+#endif
+	[self failWithError:outError code:kNFKError_InferenceUnsupported reason:@"the noise filter needs macOS 26 or iOS 26"];
+	return nil;
+}
+
+- (NSInteger)blurStrengthForRequest:(NFKInferenceRequest *)request
+{
+	NSInteger strength = self.motionBlurStrength;
+	id value = [request parameterForKey:NFKVideoToolboxParameterMotionBlurStrength];
+	if ([value isKindOfClass:NSNumber.class]) {
+		strength = ((NSNumber *)value).integerValue;
+	}
+	return MIN(MAX(strength, 1), 100);
+}
+
+- (float)noiseStrengthForRequest:(NFKInferenceRequest *)request
+{
+	double strength = self.noiseFilterStrength;
+	id value = [request parameterForKey:NFKVideoToolboxParameterNoiseFilterStrength];
+	if ([value isKindOfClass:NSNumber.class]) {
+		strength = ((NSNumber *)value).doubleValue;
+	}
+	return (float)MIN(MAX(strength, 0.0), 1.0);
+}
+
 #pragma mark Running
 
 - (nullable NFKInferenceResult *)runConfiguration:(id)configuration
@@ -683,6 +889,44 @@
 	*outPrevious = previous;
 	*outSource = source;
 	return YES;
+}
+
+// A task that reads a run of frames takes them under NFKInputImages in presentation order. The
+// buffers are handed to ARC, so a caller holds the array and releases nothing.
+- (nullable NSArray *)frameBuffersForRequest:(NFKInferenceRequest *)request
+									 minimum:(NSUInteger)minimum
+									   error:(NSError **)outError
+{
+	NSArray *images = [request inputForKey:NFKInputImages];
+	if (![images isKindOfClass:NSArray.class] || images.count < minimum) {
+		NSString *reason = [NSString stringWithFormat:@"NFKInputImages carries at least %lu frames, in presentation order",
+							(unsigned long)minimum];
+		[self failWithError:outError code:kNFKError_InferenceMissingInput reason:reason];
+		return nil;
+	}
+	NSMutableArray *buffers = [NSMutableArray arrayWithCapacity:images.count];
+	for (id image in images) {
+		CVPixelBufferRef buffer = [self bufferForImage:image error:outError];
+		if (buffer == NULL) {
+			return nil;
+		}
+		[buffers addObject:(__bridge_transfer id)buffer];
+	}
+	return buffers;
+}
+
+- (NSArray *)buffers:(NSArray *)buffers
+	transferredToAttributes:(NSDictionary<NSString *, id> *)attributes API_AVAILABLE(macos(10.8), ios(16.0), tvos(16.0))
+{
+	NSMutableArray *readings = [NSMutableArray arrayWithCapacity:buffers.count];
+	for (id buffer in buffers) {
+		CVPixelBufferRef reading = [self buffer:(__bridge CVPixelBufferRef)buffer transferredToAttributes:attributes];
+		if (reading == NULL) {
+			break;
+		}
+		[readings addObject:(__bridge_transfer id)reading];
+	}
+	return readings;
 }
 
 // Each processor states the size and pixel format it reads and writes, and none of them takes the

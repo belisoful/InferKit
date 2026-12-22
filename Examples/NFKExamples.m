@@ -1702,6 +1702,19 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertGreaterThan(backend.scaleFactor + 1, (NSInteger)0, @"0 takes the machine's smallest factor");
 }
 
+// Docs/examples.md: Apple's frame processors (VideoToolbox) — blur and denoise
+- (void)testExampleBlurringAndDenoisingWithVideoToolbox
+{
+	NFKVideoToolboxBackend *blur = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskMotionBlur];
+	blur.motionBlurStrength = 70;                    // 1 to 100, 50 by default
+	XCTAssertEqual(blur.motionBlurStrength, (NSInteger)70);
+
+	// Three frames blur the middle one; two blur the second. The filter denoises the last frame from
+	// the frames before it.
+	NFKVideoToolboxBackend *denoiser = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskTemporalNoiseFilter];
+	XCTAssertTrue([denoiser.supportedParameterKeys containsObject:NFKVideoToolboxParameterNoiseFilterStrength]);
+}
+
 // Docs/examples.md: Transcribing with Apple's recognizer
 - (void)testExampleTranscribingWithApplesRecognizer
 {

@@ -89013,6 +89013,84 @@
       ]
     },
     {
+      "displayName" : "VideoToolbox Motion Blur",
+      "engine" : "apple",
+      "family" : "apple-videotoolbox",
+      "id" : "videotoolbox-motion-blur",
+      "inputModalities" : [
+        "images"
+      ],
+      "inputs" : [
+        {
+          "key" : "images",
+          "required" : true,
+          "valueType" : "images"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "name" : "Apple system framework",
+        "note" : "The model is part of the operating system and runs under its license.",
+        "restrictsCommercialUse" : false
+      },
+      "options" : [
+        {
+          "default" : 50,
+          "help" : "How much blur the processor applies, from the least at 1 to the most at 100.",
+          "key" : "NFKVideoToolboxMotionBlurStrength",
+          "kind" : "number",
+          "maximum" : 100,
+          "minimum" : 1,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Blur strength"
+        }
+      ],
+      "outputModalities" : [
+        "image"
+      ],
+      "outputs" : [
+        {
+          "key" : "image",
+          "required" : true,
+          "valueType" : "image"
+        }
+      ],
+      "registryName" : "videotoolbox-motion-blur",
+      "requirements" : {
+        "minimumOS" : {
+          "iOS" : "26.0",
+          "macOS" : "15.4"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+
+      ],
+      "standIn" : false,
+      "summary" : "Blurs a frame along the motion in the frames around it.",
+      "tasks" : [
+        "image-to-image"
+      ],
+      "variants" : [
+        {
+          "displayName" : "System model",
+          "id" : "system",
+          "isDefault" : true,
+          "registryName" : "videotoolbox-motion-blur",
+          "source" : {
+            "files" : [
+
+            ],
+            "kind" : "system",
+            "layout" : "none",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "VideoToolbox Optical Flow",
       "engine" : "apple",
       "family" : "apple-videotoolbox",
@@ -89159,6 +89237,83 @@
           "id" : "system",
           "isDefault" : true,
           "registryName" : "videotoolbox-super-resolution",
+          "source" : {
+            "files" : [
+
+            ],
+            "kind" : "system",
+            "layout" : "none",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "VideoToolbox Temporal Noise Filter",
+      "engine" : "apple",
+      "family" : "apple-videotoolbox",
+      "id" : "videotoolbox-temporal-noise-filter",
+      "inputModalities" : [
+        "images"
+      ],
+      "inputs" : [
+        {
+          "key" : "images",
+          "required" : true,
+          "valueType" : "images"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "name" : "Apple system framework",
+        "note" : "The model is part of the operating system and runs under its license.",
+        "restrictsCommercialUse" : false
+      },
+      "options" : [
+        {
+          "default" : 0.5,
+          "help" : "How much noise the processor removes, from none at 0 to the most at 1.",
+          "key" : "NFKVideoToolboxNoiseFilterStrength",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "title" : "Filter strength"
+        }
+      ],
+      "outputModalities" : [
+        "image"
+      ],
+      "outputs" : [
+        {
+          "key" : "image",
+          "required" : true,
+          "valueType" : "image"
+        }
+      ],
+      "registryName" : "videotoolbox-temporal-noise-filter",
+      "requirements" : {
+        "minimumOS" : {
+          "iOS" : "26.0",
+          "macOS" : "26.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+
+      ],
+      "standIn" : false,
+      "summary" : "Denoises a frame from the frames before it.",
+      "tasks" : [
+        "image-restoration"
+      ],
+      "variants" : [
+        {
+          "displayName" : "System model",
+          "id" : "system",
+          "isDefault" : true,
+          "registryName" : "videotoolbox-temporal-noise-filter",
           "source" : {
             "files" : [
 

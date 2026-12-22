@@ -37,13 +37,18 @@ It needs macOS 27 / iOS 27 and a build with the macOS 27 SDK; the package floor 
 
 `InferKitAppleSwift/` is a separate SwiftPM package (macOS 26 / iOS 26) holding the Apple inference
 APIs that ship in Swift alone. The core wraps every Apple framework an Objective-C target can call;
-four APIs it cannot, because `SpeechAnalyzer` is an actor whose results arrive as an
-`AsyncSequence`, Vision's `RecognizeDocumentsRequest` and `DetectLensSmudgeRequest` live in Vision's
-Swift module with no `VN*` header, and the Translation framework is Swift-only throughout.
+five APIs it cannot, because `SpeechAnalyzer` is an actor whose results arrive as an
+`AsyncSequence`, Vision's `RecognizeDocumentsRequest`, `DetectLensSmudgeRequest`, and
+`GenerateIterativeSegmentationRequest` live in Vision's Swift module with no `VN*` header, and the
+Translation framework is Swift-only throughout.
 
 - `NFKVisionDocumentBackend` turns a photographed page into a transcript under `NFKOutputText` and
   its structure under `NFKOutputStructured`: paragraphs, lists, and tables as rows of cells.
 - `NFKVisionSmudgeBackend` judges whether the lens was dirty, as one classification labeled `smudge`.
+- `NFKVisionIterativeSegmentationBackend` masks the subject a caller points at (macOS 27). A seed
+  point or seed box starts the mask and further points add to or cut from it, the way SAM takes a
+  prompt; the mask comes back under `NFKOutputMask`. The seeds are normalized 0...1 from the top left,
+  as every point in the contract is. `prepare()` fetches the model it runs.
 - `NFKSpeechAnalyzerBackend` transcribes on Apple's newer speech stack, with a segment per reported
   range. `prepare()` reserves the locale and installs its assets; `isReady` answers from what it
   found, because the system reports installed locales asynchronously.

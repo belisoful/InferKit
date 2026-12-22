@@ -71,7 +71,7 @@ The reasons behind each step, and how to find the offender when a leg breaks, ar
    is a truncated run, not a green one. Read the exit code.
 5. `InferKitFoundationModels/`: `swift build` + `swift test` when a change touches that companion
    (all 102 tests across its three test targets).
-6. `InferKitAppleSwift/`: `swift build` + `swift test` when a change touches that companion (all 46
+6. `InferKitAppleSwift/`: `swift build` + `swift test` when a change touches that companion (all 53
    tests across its three test targets; one skips without an installed translation model, and the
    analyzer's live-stream tests skip without installed English speech assets).
 7. `Tools/doc-snippets/check-objc.py` when a change touches an Objective-C block in `README.md`,
@@ -180,8 +180,8 @@ Standing rules for the package:
 
 A separate SwiftPM package (macOS 26 / iOS 26) depending only on the core, hosting the Apple
 inference APIs that ship in Swift alone: `SpeechAnalyzer` (an actor), Vision's
-`RecognizeDocumentsRequest` and `DetectLensSmudgeRequest` (no `VN*` header), and the Translation
-framework. The core cannot host them because it is a pure Objective-C target. Every type the package
+`RecognizeDocumentsRequest`, `DetectLensSmudgeRequest`, and `GenerateIterativeSegmentationRequest`
+(no `VN*` header; the segmenter needs macOS 27), and the Translation framework. The core cannot host them because it is a pure Objective-C target. Every type the package
 adds is `@objc`, which is its whole purpose. Notes:
 `Docs/agent-reference/apple-framework-backends.md`.
 

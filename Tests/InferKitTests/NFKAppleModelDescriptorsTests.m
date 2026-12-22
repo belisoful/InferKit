@@ -207,7 +207,8 @@
 	}
 	NSArray *recognizers = [[catalog descriptorsForTask:NFKModelTaskTextRecognition] valueForKey:@"identifier"];
 	XCTAssertTrue([recognizers containsObject:@"vision-text"]);
-	XCTAssertEqual([catalog descriptorsInFamily:@"apple-videotoolbox"].count, (NSUInteger)3);
+	XCTAssertEqual([catalog descriptorsInFamily:@"apple-videotoolbox"].count, (NSUInteger)5,
+				   @"upscaling, interpolation, flow, motion blur, and the noise filter");
 }
 
 - (void)testTheDescriptorsRoundTripThroughAManifest

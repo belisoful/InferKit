@@ -1378,6 +1378,21 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertEqual(backend.scaleFactor, 0)
     }
 
+    // Docs/examples.md: Apple's frame processors (VideoToolbox) — blur and denoise
+    func testExampleBlurringAndDenoisingWithVideoToolbox() {
+        let blur = NFKVideoToolboxBackend(task: .motionBlur)
+        blur.motionBlurStrength = 70                 // 1 to 100, 50 by default
+        XCTAssertEqual(blur.motionBlurStrength, 70)
+        XCTAssertTrue(blur.supportedInputKeys.contains(NFKInputImages), "the frames go in together")
+
+        // A request overrides the property for one run; both keys are clamped to the processor's range.
+        let denoiser = NFKVideoToolboxBackend(task: .temporalNoiseFilter)
+        let request = NFKInferenceRequest(inputs: [:],
+                                          parameters: [NFKVideoToolboxParameterNoiseFilterStrength: 0.8])
+        XCTAssertEqual(request.parameter(forKey: NFKVideoToolboxParameterNoiseFilterStrength) as? Double, 0.8)
+        XCTAssertTrue(denoiser.supportedParameterKeys.contains(NFKVideoToolboxParameterNoiseFilterStrength))
+    }
+
     // Docs/examples.md: Transcribing with Apple's recognizer
     func testExampleTranscribingWithApplesRecognizer() {
         let backend = NFKSpeechRecognitionBackend()

@@ -1651,7 +1651,7 @@ NFKVisionCoreMLBackend *backend = [NFKVisionCoreMLBackend backendWithCompiledMod
 NFKInferenceResult *result = [backend runInferenceForRequest:request error:&error];
 ```
 
-Three of Apple's APIs ship only in Swift, so `InferKitAppleSwift/` hosts them and every type there
+Four of Apple's APIs ship only in Swift, so `InferKitAppleSwift/` hosts them and every type there
 is `@objc`. A photographed page becomes a transcript and a structure:
 
 ```swift
@@ -1666,6 +1666,19 @@ try speech.prepare()                        // reserves the locale and installs 
 let words = try speech.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
 let swedish = try speech.runInference(for: NFKInferenceRequest(       // another locale, this request
     inputs: [NFKInputAudio: asset], parameters: [NFKParameterSourceLanguage: "sv-SE"]))
+```
+
+Apple's prompted segmenter masks the subject a caller points at, the way SAM does, on macOS 27. The
+seed and its refinements are normalized 0...1 from the top left, as every point in the contract is:
+
+```swift
+let segmenter = NFKVisionIterativeSegmentationBackend()
+try segmenter.prepare()                     // fetches the model it runs, once
+let masked = try segmenter.runInference(for: NFKInferenceRequest(
+    inputs: [NFKInputImage: photograph],
+    parameters: [NFKVisionIterativeSegmentationParameterKey.seedPoint: [0.5, 0.4],
+                 NFKVisionIterativeSegmentationParameterKey.excludedPoints: [[0.1, 0.1]]]))
+let mask = masked.output(forKey: NFKOutputMask)          // a gray CGImage
 ```
 
 From Objective-C, which is why the package exists:
@@ -1706,6 +1719,21 @@ let larger = try upscaler.runInference(for: NFKInferenceRequest(inputs: [NFKInpu
 let flow = NFKVideoToolboxBackend(task: .opticalFlow)
 let field = try flow.runInference(for: NFKInferenceRequest(inputs: [NFKInputImages: [previous, next]]))
 // Packed as NFKMLXRAFT packs it: decode a channel with (value - 0.5) * 2 * flowScale.
+```
+
+Motion blur and the temporal noise filter read a run of frames in presentation order. Blur takes two
+frames or three and blurs the second along the motion around it; the filter denoises the last frame
+from the frames before it.
+
+```swift
+let blur = NFKVideoToolboxBackend(task: .motionBlur)
+blur.motionBlurStrength = 70                        // 1 to 100, or per request
+let smeared = try blur.runInference(for: NFKInferenceRequest(inputs: [NFKInputImages: [previous, frame, next]]))
+
+let denoiser = NFKVideoToolboxBackend(task: .temporalNoiseFilter)
+let clean = try denoiser.runInference(
+    for: NFKInferenceRequest(inputs: [NFKInputImages: [twoBack, oneBack, frame]],
+                             parameters: [NFKVideoToolboxParameterNoiseFilterStrength: 0.8]))
 ```
 
 Apple's field is smaller than the frame, where RAFT's is frame-sized, and how much smaller is the

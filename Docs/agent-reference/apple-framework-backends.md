@@ -216,8 +216,61 @@ then every core engine wrote the result's position in its array.
   image the model's description asks for, where `NFKCoreMLBackend` takes tensors the caller built.
 - Left out on purpose: 3D body pose, because `NFKKeypoint.position` is a `CGPoint` and a third axis
   would change the value type for every engine.
-  `RecognizeDocumentsRequest` and `DetectLensSmudgeRequest` ship only in Vision.swiftmodule with no
-  `VN*` header, so they need a Swift host, as `SpeechAnalyzer` does.
+  `RecognizeDocumentsRequest`, `DetectLensSmudgeRequest`, and `GenerateIterativeSegmentationRequest`
+  ship only in Vision.swiftmodule with no `VN*` header, so they need a Swift host, as
+  `SpeechAnalyzer` does.
+
+## Apple inference APIs with no engine, and why
+
+The gap fill of 2026-12-22 went through the 27 SDK framework by framework. What is left out is left
+out for a reason, so a later session does not re-derive it:
+
+- **ImagePlayground's `ImageCreator`** generates an image from concepts and a style. Apple deprecates
+  the programmatic entry point at 27 in favor of `ImagePlaygroundViewController` and the
+  `imagePlaygroundSheet` modifier, which need a person in front of a sheet. A backend cannot drive a
+  sheet, so wrapping the deprecated call would ship an engine with a removal date. The diffusion
+  models cover text-to-image on chosen weights.
+- **Cinematic** (`CNDetection`, `CNDetectionTrack`, `CNObjectTracker`, `CNRenderingSession`) reads the
+  decisions a cinematic-mode recording already carries and renders depth of field from them. It reads
+  a file's script rather than running a model on a request, so it does not fit the contract.
+- **Create ML** trains on the Mac (`MLImageClassifier`, `MLObjectDetector`, `MLStyleTransfer`,
+  `MLSoundClassifier`, the tabular learners). It is Swift-only, macOS-only, and it produces a model
+  rather than a result; the trained model then runs through `NFKVisionCoreMLBackend` or
+  `NFKCoreMLBackend`, which is the engine for it.
+- **Core ML's `MLUpdateTask`** fine-tunes an updatable model on device. It takes training data and
+  returns a model, which is not `runInferenceForRequest:`'s shape. If it is ever wanted, it belongs
+  beside InferKitMLX's fine-tuning as its own class, not as a backend.
+- **3D body pose** stays out because `NFKKeypoint.position` is a `CGPoint`, recorded under Vision
+  above.
+- **The segmenter's scribble seed** (`init(seedScribbleBuffer:)`) has no contract key. A point and a
+  box cover the prompt shapes SAM answers for; a scribble buffer waits for a caller that wants one.
+
+## The iterative segmenter (InferKitAppleSwift, macOS 27)
+
+`NFKVisionIterativeSegmentationBackend` wraps `GenerateIterativeSegmentationRequest` (2026-12-22),
+the prompted segmenter SAM answers for on chosen weights.
+
+- The request is seeded by a point, a box, or a scribble buffer, and refined by
+  `addIncludedPoint` / `addExcludedPoint`, which throw. The backend takes the point and the box; a
+  scribble buffer has no contract key and waits for one to earn its place.
+- Every seed and refinement is normalized 0...1 from the **top left**, as `NFKDetection.boundingBox`
+  is, and is flipped on the way to Vision. The core flips through the private `NFKVisionSupport`,
+  which a companion cannot reach, so the flip is `flipped(_:)` here and is tested on its own: a
+  missing flip segments whatever sits at the mirrored height, which looks like a plausible mask.
+- The quality levels are the core's `NFKVisionSegmentationQuality`, reused rather than redeclared.
+  A second enum of the same name broke the generated Swift header with a redefinition, which is how
+  the duplicate was found.
+- The segmenter runs a model the system downloads. `assetStatus` is `get async`, so `assetState`
+  bounds its wait (`assetTimeout`, 5 s) and an unanswered read is `.failed` rather than a guess, and
+  `prepare()` calls `downloadAssets()` and reports `kNFKError_InferenceNotReady` while it runs. The
+  tests never start that download: the live test runs only where the assets are already present.
+- The whole type is inside `#if compiler(>=6.4)` with `@available(macOS 27, iOS 27, *)`, because
+  CI's `apple-swift` job builds the package against whatever macOS SDK the runner has and only
+  checks that it is 26 or newer. The parameter-key class and the asset-state enum stay outside the
+  gate, so the API surface a caller compiles against is the same on both SDKs.
+- `NFKAppleSwiftModelDescriptors` lists it only where `#available(macOS 27)` holds, because reading
+  a descriptor's ports means building the backend and the type cannot be built below 27. The
+  engine's floor moved into the `Engine` struct for this, where it was hardcoded at 26 before.
 
 ## VideoToolbox
 
@@ -280,6 +333,32 @@ headers:
 - Upscaling runs a model the system downloads once. `configurationModelStatus` reports it, and
   `prepare` starts the download and fails with `kNFKError_InferenceNotReady` while it runs, so a
   pending model is a backend that is not ready rather than a request that fails.
+- Motion blur and the temporal noise filter joined on 2026-12-22, which closes the framework's
+  processor set. Both read a run of frames under `NFKInputImages` in presentation order, because
+  neither takes one frame alone:
+  - **Motion blur** (macOS 15.4, iOS 26, no tvOS) blurs the **second** frame of two, or the
+    **middle** of three, so the frame to blur is always at index 1 and the others are its neighbors.
+    `usePrecomputedFlow` is NO, so the processor estimates the motion itself rather than taking a
+    flow map the optical-flow task produced; passing one would tie the two tasks' pixel formats
+    together for no measured gain.
+  - **The temporal noise filter** (macOS 26, iOS 26, no tvOS, no visionOS) denoises the **last**
+    frame and reads the frames before it as references. `previousFrameCount` on the configuration
+    caps how many it accepts, so a longer run keeps the frames nearest the source. Future references
+    (`nextFrames`) stay empty: a streaming caller has none, and the contract has no way to say which
+    frame of a run is the one to denoise. `hasDiscontinuity` is YES because every run opens its own
+    session.
+  - The configuration's init takes the **source pixel format**, unlike the other processors, and
+    `supportedSourcePixelFormats` is a class property; the backend takes the first. The class also
+    publishes `minimumDimensions` and `maximumDimensions`, and a frame outside them is refused by
+    name with both bounds.
+  - Strength has no core key with the right meaning (`NFKParameterStrength` is the diffusion
+    image-to-image strength), so each takes an engine key beside a property default, as the tracker's
+    region does: `NFKVideoToolboxParameterMotionBlurStrength` (1 to 100, the processor's own default
+    50) and `NFKVideoToolboxParameterNoiseFilterStrength` (0 to 1, 0.5 here). Both clamp.
+  - The blur test asserts where the blur lands rather than what it looks like: the mean difference
+    along a row the subject crosses exceeds the difference along a row it never touches, which holds
+    whatever the pixel-format round trip does. The filter test compares the filtered frame with the
+    clean plate it was built from.
 
 ## Speech
 

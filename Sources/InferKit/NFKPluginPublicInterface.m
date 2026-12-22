@@ -418,6 +418,8 @@ static const void *const NFKPluginPublicInterface[] = {
 	(const void *)&NFKInterleavedToTensor,
 	(const void *)&NFKTensorToInterleaved,
 	(const void *)&NFKMessageMetadataKey,
+	(const void *)&NFKVideoToolboxParameterMotionBlurStrength,
+	(const void *)&NFKVideoToolboxParameterNoiseFilterStrength,
 	(const void *)&NFKVisionTrackingParameterRegion,
 	(const void *)&NFKVisionTrackingParameterLevel,
 	(const void *)&NFKVisionTrackingParameterRestart,

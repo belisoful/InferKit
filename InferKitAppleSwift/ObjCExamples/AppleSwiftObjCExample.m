@@ -62,6 +62,29 @@
 	XCTAssertTrue([backend.supportedOutputKeys containsObject:NFKOutputTentativeText]);
 }
 
+- (void)testObjectiveCSegmentsASeededSubject
+{
+	// The segmenter is an Objective-C class like the rest of this package, and its parameter keys are
+	// reachable whatever SDK the app is built with. The class itself exists only in a build against
+	// the macOS 27 SDK, so an app that must also build against 26 reaches it through the registry
+	// rather than by name, which is what this example shows.
+	id<NFKInferenceBackend> backend = [NFKAppleSwiftModelDescriptors backendNamed:@"vision-iterative-segmentation"];
+	if (backend == nil) {
+		// Below macOS 27 the engine is not listed, which is the answer rather than a failure.
+		XCTAssertFalse([NFKAppleSwiftModelDescriptors.registryNames containsObject:@"vision-iterative-segmentation"]);
+		return;
+	}
+
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{}
+															  parameters:@{ NFKVisionIterativeSegmentationParameterKey.seedPoint: @[ @0.5, @0.4 ],
+																			NFKVisionIterativeSegmentationParameterKey.excludedPoints: @[ @[ @0.1, @0.1 ] ] }];
+	XCTAssertTrue([backend.supportedParameterKeys containsObject:NFKVisionIterativeSegmentationParameterKey.seedPoint]);
+	XCTAssertTrue([backend.supportedOutputKeys containsObject:NFKOutputMask]);
+	XCTAssertNotNil([request parameterForKey:NFKVisionIterativeSegmentationParameterKey.seedPoint]);
+	// NFKInferenceResult *masked = [backend runInferenceForRequest:request error:&error];
+	// [masked outputForKey:NFKOutputMask] is a gray CGImage of the subject under the seed.
+}
+
 - (void)testObjectiveCReachesTheAnalyzerThroughDiscovery
 {
 	NSError *error = nil;

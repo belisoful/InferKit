@@ -14,6 +14,8 @@
 @interface NFKVideoToolboxBackend (NFKVideoToolboxBackendTests)
 - (nullable CVPixelBufferRef)buffer:(CVPixelBufferRef)source
 			 transferredToAttributes:(NSDictionary<NSString *, id> *)attributes CF_RETURNS_RETAINED;
+- (NSInteger)blurStrengthForRequest:(NFKInferenceRequest *)request;
+- (float)noiseStrengthForRequest:(NFKInferenceRequest *)request;
 @end
 
 @interface NFKVideoToolboxBackendTests : XCTestCase
@@ -410,6 +412,155 @@
 
 
 #pragma mark Buffer transfer
+
+#pragma mark Motion blur and the noise filter
+
+- (void)testTheBlurAndTheFilterDeclareTheirKeysAndDefaults
+{
+	NFKVideoToolboxBackend *blur = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskMotionBlur];
+	XCTAssertEqual(blur.motionBlurStrength, (NSInteger)50, @"the processor's own default");
+	XCTAssertTrue([blur.supportedInputKeys containsObject:NFKInputImages]);
+	XCTAssertTrue([blur.supportedParameterKeys containsObject:NFKVideoToolboxParameterMotionBlurStrength]);
+	XCTAssertFalse([blur.supportedParameterKeys containsObject:NFKParameterTimestep]);
+
+	NFKVideoToolboxBackend *filter = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskTemporalNoiseFilter];
+	XCTAssertEqualWithAccuracy(filter.noiseFilterStrength, 0.5, 1e-9);
+	XCTAssertTrue([filter.supportedInputKeys containsObject:NFKInputImages]);
+	XCTAssertTrue([filter.supportedParameterKeys containsObject:NFKVideoToolboxParameterNoiseFilterStrength]);
+}
+
+- (void)testAStrengthOutsideTheProcessorsRangeIsClamped
+{
+	NFKVideoToolboxBackend *blur = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskMotionBlur];
+	NFKInferenceRequest *tooMuch = [NFKInferenceRequest requestWithInputs:@{}
+															  parameters:@{ NFKVideoToolboxParameterMotionBlurStrength: @1000 }];
+	NFKInferenceRequest *tooLittle = [NFKInferenceRequest requestWithInputs:@{}
+																parameters:@{ NFKVideoToolboxParameterMotionBlurStrength: @0 }];
+	XCTAssertEqual([blur blurStrengthForRequest:tooMuch], (NSInteger)100);
+	XCTAssertEqual([blur blurStrengthForRequest:tooLittle], (NSInteger)1);
+	blur.motionBlurStrength = 20;
+	XCTAssertEqual([blur blurStrengthForRequest:[NFKInferenceRequest requestWithInputs:@{}]], (NSInteger)20,
+				   @"the property is the default the request overrides");
+
+	NFKVideoToolboxBackend *filter = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskTemporalNoiseFilter];
+	NFKInferenceRequest *above = [NFKInferenceRequest requestWithInputs:@{}
+															parameters:@{ NFKVideoToolboxParameterNoiseFilterStrength: @4 }];
+	XCTAssertEqualWithAccuracy([filter noiseStrengthForRequest:above], 1.0, 1e-6);
+}
+
+- (void)testMotionBlurNeedsTwoFrames
+{
+	NFKVideoToolboxBackend *backend = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskMotionBlur];
+	XCTSkipIf(!backend.isReady, "this machine or OS has no such processor");
+	CVPixelBufferRef only = [self frameOfWidth:160 height:160 shiftedBy:0];
+	NSError *error = nil;
+	NFKInferenceResult *result = [backend runInferenceForRequest:[self requestWithFrames:@[ (__bridge id)only ]]
+														   error:&error];
+	CVPixelBufferRelease(only);
+	XCTAssertNil(result);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+}
+
+// Blur follows the motion, so the rows the square crosses change and a row it never touches does
+// not. Comparing the two rows holds whatever the pixel-format round trip does to the frame.
+- (void)testMotionBlurSmearsTheMovingSubjectWhereTheMachineHasIt
+{
+	NFKVideoToolboxBackend *backend = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskMotionBlur];
+	XCTSkipIf(!backend.isReady, "this machine or OS has no such processor");
+	CVPixelBufferRef first = [self frameOfWidth:320 height:240 shiftedBy:0];
+	CVPixelBufferRef second = [self frameOfWidth:320 height:240 shiftedBy:40];
+	CVPixelBufferRef third = [self frameOfWidth:320 height:240 shiftedBy:80];
+	NSArray *frames = @[ (__bridge id)first, (__bridge id)second, (__bridge id)third ];
+	NFKInferenceResult *result = [self resultOfRunning:backend request:[self requestWithFrames:frames]];
+	if (result != nil) {
+		CVPixelBufferRef blurred = (__bridge CVPixelBufferRef)[result outputForKey:NFKOutputImage];
+		XCTAssertEqual(CVPixelBufferGetWidth(blurred), 320u);
+		XCTAssertEqual(CVPixelBufferGetHeight(blurred), 240u);
+		double across = [self meanDifferenceAlongRow:80 of:blurred and:second];
+		double away = [self meanDifferenceAlongRow:10 of:blurred and:second];
+		XCTAssertGreaterThan(across, away + 1.0, @"the blur lands on the subject's rows, not the still ones");
+	}
+	CVPixelBufferRelease(first);
+	CVPixelBufferRelease(second);
+	CVPixelBufferRelease(third);
+}
+
+- (void)testTheNoiseFilterMovesTheFrameTowardTheCleanPlateWhereTheMachineHasIt
+{
+	NFKVideoToolboxBackend *backend = [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskTemporalNoiseFilter];
+	XCTSkipIf(!backend.isReady, "this machine or OS has no such processor");
+	CVPixelBufferRef clean = [self frameOfWidth:320 height:240 shiftedBy:0];
+	NSMutableArray *frames = [NSMutableArray array];
+	uint64_t seed = 7;
+	for (NSUInteger index = 0; index < 4; index++) {
+		CVPixelBufferRef noisy = [self frameOfWidth:320 height:240 shiftedBy:0];
+		[self addNoiseTo:noisy seed:&seed];
+		[frames addObject:(__bridge id)noisy];
+		CVPixelBufferRelease(noisy);
+	}
+	NFKInferenceResult *result = [self resultOfRunning:backend request:[self requestWithFrames:frames]];
+	if (result != nil) {
+		CVPixelBufferRef filtered = (__bridge CVPixelBufferRef)[result outputForKey:NFKOutputImage];
+		CVPixelBufferRef source = (__bridge CVPixelBufferRef)frames.lastObject;
+		double before = [self meanDifferenceAlongRow:80 of:source and:clean];
+		double after = [self meanDifferenceAlongRow:80 of:filtered and:clean];
+		XCTAssertLessThan(after, before, @"filtering the newest frame against the ones before it removes noise");
+	}
+	CVPixelBufferRelease(clean);
+}
+
+- (void)testTheCatalogDeclaresTheStrengths
+{
+	NFKModelOption *blur = [[NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"videotoolbox-motion-blur"]
+							optionWithKey:NFKVideoToolboxParameterMotionBlurStrength];
+	XCTAssertEqualObjects(blur.kind, NFKModelOptionKindNumber);
+	XCTAssertEqualObjects(blur.defaultValue, @50);
+	XCTAssertEqualObjects(blur.minimum, @1);
+	XCTAssertEqualObjects(blur.maximum, @100);
+
+	NFKModelOption *filter = [[NFKModelCatalog.sharedCatalog descriptorWithIdentifier:@"videotoolbox-temporal-noise-filter"]
+							  optionWithKey:NFKVideoToolboxParameterNoiseFilterStrength];
+	XCTAssertEqualObjects(filter.defaultValue, @0.5);
+	XCTAssertEqualObjects(filter.minimum, @0);
+	XCTAssertEqualObjects(filter.maximum, @1);
+}
+
+/*! The mean absolute difference between one row of two BGRA frames, over the blue channel. */
+- (double)meanDifferenceAlongRow:(size_t)row of:(CVPixelBufferRef)left and:(CVPixelBufferRef)right
+{
+	CVPixelBufferLockBaseAddress(left, kCVPixelBufferLock_ReadOnly);
+	CVPixelBufferLockBaseAddress(right, kCVPixelBufferLock_ReadOnly);
+	const uint8_t *leftRow = (const uint8_t *)CVPixelBufferGetBaseAddress(left) + row * CVPixelBufferGetBytesPerRow(left);
+	const uint8_t *rightRow = (const uint8_t *)CVPixelBufferGetBaseAddress(right) + row * CVPixelBufferGetBytesPerRow(right);
+	size_t width = MIN(CVPixelBufferGetWidth(left), CVPixelBufferGetWidth(right));
+	double total = 0.0;
+	for (size_t x = 0; x < width; x++) {
+		total += fabs((double)leftRow[4 * x] - (double)rightRow[4 * x]);
+	}
+	CVPixelBufferUnlockBaseAddress(right, kCVPixelBufferLock_ReadOnly);
+	CVPixelBufferUnlockBaseAddress(left, kCVPixelBufferLock_ReadOnly);
+	return width == 0 ? 0.0 : total / (double)width;
+}
+
+/*! Adds the same noise pattern to every channel, from a generator the test owns, so a run repeats. */
+- (void)addNoiseTo:(CVPixelBufferRef)buffer seed:(uint64_t *)seed
+{
+	CVPixelBufferLockBaseAddress(buffer, 0);
+	uint8_t *base = CVPixelBufferGetBaseAddress(buffer);
+	size_t stride = CVPixelBufferGetBytesPerRow(buffer);
+	for (size_t y = 0; y < CVPixelBufferGetHeight(buffer); y++) {
+		uint8_t *row = base + y * stride;
+		for (size_t x = 0; x < CVPixelBufferGetWidth(buffer); x++) {
+			*seed = *seed * 6364136223846793005ULL + 1442695040888963407ULL;
+			int noise = (int)((*seed >> 33) % 81) - 40;
+			for (size_t channel = 0; channel < 3; channel++) {
+				int value = (int)row[4 * x + channel] + noise;
+				row[4 * x + channel] = (uint8_t)MIN(MAX(value, 0), 255);
+			}
+		}
+	}
+	CVPixelBufferUnlockBaseAddress(buffer, 0);
+}
 
 - (void)testABufferOfAnotherHeightIsTransferredAndNotReused
 {

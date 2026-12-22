@@ -206,6 +206,20 @@ static BOOL NFKAppleIncludesMachineChoices = YES;
 				 minimumOSVersions:@{ @"macOS": @"15.4", @"iOS": @"26.0" } builder:^id<NFKInferenceBackend> {
 			return [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskOpticalFlow];
 		}],
+		[self engineWithIdentifier:@"videotoolbox-motion-blur" displayName:@"VideoToolbox Motion Blur"
+							family:@"apple-videotoolbox"
+						   summary:@"Blurs a frame along the motion in the frames around it."
+							 tasks:@[ NFKModelTaskImageToImage ] providerClassName:nil
+				 minimumOSVersions:@{ @"macOS": @"15.4", @"iOS": @"26.0" } builder:^id<NFKInferenceBackend> {
+			return [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskMotionBlur];
+		}],
+		[self engineWithIdentifier:@"videotoolbox-temporal-noise-filter" displayName:@"VideoToolbox Temporal Noise Filter"
+							family:@"apple-videotoolbox"
+						   summary:@"Denoises a frame from the frames before it."
+							 tasks:@[ NFKModelTaskImageRestoration ] providerClassName:nil
+				 minimumOSVersions:@{ @"macOS": @"26.0", @"iOS": @"26.0" } builder:^id<NFKInferenceBackend> {
+			return [NFKVideoToolboxBackend backendWithTask:NFKVideoToolboxTaskTemporalNoiseFilter];
+		}],
 	];
 	for (NFKAppleEngine *engine in engines) {
 		engine.requiresAppleSilicon = YES;
@@ -336,6 +350,8 @@ static BOOL NFKAppleIncludesMachineChoices = YES;
 		@"videotoolbox-super-resolution": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors superResolutionOptions]; },
 		@"videotoolbox-frame-interpolation": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors frameInterpolationOptions]; },
 		@"videotoolbox-optical-flow": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors opticalFlowOptions]; },
+		@"videotoolbox-motion-blur": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors motionBlurOptions]; },
+		@"videotoolbox-temporal-noise-filter": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors noiseFilterOptions]; },
 		@"apple-speech": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors speechRecognitionOptions]; },
 		@"sound-analysis": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors soundAnalysisOptions]; },
 		@"natural-language-embedding": ^NSArray<NFKModelOption *> *{ return [NFKAppleModelDescriptors sentenceEmbeddingOptions]; },
@@ -595,6 +611,24 @@ static BOOL NFKAppleIncludesMachineChoices = YES;
 						  help:@"The motion a packed flow channel covers, in pixels: a channel reads "
 							   @"0.5 + component / (2 × scale)."
 				  defaultValue:@32 minimum:@1 maximum:nil step:@1] ];
+}
+
++ (NSArray<NFKModelOption *> *)motionBlurOptions
+{
+	return @[ [[NFKModelOption alloc] initWithKey:NFKVideoToolboxParameterMotionBlurStrength
+											 kind:NFKModelOptionKindNumber title:@"Blur strength"
+											 help:@"How much blur the processor applies, from the least at 1 to the most at 100."
+									 defaultValue:@50 minimum:@1 maximum:@100 step:@1 choices:nil stage:nil
+											group:nil extensions:nil] ];
+}
+
++ (NSArray<NFKModelOption *> *)noiseFilterOptions
+{
+	return @[ [[NFKModelOption alloc] initWithKey:NFKVideoToolboxParameterNoiseFilterStrength
+											 kind:NFKModelOptionKindNumber title:@"Filter strength"
+											 help:@"How much noise the processor removes, from none at 0 to the most at 1."
+									 defaultValue:@0.5 minimum:@0 maximum:@1 step:nil choices:nil stage:nil
+											group:nil extensions:nil] ];
 }
 
 + (NSArray<NFKModelOption *> *)speechRecognitionOptions

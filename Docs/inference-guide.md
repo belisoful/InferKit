@@ -172,9 +172,10 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKSoundClassificationBackend` | core | Apple's everyday-sound classifier | A segment per window under `NFKOutputSegments`, the clip's best guesses under `NFKOutputClassifications`, named by label with `classIndex` -1. |
 | `NFKSpeechSynthesisBackend` | core | Apple's speech voices | Text in, an `NFKAudioAsset` (a .caf file with its rate, channels, and duration) out, the contract the remote and MLX voices answer. `rate` is AVFoundation's 0 (slowest) to 1 (fastest), 0.5 by default. |
 | `NFKTextEmbeddingBackend` | core | Apple's word and sentence vectors | `NFKOutputEmbedding` from NaturalLanguage, with no model to ship. |
-| `NFKVideoToolboxBackend` | core | Apple's neural video processors | Upscaling and interpolation (macOS 26), optical flow (macOS 15.4). Apple silicon. The flow map is smaller than the frame; sample it in normalized coordinates. |
+| `NFKVideoToolboxBackend` | core | Apple's neural video processors | Upscaling, interpolation, and the temporal noise filter (macOS 26), optical flow and motion blur (macOS 15.4). Apple silicon. The flow map is smaller than the frame; sample it in normalized coordinates. |
 | `NFKVisionDocumentBackend` | `InferKitAppleSwift/` | Apple's document reader | Transcript plus paragraphs, lists, and tables. Swift-only in Vision, so it needs the companion. macOS 26. |
 | `NFKVisionSmudgeBackend` | `InferKitAppleSwift/` | Apple's lens-smudge judgement | One classification labeled `smudge`. macOS 26. |
+| `NFKVisionIterativeSegmentationBackend` | `InferKitAppleSwift/` | Apple's prompted segmenter | A mask from a seed point or box, refined by included and excluded points, as SAM takes a prompt. Runs a downloaded model. macOS 27. |
 | `NFKSpeechAnalyzerBackend` | `InferKitAppleSwift/` | Apple's newer speech stack | Per-range segments. `prepare()` installs the locale's assets. macOS 26. |
 | `NFKTranslationBackend` | `InferKitAppleSwift/` | Apple's on-device translation | `NFKParameterTargetLanguage` in, `NFKOutputText` out. The pair's model is installed by the system. macOS 26. |
 | `NFKSpeechRecognitionBackend` | core | Apple's speech recognizer | `NFKInputAudio` in, the transcription and per-word segments out. Needs the user's consent. |

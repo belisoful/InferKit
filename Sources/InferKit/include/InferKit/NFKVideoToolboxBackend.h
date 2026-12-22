@@ -20,12 +20,26 @@ NS_ASSUME_NONNULL_BEGIN
 				iOS 26, tvOS 26).
 	@constant   NFKVideoToolboxTaskOpticalFlow  Estimates motion between two frames (macOS 15.4,
 				iOS 26).
+	@constant   NFKVideoToolboxTaskMotionBlur  Blurs a frame along the motion around it (macOS 15.4,
+				iOS 26).
+	@constant   NFKVideoToolboxTaskTemporalNoiseFilter  Denoises a frame from the frames before it
+				(macOS 26, iOS 26).
 */
 typedef NS_ENUM(NSInteger, NFKVideoToolboxTask) {
 	NFKVideoToolboxTaskSuperResolution		= 0,
 	NFKVideoToolboxTaskFrameInterpolation	= 1,
 	NFKVideoToolboxTaskOpticalFlow			= 2,
+	NFKVideoToolboxTaskMotionBlur			= 3,
+	NFKVideoToolboxTaskTemporalNoiseFilter	= 4,
 };
+
+/*! The blur a motion-blur run applies (NSNumber, 1 to 100), overriding motionBlurStrength for one
+	request. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKVideoToolboxParameterMotionBlurStrength;
+
+/*! How much noise a temporal-noise-filter run removes (NSNumber, 0 to 1), overriding
+	noiseFilterStrength for one request. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKVideoToolboxParameterNoiseFilterStrength;
 
 /*!
 	@class      NFKVideoToolboxBackend
@@ -46,6 +60,14 @@ typedef NS_ENUM(NSInteger, NFKVideoToolboxTask) {
 				the way in and the result is converted back to BGRA. A flow field comes back at the
 				processor's own resolution, which is smaller than the frame, so a caller scales it.
 
+				Motion blur reads frames in presentation order under NFKInputImages: two frames blur
+				the second one along the motion from the first, and three blur the middle one along
+				the motion on both sides. The processor estimates that motion itself.
+
+				The temporal noise filter reads frames in presentation order under NFKInputImages and
+				denoises the last one, taking the frames before it as references in that same order,
+				as many as the processor accepts. One frame alone is denoised without references.
+
 				The flow field is packed the way NFKMLXRAFT packs it, so a caller reads either
 				engine the same way: red and green carry the horizontal and vertical components as
 				`0.5 + component / (2 * flowScale)`, mid-gray is no motion, and blue is zero. Decode
@@ -59,7 +81,8 @@ typedef NS_ENUM(NSInteger, NFKVideoToolboxTask) {
 				name rather than silently converted.
 
 				Real-ESRGAN, SwinIR, and HAT are the alternatives for upscaling a still on chosen
-				weights, RIFE for interpolation, and RAFT for flow. Introduced in InferKit 0.4.0.
+				weights, RIFE for interpolation, RAFT for flow, and NAFNet for denoising a still.
+				Nothing in the toolkit synthesizes motion blur. Introduced in InferKit 0.4.0.
 */
 @interface NFKVideoToolboxBackend : NSObject <NFKInferenceBackend>
 
@@ -72,6 +95,16 @@ typedef NS_ENUM(NSInteger, NFKVideoToolboxTask) {
 
 /*! The pixel range a packed flow channel covers, in pixels. 32 by default, as NFKMLXRAFT uses. */
 @property (nonatomic) double flowScale;
+
+/*! How much blur a motion-blur run applies, 1 to 100. 50 by default, which is the processor's own
+	default. NFKVideoToolboxParameterMotionBlurStrength overrides it for one request. Other tasks
+	ignore it. Introduced in InferKit 0.4.0. */
+@property (nonatomic) NSInteger motionBlurStrength;
+
+/*! How much noise a temporal-noise-filter run removes, 0 to 1. 0.5 by default.
+	NFKVideoToolboxParameterNoiseFilterStrength overrides it for one request. Other tasks ignore it.
+	Introduced in InferKit 0.4.0. */
+@property (nonatomic) double noiseFilterStrength;
 
 /*! How long the frame rate converter's session stays open after its last run, in seconds. 30 by default.
 	Starting a session costs more than a run, so successive runs at one frame size share one; a run at
