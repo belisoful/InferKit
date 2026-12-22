@@ -170,7 +170,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
       residual codes 0.553542.
     - 12 Hz speech tokenizer on the released weights (`qwen3tts_codec`, `IK_PARITY_QWEN3TTS_CODEC`): codes of a
       2.5 s signal exact; decoder input convolution 0.999999999999808, transformer output 0.999999999999444,
-      waveform 0.999999999962427, chunked waveform (16-frame chunks, 5 of context) 0.999999999985529.
+      waveform 0.999999999964998, chunked waveform (16-frame chunks, 5 of context) 0.999999999986860.
     - Released 0.6B Base cloning the validation clip (`qwen3tts_release`, `IK_PARITY_QWEN3TTS_RELEASE_F32`),
       float32: x-vector 0.999999999996382, the reference clip's codes exact; in context, prefill rows
       0.999999999999910, trailing rows 0.999999999999971, greedy talker logits 0.999999999999443, sampled

@@ -149,7 +149,7 @@ final class NFKQwen3TTSConvNeXt: Module {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        x + gamma * lower(gelu(lift(norm(depthwise(x)))))
+        x + gamma * lower(NFKReferenceRounding.gelu(lift(norm(depthwise(x)))))
     }
 }
 
