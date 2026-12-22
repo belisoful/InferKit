@@ -138,6 +138,15 @@ final class NFKMLXCatalogCompletenessTests: XCTestCase {
         }
     }
 
+    /// A port without a value type gives an app nothing to choose a control by. A key outside the core's
+    /// table takes its type from the descriptor.
+    func testEveryPortNamesItsValueType() {
+        for descriptor in descriptors + NFKAppleModelDescriptors.modelDescriptors() {
+            let untyped = (descriptor.inputs + descriptor.outputs).filter { $0.valueType == nil }.map(\.key)
+            XCTAssertEqual(untyped, [], "\(descriptor.identifier) declares ports without a value type")
+        }
+    }
+
     func testEveryMeasurableSourceHasADownloadSize() {
         var seen = Set<String>()
         for descriptor in descriptors where !descriptor.isStandIn {

@@ -264,6 +264,14 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### Every catalog port names its value type
+
+- The Wan, SkyReels, Krea Realtime, and Stable Fast 3D descriptors state the value type of the ports under
+  InferKitMLX's own keys: the last, reference, source, and inpainting images and videos, the inpainting mask
+  (a video), the local prompt, the camera trajectory (a CameraCtrl pose file's text), and the illumination
+  amplitudes (JSON). Before, the type was absent, and an app that picks a control by it had none to pick.
+- The input modalities of these models follow their ports, so a model that takes a source video lists video.
+
 #### FLUX 3 Image Klein packs and streams its transformer, and its prompt upsampler reads an edit's references
 
 - `NFKMLXFlux3` takes the precision option and packs the transformer's linear layers to 2 to 8 bits as they

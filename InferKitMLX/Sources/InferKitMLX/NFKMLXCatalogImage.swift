@@ -1816,7 +1816,7 @@ enum NFKMLXCatalogImage {
                inputs: [imageInput("The object to reconstruct, cut out on transparency. An image with alpha is cropped to its foreground and framed on gray. No background is removed: an opaque image is stretched to the square and reconstructed whole.")],
                outputs: [.output(NFKOutputMesh, required: true, title: "Mesh",
                                  help: "The object as a triangle mesh with texture coordinates and a material: a base color texture, a tangent-space normal texture, and the estimated roughness and metalness."),
-                         .output(NFKMLXStableFast3DOutputKey.illuminationAmplitudes, required: false, title: "Illumination",
+                         .output(NFKMLXStableFast3DOutputKey.illuminationAmplitudes, required: false, valueType: NFKModelValueTypeJSON, title: "Illumination",
                                  help: "The 24 spherical-Gaussian light amplitudes the illumination head estimates, when asked for.")],
                parameters: [
                    .option(NFKMLXStableFast3DParameterKey.textureResolution, kind: NFKModelOptionKindInteger, title: "Texture resolution",

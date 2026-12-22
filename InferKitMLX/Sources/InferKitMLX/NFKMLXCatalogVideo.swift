@@ -459,7 +459,7 @@ enum NFKMLXCatalogVideo {
             let inputs = imageToVideo
                 ? [NFKMLXCatalogImage.imageInput("The clip's first frame, resized to the clip's size, which takes the frame's shape where neither side is set.",
                                                  title: "First frame"),
-                   .input(NFKMLXVideoInputKey.lastImage, title: "Last frame",
+                   .input(NFKMLXVideoInputKey.lastImage, valueType: NFKModelValueTypeImage, title: "Last frame",
                           help: "The clip's last frame, resized to the clip's size.")]
                     + promptInputs
                 : promptInputs
@@ -533,11 +533,11 @@ enum NFKMLXCatalogVideo {
             let displayName = "Wan 2.2 Fun \(size) " + ["Control", "InP", "Control-Camera"][kind]
             var inputs = promptInputs + [
                 .input(NFKInputImage, title: "Start image", help: "A start image the clip keeps as its first frame."),
-                .input(NFKMLXVideoInputKey.lastImage, title: "End image",
+                .input(NFKMLXVideoInputKey.lastImage, valueType: NFKModelValueTypeImage, title: "End image",
                        help: "An end image the clip keeps as its last frame, after a start image."),
-                .input(NFKMLXVideoInputKey.inpaintVideo, title: "Inpainting video",
+                .input(NFKMLXVideoInputKey.inpaintVideo, valueType: NFKModelValueTypeVideo, title: "Inpainting video",
                        help: "A video whose frames the mask keeps, resampled to the frame rate."),
-                .input(NFKMLXVideoInputKey.inpaintMask, title: "Inpainting mask",
+                .input(NFKMLXVideoInputKey.inpaintMask, valueType: NFKModelValueTypeVideo, title: "Inpainting mask",
                        help: "A video, white where the clip is generated and black where the inpainting video is kept."),
             ]
             let summary: String
@@ -545,13 +545,13 @@ enum NFKMLXCatalogVideo {
             case 0:
                 inputs += [.input(NFKInputVideo, title: "Control video",
                                   help: "The pose, depth, or edge video the clip follows, resampled to the frame rate."),
-                           .input(NFKMLXVideoInputKey.referenceImage, title: "Reference image",
+                           .input(NFKMLXVideoInputKey.referenceImage, valueType: NFKModelValueTypeImage, title: "Reference image",
                                   help: "A picture whose subject and style the clip takes.")]
                 summary = "A diffusion transformer that films a clip following a pose, depth, or edge video."
             case 1:
                 summary = "A diffusion transformer that films a clip between a start and an end image, or fills a masked video."
             default:
-                inputs.append(.input(NFKMLXVideoInputKey.cameraTrajectory, required: true, title: "Camera trajectory",
+                inputs.append(.input(NFKMLXVideoInputKey.cameraTrajectory, required: true, valueType: NFKModelValueTypeText, title: "Camera trajectory",
                                      help: "A CameraCtrl pose file's text: the camera of every frame."))
                 summary = "A diffusion transformer that films a clip along a camera trajectory."
             }
@@ -583,14 +583,14 @@ enum NFKMLXCatalogVideo {
             inputs: promptInputs + [
                 .input(NFKInputVideo, title: "Control video",
                        help: "The pose, depth, or edge video the clip follows, resampled to the frame rate."),
-                .input(NFKMLXVideoInputKey.referenceImage, title: "Subject image",
+                .input(NFKMLXVideoInputKey.referenceImage, valueType: NFKModelValueTypeImage, title: "Subject image",
                        help: "A picture of the subject, read as a frame of context ahead of the clip."),
                 .input(NFKInputImage, title: "Start image", help: "A start image the clip keeps as its first frame."),
-                .input(NFKMLXVideoInputKey.lastImage, title: "End image",
+                .input(NFKMLXVideoInputKey.lastImage, valueType: NFKModelValueTypeImage, title: "End image",
                        help: "An end image the clip keeps as its last frame, after a start image."),
-                .input(NFKMLXVideoInputKey.inpaintVideo, title: "Inpainting video",
+                .input(NFKMLXVideoInputKey.inpaintVideo, valueType: NFKModelValueTypeVideo, title: "Inpainting video",
                        help: "A video whose frames the mask keeps, resampled to the frame rate."),
-                .input(NFKMLXVideoInputKey.inpaintMask, title: "Inpainting mask",
+                .input(NFKMLXVideoInputKey.inpaintMask, valueType: NFKModelValueTypeVideo, title: "Inpainting mask",
                        help: "A video, white where the clip is generated and black where the inpainting video is kept."),
             ],
             outputs: [clipOutput("The generated clip as a QuickTime movie.")],
@@ -650,7 +650,7 @@ enum NFKMLXCatalogVideo {
                             help: "The music the dance follows, at any rate; the video is as long as it, less 0.2 s."),
                      .input(NFKInputPrompt, required: true, title: "Prompt",
                             help: "The dance's style for the keyframe stage; its frame rate is appended."),
-                     .input(NFKMLXVideoInputKey.localPrompt, title: "Local prompt",
+                     .input(NFKMLXVideoInputKey.localPrompt, valueType: NFKModelValueTypeText, title: "Local prompt",
                             help: "The dance's style for the 30-frame-a-second stage; the prompt by default."),
                      .input(NFKInputNegativePrompt, title: "Negative prompt",
                             help: "What to steer away from; the release's own by default.")],
@@ -710,7 +710,7 @@ enum NFKMLXCatalogVideo {
             summary: "A causal Wan 2.1 14B transformer distilled to four steps that films a clip from a prompt or regenerates a video three latent frames at a time, rebuilding its key-value cache from the latest frames before each block so a stream has no length bound.",
             tasks: [NFKModelTaskVideoGeneration],
             inputs: [.input(NFKInputPrompt, required: true, title: "Prompt", help: "What to film."),
-                     .input(NFKMLXVideoInputKey.sourceVideo, title: "Source video",
+                     .input(NFKMLXVideoInputKey.sourceVideo, valueType: NFKModelValueTypeVideo, title: "Source video",
                             help: "A video the clip regenerates at its own size, sides multiples of 16; the result holds the blocks its frames fill.")],
             outputs: [clipOutput("The generated clip as a QuickTime movie.")],
             parameters: [
@@ -756,9 +756,9 @@ enum NFKMLXCatalogVideo {
                 inputs: promptInputs + [
                     .input(NFKInputImage, title: "First frame",
                            help: "An image the clip starts from, cropped to the clip's shape and resized to its size. Without a width or height, a portrait image turns the clip to \(variant.height) × \(variant.width)."),
-                    .input(NFKMLXVideoInputKey.lastImage, title: "Last frame",
+                    .input(NFKMLXVideoInputKey.lastImage, valueType: NFKModelValueTypeImage, title: "Last frame",
                            help: "An image the clip ends at, beside a first frame; the clip then runs as one window."),
-                    .input(NFKMLXVideoInputKey.sourceVideo, title: "Source video",
+                    .input(NFKMLXVideoInputKey.sourceVideo, valueType: NFKModelValueTypeVideo, title: "Source video",
                            help: "A video the clip continues from its last frames; the result holds the video first."),
                 ],
                 outputs: [clipOutput("The generated clip as a QuickTime movie.")],
@@ -834,7 +834,7 @@ enum NFKMLXCatalogVideo {
             summary: "Two Wan 2.1 transformers distilled to eight steps that continue a video, one within its shot for 5 to 30 seconds and one across a cut to a new shot of 2 to 5 seconds.",
             tasks: [NFKModelTaskVideoGeneration],
             inputs: promptInputs + [
-                .input(NFKMLXVideoInputKey.sourceVideo, required: true, title: "Source video",
+                .input(NFKMLXVideoInputKey.sourceVideo, required: true, valueType: NFKModelValueTypeVideo, title: "Source video",
                        help: "The video to continue; its last frames condition the continuation, and its shape picks the clip's size."),
             ],
             outputs: [clipOutput("The continuation alone as a QuickTime movie.")],

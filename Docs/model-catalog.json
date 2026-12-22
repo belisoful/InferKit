@@ -29059,7 +29059,8 @@
       "family" : "krea-realtime",
       "id" : "krea-realtime-14b",
       "inputModalities" : [
-        "text"
+        "text",
+        "video"
       ],
       "inputs" : [
         {
@@ -29073,7 +29074,8 @@
           "help" : "A video the clip regenerates at its own size, sides multiples of 16; the result holds the blocks its frames fill.",
           "key" : "NFKMLXInputSourceVideo",
           "required" : false,
-          "title" : "Source video"
+          "title" : "Source video",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -75159,7 +75161,8 @@
       "id" : "skyreels-v2-df",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -75187,13 +75190,15 @@
           "help" : "An image the clip ends at, beside a first frame; the clip then runs as one window.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "Last frame"
+          "title" : "Last frame",
+          "valueType" : "image"
         },
         {
           "help" : "A video the clip continues from its last frames; the result holds the video first.",
           "key" : "NFKMLXInputSourceVideo",
           "required" : false,
-          "title" : "Source video"
+          "title" : "Source video",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -75631,7 +75636,8 @@
       "id" : "skyreels-v2-df-14b-540p",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -75659,13 +75665,15 @@
           "help" : "An image the clip ends at, beside a first frame; the clip then runs as one window.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "Last frame"
+          "title" : "Last frame",
+          "valueType" : "image"
         },
         {
           "help" : "A video the clip continues from its last frames; the result holds the video first.",
           "key" : "NFKMLXInputSourceVideo",
           "required" : false,
-          "title" : "Source video"
+          "title" : "Source video",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -76103,7 +76111,8 @@
       "id" : "skyreels-v2-df-14b-720p",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -76131,13 +76140,15 @@
           "help" : "An image the clip ends at, beside a first frame; the clip then runs as one window.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "Last frame"
+          "title" : "Last frame",
+          "valueType" : "image"
         },
         {
           "help" : "A video the clip continues from its last frames; the result holds the video first.",
           "key" : "NFKMLXInputSourceVideo",
           "required" : false,
-          "title" : "Source video"
+          "title" : "Source video",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -77462,7 +77473,8 @@
       "family" : "skyreels-v3-v2v",
       "id" : "skyreels-v3-v2v-14b",
       "inputModalities" : [
-        "text"
+        "text",
+        "video"
       ],
       "inputs" : [
         {
@@ -77483,7 +77495,8 @@
           "help" : "The video to continue; its last frames condition the continuation, and its shape picks the clip's size.",
           "key" : "NFKMLXInputSourceVideo",
           "required" : true,
-          "title" : "Source video"
+          "title" : "Source video",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -81182,7 +81195,8 @@
         }
       ],
       "outputModalities" : [
-        "mesh"
+        "mesh",
+        "json"
       ],
       "outputs" : [
         {
@@ -81196,7 +81210,8 @@
           "help" : "The 24 spherical-Gaussian light amplitudes the illumination head estimates, when asked for.",
           "key" : "NFKMLXOutputIlluminationAmplitudes",
           "required" : false,
-          "title" : "Illumination"
+          "title" : "Illumination",
+          "valueType" : "json"
         }
       ],
       "registryName" : "stable-fast-3d",
@@ -92645,7 +92660,8 @@
           "help" : "The dance's style for the 30-frame-a-second stage; the prompt by default.",
           "key" : "NFKMLXInputLocalPrompt",
           "required" : false,
-          "title" : "Local prompt"
+          "title" : "Local prompt",
+          "valueType" : "text"
         },
         {
           "help" : "What to steer away from; the release's own by default.",
@@ -94422,19 +94438,22 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         },
         {
           "help" : "The pose, depth, or edge video the clip follows, resampled to the frame rate.",
@@ -94447,7 +94466,8 @@
           "help" : "A picture whose subject and style the clip takes.",
           "key" : "NFKMLXInputReferenceImage",
           "required" : false,
-          "title" : "Reference image"
+          "title" : "Reference image",
+          "valueType" : "image"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -94834,7 +94854,8 @@
       "id" : "wan2.2-fun-5b-control-camera",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -94862,25 +94883,29 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         },
         {
           "help" : "A CameraCtrl pose file's text: the camera of every frame.",
           "key" : "NFKMLXInputCameraTrajectory",
           "required" : true,
-          "title" : "Camera trajectory"
+          "title" : "Camera trajectory",
+          "valueType" : "text"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -95267,7 +95292,8 @@
       "id" : "wan2.2-fun-5b-inp",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -95295,19 +95321,22 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -95723,19 +95752,22 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         },
         {
           "help" : "The pose, depth, or edge video the clip follows, resampled to the frame rate.",
@@ -95748,7 +95780,8 @@
           "help" : "A picture whose subject and style the clip takes.",
           "key" : "NFKMLXInputReferenceImage",
           "required" : false,
-          "title" : "Reference image"
+          "title" : "Reference image",
+          "valueType" : "image"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -96176,7 +96209,8 @@
       "id" : "wan2.2-fun-a14b-control-camera",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -96204,25 +96238,29 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         },
         {
           "help" : "A CameraCtrl pose file's text: the camera of every frame.",
           "key" : "NFKMLXInputCameraTrajectory",
           "required" : true,
-          "title" : "Camera trajectory"
+          "title" : "Camera trajectory",
+          "valueType" : "text"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -96650,7 +96688,8 @@
       "id" : "wan2.2-fun-a14b-inp",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "inputs" : [
         {
@@ -96678,19 +96717,22 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -97132,7 +97174,8 @@
           "help" : "The clip's last frame, resized to the clip's size.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "Last frame"
+          "title" : "Last frame",
+          "valueType" : "image"
         },
         {
           "help" : "What to film.",
@@ -98918,7 +98961,8 @@
           "help" : "A picture of the subject, read as a frame of context ahead of the clip.",
           "key" : "NFKMLXInputReferenceImage",
           "required" : false,
-          "title" : "Subject image"
+          "title" : "Subject image",
+          "valueType" : "image"
         },
         {
           "help" : "A start image the clip keeps as its first frame.",
@@ -98931,19 +98975,22 @@
           "help" : "An end image the clip keeps as its last frame, after a start image.",
           "key" : "NFKMLXInputLastImage",
           "required" : false,
-          "title" : "End image"
+          "title" : "End image",
+          "valueType" : "image"
         },
         {
           "help" : "A video whose frames the mask keeps, resampled to the frame rate.",
           "key" : "NFKMLXInputInpaintVideo",
           "required" : false,
-          "title" : "Inpainting video"
+          "title" : "Inpainting video",
+          "valueType" : "video"
         },
         {
           "help" : "A video, white where the clip is generated and black where the inpainting video is kept.",
           "key" : "NFKMLXInputInpaintMask",
           "required" : false,
-          "title" : "Inpainting mask"
+          "title" : "Inpainting mask",
+          "valueType" : "video"
         }
       ],
       "introducedVersion" : "0.4.0",
