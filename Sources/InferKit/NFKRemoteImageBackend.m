@@ -379,6 +379,10 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		}
 	}
 	if (edits && self.apiStyle == NFKRemoteImageAPIStyleOpenAI) {
+		// The form takes the values the JSON routes take; a non-finite number would go out as "nan".
+		if ([NFKRemoteTransport JSONDataWithObject:fields error:outError] == nil) {
+			return nil;
+		}
 		return [self multipartRequestToURL:self.editsURL fields:fields sources:sources];
 	}
 	return [self JSONRequestToURL:edits ? self.editsURL : self.generationsURL fields:fields error:outError];
@@ -554,9 +558,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		[body appendData:[@"\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
 	};
 	for (NSString *key in fields) {
-		id value = fields[key];
-		BOOL boolean = [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
-		appendField(key, boolean ? ([value boolValue] ? @"true" : @"false") : [value description]);
+		appendField(key, NFKRemoteFormFieldText(fields[key]));
 	}
 	NSString *imageField = sources.images.count > 1 ? @"image[]" : @"image";
 	[sources.images enumerateObjectsUsingBlock:^(NSData *png, NSUInteger index, BOOL *stop) {

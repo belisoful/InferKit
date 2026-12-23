@@ -1694,6 +1694,12 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 											 request:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
+	if ([self bodyReportsError:reply]) {
+		if (outError != NULL) {
+			*outError = [self errorForReportedErrorIn:reply];
+		}
+		return nil;
+	}
 	if ([reply[@"stop_reason"] isEqual:@"refusal"]) {
 		return [self failWithCode:kNFKError_InferenceRefused description:@"the model declined to answer" error:outError];
 	}

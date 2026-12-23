@@ -142,11 +142,10 @@
 
 #pragma mark Helpers
 
-// Matched by content, since other processes share the temporary directory.
+// Matched by content, since other processes share the directory.
 - (NSUInteger)temporaryAudioFilesHolding:(NSData *)audio
 {
-	NSURL *directory = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
-	// No property is fetched with the listing: the directory holds thousands of other processes' files.
+	NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:@"InferKit" isDirectory:YES];
 	NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory
 														  includingPropertiesForKeys:nil
 																			 options:0

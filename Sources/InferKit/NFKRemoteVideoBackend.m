@@ -801,11 +801,11 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 		id value = fields[key];
 		if ([value isKindOfClass:NSArray.class]) {
 			for (id element in value) {
-				appendField([key stringByAppendingString:@"[]"], [element description]);
+				appendField([key stringByAppendingString:@"[]"], NFKRemoteFormFieldText(element));
 			}
 			continue;
 		}
-		appendField(key, [value description]);
+		appendField(key, NFKRemoteFormFieldText(value));
 	}
 	if (png != nil) {
 		[body appendData:dashBoundary];

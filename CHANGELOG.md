@@ -130,7 +130,16 @@ Hosted media and store backends:
 - An OCR, classification, or transcription reply without its payload is a failure. An ElevenLabs
   webhook acknowledgement stays a success with its body as structured output.
 - The reranker fails when the reply leaves a document unscored.
-- A streamed image edit writes booleans as `true` and `false`.
+- A streamed image edit writes booleans as `true` and `false`. So do the transcription form and the
+  video form with a reference image, for a parameter the backend passes through; each wrote `1` or `0`.
+- An image edit refuses a parameter a form cannot carry (a NaN) with `kNFKError_InferenceMissingInput`,
+  as the JSON routes do. It sent the text `nan` before.
+- A batch row whose Anthropic message is an error object fails that row with the error's type and
+  message. It read as an empty reply before.
+- `-[NFKMistralConversationsBackend historyOfConversationWithIdentifier:error:]` fails on a reply that
+  reports an error. It returned an empty history before.
+- `NFKSpeechRecognitionBackend` writes the audio it is given as bytes under the temporary directory's
+  `InferKit` folder, where the other backends write. It wrote into the temporary directory itself.
 - `NFKBlackForestLabsBackend` sends every parameter it declares.
 
 Runtime:

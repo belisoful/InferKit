@@ -324,6 +324,17 @@ static NSString * const NFKTestSquareWebPBase64 = @"UklGRhwAAABXRUJQVlA4TA8AAAAv
 	XCTAssertNotEqual(png.location, NSNotFound, @"the PNG bytes are in the body verbatim");
 }
 
+- (void)testAnEditWithANumberAFormCannotCarryIsRefusedBeforeItIsSent
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"make it red",
+																			  NFKInputImage: (__bridge id)self.square }
+															   parameters:@{ @"strength": @(NAN) }];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
 - (void)testAMaskRidesAlongAsASecondFile
 {
 	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"fill the hole",

@@ -335,6 +335,15 @@
 
 #pragma mark The conversation, the agent, and the factory
 
+- (void)testAHistoryThatReportsAnErrorFails
+{
+	[self.backend stage:@"{\"error\":{\"message\":\"conversation not found\"}}"];
+	NSError *error = nil;
+	XCTAssertNil([self.backend historyOfConversationWithIdentifier:@"conv_9" error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+	XCTAssertTrue([error.localizedDescription containsString:@"conversation not found"]);
+}
+
 - (void)testHistoryAndDeleteAddressTheConversation
 {
 	[self.backend stage:@"{\"object\":\"conversation.history\",\"conversation_id\":\"conv_1\",\"entries\":[{\"type\":\"message.input\"},{\"type\":\"message.output\"}]}"];

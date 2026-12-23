@@ -717,6 +717,21 @@
 	XCTAssertTrue([self.backend.lastRequest.allHTTPHeaderFields[@"Content-Type"] hasPrefix:@"multipart/form-data; boundary="]);
 }
 
+- (void)testABooleanParameterGoesInTheFormAsTrueOrFalse
+{
+	self.backend.stagedData = [@"{\"text\": \"hello\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *audio = [@"RIFFsome-audio-bytes" dataUsingEncoding:NSUTF8StringEncoding];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: audio }
+															   parameters:@{ @"smart_format": @YES, @"punctuate": @NO, @"channels": @1 }
+															   outputModality:NFKModalityText];
+	NSError *error = nil;
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:&error], @"%@", error);
+	NSString *body = [[NSString alloc] initWithData:self.backend.lastRequest.HTTPBody encoding:NSISOLatin1StringEncoding];
+	XCTAssertTrue([body containsString:@"name=\"smart_format\"\r\n\r\ntrue\r\n"]);
+	XCTAssertTrue([body containsString:@"name=\"punctuate\"\r\n\r\nfalse\r\n"]);
+	XCTAssertTrue([body containsString:@"name=\"channels\"\r\n\r\n1\r\n"]);
+}
+
 - (void)testAudioAssetFileIsUploaded
 {
 	NSURL *url = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:@"clip.wav"];

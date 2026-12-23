@@ -271,8 +271,11 @@
 // Recognition reads a file, so audio held in memory is written to one the caller never sees.
 - (nullable NSURL *)temporaryURLForAudioData:(NSData *)audio
 {
-	NSString *name = [NSString stringWithFormat:@"%@.wav", NSUUID.UUID.UUIDString];
-	NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+	NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"InferKit" isDirectory:YES];
+	if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:NULL]) {
+		return nil;
+	}
+	NSURL *url = [directory URLByAppendingPathComponent:[NSString stringWithFormat:@"speech-%@.wav", NSUUID.UUID.UUIDString]];
 	return [audio writeToURL:url atomically:YES] ? url : nil;
 }
 

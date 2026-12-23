@@ -229,6 +229,10 @@ static NSString * _Nullable NFKConversationsString(id value)
 	if (history == nil) {
 		return nil;
 	}
+	NSString *reported = [self failureReasonInReply:history];
+	if (reported != nil) {
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:reported];
+	}
 	return [history[@"entries"] isKindOfClass:NSArray.class] ? history[@"entries"] : @[];
 }
 

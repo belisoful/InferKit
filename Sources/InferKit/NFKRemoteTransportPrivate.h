@@ -93,6 +93,16 @@ static inline BOOL NFKRemoteReportsError(id _Nullable value)
 		|| ([value isKindOfClass:NSString.class] && [(NSString *)value length] > 0);
 }
 
+/*! A form field's text for a value: true or false for a Boolean, the description for every other
+	value. A Boolean NSNumber describes itself as 1 or 0, which a service reads as a number. */
+static inline NSString *NFKRemoteFormFieldText(id value)
+{
+	if ([value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+		return [value boolValue] ? @"true" : @"false";
+	}
+	return [value description];
+}
+
 @interface NFKRemoteTransport (NFKPrivate)
 
 /*! object as JSON data, or nil with a kNFKError_InferenceMissingInput error when it is not a valid JSON

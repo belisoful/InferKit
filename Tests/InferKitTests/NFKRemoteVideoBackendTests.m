@@ -150,13 +150,17 @@
 	CGContextRelease(context);
 
 	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"animate this",
-																			  NFKInputImage: (__bridge id)square }];
+																			  NFKInputImage: (__bridge id)square }
+															   parameters:@{ @"watermark": @NO, @"loop": @YES, @"takes": @1 }];
 	NSError *error = nil;
 	XCTAssertNotNil([self.backend runInferenceForRequest:request error:&error], @"%@", error);
 	NSURLRequest *submit = self.backend.jsonRequests.firstObject;
 	XCTAssertTrue([[submit valueForHTTPHeaderField:@"Content-Type"] hasPrefix:@"multipart/form-data; boundary="]);
 	NSString *body = [[NSString alloc] initWithData:submit.HTTPBody encoding:NSISOLatin1StringEncoding];
 	XCTAssertTrue([body containsString:@"name=\"prompt\"\r\n\r\nanimate this"]);
+	XCTAssertTrue([body containsString:@"name=\"watermark\"\r\n\r\nfalse\r\n"]);
+	XCTAssertTrue([body containsString:@"name=\"loop\"\r\n\r\ntrue\r\n"]);
+	XCTAssertTrue([body containsString:@"name=\"takes\"\r\n\r\n1\r\n"]);
 	XCTAssertTrue([body containsString:@"name=\"input_reference\"; filename=\"reference.png\"\r\nContent-Type: image/png"]);
 	CGImageRelease(square);
 }

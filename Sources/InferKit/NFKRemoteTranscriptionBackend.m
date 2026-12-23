@@ -387,7 +387,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	NSMutableArray<NSArray<NSString *> *> *fields = [NSMutableArray array];
 	void (^add)(NSString *, id) = ^(NSString *name, id value) {
 		if (value != nil) {
-			[fields addObject:@[ name, [value description] ]];
+			[fields addObject:@[ name, NFKRemoteFormFieldText(value) ]];
 		}
 	};
 	NSDictionary *parameters = request.parameters;
