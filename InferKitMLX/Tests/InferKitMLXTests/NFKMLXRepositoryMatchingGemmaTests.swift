@@ -108,6 +108,61 @@ final class NFKMLXRepositoryMatchingGemmaTests: XCTestCase {
                                       template: "gemma-3n-e2b-it").family, "gemma3n")
     }
 
+    func testAShieldGemma2RepositoryIsReadAndAPlainOneWithoutATowerIsRefused() throws {
+        var shield: [String: Any] = ["model_type": "shieldgemma2", "architectures": ["ShieldGemma2ForImageClassification"],
+                                     "text_config": Self.gemma3Text.merging(["architectures": NSNull()]) { $1 },
+                                     "vision_config": ["model_type": "siglip_vision_model", "hidden_size": 64]]
+        XCTAssertEqual(try descriptor(try repository(shield, prefix: "model.language_model.model."),
+                                      template: NFKMLXShieldGemma2.modelName).family, "shieldgemma2")
+        shield["vision_config"] = nil
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration,
+                                                  try repository(shield, prefix: "model.language_model.model."),
+                                                  template: NFKMLXShieldGemma2.modelName)
+    }
+
+    /// A T5Gemma 2 release: a Gemma 3 encoder with a SigLIP tower and a Gemma 3 decoder.
+    private static var t5Gemma2: [String: Any] {
+        var encoderText = gemma3Text
+        encoderText["model_type"] = "t5gemma2_text"
+        encoderText["architectures"] = nil
+        var decoder = gemma3Text
+        decoder["model_type"] = "t5gemma2_decoder"
+        decoder["architectures"] = nil
+        return ["model_type": "t5gemma2", "architectures": ["T5Gemma2ForConditionalGeneration"],
+                "encoder": ["model_type": "t5gemma2_encoder", "text_config": encoderText,
+                            "vision_config": ["model_type": "siglip_vision_model", "hidden_size": 64]],
+                "decoder": decoder]
+    }
+
+    func testAT5Gemma2RepositoryIsReadAndItsRefusalsHold() throws {
+        let read = try descriptor(try repository(Self.t5Gemma2, prefix: "model.encoder."), template: "t5gemma-2-270m-270m")
+        XCTAssertEqual(read.family, "t5gemma2")
+
+        var otherTower = Self.t5Gemma2
+        var encoder = try XCTUnwrap(otherTower["encoder"] as? [String: Any])
+        encoder["vision_config"] = ["model_type": "clip_vision_model"]
+        otherTower["encoder"] = encoder
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration,
+                                                  try repository(otherTower, prefix: "model.encoder."),
+                                                  template: "t5gemma-2-270m-270m")
+
+        var otherActivation = Self.t5Gemma2
+        var decoder = try XCTUnwrap(otherActivation["decoder"] as? [String: Any])
+        decoder["hidden_activation"] = "silu"
+        otherActivation["decoder"] = decoder
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration,
+                                                  try repository(otherActivation, prefix: "model.encoder."),
+                                                  template: "t5gemma-2-270m-270m")
+
+        var untied = Self.t5Gemma2
+        decoder = try XCTUnwrap(untied["decoder"] as? [String: Any])
+        decoder["tie_word_embeddings"] = false
+        untied["decoder"] = decoder
+        try NFKMLXRepositoryFixture.assertRefusal(.unsupportedConfiguration,
+                                                  try repository(untied, prefix: "model.encoder."),
+                                                  template: "t5gemma-2-270m-270m")
+    }
+
     /// A Gemma 3n release: its text decoder and the released MobileNet-V5 tower.
     private static var gemma3n: [String: Any] {
         var configuration = text

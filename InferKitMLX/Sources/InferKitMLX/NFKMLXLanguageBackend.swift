@@ -84,6 +84,11 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     /// (``NFKMLXGemma4ImageProcessor/supportedSoftTokenBudgets``); another value is refused. Absent, the
     /// budget the release's configuration states. Introduced in InferKit 0.4.0.
     @objc public static let imageTokenBudget = "NFKMLXParameterImageTokenBudget"
+    /// Whether a Gemma 3 request also reads each image's pan-and-scan crops, as an `NSNumber` boolean; off by
+    /// default, as every release's processor sets it. An image much wider than tall, or taller than wide, then
+    /// takes up to four more soft-token runs beside the whole image's. See ``NFKMLXGemma3PanAndScan``.
+    /// Introduced in InferKit 0.4.0.
+    @objc public static let panAndScan = "NFKMLXParameterPanAndScan"
     /// The amount subtracted from the logit of every token a reply has already produced, as an `NSNumber`
     /// float; 0 by default. The prompt's tokens are not penalized. A decoder release backend reads it
     /// (``NFKMLXDecoderBackend``) without a draft model proposing tokens. Introduced in InferKit 0.4.0.

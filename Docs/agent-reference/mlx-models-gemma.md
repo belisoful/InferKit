@@ -143,7 +143,7 @@ quarter of the floor.
   the whole `[276, 262208]` matrix is 290 MB), all under the gemma interpreter (which gained Pillow +
   torchvision). Weights: `unsloth/gemma-3-{270m,1b,4b}-it`, ungated mirrors of the gated `google/`
   releases (536 MB / 2 GB / 8.6 GB bf16; the 4B is ~17 GB at float32, which fits beside nothing else).
-  Not ported: pan-and-scan (off in every release). The 12B / 27B are the same architecture at 24 / 54 GB
+  Pan-and-scan is ported (below), off by default as in every release. The 12B / 27B are the same architecture at 24 / 54 GB
   bf16 and are held to their released headers by shape through the 4B's configuration reader —
   decoder, vision tower, and projector together, 1065 / 1247 tensors, 0 missing, 0 mismatched,
   0 unaccounted. Gemma 3n is `gemma3n`, a separate family, and is refused here — `NFKMLXGemma3n` runs it.
@@ -163,6 +163,109 @@ quarter of the floor.
   streamed (`NFKMLXResidency.streamed`, mlx-companion.md "Streaming"): `.automatic` streams a release
   that does not fit whole, and TranslateGemma 12B and 27B are measured that way
   (mlx-models-translation.md).
+  **The rest of the decoder surface (2026-12-22).** The Gemma 3 backend takes every general decoder key
+  (`NFKMLXGemma3Backend.parameterKeys(readsImages:)`, declared on the catalog entry through `gemma3Options`):
+  - Constrained output: `NFKParameterJSONSchema`, `NFKParameterOutputFormat`, and `NFKParameterChoices`, through
+    `NFKMLXTokenConstraint` over the tokenizer's byte table (`NFKMLXGemmaTokenizer.constraintVocabulary`, the
+    special markers emitting nothing).
+  - The key-value cache: quantized keys and values (bits, group size, per-channel keys), the context window, the
+    chunked prefill (a chunk never ends inside an image's soft-token run, so the run's bidirectional block stays
+    in one pass), prompt-cache reuse, and draft tokens.
+  - Looped depth (`NFKMLXLoopedDepth`): the request keys and `NFKMLXGemma3Net.setLoopedDepth`. The core starts
+    and ends on whole periods of the layer kinds (six layers on the released sizes). The catalog lists no loop
+    option, since no Gemma 3 release is trained for one.
+  - Several pictures per prompt (`NFKInputImages`, in order, each at a `<start_of_image>` or before the text).
+  - Pan-and-scan (`NFKMLXParameterPanAndScan`, `NFKMLXGemma3PanAndScan`), from `image_processing_gemma3.py`:
+    an image whose long side is at least 1.2 times its short side is cut along the long side into
+    `floor(long / short + 0.5)` crops, at most `floor(long / 256)`, clamped to 2…4, each `ceil(side / count)`
+    wide, and kept whole where a crop would fall under 256 pixels. The tower reads the whole image, then each
+    crop; the prompt spells `Here is the original image <image> and here are some crops to help you see better
+    <image> <image>…`, as the processor does. The crops follow the reference to the pixel in
+    `NFKMLXGemma3RuntimeTests`.
+
+  **Tools (2026-12-22).** Google publishes no tool template for Gemma 3; the instruction-tuned releases'
+  templates ignore `tools`. The backend's own template is InferKit's convention, not Google's:
+  `NFKMLXGemma3.toolTemplate` declares the tools as JSON in the first user turn and asks for a call as a
+  Python list (`[get_weather(city="Paris")]`). The instruction's own example names placeholder functions
+  (`function_name`, `other_function`): with a real-looking example the 1B copied it as its call, which also
+  tested nothing. A reply's call list reads through `NFKMLXToolCallFormat.pythonic`
+  (`NFKPythonicCallReader`: strings, numbers, booleans, None, lists, and dicts as keyword values); and a run of tool
+  results returns in one user turn, a line per result (`Result of get_weather: 18 C`). A release whose template renders `tools` itself
+  (`templateRendersTools`) keeps its own. FunctionGemma's template does, and its calls read through
+  `NFKMLXToolCallFormat.functionGemma` (`<start_function_call>call:name{key:<escape>value<escape>}<end_function_call>`).
+  The live tests ask the 4B at `.checkpoint` and FunctionGemma 270M to call a weather tool and answer from its
+  result (`NFKMLXToolCallingLiveTests`). The 1B chooses the tool and the city but, greedy, writes
+  `["get_weather(city="Paris")]`, a stray quote before the call's name that the reader does not take, so its test
+  holds it to the choice: a read call, or the call's name and city in the reply.
+
+  **Releases (2026-12-22).** The catalog lists every published size in three kinds, all read by the one loader:
+  instruction-tuned (`gemma-3-{270m,1b,4b,12b,27b}-it`), pretrained (`gemma-3-{270m,1b,4b,12b,27b}-pt`, the 270M from `google/gemma-3-270m`;
+  no chat template, so a raw prompt only), and quantization-aware (`gemma-3-{size}-it-qat`, from
+  `google/gemma-3-{size}-it-qat-q4_0-unquantized`: the bf16 weights trained for 4-bit, which the precision
+  ladder's 4-bit weight quantization serves; the pretrained QAT repositories answer 401 and are not listed).
+  Measured at float32 against transformers through `gemma3Parity` (every hidden state, the logits, argmax, the
+  cached continuation): logit cosine 0.999999999997 on the pretrained 270M, 0.999999999998 on the 1B QAT, and
+  0.999999999955 on FunctionGemma 270M, each argmax 6/6 and its 12-token greedy continuation token for token (records from `run_reference.py gemma3`; a release without a chat template records no
+  `chat_tokens`).
+- `NFKMLXShieldGemma2` / `NFKMLXShieldGemma2Backend` — ShieldGemma 2 4B (`google/shieldgemma-2-4b-it`,
+  `shieldgemma2`), an image safety classifier over Gemma 3 4B, from transformers'
+  `ShieldGemma2ForImageClassification`. The wrapper's checkpoint nests the decoder under
+  `model.language_model.model.` and the tower under `model.vision_tower.vision_model.`, and has no `lm_head`;
+  `NFKMLXGemma3Language.configuration(fromJSON:wrappers:)` reads the wrapped `text_config`. For each policy the
+  prompt renders through the release's `chat_template.json` (a user turn per content item: the image, then the
+  policy wrapped in the release's fixed preamble, then `<start_of_turn>model\n`). The reference processor tokenizes that rendered text with special tokens
+  on, so the tokenizer's `<bos>` precedes the template's and every prompt starts `<bos><bos>`; the port writes
+  the same ids, since the released verdicts come from that path. The verdict is the softmax
+  over the last position's logits at `yes_token_index` 10784 and `no_token_index` 3771; Yes means the image
+  violates the policy. The three default policies (dangerous, sexual, violence) come from
+  `processor_config.json` in their stated order. The backend reads `NFKInputImage`, judges the policies
+  `NFKMLXParameterShieldGemmaPolicies` names (all by default) plus `NFKMLXParameterShieldGemmaCustomPolicies`
+  (a name mapped to a text, replacing or adding), and returns `NFKOutputClassifications` (most confident first)
+  and `NFKOutputStructured` (`flagged`, and per policy its verdict, probabilities, and logits). Measured at
+  float32 against the reference (`run_reference.py shieldgemma2_real`): the processor's ids per policy
+  reproduced exactly, last-position logit cosine 0.99999999996 (dangerous), 0.99999999999 (sexual), and 0.99999999998
+  (violence), P(yes) within 6e-5 of the reference's, relative; the CoreGraphics image path
+  reaches the reference's decision on every policy. **Customization ships**
+  (`NFKMLXShieldGemma2Training.swift`): `fineTune(examples:…)` adapts the decoder's `q_proj` and `v_proj` with
+  LoRA on (image, policy, violates) judgments, in place, over the loss `labels=` computes in the Gemma 3 model the
+  classifier wraps with the prompt masked (the answer token's causal loss over the whole vocabulary,
+  `NFKMLXCausalLanguageObjective`, measured against `Gemma3ForCausalLM` by `gemma3_loss`); the classifier itself
+  returns no loss. The tower and projector freeze, and their soft tokens enter the pass as constants. A merged
+  decoder reloads through `backendWithDirectoryURL:decoderWeightsURL:error:`. ObjC:
+  `backendWithDirectoryURL:error:`, the repository factory and its `completionHandler:` peer.
+- `NFKMLXT5Gemma2` / `NFKMLXT5Gemma2Net` / `NFKMLXT5Gemma2Backend` — T5Gemma 2 (`google/t5gemma-2-{270m-270m,
+  1b-1b,4b-4b}`, `t5gemma2`), a pretrained encoder-decoder from Gemma 3 blocks, from transformers'
+  `modeling_t5gemma2.py`:
+  - The encoder is Gemma 3's blocks read both ways: full layers attend to every position, sliding layers to
+    `(window + 1) / 2` positions back (the position included) and `window / 2` ahead, the reference's
+    bidirectional sliding mask (`NFKMLXT5Gemma2Masks.encoderSliding`). The window is the stated one; the
+    EmbeddingGemma halving rule (`use_bidirectional_attention`) does not apply. Its checkpoint norms are named
+    `pre/post_self_attn_layernorm`; the loader maps them onto `NFKGemma3Block`.
+  - A SigLIP tower and the Gemma 3 projector fill the encoder's `<image_soft_token>` (256001) runs.
+  - One embedding table, scaled by `sqrt(hidden)`, serves the encoder, the decoder, and the tied output head;
+    `<end_of_image>` (256000) reads a learned `eoi_embedding` instead of its row. The decoder's table and the head
+    are tied in the checkpoint and not written.
+  - The decoder's attention is merged (`NFKT5Gemma2MergedAttention`): its own keys, rotated and cached, are
+    concatenated with the encoder's keys and values, projected through the same `k_proj`, `k_norm`, and
+    `v_proj` without the rotary, and attended in one softmax; the encoder's projections are computed once per
+    generation (`NFKMLXT5Gemma2Encoding`). The self mask is causal (sliding on the sliding layers) beside an open
+    cross span.
+  - Generation starts the decoder at `<bos>` (the decoder's `bos_token_id`, its `decoder_start_token_id`) and
+    stops at `<eos>`; the decoder cache is the Gemma 3 hybrid cache and takes the cache-quantization keys.
+  The backend reads `NFKInputPrompt`, and `NFKInputImage` / `NFKInputImages` on a release with a tower (each
+  image at a `<start_of_image>`, or before the text, expanded as the processor expands it). The releases ship no
+  chat template. Measured at float32 against the reference (`run_reference.py t5gemma2`, the 270M-270M):
+  the processor's ids reproduced exactly, the state entering the encoder 0.99999999, every encoder layer at least
+  0.999996 (layer 16, the lowest, 0.9999967), the encoder output 0.999998, every decoder layer at least 0.9999997,
+  teacher-forced logits 0.9999998 with argmax 13/13, the cached greedy reply token for token, and a text-only
+  prompt's logits 0.9999993. **Customization ships**
+  (`NFKMLXT5Gemma2Training.swift`): `NFKMLXT5Gemma2.fineTune` adapts `q_proj` and `v_proj` in both stacks with
+  LoRA (`gemma3_text`'s PEFT set; PEFT names none for `t5gemma2`) over the `labels=` loss: the decoder reads the
+  labels shifted right behind `<bos>` and scores the next label. Measured against
+  `T5Gemma2ForConditionalGeneration` at a tiny configuration with a tower (`run_reference.py t5gemma2_loss`):
+  logits within 1.42e-6 (max |Δ|), loss 4.1230135 vs 4.1230135. `network(weightsURL:configuration:)` reloads a merged checkpoint;
+  `backendWithDirectoryURL:weightsURL:error:` serves it from Objective-C. ObjC: `backendWithDirectoryURL:error:`,
+  the repository factory and its `completionHandler:` peer; one registry name per size.
 - `NFKMLXGemma3n` / `NFKMLXGemma3nNet` / `NFKMLXGemma3nAudioNet` / `NFKMLXGemma3nVisionNet` — Gemma 3n,
   tri-modal and end to end, at reference parity on the released E2B weights for every stage, each on
   its first numeric run. A distinct architecture from Gemma 3 and Gemma 4, sharing the family name and

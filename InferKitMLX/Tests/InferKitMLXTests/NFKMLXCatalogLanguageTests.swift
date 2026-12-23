@@ -87,6 +87,17 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
                        outputs: NFKMLXToolCalling.outputKeys.union([NFKOutputReasoning, NFKOutputUsage, NFKOutputFinishReason]))
     }
 
+    func testTheGemma3EntriesDeclareTheBackendsKeys() throws {
+        // The catalog lists no loop option until a Gemma 3 release has a measured core of its own.
+        for (name, readsImages) in [("gemma-3-270m-it", false), ("gemma-3-1b-it", false), ("gemma-3-4b-it", true),
+                                    ("gemma-3-27b-it", true)] {
+            try assertKeys(of: name, inputs: NFKMLXGemma3Backend.inputKeys(readsImages: readsImages),
+                           parameters: NFKMLXGemma3Backend.parameterKeys(readsImages: readsImages)
+                               .subtracting(NFKMLXLoopedDepth.parameterKeys).union([NFKParameterAdapterStrengths]),
+                           outputs: NFKMLXToolCalling.outputKeys.union([NFKOutputUsage, NFKOutputFinishReason]))
+        }
+    }
+
     func testTheTimesFMEntryDeclaresTheForecastKeys() throws {
         try assertKeys(of: NFKMLXTimesFM.modelName, inputs: [NFKMLXForecastKey.series],
                        parameters: NFKMLXTimesFMParameterKey.all.union([NFKMLXForecastKey.horizon]),

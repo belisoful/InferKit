@@ -439,11 +439,35 @@
       "24" : "resident 2795076663 fits",
       "32" : "resident 2795076663 fits"
     },
+    "functiongemma-270m-it/functiongemma-270m-it" : {
+      "8" : "resident 536196352 fits",
+      "16" : "resident 536196352 fits",
+      "24" : "resident 536196352 fits",
+      "32" : "resident 536196352 fits"
+    },
+    "gemma-3-1b-it-qat/gemma-3-1b-it-qat-q4_0-unquantized" : {
+      "8" : "resident 1999771904 fits",
+      "16" : "resident 1999771904 fits",
+      "24" : "resident 1999771904 fits",
+      "32" : "resident 1999771904 fits"
+    },
     "gemma-3-1b-it/gemma-3-1b-it" : {
       "8" : "streamed 3285604608 refused",
       "16" : "resident 4574025984 fits",
       "24" : "resident 4574025984 fits",
       "32" : "resident 4574025984 fits"
+    },
+    "gemma-3-1b-pt/gemma-3-1b-pt" : {
+      "8" : "resident 1999771904 fits",
+      "16" : "resident 1999771904 fits",
+      "24" : "resident 1999771904 fits",
+      "32" : "resident 1999771904 fits"
+    },
+    "gemma-3-4b-it-qat/gemma-3-4b-it-qat-q4_0-unquantized" : {
+      "8" : "streamed 2559673056 refused",
+      "16" : "streamed 5391150816 fits",
+      "24" : "resident 8600158944 fits",
+      "32" : "resident 8600158944 fits"
     },
     "gemma-3-4b-it/gemma-3-4b-it" : {
       "8" : "streamed 5133927136 refused",
@@ -451,11 +475,35 @@
       "24" : "streamed 10230587104 fits",
       "32" : "resident 11174413024 fits"
     },
+    "gemma-3-4b-pt/gemma-3-4b-pt" : {
+      "8" : "streamed 2559673056 refused",
+      "16" : "streamed 5391150816 fits",
+      "24" : "resident 8600158944 fits",
+      "32" : "resident 8600158944 fits"
+    },
+    "gemma-3-12b-it-qat/gemma-3-12b-it-qat-q4_0-unquantized" : {
+      "8" : "streamed 3752942816 refused",
+      "16" : "streamed 5097836768 fits",
+      "24" : "streamed 10029114592 fits",
+      "32" : "streamed 18098478304 fits"
+    },
     "gemma-3-12b-it/gemma-3-12b-it" : {
       "8" : "streamed 6327196896 refused",
       "16" : "streamed 6327196896 refused",
       "24" : "streamed 9913580768 fits",
       "32" : "streamed 18431242464 fits"
+    },
+    "gemma-3-12b-pt/gemma-3-12b-pt" : {
+      "8" : "streamed 3752942816 refused",
+      "16" : "streamed 5097836768 fits",
+      "24" : "streamed 10029114592 fits",
+      "32" : "streamed 18098478304 fits"
+    },
+    "gemma-3-27b-it-qat/gemma-3-27b-it-qat-q4_0-unquantized" : {
+      "8" : "streamed 5316986080 refused",
+      "16" : "streamed 5316986080 fits",
+      "24" : "streamed 10271768800 fits",
+      "32" : "streamed 17703942880 fits"
     },
     "gemma-3-27b-it/gemma-3-27b-it" : {
       "8" : "streamed 7891240160 refused",
@@ -463,11 +511,29 @@
       "24" : "streamed 9542834400 fits",
       "32" : "streamed 17800805600 fits"
     },
+    "gemma-3-27b-pt/gemma-3-27b-pt" : {
+      "8" : "streamed 5316986080 refused",
+      "16" : "streamed 5316986080 fits",
+      "24" : "streamed 10271768800 fits",
+      "32" : "streamed 17703942880 fits"
+    },
+    "gemma-3-270m-it-qat/gemma-3-270m-it-qat-q4_0-unquantized" : {
+      "8" : "resident 536196352 fits",
+      "16" : "resident 536196352 fits",
+      "24" : "resident 536196352 fits",
+      "32" : "resident 536196352 fits"
+    },
     "gemma-3-270m-it/gemma-3-270m-it" : {
       "8" : "streamed 2932094208 refused",
       "16" : "resident 3110450432 fits",
       "24" : "resident 3110450432 fits",
       "32" : "resident 3110450432 fits"
+    },
+    "gemma-3-270m-pt/gemma-3-270m" : {
+      "8" : "resident 536196352 fits",
+      "16" : "resident 536196352 fits",
+      "24" : "resident 536196352 fits",
+      "32" : "resident 536196352 fits"
     },
     "gemma-3n-e2b-it/gemma-3n-e2b-it" : {
       "8" : "resident 13233978240 refused",
@@ -1759,6 +1825,12 @@
       "24" : "resident 11689514739 refused",
       "32" : "resident 11689514739 fits"
     },
+    "shieldgemma-2-4b/shieldgemma-2-4b-it" : {
+      "8" : "resident 8600158944 refused",
+      "16" : "resident 8600158944 refused",
+      "24" : "resident 8600158944 fits",
+      "32" : "resident 8600158944 fits"
+    },
     "siglip2-base-patch16-224/default" : {
       "8" : "resident 1744021512 fits",
       "16" : "resident 1744021512 fits",
@@ -2028,6 +2100,24 @@
       "16" : "resident 8732561925 refused",
       "24" : "resident 8732561925 fits",
       "32" : "resident 8732561925 fits"
+    },
+    "t5gemma-2-1b-1b/t5gemma-2-1b-1b" : {
+      "8" : "resident 4231954912 refused",
+      "16" : "resident 4231954912 fits",
+      "24" : "resident 4231954912 fits",
+      "32" : "resident 4231954912 fits"
+    },
+    "t5gemma-2-4b-4b/t5gemma-2-4b-4b" : {
+      "8" : "resident 15017857760 refused",
+      "16" : "resident 15017857760 refused",
+      "24" : "resident 15017857760 refused",
+      "32" : "resident 15017857760 fits"
+    },
+    "t5gemma-2-270m-270m/t5gemma-2-270m-270m" : {
+      "8" : "resident 1572058592 fits",
+      "16" : "resident 1572058592 fits",
+      "24" : "resident 1572058592 fits",
+      "32" : "resident 1572058592 fits"
     },
     "table-transformer-detection/default" : {
       "8" : "resident 658436916 fits",

@@ -32,6 +32,10 @@ import InferKit
 /// - ``nemotron``: `<TOOLCALL>[{"name": …, "arguments": {…}}]</TOOLCALL>`, Nemotron Nano 2.
 /// - ``phi``: `<|tool_call|>[{"name": …, "arguments": {…}}]<|/tool_call|>`, Phi-4-mini and
 ///   Phi-4-multimodal.
+/// - ``functionGemma``: `<start_function_call>call:name{key:<escape>value<escape>}<end_function_call>`,
+///   FunctionGemma.
+/// - ``pythonic``: a Python list of calls, `[name(key="value", count=2)]`, the syntax InferKit's Gemma 3 tool
+///   template asks for.
 ///
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXToolCallFormat)
@@ -75,7 +79,22 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
     /// content. Introduced in InferKit 0.4.0.
     @objc public static let phi = NFKMLXToolCallFormat("phi")
 
-    static let all = [hermes, qwenXML, gemma, harmony, deepSeek, dsml, mistral, granite, llama, nemotron, phi]
+    /// FunctionGemma's syntax: `<start_function_call>call:name{…}<end_function_call>`, each string value
+    /// between two `<escape>` tokens and every other value written bare. Several calls in one reply are
+    /// parallel calls. Introduced in InferKit 0.4.0.
+    @objc public static let functionGemma = NFKMLXToolCallFormat("function-gemma")
+
+    /// A Python list of calls, `[get_weather(city="Paris"), get_time(zone="CET")]`, each argument a keyword
+    /// with a Python or JSON literal: a quoted string, a number, `True`/`False`/`None` or `true`/`false`/`null`,
+    /// a list, or a dictionary.
+    ///
+    /// @discussion No release's template writes it, so detection never returns it. The Gemma 3 backend takes it
+    /// with its built-in tool template, since Google publishes no tool syntax for Gemma 3. The text before the
+    /// list is the content. Introduced in InferKit 0.4.0.
+    @objc public static let pythonic = NFKMLXToolCallFormat("pythonic")
+
+    static let all = [hermes, qwenXML, gemma, harmony, deepSeek, dsml, mistral, granite, llama, nemotron, phi,
+                      functionGemma, pythonic]
 
     /// The format a release's chat template writes past calls in, or nil where it renders none.
     ///
@@ -84,6 +103,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
     @objc public static func detected(inChatTemplate template: String) -> NFKMLXToolCallFormat? {
         if template.contains("<function=") && template.contains("<parameter=") { return qwenXML }
         if template.contains("<|tool_call>") { return gemma }
+        if template.contains("<start_function_call>") { return functionGemma }
         // gpt-oss writes the address in two pieces, `to=` and then `functions.` with the name.
         if template.contains("<|channel|>") && template.contains("functions.") { return harmony }
         if template.contains("tool▁call▁begin") { return deepSeek }
@@ -126,6 +146,7 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         case .llama: return ["<|python_tag|>"]
         case .nemotron: return ["<TOOLCALL>", "</TOOLCALL>"]
         case .phi: return ["<|tool_call|>", "<|/tool_call|>"]
+        case .functionGemma: return ["<start_function_call>", "<end_function_call>", "<escape>"]
         default: return []
         }
     }
@@ -166,6 +187,8 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
                     ?? call(fromUnreadJSON: trimmed).map { [$0] }
             }
         case .phi: return readPhi(reply)
+        case .functionGemma: return readFunctionGemma(reply)
+        case .pythonic: return readPythonic(reply)
         default: return readHermes(reply)
         }
     }
@@ -311,15 +334,38 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
     }
 
     private func readGemma(_ reply: String) -> (content: String, calls: [Call]) {
-        readSpans(reply, open: "<|tool_call>", close: "<tool_call|>") { body in
-            guard body.hasPrefix("call:"), let brace = body.firstIndex(of: "{") else { return nil }
-            let name = String(body[body.index(body.startIndex, offsetBy: 5)..<brace])
-            var reader = NFKGemmaArgumentReader(String(body[brace...]))
-            guard let arguments = reader.object() else {
-                return [Call(name: name, arguments: NFKJinjaOrderedObject(pairs: []), unreadArguments: String(body[brace...]))]
-            }
-            return [Call(name: name, arguments: arguments)]
+        readSpans(reply, open: "<|tool_call>", close: "<tool_call|>") { Self.gemmaCall($0, quote: "<|\"|>") }
+    }
+
+    private func readFunctionGemma(_ reply: String) -> (content: String, calls: [Call]) {
+        readSpans(reply, open: "<start_function_call>", close: "<end_function_call>") { Self.gemmaCall($0, quote: "<escape>") }
+    }
+
+    /// The call in a Gemma span body, `call:name{…}`, its strings between two `quote` markers.
+    private static func gemmaCall(_ body: String, quote: String) -> [Call]? {
+        guard body.hasPrefix("call:"), let brace = body.firstIndex(of: "{") else { return nil }
+        let name = String(body[body.index(body.startIndex, offsetBy: 5)..<brace])
+        var reader = NFKGemmaArgumentReader(String(body[brace...]), quote: quote)
+        guard let arguments = reader.object() else {
+            return [Call(name: name, arguments: NFKJinjaOrderedObject(pairs: []), unreadArguments: String(body[brace...]))]
         }
+        return [Call(name: name, arguments: arguments)]
+    }
+
+    /// The first bracketed list of calls in the reply, `[name(key=value, …), …]`; the text before it is the
+    /// content. A list that does not read as calls stays in the text.
+    private func readPythonic(_ reply: String) -> (content: String, calls: [Call]) {
+        let characters = Array(reply)
+        var start = 0
+        while let open = characters[start...].firstIndex(of: "[") {
+            var reader = NFKPythonicCallReader(characters, at: open)
+            if let calls = reader.calls(), !calls.isEmpty {
+                let content = String(characters[..<open]) + String(characters[reader.position...])
+                return (content.trimmingCharacters(in: .whitespacesAndNewlines), calls)
+            }
+            start = open + 1
+        }
+        return (reply.trimmingCharacters(in: .whitespacesAndNewlines), [])
     }
 
     /// gpt-oss addresses a call `to=functions.name` in a commentary message whose body, after
@@ -470,9 +516,12 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
 private struct NFKGemmaArgumentReader {
     private let text: [Character]
     private var i = 0
-    private static let quote = Array("<|\"|>")
+    private let quote: [Character]
 
-    init(_ text: String) { self.text = Array(text) }
+    init(_ text: String, quote: String) {
+        self.text = Array(text)
+        self.quote = Array(quote)
+    }
 
     mutating func object() -> NFKJinjaOrderedObject? {
         guard peek() == "{" else { return nil }
@@ -545,18 +594,178 @@ private struct NFKGemmaArgumentReader {
     }
 
     private func startsQuote() -> Bool {
-        i + Self.quote.count <= text.count && Array(text[i..<i + Self.quote.count]) == Self.quote
+        i + quote.count <= text.count && Array(text[i..<i + quote.count]) == quote
     }
 
     private mutating func string() -> String? {
-        i += Self.quote.count
+        i += quote.count
         var out = ""
         while i < text.count {
-            if startsQuote() { i += Self.quote.count; return out }
+            if startsQuote() { i += quote.count; return out }
             out.append(text[i])
             i += 1
         }
         return nil
+    }
+}
+
+/// Reads a Python list of keyword calls, `[name(key=value, …), …]`, from a position in a reply. A value is a
+/// Python or JSON literal: a single- or double-quoted string with backslash escapes, a number, `True`, `False`,
+/// `None`, their JSON spellings, a list, or a dictionary with string keys.
+private struct NFKPythonicCallReader {
+    private let text: [Character]
+    /// Where reading stands: past the closing bracket after ``calls()`` succeeds.
+    private(set) var position: Int
+
+    init(_ text: [Character], at position: Int) {
+        self.text = text
+        self.position = position
+    }
+
+    /// The calls the list holds, or nil where the text at the position is not such a list.
+    mutating func calls() -> [NFKMLXToolCallFormat.Call]? {
+        guard peek() == "[" else { return nil }
+        position += 1
+        var calls: [NFKMLXToolCallFormat.Call] = []
+        skipSpace()
+        while position < text.count {
+            guard let call = call() else { return nil }
+            calls.append(call)
+            skipSpace()
+            if peek() == "," { position += 1; skipSpace(); continue }
+            if peek() == "]" { position += 1; return calls }
+            return nil
+        }
+        return nil
+    }
+
+    private mutating func call() -> NFKMLXToolCallFormat.Call? {
+        var name = ""
+        while position < text.count, text[position].isLetter || text[position].isNumber || "_.-".contains(text[position]) {
+            name.append(text[position])
+            position += 1
+        }
+        guard !name.isEmpty, let first = name.first, first.isLetter || first == "_" else { return nil }
+        skipSpace()
+        guard peek() == "(" else { return nil }
+        position += 1
+        var pairs: [(String, Any)] = []
+        skipSpace()
+        if peek() == ")" {
+            position += 1
+            return NFKMLXToolCallFormat.Call(name: name, arguments: NFKJinjaOrderedObject(pairs: pairs))
+        }
+        while position < text.count {
+            skipSpace()
+            var key = ""
+            while position < text.count, text[position].isLetter || text[position].isNumber || text[position] == "_" {
+                key.append(text[position])
+                position += 1
+            }
+            skipSpace()
+            guard !key.isEmpty, peek() == "=" else { return nil }
+            position += 1
+            guard let member = value() else { return nil }
+            pairs.append((key, member))
+            skipSpace()
+            if peek() == "," { position += 1; continue }
+            if peek() == ")" {
+                position += 1
+                return NFKMLXToolCallFormat.Call(name: name, arguments: NFKJinjaOrderedObject(pairs: pairs))
+            }
+            return nil
+        }
+        return nil
+    }
+
+    private mutating func value() -> Any? {
+        skipSpace()
+        switch peek() {
+        case "\"", "'": return string()
+        case "[":
+            position += 1
+            var items: [Any] = []
+            skipSpace()
+            if peek() == "]" { position += 1; return items }
+            while position < text.count {
+                guard let item = value() else { return nil }
+                items.append(item)
+                skipSpace()
+                if peek() == "," { position += 1; skipSpace(); if peek() == "]" { position += 1; return items }; continue }
+                if peek() == "]" { position += 1; return items }
+                return nil
+            }
+            return nil
+        case "{":
+            position += 1
+            var pairs: [(String, Any)] = []
+            skipSpace()
+            if peek() == "}" { position += 1; return NFKJinjaOrderedObject(pairs: pairs) }
+            while position < text.count {
+                skipSpace()
+                guard let key = value() as? String else { return nil }
+                skipSpace()
+                guard peek() == ":" else { return nil }
+                position += 1
+                guard let member = value() else { return nil }
+                pairs.append((key, member))
+                skipSpace()
+                if peek() == "," { position += 1; continue }
+                if peek() == "}" { position += 1; return NFKJinjaOrderedObject(pairs: pairs) }
+                return nil
+            }
+            return nil
+        default:
+            var token = ""
+            while position < text.count, text[position].isLetter || text[position].isNumber || "+-._".contains(text[position]) {
+                token.append(text[position])
+                position += 1
+            }
+            switch token {
+            case "True", "true": return NSNumber(value: true)
+            case "False", "false": return NSNumber(value: false)
+            case "None", "null": return NSNull()
+            default:
+                if let integer = Int(token) { return NSNumber(value: integer) }
+                if let double = Double(token) { return NSNumber(value: double) }
+                return nil
+            }
+        }
+    }
+
+    private mutating func string() -> String? {
+        guard let quote = peek() else { return nil }
+        position += 1
+        var out = ""
+        while position < text.count {
+            let character = text[position]
+            position += 1
+            if character == quote { return out }
+            if character == "\\", position < text.count {
+                let escaped = text[position]
+                position += 1
+                switch escaped {
+                case "n": out.append("\n")
+                case "t": out.append("\t")
+                case "r": out.append("\r")
+                case "u" where position + 4 <= text.count:
+                    if let scalar = UInt32(String(text[position ..< position + 4]), radix: 16).flatMap(Unicode.Scalar.init) {
+                        out.unicodeScalars.append(scalar)
+                        position += 4
+                    }
+                default: out.append(escaped)
+                }
+                continue
+            }
+            out.append(character)
+        }
+        return nil
+    }
+
+    private func peek() -> Character? { position < text.count ? text[position] : nil }
+
+    private mutating func skipSpace() {
+        while position < text.count, text[position].isWhitespace { position += 1 }
     }
 }
 

@@ -30,7 +30,7 @@ enum NFKMLXCatalogLanguage {
     static var entries: [NFKMLXCatalogEntry] {
         languageReleases.map(languageEntry) + [ggufEntry]
             + hybridSizes.map(hybridEntry) + [qwen4ExpEntry] + graniteEntries + [nemotronEntry, nemotron3NanoEntry, mambaEntry]
-            + gemma3Releases.map(gemma3Entry) + gemma3nReleases.map(gemma3nEntry) + (gemma4Releases + medGemma2Releases).map(gemma4Entry)
+            + gemma3Releases.map(gemma3Entry) + [shieldGemma2Entry] + NFKMLXT5Gemma2.releases.map(t5Gemma2Entry) + gemma3nReleases.map(gemma3nEntry) + (gemma4Releases + medGemma2Releases).map(gemma4Entry)
             + [gemma4MultimodalEntry]
             + deepSeekReleases.map(deepSeekEntry)
             + ([.medium] + SmolVLMSize.added).map(smolVLMEntry) + qwen3VLReleases.map(qwen3VLEntry)
@@ -62,6 +62,14 @@ enum NFKMLXCatalogLanguage {
         for release in gemma3Releases {
             NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
                 try NFKMLXGemma3.backend(directoryURL: $0, precision: .float32, residency: .automatic)
+            }
+        }
+        NFKMLXGenerationBackend.registerDirectoryModel(NFKMLXShieldGemma2.modelName) {
+            try NFKMLXShieldGemma2Backend.backend(directoryURL: $0)
+        }
+        for release in NFKMLXT5Gemma2.releases {
+            NFKMLXGenerationBackend.registerDirectoryModel(release.name) {
+                try NFKMLXT5Gemma2.backend(directoryURL: $0, precision: .checkpoint, identifier: release.name)
             }
         }
         for size in hybridSizes where size.name != NFKMLXHybridLanguage.modelName {
@@ -210,15 +218,32 @@ extension NFKMLXCatalogLanguage {
     }
 
     /// The Gemma 3 releases, by size.
+    /// The Gemma 3 sizes: the registry suffix, the title, and whether the release carries a vision tower.
+    private static let gemma3Sizes = [("270m", "270M", false), ("1b", "1B", false), ("4b", "4B", true), ("12b", "12B", true),
+                                      ("27b", "27B", true)]
+
+    /// The Gemma 3 releases by size: the instruction-tuned ones, the pretrained ones, the instruction-tuned
+    /// quantization-aware-trained ones (released unquantized), and FunctionGemma. The shards are bfloat16.
     fileprivate static var gemma3Releases: [NFKMLXLanguageRelease] {
-        [("270m", "270M", false), ("1b", "1B", false), ("4b", "4B", true), ("12b", "12B", true), ("27b", "27B", true)]
-            .map { size, title, vision in
-                // The gated releases are not measured. Their shards are bfloat16.
-                NFKMLXLanguageRelease(name: "gemma-3-\(size)-it", displayName: "Gemma 3 \(title) IT",
-                                      repository: "google/gemma-3-\(size)-it", family: "gemma3", readsImages: vision,
-                                      modelTypes: [vision ? "gemma3" : "gemma3_text"],
-                                      storedPrecision: NFKModelPrecisionBFloat16)
-            }
+        func release(_ name: String, _ title: String, _ repository: String, vision: Bool) -> NFKMLXLanguageRelease {
+            NFKMLXLanguageRelease(name: name, displayName: title, repository: repository, family: "gemma3",
+                                  readsImages: vision, modelTypes: [vision ? "gemma3" : "gemma3_text"],
+                                  storedPrecision: NFKModelPrecisionBFloat16)
+        }
+        let instructed = gemma3Sizes.map { size, title, vision in
+            release("gemma-3-\(size)-it", "Gemma 3 \(title) IT", "google/gemma-3-\(size)-it", vision: vision)
+        }
+        // The 270M's pretrained repository carries no -pt suffix.
+        let pretrained = gemma3Sizes.map { size, title, vision in
+            release("gemma-3-\(size)-pt", "Gemma 3 \(title) PT", "google/gemma-3-\(size)" + (size == "270m" ? "" : "-pt"),
+                    vision: vision)
+        }
+        let quantizationAware = gemma3Sizes.map { size, title, vision in
+            release("gemma-3-\(size)-it-qat", "Gemma 3 \(title) IT QAT", "google/gemma-3-\(size)-it-qat-q4_0-unquantized",
+                    vision: vision)
+        }
+        return instructed + pretrained + quantizationAware
+            + [release("functiongemma-270m-it", "FunctionGemma 270M IT", "google/functiongemma-270m-it", vision: false)]
     }
 
     /// The Gemma 3n releases, by size.
@@ -494,7 +519,8 @@ extension NFKMLXCatalogLanguage {
             return healthAIDeveloperFoundationsTerms
         }
         if repository.hasPrefix("google/gemma-3") || repository.hasPrefix("google/translategemma")
-            || repository == "google/embeddinggemma-300m" {
+            || repository == "google/embeddinggemma-300m" || repository.hasPrefix("google/functiongemma")
+            || repository.hasPrefix("google/shieldgemma") || repository.hasPrefix("google/t5gemma-2") {
             return gemmaTerms
         }
         if repository.hasPrefix("facebook/nllb-200") {
@@ -980,20 +1006,52 @@ extension NFKMLXCatalogLanguage {
 
 extension NFKMLXCatalogLanguage {
 
+    /// The images a multimodal Gemma 3 reads: one under `NFKInputImage`, more under `NFKInputImages`.
+    fileprivate static var gemma3ImageInputs: [NFKModelPort] {
+        [imageInput(help: "An image the reply is about."),
+         .input(NFKInputImages, title: "Images",
+                help: "Further images, after the first, each placed where the text spells <start_of_image> or before "
+                    + "the text of its turn.")]
+    }
+
+    /// The options ``NFKMLXGemma3Backend`` reads, the loop keys aside: the catalog lists no loop option until a
+    /// Gemma 3 release has a measured core of its own. Gemma 3 has no reasoning, so its keys are left out.
+    fileprivate static func gemma3Options(readsImages: Bool) -> [NFKModelOption] {
+        let reasoningKeys: Set<String> = [NFKParameterReasoningEffort, NFKMLXGenerationParameterKey.reasoningFormat]
+        let decoder = languageOptions(sampling: gemmaSampling, callsTools: true).filter { !reasoningKeys.contains($0.key) }
+        guard readsImages else { return decoder }
+        return decoder + [.option(NFKMLXGenerationParameterKey.panAndScan, kind: NFKModelOptionKindBoolean,
+                                  title: "Pan and scan",
+                                  help: "Also reads each image much wider than tall, or taller than wide, as up to four "
+                                      + "crops beside the whole image.",
+                                  defaultValue: false)]
+    }
+
+    /// What sets a Gemma 3 release apart from the instruction-tuned one of its size, for its summary.
+    private static func gemma3Kind(_ release: NFKMLXLanguageRelease) -> String {
+        if release.name.hasPrefix("functiongemma") {
+            return " FunctionGemma is tuned to call functions, in its own call tokens."
+        }
+        if release.name.hasSuffix("-pt") {
+            return " Pretrained, without instruction tuning: it continues a raw prompt."
+        }
+        if release.name.hasSuffix("-qat") {
+            return " Trained to keep its quality at 4-bit weights (Q4_0); the release holds the unquantized weights, "
+                + "which the weight-quantization load option quantizes."
+        }
+        return ""
+    }
+
     fileprivate static func gemma3Entry(_ release: NFKMLXLanguageRelease) -> NFKMLXCatalogEntry {
-        let towerHelp = release.readsImages
-            ? "An image the reply is about."
-            : "An image, which this release refuses: it carries no vision tower."
         var entry = NFKMLXCatalogEntry(
             identifier: release.name, displayName: release.displayName, family: release.family,
             summary: "\(release.displayName), a Gemma 3 decoder with a hybrid sliding-window cache"
-                + (release.readsImages ? " and a SigLIP vision tower." : "."),
+                + (release.readsImages ? " and a SigLIP vision tower." : ".") + gemma3Kind(release),
             registryName: release.name,
             tasks: [NFKModelTaskTextGeneration] + (release.readsImages ? [NFKModelTaskVisionQuestionAnswering] : []),
-            inputs: [promptInput, messagesInput, imageInput(help: towerHelp)],
-            outputs: [textOutput, usageOutput, finishReasonOutput],
-            parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(), conversationKeyOption(),
-                                                          draftTokensOption()],
+            inputs: [promptInput, messagesInput] + (release.readsImages ? gemma3ImageInputs : []),
+            outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
+            parameters: gemma3Options(readsImages: release.readsImages),
             variants: [variant(release, files: releaseFiles(required: NFKMLXGemma3.requiredFiles,
                                                             optional: NFKMLXGemma3.optionalFiles,
                                                             weights: NFKMLXGemma3.weightFiles))],
@@ -1003,6 +1061,71 @@ extension NFKMLXCatalogLanguage {
         if release.readsImages {
             entry.outputTokenLimit = 131_072
         }
+        return entry
+    }
+
+    fileprivate static var shieldGemma2Entry: NFKMLXCatalogEntry {
+        let repository = "google/shieldgemma-2-4b-it"
+        return NFKMLXCatalogEntry(
+            identifier: NFKMLXShieldGemma2.modelName, displayName: "ShieldGemma 2 4B", family: "shieldgemma2",
+            summary: "ShieldGemma 2, Gemma 3 4B judging whether an image violates each of a set of written safety "
+                + "policies: dangerous content, sexually explicit content, and violence by default.",
+            registryName: NFKMLXShieldGemma2.modelName, tasks: [NFKModelTaskClassification],
+            inputs: [imageInput(required: true, help: "The image to judge.")],
+            outputs: [.output(NFKOutputClassifications, title: "Verdicts",
+                              help: "One per policy, labeled by its name, the confidence the probability the image "
+                                  + "violates it, most confident first."),
+                      .output(NFKOutputStructured, title: "Verdict",
+                              help: "flagged, and per policy its name, whether it is violated, the Yes and No "
+                                  + "probabilities, and their logits.")],
+            parameters: [
+                .option(NFKMLXShieldGemmaParameterKey.policies, kind: NFKModelOptionKindTextList, title: "Policies",
+                        help: "The policies to judge, by name. Without it every defined policy is judged."),
+                .option(NFKMLXShieldGemmaParameterKey.customPolicies, kind: NFKModelOptionKindJSON, title: "Custom policies",
+                        help: "Policy names mapped to their texts, beside the release's own. A release name takes the given text."),
+            ],
+            variants: [variant(NFKMLXLanguageRelease(name: NFKMLXShieldGemma2.modelName, displayName: "ShieldGemma 2 4B",
+                                                     repository: repository, family: "shieldgemma2",
+                                                     modelTypes: ["shieldgemma2"],
+                                                     storedPrecision: NFKModelPrecisionBFloat16),
+                               files: releaseFiles(required: NFKMLXShieldGemma2Backend.requiredFiles,
+                                                   optional: NFKMLXShieldGemma2Backend.optionalFiles,
+                                                   weights: NFKMLXGemma3.weightFiles))],
+            license: license(repository), modelTypes: ["shieldgemma2"])
+    }
+
+    fileprivate static func t5Gemma2Entry(_ release: (name: String, displayName: String, repository: String,
+                                                      contextLength: Int)) -> NFKMLXCatalogEntry {
+        var entry = NFKMLXCatalogEntry(
+            identifier: release.name, displayName: release.displayName, family: "t5gemma2",
+            summary: "\(release.displayName), a pretrained encoder-decoder from Gemma 3 blocks: the encoder reads the "
+                + "prompt and its images, and the decoder writes the continuation.",
+            registryName: release.name, tasks: [NFKModelTaskTextGeneration, NFKModelTaskVisionQuestionAnswering],
+            inputs: [promptInput, imageInput(help: "An image the encoder reads, placed where the prompt spells "
+                                                + "<start_of_image>, or before the text."),
+                     .input(NFKInputImages, title: "Images", help: "Several images, each in its turn.")],
+            outputs: [textOutput, usageOutput, finishReasonOutput],
+            parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(),
+                .option(NFKMLXGenerationParameterKey.cacheQuantizationBits, kind: NFKModelOptionKindChoice,
+                        title: "Cache bits", help: "Stores the decoder's key-value cache quantized to this bit width. "
+                            + "Without it the cache stays in full precision.",
+                        choices: NFKMLXLoadProfile.bitWidths.map { ($0, "\($0)-bit") }, group: "Cache"),
+                .option(NFKMLXGenerationParameterKey.cacheQuantizationGroupSize, kind: NFKModelOptionKindChoice,
+                        title: "Cache group size", help: "The quantized cache's group size, which divides the head dimension.",
+                        defaultValue: 64, choices: NFKMLXKeyValueCache.Quantization.supportedGroupSizes.map { ($0, "\($0)") },
+                        group: "Cache"),
+                .option(NFKMLXGenerationParameterKey.cacheQuantizationPerChannelKeys, kind: NFKModelOptionKindBoolean,
+                        title: "Per-channel keys", help: "Groups each key channel along the sequence in the quantized cache.",
+                        defaultValue: true, group: "Cache")],
+            variants: [variant(NFKMLXLanguageRelease(name: release.name, displayName: release.displayName,
+                                                     repository: release.repository, family: "t5gemma2",
+                                                     modelTypes: [NFKMLXT5Gemma2.modelType],
+                                                     storedPrecision: NFKModelPrecisionBFloat16),
+                               files: releaseFiles(required: NFKMLXT5Gemma2.requiredFiles,
+                                                   optional: NFKMLXT5Gemma2.optionalFiles,
+                                                   weights: NFKMLXT5Gemma2.weightFiles))],
+            license: license(release.repository), modelTypes: [NFKMLXT5Gemma2.modelType])
+        entry.outputTokenLimit = release.contextLength
         return entry
     }
 

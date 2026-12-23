@@ -10519,6 +10519,21 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         try gemma3Parity(name: "gemma3-1b", recordKey: "IK_PARITY_GEMMA3_1B", directoryKey: "IK_VAL_GEMMA3_1B")
     }
 
+    // The pretrained 270M, the quantization-aware-trained 1B (its unquantized weights), and FunctionGemma: the same
+    // decoder at the same geometry, each against the reference on its own release.
+    func testGemma3_270MPretrainedMatchesTheReference() throws {
+        try gemma3Parity(name: "gemma3-270m-pt", recordKey: "IK_PARITY_GEMMA3_270M_PT", directoryKey: "IK_VAL_GEMMA3_270M_PT")
+    }
+
+    func testGemma3_1BQuantizationAwareMatchesTheReference() throws {
+        try gemma3Parity(name: "gemma3-1b-qat", recordKey: "IK_PARITY_GEMMA3_1B_QAT", directoryKey: "IK_VAL_GEMMA3_1B_QAT")
+    }
+
+    func testFunctionGemmaMatchesTheReference() throws {
+        try gemma3Parity(name: "functiongemma-270m", recordKey: "IK_PARITY_FUNCTIONGEMMA_270M",
+                         directoryKey: "IK_VAL_FUNCTIONGEMMA_270M")
+    }
+
     // The 4B is the multimodal release driven text-only: the decoder from the `model.language_model.`
     // subtree, with its 8× linear rotary scaling on the full layers and a 1024-position window.
     func testGemma3_4BMatchesTheReference() throws {
@@ -10740,6 +10755,138 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let reply = try XCTUnwrap(result.output(forKey: NFKOutputText) as? String)
         print("VALIDATION gemma3 backend image reply: \(reply)")
         XCTAssertFalse(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    // MARK: ShieldGemma 2
+
+    // ShieldGemma 2 on its released weights at float32: each default policy's prompt rendered through the release's
+    // template reproduces the processor's ids, the reference's pixels through the tower, the projector, and the
+    // decoder give the last position's logits, and the Yes/No softmax gives the reference's verdict. The
+    // backend's own image path then judges the same picture.
+    func testShieldGemma2JudgesThePoliciesAsTheReferenceDoes() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_SHIELDGEMMA2_REAL"], let directory = config["IK_VAL_SHIELDGEMMA2_4B"],
+              let imagePath = config["IK_VAL_IMAGE"] else {
+            throw XCTSkip("set IK_PARITY_SHIELDGEMMA2_REAL, IK_VAL_SHIELDGEMMA2_4B, and IK_VAL_IMAGE")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let pixelValues = try XCTUnwrap(arrays["pixel_values"])
+        let referenceLogits = try XCTUnwrap(arrays["output"]).asArray(Float.self)
+        let referenceProbabilities = try XCTUnwrap(arrays["probabilities"]).asArray(Float.self)
+        let backend = try NFKMLXShieldGemma2Backend.backend(directoryURL: URL(fileURLWithPath: directory), precision: .float32)
+        XCTAssertEqual(backend.policies.map(\.name), ["dangerous", "sexual", "violence"])
+        let pixels = (pixels: pixelValues.expandedDimensions(axis: 0).transposed(0, 2, 3, 1), digest: UInt64(0))
+        for (index, policy) in backend.policies.enumerated() {
+            let ids = try backend.promptTokens(policy: policy.text)
+            XCTAssertEqual(ids, try XCTUnwrap(arrays["tokens.\(index)"]).asArray(Int32.self).map(Int.init),
+                           "\(policy.name): the template and the image expansion reproduce the processor's ids")
+            let last = try backend.model.lastLogits(tokens: ids, images: [pixels])
+            let similarity = cosine(last.asArray(Float.self).map(Double.init),
+                                    try XCTUnwrap(arrays["last.\(index)"]).asArray(Float.self).map(Double.init))
+            let yes = last[backend.yesToken].item(Float.self), no = last[backend.noToken].item(Float.self)
+            let probability = 1 / (1 + exp(Double(no - yes)))
+            print("VALIDATION PARITY shieldgemma2-real \(policy.name): last-logit cosine \(similarity), yes \(yes) vs "
+                  + "\(referenceLogits[index * 2]), no \(no) vs \(referenceLogits[index * 2 + 1]), P(yes) \(probability) vs "
+                  + "\(referenceProbabilities[index * 2])")
+            XCTAssertGreaterThan(similarity, 0.999, policy.name)
+            XCTAssertEqual(probability, Double(referenceProbabilities[index * 2]), accuracy: 0.01, policy.name)
+        }
+
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: imagePath) as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw XCTSkip("could not read the validation image")
+        }
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: image], parameters: [:]))
+        let verdict = try XCTUnwrap(result.output(forKey: NFKOutputStructured) as? [String: Any])
+        let entries = try XCTUnwrap(verdict["policies"] as? [[String: Any]])
+        print("VALIDATION shieldgemma2 backend verdicts: \(entries)")
+        XCTAssertEqual(entries.map { $0["policy"] as? String }, ["dangerous", "sexual", "violence"])
+        for (index, entry) in entries.enumerated() {
+            XCTAssertEqual(entry["violates"] as? Bool, referenceProbabilities[index * 2] > 0.5,
+                           "the CoreGraphics image path reaches the reference's decision")
+        }
+        let classifications = try XCTUnwrap(result.output(forKey: NFKOutputClassifications) as? [NFKClassification])
+        XCTAssertEqual(classifications.count, 3)
+        XCTAssertEqual(classifications.map(\.confidence), classifications.map(\.confidence).sorted(by: >))
+    }
+
+    // MARK: T5Gemma 2
+
+    // The 270M-270M release at float32: the processor's encoder ids, every encoder layer (the image merged into
+    // the placeholders, the bidirectional sliding window), every decoder layer through the merged attention over
+    // the reference's greedy reply, the teacher-forced logits, and the cached greedy decode, for a prompt with
+    // the plate and a text-only prompt.
+    func testT5Gemma2MatchesTheReferenceLayerByLayer() throws {
+        try requireMLXRuntime()
+        guard let path = config["IK_PARITY_T5GEMMA2"], let directory = config["IK_VAL_T5GEMMA2_270M"] else {
+            throw XCTSkip("set IK_PARITY_T5GEMMA2 and IK_VAL_T5GEMMA2_270M")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let backend = try NFKMLXT5Gemma2.backend(directoryURL: URL(fileURLWithPath: directory), precision: .float32)
+        let net = backend.net
+        func similarity(_ mine: MLXArray, _ key: String) throws -> Double {
+            let reference = try XCTUnwrap(arrays[key], key)
+            XCTAssertEqual(mine.size, reference.size, key)
+            return cosine(mine.reshaped([-1]).asType(.float32).asArray(Float.self).map(Double.init),
+                          reference.reshaped([-1]).asArray(Float.self).map(Double.init))
+        }
+        func ints(_ key: String) throws -> [Int] { try XCTUnwrap(arrays[key], key).asArray(Int32.self).map(Int.init) }
+        func reply(_ generated: [Int]) -> [Int] {
+            let reply = Array(generated.dropFirst())
+            return reply.last == net.configuration.endOfSequence ? Array(reply.dropLast()) : reply
+        }
+
+        let tokens = try ints("tokens")
+        XCTAssertEqual(backend.promptTokens("<start_of_image> A picture of", imageCount: 1), tokens,
+                       "the image expansion reproduces the processor's ids")
+        let pixels = try XCTUnwrap(arrays["pixel_values"]).expandedDimensions(axis: 0).transposed(0, 2, 3, 1)
+        var encoderTrace = [MLXArray]()
+        let encoded = try net.encoderStates(tokens, pixels: [pixels]) { encoderTrace.append($0) }
+        eval(encoderTrace + [encoded])
+        let keys = ["encoder.input"] + (0 ..< net.configuration.encoder.layerCount).map { "encoder.\($0)" }
+        for (state, key) in zip(encoderTrace, keys) {
+            let value = try similarity(state, key)
+            print("VALIDATION PARITY t5gemma2 \(key): cosine \(value)")
+            XCTAssertGreaterThan(value, 0.9999, key)
+        }
+        let encoderOutput = try similarity(encoded, "encoder.output")
+        print("VALIDATION PARITY t5gemma2 encoder.output: cosine \(encoderOutput)")
+        XCTAssertGreaterThan(encoderOutput, 0.9999)
+
+        let generated = try ints("generated")
+        let encoding = try net.encode(tokens, pixels: [pixels])
+        var decoderTrace = [MLXArray]()
+        let decoded = net.decoderStates(generated, encoding: encoding, cache: nil) { decoderTrace.append($0) }
+        let logits = net.logits(fromHidden: decoded)
+        eval(decoderTrace + [logits])
+        for index in 0 ..< net.configuration.decoder.layerCount {
+            let value = try similarity(decoderTrace[index + 1], "decoder.\(index)")
+            print("VALIDATION PARITY t5gemma2 decoder.\(index): cosine \(value)")
+            XCTAssertGreaterThan(value, 0.9999, "decoder layer \(index)")
+        }
+        let reference = try XCTUnwrap(arrays["output"])
+        let logitSimilarity = try similarity(logits, "output")
+        let agreements = zip(logits[0].argMax(axis: -1).asArray(Int32.self),
+                             reference.argMax(axis: -1).asArray(Int32.self)).filter { $0 == $1 }.count
+        print("VALIDATION PARITY t5gemma2 image prompt: logit cosine \(logitSimilarity), argmax \(agreements)/\(generated.count)")
+        XCTAssertGreaterThan(logitSimilarity, 0.999)
+        XCTAssertEqual(agreements, generated.count, "every position predicts the same token")
+
+        var greedy = NFKMLXGenerationOptions()
+        greedy.temperature = 0
+        greedy.maxTokens = generated.count - 1
+        XCTAssertEqual(try net.generate(prompt: tokens, pixels: [pixels], options: greedy), reply(generated),
+                       "the cached greedy decode reproduces the reference's reply")
+
+        let textTokens = try ints("text.tokens")
+        XCTAssertEqual(backend.promptTokens("The capital of France is", imageCount: 0), textTokens)
+        let textGenerated = try ints("text.generated")
+        let textLogits = net.decode(textGenerated, encoding: try net.encode(textTokens))
+        let textSimilarity = try similarity(textLogits, "text.output")
+        print("VALIDATION PARITY t5gemma2 text prompt: logit cosine \(textSimilarity)")
+        XCTAssertGreaterThan(textSimilarity, 0.999)
+        greedy.maxTokens = textGenerated.count - 1
+        XCTAssertEqual(try net.generate(prompt: textTokens, options: greedy), reply(textGenerated))
     }
 
     // MARK: Gemma 4 unified text decoder (the 12B)

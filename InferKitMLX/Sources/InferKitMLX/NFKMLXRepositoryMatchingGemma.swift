@@ -28,6 +28,47 @@ extension NFKMLXFamilyJudge {
             return Reading()
         })
 
+    /// ShieldGemma 2 (`shieldgemma2`): a Gemma 3 with a SigLIP vision tower under the `shieldgemma2` wrapper, read by
+    /// `NFKMLXGemma3Language.configuration(fromJSON:wrappers:)`.
+    static let shieldGemma2: NFKMLXFamilyJudge = NFKMLXFamilyJudge(
+        reads: { $0.family == "shieldgemma2" },
+        verify: { repository, template in
+            let configuration = repository.configuration
+            try verifyGemmaRepository(repository)
+            _ = try NFKMLXRepositoryJudgment.reading(repository, template: template) {
+                try NFKMLXGemma3Language.configuration(fromJSON: configuration, wrappers: [NFKMLXShieldGemma2.modelType])
+            }
+            guard configuration["vision_config"] != nil else {
+                throw NFKMLXRepositoryJudgment.refusal(.unsupportedConfiguration,
+                    "\(repository.repository) carries no vision tower, which ShieldGemma 2 judges with")
+            }
+            try verifyTower(configuration["vision_config"], of: repository, modelType: "siglip_vision_model")
+            return Reading()
+        })
+
+    /// T5Gemma 2 (`t5gemma2`): a Gemma 3 encoder and decoder with a SigLIP tower on the encoder, read by
+    /// `NFKMLXT5Gemma2.configuration(fromJSON:)`.
+    static let t5Gemma2: NFKMLXFamilyJudge = NFKMLXFamilyJudge(
+        reads: { $0.family == "t5gemma2" },
+        verify: { repository, template in
+            let configuration = repository.configuration
+            try verifyGemmaRepository(repository)
+            _ = try NFKMLXRepositoryJudgment.reading(repository, template: template) {
+                try NFKMLXT5Gemma2.configuration(fromJSON: configuration)
+            }
+            let encoder = configuration["encoder"] as? [String: Any]
+            for stack in [encoder?["text_config"], configuration["decoder"]].compactMap({ $0 as? [String: Any] }) {
+                try NFKMLXRepositoryJudgment.verifyFixedFields(of: stack, repository: repository.repository,
+                    ["hidden_activation": "gelu_pytorch_tanh", "attention_bias": false])
+                if (stack["tie_word_embeddings"] as? NSNumber)?.boolValue == false {
+                    throw NFKMLXRepositoryJudgment.refusal(.unsupportedConfiguration,
+                        "\(repository.repository) unties a stack from the shared embedding, which the loader ties")
+                }
+            }
+            try verifyTower(encoder?["vision_config"], of: repository, modelType: "siglip_vision_model")
+            return Reading()
+        })
+
     /// Gemma 3n (`gemma3n`), read by `NFKMLXGemma3nLanguage.configuration(fromJSON:)` and its audio
     /// encoder's reader. The vision tower is built at the released MobileNet-V5 geometry, so another
     /// tower is refused.

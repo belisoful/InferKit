@@ -502,7 +502,7 @@ let gemma = try NFKMLXGemmaLanguage.configuration(fromHuggingFace: configURL)   
 gemma.isMixtureOfExperts                 // true for the 26B-A4B, false for the dense E-series
 ```
 
-**Gemma 3.** `NFKMLXGemma3` runs the Gemma 3 releases (270M, 1B, 4B) from their directories: the
+**Gemma 3.** `NFKMLXGemma3` runs the Gemma 3 releases (270M to 27B, instruction-tuned, pretrained, and quantization-aware, and FunctionGemma) from their directories: the
 decoder generates through a hybrid key-value cache (the full-attention layers keep everything, the
 sliding-window layers keep the window), a message list is rendered through the release's own chat
 template, a submitted job streams each token, and the multimodal 4B takes an image beside the text.
@@ -524,6 +524,48 @@ NFKInferenceRequest *request =
                                 parameters:@{ NFKParameterMaxTokens: @64 }
                             outputModality:NFKModalityText];
 NSString *answer = [backend runInferenceForRequest:request error:&error].text;
+```
+
+**ShieldGemma 2.** `NFKMLXShieldGemma2` judges an image against written safety policies through Gemma 3
+4B: the release's three by default, a subset by name, or a consumer's own text. Each verdict is the
+probability the image violates its policy.
+
+```swift
+let shield = try NFKMLXShieldGemma2Backend.backend(directoryURL: releaseDirectory)   // google/shieldgemma-2-4b-it
+let request = NFKInferenceRequest(inputs: [NFKInputImage: cgImage],
+                                  parameters: [NFKMLXShieldGemmaParameterKey.policies: ["violence"]])
+let verdicts = try shield.runInference(for: request).output(forKey: NFKOutputClassifications) as? [NFKClassification]
+```
+
+```objc
+id<NFKInferenceBackend> shield = [NFKMLXShieldGemma2 backendWithDirectoryURL:releaseDirectory error:&error];
+NFKInferenceRequest *judged =
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)cgImage }
+                                parameters:@{ NFKMLXShieldGemmaParameterKey.customPolicies:
+                                                  @{ @"weapons": @"The image shall not show a weapon." } }
+                            outputModality:NFKModalityText];
+NSArray<NFKClassification *> *verdicts =
+    [[shield runInferenceForRequest:judged error:&error] outputForKey:NFKOutputClassifications];
+```
+
+**T5Gemma 2.** `NFKMLXT5Gemma2` runs Gemma 3's encoder-decoder: the encoder reads the prompt and any
+images, and the decoder writes the continuation. The releases are pretrained, so the prompt is text to
+continue, not a chat.
+
+```swift
+let t5gemma = try NFKMLXT5Gemma2.backend(directoryURL: releaseDirectory)         // google/t5gemma-2-270m-270m
+let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "<start_of_image> A photograph of", NFKInputImage: cgImage],
+                                  parameters: [NFKParameterMaxTokens: 24, NFKParameterTemperature: 0])
+let caption = try t5gemma.runInference(for: request).text
+```
+
+```objc
+id<NFKInferenceBackend> t5gemma = [NFKMLXT5Gemma2 backendWithDirectoryURL:releaseDirectory error:&error];
+NFKInferenceRequest *continued =
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"The capital of France is" }
+                                parameters:@{ NFKParameterMaxTokens: @12 }
+                            outputModality:NFKModalityText];
+NSString *continuation = [t5gemma runInferenceForRequest:continued error:&error].text;
 ```
 
 **Streaming a dense decoder larger than the working set.** A dense decoder computes every layer on
@@ -5579,6 +5621,10 @@ let hybrid   = try NFKMLXHybridLanguage.backend(directoryURL: qwen35Dir)        
 let gemma4mm = NFKMLXGemma4ConditionalGeneration(decoder: gemmaDecoder, visionTower: visionTower,
                                                  visionEmbedder: visionEmbedder, imageTokenId: 258_880,
                                                  audioTokenId: 258_881, padTokenId: 0)  // generate(promptTokens:image:waveform:) splices soft tokens at the placeholders
+
+// The Gemma 3 family beside the decoder (release directories, Swift and Objective-C)
+let shield  = try NFKMLXShieldGemma2Backend.backend(directoryURL: shieldDir)   // "shieldgemma-2-4b"; an image → NFKOutputClassifications, one verdict per policy
+let t5gemma = try NFKMLXT5Gemma2.backend(directoryURL: t5gemmaDir)              // "t5gemma-2-270m-270m"; a prompt and images → NFKOutputText through the encoder-decoder
 
 // Text → image, text → video, and audio-video DiTs (release directories, Swift and Objective-C)
 let zImage   = try NFKMLXZImageGenerator.generator(directoryURL: zImageDir, residency: .automatic)    // "z-image"; image(forPrompt:width:height:seed:)

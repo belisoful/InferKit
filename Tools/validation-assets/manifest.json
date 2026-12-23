@@ -4822,6 +4822,167 @@
       "note": "Gemma 3 4B instruct (gemma3, multimodal, 8.6 GB bf16 sharded; ~17 GB at float32). Gemma3ForConditionalGeneration: a SigLIP so400m vision tower (hidden 1152, 27 layers, 16 heads, patch 14 at 896 -> 4096 patches) under vision_tower.vision_model., a multi_modal_projector (4x4 average pool to 256 soft tokens, a (1+w) RMS norm, one [1152, 2560] matrix), and the decoder under language_model.model. (34 layers, hidden 2560, 8 heads over 4 KV heads, window 1024, the global layers' rope stretched by linear factor 8, vocab 262208). The released file is in the transformers 4.x key layout; a 5.x-written one nests the same under model.*, and the loader reads both. Three records: gemma3 (text-only logits + continuation), gemma3_vision_real (the plate through the release's own image processor, then the tower and projector loaded selectively: patch embeddings, layer 0, the tower output, the 256 soft tokens), and gemma3_conditional_real (the processor's chat prompt with the image expanded to \\n\\n<start_of_image> + 256 soft tokens + <end_of_image>\\n\\n, the argmax at every fused position, the last-16 logits, every hidden state, the greedy continuation). Both image records use --image inputs/subject384.jpg --size 384."
     },
     {
+      "key": "FUNCTIONGEMMA_270M",
+      "repo": "google/functiongemma-270m-it",
+      "directory": "functiongemma-270m-it",
+      "files": [
+        "added_tokens.json",
+        "chat_template.jinja",
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer.model",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_FUNCTIONGEMMA_270M": "",
+        "IK_PARITY_FUNCTIONGEMMA_270M": "records/functiongemma_270m.safetensors"
+      },
+      "note": "FunctionGemma 270M instruct (gemma3_text, 536 MB bf16): the Gemma 3 270M decoder tuned to call functions in its own tokens (<start_function_declaration>, <start_function_call>call:name{key:<escape>value<escape>}<end_function_call>, <start_function_response>); declarations go in a developer turn its chat_template.jinja renders. The record is the gemma3 oracle's (run_reference.py gemma3 <out> --checkpoint <this>, gemma oracle env). tiny_garden.litertlm is a LiteRT bundle the loader does not read and is not fetched."
+    },
+    {
+      "key": "GEMMA3_270M_PT",
+      "repo": "google/gemma-3-270m",
+      "directory": "gemma3-270m-pt",
+      "files": [
+        "added_tokens.json",
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer.model",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_GEMMA3_270M_PT": "",
+        "IK_PARITY_GEMMA3_270M_PT": "records/gemma3_270m_pt.safetensors"
+      },
+      "note": "Gemma 3 270M pretrained (google/gemma-3-270m, gemma3_text, 536 MB bf16): the 270M decoder without instruction tuning. It ships no chat template, so its gemma3 oracle record carries no chat ids."
+    },
+    {
+      "key": "GEMMA3_1B_QAT",
+      "repo": "google/gemma-3-1b-it-qat-q4_0-unquantized",
+      "directory": "gemma3-1b-it-qat-q4_0-unquantized",
+      "files": [
+        "added_tokens.json",
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer.model",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_GEMMA3_1B_QAT": "",
+        "IK_PARITY_GEMMA3_1B_QAT": "records/gemma3_1b_qat.safetensors"
+      },
+      "note": "Gemma 3 1B instruct, quantization-aware trained for Q4_0 and released unquantized (gemma3_text, 2.0 GB bf16): the 1B geometry with weights that keep their quality at 4 bits. The record is the gemma3 oracle's."
+    },
+    {
+      "key": "SHIELDGEMMA2_4B",
+      "repo": "google/shieldgemma-2-4b-it",
+      "directory": "shieldgemma-2-4b-it",
+      "files": [
+        "added_tokens.json",
+        "chat_template.json",
+        "config.json",
+        "model-00001-of-00002.safetensors",
+        "model-00002-of-00002.safetensors",
+        "model.safetensors.index.json",
+        "preprocessor_config.json",
+        "processor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer.model",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_SHIELDGEMMA2_4B": "",
+        "IK_PARITY_SHIELDGEMMA2_REAL": "records/shieldgemma2_real.safetensors"
+      },
+      "note": "ShieldGemma 2 (shieldgemma2, 8.6 GB bf16; ~17 GB at float32): Gemma 3 4B under the ShieldGemma2ForImageClassification wrapper, the decoder under model.language_model.model., the tower under model.vision_tower.vision_model., no lm_head; yes_token_index 10784, no_token_index 3771; the chat template in chat_template.json and the three default policies in processor_config.json. The record (run_reference.py shieldgemma2_real <out> --checkpoint <this> --image inputs/subject384.jpg --size 384, gemma oracle env) carries each policy's processor ids, the pixel values, each prompt's last-position logits, and the Yes/No logits and probabilities."
+    },
+    {
+      "key": "VAULTGEMMA_1B",
+      "repo": "google/vaultgemma-1b",
+      "directory": "vaultgemma-1b",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "special_tokens_map.json",
+        "tokenizer.model",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_VAULTGEMMA_1B": ""
+      },
+      "note": "VaultGemma 1B (vaultgemma, 2.0 GB bf16): a Gemma 2-style decoder trained with differential privacy, with only the input and pre-feed-forward norms in each block, attention and final logit softcaps, and no query/key norms."
+    },
+    {
+      "key": "T5GEMMA2_270M",
+      "repo": "google/t5gemma-2-270m-270m",
+      "directory": "t5gemma-2-270m-270m",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "processor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_T5GEMMA2_270M": "",
+        "IK_PARITY_T5GEMMA2": "records/t5gemma2.safetensors"
+      },
+      "note": "T5Gemma 2 270M-270M (t5gemma2, 1.6 GB bf16): an encoder-decoder built from Gemma 3 blocks, a SigLIP vision tower feeding the encoder, and a decoder whose self- and cross-attention are merged into one attention over the decoder's keys and the encoder's. Weights under model.encoder.* (embed_tokens with its eoi_embedding, layers with pre/post_self_attn_layernorm, vision_tower.vision_model., multi_modal_projector) and model.decoder.* (layers, norm); the decoder embedding and the LM head are tied to the encoder's table and not written. The record (run_reference.py t5gemma2 <out> --checkpoint <this> --image inputs/subject384.jpg --size 384, gemma oracle env, float32) carries the processor's ids and pixel values, every encoder and decoder layer's output, the greedy reply, the teacher-forced logits, and a text-only prompt beside it."
+    },
+    {
+      "key": "T5GEMMA2_1B",
+      "repo": "google/t5gemma-2-1b-1b",
+      "directory": "t5gemma-2-1b-1b",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "processor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_T5GEMMA2_1B": ""
+      },
+      "note": "T5Gemma 2 1B-1B (t5gemma2): the same architecture as T5GEMMA2_270M at the 1B Gemma 3 geometry."
+    },
+    {
+      "key": "T5GEMMA2_4B",
+      "repo": "google/t5gemma-2-4b-4b",
+      "directory": "t5gemma-2-4b-4b",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "model-00001-of-00004.safetensors",
+        "model-00002-of-00004.safetensors",
+        "model-00003-of-00004.safetensors",
+        "model-00004-of-00004.safetensors",
+        "model.safetensors.index.json",
+        "processor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json"
+      ],
+      "config": {
+        "IK_VAL_T5GEMMA2_4B": ""
+      },
+      "note": "T5Gemma 2 4B-4B (t5gemma2, 15.05 GB): the same architecture at the 4B Gemma 3 geometry."
+    },
+    {
       "key": "GEMMA3N_E2B",
       "repo": "unsloth/gemma-3n-E2B-it",
       "directory": "gemma3n-e2b-it",
@@ -7110,6 +7271,9 @@
         "gemma3_bidirectional_tiny",
         "gemma3_vision_real",
         "gemma3_conditional_real",
+        "shieldgemma2_real",
+        "t5gemma2",
+        "t5gemma2_loss",
         "gemma3n",
         "gemma3n_tiny",
         "gemma3n_audio",
@@ -8863,6 +9027,12 @@
       "record": "reference/gemma3-loss.safetensors",
       "environment": "gemma",
       "command": "gemma3_loss --checkpoint /tmp"
+    },
+    {
+      "key": "IK_PARITY_T5GEMMA2_LOSS",
+      "record": "reference/t5gemma2-loss.safetensors",
+      "environment": "gemma",
+      "command": "t5gemma2_loss --checkpoint /tmp (a tiny random T5Gemma 2 with a vision tower, under 1 MB)"
     },
     {
       "key": "IK_PARITY_DENOISER_TRAINING",

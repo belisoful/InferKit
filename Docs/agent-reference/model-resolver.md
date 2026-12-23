@@ -225,6 +225,8 @@ The judgment is a shared core and one judge per family:
 | `qwen3TTS` | `…Audio.swift` | the five Qwen3-TTS 12 Hz releases, each repository on its own variant's entry by `tts_model_type` and `tts_model_size` | `qwen3_tts` with a `qwen3_tts_tokenizer_12hz` speech tokenizer |
 | `timesFM` | `…Forecasting.swift` | TimesFM 2.5 | `timesfm`, `timesfm2_5` |
 | `gemma3` | `…Gemma.swift` | Gemma 3 | `gemma3_text` on the text sizes, `gemma3` on the multimodal ones |
+| `shieldGemma2` | `…Gemma.swift` | ShieldGemma 2 | `shieldgemma2` around a `gemma3` with a SigLIP tower |
+| `t5Gemma2` | `…Gemma.swift` | T5Gemma 2 | `t5gemma2` |
 | `gemma3n` | `…Gemma.swift` | Gemma 3n | `gemma3n` |
 | `gemma4` | `…Gemma.swift` | Gemma 4 but the 12B (`gemma4_unified`) | `gemma4` |
 | `qwen3VL` | `…Vision.swift` | Qwen3-VL | `qwen3_vl`, `qwen3_vl_moe` on the 30B-A3B |
@@ -373,7 +375,9 @@ normalized to `▁`, the whole text one pre-token, byte-fallback BPE, decoded th
 judgment refuses another form. Each generation refuses an activation other than `gelu_pytorch_tanh` and
 attention biases. Each refuses a head untied from the embedding (`tie_word_embeddings` false at the top
 or in `text_config`), since the loaders drop `lm_head.weight`. Gemma 3 refuses a tower other than SigLIP
-and a rotary scaling other than linear (its reader's). Gemma 3n refuses a vision tower other than MobileNet-V5, which the loader builds at the
+and a rotary scaling other than linear (its reader's). ShieldGemma 2 refuses a wrapper without a
+tower, since its prompt has an image in every policy. T5Gemma 2 holds the activation, bias, and tied-head
+rules on both the encoder's `text_config` and the decoder, and the SigLIP rule on the encoder's tower. Gemma 3n refuses a vision tower other than MobileNet-V5, which the loader builds at the
 released geometry, and reads its audio configuration through the audio reader. Gemma 4 refuses a
 rotary kind other than proportional (full attention) or default (sliding), any `rope_scaling`, and
 weights outside `model.language_model.`. A Gemma 4 repository with routed experts takes the 26B-A4B

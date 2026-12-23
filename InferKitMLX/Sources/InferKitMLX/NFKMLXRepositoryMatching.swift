@@ -95,7 +95,7 @@ struct NFKMLXFamilyJudge {
     var families: [String: String] = [:]
 
     /// The judges, in the order they are asked.
-    static let judges: [NFKMLXFamilyJudge] = [.language, .wav2Vec2, .w2vBert, .timesFM, .gemma3, .gemma3n, .gemma4,
+    static let judges: [NFKMLXFamilyJudge] = [.language, .wav2Vec2, .w2vBert, .timesFM, .gemma3, .shieldGemma2, .t5Gemma2, .gemma3n, .gemma4,
                                                .qwen3VL, .smolVLM, .marian, .m2m100, .nllb, .hymt, .trocr, .graniteH,
                                                .nemotronH, .pplxDecider, .nemotronASR, .qwen3TTS, .groundingDINO]
 

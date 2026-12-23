@@ -103,9 +103,80 @@ public enum NFKMLXGemma3ImageProcessor {
     public static func pixelValues(from image: Any, imageSize: Int = 896) throws -> MLXArray {
         let bytes = try NFKMLXPILResample.rgbResampled(from: image, toWidth: imageSize, toHeight: imageSize,
                                                        filter: .bilinear, precision: .torchvision)
-        // The processor folds the rescale into the normalization: (byte − 127.5) / 127.5.
-        let pixels = bytes.map { (Float($0) - 127.5) / 127.5 }
-        return MLXArray(pixels).reshaped([1, imageSize, imageSize, 3])
+        return normalized(bytes, imageSize: imageSize)
+    }
+
+    /// The image's pixels, then each pan-and-scan crop's, as the tower reads them: the whole image resized,
+    /// then the crops `panAndScan` cuts from the image at its own resolution, each resized the same way, in
+    /// row-major order. An image whose shape `panAndScan` leaves whole yields its pixels alone.
+    public static func pixelValues(from image: Any, imageSize: Int = 896,
+                                   panAndScan: NFKMLXGemma3PanAndScan) throws -> [MLXArray] {
+        let opaque = NFKMLXImageBridge.droppingAlpha(try NFKMLXImageBridge.cgImage(fromValue: image))
+        let source = try NFKMLXImageBridge.rgbBytes(from: opaque, colorSpace: CGColorSpaceCreateDeviceRGB())
+        func resized(_ bytes: [UInt8], width: Int, height: Int) -> MLXArray {
+            normalized(NFKMLXPILResample.resampled(bytes, width: width, height: height, toWidth: imageSize,
+                                                   toHeight: imageSize, filter: .bilinear, precision: .torchvision),
+                       imageSize: imageSize)
+        }
+        let whole = resized(source.bytes, width: source.width, height: source.height)
+        let crops = panAndScan.crops(width: source.width, height: source.height).map { crop -> MLXArray in
+            var bytes = [UInt8]()
+            bytes.reserveCapacity(crop.width * crop.height * 3)
+            for row in crop.y ..< crop.y + crop.height {
+                let start = (row * source.width + crop.x) * 3
+                bytes += source.bytes[start ..< start + crop.width * 3]
+            }
+            return resized(bytes, width: crop.width, height: crop.height)
+        }
+        return [whole] + crops
+    }
+
+    /// The processor folds the rescale into the normalization: (byte − 127.5) / 127.5.
+    private static func normalized(_ bytes: [UInt8], imageSize: Int) -> MLXArray {
+        MLXArray(bytes.map { (Float($0) - 127.5) / 127.5 }).reshaped([1, imageSize, imageSize, 3])
+    }
+}
+
+/// Gemma 3's pan and scan: an image much wider than tall (or taller than wide) is also cut into crops across
+/// its long side, each read as an image of its own beside the whole, so its detail survives the square resize.
+///
+/// @discussion The reference processor's `pan_and_scan`, off in every release's processor configuration and
+/// switched on per request (`NFKMLXGenerationParameterKey.panAndScan`). An image whose long side is under
+/// `minimumRatio` times its short side is left whole. Otherwise the crop count is the aspect ratio rounded half
+/// up, at most the long side over `minimumCropSize`, then held to 2 … `maximumCrops`; each crop spans the long
+/// side divided by the count, rounded up, and the whole short side. Crops narrower than `minimumCropSize` leave
+/// the image whole. Introduced in InferKit 0.4.0.
+public struct NFKMLXGemma3PanAndScan: Sendable, Equatable {
+    public var minimumCropSize: Int
+    public var maximumCrops: Int
+    public var minimumRatio: Double
+
+    /// The reference processor's defaults: crops of at least 256 pixels, at most 4 of them, from a ratio of 1.2.
+    public init(minimumCropSize: Int = 256, maximumCrops: Int = 4, minimumRatio: Double = 1.2) {
+        self.minimumCropSize = minimumCropSize
+        self.maximumCrops = maximumCrops
+        self.minimumRatio = minimumRatio
+    }
+
+    /// The crops of a `width` × `height` image, in row-major order; empty where the image stays whole.
+    public func crops(width: Int, height: Int) -> [(x: Int, y: Int, width: Int, height: Int)] {
+        guard width > 0, height > 0 else { return [] }
+        let landscape = width >= height
+        let long = Double(landscape ? width : height), short = Double(landscape ? height : width)
+        guard long / short >= minimumRatio else { return [] }
+        var count = Int((long / short + 0.5).rounded(.down))
+        count = Swift.min(Int((long / Double(minimumCropSize)).rounded(.down)), count)
+        count = Swift.min(maximumCrops, Swift.max(2, count))
+        let across = landscape ? count : 1, down = landscape ? 1 : count
+        let cropWidth = Int((Double(width) / Double(across)).rounded(.up))
+        let cropHeight = Int((Double(height) / Double(down)).rounded(.up))
+        guard Swift.min(cropWidth, cropHeight) >= minimumCropSize else { return [] }
+        return (0 ..< down).flatMap { row in
+            (0 ..< across).map { column in
+                let x = column * cropWidth, y = row * cropHeight
+                return (x, y, Swift.min(cropWidth, width - x), Swift.min(cropHeight, height - y))
+            }
+        }
     }
 }
 
@@ -217,20 +288,32 @@ public final class NFKMLXGemma3Model {
             + "<end_of_image>\n\n"
     }
 
+    /// The processor's spelling of an image read with `crops` pan-and-scan crops: the image sequence alone
+    /// where there are none, else the whole image's sequence introduced as the original and each crop's
+    /// sequence after it, the reference processor's `replace_image_token`.
+    func imageText(crops: Int) -> String {
+        guard crops > 0 else { return imageSequenceText }
+        return "Here is the original image \(imageSequenceText) and here are some crops to help you see better "
+            + Array(repeating: imageSequenceText, count: crops).joined(separator: " ")
+    }
+
     /// Every lone `<start_of_image>` in `text` replaced by the full image sequence; a marker already
-    /// followed by a soft token is left as it is.
-    public func expandingImageMarkers(in text: String) -> String {
+    /// followed by a soft token is left as it is. The `n`th lone marker takes `crops[n]` pan-and-scan crops,
+    /// none where `crops` names no count for it.
+    public func expandingImageMarkers(in text: String, crops: [Int] = []) -> String {
         let marker = "<start_of_image>"
         guard text.contains(marker) else { return text }
         var result = ""
         var rest = Substring(text)
+        var image = 0
         while let range = rest.range(of: marker) {
             result += rest[..<range.lowerBound]
             let after = rest[range.upperBound...]
             if after.hasPrefix("<image_soft_token>") {
                 result += marker
             } else {
-                result += imageSequenceText
+                result += imageText(crops: image < crops.count ? crops[image] : 0)
+                image += 1
             }
             rest = after
         }
@@ -241,9 +324,16 @@ public final class NFKMLXGemma3Model {
     /// `<start_of_image>` marks where the image goes; a prompt without one gets the image before its
     /// text, as the reference processor places a leading image.
     public func promptTokens(_ prompt: String, withImage: Bool = false) -> [Int] {
-        var text = prompt
-        if withImage, !text.contains("<start_of_image>") { text = "<start_of_image>" + text }
-        return [tokens.beginOfSequence] + tokenizer.encode(expandingImageMarkers(in: text))
+        promptTokens(prompt, imageCount: withImage ? 1 : 0)
+    }
+
+    /// The ids of a raw prompt with `imageCount` images, the `n`th read with `crops[n]` pan-and-scan crops. A
+    /// prompt that spells fewer `<start_of_image>` markers than it has images gets the rest before its text.
+    func promptTokens(_ prompt: String, imageCount: Int, crops: [Int] = []) -> [Int] {
+        let marker = "<start_of_image>"
+        let spelled = prompt.components(separatedBy: marker).count - 1
+        let text = String(repeating: marker, count: Swift.max(imageCount - spelled, 0)) + prompt
+        return [tokens.beginOfSequence] + tokenizer.encode(expandingImageMarkers(in: text, crops: crops))
     }
 
     /// The ids of a chat: the release's template rendered over the messages with the assistant turn
@@ -251,26 +341,40 @@ public final class NFKMLXGemma3Model {
     /// goes where the LAST user message spells `<start_of_image>`, or at the start of its content
     /// when it spells none (the reference processor's image-then-text order).
     public func chatTokens(messages: [[AnyHashable: Any]], withImage: Bool = false) -> [Int] {
-        var rendered = [[String: Any]]()
         let lastUser = messages.lastIndex { ($0["role"] as? String ?? "user") == "user" }
-        for (index, message) in messages.enumerated() {
-            let role = message["role"] as? String ?? "user"
-            var content = (message["content"] as? String) ?? ""
-            if withImage, index == lastUser, !content.contains("<start_of_image>") {
-                content = "<start_of_image>" + content
-            }
-            rendered.append(["role": role, "content": content])
+        let counts = messages.indices.map { withImage && $0 == lastUser ? 1 : 0 }
+        let rendered = messages.map { message -> [String: Any] in
+            ["role": message["role"] as? String ?? "user", "content": (message["content"] as? String) ?? ""]
+        }
+        return (try? chatTokens(messages: rendered, imageCounts: counts)) ?? []
+    }
+
+    /// The ids of a chat whose `n`th message carries `imageCounts[n]` images, each placed where the message
+    /// spells `<start_of_image>`, or before its text for the images it spells no marker for. `crops` gives each
+    /// image's pan-and-scan crop count, in order. `template` replaces the release's chat template, and `tools`
+    /// are the declarations it renders.
+    func chatTokens(messages: [[String: Any]], imageCounts: [Int], crops: [Int] = [],
+                    template: String? = nil, tools: [[String: Any]]? = nil) throws -> [Int] {
+        let marker = "<start_of_image>"
+        var rendered = messages
+        for index in rendered.indices where index < imageCounts.count && imageCounts[index] > 0 {
+            let content = (rendered[index]["content"] as? String) ?? ""
+            let spelled = content.components(separatedBy: marker).count - 1
+            rendered[index]["content"] = String(repeating: marker, count: Swift.max(imageCounts[index] - spelled, 0)) + content
+            rendered[index]["role"] = rendered[index]["role"] ?? "user"
         }
         let text: String
-        if let chatTemplate,
-           let output = try? NFKMLXChatTemplateRenderer.render(chatTemplate, messages: rendered,
-                                                               addGenerationPrompt: true,
-                                                               bosToken: "<bos>", eosToken: "<eos>") {
-            text = output
+        if let source = template ?? chatTemplate {
+            do {
+                text = try NFKMLXChatTemplateRenderer.render(source, messages: rendered, addGenerationPrompt: true,
+                                                             bosToken: "<bos>", eosToken: "<eos>", tools: tools)
+            } catch where template == nil {
+                text = Self.handRenderedChat(rendered)
+            }
         } else {
             text = Self.handRenderedChat(rendered)
         }
-        var ids = tokenizer.encode(expandingImageMarkers(in: text))
+        var ids = tokenizer.encode(expandingImageMarkers(in: text, crops: crops))
         if ids.first != tokens.beginOfSequence { ids.insert(tokens.beginOfSequence, at: 0) }
         return ids
     }
@@ -322,6 +426,23 @@ public final class NFKMLXGemma3Model {
         return (pixels, NFKMLXVisionImage.digest(of: pixels))
     }
 
+    /// Each image's pixels and digest, as ``preparedImage(_:)`` prepares one, followed by its pan-and-scan crops'
+    /// where `panAndScan` is set, in prompt order, and how many crops each image took.
+    func preparedImages(_ images: [Any], panAndScan: NFKMLXGemma3PanAndScan?) throws
+        -> (images: [(pixels: MLXArray, digest: UInt64)], crops: [Int]) {
+        guard let panAndScan else { return (try images.map(preparedImage), images.map { _ in 0 }) }
+        guard let vision else { throw NFKMLXError.unsupportedInput }
+        var prepared = [(pixels: MLXArray, digest: UInt64)]()
+        var crops = [Int]()
+        for image in images {
+            let pieces = try NFKMLXGemma3ImageProcessor.pixelValues(from: image, imageSize: vision.configuration.imageSize,
+                                                                    panAndScan: panAndScan)
+            prepared += pieces.map { ($0, NFKMLXVisionImage.digest(of: $0)) }
+            crops.append(pieces.count - 1)
+        }
+        return (prepared, crops)
+    }
+
     /// The projected soft tokens for prepared pixels.
     func softTokens(pixels: MLXArray) throws -> MLXArray {
         guard let vision, let projector else { throw NFKMLXError.unsupportedInput }
@@ -335,6 +456,14 @@ public final class NFKMLXGemma3Model {
         let soft = tokens.imageSoftToken
         return try NFKMLXVisionChat.mediaKey(inputIds: ids, isMedia: { $0 == soft },
                                              media: [(digest: digest, tokenCount: ids.filter { $0 == soft }.count)])
+    }
+
+    /// ``conversationKey(tokens:digest:)`` for a prompt holding one soft-token run per digest, in order.
+    func conversationKey(tokens ids: [Int], digests: [UInt64]) throws -> [Int] {
+        guard !digests.isEmpty else { return ids }
+        let soft = tokens.imageSoftToken
+        return try NFKMLXVisionChat.mediaKey(inputIds: ids, isMedia: { $0 == soft },
+                                             media: digests.map { (digest: $0, tokenCount: tokens.tokensPerImage) })
     }
 
     /// The decoder's input embeddings with the soft tokens spliced at the placeholder positions.
@@ -366,7 +495,14 @@ public final class NFKMLXGemma3Model {
     public func generate(tokens ids: [Int], image: Any? = nil,
                          options: NFKMLXGenerationOptions = NFKMLXGenerationOptions(),
                          onToken: (Int) -> Bool = { _ in true }) throws -> [Int] {
-        try generate(tokens: ids, image: try image.map { try preparedImage($0) }, options: options, promptCache: nil,
+        try generate(tokens: ids, images: try image.map { [try preparedImage($0)] } ?? [], options: options,
+                     promptCache: nil, onToken: onToken)
+    }
+
+    @discardableResult
+    func generate(tokens ids: [Int], image: (pixels: MLXArray, digest: UInt64)?, options: NFKMLXGenerationOptions,
+                  promptCache: NFKMLXGemma3PromptCache?, onToken: (Int) -> Bool) throws -> [Int] {
+        try generate(tokens: ids, images: image.map { [$0] } ?? [], options: options, promptCache: promptCache,
                      onToken: onToken)
     }
 
@@ -377,38 +513,50 @@ public final class NFKMLXGemma3Model {
     /// same image continues past it and one with another image stops at its first position. The tokens of one
     /// image attend to each other in both directions, so a resume inside the image starts at its first token.
     /// The vision tower runs only where the positions to prefill reach the image.
+    /// ``generate(tokens:image:options:onToken:)`` over a prompt holding one soft-token run per prepared image
+    /// (``preparedImages(_:panAndScan:)``), continuing from `promptCache`, which prefills only what `ids` adds to
+    /// the tokens it holds and records what this run feeds.
+    ///
+    /// @discussion The cache holds the prompt's key (``conversationKey(tokens:digests:)``), so a prompt with the
+    /// same images continues past them and one with another image stops at its first position. The tokens of one
+    /// image attend to each other in both directions, so a resume inside an image starts at its first token, and a
+    /// chunked prefill (``NFKMLXGenerationOptions/prefillChunkSize``) never ends a chunk inside one. The vision
+    /// tower runs only for the images whose positions are still to prefill. A constraint
+    /// (``NFKMLXGenerationOptions/constraint``) masks every step, and a constrained run, a run with images, and a
+    /// looped run decode without the draft. The cache stores under ``NFKMLXGenerationOptions/cacheQuantization``.
     @discardableResult
-    func generate(tokens ids: [Int], image: (pixels: MLXArray, digest: UInt64)?, options: NFKMLXGenerationOptions,
+    func generate(tokens ids: [Int], images: [(pixels: MLXArray, digest: UInt64)], options: NFKMLXGenerationOptions,
                   promptCache: NFKMLXGemma3PromptCache?, onToken: (Int) -> Bool) throws -> [Int] {
-        let key = try conversationKey(tokens: ids, digest: image?.digest)
+        let key = try conversationKey(tokens: ids, digests: images.map(\.digest))
         let blocks = blockIds(for: ids)
         var start = promptCache?.align(to: key) ?? 0
         if let blocks, start > 0, start < ids.count, blocks[start] >= 0, blocks[start - 1] == blocks[start] {
             let first = blocks[..<start].lastIndex { $0 != blocks[start] }.map { $0 + 1 } ?? 0
             start = promptCache?.rollback(by: start - first) ?? 0
         }
-        let cache = promptCache?.cache ?? NFKMLXGemma3Cache(layerCount: decoder.configuration.layerCount,
-                                                            slidingWindow: decoder.configuration.slidingWindow)
+        let cache = promptCache?.cache ?? decoder.makeCache(quantization: options.cacheQuantization)
         if let seed = options.seed { MLXRandom.seed(seed) }
         let stops = options.stopTokens.isEmpty ? Set([tokens.endOfSequence, tokens.endOfTurn]) : options.stopTokens
 
-        let fed = Array(ids[start...])
-        let soft = try fed.contains(tokens.imageSoftToken) ? image.map { try softTokens(pixels: $0.pixels) } : nil
-        var hidden = decoder.hiddenStates(fromEmbeddings: fusedEmbeddings(tokens: fed, softTokens: soft),
-                                          cache: cache, blockIds: blocks)
-        try verifyStream(clearing: promptCache)
+        var hidden = try prefill(ids, from: start, images: images, blocks: blocks, cache: cache,
+                                 chunkSize: options.prefillChunkSize, promptCache: promptCache)
         let continued = promptCache
         continued?.record(Array(key[start...]))
-        if let draft, image == nil, options.draftTokens > 0 {
+        let cursor = options.constraint?.makeCursor()
+        if let draft, images.isEmpty, cursor == nil, decoder.activeLoopedDepth == nil, options.draftTokens > 0 {
             return try speculate(after: hidden, prompt: ids, cache: cache, promptCache: continued, draft: draft,
                                  options: options, stops: stops, onToken: onToken)
         }
         var produced = [Int]()
         for _ in 0 ..< Swift.max(options.maxTokens, 0) {
-            let last = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
+            var last = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
+            if let cursor {
+                last = last + cursor.allowedTokenMask().asType(last.dtype)
+            }
             let next = NFKMLXLanguageNet.sample(last, options: options)
-            if stops.contains(next) { break }
+            if stops.contains(next) || (cursor != nil && next == cursor?.endToken) { break }
             produced.append(next)
+            cursor?.accept(next)
             if !onToken(next) { break }
             hidden = decoder.hiddenStates(
                 fromEmbeddings: decoder.embed(MLXArray([Int32(next)]).reshaped([1, 1])), cache: cache)
@@ -416,6 +564,46 @@ public final class NFKMLXGemma3Model {
             continued?.record([next])
         }
         return produced
+    }
+
+    /// The logits at the last position of `ids`, each image's soft tokens spliced at its placeholders, from an
+    /// empty cache.
+    func lastLogits(tokens ids: [Int], images: [(pixels: MLXArray, digest: UInt64)]) throws -> MLXArray {
+        let hidden = try prefill(ids, from: 0, images: images, blocks: blockIds(for: ids), cache: decoder.makeCache(),
+                                 chunkSize: nil, promptCache: nil)
+        return decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
+    }
+
+    /// The hidden states after prefilling `ids` from `start` through `cache`: one pass, or passes of at most
+    /// `chunkSize` positions where it is positive, each ending outside an image's soft-token run so the run's
+    /// bidirectional attention stays whole. Each image's soft tokens are spliced at its placeholders.
+    private func prefill(_ ids: [Int], from start: Int, images: [(pixels: MLXArray, digest: UInt64)], blocks: [Int]?,
+                         cache: NFKMLXGemma3Cache, chunkSize: Int?, promptCache: NFKMLXGemma3PromptCache?) throws -> MLXArray {
+        let soft = tokens.imageSoftToken
+        var heldImages = ids[..<start].filter { $0 == soft }.count / Swift.max(tokens.tokensPerImage, 1)
+        var position = start
+        var hidden: MLXArray?
+        repeat {
+            var end = ids.count
+            if let chunkSize, chunkSize > 0, position + chunkSize < ids.count {
+                end = position + chunkSize
+                if let blocks {
+                    while end < ids.count, end > position, blocks[end] >= 0, blocks[end - 1] == blocks[end] { end += 1 }
+                }
+            }
+            let fed = Array(ids[position ..< end])
+            let runs = fed.filter { $0 == soft }.count / Swift.max(tokens.tokensPerImage, 1)
+            let pieces = try images[heldImages ..< Swift.min(heldImages + runs, images.count)].map { try softTokens(pixels: $0.pixels) }
+            heldImages += runs
+            let spliced = pieces.isEmpty ? nil : (pieces.count == 1 ? pieces[0] : concatenated(pieces, axis: 1))
+            let state = decoder.hiddenStates(fromEmbeddings: fusedEmbeddings(tokens: fed, softTokens: spliced),
+                                             cache: cache, blockIds: blocks)
+            try verifyStream(clearing: promptCache)
+            hidden = state
+            if end < ids.count { eval(state) }
+            position = end
+        } while position < ids.count
+        return hidden!
     }
 
     /// The best continuation of the text prompt `ids` a `decoding.beams`-wide beam search finds, without
@@ -431,8 +619,7 @@ public final class NFKMLXGemma3Model {
         guard !ids.isEmpty, decoding.maxTokens > 0 else { return nil }
         var search = decoding
         search.beams = Swift.max(decoding.beams, 1)
-        let cache = NFKMLXGemma3Cache(layerCount: decoder.configuration.layerCount,
-                                      slidingWindow: decoder.configuration.slidingWindow)
+        let cache = decoder.makeCache()
         let hidden = decoder.hiddenStates(fromEmbeddings: fusedEmbeddings(tokens: ids, softTokens: nil),
                                           cache: cache, blockIds: blockIds(for: ids))
         try decoder.verifyStream()
@@ -522,7 +709,7 @@ public final class NFKMLXGemma3Model {
             report.accepted += accepted
 
             let rejected = proposals.count - accepted
-            guard cache.rollback(by: rejected, kinds: decoder.configuration.layerTypes) else {
+            guard cache.rollback(by: rejected, kinds: decoder.slotKinds) else {
                 promptCache?.reset()
                 throw NFKMLXError.unsupportedConfiguration("the cache could not roll back \(rejected) rejected proposals")
             }

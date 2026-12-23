@@ -400,15 +400,28 @@ final class NFKMLXGemmaTokenizer {
         var bytes = [UInt8]()
         for id in ids {
             if skipSpecial, specialIds.contains(id) { continue }
-            guard let piece = pieces[id] else { continue }
-            if piece.count == 6, piece.hasPrefix("<0x"), piece.hasSuffix(">"),
-               let byte = UInt8(piece.dropFirst(3).dropLast(), radix: 16) {
-                bytes.append(byte)
-            } else {
-                bytes.append(contentsOf: piece.replacingOccurrences(of: Self.metaspace, with: " ").utf8)
-            }
+            bytes += self.bytes(of: id)
         }
         return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// The bytes one id stands for: its piece with the metaspace as a space, or the byte a byte-fallback piece
+    /// (`<0xHH>`) names; none for an id the vocabulary does not hold.
+    private func bytes(of id: Int) -> [UInt8] {
+        guard let piece = pieces[id] else { return [] }
+        if piece.count == 6, piece.hasPrefix("<0x"), piece.hasSuffix(">"),
+           let byte = UInt8(piece.dropFirst(3).dropLast(), radix: 16) {
+            return [byte]
+        }
+        return Array(piece.replacingOccurrences(of: Self.metaspace, with: " ").utf8)
+    }
+
+    /// Each id's bytes below `size`, empty for a special marker and an id the vocabulary does not hold, ended
+    /// by `endToken`: the table a constrained decode reads.
+    func constraintVocabulary(size: Int, endToken: Int?) -> NFKMLXVocabulary {
+        NFKMLXVocabulary(tokens: (0 ..< size).map { id in
+            specialIds.contains(id) ? [] : bytes(of: id)
+        }, endToken: endToken)
     }
 
     convenience init?(directoryURL: URL) {

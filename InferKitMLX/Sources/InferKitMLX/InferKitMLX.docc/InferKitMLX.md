@@ -314,6 +314,11 @@ The figures have three limits:
 - ``NFKMLXHybridAttention``
 - ``NFKMLXDecoderBackend``
 - ``NFKMLXGemma3``
+- ``NFKMLXShieldGemma2``
+- ``NFKMLXShieldGemma2Backend``
+- ``NFKMLXT5Gemma2``
+- ``NFKMLXT5Gemma2Net``
+- ``NFKMLXT5Gemma2Backend``
 - ``NFKMLXGemma3n``
 - ``NFKMLXGemma3Backend``
 - ``NFKMLXGemma3Language``

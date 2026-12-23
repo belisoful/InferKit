@@ -434,6 +434,8 @@ let backend = try NFKMLXGroundingDINO.backend(directoryURL: dir)
 | Qwen3-VL-Reranker-2B (text + image) | ``NFKMLXQwen3VLReranker`` | ``NFKMLXQwen3VLVisionNet`` + ``NFKMLXLanguageNet`` | read from the release's `config.json` and `1_LogitScore/config.json` | `qwen3-vl-reranker-2b`; `backend(directoryURL:)`, `reranker(directoryURL:)` | ``NFKMLXGenerationBackend`` (``NFKMLXRerankKey``); `scores(query:documents:)` on the scorer |
 | SmolVLM2-500M | ``NFKMLXSmolVLM`` | ``NFKMLXSmolVLMNet`` (``NFKMLXSigLIPNet`` + ``NFKMLXSmolVLMConnector`` + ``NFKMLXLanguageNet``) | `NFKMLXSigLIPConfiguration.smolVLM`, `NFKMLXLanguageConfiguration.smolVLM2Decoder` | `smolvlm2-500m`; `backend(directoryURL:)`, `load(directoryURL:)` | ``NFKMLXGenerationBackend``; `answer(image:question:)` on the model |
 | Gemma 3 4B (image + text) | ``NFKMLXGemma3`` | ``NFKMLXGemma3Model`` (``NFKMLXGemma3VisionNet`` + ``NFKMLXGemma3MultimodalProjector`` + ``NFKMLXGemma3Net``) | read from the release's `config.json` (`NFKMLXSigLIPConfiguration.gemma3`, `NFKMLXGemma3Configuration.gemma3_4B`) | `load(directoryURL:)` / `backend(directoryURL:)` | ``NFKMLXGemma3Backend`` |
+| ShieldGemma 2 4B (image safety policies) | ``NFKMLXShieldGemma2`` | ``NFKMLXGemma3Model`` under the `shieldgemma2` wrapper | read from the release's `config.json`, `chat_template.json`, and `processor_config.json` | `shieldgemma-2-4b`; `backend(directoryURL:)` | ``NFKMLXShieldGemma2Backend`` |
+| T5Gemma 2 (image + text → text) | ``NFKMLXT5Gemma2`` | ``NFKMLXT5Gemma2Net`` | ``NFKMLXT5Gemma2Configuration`` read from the release's `config.json` | `t5gemma-2-270m-270m` · `t5gemma-2-1b-1b` · `t5gemma-2-4b-4b`; `backend(directoryURL:)` | ``NFKMLXT5Gemma2Backend`` |
 | Gemma 3n E2B / E4B (image + audio + text) | ``NFKMLXGemma3n`` | ``NFKMLXGemma3nModel`` (``NFKMLXGemma3nVisionNet`` + ``NFKMLXGemma3nAudioNet`` + ``NFKGemma3nMultimodalEmbedder`` + ``NFKMLXGemma3nNet``) | read from the release's `config.json` (``NFKMLXGemma3nConfiguration``, ``NFKMLXGemma3nAudioConfiguration``, ``NFKMLXGemma3nTokens``) | `load(directoryURL:)` / `backend(directoryURL:)` | ``NFKMLXGemma3nBackend`` |
 | Qwen3-VL-2B vision tower | ``NFKMLXQwen3VL`` | ``NFKMLXQwen3VLVisionNet`` | `NFKMLXQwen3VLVisionConfiguration.qwen3VL2B` | `qwen3-vl-2b` (the whole VLM); `backend(directoryURL:)` | ``NFKMLXGenerationBackend`` (the whole VLM); the tower is Swift API |
 | Pixtral 12B (vision + text) | ``NFKMLXPixtral`` | ``NFKMLXPixtralVisionNet`` + ``NFKMLXPixtralConnector`` + ``NFKMLXLanguageNet`` | read from the release's `config.json` | `pixtral-12b`; `backend(directoryURL:)` | ``NFKMLXVisionChatBackend``; `answer(image:question:maxTokens:)` on the model |
@@ -507,6 +509,12 @@ let backend = try NFKMLXSmolVLM.backend(directoryURL: dir)
 // Gemma 3 4B (image + text)
 let gemma = try NFKMLXGemma3.load(directoryURL: dir)
 // then answer(image:question:) · answerForImage:question:error:; or backend(directoryURL:) with NFKInputImage beside NFKInputMessages
+// ShieldGemma 2 4B (image safety policies)
+let shield = try NFKMLXShieldGemma2Backend.backend(directoryURL: dir)
+// then NFKInputImage; NFKOutputClassifications carries a verdict per policy
+// T5Gemma 2 (image + text → text)
+let t5gemma = try NFKMLXT5Gemma2.backend(directoryURL: dir)
+// then NFKInputPrompt, and NFKInputImage on a release with a tower; NFKOutputText carries the continuation
 // Gemma 3n E2B / E4B (image + audio + text)
 let gemma3n = try NFKMLXGemma3n.load(directoryURL: dir)
 // then answer(image:question:) · answerForImage:question:error:; or backend(directoryURL:) with NFKInputImage / NFKInputAudio beside NFKInputMessages
@@ -584,6 +592,10 @@ let chain = NFKMLXGemma4ConditionalGeneration(decoder: decoder, visionTower: vis
 [NFKMLXSmolVLM smolVLMWithDirectoryURL:dir error:&error]
 // Gemma 3 4B (image + text)
 [NFKMLXGemma3 gemma3WithDirectoryURL:dir error:&error]
+// ShieldGemma 2 4B (image safety policies)
+[NFKMLXShieldGemma2 backendWithDirectoryURL:dir error:&error]
+// T5Gemma 2 (image + text → text)
+[NFKMLXT5Gemma2 backendWithDirectoryURL:dir error:&error]
 // Gemma 3n E2B / E4B (image + audio + text)
 [NFKMLXGemma3n gemma3nWithDirectoryURL:dir error:&error]
 // chronos-bolt-base (time-series forecasting)
@@ -625,7 +637,7 @@ let chain = NFKMLXGemma4ConditionalGeneration(decoder: decoder, visionTower: vis
 | Dense GGUF (`llama` / `qwen2` / `qwen3`) | ``NFKMLXLanguage`` | ``NFKMLXLanguageNet`` | `configuration(fromGGUF:)` from the file's metadata | `let backend = try NFKMLXLanguage.backend(ggufURL: url)`<br>`[NFKMLXLanguage backendWithGGUFURL:url error:&error]` | ``NFKMLXLanguageBackend`` |
 | Qwen3.8-Flash-Next (Qwen4-Exp) | ``NFKMLXQwen4Exp`` | ``NFKMLXQwen4ExpNet`` | ``NFKMLXQwen4ExpConfiguration`` from `config.json` (`.qwen3_8FlashNext`, `.tiny` presets) | `let backend = try NFKMLXQwen4Exp.backend(directoryURL: dir)`<br>`[NFKMLXQwen4Exp backendWithDirectoryURL:dir error:&error]`<br>the decoder alone: `network(directoryURL:precision:residency:)`; `qwen4-exp` | ``NFKMLXDecoderBackend`` (prefill-only; renders the release's chat template) |
 | Qwen3.5 / 3.6 / 3.8 | ``NFKMLXHybridLanguage`` | ``NFKMLXHybridLanguageNet`` | ``NFKMLXHybridConfiguration`` from `config.json` (`.qwen3_8_27B` preset); `network(weightsURL:configuration:)` for a fine-tuned file | `let backend = try NFKMLXHybridLanguage.backend(directoryURL: dir)`<br>`[NFKMLXHybridLanguage backendWithDirectoryURL:dir error:&error]`<br>the decoder alone: `network(directoryURL:precision:)`, or `makeNet` and `loadWeights(into:fromDirectory:precision:)`; `qwen3.5` | ``NFKMLXDecoderBackend`` (prefill-only; renders the release's chat template) |
-| Gemma 3 270M / 1B / 4B | ``NFKMLXGemma3`` | ``NFKMLXGemma3Net`` | ``NFKMLXGemma3Configuration`` from `config.json` (`.gemma3_270M`, `.gemma3_1B`, `.gemma3_4B`; `gemma3_text` or the multimodal `gemma3`); `NFKMLXGemma3Language.network(weightsURL:configuration:)` for a fine-tuned file | `let backend = try NFKMLXGemma3.backend(directoryURL: dir)`<br>`[NFKMLXGemma3 backendWithDirectoryURL:dir error:&error]`<br>also reached through `NFKMLXGemmaLanguage.backend(directoryURL:)`, which dispatches on the model type | ``NFKMLXGemma3Backend`` (hybrid key-value cache, streaming, the release's chat template) |
+| Gemma 3 270M / 1B / 4B / 12B / 27B, FunctionGemma 270M | ``NFKMLXGemma3`` | ``NFKMLXGemma3Net`` | ``NFKMLXGemma3Configuration`` from `config.json` (`.gemma3_270M`, `.gemma3_1B`, `.gemma3_4B`; `gemma3_text` or the multimodal `gemma3`); `NFKMLXGemma3Language.network(weightsURL:configuration:)` for a fine-tuned file | `let backend = try NFKMLXGemma3.backend(directoryURL: dir)`<br>`[NFKMLXGemma3 backendWithDirectoryURL:dir error:&error]`<br>also reached through `NFKMLXGemmaLanguage.backend(directoryURL:)`, which dispatches on the model type | ``NFKMLXGemma3Backend`` (hybrid key-value cache, streaming, the release's chat template) |
 | Gemma 3n E2B / E4B | ``NFKMLXGemma3n`` | ``NFKMLXGemma3nNet`` | ``NFKMLXGemma3nConfiguration`` from `config.json` (`gemma3n_text`, or the tri-modal wrapper's `text_config`) | `backend(directoryURL:)` | ``NFKMLXGemma3nBackend`` |
 | Gemma 4 E2B / E4B / 26B-A4B, MedGemma 2 E4B / 26B-A4B | ``NFKMLXGemmaLanguage`` | ``NFKMLXGemmaNet`` | ``NFKMLXGemmaConfiguration`` from `config.json` (`.e2b`; `enable_moe_block` turns on the routed branch) | `let backend = try NFKMLXGemmaLanguage.backend(directoryURL: dir)`<br>`[NFKMLXGemmaLanguage gemmaBackendWithDirectoryURL:dir error:&error]`<br>image and audio (`gemma4-multimodal`): `try NFKMLXGemmaLanguage.gemmaMultimodalBackend(directoryURL: dir)` · `[NFKMLXGemmaLanguage gemmaMultimodalBackendWithDirectoryURL:dir error:&error]` | ``NFKMLXGemmaBackend`` |
 | Gemma 4 12B unified | ``NFKMLXGemmaLanguage`` | ``NFKMLXGemma4UnifiedNet`` | `unifiedConfiguration(fromHuggingFace:)` (`.twelveB`) | `let backend = try NFKMLXGemmaLanguage.backend(directoryURL: dir)`<br>`[NFKMLXGemmaLanguage gemmaBackendWithDirectoryURL:dir error:&error]` | ``NFKMLXGemmaBackend`` |

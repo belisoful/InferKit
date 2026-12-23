@@ -456,6 +456,26 @@ final class MLXModelGalleryExamples: XCTestCase {
                                                       precision: .checkpoint, residency: .streamed))
     }
 
+    func testShieldGemma2AndT5Gemma2() throws {
+        try requireMLXRuntime()
+        // ShieldGemma 2 loads from its release directory (NFKMLXShieldGemma2Backend.backend(directoryURL:)) and
+        // judges an NFKInputImage against each policy. Without a release the factory refuses.
+        XCTAssertThrowsError(try NFKMLXShieldGemma2Backend.backend(directoryURL: URL(fileURLWithPath: "/nonexistent/shieldgemma2")))
+
+        // T5Gemma 2 loads from its release directory (NFKMLXT5Gemma2.backend(directoryURL:)). Here the tiny
+        // network encodes a prompt once and decodes greedily through its cache, so the pipeline runs without a
+        // download.
+        NFKMLXRandom.seed(3)
+        let net = NFKMLXT5Gemma2Net(.tiny)
+        let encoding = try net.encode([2, 10, 11, 12])
+        XCTAssertEqual(encoding.hidden.shape, [1, 4, 32])
+        XCTAssertEqual(net.decode([2, 14], encoding: encoding).shape, [1, 2, 64])
+        var options = NFKMLXGenerationOptions()
+        options.temperature = 0
+        options.maxTokens = 3
+        XCTAssertLessThanOrEqual(try net.generate(prompt: [2, 10, 11, 12], options: options).count, 3)
+    }
+
     func testGemma3n() throws {
         try requireMLXRuntime()
         // The released Gemma 3n loads from its directory: NFKMLXGemma3n.backend(directoryURL:) for

@@ -6,7 +6,9 @@
 //  write: Qwen3 (Hermes JSON), Qwen3.5 (XML parameters), gpt-oss (harmony), Qwen3-VL (Hermes JSON)
 //  through the vision chat backend, Phi-4-multimodal (Phi-4-mini's JSON list), Mistral Small 3
 //  (`[TOOL_CALLS]` and a JSON list, through the built-in v7 tool template), and Pixtral 12B (the same
-//  syntax through the built-in v3 tool template and the vision chat backend). Each test is gated on its
+//  syntax through the built-in v3 tool template and the vision chat backend), Gemma 3 4B (a pythonic list,
+//  through the built-in Gemma 3 tool template, with the 1B held to its choice of tool), and FunctionGemma (its call
+//  tokens). Each test is gated on its
 //  release's key in ~/.inferkit-validation.json and skips without it.
 //
 
@@ -46,9 +48,10 @@ final class NFKMLXToolCallingLiveTests: XCTestCase {
         return URL(fileURLWithPath: path)
     }
 
-    /// Runs one weather question through a loop over `model`, then checks the call and the answer.
-    private func assertTheModelCallsTheWeatherTool(_ model: any NFKInferenceBackend, name: String,
-                                                   parameters: [String: Any]) throws {
+    /// Runs one weather question through a loop over `model` and returns the result, the arguments each call
+    /// passed, and the invocations.
+    private func runTheWeatherQuestion(_ model: any NFKInferenceBackend, name: String, parameters: [String: Any])
+        throws -> (result: NFKInferenceResult, calls: [[String: Any]], invocations: [NFKToolInvocation]) {
         var calls: [[String: Any]] = []
         let weather = NFKInferenceTool(name: "get_weather",
                                        description: "Current weather in a city. Use it when the user asks about the weather now. Returns the temperature and the sky.",
@@ -68,6 +71,13 @@ final class NFKMLXToolCallingLiveTests: XCTestCase {
         let invocations = result.output(forKey: NFKOutputToolInvocations) as? [NFKToolInvocation] ?? []
         print(String(format: "VALIDATION tool loop %@: %d calls %@ in %.1f s; answer: %@", name, invocations.count,
                      calls.description, Date().timeIntervalSince(started), result.text ?? "<none>"))
+        return (result, calls, invocations)
+    }
+
+    /// Runs one weather question through a loop over `model`, then checks the call and the answer.
+    private func assertTheModelCallsTheWeatherTool(_ model: any NFKInferenceBackend, name: String,
+                                                   parameters: [String: Any]) throws {
+        let (result, calls, invocations) = try runTheWeatherQuestion(model, name: name, parameters: parameters)
         XCTAssertEqual(invocations.first?.toolName, "get_weather", "\(name) called the tool")
         XCTAssertTrue((calls.first?["city"] as? String)?.lowercased().contains("paris") ?? false, "\(name) asked about Paris: \(calls)")
         XCTAssertFalse(invocations.first?.result.isError ?? true, "\(name)'s arguments met the schema")
@@ -128,6 +138,41 @@ final class NFKMLXToolCallingLiveTests: XCTestCase {
         model.releaseTemplate = NFKMLXVisionTemplate(directoryURL: directory)
         try assertTheModelCallsTheWeatherTool(model.inferenceBackend(), name: "pixtral-12b",
                                               parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 128])
+    }
+
+    /// Gemma 3's templates render no tools, so the request renders through the built-in pythonic tool template.
+    ///
+    /// @discussion The 1B model chooses the tool and the city but does not always write a list the pythonic reader
+    /// takes: greedy, it writes `["get_weather(city="Paris")]`, a stray quote before the call's name. The test holds
+    /// it to the choice, a read call of `get_weather` for Paris or that call's name and city in the reply. The 4B
+    /// and FunctionGemma tests hold the full loop.
+    func testGemma3_1BChoosesTheToolInAPythonicList() throws {
+        let model = try NFKMLXGemma3.backend(directoryURL: try release("IK_VAL_GEMMA3_1B"))
+        let (result, calls, invocations) = try runTheWeatherQuestion(model, name: "gemma-3-1b-it",
+                                                                     parameters: [NFKParameterTemperature: 0,
+                                                                                  NFKParameterMaxTokens: 96])
+        if let invocation = invocations.first {
+            XCTAssertEqual(invocation.toolName, "get_weather")
+            XCTAssertTrue((calls.first?["city"] as? String)?.lowercased().contains("paris") ?? false, "\(calls)")
+        } else {
+            let reply = result.text ?? ""
+            XCTAssertTrue(reply.contains("get_weather("), "gemma-3-1b-it chose the tool: \(reply)")
+            XCTAssertTrue(reply.lowercased().contains("paris"), "gemma-3-1b-it asked about Paris: \(reply)")
+        }
+    }
+
+    /// The multimodal release at its released bfloat16, about 8.6 GB resident.
+    func testGemma3_4BCallsAToolInAPythonicList() throws {
+        let model = try NFKMLXGemma3.backend(directoryURL: try release("IK_VAL_GEMMA3_4B"), precision: .checkpoint)
+        try assertTheModelCallsTheWeatherTool(model, name: "gemma-3-4b-it",
+                                              parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 96])
+    }
+
+    /// FunctionGemma's own template declares the tool in a developer turn, and the model answers in its call tokens.
+    func testFunctionGemmaCallsAToolInItsCallTokens() throws {
+        let model = try NFKMLXGemma3.backend(directoryURL: try release("IK_VAL_FUNCTIONGEMMA_270M"))
+        try assertTheModelCallsTheWeatherTool(model, name: "functiongemma-270m-it",
+                                              parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 96])
     }
 
     func testGptOssCallsAToolInHarmony() throws {

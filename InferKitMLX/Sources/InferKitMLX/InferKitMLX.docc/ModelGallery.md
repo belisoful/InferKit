@@ -175,7 +175,7 @@ and JSON, JSON-Schema, or fixed-choice constrained decoding — each also settab
 | ``NFKMLXMamba`` | `codestral-mamba`; `backend(directoryURL:)` | Codestral-Mamba: a Mamba-2 selective-scan state-space decoder, the first SSM (released 7B at bf16 logit cosine 0.9999146, greedy 12/12) |
 | ``NFKMLXGraniteHybrid`` | `granite-4.0-h`, `granite-4.0-h-tiny`; `backend(directoryURL:)`, `backend(directoryURL:residency:)` | Granite 4.0-H: a hybrid Mamba/attention decoder reusing the Mamba-2 mixer, dense and MoE, with on-device LoRA fine-tuning (released h-1b at float32 logit cosine 1.0, greedy 12/12) |
 | ``NFKMLXNemotronH`` | `nemotron-nano-2`, `nemotron-3-nano-4b`; `backend(directoryURL:)` | Nemotron Nano 2 and Nemotron 3 Nano: a hybrid Mamba/MLP/attention decoder reusing the Mamba-2 mixer, with on-device LoRA fine-tuning and the 4B drafting for the 9B (tiny logit cosine 1.0; Nemotron-Nano-9B-v2 streamed at float32 logits 0.99999999997890; Nemotron 3 Nano 4B float32 logits 0.99999999999437) |
-| ``NFKMLXGemma3`` | `backend(directoryURL:)` | Gemma 3 (270M, 1B, 4B): sliding/full attention, a hybrid key-value cache, the release's chat template, through ``NFKMLXGemma3Backend`` |
+| ``NFKMLXGemma3`` | `backend(directoryURL:)` | Gemma 3 (270M to 27B: instruction-tuned, pretrained, quantization-aware; FunctionGemma 270M), tools, constrained output: sliding/full attention, a hybrid key-value cache, the release's chat template, through ``NFKMLXGemma3Backend`` |
 | ``NFKMLXGemma3n`` | `backend(directoryURL:)` | Gemma 3n (E2B, E4B): AltUp's four residual copies, LAuReL, per-layer embeddings, activation sparsity, key-value sharing, through ``NFKMLXGemma3nBackend`` |
 | ``NFKMLXGemmaLanguage`` | `backend(directoryURL:)` | Gemma 4 (E-series, 26B-A4B mixture, 12B unified) through ``NFKMLXGemmaBackend``; a Gemma 3 release is routed to ``NFKMLXGemma3`` |
 | ``NFKMLXDeepSeek`` | ``NFKMLXDeepSeekBackend`` | DeepSeek V4 and V4.1: multi-head latent attention over a mixture of experts, with V4.1's shared compressed cache, n-gram memory, image tower and ``NFKMLXDeepSeekDraftStack``. Generation is incremental through ``NFKMLXDeepSeekCache`` (the arithmetic is measured; the released weights exceed a workstation) |
@@ -206,6 +206,8 @@ Every translator reads `NFKInputPrompt` with `NFKParameterTargetLanguage` (BCP-4
 | --- | --- | --- |
 | ``NFKMLXSmolVLM`` | `load(directoryURL:)` | an image and a question → an answer (SmolVLM2 256M, 500M, 2.2B) |
 | ``NFKMLXGemma3`` | `load(directoryURL:)` | an image and a question → an answer (Gemma 3 4B: SigLIP so400m at 896, 256 soft tokens, bidirectional attention among them) |
+| ``NFKMLXShieldGemma2`` | `backendWithDirectoryURL:error:` | an image → a verdict per safety policy (ShieldGemma 2 4B: the release's policies or a consumer's own) |
+| ``NFKMLXT5Gemma2`` | `backend(directoryURL:)` | a prompt and images → text (T5Gemma 2 270M-270M, 1B-1B, 4B-4B: a Gemma 3 encoder-decoder) |
 | ``NFKMLXGemma3n`` | `load(directoryURL:)` | an image or a clip and a question → an answer (MobileNetV5-300M at 768 → 256 soft tokens; a USM Conformer → 188) |
 | ``NFKMLXQwen3VL`` | — | the Qwen3-VL-2B vision tower (2-D rotary ViT, deepstack) |
 | ``NFKMLXPixtral`` | — | Pixtral 12B (2-D rotary ViT + GELU connector + Mistral-Nemo decoder) |

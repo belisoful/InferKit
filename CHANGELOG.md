@@ -574,6 +574,37 @@ Runtime:
 - The `hft-transformer` catalog entry states CC BY-NC-SA 4.0 and `restrictsCommercialUse`. It stated MIT,
   which covers Sony's code alone.
 
+#### Gemma 3 takes every decoder key, calls tools, and ships in every release
+
+- The Gemma 3 backend takes JSON, schema, and choice output, the quantized key-value cache, the context
+  window, chunked prefill, prompt-cache reuse, draft tokens, and the looped-depth keys. It reads several
+  pictures per prompt (`NFKInputImages`) and pan-and-scan (`NFKMLXParameterPanAndScan`), cropped as the
+  release's image processor crops.
+- Tools run through InferKit's own Gemma 3 template, since Google publishes none: the declarations in the
+  first user turn, a call as a Python list, results in a user turn. `NFKMLXToolCallFormat.pythonic` reads
+  the calls. FunctionGemma 270M (`functiongemma-270m-it`) keeps its own template and call tokens
+  (`NFKMLXToolCallFormat.functionGemma`).
+- The catalog lists the pretrained (`gemma-3-{270m,1b,4b,12b,27b}-pt`) and quantization-aware
+  (`gemma-3-{size}-it-qat`) releases beside the instruction-tuned ones.
+
+#### ShieldGemma 2: image safety policies
+
+- `NFKMLXShieldGemma2` judges an image against written safety policies through Gemma 3 4B
+  (`shieldgemma-2-4b`): the release's three default policies, a chosen subset
+  (`NFKMLXParameterShieldGemmaPolicies`), or a consumer's own (`NFKMLXParameterShieldGemmaCustomPolicies`).
+  It returns `NFKOutputClassifications` and a structured verdict per policy, at parity with
+  `ShieldGemma2ForImageClassification`.
+- `NFKMLXShieldGemma2Backend.fineTune` adapts the decoder with LoRA on a consumer's own judgments;
+  `backendWithDirectoryURL:decoderWeightsURL:error:` reloads the merged decoder.
+
+#### T5Gemma 2: Gemma 3's encoder-decoder
+
+- `NFKMLXT5Gemma2` runs T5Gemma 2 270M-270M, 1B-1B, and 4B-4B (`t5gemma-2-*`): a bidirectional Gemma 3
+  encoder that reads the prompt and its images through a SigLIP tower, and a decoder whose self- and
+  cross-attention are merged into one. At parity with `T5Gemma2ForConditionalGeneration`.
+- `NFKMLXT5Gemma2.fineTune` adapts both stacks with LoRA under the `labels=` loss;
+  `backendWithDirectoryURL:weightsURL:error:` serves the merged network.
+
 #### Every catalog port names its value type
 
 - The Wan, SkyReels, Krea Realtime, and Stable Fast 3D descriptors state the value type of the ports under

@@ -169,7 +169,21 @@ weights:
   the object path. Reference parity on the released weights against transformers' own Gemma 3 for
   every size and every stage (see [model parity](model-parity.md)). The gated `google/gemma-3-*`
   are mirrored ungated at `unsloth/gemma-3-*-it`. The same decoder blocks now serve EmbeddingGemma's
-  encoder, whose bidirectional window bound is the reference's `span / 2 + 1`.
+  encoder, whose bidirectional window bound is the reference's `span / 2 + 1`. The backend takes every
+  general decoder key: JSON, schema, and choice output, the quantized key-value cache, the context window,
+  chunked prefill, prompt-cache reuse, draft tokens, looped depth, several pictures per prompt, and
+  pan-and-scan. It calls tools through InferKit's own template, a Python call list, since Google publishes
+  no Gemma 3 tool format. The catalog lists every size instruction-tuned, pretrained, and
+  quantization-aware, and FunctionGemma 270M with its own call tokens.
+- **`NFKMLXShieldGemma2`** — ShieldGemma 2 4B, Gemma 3 4B judging whether an image violates each written
+  safety policy (dangerous, sexual, and violent content by default, or a consumer's own): the release's
+  prompt per policy and the softmax over its Yes and No logits, as `NFKOutputClassifications` and a
+  structured verdict. Reference parity against `ShieldGemma2ForImageClassification`; LoRA fine-tuning on
+  a consumer's own judgments.
+- **`NFKMLXT5Gemma2`** — T5Gemma 2 (270M-270M, 1B-1B, 4B-4B), a pretrained encoder-decoder from Gemma 3
+  blocks: a bidirectional encoder that reads the prompt and its images through a SigLIP tower, and a
+  decoder whose self- and cross-attention are one merged attention. Reference parity against
+  `T5Gemma2ForConditionalGeneration`; LoRA fine-tuning on input → output pairs.
 - **`NFKMLXGemma3n`** — Gemma 3n, tri-modal and end to end, and a distinct architecture rather than a
   Gemma 3 variant. The decoder (`NFKMLXGemma3nNet`) carries four mechanisms none of the other Gemmas
   has: **AltUp**, which makes the residual stream four parallel copies with a learned per-token map
