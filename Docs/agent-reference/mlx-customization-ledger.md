@@ -383,7 +383,7 @@ encoder frozen, over the reference's teacher-forced `labels=` loss.
 | --- | --- | --- | --- | --- |
 | `NFKMLXBasicPitch` | ships | full | public | `models.loss()`, Keras `Adam` at `train.py`'s 1e-3, and the `UnitNorm` kernel constraint over the `.separate` layout's three Keras batch normalizations, matched by `run_reference.py basic_pitch_training`; targets and windows from a recording and its notes, identical to mirdata and `extract_window` by `basic_pitch_targets`. |
 | `NFKMLXAllInOne` | ships | full | public | The authors' `compute_losses`, targets, and timm RAdam, each matched by `run_reference.py allin1_training`. A consumer's own annotated tracks replace the Harmonix audio. |
-| `NFKMLXHFTTransformer` | trainable | full | public | sony/hFT-Transformer releases its training code. The blocker is the MAESTRO preparation pipeline, not the objective or the device. |
+| `NFKMLXHFTTransformer` | trainable | full | public | sony/hFT-Transformer releases its training code. The blocker is the MAESTRO preparation pipeline, not the objective or the device. The weights are CC BY-NC-SA 4.0. |
 | `NFKMLXMuScriptor` | untrainable | — | public | The package holds no loss, optimizer, or backward pass, the three-stage pipeline is unreleased, and the weights are CC BY-NC 4.0. |
 
 ## Uncertain rows, resolved (2026-09-25)

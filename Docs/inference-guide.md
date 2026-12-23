@@ -1921,7 +1921,8 @@ alternatives.
     medium weights (prefill logits 1.0000002, all 17 decoded tokens and every decode action
     identical, four notes end to end). Its weights are CC BY-NC 4.0 behind an auto-approve gate, so
     they ship gated the way Music 3's are; the vendor attribution reported in the press is not
-    confirmed by any vendor organization on Hugging Face. `hFT-Transformer` (MIT) is
+    confirmed by any vendor organization on Hugging Face. `hFT-Transformer` (code
+    MIT, weights CC BY-NC-SA 4.0) is
     **SHIPPED** too (`NFKMLXHFTTransformer`): Sony's ISMIR 2023 piano transcriber, which attends
     across frequency to turn mel bins into note queries and then across time to refine them, at
     reference parity on the released MAESTRO weights (every head 1.0, the velocity argmax exact on

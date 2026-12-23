@@ -23602,7 +23602,7 @@ def run_muscriptor_real(image, checkpoint):
 
 
 def run_hft(image, checkpoint):
-    """hFT-Transformer (sony/hFT-Transformer, MIT) on the released MAESTRO weights, seam by seam.
+    """hFT-Transformer (sony/hFT-Transformer, code MIT) on the released MAESTRO weights, seam by seam.
 
     `--checkpoint` is the released `model_016_003.pkl`. Set IK_HFT_SRC to a directory holding
     `model/model_spec2midi.py` and `model/amt.py`: the release is a plain pickle of the live module,

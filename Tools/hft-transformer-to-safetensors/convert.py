@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Convert the released hFT-Transformer checkpoint into safetensors for InferKitMLX.
 
-`sony/hFT-Transformer` (MIT) releases `model_016_003.pkl`, which is not a `torch.save` archive: it is
-a plain pickle of the live `Model_SPEC2MIDI` module, saved on CUDA with an old torch that pickles
-storages by value. Reading it therefore needs the model's own class definitions on the path (set
-IK_HFT_SRC to a directory holding `model/model_spec2midi.py`) and a patch that forces the nested
-storage load onto the CPU, since that inner `torch.load` takes no `map_location`.
+`sony/hFT-Transformer` (code MIT, weights CC BY-NC-SA 4.0) releases `model_016_003.pkl`, which is not a
+`torch.save` archive: it is a plain pickle of the live `Model_SPEC2MIDI` module, saved on CUDA with an
+old torch that pickles storages by value. Reading it therefore needs the model's own class definitions
+on the path (set IK_HFT_SRC to a directory holding `model/model_spec2midi.py`) and a patch that forces
+the nested storage load onto the CPU, since that inner `torch.load` takes no `map_location`.
 
 Two tensors are added that the checkpoint does not carry, because the reference builds them at
 runtime from torchaudio: the analysis window and the mel filterbank (`n_fft` 2048, `n_mels` 256,

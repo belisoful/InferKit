@@ -307,6 +307,11 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKitMLX (companion)
 
+#### hFT-Transformer's weights are non-commercial
+
+- The `hft-transformer` catalog entry states CC BY-NC-SA 4.0 and `restrictsCommercialUse`. It stated MIT,
+  which covers Sony's code alone.
+
 #### Every catalog port names its value type
 
 - The Wan, SkyReels, Krea Realtime, and Stable Fast 3D descriptors state the value type of the ports under

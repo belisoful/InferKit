@@ -876,7 +876,11 @@ extension NFKMLXCatalogAudio {
                         tempo(defaults.tempoBPM),
                         program(defaults.program),
                      ],
-                     license: .mit(url: "https://github.com/sony/hFT-Transformer/blob/master/LICENSE"),
+                     license: .license("CC-BY-NC-SA-4.0",
+                                       name: "Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International",
+                                       url: "https://github.com/sony/hFT-Transformer/blob/master/LICENSE-CHECKPOINTS.md",
+                                       restrictsCommercialUse: true,
+                                       note: "Non-commercial use only, with attribution. A modified checkpoint carries the same license."),
                      release: "maestro-v3",
                      source: urlSource("https://github.com/sony/hFT-Transformer/releases/download/ismir2023/checkpoint.zip",
                                        requiresConversion: true))

@@ -1112,7 +1112,8 @@ models.
 - **`NFKMLXHFTTransformer`** — piano transcription (`hft-transformer`): the accuracy counterpart to
   Basic Pitch. A convolutional stem, a transformer attending across frequency that turns mel bins into
   88 note queries, and a second attending across time. Onset, offset, multi-pitch, and velocity at two
-  levels; 5.5M parameters, MIT, at reference parity on the released MAESTRO weights.
+  levels; 5.5M parameters, at reference parity on the released MAESTRO weights. The code is MIT and the
+  weights are CC BY-NC-SA 4.0, for non-commercial use.
 - **`NFKMLXMuScriptor`** — multi-instrument transcription (`muscriptor`): a mixture in, one MIDI track
   per instrument out. Five seconds of mel spectrogram condition a causal decoder that writes an MT3
   event stream, which becomes notes with their programs. Three released sizes, at reference parity on

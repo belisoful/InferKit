@@ -22503,10 +22503,11 @@
       "introducedVersion" : "0.4.0",
       "license" : {
         "gated" : false,
-        "id" : "MIT",
-        "name" : "MIT License",
-        "restrictsCommercialUse" : false,
-        "url" : "https://github.com/sony/hFT-Transformer/blob/master/LICENSE"
+        "id" : "CC-BY-NC-SA-4.0",
+        "name" : "Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International",
+        "note" : "Non-commercial use only, with attribution. A modified checkpoint carries the same license.",
+        "restrictsCommercialUse" : true,
+        "url" : "https://github.com/sony/hFT-Transformer/blob/master/LICENSE-CHECKPOINTS.md"
       },
       "options" : [
         {

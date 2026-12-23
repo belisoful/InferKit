@@ -241,6 +241,12 @@ final class NFKMLXCatalogAudioTests: XCTestCase {
         }
     }
 
+    func testTheHFTCheckpointCarriesItsOwnNonCommercialLicense() throws {
+        let license = try XCTUnwrap(try entry(NFKMLXHFTTransformer.modelName).descriptor().license)
+        XCTAssertEqual(license.identifier, "CC-BY-NC-SA-4.0")
+        XCTAssertTrue(license.restrictsCommercialUse)
+    }
+
     func testVoiceRestoreNamesTheVocoderFromItsOwnRepository() throws {
         let source = try XCTUnwrap(try entry(NFKMLXVoiceRestoreFactory.modelName).descriptor().defaultVariant?.source)
         let vocoder = try XCTUnwrap(source.files.first { $0.path == NFKMLXVoiceRestoreFactory.vocoderFile })

@@ -932,7 +932,7 @@ let backend = try NFKMLXAudioTagger.backend(weightsURL: url, labels: nil)
 // Descript Audio Codec
 let backend = try NFKMLXDAC.backend(weightsURL: url)
 // tokens: let codec = try NFKMLXDAC.codec(configuration: .dac44kHz, weightsURL: url) then codec.encode(samples) / codec.decode(codes)
-// hFT-Transformer (piano)
+// hFT-Transformer (piano, CC BY-NC-SA 4.0 weights)
 let backend = try NFKMLXHFTTransformer.backend(weightsURL: url)
 
 // MuScriptor (gated, CC BY-NC 4.0 weights)

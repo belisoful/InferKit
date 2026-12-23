@@ -18,8 +18,8 @@ import MLXFast
 // The two levels are both outputs. The frequency level is the model's first answer and the time
 // level is its refinement, and the reference evaluates the second, which is what this port returns.
 //
-// 5.5M parameters, MIT, from Sony's ISMIR 2023 implementation. It is the accuracy counterpart to the
-// instrument-agnostic Basic Pitch: piano only, and much better at it.
+// 5.5M parameters, from Sony's ISMIR 2023 implementation (code MIT, weights CC BY-NC-SA 4.0). It is the
+// accuracy counterpart to the instrument-agnostic Basic Pitch: piano only, and much better at it.
 //
 // Two details of the reference's shape are worth stating because they are unusual. Each layer holds
 // ONE LayerNorm instance and applies it after every residual, rather than one norm per residual, so

@@ -16,7 +16,7 @@ share a value-type foundation and both read a whole song rather than a clip:
 | Model | License | Gated | Oracle | Role here |
 | --- | --- | --- | --- | --- |
 | Basic Pitch (`spotify/basic-pitch`) | Apache-2.0, code and weights | no | `onnxruntime` over the repo's own 230 KB `nmp.onnx` | The permissive default. Instrument-agnostic polyphonic notes with pitch bends, under 17k parameters. |
-| hFT-Transformer (`sony/hFT-Transformer`) | MIT, code and weights | no | the reference package, whose model classes the released pickle needs | The accuracy counterpart to the agnostic default: piano only, two-level frequency-then-time attention, 5.5M parameters. |
+| hFT-Transformer (`sony/hFT-Transformer`) | code MIT, **weights CC BY-NC-SA 4.0** | no | the reference package, whose model classes the released pickle needs | The accuracy counterpart to the agnostic default: piano only, two-level frequency-then-time attention, 5.5M parameters. |
 | MuScriptor (`MuScriptor/muscriptor-{small,medium,large}`) | code MIT, **weights CC BY-NC 4.0** | **yes**, auto-approve | the `muscriptor` package | The 2026 multi-instrument flagship: mel in, MT3-style tokens out, one MIDI track per instrument. Unblocked 2026-09-21 when the license was accepted and a token provided. |
 | All-In-One (`taejunkim/allinone`) | MIT, code and weights | no | the `allin1` package (needs `natten` and `madmom`) | The structure model. Beats, downbeats, tempo, section boundaries, and section labels from demixed audio, which the shipped htdemucs already produces. |
 
@@ -301,12 +301,15 @@ already carries under `NFKOutputSegments`.
     non-commercial, so a consumer adapting them is outside what the license contemplates.
 
 - `NFKMLXHFTTransformer` (`@objc`) — hFT-Transformer (`sony/hFT-Transformer`, Toyama et al., ISMIR
-  2023, MIT), piano transcription by attending in two directions in turn, and the accuracy
+  2023; code MIT, weights CC BY-NC-SA 4.0), piano transcription by attending in two directions in turn, and the accuracy
   counterpart to the instrument-agnostic Basic Pitch. A convolutional stem reads a 65-frame window
   around each output frame; a transformer attends ACROSS FREQUENCY, turning 256 mel bins into 88 note
   queries through cross-attention; a second transformer attends ACROSS TIME, refining each note's own
   track of 128 frames. Four heads read each level: onset, offset, multi-pitch, and velocity. 5.5M
   parameters. `+register` under `hft-transformer`.
+  - **The weights are non-commercial.** Sony's repository held one MIT `LICENSE` until 2026-10-28, when
+    commit `226992b0` renamed it `LICENSE-CODE` and added `LICENSE-CHECKPOINTS.md`. That file puts the
+    checkpoints under CC BY-NC-SA 4.0, the license of the MAESTRO v3 recordings they are trained on.
   - **Both levels are outputs.** The frequency level is the model's first answer and the time level
     is its refinement; the reference evaluates the second, which is what `transcribe` reads. The port
     returns both, with the first decoder block's note-to-frequency attention beside them.
