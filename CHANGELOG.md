@@ -44,6 +44,8 @@ process or returned a wrong result without an error. Each case below now fails i
 
 Server and native route:
 
+- The chat route answers 400 for an `input_audio`, `input_video`, or `video_url` part whose data decodes
+  to no bytes. The hosted backend received an empty file before.
 - A chunk size or a WebSocket frame length near `UINT64_MAX` wrapped the bounds check and read past the
   buffer. The chunk answers 413 and the frame closes the socket with 1009.
 - A live-stream message whose `type` is not a string, or whose buffer offset and length overflow, is
@@ -83,6 +85,8 @@ Wire coding, plugins, and MCP:
 
 Hosted chat backends:
 
+- An `NFKInputImages` or `NFKInputDocuments` that is not an array fails the call with
+  `kNFKError_InferenceMissingInput` in every backend that attaches media. It was ignored before.
 - A parameter or an input JSON cannot carry (a NaN temperature, a date in `metadata`) fails the call
   with `kNFKError_InferenceMissingInput` before anything is sent. It raised before. The realtime
   session reports an event it cannot encode to `errorHandler`, on the queue its other handlers use.

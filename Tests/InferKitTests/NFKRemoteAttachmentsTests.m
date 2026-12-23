@@ -165,6 +165,19 @@
 	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported, @"clips under NFKInputAudios alone are refused where audio is");
 }
 
+- (void)testImagesOrDocumentsOutsideAnArrayAreRefused
+{
+	NSDictionary<NSString *, id> *bare = @{ NFKInputImages: self.wavBytes, NFKInputDocuments: @"notes" };
+	NSDictionary<NSString *, NSString *> *names = @{ NFKInputImages: @"NFKInputImages", NFKInputDocuments: @"NFKInputDocuments" };
+	for (NSString *key in bare) {
+		NSError *error = nil;
+		NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", key: bare[key] }];
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error], @"%@", key);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@", key);
+		XCTAssertTrue([error.localizedDescription containsString:names[key]], @"%@", error);
+	}
+}
+
 - (void)testInMemoryAudioIsSentAsWAVAndAMissingFileIsRefused
 {
 	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputAudio: self.wavBytes }] error:NULL];

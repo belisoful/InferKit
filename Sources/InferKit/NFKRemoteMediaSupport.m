@@ -59,7 +59,10 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 		[sources addObject:first];
 	}
 	id more = [request inputForKey:NFKInputImages];
-	if ([more isKindOfClass:NSArray.class]) {
+	if (more != nil && ![more isKindOfClass:NSArray.class]) {
+		return [self fail:outError reason:@"the images under NFKInputImages are not in an array; one image goes under NFKInputImage"];
+	}
+	if (more != nil) {
 		[sources addObjectsFromArray:more];
 	}
 	for (id image in sources) {
@@ -147,7 +150,10 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 		[documentSources addObject:document];
 	}
 	id moreDocuments = [request inputForKey:NFKInputDocuments];
-	if ([moreDocuments isKindOfClass:NSArray.class]) {
+	if (moreDocuments != nil && ![moreDocuments isKindOfClass:NSArray.class]) {
+		return [self fail:outError reason:@"the documents under NFKInputDocuments are not in an array; one document goes under NFKInputDocument"];
+	}
+	if (moreDocuments != nil) {
 		[documentSources addObjectsFromArray:moreDocuments];
 	}
 	NSSet<NSString *> *textExtensions = [NSSet setWithArray:@[ @"txt", @"md", @"markdown", @"csv", @"json", @"html", @"xml" ]];

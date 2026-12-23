@@ -249,6 +249,9 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 		NSString *encoded = [audio isKindOfClass:NSDictionary.class] ? audio[@"data"] : audio;
 		NSString *format = [audio isKindOfClass:NSDictionary.class] && [audio[@"format"] isKindOfClass:NSString.class] ? audio[@"format"] : @"wav";
 		NSData *bytes = [encoded isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:encoded options:NSDataBase64DecodingIgnoreUnknownCharacters] : nil;
+		if (bytes != nil && bytes.length == 0) {
+			return [self setError:outError code:kNFKError_InferenceMissingInput reason:@"an audio part's base64 data holds no audio"];
+		}
 		NSURL *file = bytes != nil ? [self writeTemporary:bytes extension:format files:temporaryFiles error:outError] : nil;
 		if (file == nil) {
 			return bytes == nil ? [self setError:outError code:kNFKError_InferenceMissingInput reason:@"an audio part carries no base64 data"] : NO;
@@ -267,6 +270,9 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 		} else if ([part[@"input_video"] isKindOfClass:NSDictionary.class] && [part[@"input_video"][@"data"] isKindOfClass:NSString.class]) {
 			bytes = [[NSData alloc] initWithBase64EncodedString:part[@"input_video"][@"data"] options:NSDataBase64DecodingIgnoreUnknownCharacters];
 			extension = [part[@"input_video"][@"format"] isKindOfClass:NSString.class] ? part[@"input_video"][@"format"] : @"mp4";
+		}
+		if (bytes != nil && bytes.length == 0) {
+			return [self setError:outError code:kNFKError_InferenceMissingInput reason:@"a video part's data holds no video"];
 		}
 		NSURL *file = bytes != nil ? [self writeTemporary:bytes extension:extension files:temporaryFiles error:outError] : nil;
 		if (file == nil) {

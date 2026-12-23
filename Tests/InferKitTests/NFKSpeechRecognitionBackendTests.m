@@ -146,15 +146,19 @@
 - (NSUInteger)temporaryAudioFilesHolding:(NSData *)audio
 {
 	NSURL *directory = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+	// No property is fetched with the listing: the directory holds thousands of other processes' files.
 	NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory
-														  includingPropertiesForKeys:@[ NSURLFileSizeKey ]
+														  includingPropertiesForKeys:nil
 																			 options:0
 																			   error:NULL];
 	NSUInteger count = 0;
 	for (NSURL *file in files) {
+		if (![file.pathExtension isEqualToString:@"wav"]) {
+			continue;
+		}
 		NSNumber *size = nil;
 		[file getResourceValue:&size forKey:NSURLFileSizeKey error:NULL];
-		if (![file.pathExtension isEqualToString:@"wav"] || size.unsignedIntegerValue != audio.length) {
+		if (size.unsignedIntegerValue != audio.length) {
 			continue;
 		}
 		if ([[NSData dataWithContentsOfURL:file] isEqualToData:audio]) {

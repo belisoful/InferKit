@@ -937,6 +937,18 @@
 	XCTAssertEqualObjects(written.pathExtension, @"bin");
 	XCTAssertEqualObjects(written.URLByDeletingLastPathComponent.lastPathComponent, @"InferKit", @"the file stayed in the temporary directory");
 
+	NSURL *chatURL = [server.localBaseURL URLByAppendingPathComponent:@"chat/completions"];
+	NSArray<NSDictionary *> *emptyParts = @[ @{ @"type": @"input_audio", @"input_audio": @{ @"data": @"!!!!", @"format": @"wav" } },
+											 @{ @"type": @"input_video", @"input_video": @{ @"data": @"", @"format": @"mp4" } },
+											 @{ @"type": @"video_url", @"video_url": @{ @"url": @"data:video/mp4;base64," } } ];
+	for (NSDictionary *part in emptyParts) {
+		written = nil;
+		NSDictionary *empty = @{ @"messages": @[ @{ @"role": @"user", @"content": @[ @{ @"type": @"text", @"text": @"hi" }, part ] } ] };
+		[self send:[self postTo:chatURL JSON:empty] response:&response];
+		XCTAssertEqual(response.statusCode, 400, @"%@", part[@"type"]);
+		XCTAssertNil(written, @"the backend is not run for a part with no bytes");
+	}
+
 	NSURL *run = [server.localBaseURL URLByAppendingPathComponent:@"inferkit/run"];
 	NSDictionary *hugeArray = @{ @"$nfk": @"multiArray", @"dataType": @(MLMultiArrayDataTypeFloat32),
 								 @"shape": @[ @100000, @100000, @100000 ], @"base64": @"AAAAAA==" };
