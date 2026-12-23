@@ -783,6 +783,40 @@
 	XCTAssertEqualObjects([astra bodyAt:1][@"input"][0][@"output"], @"The video could not be opened.");
 }
 
+- (void)testAReadThatAsksForAFrameTooLargeToDrawIsAnsweredWithAReason
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSMutableArray *calls = [NSMutableArray array];
+	for (NSDictionary *size in @[ @{ @"width": @60000, @"height": @60000 }, @{ @"width": @1e300, @"height": @1 }, @{ @"height": @1e12 } ]) {
+		[calls addObject:[self readCall:[NSString stringWithFormat:@"c%lu", (unsigned long)calls.count] from:0 to:1 modalities:@[ @"frames" ]
+								 frames:@{ @"fps": @1, @"size": size }]];
+	}
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:calls], [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Smaller, then."] ]] ] mutableCopy];
+	NSError *error = nil;
+	XCTAssertNotNil([astra runInferenceForRequest:[self requestForClip:[self colorClip] parameters:@{}] error:&error], @"%@", error);
+	NSArray<NSDictionary *> *answers = [astra bodyAt:1][@"input"];
+	XCTAssertEqual(answers.count, 3u);
+	for (NSDictionary *answer in answers) {
+		XCTAssertTrue([[answer[@"output"] description] containsString:@"smaller frames"], @"%@", answer);
+	}
+}
+
+- (void)testMediaRidesOnAUserItemWhoseContentIsAStringAndARecordedEntryThatIsNoItemIsSkipped
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	NSDictionary *item = @{ @"type": @"message", @"role": @"user", @"content": @"Listen." };
+	NSDictionary *turn = @{ @"role": @"assistant", @"content": @"Hi.",
+							NFKMessageMetadataKey: @{ @"format": @"openai-responses", @"turn": @[ @7, item ] } };
+	NSError *error = nil;
+	NFKInferenceRequest *next = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: @[ @{ @"role": @"user", @"content": @"Hello" }, turn ],
+																		   NFKInputAudio: [NSData dataWithBytes:"RIFF" length:4] }];
+	XCTAssertNotNil([astra runInferenceForRequest:next error:&error], @"%@", error);
+	NSArray *input = [astra bodyAt:0][@"input"];
+	XCTAssertEqual(input.count, 2u);
+	XCTAssertEqualObjects([[input lastObject][@"content"] valueForKey:@"type"], (@[ @"input_text", @"input_audio" ]));
+}
+
 - (void)testAReplyThatReportsAnErrorEndsARunThatReadsALocalClip
 {
 	NFKStubResponsesBackend *astra = [self openAIAstra];

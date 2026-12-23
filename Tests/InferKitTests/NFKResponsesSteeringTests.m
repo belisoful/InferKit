@@ -276,9 +276,16 @@
 
 	NFKInferenceRequest *system = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages:
 		@[ @{ @"role": @"system", @"content": @"Be brief." }, @{ @"role": @"user", @"content": @"Go." } ] }];
-	NFKSteeringOutcome *refused = [self steer:job with:system];
-	[self waitForExpectations:@[ refused.reported ] timeout:10];
-	XCTAssertEqual(refused.error.code, kNFKError_InferenceUnsupported);
+	NSArray *parts = @[ @{ @"type": @"input_text", @"text": @"Be brief." }, @{ @"type": @"input_image", @"image_url": @"https://a.test/b.png" } ];
+	NFKInferenceRequest *pictured = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages:
+		@[ @{ @"role": @"system", @"content": parts }, @{ @"role": @"user", @"content": @"Go." } ] }];
+	NFKInferenceRequest *assistant = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages:
+		@[ @{ @"role": @"assistant", @"content": @"Sure." }, @{ @"role": @"user", @"content": @"Go." } ] }];
+	for (NFKInferenceRequest *others in @[ system, pictured, assistant ]) {
+		NFKSteeringOutcome *refused = [self steer:job with:others];
+		[self waitForExpectations:@[ refused.reported ] timeout:10];
+		XCTAssertEqual(refused.error.code, kNFKError_InferenceUnsupported);
+	}
 
 	XCTestExpectation *ended = [self endOf:job];
 	[socket pushEnd:@"resp_1" status:@"completed" items:@[ [self messageItem:@"The plan."] ]];
@@ -388,6 +395,19 @@
 	[self waitForExpectations:@[ ended, outcome.reported ] timeout:10];
 	XCTAssertTrue([job.error.localizedDescription containsString:@"The reply was cut short."], @"%@", job.error);
 	XCTAssertNotNil(outcome.error);
+}
+
+- (void)testAReplyThatEndsWithoutItsContentsFailsTheJob
+{
+	for (NSString *type in @[ @"response.completed", @"response.incomplete" ]) {
+		NFKSteerableInferenceJob *job = [self startedJob];
+		XCTestExpectation *ended = [self endOf:job];
+		[self.backend.socket push:@{ @"type": type }];
+		[self waitForExpectations:@[ ended ] timeout:10];
+		XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+		XCTAssertEqual(job.error.code, kNFKError_InferenceBackendFailure);
+		XCTAssertTrue([self.backend.socket waitUntilClosed]);
+	}
 }
 
 - (void)testReadsOfALocalClipAreAnsweredOnTheSameConnection

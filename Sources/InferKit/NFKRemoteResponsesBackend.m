@@ -562,14 +562,19 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return urlRequest;
 }
 
-/*! A steering request's input items, or nil with an error. The service takes user messages alone, so a
-	system turn is refused here, where it would otherwise be left out. */
+/*! A steering request's input items, or nil with an error. The service takes user messages alone, so any
+	other turn is refused here. */
 - (nullable NSArray<NSDictionary *> *)steeringItemsForRequest:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
 	NSString *instructions = nil;
 	NSArray<NSDictionary *> *items = [self inputItemsForRequest:request videoReader:nil instructions:&instructions error:outError];
-	if (items != nil && instructions != nil) {
-		return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"steering takes the user's messages, not a system turn"];
+	BOOL othersTurn = instructions != nil;
+	for (NSDictionary *item in items) {
+		othersTurn = othersTurn || ![item[@"role"] isEqual:@"user"];
+	}
+	if (items != nil && othersTurn) {
+		return [self fail:outError code:kNFKError_InferenceUnsupported
+				   reason:@"steering takes the user's messages alone, not a system or assistant turn or a tool's result"];
 	}
 	return items;
 }
@@ -638,7 +643,12 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		if (last < 0) {
 			return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"no user message to attach the media to"];
 		}
-		NSMutableArray *parts = [items[last][@"content"] mutableCopy];
+		// A recorded or caller-written item can state its content as a string.
+		id content = items[last][@"content"];
+		NSMutableArray *parts = [content isKindOfClass:NSArray.class] ? [content mutableCopy] : [NSMutableArray array];
+		if ([content isKindOfClass:NSString.class]) {
+			[parts addObject:@{ @"type": @"input_text", @"text": content }];
+		}
 		for (NSData *png in attachments.imagePNGs) {
 			[parts addObject:@{ @"type": @"input_image",
 								@"image_url": [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] }];
@@ -702,7 +712,11 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	}
 	id recorded = NFKMessageProviderTurn(message, NFKProviderTurnFormatOpenAIResponses, self.endpointURL.absoluteString);
 	if ([recorded isKindOfClass:NSArray.class]) {
-		[items addObjectsFromArray:recorded];
+		for (id item in recorded) {
+			if ([item isKindOfClass:NSDictionary.class]) {
+				[items addObject:item];
+			}
+		}
 		return YES;
 	}
 	if (![message[@"tool_calls"] isKindOfClass:NSArray.class]) {

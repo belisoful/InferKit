@@ -125,7 +125,10 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 		[recordings addObject:audio];
 	}
 	id moreAudio = [request inputForKey:NFKInputAudios];
-	if ([moreAudio isKindOfClass:NSArray.class]) {
+	if (moreAudio != nil && ![moreAudio isKindOfClass:NSArray.class]) {
+		return [self fail:outError reason:@"the clips under NFKInputAudios are not in an array; one clip goes under NFKInputAudio"];
+	}
+	if (moreAudio != nil) {
 		[recordings addObjectsFromArray:moreAudio];
 	}
 	for (id recording in recordings) {

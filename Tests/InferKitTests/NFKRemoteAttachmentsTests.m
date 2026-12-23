@@ -156,6 +156,11 @@
 	XCTAssertNil([self.backend runInferenceForRequest:unreadable error:&error]);
 	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
 
+	error = nil;
+	NFKInferenceRequest *bare = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputAudios: self.wavBytes }];
+	XCTAssertNil([self.backend runInferenceForRequest:bare error:&error], @"a clip outside an array is refused, not dropped");
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+
 	XCTAssertNil([self.anthropic runInferenceForRequest:request error:&error]);
 	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported, @"clips under NFKInputAudios alone are refused where audio is");
 }

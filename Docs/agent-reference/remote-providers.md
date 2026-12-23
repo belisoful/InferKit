@@ -412,7 +412,8 @@ shapes:
       source_fps, has_audio}`, in display orientation. Frames are JPEG from `start_seconds` up to
       `end_seconds` at `frames.fps`, the crop taken in display pixels before the resize. Audio is mono
       16-bit WAV at 24 kHz whose first sample is `start_seconds`. OpenAI's sample caps a read at 16,384
-      frames; the reader answers a larger one with a sentence. A failed read is `status: completed`
+      frames; the reader answers a larger one with a sentence, and a `frames.size` over 8192 × 8192 pixels
+      the same way. A failed read is `status: completed`
       with the sentence in `output`, which is what the service's own reader reports.
     - `NFKResponsesTurns` holds the run across responses. A stored run continues with
       `previous_response_id` and the answers alone. A run with `store: false`, which a background run
@@ -493,8 +494,8 @@ shapes:
       Lost at any other point it fails the job.
     - Reads of a local clip are answered on the same connection with `previous_response_id`, stored or
       not, since the connection keeps its latest response.
-    - A steering request with a system turn is refused here: the service takes no `instructions` in a
-      steer. Its parameters are not sent.
+    - A steering request with any turn but the user's is refused here, since the service takes user
+      messages alone. Its parameters are not sent.
     - `NFKRealtimeWebSocket` takes messages up to 64 MiB; `NSURLSessionWebSocketTask` stops at 1 MiB,
       below one event that carries a read's frames.
   - Per million tokens, unchanged from GPT-6.2 Astra: $8 input, $0.40 cached, $40 output; past 272,000

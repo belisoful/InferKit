@@ -184,6 +184,9 @@
 		[self endOnFailure:[NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:self.stream.failure]];
 	} else if (self.stream.reply != nil) {
 		[self finishResponse:self.stream.reply];
+	} else if ([@[ @"response.completed", @"response.incomplete" ] containsObject:type]) {
+		[self endOnFailure:[NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure
+													  reason:@"the service ended the reply without sending it"]];
 	}
 }
 

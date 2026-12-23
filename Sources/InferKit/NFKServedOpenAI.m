@@ -945,6 +945,10 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 				reason:@"an audio part must carry audio_url as an inline data URL; this server keeps no files and fetches no URL"];
 		return nil;
 	}
+	if (bytes.length == 0) {
+		[self setError:outError code:kNFKError_InferenceMissingInput reason:@"an audio part's data URL holds no audio"];
+		return nil;
+	}
 	NSString *extension = [mediaType.lowercaseString isEqualToString:@"audio/mp4"] ? @"m4a" : NFKServedExtensionForMediaType(mediaType, @"wav");
 	if ([extension isEqualToString:@"pcm"]) {
 		NSDictionary *format = [part[@"format"] isKindOfClass:NSDictionary.class] ? part[@"format"] : nil;

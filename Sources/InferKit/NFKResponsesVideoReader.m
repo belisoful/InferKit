@@ -15,6 +15,8 @@ static const uint32_t NFKVideoReadSampleRate = 24000;
 static const NSUInteger NFKVideoReadMaximumFrames = 16384;
 static const NSUInteger NFKVideoReadMaximumAudioURLLength = 50u * 1024u * 1024u;
 static const NSUInteger NFKVideoReadMaximumMediaLength = 512u * 1024u * 1024u - 1u;
+// What one drawn frame may hold, 256 MiB at four bytes a pixel. An 8K frame is half of it.
+static const double NFKVideoReadMaximumPixels = 8192.0 * 8192.0;
 static NSString * const NFKVideoReadTooLarge =
 	@"This read is too large to send. Ask for a shorter interval, fewer frames per second, or smaller frames.";
 
@@ -158,7 +160,7 @@ static double NFKVideoReadNumber(id _Nullable object, NSString *key, double fall
 		*outFailure = @"The frame rate must be above zero.";
 		return nil;
 	}
-	if (ceil((end - start) * rate) > NFKVideoReadMaximumFrames) {
+	if (ceil((end - start) * rate) > NFKVideoReadMaximumFrames || [self pixelsAskedFor:options] > NFKVideoReadMaximumPixels) {
 		*outFailure = NFKVideoReadTooLarge;
 		return nil;
 	}
@@ -184,6 +186,17 @@ static double NFKVideoReadNumber(id _Nullable object, NSString *key, double fall
 		return nil;
 	}
 	return frames;
+}
+
+/*! The pixels of the size a read asks for, or zero when it asks for none and gets the frame's own. */
+- (double)pixelsAskedFor:(nullable NSDictionary *)options
+{
+	NSDictionary *size = [options isKindOfClass:NSDictionary.class] ? options[@"size"] : nil;
+	if (![size isKindOfClass:NSDictionary.class]) {
+		return 0;
+	}
+	return MAX(NFKVideoReadNumber(size, @"width", self.clip.displaySize.width), 1)
+		* MAX(NFKVideoReadNumber(size, @"height", self.clip.displaySize.height), 1);
 }
 
 - (nullable NSString *)frameURLAtSeconds:(double)seconds options:(nullable NSDictionary *)options

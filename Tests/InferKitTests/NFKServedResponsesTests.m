@@ -586,6 +586,7 @@
 	backend.lastRequest = nil;
 	for (NSDictionary *refused in @[ @{ @"type": @"input_audio", @"file_id": @"file_1" },
 									 @{ @"type": @"input_audio", @"audio_url": @"https://a.test/clip.wav" },
+									 @{ @"type": @"input_audio", @"audio_url": @"data:audio/wav;base64,!!!!" },
 									 @{ @"type": @"input_audio", @"audio_url": @7 } ]) {
 		[self postResponses:@{ @"model": @"served", @"input": @[ @{ @"role": @"user", @"content": @[ refused ] } ] } server:server status:&status];
 		XCTAssertEqual(status, 400, @"%@", refused);
