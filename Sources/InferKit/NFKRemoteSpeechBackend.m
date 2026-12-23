@@ -12,6 +12,7 @@
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKAudioAsset.h>
 #import <InferKit/NFKErrors.h>
+#import "NFKRemoteDocumentedVoices.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKJobGuard.h"
 
@@ -937,12 +938,20 @@ static NSString *NFKElevenLabsFieldValue(id value)
 
 #pragma mark Voices
 
+- (nullable NSArray<NFKRemoteVoice *> *)documentedVoices
+{
+	return NFKRemoteDocumentedVoices(self.apiStyle, self.endpointURL, self.modelName);
+}
+
 - (nullable NSArray<NFKRemoteVoice *> *)availableVoicesWithError:(NSError * _Nullable *)outError
 {
 	NSURL *url = [self voicesURL];
 	if (url == nil) {
-		[self failWithCode:kNFKError_InferenceUnsupported reason:@"this service lists no voices; its set is fixed and documented" error:outError];
-		return nil;
+		NSArray<NFKRemoteVoice *> *documented = self.documentedVoices;
+		if (documented == nil) {
+			[self failWithCode:kNFKError_InferenceUnsupported reason:@"this service lists no voices, and InferKit knows no documented set for its model" error:outError];
+		}
+		return documented;
 	}
 	NSMutableArray<NFKRemoteVoice *> *voices = [NSMutableArray array];
 	NSURL *pageURL = url;

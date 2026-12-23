@@ -41,6 +41,16 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - The backend counts the frames the synthesizer delivered against the frames it wrote, and fails when
   they differ. Both counts come from the write callback, so this catches a buffer the file refused.
 
+#### The documented voices of OpenAI, Groq, and Model Studio
+
+- `documentedVoices` on `NFKRemoteSpeechBackend` holds the voices the service's documentation lists for
+  the model: OpenAI's `gpt-4o-mini-tts`, `tts-1`, and `tts-1-hd`, Groq's English and Saudi Arabic Orpheus,
+  and Model Studio's Qwen-Audio 3.0 and 3.1. These services serve no voice list.
+- `availableVoicesWithError:` returns that set for them without a request. Before, it answered
+  `kNFKError_InferenceUnsupported`, which a model outside the documented sets still gets.
+- Model Studio serves 69 of the 153 `qwen-audio-3.1-tts-flash` voices in the Beijing region alone, and an
+  endpoint in another region leaves them out.
+
 #### Apple's last two frame processors
 
 - `NFKVideoToolboxBackend` gained `NFKVideoToolboxTaskMotionBlur` (macOS 15.4 / iOS 26) and

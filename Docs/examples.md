@@ -4637,6 +4637,17 @@ NFKAudioAsset *clip = [[speaker runInferenceForRequest:
     outputForKey:NFKOutputAudio];                       // clip.fileURL is a .wav
 ```
 
+`availableVoicesWithError:` answers the voices the model speaks in. xai, mistral, together, and elevenlabs
+serve the list. OpenAI, Groq, and Model Studio publish a fixed set, which `documentedVoices` holds and the
+call returns without a request:
+
+<!-- objc-check: given NFKRemoteSpeechBackend *speaker; -->
+```objc
+for (NFKRemoteVoice *each in [speaker availableVoicesWithError:&error]) {
+    NSLog(@"%@ (%@)", each.identifier, [each.languages componentsJoinedByString:@", "]);
+}
+```
+
 Image generation chooses its operation from the request the way `NFKMLXBackend` does: a prompt alone is
 text-to-image (`POST /images/generations`; openai, together, xai, openrouter), an image under
 `NFKInputImage` is an edit of it (`POST /images/edits`, multipart; openai, xai), and an image with a

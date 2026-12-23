@@ -290,9 +290,88 @@
 	XCTAssertEqual([together availableVoicesWithError:NULL].count, 1);
 	XCTAssertEqualObjects(together.lastRequest.URL.absoluteString, @"https://api.together.xyz/v1/voices?model=cartesia/sonic");
 
-	NFKStubSpeechBackend *openAI = [self stubFor:NFKRemoteProvider.openAI model:@"tts-1" voice:@"alloy"];
-	XCTAssertNil([openAI availableVoicesWithError:&error]);
-	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported);
+	XCTAssertNil(xai.documentedVoices);
+	XCTAssertNil(together.documentedVoices);
+}
+
+- (NSArray<NSString *> *)voicesOf:(NFKRemoteProvider *)provider model:(NSString *)model
+{
+	NFKStubSpeechBackend *backend = [self stubFor:provider model:model voice:nil];
+	NSError *error = nil;
+	NSArray<NFKRemoteVoice *> *voices = [backend availableVoicesWithError:&error];
+	XCTAssertNotNil(voices, @"%@: %@", model, error);
+	XCTAssertNil(backend.lastRequest, @"%@: a documented set sends no request", model);
+	NSArray<NSString *> *identifiers = [voices valueForKey:@"identifier"];
+	XCTAssertEqual([NSSet setWithArray:identifiers].count, identifiers.count, @"%@: no voice twice", model);
+	return identifiers;
+}
+
+- (void)testServicesWithoutAVoiceListAnswerTheirDocumentedVoices
+{
+	NSArray<NSString *> *mini = [self voicesOf:NFKRemoteProvider.openAI model:@"gpt-4o-mini-tts"];
+	NSArray<NSString *> *tts1 = [self voicesOf:NFKRemoteProvider.openAI model:@"tts-1"];
+	XCTAssertEqual(mini.count, 13);
+	XCTAssertEqual(tts1.count, 9);
+	XCTAssertTrue([mini containsObject:@"marin"]);
+	XCTAssertFalse([tts1 containsObject:@"marin"], @"the tts-1 models speak the smaller set");
+	XCTAssertEqualObjects([self voicesOf:NFKRemoteProvider.openAI model:@"tts-1-hd"], tts1);
+	XCTAssertEqualObjects([self voicesOf:NFKRemoteProvider.openAI model:@"gpt-4o-mini-tts-2025-12-15"], mini);
+
+	XCTAssertEqualObjects([self voicesOf:NFKRemoteProvider.groq model:@"canopylabs/orpheus-v1-english"],
+						  (@[ @"autumn", @"diana", @"hannah", @"austin", @"daniel", @"troy" ]));
+	XCTAssertEqualObjects([self voicesOf:NFKRemoteProvider.groq model:@"canopylabs/orpheus-arabic-saudi"],
+						  (@[ @"abdullah", @"fahad", @"sultan", @"lulwa", @"noura", @"aisha" ]));
+
+	XCTAssertEqual([self voicesOf:NFKRemoteProvider.modelStudio model:@"qwen-audio-3.1-tts-plus"].count, 4);
+	XCTAssertEqual([self voicesOf:NFKRemoteProvider.modelStudio model:@"qwen-audio-3.0-tts-plus"].count, 2);
+	XCTAssertEqual([self voicesOf:NFKRemoteProvider.modelStudio model:@"qwen-audio-3.0-tts-flash"].count, 12);
+}
+
+- (void)testModelStudioOffersTheBeijingVoicesInBeijingAlone
+{
+	NSString *model = @"qwen-audio-3.1-tts-flash";
+	NSArray<NSString *> *singapore = [self voicesOf:NFKRemoteProvider.modelStudio model:model];
+	XCTAssertEqual(singapore.count, 84);
+	XCTAssertFalse([singapore containsObject:@"longxiaoxia_v3.1"]);
+	for (NSString *host in @[ @"dashscope.aliyuncs.com", @"ws1.cn-beijing.maas.aliyuncs.com" ]) {
+		NSURL *base = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/compatible-mode/v1", host]];
+		NSArray<NSString *> *beijing = [self voicesOf:[NFKRemoteProvider.modelStudio providerWithBaseURL:base] model:model];
+		XCTAssertEqual(beijing.count, 153);
+		XCTAssertTrue([beijing containsObject:@"longxiaoxia_v3.1"]);
+	}
+}
+
+- (void)testADocumentedVoiceCarriesWhatTheServiceStates
+{
+	NFKStubSpeechBackend *flash = [self stubFor:NFKRemoteProvider.modelStudio model:@"qwen-audio-3.1-tts-flash" voice:nil];
+	NSUInteger index = [flash.documentedVoices indexOfObjectPassingTest:^BOOL(NFKRemoteVoice *voice, NSUInteger i, BOOL *stop) {
+		return [voice.identifier isEqualToString:@"qwen-audio-3.1-tts-flash-zora_bg"];
+	}];
+	XCTAssertNotEqual(index, (NSUInteger)NSNotFound);
+	NFKRemoteVoice *zora = flash.documentedVoices[index];
+	XCTAssertEqualObjects(zora.name, @"Zora");
+	XCTAssertEqualObjects(zora.languages, @[ @"Bulgarian" ]);
+	XCTAssertEqualObjects(zora.raw[@"gender"], @"male");
+
+	NFKRemoteVoice *alloy = [self stubFor:NFKRemoteProvider.openAI model:@"tts-1" voice:nil].documentedVoices.firstObject;
+	XCTAssertEqualObjects(alloy.identifier, @"alloy");
+	XCTAssertEqualObjects(alloy.languages, @[]);
+	XCTAssertNil(alloy.raw[@"gender"]);
+}
+
+- (void)testAModelWithoutADocumentedSetIsRefused
+{
+	NFKRemoteProvider *elsewhere = [NFKRemoteProvider.openAI providerWithBaseURL:[NSURL URLWithString:@"https://notopenai.com/v1"]];
+	NSArray<NFKStubSpeechBackend *> *unknown = @[ [self stubFor:NFKRemoteProvider.openAI model:@"unreleased-tts" voice:nil],
+												  [self stubFor:NFKRemoteProvider.openAI model:nil voice:nil],
+												  [self stubFor:elsewhere model:@"tts-1" voice:nil],
+												  [self stubFor:NFKRemoteProvider.openRouter model:@"openai/gpt-4o-mini-tts" voice:nil] ];
+	for (NFKStubSpeechBackend *backend in unknown) {
+		NSError *error = nil;
+		XCTAssertNil([backend availableVoicesWithError:&error]);
+		XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported);
+		XCTAssertNil(backend.lastRequest);
+	}
 }
 
 - (void)testModelStudioSpeaksThroughItsNativeRouteOnThePresetsHost

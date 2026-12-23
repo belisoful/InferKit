@@ -193,14 +193,32 @@ typedef NS_ENUM(NSInteger, NFKRemoteSpeechAPIStyle) {
 
 /*!
 	@method     availableVoicesWithError:
-	@abstract   The voices the service lists, blocking.
+	@abstract   The voices the backend's model speaks in, blocking where the service lists them.
 	@discussion xai (GET /v1/tts/voices), mistral (GET /v1/audio/voices), together
 				(GET /v1/voices for modelName), and elevenlabs (GET /v2/voices, every page) list
-				theirs; a service with a fixed, documented set
-				(OpenAI, Groq, Model Studio) has no listing endpoint and answers kNFKError_InferenceUnsupported.
-				Introduced in InferKit 0.4.0.
+				theirs. OpenAI, Groq, and Model Studio serve no list, so the answer is
+				documentedVoices, without a request. A model with neither answers
+				kNFKError_InferenceUnsupported. Introduced in InferKit 0.4.0.
 */
 - (nullable NSArray<NFKRemoteVoice *> *)availableVoicesWithError:(NSError * _Nullable *)error;
+
+/*!
+	@property   documentedVoices
+	@abstract   The voices the service's documentation lists for modelName, or nil.
+	@discussion The sets are OpenAI's (gpt-4o-mini-tts, tts-1, tts-1-hd), Groq's (the English and Saudi
+				Arabic Orpheus models), and Model Studio's (the Qwen-Audio 3.0 and 3.1 TTS models), as
+				published on 2026-12-22. They hold for a dated snapshot of the same model. A service may
+				change its set after that date, and it checks the voice a request names. Each voice's raw
+				record has voice, name, languages, and, where the documentation states it, gender.
+
+				- a Model Studio endpoint outside Beijing → the voices the Singapore region speaks
+				- a Model Studio 3.0 model → its system voices, without the 500 basic voices the service
+				  publishes as a spreadsheet
+				- a service that lists its own voices, another host, or another model → nil
+
+				Introduced in InferKit 0.4.0.
+*/
+@property (nonatomic, readonly, nullable) NSArray<NFKRemoteVoice *> *documentedVoices;
 
 /*! The transport seam. The default delegates to NFKRemoteTransport; a test overrides it. */
 - (nullable NSData *)sendRequest:(NSURLRequest *)request

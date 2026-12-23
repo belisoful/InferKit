@@ -723,6 +723,19 @@ nil for a preset that does not serve the path.
 - **Speech:** OpenAI `gpt-4o-mini-tts` (13 voices, `instructions`), `tts-1` / `tts-1-hd` (9 voices);
   `wav` works everywhere it is served. Groq Orpheus (`canopylabs/orpheus-v1-english`) is wav-only and
   caps input at 200 characters. xAI speaks on `/v1/tts`.
+- **Documented voices** (`NFKRemoteDocumentedVoices.m`, read 2026-12-22): OpenAI, Groq, and Model Studio
+  serve no voice list, so `documentedVoices` holds the sets their documentation publishes and
+  `availableVoicesWithError:` returns them without a request.
+  - The set is chosen by the endpoint's host and the model name's prefix. A proxy in front of one of
+    these services answers `kNFKError_InferenceUnsupported`, as does a model the table does not name.
+  - OpenAI (`developers.openai.com/api/docs/guides/text-to-speech`): `gpt-4o-mini-tts` 13, `tts-1` and
+    `tts-1-hd` the 9 without `ballad`, `verse`, `marin`, and `cedar`. Custom voices are absent.
+  - Groq (`console.groq.com/docs/text-to-speech/orpheus`): six English, six Saudi Arabic.
+  - Model Studio (`alibabacloud.com/help/en/model-studio/qwen-audio-tts-voice-list`): 3.1 Plus 4, 3.1
+    Flash 153, 3.0 Plus 2, 3.0 Flash 12. The page serves 69 of the 3.1 Flash voices in the Beijing region
+    alone, so an endpoint elsewhere answers the other 84. It names Singapore and no further region.
+  - Absent: the 500 and more basic voices of each 3.0 model, which the page links as a spreadsheet.
+  - A new speech model or a changed page needs the table read again; no test can see the change.
 - **Embeddings:** served by openai (`text-embedding-3-*`), mistral (`mistral-embed-23-12`,
   `codestral-embed-25-05`), gemini (`gemini-embedding-2`, `-001`; `embedding-2-preview` shut down
   2026-08-10), and openrouter; not xai, groq, deepseek, or serverless Together.
@@ -2229,7 +2242,7 @@ been made with a key.
   `NFKParameterSourceLanguage` → `language_hints`. Models on 2026-10-21: `qwen-audio-3.1-tts-plus`,
   `qwen-audio-3.1-tts-flash`, `qwen-audio-3.0-tts-plus`, `qwen-audio-3.0-tts-flash`. Voices are
   per model (`longanhuan_v3.1` on 3.1); a wrong one answers `InvalidParameter`. There is no voice
-  listing endpoint.
+  listing endpoint, so `documentedVoices` holds the documented sets (below).
 - Reply: `{output: {audio: {data, url, id, expires_at}, finish_reason}, usage, request_id}`. Unstreamed,
   `data` is empty and `url` is a signed OSS address valid for 24 hours; the backend fetches it without
   the Authorization header, which belongs to the service's host. A non-empty `data` is read as base64.

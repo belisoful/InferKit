@@ -970,6 +970,9 @@ static NFKMesh *ExampleSheetMesh(void)
 																		  apiKey:@"sk-…" modelName:@"gpt-4o-mini-tts" voice:@"alloy"];
 	XCTAssertEqualObjects(speaker.endpointURL.absoluteString, @"https://api.openai.com/v1/audio/speech");
 	XCTAssertEqualObjects(speaker.responseFormat, @"wav");
+	// OpenAI serves no voice list, so its documented set answers without a request.
+	NSArray<NFKRemoteVoice *> *voices = [speaker availableVoicesWithError:NULL];
+	XCTAssertTrue([[voices valueForKey:@"identifier"] containsObject:@"alloy"]);
 	XCTAssertNil([NFKRemoteSpeechBackend backendForProvider:NFKRemoteProvider.anthropic apiKey:@"k" modelName:@"m" voice:@"v"]);
 
 	// Image generation chooses its operation from the request the way the Stable Diffusion backend
