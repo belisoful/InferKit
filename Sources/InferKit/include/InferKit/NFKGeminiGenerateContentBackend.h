@@ -24,9 +24,9 @@ NS_ASSUME_NONNULL_BEGIN
 				The request reads NFKInputPrompt or NFKInputMessages. A system turn becomes
 				systemInstruction, an assistant turn a "model" turn, and a tool answer a
 				functionResponse part; consecutive answers share one turn. NFKInputImage,
-				NFKInputImages, NFKInputAudio, NFKInputVideo, and NFKInputDocument ride as inlineData
-				parts on the last user turn, and an NFKRemoteFile as a fileData part. A mask under
-				NFKInputMask follows the first image, and the two carry the imageMetadata
+				NFKInputImages, NFKInputAudio, NFKInputAudios, NFKInputVideo, and NFKInputDocument
+				ride as inlineData parts on the last user turn, and an NFKRemoteFile as a fileData part.
+				A mask under NFKInputMask follows the first image, and the two carry the imageMetadata
 				referenceType BASE_IMAGE and MASK of a hard-masked edit (Nano Banana 3).
 
 				- NFKParameterMaxTokens → maxOutputTokens

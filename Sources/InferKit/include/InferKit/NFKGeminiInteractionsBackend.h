@@ -23,8 +23,8 @@ extern NSString * const NFKGeminiOutputEnvironmentIdentifier;
 	@discussion One endpoint serves text, image, speech, music, transcription, and video generation;
 				the model and the request's outputModality choose what comes back. The request reads
 				NFKInputPrompt or NFKInputMessages (a system turn becomes system_instruction, earlier
-				turns become steps), with NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo,
-				and NFKInputDocument as content blocks on the last user turn.
+				turns become steps), with NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputAudios,
+				NFKInputVideo, and NFKInputDocument as content blocks on the last user turn.
 
 				- NFKModalityImage → an image reply (Nano Banana models): NFKParameterAspectRatio,
 				  NFKParameterResolution (image_size, "1K"…"4K", and 8K for an upscale),

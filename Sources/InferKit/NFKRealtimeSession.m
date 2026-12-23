@@ -11,6 +11,10 @@
 
 #pragma mark - WebSocket
 
+/*! The largest message a socket receives. Foundation's 1 MiB default fails the socket on a message that
+	carries a generated image or a long reply's whole output. */
+static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
+
 @interface NFKRealtimeWebSocket ()
 @property (nonatomic, strong) NSURLRequest *request;
 @property (nonatomic, strong) NSURLSession *session;
@@ -45,6 +49,7 @@
 		return;
 	}
 	self.task = [self.session webSocketTaskWithRequest:self.request];
+	self.task.maximumMessageSize = NFKRealtimeMaximumMessageSize;
 	[self.task resume];
 	[self receive];
 }

@@ -114,7 +114,7 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
-																   NFKInputAudio ]];
+																   NFKInputAudio, NFKInputAudios ]];
 	if (self.apiStyle == NFKRemoteEmbeddingAPIStyleGeminiNative) {
 		[keys addObjectsFromArray:@[ NFKInputVideo, NFKInputDocument, NFKInputDocuments ]];
 	}
@@ -233,8 +233,8 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 		for (NSData *png in attachments.imagePNGs) {
 			[parts addObject:[self inlinePart:png mimeType:@"image/png"]];
 		}
-		if (attachments.audioData != nil) {
-			[parts addObject:[self inlinePart:attachments.audioData mimeType:[@"audio/" stringByAppendingString:attachments.audioFormat ?: @"wav"]]];
+		for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+			[parts addObject:[self inlinePart:clip.data mimeType:[@"audio/" stringByAppendingString:clip.format]]];
 		}
 		if (attachments.videoData != nil) {
 			[parts addObject:[self inlinePart:attachments.videoData mimeType:[@"video/" stringByAppendingString:attachments.videoFormat ?: @"mp4"]]];
@@ -266,9 +266,9 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 		NSString *dataURL = [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]];
 		[parts addObject:@{ @"type": @"image_url", @"image_url": @{ @"url": dataURL } }];
 	}
-	if (attachments.audioData != nil) {
-		[parts addObject:@{ @"type": @"input_audio", @"input_audio": @{ @"data": [attachments.audioData base64EncodedStringWithOptions:0],
-																		@"format": attachments.audioFormat ?: @"wav" } }];
+	for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+		[parts addObject:@{ @"type": @"input_audio", @"input_audio": @{ @"data": [clip.data base64EncodedStringWithOptions:0],
+																		@"format": clip.format } }];
 	}
 	return @[ @{ @"content": parts } ];
 }

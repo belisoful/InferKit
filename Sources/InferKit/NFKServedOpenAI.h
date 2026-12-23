@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #import <InferKit/NFKInferenceRequest.h>
 #import <InferKit/NFKInferenceResult.h>
+#import <InferKit/NFKAudioAsset.h>
 #import "NFKHTTPServer.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -100,6 +101,20 @@ FOUNDATION_EXPORT NSData * _Nullable NFKServedDataURLBytes(id _Nullable url, NSS
 
 /*! The form part named name (or name[]), or nil. */
 + (nullable NFKHTTPFormPart *)partNamed:(NSString *)name in:(NSArray<NFKHTTPFormPart *> *)parts;
+
+/*! The first of media under firstKey and the rest, when there are more, under restKey. */
++ (void)addMedia:(NSArray *)media firstKey:(NSString *)firstKey restKey:(NSString *)restKey to:(NSMutableDictionary *)inputs;
+
+/*! Records how many images and clips a message's parts carried under NFKMessageMetadataKey, so a local
+	multimodal backend places each in its turn. A message with neither is left alone. */
++ (void)recordMediaCountsOf:(NSMutableDictionary *)message images:(NSUInteger)imageCount audios:(NSUInteger)audioCount;
+
+/*! The clip of a Responses input_audio part, written to a file appended to files, or nil with an error.
+	Raw PCM (format {type: audio/pcm, sample_rate}, mono 16-bit little-endian) is written as WAV. A
+	file_id or a remote URL is refused. */
++ (nullable NFKAudioAsset *)audioForResponsesPart:(NSDictionary *)part
+								   temporaryFiles:(NSMutableArray<NSURL *> *)files
+											error:(NSError * _Nullable *)outError;
 
 + (BOOL)setError:(NSError * _Nullable *)outError code:(NSInteger)code reason:(NSString *)reason;
 

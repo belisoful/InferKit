@@ -65,29 +65,6 @@ static BOOL NFKInteractionsIsTerminalStatus(id status)
 	return [@[ @"completed", @"failed", @"cancelled", @"incomplete", @"requires_action" ] containsObject:status ?: @""];
 }
 
-/*! A 16-bit PCM stream wrapped in a WAV header. */
-static NSData *NFKInteractionsWAVFromPCM(NSData *pcm, uint32_t sampleRate, uint16_t channels)
-{
-	NSMutableData *wav = [NSMutableData data];
-	uint32_t dataSize = (uint32_t)pcm.length, riffSize = 36 + dataSize, formatSize = 16;
-	uint32_t byteRate = sampleRate * channels * 2;
-	uint16_t format = 1, blockAlign = (uint16_t)(channels * 2), bits = 16;
-	[wav appendBytes:"RIFF" length:4];
-	[wav appendBytes:&riffSize length:4];
-	[wav appendBytes:"WAVEfmt " length:8];
-	[wav appendBytes:&formatSize length:4];
-	[wav appendBytes:&format length:2];
-	[wav appendBytes:&channels length:2];
-	[wav appendBytes:&sampleRate length:4];
-	[wav appendBytes:&byteRate length:4];
-	[wav appendBytes:&blockAlign length:2];
-	[wav appendBytes:&bits length:2];
-	[wav appendBytes:"data" length:4];
-	[wav appendBytes:&dataSize length:4];
-	[wav appendData:pcm];
-	return wav;
-}
-
 /*! Seconds from an offset written as a number or as a duration string ("1.25s"). */
 static double NFKInteractionsSeconds(id offset)
 {
@@ -158,7 +135,7 @@ static double NFKInteractionsSeconds(id offset)
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask, NFKInputVideo,
-								  NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+								  NFKInputAudio, NFKInputAudios, NFKInputDocument, NFKInputDocuments ]];
 }
 
 - (NSSet<NSString *> *)supportedOutputKeys
@@ -670,7 +647,7 @@ static double NFKInteractionsSeconds(id offset)
 	NSArray *vocabulary = [parameters[NFKParameterVocabulary] isKindOfClass:NSArray.class] ? parameters[NFKParameterVocabulary] : nil;
 	NSString *language = [parameters[NFKParameterSourceLanguage] isKindOfClass:NSString.class] ? parameters[NFKParameterSourceLanguage] : nil;
 	NSString *sourceText = [parameters[@"source_text"] isKindOfClass:NSString.class] ? parameters[@"source_text"] : nil;
-	if (attachments.audioData == nil || (!diarizes && !words && vocabulary == nil && language == nil && sourceText == nil)) {
+	if (attachments.audioClips.count == 0 || (!diarizes && !words && vocabulary == nil && language == nil && sourceText == nil)) {
 		return nil;
 	}
 	NSMutableDictionary *configuration = [NSMutableDictionary dictionary];
@@ -949,7 +926,7 @@ static double NFKInteractionsSeconds(id offset)
 		NSString *extension = [mimeType containsString:@"mp3"] || [mimeType containsString:@"mpeg"] ? @"mp3" : @"wav";
 		uint32_t rate = [block[@"sample_rate"] isKindOfClass:NSNumber.class] ? [block[@"sample_rate"] unsignedIntValue] : 24000;
 		uint16_t channels = [block[@"channels"] isKindOfClass:NSNumber.class] ? [block[@"channels"] unsignedShortValue] : 1;
-		NSData *file = encoded ? bytes : NFKInteractionsWAVFromPCM(bytes, rate, channels);
+		NSData *file = encoded ? bytes : NFKRemoteWAVFromPCM(bytes, rate, channels);
 		NSURL *url = NFKRemoteWriteMediaFile(file, @"interaction", extension, self.outputDirectoryURL, outError);
 		if (url == nil) {
 			return NO;

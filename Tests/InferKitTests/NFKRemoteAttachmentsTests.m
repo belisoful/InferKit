@@ -125,6 +125,40 @@
 	XCTAssertEqualObjects(parts[1][@"input_audio"][@"data"], [self.wavBytes base64EncodedStringWithOptions:0]);
 }
 
+- (void)testEveryClipRidesInItsOwnPartInOrder
+{
+	NSData *second = [@"RIFF second" dataUsingEncoding:NSUTF8StringEncoding];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Compare these.",
+			NFKInputAudio: self.wavBytes, NFKInputAudios: @[ second, [NFKAudioAsset audioAssetWithFileURL:self.wav] ] }];
+	NSArray<NSString *> *expected = @[ [self.wavBytes base64EncodedStringWithOptions:0], [second base64EncodedStringWithOptions:0],
+									   [self.wavBytes base64EncodedStringWithOptions:0] ];
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:NULL]);
+	NSArray *parts = [self userPartsOf:self.backend.lastRequest];
+	XCTAssertEqualObjects([parts valueForKeyPath:@"type"], (@[ @"text", @"input_audio", @"input_audio", @"input_audio" ]));
+	XCTAssertEqualObjects([[parts subarrayWithRange:NSMakeRange(1, 3)] valueForKeyPath:@"input_audio.data"], expected);
+
+	self.backend.chatDialect = NFKRemoteChatDialectMistral;
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:NULL]);
+	parts = [self userPartsOf:self.backend.lastRequest];
+	XCTAssertEqualObjects([[parts subarrayWithRange:NSMakeRange(1, 3)] valueForKey:@"input_audio"], expected);
+	XCTAssertTrue([self.backend.supportedInputKeys containsObject:NFKInputAudios]);
+}
+
+- (void)testClipsWithNoFirstOneAreAttachedAndAnUnreadableOneIsRefused
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputAudios: @[ self.wavBytes ] }];
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:NULL]);
+	XCTAssertEqual([self userPartsOf:self.backend.lastRequest].count, 2u);
+
+	NSError *error = nil;
+	NFKInferenceRequest *unreadable = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputAudios: @[ self.wavBytes, @"clip" ] }];
+	XCTAssertNil([self.backend runInferenceForRequest:unreadable error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+
+	XCTAssertNil([self.anthropic runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported, @"clips under NFKInputAudios alone are refused where audio is");
+}
+
 - (void)testInMemoryAudioIsSentAsWAVAndAMissingFileIsRefused
 {
 	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputAudio: self.wavBytes }] error:NULL];

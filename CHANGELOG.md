@@ -24,6 +24,19 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### Responses: local video reads, steering, and several clips
+
+- `NFKRemoteResponsesBackend.readsVideoLocally` keeps the clip under `NFKInputVideo` on this machine. The
+  model asks for the parts it wants (`gpt-6.3-astra`'s `video_read` tool in client execution), and the
+  backend answers with JPEG frames and WAV audio, up to `maximumVideoReadTurns` rounds.
+- `submitSteerableJobForRequest:` runs a request over the Responses WebSocket and returns an
+  `NFKSteerableInferenceJob`, whose `steerWithRequest:completionHandler:` sends the model more input while
+  it works.
+- Each clip under `NFKInputAudios` goes to a remote model as an audio part of its own, after
+  `NFKInputAudio`: chat completions, Responses, the Gemini backends, and embeddings.
+- `NFKInferenceServer`'s Responses route takes `input_audio` parts with a data URL, raw PCM with its
+  sample rate included, and hands them to the hosted backend as the chat route does.
+
 #### Speaking ends when the synthesizer says so
 
 - `NFKSpeechSynthesisBackend` takes both of the signals `AVSpeechSynthesizer` uses to report the end

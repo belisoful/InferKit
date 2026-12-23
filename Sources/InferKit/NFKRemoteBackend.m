@@ -172,7 +172,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
-								  NFKInputVideo, NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+								  NFKInputVideo, NFKInputAudio, NFKInputAudios, NFKInputDocument, NFKInputDocuments ]];
 }
 
 - (NSSet<NSString *> *)supportedOutputKeys
@@ -474,11 +474,11 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	if (attachments.videoData != nil) {
 		[parts addObject:[self videoPartForData:attachments.videoData format:attachments.videoFormat ?: @"mp4"]];
 	}
-	if (attachments.audioData != nil) {
-		NSString *audio = [attachments.audioData base64EncodedStringWithOptions:0];
+	for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+		NSString *audio = [clip.data base64EncodedStringWithOptions:0];
 		[parts addObject:self.chatDialect == NFKRemoteChatDialectMistral
 			? @{ @"type": @"input_audio", @"input_audio": audio }
-			: @{ @"type": @"input_audio", @"input_audio": @{ @"data": audio, @"format": attachments.audioFormat ?: @"wav" } }];
+			: @{ @"type": @"input_audio", @"input_audio": @{ @"data": audio, @"format": clip.format } }];
 	}
 	for (NSDictionary *document in attachments.documents) {
 		NSDictionary *part = [self partForDocument:document error:outError];

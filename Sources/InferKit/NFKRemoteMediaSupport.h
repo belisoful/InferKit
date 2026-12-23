@@ -15,21 +15,29 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/*! One recording a request attaches. */
+@interface NFKRemoteAudioClip : NSObject
+
+/*! The recording's bytes, in its container. */
+@property (nonatomic, copy, readonly) NSData *data;
+
+/*! The container from the file extension (wav, mp3), wav for NSData. */
+@property (nonatomic, copy, readonly) NSString *format;
+
+/*! The sample rate its NFKAudioAsset states, or 0 when it states none. */
+@property (nonatomic, readonly) double sampleRate;
+
+@end
+
 /*! Everything a request attaches beside its text, already encoded: images and sampled video
-	frames as PNG in order, one audio clip, and documents. Built once and read by each backend. */
+	frames as PNG in order, audio clips, and documents. Built once and read by each backend. */
 @interface NFKRemoteAttachments : NSObject
 
 /*! NFKInputImage, then NFKInputImages, then the frames sampled from NFKInputVideo, each as PNG. */
 @property (nonatomic, copy, readonly) NSArray<NSData *> *imagePNGs;
 
-/*! The bytes of NFKInputAudio, or nil. */
-@property (nonatomic, copy, readonly, nullable) NSData *audioData;
-
-/*! The audio's container from its file extension (wav, mp3), wav for in-memory samples. */
-@property (nonatomic, copy, readonly, nullable) NSString *audioFormat;
-
-/*! The sample rate an NFKAudioAsset under NFKInputAudio states, or 0 when it states none. */
-@property (nonatomic, readonly) double audioSampleRate;
+/*! NFKInputAudio, then each of NFKInputAudios, in order. */
+@property (nonatomic, copy, readonly) NSArray<NFKRemoteAudioClip *> *audioClips;
 
 /*! The bytes of NFKInputVideo when it was kept whole rather than sampled, or nil. */
 @property (nonatomic, copy, readonly, nullable) NSData *videoData;
@@ -61,9 +69,12 @@ NS_ASSUME_NONNULL_BEGIN
 NSURL * _Nullable NFKRemoteWriteMediaFile(NSData *data, NSString *prefix, NSString *extension,
 										  NSURL * _Nullable directory, NSError * _Nullable * _Nullable outError);
 
+/*! A 16-bit little-endian PCM stream wrapped in a WAV header. */
+NSData *NFKRemoteWAVFromPCM(NSData *pcm, uint32_t sampleRate, uint16_t channels);
+
 /*! The request's media as Gemini content blocks, {type, mime_type, data} or {type, mime_type, uri}
 	for a file the service keeps: the shape the Interactions and Decisions APIs read. Images come
-	first, then the audio clip, a video kept whole, and the documents. A plain-text document becomes a
+	first, then the audio clips, a video kept whole, and the documents. A plain-text document becomes a
 	text block under its filename. Each block is mutable, so a backend adds the fields its API puts on
 	a block. Introduced in InferKit 0.4.0. */
 NSArray<NSMutableDictionary<NSString *, id> *> *NFKGeminiContentBlocks(NFKRemoteAttachments *attachments);

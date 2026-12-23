@@ -1188,6 +1188,30 @@ static NFKMesh *ExampleSheetMesh(void)
 																			 NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:[NSURL fileURLWithPath:@"/tmp/call.mp3"]] }];
 	XCTAssertNotNil([listen inputForKey:NFKInputAudio]);
 
+	// Further clips go under NFKInputAudios, each as a part of its own, in order.
+	XCTAssertTrue([astra.supportedInputKeys containsObject:NFKInputAudios]);
+
+	// readsVideoLocally keeps a clip on this machine: the model asks for the intervals it wants, and the
+	// backend answers with frames and sound decoded here. Each round of answers is another request.
+	XCTAssertFalse(astra.readsVideoLocally);
+	astra.readsVideoLocally = YES;
+	XCTAssertEqual(astra.maximumVideoReadTurns, 32u);
+	XCTAssertTrue([astra.supportedOutputKeys containsObject:NFKOutputToolTurnLimitReached]);
+
+	// A steerable job runs over OpenAI's WebSocket and takes more input while the model works. A backend
+	// sets the handler that carries the input; the completion says whether the model got it.
+	NFKSteerableInferenceJob *draft = [[NFKSteerableInferenceJob alloc] init];
+	draft.steeringHandler = ^(NFKInferenceRequest *input, void (^completion)(NSError *)) {
+		XCTAssertEqualObjects([input inputForKey:NFKInputPrompt], @"One developer, two weeks.");
+		completion(nil);
+	};
+	__block BOOL taken = NO;
+	[draft steerWithRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"One developer, two weeks." }]
+		  completionHandler:^(NSError *refused) {
+		taken = refused == nil;
+	}];
+	XCTAssertTrue(taken);
+
 	// Gemini's Interactions API: the output modality picks what comes back from one endpoint.
 	NFKGeminiInteractionsBackend *gemini = [NFKGeminiInteractionsBackend backendWithAPIKey:@"AIza…" modelName:@"gemini-3.1-flash-tts-preview"];
 	gemini.voice = @"Kore";

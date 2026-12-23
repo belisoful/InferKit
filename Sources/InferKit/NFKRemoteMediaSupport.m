@@ -16,11 +16,24 @@
 
 static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 
+@implementation NFKRemoteAudioClip
+
+- (instancetype)initWithData:(NSData *)data format:(NSString *)format sampleRate:(double)sampleRate
+{
+	self = [super init];
+	if (self != nil) {
+		_data = [data copy];
+		_format = [format copy];
+		_sampleRate = sampleRate;
+	}
+	return self;
+}
+
+@end
+
 @interface NFKRemoteAttachments ()
 @property (nonatomic, copy, readwrite) NSArray<NSData *> *imagePNGs;
-@property (nonatomic, copy, readwrite, nullable) NSData *audioData;
-@property (nonatomic, copy, readwrite, nullable) NSString *audioFormat;
-@property (nonatomic, readwrite) double audioSampleRate;
+@property (nonatomic, copy, readwrite) NSArray<NFKRemoteAudioClip *> *audioClips;
 @property (nonatomic, copy, readwrite) NSArray<NSDictionary<NSString *, id> *> *documents;
 @property (nonatomic, copy, readwrite, nullable) NSData *videoData;
 @property (nonatomic, copy, readwrite, nullable) NSString *videoFormat;
@@ -105,25 +118,24 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 													   request:(NFKInferenceRequest *)request
 														 error:(NSError * _Nullable *)outError
 {
+	NSMutableArray<NFKRemoteAudioClip *> *clips = [NSMutableArray array];
+	NSMutableArray *recordings = [NSMutableArray array];
 	id audio = [request inputForKey:NFKInputAudio];
 	if (audio != nil) {
-		if ([audio isKindOfClass:NFKAudioAsset.class]) {
-			NSURL *fileURL = [(NFKAudioAsset *)audio fileURL];
-			NSData *data = fileURL != nil ? [NSData dataWithContentsOfURL:fileURL] : nil;
-			if (data == nil) {
-				return [self fail:outError reason:@"the audio under NFKInputAudio has no file to read"];
-			}
-			attachments.audioData = data;
-			NSString *extension = fileURL.pathExtension.lowercaseString;
-			attachments.audioFormat = extension.length > 0 ? extension : @"wav";
-			attachments.audioSampleRate = [(NFKAudioAsset *)audio sampleRate];
-		} else if ([audio isKindOfClass:NSData.class]) {
-			attachments.audioData = audio;
-			attachments.audioFormat = @"wav";
-		} else {
-			return [self fail:outError reason:@"the audio under NFKInputAudio is not an NFKAudioAsset or NSData"];
-		}
+		[recordings addObject:audio];
 	}
+	id moreAudio = [request inputForKey:NFKInputAudios];
+	if ([moreAudio isKindOfClass:NSArray.class]) {
+		[recordings addObjectsFromArray:moreAudio];
+	}
+	for (id recording in recordings) {
+		NFKRemoteAudioClip *clip = [self clipForRecording:recording error:outError];
+		if (clip == nil) {
+			return nil;
+		}
+		[clips addObject:clip];
+	}
+	attachments.audioClips = clips;
 
 	NSMutableArray<NSDictionary<NSString *, id> *> *documents = [NSMutableArray array];
 	NSMutableArray *documentSources = [NSMutableArray array];
@@ -163,9 +175,29 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 	return attachments;
 }
 
++ (nullable NFKRemoteAudioClip *)clipForRecording:(id)recording error:(NSError * _Nullable *)outError
+{
+	if ([recording isKindOfClass:NSData.class]) {
+		return [[NFKRemoteAudioClip alloc] initWithData:recording format:@"wav" sampleRate:0];
+	}
+	if (![recording isKindOfClass:NFKAudioAsset.class]) {
+		[self fail:outError reason:@"the audio under NFKInputAudio or NFKInputAudios is not an NFKAudioAsset or NSData"];
+		return nil;
+	}
+	NSURL *fileURL = [(NFKAudioAsset *)recording fileURL];
+	NSData *data = fileURL != nil ? [NSData dataWithContentsOfURL:fileURL] : nil;
+	if (data == nil) {
+		[self fail:outError reason:@"the audio under NFKInputAudio or NFKInputAudios has no file to read"];
+		return nil;
+	}
+	NSString *extension = fileURL.pathExtension.lowercaseString;
+	return [[NFKRemoteAudioClip alloc] initWithData:data format:extension.length > 0 ? extension : @"wav"
+										 sampleRate:[(NFKAudioAsset *)recording sampleRate]];
+}
+
 - (BOOL)isEmpty
 {
-	return self.imagePNGs.count == 0 && self.audioData == nil && self.videoData == nil && self.documents.count == 0;
+	return self.imagePNGs.count == 0 && self.audioClips.count == 0 && self.videoData == nil && self.documents.count == 0;
 }
 
 + (nullable instancetype)fail:(NSError * _Nullable *)outError reason:(NSString *)reason
@@ -196,16 +228,38 @@ NSURL * _Nullable NFKRemoteWriteMediaFile(NSData *data, NSString *prefix, NSStri
 	return fileURL;
 }
 
+NSData *NFKRemoteWAVFromPCM(NSData *pcm, uint32_t sampleRate, uint16_t channels)
+{
+	NSMutableData *wav = [NSMutableData data];
+	uint32_t dataSize = (uint32_t)pcm.length, riffSize = 36 + dataSize, formatSize = 16;
+	uint32_t byteRate = sampleRate * channels * 2;
+	uint16_t format = 1, blockAlign = (uint16_t)(channels * 2), bits = 16;
+	[wav appendBytes:"RIFF" length:4];
+	[wav appendBytes:&riffSize length:4];
+	[wav appendBytes:"WAVEfmt " length:8];
+	[wav appendBytes:&formatSize length:4];
+	[wav appendBytes:&format length:2];
+	[wav appendBytes:&channels length:2];
+	[wav appendBytes:&sampleRate length:4];
+	[wav appendBytes:&byteRate length:4];
+	[wav appendBytes:&blockAlign length:2];
+	[wav appendBytes:&bits length:2];
+	[wav appendBytes:"data" length:4];
+	[wav appendBytes:&dataSize length:4];
+	[wav appendData:pcm];
+	return wav;
+}
+
 NSArray<NSMutableDictionary<NSString *, id> *> *NFKGeminiContentBlocks(NFKRemoteAttachments *attachments)
 {
 	NSMutableArray<NSMutableDictionary<NSString *, id> *> *blocks = [NSMutableArray array];
 	for (NSData *png in attachments.imagePNGs) {
 		[blocks addObject:[@{ @"type": @"image", @"mime_type": @"image/png", @"data": [png base64EncodedStringWithOptions:0] } mutableCopy]];
 	}
-	if (attachments.audioData != nil) {
-		NSString *format = [attachments.audioFormat isEqualToString:@"mp3"] ? @"mpeg" : attachments.audioFormat ?: @"wav";
+	for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+		NSString *format = [clip.format isEqualToString:@"mp3"] ? @"mpeg" : clip.format;
 		[blocks addObject:[@{ @"type": @"audio", @"mime_type": [@"audio/" stringByAppendingString:format],
-							  @"data": [attachments.audioData base64EncodedStringWithOptions:0] } mutableCopy]];
+							  @"data": [clip.data base64EncodedStringWithOptions:0] } mutableCopy]];
 	}
 	if (attachments.videoData != nil) {
 		NSString *format = [attachments.videoFormat isEqualToString:@"mov"] ? @"quicktime" : attachments.videoFormat ?: @"mp4";

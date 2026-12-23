@@ -23,10 +23,16 @@
 #import <InferKit/NFKAudioAsset.h>
 #import "NFKTestClip.h"
 
+@interface NFKRemoteResponsesBackend (NFKBatchSeam)
+- (nullable NSURLRequest *)batchURLRequestForRequest:(NFKInferenceRequest *)request error:(NSError **)outError;
+@end
+
 @interface NFKStubResponsesBackend : NFKRemoteResponsesBackend
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *requests;
 @property (nonatomic, strong) NSMutableArray<NSString *> *stagedBodies;
 @property (nonatomic, copy) NSArray<NSString *> *stagedLines;
+/*! One list of lines a streamed request, taken in turn, in place of stagedLines. */
+@property (nonatomic, strong) NSMutableArray<NSArray<NSString *> *> *stagedStreams;
 @property (nonatomic, strong) dispatch_semaphore_t startGate;
 @end
 
@@ -57,7 +63,12 @@
 		self.requests = [NSMutableArray array];
 	}
 	[self.requests addObject:request];
-	for (NSString *line in self.stagedLines) {
+	NSArray<NSString *> *lines = self.stagedLines;
+	if (self.stagedStreams.count > 0) {
+		lines = self.stagedStreams.firstObject;
+		[self.stagedStreams removeObjectAtIndex:0];
+	}
+	for (NSString *line in lines) {
 		lineHandler(line);
 	}
 	completionHandler([[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil], nil, nil);
@@ -191,6 +202,21 @@
 	XCTAssertEqualObjects(samples[@"audio_url"], ([@"data:audio/wav;base64," stringByAppendingString:encoded]));
 	NSArray *parts = [astra bodyAt:astra.requests.count - 1][@"input"][0][@"content"];
 	XCTAssertEqualObjects([parts valueForKey:@"type"], (@[ @"input_text", @"input_audio" ]));
+}
+
+- (void)testEveryClipGoesAsItsOwnInputAudioPartInOrder
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	XCTAssertTrue([astra.supportedInputKeys containsObject:NFKInputAudios]);
+	NSData *first = [@"RIFF one" dataUsingEncoding:NSUTF8StringEncoding], *second = [@"ID3 two" dataUsingEncoding:NSUTF8StringEncoding];
+	NSURL *clip = [self writeAudioBytes:second extension:@"mp3"];
+	[self lastPartSentBy:astra forInputs:@{ NFKInputPrompt: @"Who speaks in both?", NFKInputAudio: first,
+											NFKInputAudios: @[ [NFKAudioAsset audioAssetWithFileURL:clip], first ] }];
+	NSArray *parts = [astra bodyAt:0][@"input"][0][@"content"];
+	NSString *wav = [@"data:audio/wav;base64," stringByAppendingString:[first base64EncodedStringWithOptions:0]];
+	NSString *mp3 = [@"data:audio/mpeg;base64," stringByAppendingString:[second base64EncodedStringWithOptions:0]];
+	XCTAssertEqualObjects([[parts subarrayWithRange:NSMakeRange(1, 3)] valueForKey:@"audio_url"], (@[ wav, mp3, wav ]));
+	[NSFileManager.defaultManager removeItemAtURL:clip error:NULL];
 }
 
 - (void)testRawPCMStatesItsFormatAndSampleRate
@@ -573,6 +599,293 @@
 	XCTAssertEqualObjects(reads[0][@"output"], frames);
 	XCTAssertEqualObjects(reads[1][@"output"], @"The interval is too long; ask for a shorter one.");
 	XCTAssertEqualObjects(result.text, @"It landed deep.");
+}
+
+#pragma mark A clip the backend reads itself
+
+/*! A two-second clip, red, green, blue, white for half a second each, with a tone in its second half. */
+- (NSURL *)colorClip
+{
+	NSError *error = nil;
+	NSURL *clip = [NFKTestClip writeClipWithColors:@[ @[ @1, @0, @0 ], @[ @0, @1, @0 ], @[ @0, @0, @1 ], @[ @1, @1, @1 ] ] toneFrom:1 error:&error];
+	XCTAssertNotNil(clip, @"%@", error);
+	[self addTeardownBlock:^{
+		[NSFileManager.defaultManager removeItemAtURL:clip error:NULL];
+	}];
+	return clip;
+}
+
+- (NSString *)replyWithIdentifier:(NSString *)identifier items:(NSArray *)items
+{
+	NSDictionary *reply = @{ @"id": identifier, @"status": @"completed", @"output": items,
+							 @"usage": @{ @"input_tokens": @10, @"output_tokens": @2, @"output_tokens_details": @{ @"reasoning_tokens": @1 } } };
+	return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:reply options:0 error:NULL] encoding:NSUTF8StringEncoding];
+}
+
+- (NSDictionary *)messageItem:(NSString *)text
+{
+	return @{ @"type": @"message", @"role": @"assistant", @"content": @[ @{ @"type": @"output_text", @"text": text } ] };
+}
+
+- (NSDictionary *)readCall:(NSString *)identifier from:(double)start to:(double)end modalities:(NSArray *)modalities frames:(NSDictionary *)frames
+{
+	return @{ @"type": @"video_read_call", @"id": [@"vr_" stringByAppendingString:identifier], @"call_id": identifier, @"execution": @"client",
+			  @"status": @"completed", @"start_seconds": @(start), @"end_seconds": @(end), @"modalities": modalities, @"frames": frames };
+}
+
+- (NFKInferenceRequest *)requestForClip:(NSURL *)clip parameters:(NSDictionary *)parameters
+{
+	return [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"What changes?", NFKInputVideo: [NFKVideoAsset videoAssetWithFileURL:clip] }
+									   parameters:parameters];
+}
+
+- (NSArray<NSNumber *> *)meanColorOfDataURL:(NSString *)url width:(size_t)width height:(size_t)height
+{
+	XCTAssertTrue([url hasPrefix:@"data:image/jpeg;base64,"]);
+	NSData *jpeg = [[NSData alloc] initWithBase64EncodedString:[url componentsSeparatedByString:@","].lastObject options:0];
+	CGImageRef image = [NFKImageCoding CGImageWithImageData:jpeg];
+	XCTAssertTrue(image != NULL);
+	if (image == NULL) {
+		return @[ @0, @0, @0 ];
+	}
+	XCTAssertEqual(CGImageGetWidth(image), width);
+	XCTAssertEqual(CGImageGetHeight(image), height);
+	NSArray<NSNumber *> *mean = [NFKTestClip meanColorOfImage:image];
+	CGImageRelease(image);
+	return mean;
+}
+
+- (void)testTheModelsReadsOfALocalClipAreAnsweredUntilItReplies
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSDictionary *metadataCall = @{ @"type": @"video_metadata_call", @"id": @"vm_1", @"call_id": @"call_m", @"execution": @"client" };
+	NSDictionary *read = [self readCall:@"call_r" from:0.5 to:1.5 modalities:@[ @"frames" ] frames:@{ @"fps": @2 }];
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:@[ metadataCall ]],
+							 [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Looking closer."], read ]],
+							 [self replyWithIdentifier:@"r3" items:@[ [self messageItem:@"Green, then blue."] ]] ] mutableCopy];
+	NSURL *clip = [self colorClip];
+	NSError *error = nil;
+	NFKInferenceResult *result = [astra runInferenceForRequest:[self requestForClip:clip parameters:@{}] error:&error];
+	XCTAssertEqualObjects(result.text, @"Green, then blue.", @"the last response's text is the run's: %@", error);
+	XCTAssertEqual(astra.requests.count, 3u);
+
+	NSDictionary *first = [astra bodyAt:0];
+	NSDictionary *reference = [first[@"input"][0][@"content"] lastObject];
+	XCTAssertEqualObjects(reference[@"type"], @"input_video_reference");
+	XCTAssertEqualObjects(reference[@"execution"], @"client");
+	XCTAssertGreaterThan([reference[@"video_id"] length], 0u);
+	XCTAssertEqualObjects(first[@"tools"], (@[ @{ @"type": @"video_read", @"execution": @"client" } ]));
+	NSString *sent = [[NSString alloc] initWithData:astra.requests[0].HTTPBody encoding:NSUTF8StringEncoding];
+	XCTAssertFalse([sent containsString:clip.URLByDeletingPathExtension.lastPathComponent], @"the clip's name stays here");
+
+	NSDictionary *second = [astra bodyAt:1];
+	XCTAssertEqualObjects(second[@"previous_response_id"], @"r1");
+	XCTAssertEqualObjects(second[@"tools"], first[@"tools"]);
+	NSArray *answers = second[@"input"];
+	XCTAssertEqual(answers.count, 1u);
+	XCTAssertEqualObjects(answers[0][@"type"], @"video_metadata_call_output");
+	XCTAssertEqualObjects(answers[0][@"call_id"], @"call_m");
+	NSDictionary *metadata = answers[0][@"output"];
+	XCTAssertEqualWithAccuracy([metadata[@"duration_seconds"] doubleValue], 2, 0.05);
+	XCTAssertEqualObjects(metadata[@"width"], @64);
+	XCTAssertEqualObjects(metadata[@"height"], @64);
+	XCTAssertEqualWithAccuracy([metadata[@"source_fps"] doubleValue], 2, 0.1);
+	XCTAssertEqualObjects(metadata[@"has_audio"], @YES);
+
+	NSDictionary *third = [astra bodyAt:2];
+	XCTAssertEqualObjects(third[@"previous_response_id"], @"r2");
+	NSDictionary *answer = third[@"input"][0];
+	XCTAssertEqualObjects(answer[@"type"], @"video_read_call_output");
+	XCTAssertEqualObjects(answer[@"status"], @"completed");
+	XCTAssertEqualObjects(answer[@"execution"], @"client");
+	NSArray *frames = answer[@"output"][@"frames"];
+	XCTAssertEqualObjects([frames valueForKey:@"timestamp_seconds"], (@[ @0.5, @1 ]), @"end_seconds is left out");
+	XCTAssertNil(answer[@"output"][@"audio"]);
+	NSArray<NSNumber *> *green = [self meanColorOfDataURL:frames[0][@"image_url"] width:64 height:64];
+	XCTAssertGreaterThan(green[1].doubleValue, green[2].doubleValue + 0.3, @"%@", green);
+	NSArray<NSNumber *> *blue = [self meanColorOfDataURL:frames[1][@"image_url"] width:64 height:64];
+	XCTAssertGreaterThan(blue[2].doubleValue, blue[1].doubleValue + 0.3, @"%@", blue);
+
+	NSArray<NSDictionary *> *tools = [result outputForKey:NFKOutputServerToolResults];
+	XCTAssertEqualObjects([tools valueForKey:@"name"], (@[ @"video_metadata_call", @"video_read_call" ]));
+	XCTAssertEqualObjects(tools[1][@"output"][@"frames"], frames);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputUsage][NFKUsageInputTokens], @30, @"three responses' tokens");
+	XCTAssertEqualObjects([result outputForKey:NFKOutputUsage][NFKUsageReasoningTokens], @3);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputResponseIdentifier], @"r3");
+	XCTAssertNil([result outputForKey:NFKOutputToolTurnLimitReached]);
+
+	NFKInferenceRequest *next = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: @[ @{ @"role": @"user", @"content": @"What changes?" },
+			[result outputForKey:NFKOutputAssistantMessage], @{ @"role": @"user", @"content": @"And after?" } ] }];
+	XCTAssertNotNil([astra runInferenceForRequest:next error:&error], @"%@", error);
+	XCTAssertEqualObjects([[astra bodyAt:3][@"input"] valueForKey:@"type"],
+						  (@[ NSNull.null, @"video_metadata_call", @"video_metadata_call_output", @"message", @"video_read_call",
+							  @"video_read_call_output", @"message", NSNull.null ]));
+}
+
+- (void)testAReadIsCroppedThenResizedAndItsSoundLinesUpWithItsStart
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSDictionary *frames = @{ @"fps": @1, @"crop": @{ @"x": @0, @"y": @0, @"width": @32, @"height": @16 }, @"size": @{ @"width": @20, @"height": @10 } };
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:@[ [self readCall:@"c" from:0.75 to:1.5 modalities:@[ @"frames", @"audio" ] frames:frames] ]],
+							 [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"A tone."] ]] ] mutableCopy];
+	NSError *error = nil;
+	XCTAssertNotNil([astra runInferenceForRequest:[self requestForClip:[self colorClip] parameters:@{}] error:&error], @"%@", error);
+	NSDictionary *output = [astra bodyAt:1][@"input"][0][@"output"];
+	XCTAssertTrue([output isKindOfClass:NSDictionary.class], @"%@", output);
+	if (![output isKindOfClass:NSDictionary.class]) {
+		return;
+	}
+	XCTAssertEqual([output[@"frames"] count], 1u);
+	[self meanColorOfDataURL:output[@"frames"][0][@"image_url"] width:20 height:10];
+	XCTAssertEqualObjects(output[@"audio"][@"start_seconds"], @0.75);
+	NSString *url = output[@"audio"][@"audio_url"];
+	XCTAssertTrue([url hasPrefix:@"data:audio/wav;base64,"]);
+	NSData *wav = [[NSData alloc] initWithBase64EncodedString:[url componentsSeparatedByString:@","].lastObject options:0];
+	XCTAssertEqual(wav.length, 44u + 18000u * sizeof(int16_t), @"0.75 seconds of mono samples at 24 kHz");
+	const int16_t *samples = (const int16_t *)((const uint8_t *)wav.bytes + 44);
+	int quiet = 0, loud = 0;
+	for (NSUInteger index = 0; index < 18000 && wav.length == 44u + 18000u * sizeof(int16_t); index++) {
+		if (index < 5500) {
+			quiet = MAX(quiet, abs(samples[index]));
+		} else if (index > 6500) {
+			loud = MAX(loud, abs(samples[index]));
+		}
+	}
+	XCTAssertLessThan(quiet, 500, @"the tone starts a quarter second in, at the clip's first second");
+	XCTAssertGreaterThan(loud, 10000);
+}
+
+- (void)testAReadTheClipCannotSatisfyIsAnsweredWithAReason
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSMutableDictionary *stranger = [[self readCall:@"c2" from:0 to:1 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }] mutableCopy];
+	stranger[@"video_id"] = @"another";
+	NSArray *calls = @[ [self readCall:@"c1" from:5 to:6 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }], stranger,
+						[self readCall:@"c3" from:0 to:2 modalities:@[ @"frames" ] frames:@{ @"fps": @1000000 }] ];
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:calls], [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Sorry."] ]] ] mutableCopy];
+	NSURL *clip = [self colorClip];
+	XCTAssertNotNil([astra runInferenceForRequest:[self requestForClip:clip parameters:@{}] error:NULL]);
+	NSArray<NSDictionary *> *answers = [astra bodyAt:1][@"input"];
+	XCTAssertEqualObjects([answers valueForKey:@"call_id"], (@[ @"c1", @"c2", @"c3" ]), @"one answer a call, in the calls' order");
+	for (NSDictionary *answer in answers) {
+		XCTAssertEqualObjects(answer[@"status"], @"completed");
+		XCTAssertTrue([answer[@"output"] isKindOfClass:NSString.class], @"%@", answer);
+		XCTAssertFalse([[answer[@"output"] description] containsString:clip.lastPathComponent]);
+	}
+
+	[NSFileManager.defaultManager removeItemAtURL:clip error:NULL];
+	astra.requests = nil;
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:@[ calls[0] ]], [self replyWithIdentifier:@"r2" items:@[] ] ] mutableCopy];
+	XCTAssertNotNil([astra runInferenceForRequest:[self requestForClip:clip parameters:@{}] error:NULL]);
+	XCTAssertEqualObjects([astra bodyAt:1][@"input"][0][@"output"], @"The video could not be opened.");
+}
+
+- (void)testARunTheServiceKeepsNothingOfSendsItsWholeHistory
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSDictionary *reasoning = @{ @"type": @"reasoning", @"id": @"rs_1", @"summary": @[], @"encrypted_content": @"opaque" };
+	NSDictionary *read = [self readCall:@"c" from:0 to:0.5 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }];
+	for (NSNumber *background in @[ @NO, @YES ]) {
+		astra.requests = nil;
+		astra.runsInBackground = background.boolValue;
+		astra.pollInterval = 0;
+		astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:@[ reasoning, read ]],
+								 [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Red."] ]] ] mutableCopy];
+		NSDictionary *parameters = background.boolValue ? @{} : @{ @"store": @NO, @"include": @[ @"message.output_text.logprobs" ] };
+		NSError *error = nil;
+		XCTAssertNotNil([astra runInferenceForRequest:[self requestForClip:[self colorClip] parameters:parameters] error:&error], @"%@", error);
+		NSDictionary *second = [astra bodyAt:1];
+		XCTAssertNil(second[@"previous_response_id"]);
+		XCTAssertEqualObjects(second[@"store"], @NO, @"a background job that reads video keeps nothing");
+		XCTAssertTrue([[astra bodyAt:0][@"include"] containsObject:@"reasoning.encrypted_content"]);
+		XCTAssertEqual([[astra bodyAt:0][@"include"] count], background.boolValue ? 1u : 2u);
+		XCTAssertEqualObjects([second[@"input"] valueForKey:@"type"], (@[ NSNull.null, @"reasoning", @"video_read_call", @"video_read_call_output" ]));
+		XCTAssertEqualObjects(second[@"input"][1], reasoning);
+	}
+}
+
+- (void)testAFunctionCallBesideAReadEndsTheRunWithTheReadAnswered
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSDictionary *function = @{ @"type": @"function_call", @"call_id": @"f", @"name": @"note", @"arguments": @"{}" };
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r1" items:@[ [self readCall:@"c" from:0 to:0.5 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }], function ]] ] mutableCopy];
+	NFKInferenceResult *result = [astra runInferenceForRequest:[self requestForClip:[self colorClip] parameters:@{}] error:NULL];
+	XCTAssertEqual(astra.requests.count, 1u);
+	XCTAssertEqual([[result outputForKey:NFKOutputToolCalls] count], 1u);
+	NSDictionary *assistant = [result outputForKey:NFKOutputAssistantMessage];
+	NFKToolResult *noted = [[NFKToolResult alloc] initWithText:@"Noted." outputs:nil imagePNGs:nil isError:NO];
+	NSArray *messages = @[ @{ @"role": @"user", @"content": @"What changes?" }, assistant,
+						   [NFKToolMessages messageForToolCallIdentifier:@"f" name:@"note" result:noted] ];
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Red."] ]] ] mutableCopy];
+	XCTAssertNotNil([astra runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL]);
+	XCTAssertEqualObjects([[astra bodyAt:1][@"input"] valueForKey:@"type"],
+						  (@[ NSNull.null, @"video_read_call", @"function_call", @"video_read_call_output", @"function_call_output" ]));
+}
+
+- (void)testARunStopsAtItsReadLimitWithTheLastReadsAnsweredAndUnsent
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	XCTAssertFalse(astra.readsVideoLocally);
+	XCTAssertEqual(astra.maximumVideoReadTurns, 32u);
+	astra.readsVideoLocally = YES;
+	astra.maximumVideoReadTurns = 1;
+	// The last staged body is served again for every later request.
+	astra.stagedBodies = [@[ [self replyWithIdentifier:@"r" items:@[ [self readCall:@"c" from:0 to:0.5 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }] ]] ] mutableCopy];
+	NFKInferenceResult *result = [astra runInferenceForRequest:[self requestForClip:[self colorClip] parameters:@{}] error:NULL];
+	XCTAssertEqual(astra.requests.count, 2u);
+	XCTAssertEqualObjects([result outputForKey:NFKOutputToolTurnLimitReached], @YES);
+	for (NSDictionary *tool in [result outputForKey:NFKOutputServerToolResults]) {
+		XCTAssertNotNil(tool[@"output"]);
+	}
+}
+
+- (void)testAStreamedRunAnswersReadsBetweenItsResponses
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSString *read = [self replyWithIdentifier:@"r1" items:@[ [self readCall:@"c" from:0 to:0.5 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }] ]];
+	NSString *final = [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Red."] ]];
+	astra.stagedStreams = [@[ @[ @"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Looking\"}",
+								 ([NSString stringWithFormat:@"data: {\"type\":\"response.completed\",\"response\":%@}", read]) ],
+							  @[ @"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Red.\"}",
+								 ([NSString stringWithFormat:@"data: {\"type\":\"response.completed\",\"response\":%@}", final]) ] ] mutableCopy];
+	XCTestExpectation *done = [self expectationWithDescription:@"streamed"];
+	NFKInferenceJob *job = [astra submitInferenceJobForRequest:[self requestForClip:[self colorClip] parameters:@{}]];
+	job.completionHandler = ^(NFKInferenceJob *finished) {
+		[done fulfill];
+	};
+	[self waitForExpectations:@[ done ] timeout:30];
+	XCTAssertEqualObjects(job.result.text, @"Red.", @"%@", job.error);
+	XCTAssertEqualObjects(job.partialResult.text, @"Red.", @"the partial text starts over with each response");
+	XCTAssertEqual(astra.requests.count, 2u);
+	XCTAssertEqualObjects([astra bodyAt:1][@"stream"], @YES);
+	XCTAssertEqualObjects([astra bodyAt:1][@"previous_response_id"], @"r1");
+}
+
+- (void)testAFrameCountAndABatchSendSampledFrames
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NFKInferenceRequest *counted = [self requestForClip:[self colorClip] parameters:@{ NFKParameterVideoFrameCount: @2 }];
+	XCTAssertNotNil([astra runInferenceForRequest:counted error:NULL]);
+	XCTAssertEqualObjects([[astra bodyAt:0][@"input"][0][@"content"] valueForKey:@"type"], (@[ @"input_text", @"input_image", @"input_image" ]));
+	XCTAssertNil([astra bodyAt:0][@"tools"]);
+
+	NSURLRequest *batched = [astra batchURLRequestForRequest:[self requestForClip:[self colorClip] parameters:@{}] error:NULL];
+	NSDictionary *body = [NSJSONSerialization JSONObjectWithData:batched.HTTPBody options:0 error:NULL];
+	NSArray *types = [body[@"input"][0][@"content"] valueForKey:@"type"];
+	XCTAssertTrue([types containsObject:@"input_image"]);
+	XCTAssertFalse([types containsObject:@"input_video_reference"], @"nothing answers a batch's reads");
+
+	NFKInferenceRequest *missing = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputVideo: @"clip.mp4" }];
+	NSError *error = nil;
+	XCTAssertNil([astra runInferenceForRequest:missing error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
 }
 
 - (void)testAReasoningDeadlineRunsInTheBackgroundWithTheClockAndReportsItsTimes

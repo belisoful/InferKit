@@ -212,7 +212,7 @@ static NSSet<NSString *> *NFKOpenAIDecisionsReservedFields(void)
 	if (attachments == nil) {
 		return nil;
 	}
-	if (attachments.audioData != nil || attachments.documents.count > 0) {
+	if (attachments.audioClips.count > 0 || attachments.documents.count > 0) {
 		[self failWithCode:kNFKError_InferenceUnsupported
 					reason:@"the Decisions API reads text and images only; audio and documents are not accepted" error:outError];
 		return nil;

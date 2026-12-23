@@ -8,6 +8,8 @@
 
 #import <Foundation/Foundation.h>
 #import <InferKit/NFKInferenceBackend.h>
+#import <InferKit/NFKRealtimeSession.h>
+#import <InferKit/NFKSteerableInferenceJob.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -42,8 +44,10 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 				The request reads NFKInputPrompt or NFKInputMessages (a leading system turn becomes
 				instructions), with NFKInputImage, NFKInputImages, and NFKInputDocument as
 				input_image and input_file parts on the last user turn. With readsAudio set,
-				NFKInputAudio rides there too as an input_audio part, and an audio NFKRemoteFile
-				under NFKInputDocument goes as input_audio by file_id. NFKParameterTools become
+				NFKInputAudio and each of NFKInputAudios ride there too as input_audio parts, and an
+				audio NFKRemoteFile under NFKInputDocument goes as input_audio by file_id.
+				NFKInputVideo goes as sampled frames, or, with readsVideoLocally, as a clip whose
+				reads this backend answers. NFKParameterTools become
 				function tools; an entry already in the wire shape (it has a type) passes through,
 				which is how a caller asks for a built-in tool such as {type: web_search},
 				{type: code_interpreter}, or {type: image_generation}. NFKParameterJSONSchema becomes
@@ -69,6 +73,11 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 				{type: video_read, execution} in the video's execution unless the tools name one, and
 				a background job that reads video sends store: false.
 
+				A run the model needs several responses for (reads of a local clip, steering) finishes
+				as one result. Its text, citations, and function calls are the last response's; its
+				tool results, reasoning, images, and usage are every response's. The partialResult of
+				a streamed run starts over with each response.
+
 				The reply's text comes back under NFKOutputText, its reasoning summaries under
 				NFKOutputReasoning, function calls under NFKOutputToolCalls, a parsed schema reply
 				under NFKOutputStructured, url_citation annotations under NFKOutputCitations, images
@@ -87,7 +96,9 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 				runsInBackground submits the request as a background job and polls it until it ends,
 				which is what a long -pro request needs. submitInferenceJobForRequest: streams the
 				text and the reasoning summary into the job's partialResult. runInferenceForRequest:
-				blocks; run it off the render thread. Introduced in InferKit 0.4.0.
+				blocks; run it off the render thread. submitSteerableJobForRequest: runs the request
+				over a WebSocket and takes more input while the model works. Introduced in InferKit
+				0.4.0.
 */
 @interface NFKRemoteResponsesBackend : NSObject <NFKInferenceBackend>
 
@@ -117,10 +128,10 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 	@abstract   Whether the service's Responses API reads audio input.
 	@discussion Off by default; backendForProvider:apiKey:modelName: sets it for the openai preset,
 				whose gpt-6.3-astra reads audio on Responses. When set:
-				- NFKInputAudio → an input_audio part on the last user turn, the clip inline as
-				  audio_url, a data URL whose media type follows the file extension (.mp3 is
-				  audio/mpeg, .m4a audio/mp4, any other extension audio/{extension}, and NSData is
-				  audio/wav). A .pcm clip adds format {type: audio/pcm, sample_rate} with the
+				- NFKInputAudio, then each of NFKInputAudios → an input_audio part of its own on the
+				  last user turn, in order, the clip inline as audio_url, a data URL whose media type
+				  follows the file extension (.mp3 is audio/mpeg, .m4a audio/mp4, any other extension
+				  audio/{extension}, and NSData is audio/wav). A .pcm clip adds format {type: audio/pcm, sample_rate} with the
 				  NFKAudioAsset's sample rate, which the service reads as mono signed 16-bit
 				  little-endian samples.
 				- An NFKRemoteFile whose mimeType begins with audio/ → {type: input_audio,
@@ -128,8 +139,8 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 				The service's limits pass through unchecked: OpenAI states 20 minutes a recording,
 				50 MiB an inline data URL, 100 MiB an upload, and 64 MiB of decoded audio a request,
 				earlier turns included, refused as audio_too_large.
-				When clear, a request carrying NFKInputAudio fails with kNFKError_InferenceUnsupported
-				and an audio NFKRemoteFile goes as input_file. Introduced in InferKit 0.4.0.
+				When clear, a request carrying NFKInputAudio or NFKInputAudios fails with
+				kNFKError_InferenceUnsupported and an audio NFKRemoteFile goes as input_file. Introduced in InferKit 0.4.0.
 */
 @property (nonatomic, assign) BOOL readsAudio;
 
@@ -142,6 +153,36 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 	input_file. backendForProvider:apiKey:modelName: sets it for openai, whose models read an uploaded
 	clip (purpose user_data) this way. Introduced in InferKit 0.4.0. */
 @property (nonatomic, assign) BOOL readsVideoThroughTool;
+
+/*!
+	@property   readsVideoLocally
+	@abstract   Keeps the clip under NFKInputVideo on this machine and answers the model's reads of it.
+	@discussion Off by default, when a clip goes as sampled frames. Set, the clip goes as an
+				input_video_reference part in client execution, with the video_read tool, and the model
+				asks for the parts it wants:
+				- its duration, display size, frame rate, and whether it has sound.
+				- an interval, at a frame rate, a crop, and a size it picks. The answer is JPEG frames
+				  and a mono 24 kHz WAV clip.
+				Each round of answers is another billed request, up to maximumVideoReadTurns. A run
+				continues by previous_response_id, or, with the store parameter @NO or in the
+				background, by sending the history again, encrypted reasoning included. The reads come
+				back under NFKOutputServerToolResults, media included, and NFKOutputAssistantMessage
+				replays them.
+				- A read the clip cannot satisfy is answered with a sentence that says why, and the
+				  model may ask again. The clip's path and name never leave this machine.
+				- A reply that also calls a function finishes the run. The answers are in
+				  NFKOutputAssistantMessage, so the turn that carries the function's result continues it.
+				- NFKParameterVideoFrameCount on a request sends sampled frames for that request. A
+				  batch sends sampled frames always.
+				The media frameworks decode the clip in this process. The service must serve video_read,
+				which OpenAI's gpt-6.3-astra does. Introduced in InferKit 0.4.0.
+*/
+@property (nonatomic, assign) BOOL readsVideoLocally;
+
+/*! The most rounds of clip reads one run answers. Defaults to 32. A run that reaches it finishes with
+	NFKOutputToolTurnLimitReached, its last reads answered in NFKOutputAssistantMessage and not sent.
+	Introduced in InferKit 0.4.0. */
+@property (nonatomic, assign) NSUInteger maximumVideoReadTurns;
 
 /*! Seconds between polls of a background job. Defaults to 2. */
 @property (nonatomic, assign) NSTimeInterval pollInterval;
@@ -192,6 +233,31 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 	job; cancelling the job closes the connection or cancels the background job. */
 - (NFKInferenceJob *)submitInferenceJobForRequest:(NFKInferenceRequest *)request;
 
+/*!
+	@method     submitSteerableJobForRequest:
+	@abstract   Runs the request over the service's WebSocket, so the job takes more input while the model
+				works.
+	@discussion The request is the one submitInferenceJobForRequest: sends, over the endpoint's URL in the
+				wss scheme (ws for an http endpoint) and never as a background job, so
+				NFKParameterReasoningDeadline holds the connection open. steerWithRequest:completionHandler:
+				sends response.steer for the response in progress, holding input that arrives before the
+				first one starts. The service then ends that response or lets it finish, and starts another
+				with the input, which the job follows to its end:
+				- the result → the last response's, and NFKOutputAssistantMessage replays every response
+				  with the steering messages between them.
+				- a reply that calls a function → the job finishes, and input the service had queued fails.
+				  Send it with the function's result.
+				- a refused input → its completionHandler gets the service's reason, and the job goes on. A
+				  response the service cut short for input it then refused is the job's result, with the
+				  finish reason steered.
+				- a connection that fails or closes → the job fails, unless a finished reply was waiting for
+				  a steered one, which is then the result.
+				Steering input is the user's text, images, and documents. A clip under NFKInputVideo in it
+				goes as sampled frames. The service serves this for the GPT-6 family, with 60 minutes a
+				connection, and refuses other models' steering. Introduced in InferKit 0.4.0.
+*/
+- (NFKSteerableInferenceJob *)submitSteerableJobForRequest:(NFKInferenceRequest *)request;
+
 /*! The transport seam. The default delegates to NFKRemoteTransport; a test overrides it. */
 - (nullable NSData *)sendRequest:(NSURLRequest *)request
 						response:(NSHTTPURLResponse * _Nullable * _Nullable)outResponse
@@ -204,6 +270,10 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 			  completionHandler:(void (^ NS_SWIFT_SENDABLE)(NSHTTPURLResponse * _Nullable response,
 										  NSData * _Nullable errorBody,
 										  NSError * _Nullable error))completionHandler;
+
+/*! The transport seam for a steerable run: an unopened socket for the wss request. The default is an
+	NFKRealtimeWebSocket on session. Introduced in InferKit 0.4.0. */
+- (id<NFKRealtimeSocket>)socketForRequest:(NSURLRequest *)request;
 
 @end
 

@@ -201,7 +201,8 @@ NS_SWIFT_SENDABLE
 				  image backends reach them unchanged, and so does any OpenAI client library.
 				- OpenAI's Responses API: POST /responses (streamed as response.* events when the body
 				  sets stream), and POST /responses/input_tokens. NFKRemoteResponsesBackend and Codex
-				  reach it. Function tools and custom (free-form) tools are offered to the hosted
+				  reach it. input_audio parts with a data URL reach the hosted backend under NFKInputAudio
+				  and NFKInputAudios. Function tools and custom (free-form) tools are offered to the hosted
 				  backend; built-in tools are not, since the server runs none. The server keeps no
 				  responses: every reply has store false, previous_response_id is refused, and
 				  GET and DELETE /responses/{id} answer 404, so each request carries its whole

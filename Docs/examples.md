@@ -4916,6 +4916,31 @@ NSString *heard = [[astra runInferenceForRequest:
                                               NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:recordingURL] }]
                                            error:&error] outputForKey:NFKOutputText];
 
+// Further clips go under NFKInputAudios, each as a part of its own, in order.
+NFKInferenceRequest *compare = [NFKInferenceRequest requestWithInputs:@{
+    NFKInputPrompt: @"Which take is cleaner?",
+    NFKInputAudio: [NFKAudioAsset audioAssetWithFileURL:recordingURL],
+    NFKInputAudios: @[ [NFKAudioAsset audioAssetWithFileURL:clipURL] ] }];
+
+// readsVideoLocally keeps a clip on this machine: the model asks for the intervals it wants, and the
+// backend answers with frames and sound decoded here. Each round of answers is another request.
+astra.readsVideoLocally = YES;
+NFKInferenceResult *found = [astra runInferenceForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"When does the door open?",
+                                              NFKInputVideo: [NFKVideoAsset videoAssetWithFileURL:clipURL] }] error:&error];
+BOOL stoppedEarly = [[found outputForKey:NFKOutputToolTurnLimitReached] boolValue];   // after maximumVideoReadTurns
+
+// A steerable job runs over OpenAI's WebSocket and takes more input while the model works.
+NFKSteerableInferenceJob *draft = [astra submitSteerableJobForRequest:
+    [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Draft a launch plan." }]];
+draft.completionHandler = ^(NFKInferenceJob *job) {
+    NSLog(@"%@", job.result.text);                                       // answers both messages
+};
+[draft steerWithRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"One developer, two weeks." }]
+      completionHandler:^(NSError *refused) {
+    // nil once the model has the input; an error when it never got it
+}];
+
 // Gemini's Interactions API: the output modality picks speech, an image, music, or video.
 NFKGeminiInteractionsBackend *gemini = [NFKGeminiInteractionsBackend backendWithAPIKey:key
                                                                              modelName:@"gemini-3.1-flash-tts-preview"];

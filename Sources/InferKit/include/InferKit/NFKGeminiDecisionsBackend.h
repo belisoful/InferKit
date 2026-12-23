@@ -31,9 +31,10 @@ NS_ASSUME_NONNULL_BEGIN
 				- a string state is the input as is; a dictionary state is sent as its JSON text
 				- an array state is taken as the service's own content blocks and sent as is
 				- NFKInputMessages are sent as one text, a "role: content" line per turn
-				- NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo, NFKInputDocument, and
-				  NFKInputDocuments ride as content blocks after the text: inline bytes, or the URI
-				  of an NFKRemoteFile the Files API keeps. A plain-text document rides as text.
+				- NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputAudios, NFKInputVideo,
+				  NFKInputDocument, and NFKInputDocuments ride as content blocks after the text: inline
+				  bytes, or the URI of an NFKRemoteFile the Files API keeps. A plain-text document rides
+				  as text.
 
 				Each question is sent under its identifier as {type, instructions, criteria}. A
 				choice's criteria map each option to its description, an empty string where the

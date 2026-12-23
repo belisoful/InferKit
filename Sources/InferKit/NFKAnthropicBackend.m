@@ -621,7 +621,7 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	}
 	// The Messages API takes images and documents and answers in text; audio in either direction
 	// is refused here rather than silently dropped.
-	if ([request inputForKey:NFKInputAudio] != nil) {
+	if ([request inputForKey:NFKInputAudio] != nil || [request inputForKey:NFKInputAudios] != nil) {
 		[self failWithCode:kNFKError_InferenceUnsupported
 			   description:@"the Messages API takes no audio input; transcribe it first" error:outError];
 		return nil;

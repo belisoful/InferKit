@@ -50,6 +50,7 @@ prefers ``NFKInferenceJob`` for anything interactive. See <doc:TheInferenceContr
 - ``NFKInferenceRequest``
 - ``NFKInferenceResult``
 - ``NFKInferenceJob``
+- ``NFKSteerableInferenceJob``
 
 ### Concepts
 

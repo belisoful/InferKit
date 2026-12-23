@@ -113,7 +113,8 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 		NSArray *list = pair[1];
 		for (NSUInteger index = 0; error == nil && index < list.count; index++) {
 			error = NFKServedFieldTypeError(list[index], @{ @"type": @"string", @"text": @"string", @"refusal": @"string",
-															@"image_url": @"string|object", @"file_data": @"string" },
+															@"image_url": @"string|object", @"file_data": @"string",
+															@"audio_url": @"string", @"file_id": @"string", @"format": @"object" },
 											[NSString stringWithFormat:@"%@.%@[%lu]", path, pair[0], (unsigned long)index]);
 		}
 	}
@@ -133,8 +134,11 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	NSError *error = NFKServedResponsesNestedTypeError(body);
 	NSSet<NSString *> *customToolNames = nil;
 	NFKServedTarget *target = error == nil ? [server modelNamed:body[@"model"] error:&error] : nil;
-	NFKInferenceRequest *inference = target != nil ? [self requestFromBody:body customToolNames:&customToolNames error:&error] : nil;
+	NSMutableArray<NSURL *> *files = [NSMutableArray array];
+	NFKInferenceRequest *inference = target != nil
+		? [self requestFromBody:body customToolNames:&customToolNames temporaryFiles:files error:&error] : nil;
 	if (inference == nil) {
+		[self removeFiles:files];
 		[server sendError:error response:response wire:NFKServedWireOpenAI];
 		return;
 	}
@@ -144,6 +148,7 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	NSSet<NSString *> *customNames = customToolNames ?: [NSSet set];
 	NFKServedRun *run = [[NFKServedRun alloc] init];
 	run.request = inference;
+	run.temporaryFiles = files;
 	if (![body[@"stream"] isEqual:@YES]) {
 		run.completionHandler = ^(NFKInferenceResult *result, NSError *runError) {
 			if (result == nil) {
@@ -192,12 +197,15 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	}
 	NSError *error = NFKServedResponsesNestedTypeError(body);
 	NFKServedTarget *target = error == nil ? [server modelNamed:body[@"model"] error:&error] : nil;
-	NFKInferenceRequest *inference = target != nil ? [self requestFromBody:body customToolNames:NULL error:&error] : nil;
+	NSMutableArray<NSURL *> *files = [NSMutableArray array];
+	NFKInferenceRequest *inference = target != nil ? [self requestFromBody:body customToolNames:NULL temporaryFiles:files error:&error] : nil;
 	if (inference == nil) {
+		[self removeFiles:files];
 		[server sendError:error response:response wire:NFKServedWireOpenAI];
 		return;
 	}
 	NFKServedRun *run = [NFKServedRun tokenCountRunForRequest:inference modelName:target.name];
+	run.temporaryFiles = files;
 	run.completionHandler = ^(NFKInferenceResult *result, NSError *runError) {
 		NSNumber *count = result != nil ? [result outputForKey:NFKOutputUsage][NFKUsageInputTokens] : nil;
 		if (count == nil) {
@@ -209,10 +217,19 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	[server enqueue:run on:target request:request response:response];
 }
 
+// The files a refused request had written; a run removes its own.
++ (void)removeFiles:(NSArray<NSURL *> *)files
+{
+	for (NSURL *file in files) {
+		[NSFileManager.defaultManager removeItemAtURL:file error:NULL];
+	}
+}
+
 #pragma mark Request
 
 + (nullable NFKInferenceRequest *)requestFromBody:(NSDictionary *)body
 								  customToolNames:(NSSet<NSString *> * _Nullable * _Nullable)outCustomToolNames
+								   temporaryFiles:(NSMutableArray<NSURL *> *)temporaryFiles
 											error:(NSError * _Nullable *)outError
 {
 	if (NFKServedResponsesValue(body, @"previous_response_id", NSString.class) != nil || (body[@"conversation"] != nil && body[@"conversation"] != NSNull.null)) {
@@ -227,10 +244,12 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	}
 	NSMutableArray *images = [NSMutableArray array];
 	NSMutableArray *documents = [NSMutableArray array];
+	NSMutableArray<NFKAudioAsset *> *audios = [NSMutableArray array];
 	id input = body[@"input"];
 	if ([input isKindOfClass:NSString.class] && [input length] > 0) {
 		[messages addObject:@{ @"role": @"user", @"content": input }];
-	} else if ([input isKindOfClass:NSArray.class] && ![self readItems:input into:messages images:images documents:documents error:outError]) {
+	} else if ([input isKindOfClass:NSArray.class]
+			   && ![self readItems:input into:messages images:images documents:documents audios:audios temporaryFiles:temporaryFiles error:outError]) {
 		return nil;
 	}
 	if ([[messages valueForKey:@"role"] indexOfObjectPassingTest:^BOOL(id role, NSUInteger index, BOOL *stop) {
@@ -251,19 +270,10 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	if ([only[@"role"] isEqual:@"user"] && [only[@"content"] isKindOfClass:NSString.class]) {
 		inputs[NFKInputPrompt] = only[@"content"];
 	}
-	[self addMedia:images firstKey:NFKInputImage restKey:NFKInputImages to:inputs];
-	[self addMedia:documents firstKey:NFKInputDocument restKey:NFKInputDocuments to:inputs];
+	[NFKServedOpenAI addMedia:images firstKey:NFKInputImage restKey:NFKInputImages to:inputs];
+	[NFKServedOpenAI addMedia:documents firstKey:NFKInputDocument restKey:NFKInputDocuments to:inputs];
+	[NFKServedOpenAI addMedia:audios firstKey:NFKInputAudio restKey:NFKInputAudios to:inputs];
 	return [NFKInferenceRequest requestWithInputs:inputs parameters:parameters outputModality:NFKModalityText];
-}
-
-+ (void)addMedia:(NSArray *)media firstKey:(NSString *)firstKey restKey:(NSString *)restKey to:(NSMutableDictionary *)inputs
-{
-	if (media.count > 0) {
-		inputs[firstKey] = media.firstObject;
-	}
-	if (media.count > 1) {
-		inputs[restKey] = [media subarrayWithRange:NSMakeRange(1, media.count - 1)];
-	}
 }
 
 // Many chat templates take one system turn, first; Codex sends its instructions and its developer
@@ -288,6 +298,8 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 			 into:(NSMutableArray<NSDictionary *> *)messages
 		   images:(NSMutableArray *)images
 		documents:(NSMutableArray *)documents
+		   audios:(NSMutableArray<NFKAudioAsset *> *)audios
+   temporaryFiles:(NSMutableArray<NSURL *> *)temporaryFiles
 			error:(NSError * _Nullable *)outError
 {
 	NSMutableDictionary<NSString *, NSString *> *toolNames = [NSMutableDictionary dictionary];
@@ -330,7 +342,9 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 									  reason:[NSString stringWithFormat:@"the input item type \"%@\" is not served; this server keeps no items", type]];
 		}
 		NSString *role = NFKServedResponsesValue(item, @"role", NSString.class) ?: @"user";
-		NSString *text = [self textOfContent:item[@"content"] images:images documents:documents error:outError];
+		NSUInteger imagesBefore = images.count, audiosBefore = audios.count;
+		NSString *text = [self textOfContent:item[@"content"] images:images documents:documents audios:audios
+							  temporaryFiles:temporaryFiles error:outError];
 		if (text == nil) {
 			return NO;
 		}
@@ -339,7 +353,10 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 			turn.text = text;
 			continue;
 		}
-		[messages addObject:@{ @"role": [role isEqualToString:@"developer"] ? @"system" : role, @"content": text }];
+		NSMutableDictionary *message = [NSMutableDictionary dictionaryWithObject:text forKey:@"content"];
+		message[@"role"] = [role isEqualToString:@"developer"] ? @"system" : role;
+		[NFKServedOpenAI recordMediaCountsOf:message images:images.count - imagesBefore audios:audios.count - audiosBefore];
+		[messages addObject:message];
 	}
 	[self flushTurn:turn into:messages];
 	return YES;
@@ -411,10 +428,12 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	return [NFKToolMessages messageForToolCallIdentifier:identifier name:name result:result];
 }
 
-/*! A message's text, its text parts joined; its images and files join the request's media. */
+/*! A message's text, its text parts joined; its images, files, and clips join the request's media. */
 + (nullable NSString *)textOfContent:(id)content
 							  images:(NSMutableArray *)images
 						   documents:(NSMutableArray *)documents
+							  audios:(NSMutableArray<NFKAudioAsset *> *)audios
+					  temporaryFiles:(NSMutableArray<NSURL *> *)temporaryFiles
 							   error:(NSError * _Nullable *)outError
 {
 	if ([content isKindOfClass:NSString.class]) {
@@ -441,6 +460,12 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 				return nil;
 			}
 			[documents addObject:bytes];
+		} else if ([type isEqualToString:@"input_audio"]) {
+			NFKAudioAsset *clip = [NFKServedOpenAI audioForResponsesPart:part temporaryFiles:temporaryFiles error:outError];
+			if (clip == nil) {
+				return nil;
+			}
+			[audios addObject:clip];
 		} else {
 			[NFKServedOpenAI setError:outError code:kNFKError_InferenceUnsupported
 							   reason:[NSString stringWithFormat:@"the content part type \"%@\" is not served", type]];

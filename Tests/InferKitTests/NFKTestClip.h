@@ -16,6 +16,12 @@ NS_ASSUME_NONNULL_BEGIN
 	unique file in the temporary directory, and returns its URL or nil with an error. */
 + (nullable NSURL *)writeClipWithColors:(NSArray<NSArray<NSNumber *> *> *)colors error:(NSError * _Nullable *)outError;
 
+/*! The same clip as a movie with a mono 48 kHz track as long as the video: silent until toneStart
+	seconds, then a loud tone. */
++ (nullable NSURL *)writeClipWithColors:(NSArray<NSArray<NSNumber *> *> *)colors
+							   toneFrom:(double)toneStart
+								  error:(NSError * _Nullable *)outError;
+
 /*! The mean {r, g, b} of an image in 0…1, for asserting which frame came back. */
 + (NSArray<NSNumber *> *)meanColorOfImage:(CGImageRef)image;
 

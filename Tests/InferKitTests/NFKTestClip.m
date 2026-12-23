@@ -10,9 +10,51 @@
 
 + (nullable NSURL *)writeClipWithColors:(NSArray<NSArray<NSNumber *> *> *)colors error:(NSError * _Nullable *)outError
 {
+	return [self writeClipWithColors:colors sound:NULL error:outError];
+}
+
++ (nullable NSURL *)writeClipWithColors:(NSArray<NSArray<NSNumber *> *> *)colors
+							   toneFrom:(double)toneStart
+								  error:(NSError * _Nullable *)outError
+{
+	CMSampleBufferRef sound = [self copySoundOfSeconds:(double)colors.count / 2 toneFrom:toneStart];
+	NSURL *url = [self writeClipWithColors:colors sound:sound error:outError];
+	CFRelease(sound);
+	return url;
+}
+
++ (CMSampleBufferRef)copySoundOfSeconds:(double)seconds toneFrom:(double)toneStart CF_RETURNS_RETAINED
+{
+	const double rate = 48000;
+	CMItemCount count = (CMItemCount)(seconds * rate);
+	NSMutableData *samples = [NSMutableData dataWithLength:(NSUInteger)count * sizeof(int16_t)];
+	int16_t *sample = samples.mutableBytes;
+	for (CMItemCount index = (CMItemCount)(toneStart * rate); index < count; index++) {
+		sample[index] = (int16_t)(16000 * sin(2 * M_PI * 440 * (double)index / rate));
+	}
+	AudioStreamBasicDescription layout = { .mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
+										   .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+										   .mBytesPerPacket = 2, .mFramesPerPacket = 1, .mBytesPerFrame = 2, .mChannelsPerFrame = 1,
+										   .mBitsPerChannel = 16 };
+	CMAudioFormatDescriptionRef format = NULL;
+	CMAudioFormatDescriptionCreate(NULL, &layout, 0, NULL, 0, NULL, NULL, &format);
+	CMBlockBufferRef block = NULL;
+	CMBlockBufferCreateWithMemoryBlock(NULL, NULL, samples.length, NULL, NULL, 0, samples.length, kCMBlockBufferAssureMemoryNowFlag, &block);
+	CMBlockBufferReplaceDataBytes(samples.bytes, block, 0, samples.length);
+	CMSampleBufferRef sound = NULL;
+	CMAudioSampleBufferCreateReadyWithPacketDescriptions(NULL, block, format, count, kCMTimeZero, NULL, &sound);
+	CFRelease(block);
+	CFRelease(format);
+	return sound;
+}
+
++ (nullable NSURL *)writeClipWithColors:(NSArray<NSArray<NSNumber *> *> *)colors
+								  sound:(nullable CMSampleBufferRef)sound
+								  error:(NSError * _Nullable *)outError
+{
 	NSURL *url = [[NSURL fileURLWithPath:NSTemporaryDirectory()]
-				  URLByAppendingPathComponent:[NSString stringWithFormat:@"inferkit-clip-%@.mp4", NSUUID.UUID.UUIDString]];
-	AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:outError];
+				  URLByAppendingPathComponent:[NSString stringWithFormat:@"inferkit-clip-%@.%@", NSUUID.UUID.UUIDString, sound != NULL ? @"mov" : @"mp4"]];
+	AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:sound != NULL ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4 error:outError];
 	if (writer == nil) {
 		return nil;
 	}
@@ -25,11 +67,23 @@
 																							  (id)kCVPixelBufferWidthKey: @64,
 																							  (id)kCVPixelBufferHeightKey: @64 }];
 	[writer addInput:input];
+	AVAssetWriterInput *soundInput = nil;
+	if (sound != NULL) {
+		soundInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:nil
+													  sourceFormatHint:CMSampleBufferGetFormatDescription(sound)];
+		[writer addInput:soundInput];
+	}
 	if (![writer startWriting]) {
 		if (outError != NULL) { *outError = writer.error; }
 		return nil;
 	}
 	[writer startSessionAtSourceTime:kCMTimeZero];
+
+	// The whole sound goes in first and ends, so the writer never holds the video back to interleave it.
+	if (soundInput != nil) {
+		[soundInput appendSampleBuffer:sound];
+		[soundInput markAsFinished];
+	}
 
 	// The pool hands a released buffer straight back for the next frame while the encoder may still
 	// be reading it, so every buffer is held until the writer has finished.

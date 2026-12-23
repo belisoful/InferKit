@@ -47,9 +47,9 @@ typedef NS_ENUM(NSInteger, NFKRemoteEmbeddingAPIStyle) {
 				contextualizedEmbeddingsForDocuments:error: sends the documents, and a request to one
 				of those models sends its text as a document of one chunk.
 
-				An image (NFKInputImage, NFKInputImages) or audio (NFKInputAudio) beside the text is
-				embedded with it where the service reads media: OpenRouter's content parts, and
-				Gemini's native style, which also reads NFKInputVideo and a PDF under
+				An image (NFKInputImage, NFKInputImages) or audio (NFKInputAudio, NFKInputAudios)
+				beside the text is embedded with it where the service reads media: OpenRouter's content
+				parts, and Gemini's native style, which also reads NFKInputVideo and a PDF under
 				NFKInputDocument. On the Gemini style, dimensions becomes outputDimensionality and
 				task_type taskType. Media the style cannot carry fails with
 				kNFKError_InferenceUnsupported.

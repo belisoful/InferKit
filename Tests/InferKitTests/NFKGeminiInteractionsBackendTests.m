@@ -163,7 +163,7 @@
 {
 	NFKModelDescriptor *descriptor = [NFKModelDescriptor descriptorWithIdentifier:@"m" derivedFromBackend:self.backend];
 	NSSet *expected = [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask,
-											 NFKInputVideo, NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+											 NFKInputVideo, NFKInputAudio, NFKInputAudios, NFKInputDocument, NFKInputDocuments ]];
 	XCTAssertEqualObjects([NSSet setWithArray:[descriptor.inputs valueForKey:@"key"]], expected);
 	NSSet *options = [NSSet setWithArray:[descriptor.options valueForKey:@"key"]];
 	for (NSString *key in @[ NFKParameterTools, NFKParameterJSONSchema, NFKParameterReasoningEffort, NFKParameterTemperature,

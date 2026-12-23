@@ -64,7 +64,8 @@
 					 NFKInputMessages: @[ @{ @"role": @"user", @"content": @"A message" } ],
 					 NFKInputImage: image, NFKInputImages: @[ image ], NFKInputMask: image, NFKInputLastFrame: image,
 					 NFKInputVideo: [NFKVideoAsset videoAssetWithFileURL:[NSURL URLWithString:@"https://example.com/clip.mp4"]],
-					 NFKInputAudio: [self bytes:@"other audio"], NFKInputVoiceReference: [self bytes:@"voice"],
+					 NFKInputAudio: [self bytes:@"other audio"], NFKInputAudios: @[ [self bytes:@"third audio"] ],
+					 NFKInputVoiceReference: [self bytes:@"voice"],
 					 NFKInputDocument: [self bytes:@"document"], NFKInputDocuments: @[ [self bytes:@"document"] ],
 					 NFKParameterVoice: @"other-voice", NFKParameterSourceLanguage: @"fr", NFKParameterSampleRate: @16000,
 					 NFKParameterDurationSeconds: @6, NFKParameterSpeakerDiarization: @YES, NFKParameterWordTimestamps: @YES,
@@ -309,7 +310,7 @@
 	self.values = values;
 	NSDictionary *contexts = @{ NFKInputMessages: @{ NFKInputPrompt: NSNull.null },
 								NFKParameterVideoFrameCount: @{ NFKInputVideo: values[NFKInputVideo] } };
-	NSArray *inputKeys = @[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo,
+	NSArray *inputKeys = @[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputAudios, NFKInputVideo,
 							NFKInputDocument, NFKInputDocuments ];
 	NFKRemoteEmbeddingBackend *openRouter = [NFKRemoteEmbeddingBackend backendForProvider:[self provider:@"openrouter"]
 																				   apiKey:@"k" modelName:@"m"];

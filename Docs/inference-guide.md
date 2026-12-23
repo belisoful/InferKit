@@ -190,7 +190,7 @@ companion packages add engines the core cannot host, without raising the core's 
 | `NFKRemoteImageBackend` | core | OpenAI-compatible image generation and edits | Prompt → image; `NFKInputImage` → edit; `+ NFKInputMask` → inpaint. 32BGRA `CVPixelBuffer` under `NFKOutputImage`. |
 | `NFKBlackForestLabsBackend` | core | Black Forest Labs' FLUX API (job-style) | Prompt, images, a mask, or a video → an image under `NFKOutputImage` or an `NFKVideoAsset` under `NFKOutputVideo`; the model name is the endpoint's path (`flux-3.1-image`, `flux-3.1-video`, `flux-tools/erase-v1`). |
 | `NFKRemoteVideoBackend` | core | A hosted video service (job-style): Gemini Veo (Sora-compatible or native), xAI, Together, OpenRouter, OpenAI | Prompt, first and last frame, reference images, or a source clip to edit or extend → an `NFKVideoAsset` under `NFKOutputVideo` (every clip under `NFKOutputVideos`); `apiStyle` picks the service's wire shape; submit, poll, download on `NFKAsyncGenerationBackend`. |
-| `NFKRemoteResponsesBackend` | core | A Responses API endpoint (OpenAI, xAI, Groq, DeepSeek, OpenRouter, local runners) | Text, images, files → text, reasoning summaries, function calls, service-run tools (web search, code, image generation, OpenAI's video reader), citations; background jobs, reasoning to a deadline (`NFKParameterReasoningDeadline`), and continuation by response id. |
+| `NFKRemoteResponsesBackend` | core | A Responses API endpoint (OpenAI, xAI, Groq, DeepSeek, OpenRouter, local runners) | Text, images, files → text, reasoning summaries, function calls, service-run tools (web search, code, image generation, OpenAI's video reader), citations; audio and a local clip the model reads parts of (`readsVideoLocally`) on OpenAI; background jobs, reasoning to a deadline (`NFKParameterReasoningDeadline`), more input to a running reply (`submitSteerableJobForRequest:`), and continuation by response id. |
 | `NFKGeminiGenerateContentBackend` | core | Gemini's generateContent API (Google, OpenCode Zen and Go) | Text, images, audio, video, PDFs → text, thought summaries, function calls, structured output, grounding citations; replays its own parts with their thought signatures. |
 | `NFKGeminiInteractionsBackend` | core | Gemini's Interactions API | Text, images, audio, video, PDFs → text, images, speech, music, a transcription with speakers, or video, chosen by `outputModality`. `agentName` runs Google's Deep Research (a cited report) or Antigravity (code and files in a hosted sandbox) agents. |
 | `NFKGeminiVoiceLibrary` | core | Gemini's Voices API | Lists the prebuilt and custom voices, designs a voice from a description, remixes an existing voice, replicates one from a recording, and deletes a stored one. Its voice identifiers are what `NFKGeminiInteractionsBackend` speaks with. |
@@ -816,10 +816,12 @@ rejection included, is `kNFKError_InferenceRefused`; a rejected key or an unknow
 `refusal` message, Anthropic's `refusal` stop reason) is a refusal too, streamed or not. Streaming and the tool call are measured against a live Ollama.
 
 **Audio, documents, and video in; speech out.** Beside images, the chat backends take `NFKInputAudio`
-(an `input_audio` part; the Messages API refuses audio rather than dropping it), `NFKInputDocument` /
+and further clips under `NFKInputAudios` (an `input_audio` part each, in order; the Messages API refuses audio rather than dropping it), `NFKInputDocument` /
 `NFKInputDocuments` (PDFs, as `file` parts or `document` blocks), and `NFKInputVideo`, which
 `NFKVideoSampling` turns into `NFKParameterVideoFrameCount` evenly spaced frames for a vision model —
-measured against a live Ollama, which names the colours of a sampled clip. `NFKParameterAudioOutput`
+measured against a live Ollama, which names the colours of a sampled clip. With `readsVideoLocally`,
+`NFKRemoteResponsesBackend` keeps the clip on this machine and answers the model's own reads of it
+instead: the frames and sound of each interval it asks for. `NFKParameterAudioOutput`
 asks an OpenAI-compatible chat model to speak its reply, which arrives as an `NFKAudioAsset` under
 `NFKOutputAudio` beside the text, streamed or not. The transcription backend gains `emitsTimestamps`
 (segments under `NFKOutputSegments`, as the on-device Whisper backend emits) and `translates`. Three
@@ -831,6 +833,12 @@ OpenRouter, llama.cpp, vLLM; the on-device reranker's shape), and `NFKRemoteMode
 backends that do not generate: Jev, OpenAI's Decisions API, and Gemini's Decisions API answer typed
 questions about a state, with the probabilities behind each answer, at the latency and price of a
 classifier.
+
+**More input while the model works.** `submitSteerableJobForRequest:` on `NFKRemoteResponsesBackend` runs
+a request over OpenAI's WebSocket and returns an `NFKSteerableInferenceJob`. It is an `NFKInferenceJob`
+that also takes `steerWithRequest:completionHandler:` (`steer(with:completionHandler:)` in Swift). The
+handler's nil error says the model has the input, and an error says it never got it. The job's result
+answers everything the model took.
 
 ## Serving a model to other machines
 
@@ -845,7 +853,9 @@ answers HTTP on one port, under `/v1`:
 - OpenAI's Responses API, `POST /v1/responses`, and Anthropic's Messages API, `POST /v1/messages`, each
   streamed in its own event format when asked. `NFKRemoteResponsesBackend` and `NFKAnthropicBackend`
   reach them unchanged, and so do Codex and Claude Code (see
-  [Coding agents on a hosted model](#coding-agents-on-a-hosted-model)).
+  [Coding agents on a hosted model](#coding-agents-on-a-hosted-model)). The Responses route takes audio
+  as `input_audio` parts with a data URL, which the hosted backend reads under `NFKInputAudio` and
+  `NFKInputAudios`.
 - Google's generateContent API under `/v1beta/models`: `{model}:generateContent`,
   `{model}:streamGenerateContent` (server-sent events with `alt=sse`), `{model}:countTokens`, and the
   model list. `NFKGeminiGenerateContentBackend` reaches it unchanged, and so does Gemini CLI.

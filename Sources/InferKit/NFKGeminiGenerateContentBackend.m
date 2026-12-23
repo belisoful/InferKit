@@ -193,7 +193,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputMask, NFKInputVideo,
-								  NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+								  NFKInputAudio, NFKInputAudios, NFKInputDocument, NFKInputDocuments ]];
 }
 
 - (NSSet<NSString *> *)supportedOutputKeys
@@ -569,9 +569,9 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		}
 		[parts addObject:part];
 	}
-	if (attachments.audioData != nil) {
-		NSString *format = [attachments.audioFormat isEqualToString:@"mp3"] ? @"mpeg" : attachments.audioFormat ?: @"wav";
-		[parts addObject:[self inlinePartWithMIMEType:[@"audio/" stringByAppendingString:format] data:attachments.audioData]];
+	for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+		NSString *format = [clip.format isEqualToString:@"mp3"] ? @"mpeg" : clip.format;
+		[parts addObject:[self inlinePartWithMIMEType:[@"audio/" stringByAppendingString:format] data:clip.data]];
 	}
 	if (attachments.videoData != nil) {
 		NSString *format = [attachments.videoFormat isEqualToString:@"mov"] ? @"quicktime" : attachments.videoFormat ?: @"mp4";

@@ -23,8 +23,9 @@ NS_ASSUME_NONNULL_BEGIN
 				input) reaches the backend as a function taking one string argument, input, and its
 				call comes back as a custom_tool_call. Built-in tools (web search, file search, a
 				local shell) are not offered, since the server runs none. Reasoning items are not
-				replayed. Images arrive as pixel buffers and files as their bytes; a file_id or a
-				remote URL is refused.
+				replayed. Images arrive as pixel buffers, files as their bytes, and input_audio clips as
+				NFKAudioAsset files the server removes after the run, the first under NFKInputAudio and
+				the rest under NFKInputAudios, raw PCM as WAV. A file_id or a remote URL is refused.
 
 				The server keeps no responses: store is false in every reply, and previous_response_id
 				or a conversation is refused, so each request carries its whole conversation, as
@@ -49,9 +50,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark Wire
 
-/*! The request a Responses body asks for, and the names of its custom tools. */
+/*! The request a Responses body asks for, and the names of its custom tools. A file written for a clip
+	is appended to temporaryFiles, which the caller removes after the run and on a refusal. */
 + (nullable NFKInferenceRequest *)requestFromBody:(NSDictionary *)body
 								  customToolNames:(NSSet<NSString *> * _Nullable * _Nullable)outCustomToolNames
+								   temporaryFiles:(NSMutableArray<NSURL *> *)temporaryFiles
 											error:(NSError * _Nullable *)outError;
 
 /*! The response object answering body with result. */

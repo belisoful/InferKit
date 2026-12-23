@@ -98,7 +98,7 @@ static NSSet<NSString *> *NFKGeminiDecisionsReservedFields(void)
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	return [NSSet setWithArray:@[ NFKInputState, NFKInputQuestions, NFKInputPrompt, NFKInputMessages,
-								  NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo,
+								  NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputAudios, NFKInputVideo,
 								  NFKInputDocument, NFKInputDocuments ]];
 }
 

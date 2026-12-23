@@ -34,6 +34,7 @@
 #import <InferKit/NFKInferenceRequest.h>
 #import <InferKit/NFKInferenceResult.h>
 #import <InferKit/NFKInferenceJob.h>
+#import <InferKit/NFKSteerableInferenceJob.h>
 #import <InferKit/NFKInferenceBackend.h>
 #import <InferKit/NFKInferenceTool.h>
 #import <InferKit/NFKBackendTool.h>

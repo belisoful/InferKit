@@ -244,7 +244,9 @@
 	XCTAssertEqual(messages.count, 6u, @"%@", messages);
 	XCTAssertEqualObjects(messages[0], (@{ @"role": @"system", @"content": @"You are a coding agent.\n\nSandbox: read-only." }),
 						  @"the instructions and the developer turn before the first other turn become one system turn");
-	XCTAssertEqualObjects(messages[1], (@{ @"role": @"user", @"content": @"Fix the bug." }));
+	XCTAssertEqualObjects(messages[1][@"role"], @"user");
+	XCTAssertEqualObjects(messages[1][@"content"], @"Fix the bug.");
+	XCTAssertEqualObjects(messages[1][NFKMessageMetadataKey], (@{ @"imageCount": @1 }), @"the message says how many images are its own");
 	XCTAssertEqualObjects(messages[2][@"content"], @"Looking.");
 	NSArray<NSDictionary *> *calls = [NFKToolMessages toolCallsOfAssistantMessage:messages[2]];
 	XCTAssertEqual(calls.count, 2u, @"the reasoning item is not replayed, and the calls join the assistant turn");
@@ -504,6 +506,117 @@
 	[self send:@"POST" path:@"/v1/responses" body:@{ @"model": @"served", @"input": @"Hi" } headers:@{ @"Authorization": @"Bearer key-inference" }
 		server:server status:&status];
 	XCTAssertEqual(status, 200);
+}
+
+#pragma mark Audio
+
+- (NSDictionary *)audioPart:(NSData *)bytes mediaType:(NSString *)mediaType
+{
+	return @{ @"type": @"input_audio",
+			  @"audio_url": [NSString stringWithFormat:@"data:%@;base64,%@", mediaType, [bytes base64EncodedStringWithOptions:0]] };
+}
+
+- (void)testAudioPartsReachTheBackendAsClipsInOrderAndTheirFilesAreRemoved
+{
+	NFKResponsesRouteBackend *backend = [[NFKResponsesRouteBackend alloc] init];
+	NSMutableArray<NSURL *> *files = [NSMutableArray array];
+	NSMutableArray<NSData *> *contents = [NSMutableArray array];
+	backend.reply = ^NFKInferenceResult *(NFKInferenceRequest *request, NSError **error) {
+		NSArray *rest = [request inputForKey:NFKInputAudios] ?: @[];
+		for (NFKAudioAsset *clip in [@[ [request inputForKey:NFKInputAudio] ] arrayByAddingObjectsFromArray:rest]) {
+			[files addObject:clip.fileURL];
+			[contents addObject:[NSData dataWithContentsOfURL:clip.fileURL] ?: [NSData data]];
+		}
+		return [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: @"heard" }];
+	};
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	NSData *first = [@"RIFF one" dataUsingEncoding:NSUTF8StringEncoding], *second = [@"ID3 two" dataUsingEncoding:NSUTF8StringEncoding];
+	NSData *third = [@"ftyp three" dataUsingEncoding:NSUTF8StringEncoding];
+	NSDictionary *body = @{ @"model": @"served",
+							@"input": @[ @{ @"role": @"user", @"content": @[ @{ @"type": @"input_text", @"text": @"Compare." },
+																			 [self audioPart:first mediaType:@"audio/wav"],
+																			 [self audioPart:second mediaType:@"audio/mpeg"] ] },
+										 @{ @"role": @"user", @"content": @[ [self audioPart:third mediaType:@"audio/mp4"] ] } ] };
+	NSInteger status = 0;
+	NSDictionary *reply = [self postResponses:body server:server status:&status];
+	XCTAssertEqual(status, 200, @"%@", reply);
+	XCTAssertEqualObjects(contents, (@[ first, second, third ]));
+	XCTAssertEqualObjects([files valueForKey:@"pathExtension"], (@[ @"wav", @"mp3", @"m4a" ]));
+	NSArray<NSDictionary *> *messages = backend.lastRequest.messages;
+	XCTAssertEqualObjects(messages[0][NFKMessageMetadataKey], (@{ @"audioCount": @2 }));
+	XCTAssertEqualObjects(messages[1][NFKMessageMetadataKey], (@{ @"audioCount": @1 }));
+
+	// The reply is sent before the run removes its files.
+	NSPredicate *removed = [NSPredicate predicateWithBlock:^BOOL(NSArray<NSURL *> *written, NSDictionary *bindings) {
+		for (NSURL *file in written) {
+			if ([NSFileManager.defaultManager fileExistsAtPath:file.path]) {
+				return NO;
+			}
+		}
+		return YES;
+	}];
+	[self waitForExpectations:@[ [self expectationForPredicate:removed evaluatedWithObject:[files copy] handler:nil] ] timeout:10];
+}
+
+- (void)testRawPCMArrivesAsAWAVFileAtItsRateAndAPartTheServerCannotReadIsRefused
+{
+	NFKResponsesRouteBackend *backend = [[NFKResponsesRouteBackend alloc] init];
+	__block NSData *written = nil;
+	backend.reply = ^NFKInferenceResult *(NFKInferenceRequest *request, NSError **error) {
+		written = [NSData dataWithContentsOfURL:[(NFKAudioAsset *)[request inputForKey:NFKInputAudio] fileURL]];
+		return [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: @"heard" }];
+	};
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	int16_t samples[4] = { 0, 1000, -1000, 5 };
+	NSData *pcm = [NSData dataWithBytes:samples length:sizeof(samples)];
+	NSMutableDictionary *part = [[self audioPart:pcm mediaType:@"audio/pcm"] mutableCopy];
+	NSInteger status = 0;
+	[self postResponses:@{ @"model": @"served", @"input": @[ @{ @"role": @"user", @"content": @[ part ] } ] } server:server status:&status];
+	XCTAssertEqual(status, 400, @"raw samples with no rate say nothing");
+
+	part[@"format"] = @{ @"type": @"audio/pcm", @"sample_rate": @16000 };
+	[self postResponses:@{ @"model": @"served", @"input": @[ @{ @"role": @"user", @"content": @[ part ] } ] } server:server status:&status];
+	XCTAssertEqual(status, 200);
+	XCTAssertEqual(written.length, 44u + sizeof(samples));
+	uint32_t rate = 0;
+	[written getBytes:&rate range:NSMakeRange(24, 4)];
+	XCTAssertEqual(rate, 16000u);
+	XCTAssertEqualObjects([written subdataWithRange:NSMakeRange(44, sizeof(samples))], pcm);
+
+	backend.lastRequest = nil;
+	for (NSDictionary *refused in @[ @{ @"type": @"input_audio", @"file_id": @"file_1" },
+									 @{ @"type": @"input_audio", @"audio_url": @"https://a.test/clip.wav" },
+									 @{ @"type": @"input_audio", @"audio_url": @7 } ]) {
+		[self postResponses:@{ @"model": @"served", @"input": @[ @{ @"role": @"user", @"content": @[ refused ] } ] } server:server status:&status];
+		XCTAssertEqual(status, 400, @"%@", refused);
+	}
+	XCTAssertNil(backend.lastRequest);
+}
+
+- (void)testInputTokensCountsARequestWithAudio
+{
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"counts": [[NFKResponsesRouteCountingBackend alloc] init] }];
+	NSDictionary *part = [self audioPart:[@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] mediaType:@"audio/wav"];
+	NSInteger status = 0;
+	NSString *text = [self send:@"POST" path:@"/v1/responses/input_tokens"
+						   body:@{ @"model": @"counts", @"input": @[ @{ @"role": @"user", @"content": @[ part ] } ] }
+						headers:nil server:server status:&status];
+	XCTAssertEqual(status, 200, @"%@", text);
+}
+
+- (void)testTheResponsesClientSendsItsClipsToAHostedModel
+{
+	NFKResponsesRouteBackend *backend = [[NFKResponsesRouteBackend alloc] init];
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	NFKRemoteResponsesBackend *client = [self clientFor:server model:@"served"];
+	client.readsAudio = YES;
+	NSData *clip = [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding];
+	NSError *error = nil;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Compare.", NFKInputAudio: clip,
+																			  NFKInputAudios: @[ clip, clip ] }];
+	XCTAssertNotNil([client runInferenceForRequest:request error:&error], @"%@", error);
+	XCTAssertNotNil([backend.lastRequest inputForKey:NFKInputAudio]);
+	XCTAssertEqual([(NSArray *)[backend.lastRequest inputForKey:NFKInputAudios] count], 2u);
 }
 
 #pragma mark Token counting

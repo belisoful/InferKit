@@ -14,13 +14,29 @@
 #import <InferKit/NFKInferenceJob.h>
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKErrors.h>
+#import <InferKit/NFKRealtimeSession.h>
+#import <InferKit/NFKSteerableInferenceJob.h>
+#import <InferKit/NFKVideoAsset.h>
 #import "NFKRemoteMediaSupport.h"
+#import "NFKResponsesTurns.h"
+#import "NFKResponsesVideoReader.h"
+#import "NFKResponsesSocketRun.h"
 #import "NFKToolMessageSupport.h"
 #import <InferKit/NFKToolMessages.h>
 #import <InferKit/NFKRemoteFileStore.h>
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKRemoteBatchPrivate.h"
 #import "NFKJobGuard.h"
+
+/*! How a request reaches the service, which decides the fields that ask for it. */
+typedef NS_ENUM(NSInteger, NFKResponsesDelivery) {
+	NFKResponsesDeliveryWhole = 0,
+	NFKResponsesDeliveryStream = 1,
+	NFKResponsesDeliverySocket = 2,
+};
+
+/*! The seconds a steerable run's socket may stay silent: the length of a connection at the service. */
+static const NSTimeInterval NFKResponsesSocketTimeout = 3600.0;
 
 /*! The contract keys this backend translates; every other parameter goes out under its own name. */
 static NSSet<NSString *> *NFKResponsesMappedParameters(void)
@@ -139,6 +155,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (self != nil) {
 		_timeout = 600.0;
 		_pollInterval = 2.0;
+		_maximumVideoReadTurns = 32;
 	}
 	return self;
 }
@@ -178,7 +195,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
 																   NFKInputVideo, NFKInputDocument, NFKInputDocuments ]];
 	if (self.readsAudio) {
-		[keys addObject:NFKInputAudio];
+		[keys addObjectsFromArray:@[ NFKInputAudio, NFKInputAudios ]];
 	}
 	return keys;
 }
@@ -188,23 +205,24 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return [NSSet setWithArray:@[ NFKOutputText, NFKOutputStructured, NFKOutputReasoning, NFKOutputToolCalls,
 								  NFKOutputAssistantMessage, NFKOutputCitations, NFKOutputServerToolResults,
 								  NFKOutputImage, NFKOutputImages, NFKOutputResponseIdentifier, NFKOutputUsage, NFKOutputFinishReason,
-								  NFKOutputReasoningDeadline, NFKRemoteBackendRawKey ]];
+								  NFKOutputReasoningDeadline, NFKOutputToolTurnLimitReached, NFKRemoteBackendRawKey ]];
 }
 
 - (nullable NFKInferenceResult *)runInferenceForRequest:(NFKInferenceRequest *)request
 												  error:(NSError * _Nullable *)outError
 {
-	NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:NO error:outError];
-	if (urlRequest == nil) {
-		return nil;
-	}
-	NSDictionary *reply = [self JSONForRequest:urlRequest error:outError];
-	BOOL background = [self runsInBackgroundForRequest:request];
-	while (reply != nil && background && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
-		[NSThread sleepForTimeInterval:self.pollInterval];
-		reply = [self JSONForRequest:[self pollRequestForReply:reply] error:outError];
-	}
-	return reply != nil ? [self resultFromReply:reply request:request error:outError] : nil;
+	NFKResponsesTurns *turns = [self turnsForRequest:request delivery:NFKResponsesDeliveryWhole error:outError];
+	NSDictionary *reply = nil;
+	do {
+		NSURLRequest *urlRequest = turns != nil ? [self urlRequestWithBody:turns.body forRequest:request error:outError] : nil;
+		reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:outError] : nil;
+		BOOL background = [self runsInBackgroundForRequest:request];
+		while (reply != nil && background && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
+			[NSThread sleepForTimeInterval:self.pollInterval];
+			reply = [self JSONForRequest:[self pollRequestForReply:reply] error:outError];
+		}
+	} while (reply != nil && [turns continueAfterReply:reply]);
+	return reply != nil ? [self resultOfTurns:turns request:request error:outError] : nil;
 }
 
 // A turn with a reasoning deadline can outlast any connection, so it runs as a background job.
@@ -223,68 +241,133 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		return job;
 	}
 	NSError *error = nil;
-	NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:YES error:&error];
+	NFKResponsesTurns *turns = [self turnsForRequest:request delivery:NFKResponsesDeliveryStream error:&error];
+	NSURLRequest *urlRequest = turns != nil ? [self urlRequestWithBody:turns.body forRequest:request error:&error] : nil;
 	if (urlRequest == nil) {
-		[job finishWithError:error ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the responses call failed"]];
+		[self finishJob:job result:nil error:error];
 		return job;
 	}
 	[job reportProgress:-1.0];
-	NSMutableString *text = [NSMutableString string];
-	NSMutableString *reasoning = [NSMutableString string];
-	__block NSDictionary *completed = nil;
-	__block NSString *streamFailure = nil;
-	__block BOOL finished = NO;
-	void (^cancel)(void) = [self streamRequest:urlRequest lineHandler:^(NSString *line) {
-		NSString *payload = [NFKRemoteTransport SSEDataForLine:line];
-		id event = payload != nil ? [NSJSONSerialization JSONObjectWithData:[payload dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : nil;
-		if (finished || ![event isKindOfClass:NSDictionary.class]) {
-			return;
-		}
-		NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : @"";
-		NSString *delta = [event[@"delta"] isKindOfClass:NSString.class] ? event[@"delta"] : nil;
-		if ([type isEqualToString:@"response.output_text.delta"] && delta != nil) {
-			[text appendString:delta];
-		} else if ([type hasPrefix:@"response.reasoning"] && [type hasSuffix:@".delta"] && delta != nil) {
-			[reasoning appendString:delta];
-		} else if ([type isEqualToString:@"response.completed"] || [type isEqualToString:@"response.incomplete"]) {
-			completed = [event[@"response"] isKindOfClass:NSDictionary.class] ? event[@"response"] : nil;
-			return;
-		} else if ([type isEqualToString:@"response.failed"] || [type isEqualToString:@"error"]) {
-			NSDictionary *response = [event[@"response"] isKindOfClass:NSDictionary.class] ? event[@"response"] : event;
-			streamFailure = [self failureReasonInReply:response] ?: @"the stream reported an error";
-			return;
-		} else {
-			return;
-		}
-		NSMutableDictionary<NSString *, id> *partial = [NSMutableDictionary dictionaryWithObject:[text copy] forKey:NFKOutputText];
-		if (reasoning.length > 0) {
-			partial[NFKOutputReasoning] = [reasoning copy];
-		}
-		[job reportProgress:-1.0 partialResult:[NFKInferenceResult resultWithOutputs:partial]];
-	} completionHandler:^(NSHTTPURLResponse * _Nullable response, NSData * _Nullable errorBody, NSError * _Nullable streamError) {
+	if (turns.readsVideo) {
+		NFKJobDispatchGuarded(job, ^{
+			[self streamTurns:turns job:job forRequest:request];
+		});
+		return job;
+	}
+	job.cancellationHandler = [self streamURLRequest:urlRequest job:job completion:^(NFKResponsesStream *stream, NSError * _Nullable failure) {
 		NFKJobRunGuarded(job, ^{
-			if (finished || job.status == NFKInferenceJobStatusCancelled) {
-				return;
-			}
-			finished = YES;
-			NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
-			if (failure == nil && streamFailure != nil) {
-				failure = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:streamFailure];
-			}
-			NFKInferenceResult *result = nil;
-			if (failure == nil) {
-				result = completed != nil
-					? [self resultFromReply:completed request:request error:&failure]
-					: [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: [text copy] }];
-			}
-			if (result != nil) {
-				[job finishWithResult:result];
-			} else {
-				[job finishWithError:failure ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the responses call failed"]];
-			}
+			NSError *resultError = failure;
+			NFKInferenceResult *result = failure == nil ? [self resultOfStream:stream turns:turns request:request error:&resultError] : nil;
+			[self finishJob:job result:result error:resultError];
 		});
 	}];
-	job.cancellationHandler = cancel;
+	return job;
+}
+
+- (void)finishJob:(NFKInferenceJob *)job result:(nullable NFKInferenceResult *)result error:(nullable NSError *)error
+{
+	if (result != nil) {
+		[job finishWithResult:result];
+	} else {
+		[job finishWithError:error ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the responses call failed"]];
+	}
+}
+
+/*! Streams one response into the job's partial result, and returns the block that cancels it.
+	completion runs once, with the stream's events added up or the error that ended it. */
+- (void (^)(void))streamURLRequest:(NSURLRequest *)urlRequest
+							   job:(NFKInferenceJob *)job
+						completion:(void (^)(NFKResponsesStream *stream, NSError * _Nullable failure))completion
+{
+	NFKResponsesStream *stream = [[NFKResponsesStream alloc] init];
+	return [self streamRequest:urlRequest lineHandler:^(NSString *line) {
+		NSString *payload = [NFKRemoteTransport SSEDataForLine:line];
+		id event = payload != nil ? [NSJSONSerialization JSONObjectWithData:[payload dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : nil;
+		if ([event isKindOfClass:NSDictionary.class] && [stream takeEvent:event]) {
+			[job reportProgress:-1.0 partialResult:stream.partialResult];
+		}
+	} completionHandler:^(NSHTTPURLResponse * _Nullable response, NSData * _Nullable errorBody, NSError * _Nullable streamError) {
+		NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
+		if (failure == nil && stream.failure != nil) {
+			failure = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:stream.failure];
+		}
+		completion(stream, failure);
+	}];
+}
+
+// A service that ends the stream with no completed event leaves the text as the reply.
+- (nullable NFKInferenceResult *)resultOfStream:(NFKResponsesStream *)stream
+										  turns:(NFKResponsesTurns *)turns
+										request:(NFKInferenceRequest *)request
+										  error:(NSError * _Nullable *)outError
+{
+	if (stream.reply == nil) {
+		return [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: stream.partialResult.text ?: @"" }];
+	}
+	if (turns.reply == nil) {
+		[turns continueAfterReply:stream.reply];
+	}
+	return [self resultOfTurns:turns request:request error:outError];
+}
+
+// The responses of a run that reads the app's clip stream one after another on this thread, which
+// decodes between them. Cancelling wakes the wait whether or not the transport reports the end.
+- (void)streamTurns:(NFKResponsesTurns *)turns job:(NFKInferenceJob *)job forRequest:(NFKInferenceRequest *)request
+{
+	NFKResponsesStream *stream = nil;
+	NSError *error = nil;
+	do {
+		NSURLRequest *urlRequest = [self urlRequestWithBody:turns.body forRequest:request error:&error];
+		if (urlRequest == nil) {
+			break;
+		}
+		__block NFKResponsesStream *finished = nil;
+		__block NSError *failure = nil;
+		dispatch_semaphore_t ended = dispatch_semaphore_create(0);
+		void (^cancel)(void) = [self streamURLRequest:urlRequest job:job completion:^(NFKResponsesStream *read, NSError * _Nullable streamFailure) {
+			finished = read;
+			failure = streamFailure;
+			dispatch_semaphore_signal(ended);
+		}];
+		job.cancellationHandler = ^{
+			cancel();
+			dispatch_semaphore_signal(ended);
+		};
+		if (job.status == NFKInferenceJobStatusCancelled) {
+			cancel();
+			return;
+		}
+		dispatch_semaphore_wait(ended, DISPATCH_TIME_FOREVER);
+		if (job.status == NFKInferenceJobStatusCancelled) {
+			return;
+		}
+		error = failure;
+		stream = finished;
+	} while (error == nil && stream.reply != nil && [turns continueAfterReply:stream.reply]);
+	NFKInferenceResult *result = error == nil ? [self resultOfStream:stream turns:turns request:request error:&error] : nil;
+	[self finishJob:job result:result error:error];
+}
+
+- (NFKSteerableInferenceJob *)submitSteerableJobForRequest:(NFKInferenceRequest *)request
+{
+	NFKSteerableInferenceJob *job = [[NFKSteerableInferenceJob alloc] init];
+	NSError *error = nil;
+	NFKResponsesTurns *turns = [self turnsForRequest:request delivery:NFKResponsesDeliverySocket error:&error];
+	if (turns == nil) {
+		[self finishJob:job result:nil error:error];
+		return job;
+	}
+	// The connection keeps the run's responses, stored or not, and input that waits for an answer goes
+	// with the response it names.
+	turns.replaysHistory = NO;
+	NFKResponsesSocketRun *run = [[NFKResponsesSocketRun alloc] initWithJob:job socket:[self socketForRequest:[self socketURLRequestForRequest:request]]
+																	 turns:turns
+															 steeringItems:^NSArray<NSDictionary *> *(NFKInferenceRequest *steering, NSError **outError) {
+		return [self steeringItemsForRequest:steering error:outError];
+	} result:^NFKInferenceResult *(NFKResponsesTurns *finished, NSError **outError) {
+		return [self resultOfTurns:finished request:request error:outError];
+	}];
+	[run start];
 	return job;
 }
 
@@ -293,8 +376,24 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 - (void)runBackgroundJob:(NFKInferenceJob *)job forRequest:(NFKInferenceRequest *)request
 {
 	NSError *error = nil;
-	NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:NO error:&error];
-	NSDictionary *reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:&error] : nil;
+	NFKResponsesTurns *turns = [self turnsForRequest:request delivery:NFKResponsesDeliveryWhole error:&error];
+	NSDictionary *reply = nil;
+	do {
+		reply = turns != nil ? [self replyOfBackgroundTurn:turns job:job forRequest:request error:&error] : nil;
+		if (job.status == NFKInferenceJobStatusCancelled) {
+			return;
+		}
+	} while (reply != nil && [turns continueAfterReply:reply]);
+	[self finishJob:job result:reply != nil ? [self resultOfTurns:turns request:request error:&error] : nil error:error];
+}
+
+- (nullable NSDictionary *)replyOfBackgroundTurn:(NFKResponsesTurns *)turns
+											 job:(NFKInferenceJob *)job
+									  forRequest:(NFKInferenceRequest *)request
+										   error:(NSError * _Nullable *)outError
+{
+	NSURLRequest *urlRequest = [self urlRequestWithBody:turns.body forRequest:request error:outError];
+	NSDictionary *reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:outError] : nil;
 	NSString *identifier = [reply[@"id"] isKindOfClass:NSString.class] ? reply[@"id"] : nil;
 	if (identifier != nil) {
 		job.cancellationHandler = ^{
@@ -308,51 +407,98 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	}
 	while (reply != nil && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
 		if (job.status == NFKInferenceJobStatusCancelled) {
-			return;
+			return nil;
 		}
 		[job reportProgress:-1.0];
 		[NSThread sleepForTimeInterval:self.pollInterval];
-		reply = [self JSONForRequest:[self pollRequestForReply:reply] error:&error];
+		reply = [self JSONForRequest:[self pollRequestForReply:reply] error:outError];
 	}
-	NFKInferenceResult *result = reply != nil ? [self resultFromReply:reply request:request error:&error] : nil;
-	if (result != nil) {
-		[job finishWithResult:result];
-	} else {
-		[job finishWithError:error ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the background job failed"]];
-	}
+	return reply;
 }
 
 #pragma mark Request
 
-- (nullable NSMutableURLRequest *)urlRequestForRequest:(NFKInferenceRequest *)request
-											 streaming:(BOOL)streaming
-												 error:(NSError * _Nullable *)outError
+/*! The run a request starts, its first body built, or nil with an error. */
+- (nullable NFKResponsesTurns *)turnsForRequest:(NFKInferenceRequest *)request
+									   delivery:(NFKResponsesDelivery)delivery
+										  error:(NSError * _Nullable *)outError
+{
+	NFKResponsesVideoReader *videoReader = nil;
+	if ([self readsVideoLocallyForRequest:request]) {
+		id video = [request inputForKey:NFKInputVideo];
+		NSURL *fileURL = [video isKindOfClass:NFKVideoAsset.class] ? [(NFKVideoAsset *)video fileURL] : video;
+		if (![fileURL isKindOfClass:NSURL.class] || !fileURL.isFileURL) {
+			return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the video under NFKInputVideo has no file to read"];
+		}
+		videoReader = [[NFKResponsesVideoReader alloc] initWithFileURL:fileURL];
+	}
+	NSDictionary<NSString *, id> *body = [self bodyForRequest:request delivery:delivery videoReader:videoReader error:outError];
+	if (body == nil) {
+		return nil;
+	}
+	return [[NFKResponsesTurns alloc] initWithBody:body videoReader:videoReader maximumReadTurns:self.maximumVideoReadTurns];
+}
+
+// A frame count asks for sampled frames, as it does on the backends that send a clip whole.
+- (BOOL)readsVideoLocallyForRequest:(NFKInferenceRequest *)request
+{
+	return self.readsVideoLocally && [request inputForKey:NFKInputVideo] != nil
+		&& ![request.parameters[NFKParameterVideoFrameCount] isKindOfClass:NSNumber.class];
+}
+
+- (nullable NSDictionary<NSString *, id> *)bodyForRequest:(NFKInferenceRequest *)request
+												 delivery:(NFKResponsesDelivery)delivery
+											  videoReader:(nullable NFKResponsesVideoReader *)videoReader
+													error:(NSError * _Nullable *)outError
 {
 	if (self.endpointURL == nil) {
-		[self fail:outError code:kNFKError_InferenceNotReady reason:@"no endpoint URL is set"];
-		return nil;
-	}
-	NFKRemoteAttachments *attachments = [NFKRemoteAttachments attachmentsForRequest:request error:outError];
-	if (attachments == nil) {
-		return nil;
-	}
-	if (attachments.audioData != nil && !self.readsAudio) {
-		[self fail:outError code:kNFKError_InferenceUnsupported reason:@"the Responses API takes no audio; use a chat backend with an audio model"];
-		return nil;
+		return [self fail:outError code:kNFKError_InferenceNotReady reason:@"no endpoint URL is set"];
 	}
 	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
 	body[@"model"] = self.modelName;
-	if (![self addInputForRequest:request attachments:attachments to:body]) {
-		[self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt nor messages"];
+	NSString *instructions = nil;
+	NSArray<NSDictionary *> *items = [self inputItemsForRequest:request videoReader:videoReader instructions:&instructions error:outError];
+	if (items == nil) {
 		return nil;
 	}
-	[self addParametersOfRequest:request to:body];
-	if (streaming) {
+	body[@"instructions"] = instructions;
+	body[@"input"] = [items arrayByAddingObjectsFromArray:[self inputItemsRecordedWithReplyOf:request]];
+	BOOL background = delivery != NFKResponsesDeliverySocket && [self runsInBackgroundForRequest:request];
+	[self addParametersOfRequest:request background:background to:body];
+	if (delivery == NFKResponsesDeliveryStream) {
 		body[@"stream"] = @YES;
 	}
-	if ([self runsInBackgroundForRequest:request]) {
+	if (background) {
 		body[@"background"] = @YES;
 	}
+	if (videoReader != nil && delivery != NFKResponsesDeliverySocket && [body[@"store"] isEqual:@NO]) {
+		[self addEncryptedReasoningTo:body];
+	}
+	return body;
+}
+
+// A run that sends its history again needs the reasoning in it, which the service returns encrypted
+// when asked.
+- (void)addEncryptedReasoningTo:(NSMutableDictionary<NSString *, id> *)body
+{
+	NSArray *include = [body[@"include"] isKindOfClass:NSArray.class] ? body[@"include"] : @[];
+	if (![include containsObject:@"reasoning.encrypted_content"]) {
+		body[@"include"] = [include arrayByAddingObject:@"reasoning.encrypted_content"];
+	}
+}
+
+- (nullable NSMutableURLRequest *)urlRequestForRequest:(NFKInferenceRequest *)request
+											  delivery:(NFKResponsesDelivery)delivery
+												 error:(NSError * _Nullable *)outError
+{
+	NSDictionary<NSString *, id> *body = [self bodyForRequest:request delivery:delivery videoReader:nil error:outError];
+	return body != nil ? [self urlRequestWithBody:body forRequest:request error:outError] : nil;
+}
+
+- (nullable NSMutableURLRequest *)urlRequestWithBody:(NSDictionary<NSString *, id> *)body
+										  forRequest:(NFKInferenceRequest *)request
+											   error:(NSError * _Nullable *)outError
+{
 	NSError *encodeError = nil;
 	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
 	if (payload == nil) {
@@ -364,7 +510,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	urlRequest.timeoutInterval = self.timeout;
 	urlRequest.HTTPBody = payload;
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-	if (streaming) {
+	if ([body[@"stream"] isEqual:@YES]) {
 		[urlRequest setValue:@"text/event-stream" forHTTPHeaderField:@"Accept"];
 	}
 	[NFKRemoteTransport authorizeRequest:urlRequest apiKey:self.apiKey style:NFKRemoteAPIStyleOpenAIChat];
@@ -372,13 +518,48 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return urlRequest;
 }
 
+- (NSURLRequest *)socketURLRequestForRequest:(NFKInferenceRequest *)request
+{
+	NSURLComponents *components = [NSURLComponents componentsWithURL:self.endpointURL resolvingAgainstBaseURL:YES];
+	components.scheme = [components.scheme.lowercaseString isEqualToString:@"http"] ? @"ws" : @"wss";
+	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:components.URL ?: self.endpointURL];
+	urlRequest.timeoutInterval = MAX(self.timeout, NFKResponsesSocketTimeout);
+	[NFKRemoteTransport authorizeRequest:urlRequest apiKey:self.apiKey style:NFKRemoteAPIStyleOpenAIChat];
+	NFKRemoteApplySessionHeader(urlRequest, self.sessionHeaderName, request, self);
+	return urlRequest;
+}
+
+/*! A steering request's input items, or nil with an error. The service takes user messages alone, so a
+	system turn is refused here, where it would otherwise be left out. */
+- (nullable NSArray<NSDictionary *> *)steeringItemsForRequest:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
+{
+	NSString *instructions = nil;
+	NSArray<NSDictionary *> *items = [self inputItemsForRequest:request videoReader:nil instructions:&instructions error:outError];
+	if (items != nil && instructions != nil) {
+		return [self fail:outError code:kNFKError_InferenceUnsupported reason:@"steering takes the user's messages, not a system turn"];
+	}
+	return items;
+}
+
 // A system turn becomes instructions; each other turn an input message whose text is input_text
 // (output_text for the assistant's); the media ride on the last user turn. A tool conversation's
 // calls are function_call items and their answers function_call_output items; an assistant turn this
 // endpoint wrote replays its own output items, reasoning included. A message that is an input item
-// (a type and no role) goes as written, and a deadline renewal follows the rest.
-- (BOOL)addInputForRequest:(NFKInferenceRequest *)request attachments:(NFKRemoteAttachments *)attachments to:(NSMutableDictionary *)body
+// (a type and no role) goes as written.
+- (nullable NSArray<NSDictionary *> *)inputItemsForRequest:(NFKInferenceRequest *)request
+											   videoReader:(nullable NFKResponsesVideoReader *)videoReader
+											  instructions:(NSString * _Nullable * _Nonnull)outInstructions
+													 error:(NSError * _Nullable *)outError
 {
+	NFKRemoteAttachments *attachments = [NFKRemoteAttachments attachmentsForRequest:videoReader != nil ? [self requestWithoutVideo:request] : request
+																			  error:outError];
+	if (attachments == nil) {
+		return nil;
+	}
+	if (attachments.audioClips.count > 0 && !self.readsAudio) {
+		return [self fail:outError code:kNFKError_InferenceUnsupported
+				   reason:@"the Responses API takes no audio; use a chat backend with an audio model"];
+	}
 	NSArray *messages = request.messages;
 	if (messages.count == 0 && request.prompt.length > 0) {
 		messages = @[ @{ @"role": @"user", @"content": request.prompt } ];
@@ -393,7 +574,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 			continue;
 		}
 		if ([message[@"role"] isEqual:@"system"] && [message[@"content"] isKindOfClass:NSString.class]) {
-			body[@"instructions"] = message[@"content"];
+			*outInstructions = message[@"content"];
 			continue;
 		}
 		if ([self addToolTurn:message to:items]) {
@@ -406,9 +587,9 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		[items addObject:@{ @"role": message[@"role"] ?: @"user", @"content": parts }];
 	}
 	if (items.count == 0) {
-		return NO;
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt nor messages"];
 	}
-	if (!attachments.isEmpty) {
+	if (!attachments.isEmpty || videoReader != nil) {
 		NSInteger last = -1;
 		for (NSInteger index = (NSInteger)items.count - 1; index >= 0; index--) {
 			if ([items[index][@"role"] isEqual:@"user"]) {
@@ -422,8 +603,11 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 				[parts addObject:@{ @"type": @"input_image",
 									@"image_url": [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] }];
 			}
-			if (attachments.audioData != nil) {
-				[parts addObject:[self audioPartForAttachments:attachments]];
+			if (videoReader != nil) {
+				[parts addObject:videoReader.referencePart];
+			}
+			for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+				[parts addObject:[self audioPartForClip:clip]];
 			}
 			for (NSDictionary *document in attachments.documents) {
 				[parts addObject:[self filePartForDocument:document]];
@@ -433,9 +617,14 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 			items[last] = message;
 		}
 	}
-	[items addObjectsFromArray:[self inputItemsRecordedWithReplyOf:request]];
-	body[@"input"] = items;
-	return YES;
+	return items;
+}
+
+- (NFKInferenceRequest *)requestWithoutVideo:(NFKInferenceRequest *)request
+{
+	NSMutableDictionary<NSString *, id> *inputs = [request.inputs mutableCopy];
+	[inputs removeObjectForKey:NFKInputVideo];
+	return [NFKInferenceRequest requestWithInputs:inputs parameters:request.parameters outputModality:request.outputModality];
 }
 
 // Each MCP server is an mcp tool the service calls itself. Passing a server is the caller's consent,
@@ -511,16 +700,15 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 
 // OpenAI names .mp3 audio/mpeg and .m4a audio/mp4; any other extension goes as audio/{extension},
 // unchecked, so a format the service adds needs no change here. Raw PCM states its sample rate.
-- (NSDictionary *)audioPartForAttachments:(NFKRemoteAttachments *)attachments
+- (NSDictionary *)audioPartForClip:(NFKRemoteAudioClip *)clip
 {
 	NSDictionary<NSString *, NSString *> *mediaSubtypes = @{ @"mp3": @"mpeg", @"m4a": @"mp4" };
-	NSString *format = attachments.audioFormat ?: @"wav";
-	NSString *mediaType = [@"audio/" stringByAppendingString:mediaSubtypes[format] ?: format];
+	NSString *mediaType = [@"audio/" stringByAppendingString:mediaSubtypes[clip.format] ?: clip.format];
 	NSMutableDictionary *part = [NSMutableDictionary dictionaryWithObject:@"input_audio" forKey:@"type"];
-	part[@"audio_url"] = [NSString stringWithFormat:@"data:%@;base64,%@", mediaType, [attachments.audioData base64EncodedStringWithOptions:0]];
-	if ([format isEqualToString:@"pcm"]) {
+	part[@"audio_url"] = [NSString stringWithFormat:@"data:%@;base64,%@", mediaType, [clip.data base64EncodedStringWithOptions:0]];
+	if ([clip.format isEqualToString:@"pcm"]) {
 		NSMutableDictionary *pcm = [NSMutableDictionary dictionaryWithObject:mediaType forKey:@"type"];
-		pcm[@"sample_rate"] = attachments.audioSampleRate > 0 ? @(llround(attachments.audioSampleRate)) : nil;
+		pcm[@"sample_rate"] = clip.sampleRate > 0 ? @(llround(clip.sampleRate)) : nil;
 		part[@"format"] = pcm;
 	}
 	return part;
@@ -548,7 +736,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 			  @"file_data": [@"data:application/pdf;base64," stringByAppendingString:[data base64EncodedStringWithOptions:0]] };
 }
 
-- (void)addParametersOfRequest:(NFKInferenceRequest *)request to:(NSMutableDictionary *)body
+- (void)addParametersOfRequest:(NFKInferenceRequest *)request background:(BOOL)background to:(NSMutableDictionary *)body
 {
 	NSDictionary *parameters = request.parameters;
 	NSArray *tools = parameters[NFKParameterTools];
@@ -595,7 +783,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	}
 	[self addServiceToolsForDeadline:deadline to:body];
 	// The service refuses a background job that reads video unless it keeps nothing.
-	if ([self runsInBackgroundForRequest:request] && NFKResponsesHasToolOfType(body[@"tools"], @"video_read")) {
+	if (background && NFKResponsesHasToolOfType(body[@"tools"], @"video_read")) {
 		body[@"store"] = @NO;
 	}
 	body[@"max_output_tokens"] = parameters[NFKParameterMaxTokens];
@@ -674,11 +862,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 - (nullable NSDictionary<NSString *, id> *)inputTokensBodyForRequest:(NFKInferenceRequest *)request
 															   error:(NSError * _Nullable *)outError
 {
-	NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:NO error:outError];
-	if (urlRequest == nil) {
-		return nil;
-	}
-	return [NSJSONSerialization JSONObjectWithData:urlRequest.HTTPBody options:0 error:NULL];
+	return [self turnsForRequest:request delivery:NFKResponsesDeliveryWhole error:outError].body;
 }
 
 #pragma mark Output files
@@ -776,8 +960,18 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 // call with its result, and the timing items of a turn with a reasoning deadline.
 - (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
+	NFKResponsesTurns *turns = [[NFKResponsesTurns alloc] initWithBody:@{} videoReader:nil maximumReadTurns:0];
+	[turns continueAfterReply:reply];
+	return [self resultOfTurns:turns request:request error:outError];
+}
+
+// The text, the citations, and the function calls are the last response's. The tools the service or
+// this backend ran, the reasoning, the images, and the usage are the whole run's.
+- (nullable NFKInferenceResult *)resultOfTurns:(NFKResponsesTurns *)turns request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
+{
+	NSDictionary *reply = turns.reply ?: @{};
 	if ([reply[@"status"] isEqual:@"failed"]) {
-		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:[self failureReasonInReply:reply] ?: @"the response failed"];
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:NFKResponsesFailureReason(reply) ?: @"the response failed"];
 	}
 	BOOL expectsStructured = [self expectsStructured:request];
 	NSMutableArray<NSString *> *texts = [NSMutableArray array];
@@ -787,8 +981,12 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	NSMutableArray<NSDictionary *> *serverTools = [NSMutableArray array];
 	NSMutableDictionary<NSString *, NSString *> *deadline = [NSMutableDictionary dictionary];
 	NSMutableArray *images = [NSMutableArray array];
-	for (NSDictionary *item in [reply[@"output"] isKindOfClass:NSArray.class] ? reply[@"output"] : @[]) {
-		if (![item isKindOfClass:NSDictionary.class]) {
+	NSArray *lastItems = [reply[@"output"] isKindOfClass:NSArray.class] ? reply[@"output"] : @[];
+	NSArray *runItems = [[turns.earlierItems arrayByAddingObjectsFromArray:lastItems] arrayByAddingObjectsFromArray:turns.unsentAnswers];
+	NSUInteger earlierCount = turns.earlierItems.count, position = 0;
+	for (NSDictionary *item in runItems) {
+		BOOL earlier = position++ < earlierCount;
+		if (![item isKindOfClass:NSDictionary.class] || (earlier && [@[ @"message", @"function_call" ] containsObject:item[@"type"] ?: @"message"])) {
 			continue;
 		}
 		NSString *type = [item[@"type"] isKindOfClass:NSString.class] ? item[@"type"] : @"";
@@ -863,8 +1061,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (toolCalls.count > 0) {
 		outputs[NFKOutputToolCalls] = toolCalls;
 	}
-	NSArray *outputItems = [reply[@"output"] isKindOfClass:NSArray.class] ? reply[@"output"] : @[];
-	NSArray *turn = [[self inputItemsRecordedWithReplyOf:request] arrayByAddingObjectsFromArray:outputItems];
+	NSArray *turn = [[self inputItemsRecordedWithReplyOf:request] arrayByAddingObjectsFromArray:runItems];
 	outputs[NFKOutputAssistantMessage] = NFKAssistantMessage(text, toolCalls, NFKProviderTurnFormatOpenAIResponses,
 															 self.endpointURL.absoluteString, turn);
 	if (deadline.count > 0) {
@@ -885,7 +1082,10 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if ([reply[@"id"] isKindOfClass:NSString.class]) {
 		outputs[NFKOutputResponseIdentifier] = reply[@"id"];
 	}
-	NSDictionary *usage = [reply[@"usage"] isKindOfClass:NSDictionary.class] ? reply[@"usage"] : nil;
+	if (turns.reachedReadLimit) {
+		outputs[NFKOutputToolTurnLimitReached] = @YES;
+	}
+	NSDictionary *usage = turns.usage;
 	if (usage != nil) {
 		NSDictionary *input = [usage[@"input_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"input_tokens_details"] : nil;
 		NSDictionary *output = [usage[@"output_tokens_details"] isKindOfClass:NSDictionary.class] ? usage[@"output_tokens_details"] : nil;
@@ -959,15 +1159,6 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	}
 }
 
-- (nullable NSString *)failureReasonInReply:(NSDictionary *)reply
-{
-	id error = reply[@"error"];
-	if ([error isKindOfClass:NSDictionary.class] && [error[@"message"] isKindOfClass:NSString.class]) {
-		return error[@"message"];
-	}
-	return [error isKindOfClass:NSString.class] ? error : nil;
-}
-
 #pragma mark Transport
 
 - (nullable NSData *)sendRequest:(NSURLRequest *)request
@@ -982,6 +1173,11 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 			  completionHandler:(void (^)(NSHTTPURLResponse * _Nullable, NSData * _Nullable, NSError * _Nullable))completionHandler
 {
 	return [NFKRemoteTransport streamRequest:request session:self.session lineHandler:lineHandler completionHandler:completionHandler];
+}
+
+- (id<NFKRealtimeSocket>)socketForRequest:(NSURLRequest *)request
+{
+	return [[NFKRealtimeWebSocket alloc] initWithRequest:request session:self.session];
 }
 
 #pragma mark Errors
@@ -1007,7 +1203,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 
 - (nullable NSURLRequest *)batchURLRequestForRequest:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
-	return [self urlRequestForRequest:request streaming:NO error:outError];
+	return [self urlRequestForRequest:request delivery:NFKResponsesDeliveryWhole error:outError];
 }
 
 - (nullable NFKInferenceResult *)batchResultForReply:(NSDictionary *)reply

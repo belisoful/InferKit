@@ -196,8 +196,6 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 	}
 }
 
-// How many images and clips a flattened message's parts carried, under the message metadata, so a local
-// multimodal backend places each in its turn.
 + (void)recordMediaCountsOf:(NSMutableDictionary *)message images:(NSUInteger)imageCount audios:(NSUInteger)audioCount
 {
 	if (imageCount == 0 && audioCount == 0) {
@@ -928,6 +926,32 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 }
 
 #pragma mark Helpers
+
++ (nullable NFKAudioAsset *)audioForResponsesPart:(NSDictionary *)part
+								   temporaryFiles:(NSMutableArray<NSURL *> *)files
+											error:(NSError * _Nullable *)outError
+{
+	NSString *mediaType = nil;
+	NSData *bytes = NFKServedDataURLBytes(part[@"audio_url"], &mediaType);
+	if (bytes == nil) {
+		[self setError:outError code:kNFKError_InferenceUnsupported
+				reason:@"an audio part must carry audio_url as an inline data URL; this server keeps no files and fetches no URL"];
+		return nil;
+	}
+	NSString *extension = [mediaType.lowercaseString isEqualToString:@"audio/mp4"] ? @"m4a" : NFKServedExtensionForMediaType(mediaType, @"wav");
+	if ([extension isEqualToString:@"pcm"]) {
+		NSDictionary *format = [part[@"format"] isKindOfClass:NSDictionary.class] ? part[@"format"] : nil;
+		double sampleRate = [format[@"sample_rate"] isKindOfClass:NSNumber.class] ? [format[@"sample_rate"] doubleValue] : 0;
+		if (!(sampleRate >= 1 && sampleRate <= 384000)) {
+			[self setError:outError code:kNFKError_InferenceMissingInput reason:@"a raw PCM audio part must state its format's sample_rate"];
+			return nil;
+		}
+		bytes = NFKRemoteWAVFromPCM(bytes, (uint32_t)sampleRate, 1);
+		extension = @"wav";
+	}
+	NSURL *file = [self writeTemporary:bytes extension:extension files:files error:outError];
+	return file != nil ? [NFKAudioAsset audioAssetWithFileURL:file] : nil;
+}
 
 + (nullable NSURL *)writeTemporary:(NSData *)data extension:(NSString *)extension files:(NSMutableArray<NSURL *> *)files error:(NSError * _Nullable *)outError
 {

@@ -1128,6 +1128,19 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertEqual(season.parameter(forKey: NFKParameterReasoningDeadline) as? String, "24h")
         XCTAssertEqual(NFKFinishReasonDeadline, "deadline")
 
+        // The backend answers the model's reads of a clip kept on this machine, and a steerable job takes
+        // more input while the model works.
+        astra?.readsVideoLocally = true
+        XCTAssertEqual(astra?.maximumVideoReadTurns, 32)
+        let draft = NFKSteerableInferenceJob()
+        draft.steeringHandler = { _, completion in completion(nil) }
+        let taken = expectation(description: "the model has the input")
+        draft.steer(with: NFKInferenceRequest(inputs: [NFKInputPrompt: "One developer, two weeks."])) { refused in
+            XCTAssertNil(refused)
+            taken.fulfill()
+        }
+        wait(for: [taken], timeout: 5)
+
         let gemini = NFKGeminiInteractionsBackend(apiKey: "AIza…", modelName: "gemini-nano-banana-2.1")
         let draw = NFKInferenceRequest(inputs: [NFKInputPrompt: "a lighthouse"],
                                        parameters: [NFKParameterAspectRatio: "16:9"],

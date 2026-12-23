@@ -402,7 +402,28 @@ shapes:
     - Client execution goes by wire shape: the caller writes the part with `execution: client` and a
       `video_id`, and answers each read with a `video_read_call_output` (or
       `video_metadata_call_output`) item as a message that has a `type` and no `role`, which goes into
-      `input` as written. The backend does not serve the reads from a local file.
+      `input` as written. With `readsVideoLocally` the backend does this itself.
+    Local reads, built 2026-12-22 (stub-transport tests; unverified live):
+    - `readsVideoLocally` (off by default) sends `NFKInputVideo` as `input_video_reference {execution:
+      client, video_id}` with `{type: video_read, execution: client}`, and answers the reads. The
+      `video_id` is `video-` and 16 hex digits of the path's SHA-256, so the path and name stay here and
+      a later turn names the same clip. A `video_id` from any other clip gets a sentence for an answer.
+    - `NFKResponsesVideoReader` answers one call. Metadata is `{duration_seconds, width, height,
+      source_fps, has_audio}`, in display orientation. Frames are JPEG from `start_seconds` up to
+      `end_seconds` at `frames.fps`, the crop taken in display pixels before the resize. Audio is mono
+      16-bit WAV at 24 kHz whose first sample is `start_seconds`. OpenAI's sample caps a read at 16,384
+      frames; the reader answers a larger one with a sentence. A failed read is `status: completed`
+      with the sentence in `output`, which is what the service's own reader reports.
+    - `NFKResponsesTurns` holds the run across responses. A stored run continues with
+      `previous_response_id` and the answers alone. A run with `store: false`, which a background run
+      is, sends the whole history again and asks for `reasoning.encrypted_content`.
+    - A reply that also calls a function finishes the run: the app owes that answer. The answered reads
+      travel in `NFKOutputAssistantMessage`. `maximumVideoReadTurns` (32) bounds the rounds and reports
+      `NFKOutputToolTurnLimitReached`.
+    - Text, citations, and function calls are the last response's; tool results, reasoning, images, and
+      usage are every response's. A streamed run's partial text starts over with each response.
+    - `NFKParameterVideoFrameCount` and `NFKRemoteBatch` send sampled frames: a batch has nothing to
+      answer its reads.
   - Audio understanding, on Responses only (the audio-understanding guide, read 2026-12-19 as its `.md`
     twin, which names GPT-6.3 Astra as the one model that reads audio on Responses). The part
     is `{type: input_audio, file_id}` for a Files API upload (`purpose: user_data`) or
@@ -420,7 +441,10 @@ shapes:
     `format` with its sample rate when it states one) and an audio `NFKRemoteFile` by `file_id`, which
     an `NFKRemoteFileStore` upload qualifies as because the store keeps its upload's MIME type. The
     limits pass through unchecked. Every other preset still refuses `NFKInputAudio` and sends an audio
-    `NFKRemoteFile` as `input_file`. `NFKInputAudios` is not read by any remote chat backend.
+    `NFKRemoteFile` as `input_file`. Several clips, built 2026-12-22: `NFKRemoteAttachments` lists
+    `NFKInputAudio` and then each of `NFKInputAudios`, and every remote backend that sends a clip sends
+    each as a part of its own, in order: chat completions, Responses, generateContent, Interactions,
+    Gemini's Decisions API, and the embedding backend. The Messages route refuses either key.
   - Persistent reasoning (beta; the launch post calls it "persistent mode"):
     `reasoning: {experimental: {persistent: {deadline: "24h"}}}` with `background: true`, a
     `{type: clock}` tool, and no `reasoning.effort`. `"24h"` is the only value. The reply adds
@@ -448,6 +472,31 @@ shapes:
       background job finishes with its partial result and that reason, not an error.
     - A message that is an input item (`type`, no `role`) goes into `input` as written, which is how a
       `configuration_update` for an effort change reaches the service.
+  - Steering a running reply (the steering and WebSocket-mode guides, read 2026-12-22 as their `.md`
+    twins). The socket is `wss …/v1/responses`. `response.create` carries the Responses body without
+    `stream` and `background`, and `response.steer {previous_response_id, input}` adds input to the
+    response in progress. The service answers `response.steer.accepted {steer: {id,
+    previous_response_id}}`, `.pending`, or `.failed` with an error. An accepted input ends the response
+    `incomplete` with the reason `steered`, or lets it complete, and the service then starts the next
+    response itself. The client sends `response.create` again only to return tool results, and the
+    accepted input is prepended to them. A connection lasts 60 minutes. Built 2026-12-22 (scripted-socket
+    tests; unverified live):
+    - `submitSteerableJobForRequest:` returns an `NFKSteerableInferenceJob`, whose
+      `steerWithRequest:completionHandler:` sends the input. `NFKResponsesSocketRun` drives the socket on
+      a serial queue. `socketForRequest:` is the seam and defaults to `NFKRealtimeWebSocket`.
+    - Input sent before the first `response.created` waits for it. An input's handler reports success
+      when the following response starts, because that is when the model has it: an accepted input can
+      still fail (`successor_creation_failed`).
+    - A reply that calls a function finishes the job and fails the input still queued, since the service
+      holds it for a tool result that arrives over another connection.
+    - A connection lost while a finished reply waits for a steered one leaves that reply as the result.
+      Lost at any other point it fails the job.
+    - Reads of a local clip are answered on the same connection with `previous_response_id`, stored or
+      not, since the connection keeps its latest response.
+    - A steering request with a system turn is refused here: the service takes no `instructions` in a
+      steer. Its parameters are not sent.
+    - `NFKRealtimeWebSocket` takes messages up to 64 MiB; `NSURLSessionWebSocketTask` stops at 1 MiB,
+      below one event that carries a read's frames.
   - Per million tokens, unchanged from GPT-6.2 Astra: $8 input, $0.40 cached, $40 output; past 272,000
     input tokens, $16, $0.80, and $60 for the whole request. Batch is half the standard rate, Fast mode
     twice it, and an eligible background request 30% (2-hour window) or 40% (8-hour window) below it.
@@ -2702,6 +2751,12 @@ code is in its own file and reaches the server through `NFKInferenceServerPrivat
   (`web_search`, `local_shell`, `file_search`, `image_generation`, `mcp`) are not offered. Keys the core
   client sends under their own contract names (`stopSequences`, `topK`, `seed`) pass through, as on the
   chat route.
+- Responses audio (2026-12-22): an `input_audio` part with a data URL reaches the hosted backend as an
+  `NFKAudioAsset` on a temporary file, the first clip under `NFKInputAudio` and the rest under
+  `NFKInputAudios`, with each message's count under `NFKMessageMetadataKey`, as on the chat route.
+  `format: {type: audio/pcm, sample_rate}` samples are written as WAV; raw PCM without a rate is 400. A
+  `file_id` and a remote URL are 400, since the server keeps no files and fetches none. The files are
+  removed when the run ends or the request is refused. `/responses/input_tokens` takes the same parts.
 - Stored responses: none. Every reply says `store: false`; `previous_response_id`,
   `conversation`, and `item_reference` are 400; `GET`/`DELETE /v1/responses/{id}` are 404. Reasons:
   Codex sends the whole conversation each turn (`store: false`, reasoning replayed from
