@@ -73,22 +73,22 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 69 |
-| `trainable`, no recipe yet | 42 |
-| `offline` | 40 |
+| `ships` | 86 |
+| `trainable`, no recipe yet | 39 |
+| `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 19 |
 | Shared infrastructure, no objective of its own | 1 |
-| Total rows | 170 |
+| Total rows | 186 |
 
 A row that rules on two parts or sizes of one model, such as `trainable (T3) / offline (HiFT)` or
 `ships at 2B and 4B, offline at 27B`, counts under its first outcome.
 
-The model entries become 170 rows because a few entries take one ruling for several symbols: the
+The model entries become 186 rows because a few entries take one ruling for several symbols: the
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Sixty-two rows ship a recipe and 42 models are trainable with none written. That is the size of
+Eighty-six rows ship a recipe and 39 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -229,7 +229,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXMimi` | offline | — | public net | The codec trains adversarially against discriminators the release does not ship. |
 | `NFKMLXMusic3` | offline | — | internal | The 16 GiB language model and the 9.7 GB transformer exceed a 32 GB working set, so the stack runs staged. |
 | `NFKMLXSNAC` | untrainable | — | internal | hubertsiuzdak/snac is inference only, and its quantizer returns no commitment or codebook loss. |
-| `NFKMLXStableAudioDiTNet` / `NFKMLXStableAudioProjectionNet` | trainable | LoRA | public | stable-audio-tools' own `lora_config`: every linear layer of the transformer and of the seconds conditioners, t5-base outside them, at rank 8. The frozen 1.05B transformer holds at float32 on a device. |
+| `NFKMLXStableAudioDiTNet` / `NFKMLXStableAudioProjectionNet` | ships | LoRA | public | stable-audio-tools' own `lora_config`: every linear layer of the transformer and of the seconds conditioners, t5-base outside them, at rank 8. The frozen 1.05B transformer holds at float32 on a device. The release's `v` objective and AdamW under `InverseLR`, the loss and gradients measured by `run_reference.py stable_audio_loss`. |
 | `NFKMLXOobleckAutoencoderNet` | offline | — | public | The autoencoder trains adversarially against discriminators the release does not ship. |
 
 ## Stable Diffusion and the diffusion seam
@@ -393,22 +393,22 @@ the recipe detail.
 
 | Model | Outcome | Read |
 | --- | --- | --- |
-| `NFKMLXDepthAnything` | trainable, full | DepthAnything/Depth-Anything-V2 at a561b84, `metric_depth/train.py`. |
+| `NFKMLXDepthAnything` | ships, full | DepthAnything/Depth-Anything-V2 at a561b84, `metric_depth/train.py`. |
 | `NFKMLXDepthAnything3` | untrainable | ByteDance-Seed/Depth-Anything-3 at 3d835ec, the whole tree. |
-| `NFKMLXRetinaFace` | trainable, full | biubug6/Pytorch_Retinaface at b984b4b, `train.py` and `multibox_loss.py`. |
+| `NFKMLXRetinaFace` | ships, full | biubug6/Pytorch_Retinaface at b984b4b, `train.py` and `multibox_loss.py`. |
 | `NFKMLXColorizer` | ships, full | richzhang/colorization `caffe` at a1642d6, `train/`; colorization-pytorch at 66a1cb2. |
 | `NFKMLXDDColor` | offline | piddnad/DDColor at 2adb63f, `options/train/train_ddcolor.yml`. |
 | `NFKMLXRIFEv4` | ships, full | Practical-RIFE's v4.12 and v4.15 training archives (Google Drive, linked at bbfd2ea). |
-| `NFKMLXMossFormer2SENet`, `NFKMLXFRCRN` | trainable, full | modelscope/ClearerVoice-Studio at 6b3774d, `train/speech_enhancement`. |
+| `NFKMLXMossFormer2SENet`, `NFKMLXFRCRN` | ships, full | modelscope/ClearerVoice-Studio at 6b3774d, `train/speech_enhancement`. |
 | `NFKMLXVoiceRestore` | untrainable | skirdey/voicerestore at bfda753, both branches. |
-| `NFKMLXDenoiser` | trainable, full | facebookresearch/denoiser at 8afd7c1, `solver.py` and `stft_loss.py`. |
+| `NFKMLXDenoiser` | ships, full | facebookresearch/denoiser at 8afd7c1, `solver.py` and `stft_loss.py`. |
 | `NFKMLXDemucs` | ships, full | facebookresearch/demucs `v2` branch at 64ed2cb, `train.py` and `augment.py`. |
 | `NFKMLXNAFNet` | ships, full | megvii-research/NAFNet at 2b4af71, basicsr's `ImageRestorationModel`, losses, transforms, and `options/train`. |
 | `NFKMLXStyleTransfer` | ships, full | pytorch/examples at acc295dc, `fast_neural_style/neural_style`'s `neural_style.py`, `vgg.py`, and `utils.py`. |
 | `NFKMLXAdaIN` | ships, full (decoder) | naoto0804/pytorch-AdaIN at 47950d0, `train.py`, `net.py`, `function.py`, and `sampler.py`. |
 | `NFKMLXHTDemucs` | ships, full | facebookresearch/demucs v4.0.1 at ef66d25, `solver.py`, `augment.py`, `train.py`, and `conf/`, with each release's `training_args`. |
 | `NFKMLXSNAC` | untrainable | hubertsiuzdak/snac at 8f79a71, the whole tree. |
-| `NFKMLXStableAudioDiTNet` / `NFKMLXStableAudioProjectionNet` | trainable, LoRA | Stability-AI/stable-audio-tools at 3241adb, `training/diffusion.py`, `training/utils.py`, and `models/lora/`; the release's `model_config.json` for the optimizer. |
+| `NFKMLXStableAudioDiTNet` / `NFKMLXStableAudioProjectionNet` | ships, LoRA | Stability-AI/stable-audio-tools at 3241adb, `training/diffusion.py`, `training/utils.py`, and `models/lora/`; the release's `model_config.json` for the optimizer. |
 | `NFKMLXMarigold`, `NFKMLXSDUpscaler` | trainable, LoRA | prs-eth/Marigold at 2bfbdea; the upscaler's `ddpm.py` from a mirror of the deleted Stability-AI/stablediffusion, unpinned. |
 | `NFKMLXTAESD` | untrainable | madebyollin/taesd at 401ce45, the whole tree. |
 | `NFKMLXLTXVideoVAE` | untrainable | Lightricks/LTX-Video at 4b2d053 and LTX-Video-Trainer at e055182. |
