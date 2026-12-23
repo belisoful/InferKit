@@ -233,6 +233,9 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 				  extraConfiguration merges into the session object: speech_eagerness, store, input
 				  (seed messages), a delegation of the caller's own, or an audio object for G.711
 				  (audio/pcmu or audio/pcma at 8000, with inputSampleRate 8000).
+				- the service takes audio and commands after its session.started, so everything sent
+				  earlier, by any call, is held and sent then, in order. A close before
+				  session.started discards what is held. A refused start reaches errorHandler.
 				- appendAudio: sends session.input_audio.append; setInputMuted: mutes and unmutes
 				  it; finishInput sends session.close, after which the service sends
 				  session.closed and closes. commitAudio and sendText send nothing.

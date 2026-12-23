@@ -43,8 +43,9 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 #### Full-duplex realtime sessions: GPT-Live and Gemini Live Duplex
 
 - `NFKRealtimeAPIStyleOpenAILive` speaks OpenAI's GPT-Live WebSocket (`wss …/v1/live/sessions`,
-  `gpt-live-1.2`): `session.start` on connect, audio in and out at one shared rate, input and output
-  transcripts, and function tools through a Responses delegation whose calls reach `toolCallHandler`.
+  `gpt-live-1.2`): `session.start` on connect, what is sent before the service's `session.started`
+  held until it arrives, audio in and out at one shared rate, input and output transcripts, and
+  function tools through a Responses delegation whose calls reach `toolCallHandler`.
   `setInputMuted:` and `appendContext:kind:delegationIdentifier:` (`NFKRealtimeContextKind`) mute the
   input and add instructions, thinking, or commentary while the session runs. Video stays on WebRTC,
   which the core does not speak.

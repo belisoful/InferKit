@@ -135,13 +135,14 @@
 @property (nonatomic, strong, nullable) NSMutableArray<NSData *> *metaHeldAudio;
 /*! finishInput ran before Meta's acknowledgement; endStream follows the held audio. */
 @property (nonatomic, assign) BOOL metaEndStreamHeld;
-/*! A Live Interactions connect is creating its interaction; events sent meanwhile are held. The three
-	creation properties are read and written inside @synchronized (self): the creation completes on a
-	background queue while the caller keeps sending. */
-@property (nonatomic, assign) BOOL interactionCreationPending;
-/*! Events sent while the interaction was being created, as JSON text, in the order they were sent. */
-@property (nonatomic, strong, nullable) NSMutableArray<NSString *> *heldInteractionEvents;
-/*! Counts connects and closes, so a creation that completes after a later close or connect is dropped. */
+/*! The service does not take events yet, so sendEvent: holds them: a Live Interactions connect is creating
+	its interaction, or a GPT-Live session has not started. This property and the two after it are read and
+	written inside @synchronized (self): the hold ends on another queue while the caller keeps sending. */
+@property (nonatomic, assign) BOOL holdsEvents;
+/*! The held events as JSON text, in the order they were sent. */
+@property (nonatomic, strong, nullable) NSMutableArray<NSString *> *heldEvents;
+/*! Counts connects and closes, so a creation or a socket's close that arrives after a later close or
+	connect leaves that later one alone. */
 @property (nonatomic, assign) NSUInteger connectionGeneration;
 /*! The source (user, model) of each open Live Interactions transcript, by transcript_id. Touched on the
 	socket's queue alone. */
@@ -248,20 +249,58 @@
 		[self createInteractionThenOpenForGeneration:generation];
 		return;
 	}
-	[self openSocket];
+	if (self.apiStyle == NFKRealtimeAPIStyleOpenAILive) {
+		[self holdEvents];
+	}
+	[self openSocketForGeneration:generation];
 }
 
 - (NSUInteger)beginConnectionGeneration
 {
 	@synchronized (self) {
 		self.connectionGeneration += 1;
-		self.interactionCreationPending = NO;
-		self.heldInteractionEvents = nil;
+		[self discardHeldEvents];
 		return self.connectionGeneration;
 	}
 }
 
-- (void)openSocket
+- (void)holdEvents
+{
+	@synchronized (self) {
+		self.holdsEvents = YES;
+		self.heldEvents = [NSMutableArray array];
+	}
+}
+
+// Sends inside the lock, so an event sent from another thread meanwhile follows the held ones.
+- (void)releaseHeldEvents
+{
+	@synchronized (self) {
+		for (NSString *text in self.heldEvents) {
+			[self.socket sendText:text];
+		}
+		[self discardHeldEvents];
+	}
+}
+
+- (void)discardHeldEvents
+{
+	@synchronized (self) {
+		self.holdsEvents = NO;
+		self.heldEvents = nil;
+	}
+}
+
+- (void)discardHeldEventsForGeneration:(NSUInteger)generation
+{
+	@synchronized (self) {
+		if (generation == self.connectionGeneration) {
+			[self discardHeldEvents];
+		}
+	}
+}
+
+- (void)openSocketForGeneration:(NSUInteger)generation
 {
 	NSURLRequest *request = [self connectionRequest];
 	self.socket = [self socketForRequest:request];
@@ -271,6 +310,7 @@
 	} closeHandler:^(NSError * _Nullable error) {
 		NFKRealtimeSession *session = weakSelf;
 		session.connected = NO;
+		[session discardHeldEventsForGeneration:generation];
 		if (error != nil && session.errorHandler != nil) {
 			session.errorHandler(error);
 		}
@@ -279,7 +319,7 @@
 		}
 	}];
 	self.connected = YES;
-	// Sent past the hold, so interaction.connect precedes the events held while the interaction was created.
+	// Sent past the hold, so interaction.connect or session.start precedes the held events.
 	NSString *configuration = [self textForEvent:[self configurationMessage]];
 	if (configuration != nil) {
 		[self.socket sendText:configuration];
@@ -298,10 +338,7 @@
 		[self failConnectionWithError:error];
 		return;
 	}
-	@synchronized (self) {
-		self.interactionCreationPending = YES;
-		self.heldInteractionEvents = [NSMutableArray array];
-	}
+	[self holdEvents];
 	NSURLRequest *request = [self interactionCreationRequest];
 	NSURLSession *URLSession = self.URLSession ?: NSURLSession.sharedSession;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -323,8 +360,7 @@
 			return;
 		}
 		if (identifier == nil) {
-			self.interactionCreationPending = NO;
-			self.heldInteractionEvents = nil;
+			[self discardHeldEvents];
 		}
 	}
 	if (identifier == nil) {
@@ -332,14 +368,8 @@
 		return;
 	}
 	self.interactionIdentifier = identifier;
-	[self openSocket];
-	@synchronized (self) {
-		for (NSString *text in self.heldInteractionEvents) {
-			[self.socket sendText:text];
-		}
-		self.heldInteractionEvents = nil;
-		self.interactionCreationPending = NO;
-	}
+	[self openSocketForGeneration:generation];
+	[self releaseHeldEvents];
 }
 
 - (void)failConnectionWithError:(NSError *)error
@@ -766,8 +796,8 @@
 		return;
 	}
 	@synchronized (self) {
-		if (self.interactionCreationPending) {
-			[self.heldInteractionEvents addObject:text];
+		if (self.holdsEvents) {
+			[self.heldEvents addObject:text];
 			return;
 		}
 	}
@@ -1096,11 +1126,23 @@
 		[self receiveInteractionEvent:event];
 		return;
 	}
-	if (self.apiStyle == NFKRealtimeAPIStyleOpenAILive && [event[@"type"] isEqual:@"response.event"]) {
-		[self receiveDelegatedResponseEvent:[event[@"event"] isKindOfClass:NSDictionary.class] ? event[@"event"] : @{}];
+	if (self.apiStyle == NFKRealtimeAPIStyleOpenAILive) {
+		[self receiveLiveEvent:event];
 		return;
 	}
 	[self receiveTypedEvent:event];
+}
+
+// GPT-Live takes audio and commands only after session.started.
+- (void)receiveLiveEvent:(NSDictionary *)event
+{
+	if ([event[@"type"] isEqual:@"session.started"]) {
+		[self releaseHeldEvents];
+	} else if ([event[@"type"] isEqual:@"response.event"]) {
+		[self receiveDelegatedResponseEvent:[event[@"event"] isKindOfClass:NSDictionary.class] ? event[@"event"] : @{}];
+	} else {
+		[self receiveTypedEvent:event];
+	}
 }
 
 // A GPT-Live Responses delegation's events arrive wrapped in response.event. A function call is read from

@@ -4985,7 +4985,7 @@ NFKRealtimeSession *duplex = [NFKRealtimeSession sessionForProvider:NFKRemotePro
                                                              apiKey:key modelName:@"gpt-live-1.2"];
 duplex.voice = @"marin";
 duplex.extraConfiguration = @{ @"speech_eagerness": @"low" };
-[duplex connect];                          // session.start
+[duplex connect];                          // session.start; what follows is held until session.started
 [duplex appendAudio:microphonePCM];        // 24 kHz, or 16 kHz when inputSampleRate says so
 [duplex appendContext:@"The caller is a returning customer." kind:NFKRealtimeContextKindThinking
  delegationIdentifier:nil];

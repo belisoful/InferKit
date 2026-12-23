@@ -485,8 +485,10 @@ shapes:
       required; `gpt-6-luna` is the guide's default), `instructions`, `tools`, `tool_choice`,
       `parallel_tool_calls`, `max_output_tokens`, `service_tier`, `reasoning`, `text`, and
       `include_input_audio`. Seed `input` items are `{type: message, role, content: [{type: input_text,
-      text}]}`. Wait for `session.started` before sending; a fork is
-      `wss …/v1/live/sessions/{id}/fork`.
+      text}]}`. "Wait for `session.started` before sending audio or application commands"
+      (re-read 2026-12-22); the pages do not say what becomes of audio sent earlier, whether
+      `session.close` may precede it, or whether the socket survives a refused `session.start`. Their
+      samples read audio only after it. A fork is `wss …/v1/live/sessions/{id}/fork`.
     - Client events not in the first reading: `response.item.create {item}` (Responses mode; a function
       result is `{type: function_call_output, call_id, output}`, and `response.create` resumes the run
       once every pending call has a result). `session.update` changes `delegation.responses` alone.
@@ -1027,6 +1029,9 @@ nothing, and audio streams the whole session. The wire contracts and what is unc
   audio/pcm, rate}, output: {voice}}, delegation}}`; `tools` become `delegation {type: responses,
   responses: {model: gpt-6-luna, tools}}`, and `extraConfiguration` merges into `session`. The one
   format covers both directions, so `outputSampleRate` is `inputSampleRate` (24000 by default).
+  `sendEvent:` holds every event sent before `session.started` and sends them in order when it arrives
+  (2026-12-22); a close from either side before then discards them. Until 2026-12-22 the session sent
+  them at once.
   Sending: `session.input_audio.append {audio}`, `setInputMuted:` → `.mute` / `.unmute`,
   `appendContext:kind:delegationIdentifier:` → `session.{instructions,thinking,commentary}.append
   {delegation_id, content}`, `sendToolResult:…` → `response.item.create {item: function_call_output}`,
@@ -1045,7 +1050,7 @@ nothing, and audio streams the whole session. The wire contracts and what is unc
   `extraConfiguration` (its `generation_config` into the body's), through
   `NFKRemoteTransport sendRequest:` on a user-initiated queue. The reply's `id` becomes
   `interactionIdentifier`; the socket then opens and sends `interaction.connect {id}`, then every
-  event sent meanwhile (held as JSON text under `@synchronized`). A close or a new connect during
+  event sent meanwhile (the same hold as GPT-Live's, as JSON text under `@synchronized`). A close or a new connect during
   the creation drops its result (a generation counter). A failed creation reaches `errorHandler` and
   `closeHandler` and opens no socket. Sending: `input.audio.append {data}`, `input.video.append
   {mime_type, data}`, `function_result {call_id, name, is_error: false, result}`,

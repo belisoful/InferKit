@@ -20,6 +20,7 @@
 /*! Every frame in the order it was sent: an event's dictionary for a text frame, the data for a binary one. */
 @property (nonatomic, strong) NSMutableArray *sentFrames;
 @property (nonatomic, copy) void (^messageHandler)(NSString *, NSData *);
+@property (nonatomic, copy) void (^closeHandler)(NSError *);
 @property (nonatomic, assign) BOOL closed;
 /*! Fulfilled when the socket has sent expectedEventCount text frames. */
 @property (nonatomic, strong, nullable) XCTestExpectation *eventsSent;
@@ -30,6 +31,7 @@
 - (void)openWithMessageHandler:(void (^)(NSString *, NSData *))messageHandler closeHandler:(void (^)(NSError *))closeHandler
 {
 	self.messageHandler = messageHandler;
+	self.closeHandler = closeHandler;
 	self.sentEvents = [NSMutableArray array];
 	self.sentData = [NSMutableArray array];
 	self.sentFrames = [NSMutableArray array];
@@ -784,10 +786,58 @@
 	XCTAssertEqual(session.outputSampleRate, 16000u);
 }
 
+- (void)testGPTLiveHoldsWhatIsSentUntilTheSessionStarts
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
+	__weak NFKScriptedSession *weakSession = session;
+	session.eventHandler = ^(NSDictionary *event) {
+		if ([event[@"type"] isEqual:@"session.started"]) {
+			[weakSession setInputMuted:YES];
+		}
+	};
+	[session connect];
+	[session appendAudio:[@"one" dataUsingEncoding:NSUTF8StringEncoding]];
+	[session appendContext:@"Returning customer." kind:NFKRealtimeContextKindThinking delegationIdentifier:nil];
+	[session appendAudio:[@"two" dataUsingEncoding:NSUTF8StringEncoding]];
+	[session finishInput];
+	XCTAssertEqualObjects([session.scripted.sentEvents valueForKey:@"type"], (@[ @"session.start" ]));
+
+	[session.scripted push:@"{\"type\":\"error\",\"error\":{\"message\":\"slow\"}}"];
+	XCTAssertEqual(session.scripted.sentEvents.count, 1u);
+	[session.scripted push:@"{\"type\":\"session.started\",\"session\":{\"id\":\"sess_1\"}}"];
+	XCTAssertEqualObjects([session.scripted.sentEvents valueForKey:@"type"],
+						  (@[ @"session.start", @"session.input_audio.append", @"session.thinking.append",
+							  @"session.input_audio.append", @"session.close", @"session.input_audio.mute" ]));
+	XCTAssertEqualObjects(session.scripted.sentEvents[1][@"audio"], [self base64:@"one"]);
+	XCTAssertEqualObjects(session.scripted.sentEvents[3][@"audio"], [self base64:@"two"]);
+
+	[session appendAudio:[@"three" dataUsingEncoding:NSUTF8StringEncoding]];
+	XCTAssertEqualObjects(session.scripted.sentEvents.lastObject[@"audio"], [self base64:@"three"]);
+	XCTAssertEqual(session.scripted.sentEvents.count, 7u);
+}
+
+- (void)testAReconnectedGPTLiveSessionHoldsForItsOwnStartAndDropsTheEarlierHold
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
+	[session connect];
+	[session appendAudio:[@"old" dataUsingEncoding:NSUTF8StringEncoding]];
+	NFKScriptedSocket *first = session.scripted;
+	[session close];
+	[session connect];
+	[session appendAudio:[@"new" dataUsingEncoding:NSUTF8StringEncoding]];
+	first.closeHandler(nil);
+	XCTAssertEqual(session.scripted.sentEvents.count, 1u);
+	[session.scripted push:@"{\"type\":\"session.started\"}"];
+	XCTAssertEqual(first.sentEvents.count, 1u);
+	XCTAssertEqual(session.scripted.sentEvents.count, 2u);
+	XCTAssertEqualObjects(session.scripted.sentEvents[1][@"audio"], [self base64:@"new"]);
+}
+
 - (void)testGPTLiveSendsItsClientEvents
 {
 	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAILive model:@"gpt-live-1.2"];
 	[session connect];
+	[session.scripted push:@"{\"type\":\"session.started\"}"];
 	[session appendAudio:[@"pcm" dataUsingEncoding:NSUTF8StringEncoding]];
 	[session commitAudio];
 	[session sendText:@"typed"];
