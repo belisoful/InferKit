@@ -270,7 +270,17 @@ the prompted segmenter SAM answers for on chosen weights.
   gate, so the API surface a caller compiles against is the same on both SDKs.
 - `NFKAppleSwiftModelDescriptors` lists it only where `#available(macOS 27)` holds, because reading
   a descriptor's ports means building the backend and the type cannot be built below 27. The
-  engine's floor moved into the `Engine` struct for this, where it was hardcoded at 26 before.
+  engine's floor moved into the `Engine` struct for this, where it was hardcoded at 26 before, and
+  `testEveryDescriptorIsASystemModelOfThisPackage` checks each engine's own floor: 27.0 for this one,
+  exactly 26.0 for the rest. The first version of that change left the test pinned at 26.0 for every
+  engine, which gate gw-applegap1 caught.
+- **The mask itself has never been produced on this machine.** `assetState` reports `absent` on an
+  M1 Max running macOS 27.3 (gate gw-applegap1, 2026-12-22): Vision's segmenter assets are a system
+  download and no test fetches them, so `testASeededSubjectComesBackAsAMask` skips with that reason.
+  What runs is the contract around it: the declared keys, the seed and refinement parsing, the
+  coordinate flip, the quality mapping, and the two refusals. The mask's own shape, the included and
+  excluded points' effect, and the asset states other than `absent` are unmeasured. Installing the
+  assets once would exercise the whole path and is the one thing that would close this.
 
 ## VideoToolbox
 

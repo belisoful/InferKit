@@ -71,7 +71,12 @@ final class NFKAppleSwiftModelDescriptorsTests: XCTestCase {
             XCTAssertEqual(descriptor.defaultVariant?.source?.kind, NFKModelSourceKindSystem)
             XCTAssertEqual(descriptor.defaultVariant?.registryName, descriptor.identifier)
             XCTAssertEqual(descriptor.license?.name, "Apple system framework")
-            XCTAssertEqual(descriptor.requirements.minimumOSVersions, ["macOS": "26.0", "iOS": "26.0"])
+            // Each engine states the OS its own API begins at. The segmenter's Vision request is
+            // macOS 27; everything else in the package is macOS 26, and neither is "26 or later".
+            let floor = descriptor.identifier == "vision-iterative-segmentation"
+                ? ["macOS": "27.0", "iOS": "27.0"]
+                : ["macOS": "26.0", "iOS": "26.0"]
+            XCTAssertEqual(descriptor.requirements.minimumOSVersions, floor, descriptor.identifier)
             if let provider = descriptor.providerClassName {
                 XCTAssertTrue(NFKDynamicBackend.isProviderAvailable(provider), provider)
             }
