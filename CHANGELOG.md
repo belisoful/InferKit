@@ -503,7 +503,9 @@ Runtime:
   configuration last, and it writes nothing when the talker cannot be saved. A directory inside the base
   fails with `NFKMLXError.checkpointNotWritable`. It was copied into itself until the path grew too long.
 - `NFKMLXMusic3.quantizeRelease(at:to:)` onto its source fails with `NFKMLXError.checkpointNotWritable`. It
-  deleted a file of the release and then failed.
+  deleted a file of the release and then failed. A destination whose `language_model`, `rvq_depth_decoder`,
+  or `transformer` folder is a link into the source fails the same way, before anything is read; the
+  quantized weights would take the place of the source's own.
 - Every file a save writes is written whole beside its destination and renamed over it: the weights of
   `NFKMLXWeights.save`, a rewritten `config.json`, and each copied file. A save that stops part way leaves
   each file as it was or as the save meant it.

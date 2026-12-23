@@ -183,6 +183,12 @@ enum NFKMusic3Prompt {
 
 extension NFKMLXMusic3 {
 
+    /// The weight files ``quantizeRelease(at:to:bits:transformerBits:groupSize:)`` writes, under its
+    /// destination.
+    private static let quantizedFiles = ["language_model/model.safetensors",
+                                         "rvq_depth_decoder/diffusion_pytorch_model.safetensors",
+                                         "transformer/diffusion_pytorch_model.safetensors"]
+
     /// Writes a quantized copy of a downloaded release, in the release's own layout, so
     /// ``backend(directoryURL:)`` takes the result unchanged.
     ///
@@ -216,13 +222,15 @@ extension NFKMLXMusic3 {
     /// One-time and blocking (the bf16 language model loads whole before packing); run it off the
     /// main thread.
     ///
-    /// - Throws: `NFKMLXError.checkpointNotWritable` for a `destination` that is `source` itself.
+    /// - Throws: `NFKMLXError.checkpointNotWritable`, before anything is read, for a `destination` that is
+    ///   `source` itself or that holds a link into `source` where the quantized weights are written.
     ///
     /// Introduced in InferKit 0.2.0.
     public static func quantizeRelease(at source: URL, to destination: URL,
                                        bits: Int = 4, transformerBits: Int = 8,
                                        groupSize: Int = 64) throws {
         try NFKMLXSaveDirectory.requireApart(destination, from: source)
+        try NFKMLXSaveDirectory.requireFoldersApart(of: quantizedFiles, in: destination, from: source)
         let manager = FileManager.default
         func copyThrough(_ relative: String) throws {
             let from = source.appendingPathComponent(relative)

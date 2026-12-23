@@ -51,6 +51,22 @@ enum NFKMLXSaveDirectory {
         }
     }
 
+    /// - Throws: `NFKMLXError.checkpointNotWritable` when the folder of one of `files`, paths under
+    ///   `directory` that the caller writes, is reached through a symbolic link that leads into `release`. A
+    ///   file written there would take the place of the release's own.
+    static func requireFoldersApart(of files: [String], in directory: URL, from release: URL) throws {
+        let root = resolved(directory)
+        for file in files {
+            let folder = (file as NSString).deletingLastPathComponent
+            let place = resolved(directory.appendingPathComponent(folder))
+            let isLinked = place.path != root.appendingPathComponent(folder).standardizedFileURL.path
+            guard !isLinked || placement(of: place, against: release) == .apart else {
+                throw NFKMLXError.checkpointNotWritable(
+                    "\(folder) in \(directory.lastPathComponent) is a link into the release; name another directory")
+            }
+        }
+    }
+
     /// Writes the file at `url` through `write`, which is handed a new path beside it. The finished file takes
     /// `url`'s place in one rename, so `url` holds its old content or the new and never part of either. A
     /// symbolic link at `url` is replaced, and the file it names is left as it is.

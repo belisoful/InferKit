@@ -341,6 +341,47 @@ final class NFKMLXSaveDirectoryTests: XCTestCase {
                        "a second save replaces the first")
     }
 
+    func testAWrittenFolderLinkedIntoTheReleaseIsRefused() throws {
+        let root = try scratch()
+        let release = try release(in: root)
+        let manager = FileManager.default
+        let target = root.appendingPathComponent("tuned"), elsewhere = root.appendingPathComponent("elsewhere")
+        for directory in [target.appendingPathComponent("real"), elsewhere] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try manager.createSymbolicLink(at: target.appendingPathComponent("linked"),
+                                       withDestinationURL: release.appendingPathComponent("speech_tokenizer"))
+        try manager.createSymbolicLink(at: target.appendingPathComponent("away"), withDestinationURL: elsewhere)
+
+        assertNotWritable(try NFKMLXSaveDirectory.requireFoldersApart(of: ["linked/model.safetensors"], in: target,
+                                                                      from: release))
+        assertNotWritable(try NFKMLXSaveDirectory.requireFoldersApart(of: ["real/a.json", "linked/deeper/b.json"],
+                                                                      in: target, from: release))
+        let apart = ["real/model.safetensors", "away/model.safetensors", "unmade/model.safetensors", "config.json"]
+        XCTAssertNoThrow(try NFKMLXSaveDirectory.requireFoldersApart(of: apart, in: target, from: release))
+        let nested = release.appendingPathComponent("tuned")
+        XCTAssertNoThrow(try NFKMLXSaveDirectory.requireFoldersApart(of: ["transformer/model.safetensors"], in: nested,
+                                                                     from: release),
+                         "a directory inside the release holds its own folders")
+    }
+
+    func testAMusicQuantizationIntoAFolderLinkedIntoItsSourceIsRefusedBeforeAnythingIsRead() throws {
+        let root = try scratch()
+        let manager = FileManager.default
+        let source = root.appendingPathComponent("release"), destination = root.appendingPathComponent("quantized")
+        try manager.createDirectory(at: source.appendingPathComponent("transformer"), withIntermediateDirectories: true)
+        try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+        let weights = source.appendingPathComponent("transformer/diffusion_pytorch_model.safetensors")
+        try Data("released".utf8).write(to: weights)
+        try manager.createSymbolicLink(at: destination.appendingPathComponent("transformer"),
+                                       withDestinationURL: source.appendingPathComponent("transformer"))
+        let before = try listing(root)
+
+        assertNotWritable(try NFKMLXMusic3.quantizeRelease(at: source, to: destination))
+        XCTAssertEqual(try listing(root), before)
+        XCTAssertEqual(try Data(contentsOf: weights), Data("released".utf8))
+    }
+
     func testAMusicQuantizationOntoItsSourceIsRefusedBeforeAnythingIsRead() throws {
         let root = try scratch()
         let release = try release(in: root)
