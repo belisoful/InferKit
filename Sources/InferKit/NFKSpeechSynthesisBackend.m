@@ -9,6 +9,7 @@
 #import "NFKInferenceResult.h"
 #import "NFKAudioAsset.h"
 #import "NFKErrors.h"
+#import "NFKSpeechSynthesisCompletion.h"
 #import <AVFoundation/AVFoundation.h>
 
 NSString * const NFKSpeechSynthesisParameterRate	= @"rate";
@@ -25,6 +26,30 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 @end
 
 @implementation NFKSpeechSynthesisSettings
+@end
+
+@implementation NFKSpeechSynthesisCompletion
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer
+  didFinishSpeechUtterance:(AVSpeechUtterance *)utterance
+{
+	[self reportCancelled:NO];
+}
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer
+  didCancelSpeechUtterance:(AVSpeechUtterance *)utterance
+{
+	[self reportCancelled:YES];
+}
+
+- (void)reportCancelled:(BOOL)cancelled
+{
+	void (^whenStopped)(BOOL) = self.whenStopped;
+	if (whenStopped != nil) {
+		whenStopped(cancelled);
+	}
+}
+
 @end
 
 @implementation NFKSpeechSynthesisBackend
@@ -185,23 +210,34 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 	__block NSError *writeError = nil;
 	__block BOOL spoken = NO;
 	__block AVAudioFramePosition writtenFrames = 0;
+	__block AVAudioFramePosition deliveredFrames = 0;
 	dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+	__block BOOL cancelled = NO;
+	void (^stop)(BOOL) = ^(BOOL wasCancelled) {
+		spoken = YES;
+		cancelled = cancelled || wasCancelled;
+		dispatch_semaphore_signal(finished);
+	};
 
 	// The synthesizer has to outlive the call that issues the write: released, it stops delivering
 	// and the wait reaches its deadline having received nothing.
 	AVSpeechSynthesizer *synthesizer = [[AVSpeechSynthesizer alloc] init];
+	NFKSpeechSynthesisCompletion *completion = [[NFKSpeechSynthesisCompletion alloc] init];
+	completion.whenStopped = stop;
+	synthesizer.delegate = completion;
 	void (^speak)(void) = ^{
 		[synthesizer writeUtterance:utterance toBufferCallback:^(AVAudioBuffer *buffer) {
 			AVAudioPCMBuffer *pcm = (AVAudioPCMBuffer *)buffer;
 			if (![pcm isKindOfClass:AVAudioPCMBuffer.class]) {
 				return;
 			}
-			// A zero-length buffer is the synthesizer saying it has finished.
+			// macOS 26 ends the write with a zero-length buffer. macOS 27 ends it through the
+			// delegate, so this branch never runs there.
 			if (pcm.frameLength == 0) {
-				spoken = YES;
-				dispatch_semaphore_signal(finished);
+				stop(NO);
 				return;
 			}
+			deliveredFrames += pcm.frameLength;
 			if (file == nil) {
 				file = [[AVAudioFile alloc] initForWriting:url
 												  settings:pcm.format.settings
@@ -231,6 +267,22 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 		dispatch_async(dispatch_get_main_queue(), speak);
 		dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC)));
 	}
+	// A buffer that arrives after the completion signal would otherwise be dropped, since the wait is
+	// already over. Draining briefly lets the callback write it. No buffer has been seen after the
+	// signal on macOS 27.3 (a 15-second probe recorded the last one at the same 0.52 s as the signal),
+	// so this is a guard rather than a path that is known to run.
+	NSDate *drain = [NSDate dateWithTimeIntervalSinceNow:0.1];
+	while (drain.timeIntervalSinceNow > 0.0) {
+		if (NSThread.isMainThread) {
+			[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:drain];
+		} else {
+			[NSThread sleepForTimeInterval:0.02];   // the main run loop is free to deliver
+		}
+	}
+	// The synthesizer holds its delegate weakly, so clearing the handler here is also what keeps the
+	// delegate alive until the write is over.
+	completion.whenStopped = nil;
+	synthesizer.delegate = nil;
 
 	if (writeError != nil) {
 		[self failWithError:outError
@@ -238,10 +290,35 @@ NSString * const NFKSpeechSynthesisParameterVolume	= @"volume";
 					 reason:writeError.localizedDescription ?: @"the spoken audio could not be written"];
 		return nil;
 	}
+	// A cancelled utterance stops with part of the audio written, so the request fails rather than
+	// returning a file that is short by an unknown amount.
+	if (cancelled) {
+		[self failWithError:outError
+					   code:kNFKError_InferenceBackendFailure
+					 reason:@"the utterance was cancelled before it finished"];
+		return nil;
+	}
 	if (file == nil) {
 		[self failWithError:outError
 					   code:kNFKError_InferenceBackendFailure
 					 reason:@"the synthesizer produced no audio"];
+		return nil;
+	}
+	// Reaching the deadline means no signal arrived, which leaves the audio of unknown length. The
+	// request fails rather than returning a file that may be short.
+	if (!spoken) {
+		[self failWithError:outError
+					   code:kNFKError_InferenceBackendFailure
+					 reason:@"the synthesizer never reported finishing"];
+		return nil;
+	}
+	// Both counts are taken in the write callback, so this catches a buffer the file refused, not a
+	// buffer that arrived late. The drain above is what covers a late one.
+	if (deliveredFrames != writtenFrames) {
+		[self failWithError:outError
+					   code:kNFKError_InferenceBackendFailure
+					 reason:[NSString stringWithFormat:@"%lld of %lld spoken frames reached the file",
+							 (long long)writtenFrames, (long long)deliveredFrames]];
 		return nil;
 	}
 	AVAudioFormat *format = file.processingFormat;

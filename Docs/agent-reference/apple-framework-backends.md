@@ -302,6 +302,29 @@ conditions each produce the same nameless failure: the callback is never called,
 reported, and a blocking wait reaches its deadline. All three were found by probe, not by reading
 the documentation, and each one alone is enough to yield silence.
 
+- **How the write reports that it has ended is not the same on macOS 26 and macOS 27, and the backend
+  takes both signals.** macOS 26 delivers a final zero-length buffer to the write callback. macOS 27
+  delivers no such buffer and calls `speechSynthesizer:didFinishSpeechUtterance:` instead. Measured on
+  27.3: 114 buffers, 20883 frames, **zero** zero-length buffers, the delegate called at the same
+  0.52 s as the last buffer. A backend that waits for the zero-length buffer alone therefore writes
+  correct audio on 27 and then blocks its caller for the full 120-second deadline, which is a
+  two-minute hang per utterance in an app and a suite that still passes. The delegate is held weakly,
+  so the object that carries the handler is kept alive for the write the same way the synthesizer is.
+  Reaching the deadline now fails the request: with no signal, the audio cannot be called whole. The
+  zero-length branch stays for macOS 26 and was not run after 2026-12-22, since this machine no
+  longer has that OS.
+- **A cancelled write is reported apart from a finished one.** `didCancelSpeechUtterance:` ends the
+  wait the same way, and the request then fails: the file holds the audio up to the cancellation and
+  nothing states how much is missing. Treating the two signals alike returns a short file and calls
+  it a success. Nothing in the public API cancels a write in progress, so the test drives the delegate
+  directly through the private `NFKSpeechSynthesisCompletion.h`.
+- **A buffer arriving after the completion signal would be dropped**, because the wait is over by
+  then. The write drains the run loop for 100 ms after the signal so the callback can still write
+  one. No such buffer has been observed on macOS 27.3: a 15-second probe put the last buffer at the
+  same 0.52 s as the signal. That is evidence, not proof, which is why the drain is there. The
+  backend's count of frames delivered against frames written catches a buffer the file refused, and
+  not a late one, since both counts are taken in the same callback.
+
 - **The buffers arrive on the main run loop, and only there.** A secondary thread running its own
   run loop receives nothing, with or without a Mach port attached to keep the loop alive (measured
   on macOS 26.6.2: 83 callbacks on the main run loop, 0 on a secondary one). So the utterance starts

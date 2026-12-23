@@ -11,6 +11,23 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### Speaking ends when the synthesizer says so
+
+- `NFKSpeechSynthesisBackend` takes both of the signals `AVSpeechSynthesizer` uses to report the end
+  of a write. macOS 26 sends a final zero-length buffer. macOS 27 sends no such buffer and calls the
+  delegate. Reading only the buffer, the backend wrote correct audio on macOS 27 and then held its
+  caller for the whole 120-second deadline.
+- A write that reaches its deadline now fails with `kNFKError_InferenceBackendFailure`. Without a
+  completion signal the audio cannot be called whole, and a request that silently returns a short
+  file is worse than one that says it did not finish.
+- A cancelled utterance fails rather than succeeding. `didCancelSpeechUtterance:` ends the wait like
+  the finish signal, and the two are now told apart: a cancelled write leaves the file short by an
+  unstated amount.
+- The write drains the run loop briefly after the completion signal, so a buffer arriving after it is
+  written rather than dropped. No such buffer has been seen on macOS 27.3.
+- The backend counts the frames the synthesizer delivered against the frames it wrote, and fails when
+  they differ. Both counts come from the write callback, so this catches a buffer the file refused.
+
 #### The hosted media and text backends declare what they read
 
 - `NFKRemoteSpeechBackend`, `NFKRemoteTranscriptionBackend`, `NFKRemoteImageBackend`,

@@ -11,11 +11,18 @@ out of scope here and go to `mlx-training.md`.
 ## What was measured, and what could not be
 
 - Xcode 27.0 (27A266a), macOS 27.0 SDK, Swift 6.4 (swiftlang-6.4.0.34.1). `xcode-select` points at it.
-- Host: macOS 26.6.2 on an Apple M1 Max (`applegpu_g13s`, GPU families Apple7 and Metal4).
+- Host: macOS 27.3 (build 26C62) on an Apple M1 Max (`applegpu_g13s`, GPU families Apple7 and Metal4).
+  The audit was taken on macOS 26.6.2. The OS arrived on 2026-12-22.
 - `InferKitFoundationModels` builds against the 27 SDK with zero warnings and its floor unchanged.
-- Not measurable on this machine: any macOS 27 runtime behavior (the SDK is present, the OS is not),
-  any neural-accelerator kernel (M1 Max has none), and Private Cloud Compute. Every claim below
-  about those three comes from the SDK interfaces and the mlx sources, not from a run.
+- Not measurable on this machine: any neural-accelerator kernel, and where Core ML places a model on
+  an M5. The accelerator gate is OS ≥ 26.2 **and** GPU generation ≥ 17. The OS half of it passed
+  already on 26.6.2, and generation 13 is what excludes this machine, so moving the OS to 27 changes
+  nothing here. Every claim about the accelerators comes from the mlx sources, not from a run.
+- Measurable since 2026-12-22, having been read from the SDK before then: macOS 27 runtime behavior,
+  which covers the provider bridge, Private Cloud Compute and its quota, the `LanguageModelError`
+  payloads, `ContextOptions.reasoningLevel`, attachments, usage counts, and the sampling mode. A
+  statement below that calls one of those unmeasured predates the upgrade. Re-measure before relying
+  on it.
 
 The interface read for this audit is
 `MacOSX27.0.sdk/System/Library/Frameworks/FoundationModels.framework/Modules/FoundationModels.swiftmodule/arm64e-apple-macos.swiftinterface`

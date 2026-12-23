@@ -9,6 +9,7 @@
 #import <XCTest/XCTest.h>
 #import <AVFoundation/AVFoundation.h>
 #import <InferKit/InferKit.h>
+#import "../../Sources/InferKit/NFKSpeechSynthesisCompletion.h"
 
 @interface NFKAppleEngineTests : XCTestCase
 @end
@@ -38,9 +39,7 @@
 	// The synthesizer writes a file, which the classifier then reads: two of the new engines in one
 	// pass, and no fixture to check in.
 	NFKSpeechSynthesisBackend *voice = [NFKSpeechSynthesisBackend backend];
-	if (!voice.isReady) {
-		return;
-	}
+	XCTSkipIf(!voice.isReady, @"this machine has no system engine for it");
 	NFKInferenceRequest *spoken =
 		[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"The quick brown fox jumps over the lazy dog." }];
 	NSError *error = nil;
@@ -93,9 +92,7 @@
 - (void)testSpeakingWritesAnAudioFile
 {
 	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
-	if (!backend.isReady) {
-		return;
-	}
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
 	NSError *error = nil;
 	NFKInferenceResult *result =
 		[backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello." }]
@@ -107,6 +104,90 @@
 	AVAudioFile *file = [[AVAudioFile alloc] initForReading:asset.fileURL error:&error];
 	XCTAssertNotNil(file, @"%@", error);
 	XCTAssertGreaterThan(file.length, 0, @"the file holds samples");
+}
+
+- (void)testSpeakingEndsOnASignalRatherThanItsDeadline
+{
+	// The write waits up to 120 seconds for the synthesizer to report that it has finished, and it
+	// takes that report from either of the two signals the OS may use. A write that reaches the
+	// deadline fails, so a passing run proves a signal arrived. The bound here names the regression
+	// directly: speaking four words takes well under a second, and anything near the deadline is the
+	// backend waiting for a signal the OS no longer sends.
+	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
+	NSDate *start = [NSDate date];
+	NSError *error = nil;
+	NFKInferenceResult *result =
+		[backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"The plate is ready." }]
+								  error:&error];
+	NSTimeInterval elapsed = -start.timeIntervalSinceNow;
+	XCTAssertNotNil(result, @"%@", error);
+	XCTAssertLessThan(elapsed, 20.0, @"the write ended on its deadline, not on a completion signal");
+}
+
+- (void)testEverySpokenFrameReachesTheFile
+{
+	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
+	NSError *error = nil;
+	NFKInferenceResult *result =
+		[backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"One two three four." }]
+								  error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+
+	// The backend counts what the synthesizer delivered against what it wrote and fails on a
+	// difference, so the asset's own frame count is the one the file holds.
+	NFKAudioAsset *asset = [result outputForKey:NFKOutputAudio];
+	AVAudioFile *file = [[AVAudioFile alloc] initForReading:asset.fileURL error:&error];
+	XCTAssertNotNil(file, @"%@", error);
+	XCTAssertGreaterThan(asset.sampleRate, 0.0);
+	XCTAssertEqualWithAccuracy(asset.durationSeconds * asset.sampleRate, (double)file.length, 1.0,
+							   @"the reported duration and the file disagree about the frame count");
+}
+
+- (void)testSpeakingOffTheMainThreadAlsoEndsPromptly
+{
+	// The contract's caller runs inference off the main thread. The buffers and the completion
+	// signal arrive on the main run loop, which this test leaves free to deliver them: waiting on an
+	// expectation pumps that run loop, where blocking the main thread outright would starve the write.
+	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
+	XCTestExpectation *spoken = [self expectationWithDescription:@"the utterance is written"];
+	__block NFKInferenceResult *result = nil;
+	__block NSError *error = nil;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		result = [backend runInferenceForRequest:
+				  [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Off the main thread." }]
+										   error:&error];
+		[spoken fulfill];
+	});
+	[self waitForExpectations:@[ spoken ] timeout:30.0];
+	XCTAssertNotNil(result, @"%@", error);
+}
+
+- (void)testACancelledUtteranceIsReportedApartFromAFinishedOne
+{
+	// Nothing in AVSpeechSynthesizer's public API cancels a write in progress, so the delegate that
+	// carries the signal is driven here directly. The backend fails a cancelled request, because the
+	// file then holds the audio up to the cancellation and nothing says how much is missing.
+	NFKSpeechSynthesisCompletion *completion = [[NFKSpeechSynthesisCompletion alloc] init];
+	__block NSInteger stops = 0;
+	__block BOOL cancelled = NO;
+	completion.whenStopped = ^(BOOL wasCancelled) {
+		stops++;
+		cancelled = wasCancelled;
+	};
+
+	AVSpeechSynthesizer *synthesizer = [[AVSpeechSynthesizer alloc] init];
+	AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:@"Stopped."];
+
+	[completion speechSynthesizer:synthesizer didFinishSpeechUtterance:utterance];
+	XCTAssertEqual(stops, (NSInteger)1);
+	XCTAssertFalse(cancelled, @"a finished utterance is not a cancelled one");
+
+	[completion speechSynthesizer:synthesizer didCancelSpeechUtterance:utterance];
+	XCTAssertEqual(stops, (NSInteger)2);
+	XCTAssertTrue(cancelled);
 }
 
 - (void)testAChosenVoiceIsUsed
@@ -126,9 +207,7 @@
 - (void)testTheSpokenAssetStatesTheFilesRateChannelsAndDuration
 {
 	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
-	if (!backend.isReady) {
-		return;
-	}
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
 	NSError *error = nil;
 	NFKInferenceResult *result =
 		[backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello there." }]
@@ -148,9 +227,7 @@
 {
 	NFKSpeechSynthesisBackend *backend = [NFKSpeechSynthesisBackend backend];
 	XCTAssertEqualWithAccuracy(backend.rate, AVSpeechUtteranceDefaultSpeechRate, 1e-6);
-	if (!backend.isReady) {
-		return;
-	}
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
 	NSDictionary *inputs = @{ NFKInputPrompt: @"The quick brown fox jumps over the lazy dog." };
 	NSError *error = nil;
 	NFKInferenceResult *usual = [backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs] error:&error];
@@ -248,9 +325,7 @@
 - (void)testASentenceBecomesAVector
 {
 	NFKTextEmbeddingBackend *backend = [NFKTextEmbeddingBackend backendWithLanguage:@"en"];
-	if (!backend.isReady) {
-		return;   // Apple ships no sentence model for English on this machine
-	}
+	XCTSkipIf(!backend.isReady, @"Apple ships no sentence model for English on this machine");
 	XCTAssertGreaterThan(backend.dimension, 0);
 
 	NSError *error = nil;
@@ -264,9 +339,7 @@
 - (void)testCloserSentencesEmbedCloser
 {
 	NFKTextEmbeddingBackend *backend = [NFKTextEmbeddingBackend backendWithLanguage:@"en"];
-	if (!backend.isReady) {
-		return;
-	}
+	XCTSkipIf(!backend.isReady, @"this machine has no system engine for it");
 	NSArray<NSNumber *> *bird = [self embedding:@"A gannet dives for fish." with:backend];
 	NSArray<NSNumber *> *seabird = [self embedding:@"A seabird plunges into the sea." with:backend];
 	NSArray<NSNumber *> *tax = [self embedding:@"Quarterly tax returns are due on Friday." with:backend];
