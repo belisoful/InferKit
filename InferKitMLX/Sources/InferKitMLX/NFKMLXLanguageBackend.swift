@@ -33,10 +33,12 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     /// frames of 80 ms, chunks of 80, 160, 560, or 1120 ms. Absent, the release's default. Introduced in
     /// InferKit 0.4.0.
     @objc public static let lookaheadFrames = "NFKMLXParameterLookaheadFrames"
-    /// The bit width to store the key-value cache at (`NSNumber`, 2 to 8). Setting it enables cache
-    /// quantization; see ``NFKMLXGenerationOptions/cacheQuantization``.
+    /// The bit width to store the key-value cache at (`NSNumber`: 2, 3, 4, 5, 6, or 8). Setting it enables
+    /// cache quantization; see ``NFKMLXGenerationOptions/cacheQuantization``. A request with another width
+    /// fails with an error.
     @objc public static let cacheQuantizationBits = "NFKMLXParameterCacheQuantizationBits"
-    /// The cache quantization group size (`NSNumber`, default 64), which must divide the head dimension.
+    /// The cache quantization group size (`NSNumber`: 32, 64, or 128; default 64), which must divide the
+    /// head dimension. A request with another size fails with an error.
     @objc public static let cacheQuantizationGroupSize = "NFKMLXParameterCacheQuantizationGroupSize"
     /// Whether the cache groups each KEY channel along the sequence (`NSNumber` boolean, default
     /// true, the measured better layout) rather than each position along the head dimension. See
@@ -1061,6 +1063,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
                 "text generation needs a tokenizer; build the backend with one")
         }
         var (options, tokens, toolCallFormat) = try preparedPrompt(for: request, tokenizer: tokenizer)
+        try options.cacheQuantization?.validate(headDimensions: holder.net.configuration.headDimensions)
         options.adapterStrengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
         options.maxTokens = try NFKMLXContextRoom.bounded(options.chosenMaxTokens, promptTokens: tokens.count,
                                                           contextLength: holder.net.configuration.contextLength,

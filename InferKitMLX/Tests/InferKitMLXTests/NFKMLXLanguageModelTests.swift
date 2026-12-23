@@ -1531,6 +1531,55 @@ final class NFKMLXLanguageModelTests: XCTestCase {
                        "per-channel keys by default")
     }
 
+    func testACacheQuantizationMLXCannotPackIsRefused() {
+        typealias Quantization = NFKMLXKeyValueCache.Quantization
+        func refusal(_ quantization: Quantization, headDimensions: Int) -> String? {
+            do {
+                try quantization.validate(headDimensions: headDimensions)
+                return nil
+            } catch NFKMLXError.unsupportedConfiguration(let reason) {
+                return reason
+            } catch {
+                return "\(error)"
+            }
+        }
+        XCTAssertNil(refusal(Quantization(bits: 8, groupSize: 64), headDimensions: 128))
+        XCTAssertNil(refusal(Quantization(bits: 4, groupSize: 32), headDimensions: 96))
+        for bits in [1, 7, 16] {
+            let reason = refusal(Quantization(bits: bits, groupSize: 64), headDimensions: 128)
+            XCTAssertEqual(reason?.hasSuffix("asks for \(bits)"), true, reason ?? "\(bits) bits pass")
+        }
+        for groupSize in [0, 16, 48, 256] {
+            let reason = refusal(Quantization(bits: 8, groupSize: groupSize), headDimensions: 768)
+            XCTAssertEqual(reason?.hasSuffix("asks for \(groupSize)"), true, reason ?? "a group of \(groupSize) passes")
+        }
+        let undivided = refusal(Quantization(bits: 8, groupSize: 64), headDimensions: 96)
+        XCTAssertEqual(undivided?.hasSuffix("head dimension 96"), true, undivided ?? "64 passes for 96")
+    }
+
+    // MLX stops the process on these settings, so the request is refused before a cache is built.
+    func testARequestForACacheQuantizationMLXCannotPackFailsAndTheNextRequestRuns() throws {
+        try requireMLXRuntime()
+        let directory = try releaseDirectory()
+        let tokenizer = try NFKTokenizer(forManifest: ["tokenizer": ["type": "bpe-bytelevel"]], directory: directory)
+        let backend = NFKMLXLanguageBackend(net: wideHeadNet(), tokenizer: tokenizer, identifier: "wide")
+        let unsupported: [[String: Any]] = [
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8, NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 16],
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8, NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 0],
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 7],
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8, NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 128],
+        ]
+        for parameters in unsupported {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hello hello"],
+                                              parameters: parameters.merging([NFKParameterMaxTokens: 2]) { first, _ in first })
+            XCTAssertThrowsError(try backend.runInference(for: request), "\(parameters)")
+        }
+        let supported = NFKInferenceRequest(inputs: [NFKInputPrompt: "hello hello"],
+                                            parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 2,
+                                                         NFKMLXGenerationParameterKey.cacheQuantizationBits: 8])
+        XCTAssertNotNil(try backend.runInference(for: supported).output(forKey: NFKOutputUsage))
+    }
+
     // A window drops positions for good, so a rollback that would need them is refused and changes
     // nothing, which is what tells a prompt cache to rebuild instead.
     func testARollbackPastTheWindowIsRefused() throws {

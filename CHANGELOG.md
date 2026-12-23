@@ -474,6 +474,17 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### A cache quantization MLX cannot pack fails the request
+
+- A language request whose `NFKMLXGenerationParameterKey.cacheQuantizationBits` is not 2, 3, 4, 5, 6, or 8,
+  whose `cacheQuantizationGroupSize` is not 32, 64, or 128, or whose group size does not divide the
+  model's head dimension fails with `NFKMLXError.unsupportedConfiguration`. MLX ended the process on each
+  of the three. The check covers the same settings from a model's load options.
+- `NFKMLXKeyValueCache.Quantization` gains `supportedBits`, `supportedGroupSizes`, and
+  `validate(headDimensions:)`.
+- The catalog lists the request's cache group size as a choice of 32, 64, or 128. It listed any integer
+  from 1.
+
 #### Fine-tuned Granite Speech, Voxtral, SANA, hFT-Transformer, Canary, and Parakeet networks reload
 
 - The Granite Speech, Voxtral, SANA transformer, and hFT-Transformer loaders read the layout

@@ -269,8 +269,9 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         }
 
         var cacheOptions = cacheDefaults
-        if isCached {
+        if let cached = holder.cached {
             NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &cacheOptions)
+            try cacheOptions.cacheQuantization?.validate(headDimensions: cached.configuration.headDimensions)
         }
 
         let (promptTokens, format, turnStart) = try prompt(for: request, findsTurnStart: isCached)

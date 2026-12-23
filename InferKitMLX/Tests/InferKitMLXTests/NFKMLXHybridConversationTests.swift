@@ -317,6 +317,31 @@ final class NFKMLXHybridConversationTests: XCTestCase {
         return (result.output(forKey: NFKOutputText) as? String ?? "", (usage?[NFKUsageCachedTokens] as? Int) ?? -1)
     }
 
+    // MLX stops the process on these settings, so the request is refused before a cache is built.
+    func testARequestForACacheQuantizationMLXCannotPackFailsAndTheNextRequestRuns() throws {
+        try requireMLXRuntime()
+        var configuration = small
+        configuration.headDimensions = 32
+        let net = NFKMLXHybridLanguage.makeNet(configuration)
+        eval(net)
+        let served = backend(net)
+        let messages: [[String: Any]] = [["role": "user", "content": "hi"]]
+        let unsupported: [[String: Any]] = [
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8, NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 16],
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 7, NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 32],
+            [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8],
+        ]
+        for parameters in unsupported {
+            XCTAssertThrowsError(try run(served, messages, parameters), "\(parameters)") { error in
+                guard case NFKMLXError.unsupportedConfiguration = error else {
+                    return XCTFail("\(error)")
+                }
+            }
+        }
+        XCTAssertNoThrow(try run(served, messages, [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8,
+                                                    NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 32]))
+    }
+
     // A request that names no conversation continues the one its prompt extends; its reply is the reply of a
     // run that keeps nothing, and its usage counts the reused positions.
     func testAnUnnamedFollowUpContinuesTheConversationItsPromptExtends() throws {

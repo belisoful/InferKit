@@ -20081,14 +20081,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -36288,14 +36300,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -37137,14 +37161,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -45365,14 +45401,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -46117,14 +46165,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -46972,14 +47032,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -47911,14 +47983,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -48864,14 +48948,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -49723,14 +49819,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -50686,14 +50794,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {
@@ -78230,14 +78350,26 @@
           "title" : "Cache bits"
         },
         {
+          "choices" : [
+            {
+              "title" : "32",
+              "value" : 32
+            },
+            {
+              "title" : "64",
+              "value" : 64
+            },
+            {
+              "title" : "128",
+              "value" : 128
+            }
+          ],
           "default" : 64,
           "group" : "Cache",
           "help" : "The quantized cache's group size, which divides the head dimension.",
           "key" : "NFKMLXParameterCacheQuantizationGroupSize",
-          "kind" : "integer",
-          "minimum" : 1,
+          "kind" : "choice",
           "stage" : "request",
-          "step" : 1,
           "title" : "Cache group size"
         },
         {

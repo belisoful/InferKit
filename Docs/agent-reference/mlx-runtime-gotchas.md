@@ -1142,3 +1142,11 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   insert and erase (`std::__tree_sub_invariant`). A token-by-token decoder, which encodes thousands of small
   kernels a token, measures CPU-bound there. A speed figure for a consumer comes from
   `swift build -c release --build-tests -Xswiftc -enable-testing`, then `swift test -c release --skip-build`.
+- **`MLX.quantized` ends the process on a setting it does not take (2026-12-23).** `affine_quantize` throws
+  for a group size other than 32, 64, or 128, for a bit width other than 2, 3, 4, 5, 6, or 8, and for a last
+  dimension the group size does not divide, and mlx-swift's default error handler turns the throw into a
+  fatal error. A quantized key-value cache packs its values along the head dimension, so a request's
+  `cacheQuantizationGroupSize` of 16, or of 64 on a 96-wide head, stopped the process. The language and
+  decoder backends call `NFKMLXKeyValueCache.Quantization.validate(headDimensions:)` on the final options,
+  request and load defaults together, before any cache is built. A new caller of `MLX.quantized` on
+  caller-supplied settings validates the same way.

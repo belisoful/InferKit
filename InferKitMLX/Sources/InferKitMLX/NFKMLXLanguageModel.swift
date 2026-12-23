@@ -257,8 +257,9 @@ public final class NFKMLXKeyValueCache {
     /// from a float per element to `bits` — which is what lets the context grow further before the
     /// cache, rather than the weights, becomes the ceiling. It changes storage, not positions, so the
     /// offset, window, and mask accounting are identical to an unquantized cache; a step dequantizes
-    /// the retained span back to the model's precision on read. `groupSize` must divide the head
-    /// dimension (64 or 128 divide by the default 64).
+    /// the retained span back to the model's precision on read. `bits` is one of ``supportedBits``, and
+    /// `groupSize` is one of ``supportedGroupSizes`` that divides the head dimension; ``validate(headDimensions:)``
+    /// checks all three.
     public struct Quantization: Sendable, Equatable {
         /// The axis a key's quantization groups run along.
         ///
@@ -287,6 +288,31 @@ public final class NFKMLXKeyValueCache {
             self.keyAxis = keyAxis
         }
         var groupsKeysAlongTheSequence: Bool { keyAxis == .sequence }
+
+        /// The bit widths MLX's affine quantization packs to. Introduced in InferKit 0.4.0.
+        public static let supportedBits = [2, 3, 4, 5, 6, 8]
+        /// The group sizes MLX's affine quantization takes. Introduced in InferKit 0.4.0.
+        public static let supportedGroupSizes = [32, 64, 128]
+
+        /// Throws `NFKMLXError.unsupportedConfiguration` for a bit width or a group size MLX does not take,
+        /// and for a group size that does not divide `headDimensions`.
+        ///
+        /// @discussion MLX stops the process on each of the three, so a backend validates before it builds
+        /// a cache. Introduced in InferKit 0.4.0.
+        public func validate(headDimensions: Int) throws {
+            guard Self.supportedBits.contains(bits) else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "the key-value cache quantizes to 2, 3, 4, 5, 6, or 8 bits, and the request asks for \(bits)")
+            }
+            guard Self.supportedGroupSizes.contains(groupSize) else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "the key-value cache's quantization group size is 32, 64, or 128, and the request asks for \(groupSize)")
+            }
+            guard headDimensions % groupSize == 0 else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "the key-value cache's quantization group size \(groupSize) does not divide the model's head dimension \(headDimensions)")
+            }
+        }
     }
 
     /// The most positions the cache retains, or `nil` for an unbounded one.
