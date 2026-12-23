@@ -120,7 +120,7 @@ measured on float tensors sit at 1e-7.
 | SegFormer B0 | `NFKMLXSegFormer` | transformers `SegformerForSemanticSegmentation` | nvidia/segformer-b0-finetuned-ade-512-512 | logit cosine 0.99999992, label agreement 0.99994 |
 | DeepLabV3 | `NFKMLXDeepLab` | torchvision `deeplabv3_resnet50` | COCO release | logit cosine 0.99999999999976, label agreement 1.0 |
 | BiSeNet V1 | `NFKMLXBiSeNet` | CoinCheung BiSeNetV1 | model_final_v1_city | logit cosine 0.99999999999886, label agreement 1.0 |
-| BiSeNet V2 | `NFKMLXBiSeNetV2` | CoinCheung BiSeNetV2 (older pixel-shuffle head) | model_final_v2_city | logit cosine 0.99999999999922, label agreement 1.0 |
+| BiSeNet V2 | `NFKMLXBiSeNetV2` | CoinCheung BiSeNetV2 (older pixel-shuffle head) | model_final_v2 | logit cosine 0.99999999999922, label agreement 1.0 |
 
 The Depth Anything map cosines near 0.998 are the recorded values for this family; its encoder seam at
 0.9999924 shows the transformer is exact and the residual is the DPT head's bilinear resampling.

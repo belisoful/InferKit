@@ -75,7 +75,7 @@ enum NFKMLXCatalogVideo {
     static let rifeLicense = NFKModelLicense.mit(url: "https://github.com/hzwer/ECCV2022-RIFE/blob/main/LICENSE",
                                                  note: "Served from a Hugging Face mirror of the authors' release.")
 
-    static let rifeSource = NFKMLXCatalogImage.hubFile("yow46228/RIFE", "flownet.pkl", requiresConversion: true)
+    static let rifeSource = NFKMLXCatalogImage.hubFile("yow46228/RIFE", "flownet.pkl", requiresConversion: false)
 
     static let rifeV4License = NFKModelLicense.mit(url: "https://github.com/hzwer/Practical-RIFE/blob/main/LICENSE")
 
@@ -139,7 +139,7 @@ enum NFKMLXCatalogVideo {
 
     static let basicVSRSource = NFKMLXCatalogImage.download(
         "https://download.openmmlab.com/mmediting/restorers/basicvsr/basicvsr_reds4_20120409-0e599677.pth",
-        requiresConversion: true)
+        requiresConversion: false)
 
     static let basicVSRLicense = NFKModelLicense.license("Apache-2.0", name: "Apache License 2.0",
                                                          url: "https://github.com/open-mmlab/mmagic/blob/main/LICENSE")
@@ -174,7 +174,7 @@ enum NFKMLXCatalogVideo {
                                             outputs: [clipOutput("The alpha matte of every frame as a clip.")],
                                             parameters: [frameRateOption("The frame rate the clip is written at. The source's when absent.")],
                                             license: NFKMLXCatalogImage.rvmLicense,
-                                            source: NFKMLXCatalogImage.download(release.address, requiresConversion: true))
+                                            source: NFKMLXCatalogImage.download(release.address, requiresConversion: false))
         }
     }
 

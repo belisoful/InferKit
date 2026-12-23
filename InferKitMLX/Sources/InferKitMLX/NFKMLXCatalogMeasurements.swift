@@ -1956,7 +1956,7 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredFile(location: "https://download.pytorch.org/models/deeplabv3_resnet50_coco-cd0a2569.pth", revision: nil, path: "deeplabv3_resnet50_coco-cd0a2569.pth", bytes: 168312152, sha256: nil),
         NFKMLXMeasuredFile(location: "https://drive.usercontent.google.com/download?id=11t0cQYx6ZadKQjmfGnqxUUH2UEk5Yzk7&export=download", revision: nil, path: "nuwave2_02_16_13_epoch=629.ckpt", bytes: 20887965, sha256: nil),
         NFKMLXMeasuredFile(location: "https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v1_city_new.pth", revision: nil, path: "model_final_v1_city_new.pth", bytes: 53839165, sha256: nil),
-        NFKMLXMeasuredFile(location: "https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v2_city.pth", revision: nil, path: "model_final_v2_city.pth", bytes: 21086917, sha256: nil),
+        NFKMLXMeasuredFile(location: "https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v2.pth", revision: nil, path: "model_final_v2.pth", bytes: 111061926, sha256: nil),
     ]
 
     private static let measuredFiles135: [NFKMLXMeasuredFile] = [
@@ -2781,7 +2781,7 @@ extension NFKMLXCatalogMeasurements {
         NFKMLXMeasuredVariant(model: "bigvgan-v2-24khz", variant: "24khz-100band-256x", status: .measured, note: nil, commit: "c329ede9e9bbc100ddf5c91e2330a61921262370", downloadBytes: 450088331, parameterCount: nil, tensorBytes: [:], opaqueBytes: ["": 450088331]),
         NFKMLXMeasuredVariant(model: "birefnet", variant: "default", status: .measured, note: nil, commit: "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4", downloadBytes: 444473596, parameterCount: 220700285, tensorBytes: ["": ["F16": 440405156, "I64": 3981656]], opaqueBytes: [:], layers: ["": NFKMLXMeasuredLayers(count: 4, largestBytes: ["F16": 265069920, "I64": 2985984], totalBytes: ["F16": 390371304, "I64": 3981312])], quantizableElements: ["": 194641920]),
         NFKMLXMeasuredVariant(model: "bisenet", variant: "default", status: .measured, note: nil, commit: nil, downloadBytes: 53839165, parameterCount: nil, tensorBytes: [:], opaqueBytes: ["": 53839165]),
-        NFKMLXMeasuredVariant(model: "bisenet-v2", variant: "default", status: .measured, note: nil, commit: nil, downloadBytes: 21086917, parameterCount: nil, tensorBytes: [:], opaqueBytes: ["": 21086917]),
+        NFKMLXMeasuredVariant(model: "bisenet-v2", variant: "default", status: .measured, note: nil, commit: nil, downloadBytes: 111061926, parameterCount: nil, tensorBytes: [:], opaqueBytes: ["": 111061926]),
     ]
 
     private static let measuredVariants1: [NFKMLXMeasuredVariant] = [

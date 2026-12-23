@@ -50,10 +50,10 @@
       "32" : "resident 5683075744 fits"
     },
     "bisenet-v2/default" : {
-      "8" : "resident 997311173 fits",
-      "16" : "resident 997311173 fits",
-      "24" : "resident 997311173 fits",
-      "32" : "resident 997311173 fits"
+      "8" : "resident 1087286182 fits",
+      "16" : "resident 1087286182 fits",
+      "24" : "resident 1087286182 fits",
+      "32" : "resident 1087286182 fits"
     },
     "bisenet/default" : {
       "8" : "resident 1332053309 fits",

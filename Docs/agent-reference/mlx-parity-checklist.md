@@ -26,6 +26,9 @@ to prevent. Update all of these, in the modality's existing section, mirroring t
   `swift run inferkit-catalog tiers --output ../Docs/model-memory-tiers.json` from `InferKitMLX/`. A new loader precision or stage split goes in `NFKMLXLoadPlan` (`NFKMLXCatalogMeasurement.swift`),
   and a source the measurement cannot size goes in `NFKMLXCatalogCompletenessTests.unsizedSources`
   with its reason. See "Model catalog" in `mlx-companion.md`.
+  State `requiresConversion` for a published file the loader cannot read as served, or that no test has
+  loaded: the downloader refuses a flagged source. `NFKMLXRawReleaseTests` lists every flagged source with its reason, and builds
+  each model that a converter also serves from its published file.
 - `Docs/model-parity.md` — the parity row with the real recorded numbers (capture them by temporarily
   printing the measured cosines in the parity test, then revert the prints).
 - `Docs/examples.md` — the modality's gallery snippet.

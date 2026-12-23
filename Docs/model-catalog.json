@@ -1618,7 +1618,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1278214144,
             "stages" : [
               {
@@ -1634,7 +1634,6 @@
           "peakBytes" : 1332053309,
           "registryName" : "bisenet",
           "residentBytes" : 53839165,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -1646,7 +1645,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v1_city_new.pth"
           }
         }
@@ -1720,7 +1719,7 @@
       ],
       "registryName" : "bisenet-v2",
       "requirements" : {
-        "minimumMemoryBytes" : 2346614525,
+        "minimumMemoryBytes" : 2558320429,
         "minimumOS" : {
           "iOS" : "17.0",
           "macOS" : "14.0"
@@ -1738,40 +1737,39 @@
       "variants" : [
         {
           "displayName" : "BiSeNet V2 (Cityscapes)",
-          "downloadBytes" : 21086917,
+          "downloadBytes" : 111061926,
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 976224256,
             "stages" : [
               {
                 "bytesByPrecision" : {
-                  "checkpoint" : 21086917
+                  "checkpoint" : 111061926
                 },
                 "id" : "model",
                 "title" : "model"
               }
             ]
           },
-          "minimumMemoryBytes" : 2346614525,
-          "peakBytes" : 997311173,
+          "minimumMemoryBytes" : 2558320429,
+          "peakBytes" : 1087286182,
           "registryName" : "bisenet-v2",
-          "residentBytes" : 21086917,
-          "residentEstimate" : "stored-dtype",
+          "residentBytes" : 111061926,
           "source" : {
             "files" : [
               {
-                "bytes" : 21086917,
+                "bytes" : 111061926,
                 "optional" : false,
-                "path" : "model_final_v2_city.pth",
+                "path" : "model_final_v2.pth",
                 "role" : "weights"
               }
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
-            "url" : "https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v2_city.pth"
+            "requiresConversion" : false,
+            "url" : "https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v2.pth"
           }
         }
       ]
@@ -3143,7 +3141,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 3554672640,
             "stages" : [
               {
@@ -3159,7 +3157,6 @@
           "peakBytes" : 3931310538,
           "registryName" : "codeformer",
           "residentBytes" : 376637898,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -3171,7 +3168,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/sczhou/CodeFormer/releases/download/v0.1.0/codeformer.pth"
           }
         }
@@ -3242,7 +3239,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 0,
             "stages" : [
               {
@@ -3258,7 +3255,6 @@
           "peakBytes" : 376637898,
           "registryName" : "codeformer-photo",
           "residentBytes" : 376637898,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -3270,7 +3266,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/sczhou/CodeFormer/releases/download/v0.1.0/codeformer.pth"
           }
         }
@@ -3642,7 +3638,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 470810624,
             "stages" : [
               {
@@ -3658,7 +3654,6 @@
           "peakBytes" : 599786789,
           "registryName" : "colorizer-eccv16",
           "residentBytes" : 128976165,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -3670,7 +3665,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://colorizers.s3.us-east-2.amazonaws.com/colorization_release_v2-9b330a0b.pth"
           }
         }
@@ -3755,7 +3750,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 6223298560,
             "stages" : [
               {
@@ -3771,7 +3766,6 @@
           "peakBytes" : 6360085986,
           "registryName" : "colorizer-siggraph17",
           "residentBytes" : 136787426,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -3783,7 +3777,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://colorizers.s3.us-east-2.amazonaws.com/siggraph17-df00044c.pth"
           }
         }
@@ -5585,7 +5579,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1648361472,
             "stages" : [
               {
@@ -5601,7 +5595,6 @@
           "peakBytes" : 1816673624,
           "registryName" : "deeplabv3",
           "residentBytes" : 168312152,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -5613,7 +5606,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://download.pytorch.org/models/deeplabv3_resnet50_coco-cd0a2569.pth"
           }
         }
@@ -8637,7 +8630,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1945108480,
             "stages" : [
               {
@@ -8653,7 +8646,6 @@
           "peakBytes" : 2335069698,
           "registryName" : "depth-anything-v2-base",
           "residentBytes" : 389961218,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -8668,7 +8660,7 @@
             "layout" : "file",
             "measuredRevision" : "a4e71a6c2ce52fe50df0f212066b0d4a87be9b5e",
             "repository" : "depth-anything/Depth-Anything-V2-Base",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -8738,7 +8730,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1980760064,
             "stages" : [
               {
@@ -8754,7 +8746,6 @@
           "peakBytes" : 3322155402,
           "registryName" : "depth-anything-v2-large",
           "residentBytes" : 1341395338,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -8769,7 +8760,7 @@
             "layout" : "file",
             "measuredRevision" : "cbbb86a30ce19b5684b7a05155dc7e6cbc7685b9",
             "repository" : "depth-anything/Depth-Anything-V2-Large",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -8864,7 +8855,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1475346432,
             "stages" : [
               {
@@ -8880,7 +8871,6 @@
           "peakBytes" : 1574564866,
           "registryName" : "depth-anything-v2-small",
           "residentBytes" : 99218434,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -8895,7 +8885,7 @@
             "layout" : "file",
             "measuredRevision" : "03876f8651c73a60fe4c2c48294e09fcb6838fcf",
             "repository" : "depth-anything/Depth-Anything-V2-Small",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -9602,7 +9592,7 @@
             ],
             "kind" : "page",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/pytorch/examples/tree/main/fast_neural_style"
           }
         }
@@ -37845,7 +37835,7 @@
             ],
             "kind" : "page",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/ZHKKKe/MODNet"
           }
         }
@@ -38579,7 +38569,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2320498688,
             "stages" : [
               {
@@ -38595,7 +38585,6 @@
           "peakBytes" : 2437360529,
           "registryName" : "nafnet",
           "residentBytes" : 116861841,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -38610,7 +38599,7 @@
             "layout" : "file",
             "measuredRevision" : "08e8c701eb662688cccda3bf3074e90e902bcd3b",
             "repository" : "nyanko7/nafnet-models",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -38680,7 +38669,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2295332864,
             "stages" : [
               {
@@ -38696,7 +38685,6 @@
           "peakBytes" : 2364003985,
           "registryName" : "nafnet-gopro",
           "residentBytes" : 68671121,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -38711,7 +38699,7 @@
             "layout" : "file",
             "measuredRevision" : "08e8c701eb662688cccda3bf3074e90e902bcd3b",
             "repository" : "nyanko7/nafnet-models",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -38781,7 +38769,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2966421504,
             "stages" : [
               {
@@ -38797,7 +38785,6 @@
           "peakBytes" : 3238200465,
           "registryName" : "nafnet-gopro-width64",
           "residentBytes" : 271778961,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -38812,7 +38799,7 @@
             "layout" : "file",
             "measuredRevision" : "08e8c701eb662688cccda3bf3074e90e902bcd3b",
             "repository" : "nyanko7/nafnet-models",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -38882,7 +38869,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2966421504,
             "stages" : [
               {
@@ -38898,7 +38885,6 @@
           "peakBytes" : 3238178193,
           "registryName" : "nafnet-reds",
           "residentBytes" : 271756689,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -38913,7 +38899,7 @@
             "layout" : "file",
             "measuredRevision" : "08e8c701eb662688cccda3bf3074e90e902bcd3b",
             "repository" : "nyanko7/nafnet-models",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -38983,7 +38969,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2966421504,
             "stages" : [
               {
@@ -38999,7 +38985,6 @@
           "peakBytes" : 3430576465,
           "registryName" : "nafnet-sidd-width64",
           "residentBytes" : 464154961,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -39014,7 +38999,7 @@
             "layout" : "file",
             "measuredRevision" : "08e8c701eb662688cccda3bf3074e90e902bcd3b",
             "repository" : "nyanko7/nafnet-models",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -44222,7 +44207,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 85983232,
             "stages" : [
               {
@@ -44238,7 +44223,6 @@
           "peakBytes" : 229426521,
           "registryName" : "pose-simplebaseline",
           "residentBytes" : 143443289,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -44250,7 +44234,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://download.openmmlab.com/mmpose/v1/body_2d_keypoint/topdown_heatmap/coco/td-hm_res50_8xb64-210e_coco-256x192-04af38ce_20220923.pth"
           }
         }
@@ -59455,7 +59439,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 5001707520,
             "stages" : [
               {
@@ -59471,7 +59455,6 @@
           "peakBytes" : 5068769245,
           "registryName" : "real-esrgan-x2",
           "residentBytes" : 67061725,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -59483,7 +59466,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
           }
         }
@@ -59553,7 +59536,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 15582887936,
             "stages" : [
               {
@@ -59569,7 +59552,6 @@
           "peakBytes" : 15649928925,
           "registryName" : "real-esrgan-x4",
           "residentBytes" : 67040989,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -59581,7 +59563,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth"
           }
         }
@@ -59651,7 +59633,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 15582887936,
             "stages" : [
               {
@@ -59667,7 +59649,6 @@
           "peakBytes" : 15600826735,
           "registryName" : "real-esrgan-x4-anime",
           "residentBytes" : 17938799,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -59679,7 +59660,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth"
           }
         }
@@ -59994,7 +59975,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 178257920,
             "stages" : [
               {
@@ -60010,7 +59991,6 @@
           "peakBytes" : 180047655,
           "registryName" : "retinaface-mobile025",
           "residentBytes" : 1789735,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -60022,7 +60002,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/xinntao/facexlib/releases/download/v0.1.0/detection_mobilenet0.25_Final.pth"
           }
         }
@@ -61750,7 +61730,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1455423488,
             "stages" : [
               {
@@ -61766,7 +61746,6 @@
           "peakBytes" : 1467610305,
           "registryName" : "rife",
           "residentBytes" : 12186817,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -61781,7 +61760,7 @@
             "layout" : "file",
             "measuredRevision" : "bc4a7c3d4f368877b82cac11e79e283e6b0a342d",
             "repository" : "yow46228/RIFE",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -61858,7 +61837,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2776629248,
             "stages" : [
               {
@@ -61874,7 +61853,6 @@
           "peakBytes" : 2788816065,
           "registryName" : "rife-clip",
           "residentBytes" : 12186817,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -61889,7 +61867,7 @@
             "layout" : "file",
             "measuredRevision" : "bc4a7c3d4f368877b82cac11e79e283e6b0a342d",
             "repository" : "yow46228/RIFE",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -62173,7 +62151,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1677721600,
             "stages" : [
               {
@@ -62189,7 +62167,6 @@
           "peakBytes" : 1692939321,
           "registryName" : "robust-video-matting",
           "residentBytes" : 15217721,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -62201,7 +62178,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3.pth"
           }
         }
@@ -62279,7 +62256,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 897581056,
             "stages" : [
               {
@@ -62295,7 +62272,6 @@
           "peakBytes" : 912798777,
           "registryName" : "robust-video-matting-clip",
           "residentBytes" : 15217721,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -62307,7 +62283,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3.pth"
           }
         }
@@ -62421,7 +62397,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2022703104,
             "stages" : [
               {
@@ -62437,7 +62413,6 @@
           "peakBytes" : 2130608979,
           "registryName" : "robust-video-matting-resnet50",
           "residentBytes" : 107905875,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -62449,7 +62424,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_resnet50.pth"
           }
         }
@@ -62527,7 +62502,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1050673152,
             "stages" : [
               {
@@ -62543,7 +62518,6 @@
           "peakBytes" : 1158579027,
           "registryName" : "robust-video-matting-resnet50-clip",
           "residentBytes" : 107905875,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -62555,7 +62529,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_resnet50.pth"
           }
         }
@@ -65391,7 +65365,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2905604096,
             "stages" : [
               {
@@ -65407,7 +65381,6 @@
           "peakBytes" : 3280646479,
           "registryName" : "sam-vit-b",
           "residentBytes" : 375042383,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -65419,7 +65392,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth"
           }
         }
@@ -65511,7 +65484,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2617245696,
             "stages" : [
               {
@@ -65527,7 +65500,6 @@
           "peakBytes" : 5181796575,
           "registryName" : "sam-vit-h",
           "residentBytes" : 2564550879,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -65539,7 +65511,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth"
           }
         }
@@ -65631,7 +65603,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2732589056,
             "stages" : [
               {
@@ -65647,7 +65619,6 @@
           "peakBytes" : 3982113663,
           "registryName" : "sam-vit-l",
           "residentBytes" : 1249524607,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -65659,7 +65630,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://dl.fbaipublicfiles.com/segment_anything/sam_vit_l_0b3195.pth"
           }
         }
@@ -65751,7 +65722,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1945108480,
             "stages" : [
               {
@@ -65767,7 +65738,6 @@
           "peakBytes" : 2101116946,
           "registryName" : "sam2",
           "residentBytes" : 156008466,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -65782,7 +65752,7 @@
             "layout" : "file",
             "measuredRevision" : "de431c4043854a71d8101e17995dfe596bf101a5",
             "repository" : "facebook/sam2.1-hiera-tiny",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -65873,7 +65843,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2672820224,
             "stages" : [
               {
@@ -65889,7 +65859,6 @@
           "peakBytes" : 2996313522,
           "registryName" : "sam2-hiera-base-plus",
           "residentBytes" : 323493298,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -65904,7 +65873,7 @@
             "layout" : "file",
             "measuredRevision" : "98efa66555fceff5f74ad281fb8003536dcfb6ff",
             "repository" : "facebook/sam2-hiera-base-plus",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -65994,7 +65963,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2735734784,
             "stages" : [
               {
@@ -66010,7 +65979,6 @@
           "peakBytes" : 3059228082,
           "registryName" : "sam2-hiera-base-plus-video",
           "residentBytes" : 323493298,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66025,7 +65993,7 @@
             "layout" : "file",
             "measuredRevision" : "98efa66555fceff5f74ad281fb8003536dcfb6ff",
             "repository" : "facebook/sam2-hiera-base-plus",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66116,7 +66084,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2471493632,
             "stages" : [
               {
@@ -66132,7 +66100,6 @@
           "peakBytes" : 3369446098,
           "registryName" : "sam2-hiera-large",
           "residentBytes" : 897952466,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66147,7 +66114,7 @@
             "layout" : "file",
             "measuredRevision" : "e6a8e8809b8f1bfa2238b6d080f3d05cc76bd251",
             "repository" : "facebook/sam2-hiera-large",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66237,7 +66204,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2534408192,
             "stages" : [
               {
@@ -66253,7 +66220,6 @@
           "peakBytes" : 3432360658,
           "registryName" : "sam2-hiera-large-video",
           "residentBytes" : 897952466,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66268,7 +66234,7 @@
             "layout" : "file",
             "measuredRevision" : "e6a8e8809b8f1bfa2238b6d080f3d05cc76bd251",
             "repository" : "facebook/sam2-hiera-large",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66359,7 +66325,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2095054848,
             "stages" : [
               {
@@ -66375,7 +66341,6 @@
           "peakBytes" : 2279364498,
           "registryName" : "sam2-hiera-small",
           "residentBytes" : 184309650,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66390,7 +66355,7 @@
             "layout" : "file",
             "measuredRevision" : "e080ada8afd19df5e165abe71b006edc7f4c3d4e",
             "repository" : "facebook/sam2-hiera-small",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66480,7 +66445,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2403336192,
             "stages" : [
               {
@@ -66496,7 +66461,6 @@
           "peakBytes" : 2587645842,
           "registryName" : "sam2-hiera-small-video",
           "residentBytes" : 184309650,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66511,7 +66475,7 @@
             "layout" : "file",
             "measuredRevision" : "e080ada8afd19df5e165abe71b006edc7f4c3d4e",
             "repository" : "facebook/sam2-hiera-small",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66602,7 +66566,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1945108480,
             "stages" : [
               {
@@ -66618,7 +66582,6 @@
           "peakBytes" : 2101014530,
           "registryName" : "sam2-hiera-tiny",
           "residentBytes" : 155906050,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66633,7 +66596,7 @@
             "layout" : "file",
             "measuredRevision" : "7c218beaf0bb87874785f32b582f640134fc1c09",
             "repository" : "facebook/sam2-hiera-tiny",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66723,7 +66686,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2403336192,
             "stages" : [
               {
@@ -66739,7 +66702,6 @@
           "peakBytes" : 2559242242,
           "registryName" : "sam2-hiera-tiny-video",
           "residentBytes" : 155906050,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66754,7 +66716,7 @@
             "layout" : "file",
             "measuredRevision" : "7c218beaf0bb87874785f32b582f640134fc1c09",
             "repository" : "facebook/sam2-hiera-tiny",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66844,7 +66806,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2403336192,
             "stages" : [
               {
@@ -66860,7 +66822,6 @@
           "peakBytes" : 2559344658,
           "registryName" : "sam2-video",
           "residentBytes" : 156008466,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66875,7 +66836,7 @@
             "layout" : "file",
             "measuredRevision" : "de431c4043854a71d8101e17995dfe596bf101a5",
             "repository" : "facebook/sam2.1-hiera-tiny",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -66966,7 +66927,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2672820224,
             "stages" : [
               {
@@ -66982,7 +66943,6 @@
           "peakBytes" : 2996427026,
           "registryName" : "sam2.1-hiera-base-plus",
           "residentBytes" : 323606802,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -66997,7 +66957,7 @@
             "layout" : "file",
             "measuredRevision" : "b7320756a13354e7530a63935656d35b2f91a290",
             "repository" : "facebook/sam2.1-hiera-base-plus",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -67087,7 +67047,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2735734784,
             "stages" : [
               {
@@ -67103,7 +67063,6 @@
           "peakBytes" : 3059341586,
           "registryName" : "sam2.1-hiera-base-plus-video",
           "residentBytes" : 323606802,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -67118,7 +67077,7 @@
             "layout" : "file",
             "measuredRevision" : "b7320756a13354e7530a63935656d35b2f91a290",
             "repository" : "facebook/sam2.1-hiera-base-plus",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -67209,7 +67168,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2471493632,
             "stages" : [
               {
@@ -67225,7 +67184,6 @@
           "peakBytes" : 3369577243,
           "registryName" : "sam2.1-hiera-large",
           "residentBytes" : 898083611,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -67240,7 +67198,7 @@
             "layout" : "file",
             "measuredRevision" : "665f8e2ad61cf5f53d65644ff27c8ee525124610",
             "repository" : "facebook/sam2.1-hiera-large",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -67330,7 +67288,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2534408192,
             "stages" : [
               {
@@ -67346,7 +67304,6 @@
           "peakBytes" : 3432491803,
           "registryName" : "sam2.1-hiera-large-video",
           "residentBytes" : 898083611,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -67361,7 +67318,7 @@
             "layout" : "file",
             "measuredRevision" : "665f8e2ad61cf5f53d65644ff27c8ee525124610",
             "repository" : "facebook/sam2.1-hiera-large",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -67452,7 +67409,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2095054848,
             "stages" : [
               {
@@ -67468,7 +67425,6 @@
           "peakBytes" : 2279471133,
           "registryName" : "sam2.1-hiera-small",
           "residentBytes" : 184416285,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -67483,7 +67439,7 @@
             "layout" : "file",
             "measuredRevision" : "ee5bba1d82bb8749febdf90f45e84b687142ba03",
             "repository" : "facebook/sam2.1-hiera-small",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -67573,7 +67529,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2403336192,
             "stages" : [
               {
@@ -67589,7 +67545,6 @@
           "peakBytes" : 2587752477,
           "registryName" : "sam2.1-hiera-small-video",
           "residentBytes" : 184416285,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -67604,7 +67559,7 @@
             "layout" : "file",
             "measuredRevision" : "ee5bba1d82bb8749febdf90f45e84b687142ba03",
             "repository" : "facebook/sam2.1-hiera-small",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -72452,7 +72407,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2261778432,
             "stages" : [
               {
@@ -72468,7 +72423,6 @@
           "peakBytes" : 2276870689,
           "registryName" : "segformer-b0",
           "residentBytes" : 15092257,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -72483,7 +72437,7 @@
             "layout" : "file",
             "measuredRevision" : "489d5cd81a0b59fab9b7ea758d3548ebe99677da",
             "repository" : "nvidia/segformer-b0-finetuned-ade-512-512",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -72999,7 +72953,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 243269632,
             "stages" : [
               {
@@ -73020,7 +72974,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-base-patch16-224",
           "residentBytes" : 1500751880,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -73035,7 +72988,7 @@
             "layout" : "file",
             "measuredRevision" : "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
             "repository" : "google/siglip2-base-patch16-224",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -73133,7 +73086,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 311427072,
             "stages" : [
               {
@@ -73154,7 +73107,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-base-patch16-256",
           "residentBytes" : 1500936200,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -73169,7 +73121,7 @@
             "layout" : "file",
             "measuredRevision" : "3f9f96cb90da5dbc758b01813f2f6f1aee24c1ab",
             "repository" : "google/siglip2-base-patch16-256",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -73267,7 +73219,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 679477248,
             "stages" : [
               {
@@ -73288,7 +73240,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-base-patch16-384",
           "residentBytes" : 1501919240,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -73303,7 +73254,7 @@
             "layout" : "file",
             "measuredRevision" : "f775b65a79762255128c981547af89addcfe0f88",
             "repository" : "google/siglip2-base-patch16-384",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -73401,7 +73352,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 803209216,
             "stages" : [
               {
@@ -73422,7 +73373,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-base-patch16-512",
           "residentBytes" : 1503295496,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -73437,7 +73387,7 @@
             "layout" : "file",
             "measuredRevision" : "a89f5c5093f902bf39d3cd4d81d2c09867f0724b",
             "repository" : "google/siglip2-base-patch16-512",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -73535,7 +73485,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 99614720,
             "stages" : [
               {
@@ -73556,7 +73506,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-base-patch32-256",
           "residentBytes" : 1507424264,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -73571,7 +73520,7 @@
             "layout" : "file",
             "measuredRevision" : "94dffa8cb1179de3e03f091dbc3917e5d5a9ae84",
             "repository" : "google/siglip2-base-patch32-256",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -73935,7 +73884,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 716177408,
             "stages" : [
               {
@@ -73956,7 +73905,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-large-patch16-256",
           "residentBytes" : 3526107144,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -73971,7 +73919,7 @@
             "layout" : "file",
             "measuredRevision" : "787800c8990e6f058423089178e718139608408c",
             "repository" : "google/siglip2-large-patch16-256",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74069,7 +74017,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1064304640,
             "stages" : [
               {
@@ -74090,7 +74038,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-large-patch16-384",
           "residentBytes" : 3527417864,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74105,7 +74052,7 @@
             "layout" : "file",
             "measuredRevision" : "1b426889ea62b5a72bf9839009a1b184bfc9c178",
             "repository" : "google/siglip2-large-patch16-384",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74203,7 +74150,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1409286144,
             "stages" : [
               {
@@ -74224,7 +74171,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-large-patch16-512",
           "residentBytes" : 3529252872,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74239,7 +74185,7 @@
             "layout" : "file",
             "measuredRevision" : "49488218e80259885f3be61d7a9455faf833b7a8",
             "repository" : "google/siglip2-large-patch16-512",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74411,7 +74357,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 784334848,
             "stages" : [
               {
@@ -74432,7 +74378,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-so400m-patch14-224",
           "residentBytes" : 4541854408,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74447,7 +74392,7 @@
             "layout" : "file",
             "measuredRevision" : "78e403963a4f6a3640d07803284752326fdf4edf",
             "repository" : "google/siglip2-so400m-patch14-224",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74545,7 +74490,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1211105280,
             "stages" : [
               {
@@ -74566,7 +74511,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-so400m-patch14-384",
           "residentBytes" : 4544033992,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74581,7 +74525,7 @@
             "layout" : "file",
             "measuredRevision" : "e8e487298228002f3d8a82e0cd5c8ea9c567f57f",
             "repository" : "google/siglip2-so400m-patch14-384",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74679,7 +74623,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 784334848,
             "stages" : [
               {
@@ -74700,7 +74644,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-so400m-patch16-256",
           "residentBytes" : 4542683848,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74715,7 +74658,7 @@
             "layout" : "file",
             "measuredRevision" : "e8708ab72d125807e45b36fb7d4e0aacbb59f379",
             "repository" : "google/siglip2-so400m-patch16-256",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74813,7 +74756,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1130364928,
             "stages" : [
               {
@@ -74834,7 +74777,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-so400m-patch16-384",
           "residentBytes" : 4544158408,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74849,7 +74791,7 @@
             "layout" : "file",
             "measuredRevision" : "dd658faac399427308559e2c3ac1e99cbe43845d",
             "repository" : "google/siglip2-so400m-patch16-384",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -74947,7 +74889,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1368391680,
             "stages" : [
               {
@@ -74968,7 +74910,6 @@
           "precision" : "float32",
           "registryName" : "siglip2-so400m-patch16-512",
           "residentBytes" : 4546222792,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -74983,7 +74924,7 @@
             "layout" : "file",
             "measuredRevision" : "ceea1cba8130d8271436da4828633198c176a775",
             "repository" : "google/siglip2-so400m-patch16-512",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -81563,7 +81504,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
@@ -81579,7 +81520,6 @@
           "peakBytes" : 8724452003,
           "registryName" : "swinir-classical-x2",
           "residentBytes" : 59019939,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -81591,7 +81531,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DIV2K_s48w8_SwinIR-M_x2.pth"
           }
         }
@@ -81661,7 +81601,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
@@ -81677,7 +81617,6 @@
           "peakBytes" : 8725190561,
           "registryName" : "swinir-classical-x3",
           "residentBytes" : 59758497,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -81689,7 +81628,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DIV2K_s48w8_SwinIR-M_x3.pth"
           }
         }
@@ -81759,7 +81698,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
@@ -81775,7 +81714,6 @@
           "peakBytes" : 8725043563,
           "registryName" : "swinir-classical-x4",
           "residentBytes" : 59611499,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -81787,7 +81725,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DIV2K_s48w8_SwinIR-M_x4.pth"
           }
         }
@@ -81857,7 +81795,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 9512681472,
             "stages" : [
               {
@@ -81873,7 +81811,6 @@
           "peakBytes" : 9572884471,
           "registryName" : "swinir-classical-x8",
           "residentBytes" : 60202999,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -81885,7 +81822,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/001_classicalSR_DIV2K_s48w8_SwinIR-M_x8.pth"
           }
         }
@@ -81983,7 +81920,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 4102029312,
             "stages" : [
               {
@@ -81999,7 +81936,6 @@
           "peakBytes" : 4119177301,
           "registryName" : "swinir-lightweight-x2",
           "residentBytes" : 17147989,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -82011,7 +81947,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.pth"
           }
         }
@@ -82109,7 +82045,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 4102029312,
             "stages" : [
               {
@@ -82125,7 +82061,6 @@
           "peakBytes" : 4119209749,
           "registryName" : "swinir-lightweight-x3",
           "residentBytes" : 17180437,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -82137,7 +82072,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x3.pth"
           }
         }
@@ -82235,7 +82170,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 4102029312,
             "stages" : [
               {
@@ -82251,7 +82186,6 @@
           "peakBytes" : 4119255253,
           "registryName" : "swinir-lightweight-x4",
           "residentBytes" : 17225941,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -82263,7 +82197,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x4.pth"
           }
         }
@@ -82333,7 +82267,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 10554966016,
             "stages" : [
               {
@@ -82349,7 +82283,6 @@
           "peakBytes" : 10697439955,
           "registryName" : "swinir-real-x4-l",
           "residentBytes" : 142473939,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -82361,7 +82294,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFOWMFC_s64w8_SwinIR-L_x4_GAN.pth"
           }
         }
@@ -82431,7 +82364,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 8665432064,
             "stages" : [
               {
@@ -82447,7 +82380,6 @@
           "peakBytes" : 8732561925,
           "registryName" : "swinir-real-x4-m",
           "residentBytes" : 67129861,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -82459,7 +82391,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x4_GAN.pth"
           }
         }
@@ -88497,7 +88429,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 2815426560,
             "stages" : [
               {
@@ -88513,7 +88445,6 @@
           "peakBytes" : 2991717497,
           "registryName" : "u2net",
           "residentBytes" : 176290937,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -88528,7 +88459,7 @@
             "layout" : "file",
             "measuredRevision" : "10305d785481cf4b2eee1d447c39cd6e5f43d74b",
             "repository" : "Carve/u2net-universal",
-            "requiresConversion" : true
+            "requiresConversion" : false
           }
         }
       ]
@@ -88795,7 +88726,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 6427770880,
             "stages" : [
               {
@@ -88811,7 +88742,6 @@
           "peakBytes" : 6453000051,
           "registryName" : "video-super-resolution",
           "residentBytes" : 25229171,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -88823,7 +88753,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://download.openmmlab.com/mmediting/restorers/basicvsr/basicvsr_reds4_20120409-0e599677.pth"
           }
         }
@@ -88900,7 +88830,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 9223274496,
             "stages" : [
               {
@@ -88916,7 +88846,6 @@
           "peakBytes" : 9248503667,
           "registryName" : "video-super-resolution-clip",
           "residentBytes" : 25229171,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -88928,7 +88857,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://download.openmmlab.com/mmediting/restorers/basicvsr/basicvsr_reds4_20120409-0e599677.pth"
           }
         }
@@ -105930,7 +105859,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 148897792,
             "stages" : [
               {
@@ -105946,7 +105875,6 @@
           "peakBytes" : 155447588,
           "registryName" : "yolo",
           "residentBytes" : 6549796,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -105958,7 +105886,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt"
           }
         }
@@ -108428,7 +108356,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 610271232,
             "stages" : [
               {
@@ -108444,7 +108372,6 @@
           "peakBytes" : 698064068,
           "registryName" : "yolov8l",
           "residentBytes" : 87792836,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -108456,7 +108383,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8l.pt"
           }
         }
@@ -108548,7 +108475,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 341835776,
             "stages" : [
               {
@@ -108564,7 +108491,6 @@
           "peakBytes" : 393972660,
           "registryName" : "yolov8m",
           "residentBytes" : 52136884,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -108576,7 +108502,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8m.pt"
           }
         }
@@ -108668,7 +108594,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 276824064,
             "stages" : [
               {
@@ -108684,7 +108610,6 @@
           "peakBytes" : 299412836,
           "registryName" : "yolov8s",
           "residentBytes" : 22588772,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -108696,7 +108621,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8s.pt"
           }
         }
@@ -108788,7 +108713,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 773849088,
             "stages" : [
               {
@@ -108804,7 +108729,6 @@
           "peakBytes" : 910739780,
           "registryName" : "yolov8x",
           "residentBytes" : 136890692,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -108816,7 +108740,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8x.pt"
           }
         }
@@ -110164,7 +110088,7 @@
           "id" : "default",
           "isDefault" : true,
           "memoryFacts" : {
-            "basis" : "stored-dtype",
+            "basis" : "measured",
             "loadOverheadBytes" : 1825570816,
             "stages" : [
               {
@@ -110180,7 +110104,6 @@
           "peakBytes" : 1825890833,
           "registryName" : "zero-dce",
           "residentBytes" : 320017,
-          "residentEstimate" : "stored-dtype",
           "source" : {
             "files" : [
               {
@@ -110192,7 +110115,7 @@
             ],
             "kind" : "url",
             "layout" : "file",
-            "requiresConversion" : true,
+            "requiresConversion" : false,
             "url" : "https://github.com/Li-Chongyi/Zero-DCE/raw/master/Zero-DCE_code/snapshots/Epoch99.pth"
           }
         }

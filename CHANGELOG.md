@@ -470,6 +470,22 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### The catalog flags a conversion only where one is needed
+
+- 79 catalog sources no longer state `requiresConversion`, so `NFKHFHub` downloads them. InferKit reads
+  their published files directly, and the flag had it refuse each one with
+  `NFKDownloadErrorRequiresConversion`. They include Real-ESRGAN, SwinIR, NAFNet, SAM, SAM 2, Depth Anything
+  V2, YOLOv8, Robust Video Matting, CodeFormer, and the single-file SigLIP 2 releases.
+- 11 sources keep the flag because their published files need work first: `allin1`, `basic-pitch`,
+  `deepfilternet3`, `hft-transformer`, `raft`, `sam3.1`, `sgmse`, `siglip2-giant-opt-patch16-256`,
+  `siglip2-giant-opt-patch16-384`, `storm`, and `taesd`. `rife-v4`, `rife-v4-clip`, and `u2netp` keep it
+  because no test has loaded their published files.
+- `NFKMLXRawReleaseTests` builds these models from the files their publishers serve, and lists the flagged
+  sources with their reasons. For SigLIP 2 it loads the base release; the other sizes are held to their
+  published names and shapes.
+- `bisenet-v2` names `model_final_v2.pth`, the release its network matches. It named
+  `model_final_v2_city.pth`, whose heads have another shape, so the file did not load.
+
 #### hFT-Transformer's weights are non-commercial
 
 - The `hft-transformer` catalog entry states CC BY-NC-SA 4.0 and `restrictsCommercialUse`. It stated MIT,

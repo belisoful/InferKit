@@ -382,35 +382,35 @@ enum NFKMLXCatalogImage {
 
     static var realESRGANEntries: [NFKMLXCatalogEntry] {
         realESRGANReleases.map { variant in
-            let release: (name: String, displayName: String, address: String, scale: Int, converts: Bool,
+            let release: (name: String, displayName: String, address: String, scale: Int,
                           summary: String)
             switch variant {
             case .x4:
                 release = (NFKMLXRealESRGAN.modelName, "Real-ESRGAN ×4plus",
                            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
-                           4, true, "A ×4 upscaler for real-world photographs with blur, noise, and compression.")
+                           4, "A ×4 upscaler for real-world photographs with blur, noise, and compression.")
             case .anime:
                 release = (NFKMLXRealESRGAN.animeModelName, "Real-ESRGAN ×4plus anime 6B",
                            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
-                           4, true, "A six-block ×4 upscaler tuned for anime illustration.")
+                           4, "A six-block ×4 upscaler tuned for anime illustration.")
             case .x2:
                 release = (NFKMLXRealESRGAN.x2ModelName, "Real-ESRGAN ×2plus",
                            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
-                           2, true, "A ×2 upscaler for real-world photographs.")
+                           2, "A ×2 upscaler for real-world photographs.")
             case .generalX4V3:
                 release = (NFKMLXRealESRGAN.generalV3ModelName, "Real-ESRGAN general ×4 v3",
                            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
-                           4, false, "A compact ×4 upscaler for general scenes.")
+                           4, "A compact ×4 upscaler for general scenes.")
             case .animeVideoV3:
                 release = (NFKMLXRealESRGAN.animeVideoV3ModelName, "Real-ESRGAN anime video ×4 v3",
                            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
-                           4, false, "A compact ×4 upscaler for anime video frames.")
+                           4, "A compact ×4 upscaler for anime video frames.")
             }
             let ports = upscalerPorts(scale: release.scale)
             return model(release.name, release.displayName, family: "real-esrgan", summary: release.summary,
                          tasks: [NFKModelTaskUpscaling], inputs: ports.inputs, outputs: ports.outputs,
                          license: bsd3RealESRGAN,
-                         source: download(release.address, requiresConversion: release.converts))
+                         source: download(release.address, requiresConversion: false))
         }
     }
 
@@ -476,7 +476,7 @@ enum NFKMLXCatalogImage {
                          tasks: [NFKModelTaskUpscaling], inputs: ports.inputs, outputs: ports.outputs,
                          license: apacheSwinIR,
                          source: download("https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/\(release.file)",
-                                          requiresConversion: true))
+                                          requiresConversion: false))
         }
     }
 
@@ -580,7 +580,7 @@ enum NFKMLXCatalogImage {
                          outputs: [imageOutput("The restored image at the input's size.")],
                          license: .mit(url: "https://github.com/megvii-research/NAFNet/blob/main/LICENSE",
                                        note: "Served from a Hugging Face mirror of the authors' release."),
-                         source: hubFile("nyanko7/nafnet-models", release.file, requiresConversion: true))
+                         source: hubFile("nyanko7/nafnet-models", release.file, requiresConversion: false))
         }
     }
 
@@ -592,7 +592,7 @@ enum NFKMLXCatalogImage {
               outputs: [imageOutput("The brightened image at the input's size.")],
               license: noLicense,
               source: download("https://github.com/Li-Chongyi/Zero-DCE/raw/master/Zero-DCE_code/snapshots/Epoch99.pth",
-                               requiresConversion: true))
+                               requiresConversion: false))
     }
 
     static var zeroDCEPlus: NFKMLXCatalogEntry {
@@ -629,7 +629,7 @@ enum NFKMLXCatalogImage {
                                                            note: "Non-commercial use only.")
 
     static let codeFormerSource = download("https://github.com/sczhou/CodeFormer/releases/download/v0.1.0/codeformer.pth",
-                                           requiresConversion: true)
+                                           requiresConversion: false)
 
     static var codeFormer: NFKMLXCatalogEntry {
         model(NFKMLXCodeFormer.modelName, "CodeFormer", family: "codeformer",
@@ -702,7 +702,7 @@ enum NFKMLXCatalogImage {
               outputs: [imageOutput("The colorized photograph.")],
               license: richZhangColorization,
               source: download("https://colorizers.s3.us-east-2.amazonaws.com/colorization_release_v2-9b330a0b.pth",
-                               requiresConversion: true))
+                               requiresConversion: false))
     }
 
     static var colorizerSIGGRAPH17: NFKMLXCatalogEntry {
@@ -717,7 +717,7 @@ enum NFKMLXCatalogImage {
               outputs: [imageOutput("The colorized photograph.")],
               license: richZhangColorization,
               source: download("https://colorizers.s3.us-east-2.amazonaws.com/siggraph17-df00044c.pth",
-                               requiresConversion: true))
+                               requiresConversion: false))
     }
 
     /// The DDColor releases, in the order `NFKMLXDDColor.register()` registers them.
@@ -762,7 +762,7 @@ enum NFKMLXCatalogImage {
               license: .license("BSD-3-Clause", name: "BSD 3-Clause License",
                                 url: "https://github.com/pytorch/examples/blob/main/LICENSE"),
               source: releasePage("https://github.com/pytorch/examples/tree/main/fast_neural_style",
-                                  requiresConversion: true))
+                                  requiresConversion: false))
     }
 
     static var adaIN: NFKMLXCatalogEntry {
@@ -815,7 +815,7 @@ enum NFKMLXCatalogImage {
                   outputs: [imageOutput("The relative depth as a gray image at the input's size, nearer brighter.",
                                         title: "Depth")],
                   license: release.license,
-                  source: hubFile(release.repository, release.file, requiresConversion: true))
+                  source: hubFile(release.repository, release.file, requiresConversion: false))
         }
     }
 
@@ -894,7 +894,7 @@ enum NFKMLXCatalogImage {
               license: .license(nil, name: "NVIDIA Source Code License for SegFormer",
                                 url: "https://github.com/NVlabs/SegFormer/blob/master/LICENSE",
                                 restrictsCommercialUse: true, note: "Research and evaluation use only."),
-              source: hubFile("nvidia/segformer-b0-finetuned-ade-512-512", "pytorch_model.bin", requiresConversion: true))
+              source: hubFile("nvidia/segformer-b0-finetuned-ade-512-512", "pytorch_model.bin", requiresConversion: false))
     }
 
     static var deepLab: NFKMLXCatalogEntry {
@@ -906,7 +906,7 @@ enum NFKMLXCatalogImage {
               license: .license("BSD-3-Clause", name: "BSD 3-Clause License",
                                 url: "https://github.com/pytorch/vision/blob/main/LICENSE"),
               source: download("https://download.pytorch.org/models/deeplabv3_resnet50_coco-cd0a2569.pth",
-                               requiresConversion: true))
+                               requiresConversion: false))
     }
 
     static let biSeNetLicense = NFKModelLicense.mit(url: "https://github.com/CoinCheung/BiSeNet/blob/master/LICENSE")
@@ -919,7 +919,7 @@ enum NFKMLXCatalogImage {
               outputs: [labelMapOutput(classes: 19)],
               license: biSeNetLicense,
               source: download("https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v1_city_new.pth",
-                               requiresConversion: true))
+                               requiresConversion: false))
     }
 
     static var biSeNetV2: NFKMLXCatalogEntry {
@@ -929,8 +929,8 @@ enum NFKMLXCatalogImage {
               inputs: [imageInput("The street scene to segment.")],
               outputs: [labelMapOutput(classes: 19)],
               license: biSeNetLicense,
-              source: download("https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v2_city.pth",
-                               requiresConversion: true))
+              source: download("https://github.com/CoinCheung/BiSeNet/releases/download/0.0.0/model_final_v2.pth",
+                               requiresConversion: false))
     }
 
     // MARK: - Matting and background removal
@@ -960,7 +960,7 @@ enum NFKMLXCatalogImage {
         matteEntry(NFKMLXU2Net.modelName, "U²-Net (universal)", family: "u2net",
                    summary: "A background remover that separates the salient subject.",
                    license: .apache2(note: "Carve's universal fine-tune of U²-Net."),
-                   source: hubFile("Carve/u2net-universal", "full_weights.pth", requiresConversion: true))
+                   source: hubFile("Carve/u2net-universal", "full_weights.pth", requiresConversion: false))
     }
 
     static var u2NetP: NFKMLXCatalogEntry {
@@ -985,7 +985,7 @@ enum NFKMLXCatalogImage {
                    summary: "A portrait matter that separates a person from the background without a trimap.",
                    license: .license("Apache-2.0", name: "Apache License 2.0",
                                      url: "https://github.com/ZHKKKe/MODNet/blob/master/LICENSE"),
-                   source: releasePage("https://github.com/ZHKKKe/MODNet", requiresConversion: true))
+                   source: releasePage("https://github.com/ZHKKKe/MODNet", requiresConversion: false))
     }
 
     /// The Robust Video Matting releases, in the order `NFKMLXRVM.register()` registers them.
@@ -1010,7 +1010,7 @@ enum NFKMLXCatalogImage {
             return matteEntry(NFKMLXRVM.specs(for: variant).name, "Robust Video Matting \(release.encoder) (one frame)",
                               family: "robust-video-matting",
                               summary: "A human matter that mattes one frame without the clip's recurrent state.",
-                              license: rvmLicense, source: download(release.address, requiresConversion: true))
+                              license: rvmLicense, source: download(release.address, requiresConversion: false))
         }
     }
 
@@ -1062,7 +1062,7 @@ enum NFKMLXCatalogImage {
                             summary: "A promptable segmenter that cuts out the object under a click.",
                             license: apacheSAM,
                             source: download("https://dl.fbaipublicfiles.com/segment_anything/\(release.file)",
-                                             requiresConversion: true))
+                                             requiresConversion: false))
         }
     }
 
@@ -1116,7 +1116,7 @@ enum NFKMLXCatalogImage {
     static func sam2Source(_ release: SAM2Release) -> NFKModelSource {
         let stem = sam2Stem(release)
         return hubFile("facebook/\(stem)", stem.replacingOccurrences(of: "-", with: "_") + ".pt",
-                       requiresConversion: true)
+                       requiresConversion: false)
     }
 
     static var sam2Entries: [NFKMLXCatalogEntry] {
@@ -1187,7 +1187,7 @@ enum NFKMLXCatalogImage {
               parameters: [confidenceOption(0.8), overlapOption(0.4)],
               license: .mit(url: "https://github.com/xinntao/facexlib/blob/master/LICENSE"),
               source: download("https://github.com/xinntao/facexlib/releases/download/v0.1.0/detection_mobilenet0.25_Final.pth",
-                               requiresConversion: true))
+                               requiresConversion: false))
     }
 
     // MARK: - Object detection
@@ -1258,7 +1258,7 @@ enum NFKMLXCatalogImage {
                                   parameters: [confidenceOption(0.25), overlapOption(0.7)],
                                   license: ultralytics,
                                   source: download("https://github.com/ultralytics/assets/releases/download/v8.3.0/\(stem).pt",
-                                                   requiresConversion: true))
+                                                   requiresConversion: false))
         }
     }
 
@@ -1459,7 +1459,7 @@ enum NFKMLXCatalogImage {
                   license: .license("Apache-2.0", name: "Apache License 2.0",
                                     url: "https://github.com/open-mmlab/mmpose/blob/main/LICENSE"),
                   source: download("https://download.openmmlab.com/mmpose/v1/body_2d_keypoint/topdown_heatmap/coco/td-hm_res50_8xb64-210e_coco-256x192-04af38ce_20220923.pth",
-                                   requiresConversion: true))
+                                   requiresConversion: false))
     }
 
     /// The ViTPose releases, in the order `NFKMLXVitPose.register()` registers them.
@@ -1539,7 +1539,7 @@ enum NFKMLXCatalogImage {
                          license: .license("Apache-2.0", name: "Apache License 2.0", url: "https://huggingface.co/google/\(name)"),
                          source: hubFile("google/\(name)", shardedSigLIP2Releases.contains(variant)
                                             ? "model.safetensors.index.json" : "model.safetensors",
-                                         requiresConversion: true))
+                                         requiresConversion: shardedSigLIP2Releases.contains(variant)))
         }
     }
 
