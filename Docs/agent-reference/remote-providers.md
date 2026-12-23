@@ -3620,7 +3620,8 @@ keeps all four.
 `NFKAsyncGenerationBackend` bounds its polling with `pollTimeout` (1800 seconds; zero or less waits
 without limit). The loop reads the status, ends on success or failure, and otherwise fails the job once
 the deadline has passed, so the read at the deadline still counts. The wait between reads is the smaller
-of `pollInterval` and the time left. A test of an unfinished job sets both to a few hundredths of a second.
+of `pollInterval` and the time left. The time is read from `CLOCK_MONOTONIC`, which counts through sleep
+and ignores a change of the wall clock. A test of an unfinished job sets both to a few hundredths of a second.
 
 `NFKAsyncGenerationBackend` adds two of its own. A subclass that drops an input it cannot encode names
 it in `inputErrorForRequest:` (a class-extension hook), which runs before the submit;

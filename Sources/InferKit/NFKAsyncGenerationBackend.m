@@ -14,6 +14,7 @@
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKJobGuard.h"
 #import <objc/runtime.h>
+#import <time.h>
 
 static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 
@@ -115,7 +116,9 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 	}
 
 	NSTimeInterval pollTimeout = self.pollTimeout;
-	NSDate *deadline = pollTimeout > 0.0 ? [NSDate dateWithTimeIntervalSinceNow:pollTimeout] : nil;
+	// CLOCK_MONOTONIC counts through sleep, as the service's own time does, and a change of the wall
+	// clock does not move it.
+	uint64_t pollingStart = clock_gettime_nsec_np(CLOCK_MONOTONIC);
 	while (YES) {
 		if (job.status == NFKInferenceJobStatusCancelled) {
 			return;
@@ -145,7 +148,8 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 			return;
 		}
 		[job reportProgress:[self progressFromStatusResponse:statusResponse]];
-		NSTimeInterval remaining = deadline != nil ? deadline.timeIntervalSinceNow : DBL_MAX;
+		NSTimeInterval waited = (NSTimeInterval)(clock_gettime_nsec_np(CLOCK_MONOTONIC) - pollingStart) / NSEC_PER_SEC;
+		NSTimeInterval remaining = pollTimeout > 0.0 ? pollTimeout - waited : DBL_MAX;
 		if (remaining <= 0.0) {
 			[job finishWithError:[self errorWithReason:[NSString stringWithFormat:
 								  @"the generation job %@ did not finish within %g seconds", jobIdentifier, pollTimeout]]];

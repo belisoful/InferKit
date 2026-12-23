@@ -46,9 +46,10 @@ NS_ASSUME_NONNULL_BEGIN
 				to 1800.
 	@discussion A job whose status reports neither success nor failure by then is read once more and fails
 				with kNFKError_InferenceBackendFailure, naming its job identifier. The service keeps running
-				the job. Zero or a negative value waits without limit. Hosted image jobs finish within
-				about a minute and hosted video jobs within about ten; the default leaves room for a queue
-				in front of either. Introduced in InferKit 0.4.0.
+				the job. The time counts while the machine sleeps, since the service keeps working, and a
+				change of the system clock does not move it. Zero or a negative value waits without limit.
+				Hosted image jobs finish within about a minute and hosted video jobs within about ten; the
+				default leaves room for a queue in front of either. Introduced in InferKit 0.4.0.
 */
 @property (nonatomic, assign) NSTimeInterval pollTimeout;
 
