@@ -40,6 +40,7 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 	self = [super init];
 	if (self != nil) {
 		_pollInterval = 2.0;
+		_pollTimeout = 1800.0;
 	}
 	return self;
 }
@@ -113,6 +114,8 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 		return;
 	}
 
+	NSTimeInterval pollTimeout = self.pollTimeout;
+	NSDate *deadline = pollTimeout > 0.0 ? [NSDate dateWithTimeIntervalSinceNow:pollTimeout] : nil;
 	while (YES) {
 		if (job.status == NFKInferenceJobStatusCancelled) {
 			return;
@@ -142,8 +145,14 @@ static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
 			return;
 		}
 		[job reportProgress:[self progressFromStatusResponse:statusResponse]];
+		NSTimeInterval remaining = deadline != nil ? deadline.timeIntervalSinceNow : DBL_MAX;
+		if (remaining <= 0.0) {
+			[job finishWithError:[self errorWithReason:[NSString stringWithFormat:
+								  @"the generation job %@ did not finish within %g seconds", jobIdentifier, pollTimeout]]];
+			return;
+		}
 		if (self.pollInterval > 0.0) {
-			[NSThread sleepForTimeInterval:self.pollInterval];
+			[NSThread sleepForTimeInterval:MIN(self.pollInterval, remaining)];
 		}
 	}
 }

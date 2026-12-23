@@ -3617,6 +3617,11 @@ keeps all four.
 - A paging loop ends when the cursor it receives is one it already sent, and returns what it read.
   A listing that repeats its cursor otherwise never returns.
 
+`NFKAsyncGenerationBackend` bounds its polling with `pollTimeout` (1800 seconds; zero or less waits
+without limit). The loop reads the status, ends on success or failure, and otherwise fails the job once
+the deadline has passed, so the read at the deadline still counts. The wait between reads is the smaller
+of `pollInterval` and the time left. A test of an unfinished job sets both to a few hundredths of a second.
+
 `NFKAsyncGenerationBackend` adds two of its own. A subclass that drops an input it cannot encode names
 it in `inputErrorForRequest:` (a class-extension hook), which runs before the submit;
 `errorForImagesUnderKey:ofRequest:` checks that each image converts without encoding it. A failure found

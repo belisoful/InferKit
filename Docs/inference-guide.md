@@ -752,7 +752,9 @@ spelling keeps the value the caller wrote.
 switching from a local server to Anthropic changes one argument. The chat backends speak the
 synchronous text protocol and block, so run them off the render thread. `NFKRemoteTranscriptionBackend` is the
 audio→text counterpart for an OpenAI-compatible transcription endpoint, and
-`NFKAsyncGenerationBackend` is the base for a service that answers with a job identifier to poll.
+`NFKAsyncGenerationBackend` is the base for a service that answers with a job identifier to poll. It reads
+the job's status every `pollInterval` seconds and fails a job still unfinished after `pollTimeout` (30
+minutes by default; zero waits without limit).
 `NFKRemoteEmbeddingBackend` is the embeddings counterpart (`POST /embeddings`, served by OpenAI, Gemini,
 Mistral, Together, OpenRouter, every local runner, and an InferKit server; the factory returns nil for
 the other presets): `NFKInputPrompt` in, the vector under `NFKOutputEmbedding`

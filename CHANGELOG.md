@@ -37,6 +37,14 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `NFKInferenceServer`'s Responses route takes `input_audio` parts with a data URL, raw PCM with its
   sample rate included, and hands them to the hosted backend as the chat route does.
 
+#### A generation job has a default deadline
+
+- `NFKAsyncGenerationBackend.pollTimeout` bounds the wait on a submitted job, 1800 seconds by default.
+  `NFKRemoteVideoBackend` and `NFKBlackForestLabsBackend` inherit it. A job whose status reports neither
+  success nor failure by then is read once more and fails with `kNFKError_InferenceBackendFailure`, naming
+  its job identifier. A status with no state and a status the backend does not know polled without end.
+- Zero or a negative `pollTimeout` waits without limit. The wait between two reads stops at the deadline.
+
 #### Malformed input fails the request and the process keeps running
 
 An audit of every backend's inputs and outputs found requests, replies, and files that ended the

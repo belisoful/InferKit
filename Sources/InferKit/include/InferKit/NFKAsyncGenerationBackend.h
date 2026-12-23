@@ -17,7 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 	@discussion Image and video generation APIs are asynchronous jobs:
 				POST a request, receive a job id, poll a status endpoint until it completes, then
 				read the output URL. This class owns that lifecycle, driving an NFKInferenceJob with
-				progress and cancellation. It is provider-neutral: subclasses override the schema
+				progress and cancellation, and ends a job that is still unfinished after pollTimeout. It is provider-neutral: subclasses override the schema
 				hooks to build the submit body and read a provider's status and result shapes, and
 				the transport seam to send the requests.
 
@@ -39,6 +39,18 @@ NS_ASSUME_NONNULL_BEGIN
 
 /*! Seconds between status polls. Defaults to 2. */
 @property (nonatomic, assign) NSTimeInterval pollInterval;
+
+/*!
+	@property   pollTimeout
+	@abstract   Seconds a job may spend waiting on its status, counted from the accepted submit. Defaults
+				to 1800.
+	@discussion A job whose status reports neither success nor failure by then is read once more and fails
+				with kNFKError_InferenceBackendFailure, naming its job identifier. The service keeps running
+				the job. Zero or a negative value waits without limit. Hosted image jobs finish within
+				about a minute and hosted video jobs within about ten; the default leaves room for a queue
+				in front of either. Introduced in InferKit 0.4.0.
+*/
+@property (nonatomic, assign) NSTimeInterval pollTimeout;
 
 /*! The session used for the calls. Defaults to the shared session. */
 @property (nonatomic, strong) NSURLSession *session;

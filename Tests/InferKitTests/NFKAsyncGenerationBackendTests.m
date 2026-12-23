@@ -15,6 +15,8 @@
 /*! A generation backend whose transport replays scripted JSON responses in order. */
 @interface NFKAsyncTestBackend : NFKAsyncGenerationBackend
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *scriptedResponses;
+/*! Answers every request after the scripted ones, in place of the transport failure. */
+@property (nonatomic, copy, nullable) NSDictionary *repeatedResponse;
 @property (nonatomic, assign) NSUInteger requestCount;
 @end
 
@@ -34,6 +36,9 @@
 - (NSDictionary *)sendJSONRequest:(NSURLRequest *)request error:(NSError **)outError
 {
 	self.requestCount += 1;
+	if (self.scriptedResponses.count == 0 && self.repeatedResponse != nil) {
+		return self.repeatedResponse;
+	}
 	if (self.scriptedResponses.count == 0) {
 		if (outError != NULL) {
 			*outError = [NSError errorWithDomain:@"test" code:1 userInfo:nil];
@@ -158,6 +163,63 @@ static NSString *NFKAsyncStubBody = @"{}";
 		XCTAssertNotNil([backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:&error], @"%@: %@", nothing, error);
 		XCTAssertEqual(backend.requestCount, 3u, @"%@", nothing);
 	}
+}
+
+- (void)testThePollTimeoutDefaultsToThirtyMinutes
+{
+	XCTAssertEqual(NFKAsyncGenerationBackend.new.pollTimeout, 1800.0);
+}
+
+- (void)testAJobUnfinishedAtThePollTimeoutFailsUnderItsIdentifier
+{
+	for (NSDictionary *unfinished in @[ @{ @"status": @"running" }, @{}, @{ @"status": @"a status no backend knows" } ]) {
+		NFKAsyncTestBackend *backend = NFKAsyncTestBackend.new;
+		backend.scriptedResponses = [@[ @{ @"id": @"job1" } ] mutableCopy];
+		backend.repeatedResponse = unfinished;
+		backend.pollInterval = 0.01;
+		backend.pollTimeout = 0.05;
+
+		NSDate *start = [NSDate date];
+		NSError *error = nil;
+		XCTAssertNil([backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:&error], @"%@", unfinished);
+		XCTAssertLessThan(-start.timeIntervalSinceNow, 2.0, @"%@", unfinished);
+		XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure, @"%@", unfinished);
+		XCTAssertTrue([error.localizedDescription containsString:@"job1"], @"%@", error);
+		XCTAssertTrue([error.localizedDescription containsString:@"0.05 seconds"], @"%@", error);
+		XCTAssertGreaterThan(backend.requestCount, 2u, @"the status is read again before the job fails: %@", unfinished);
+	}
+}
+
+- (void)testAPollTimeoutOfZeroWaitsUntilTheJobFinishes
+{
+	for (NSNumber *timeout in @[ @0.0, @-1.0 ]) {
+		NFKAsyncTestBackend *backend = NFKAsyncTestBackend.new;
+		backend.pollTimeout = timeout.doubleValue;
+		[backend.scriptedResponses addObject:@{ @"id": @"job1" }];
+		for (NSUInteger poll = 0; poll < 200; poll++) {
+			[backend.scriptedResponses addObject:@{ @"status": @"running" }];
+		}
+		[backend.scriptedResponses addObject:@{ @"status": @"succeeded", @"output": @"https://example.test/out.mp4" }];
+
+		NSError *error = nil;
+		XCTAssertNotNil([backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:&error], @"%@: %@", timeout, error);
+		XCTAssertEqual(backend.requestCount, 202u, @"%@", timeout);
+	}
+}
+
+- (void)testAJobThatFinishesOnTheReadAtThePollTimeoutSucceeds
+{
+	NFKAsyncTestBackend *backend = NFKAsyncTestBackend.new;
+	backend.scriptedResponses = [@[ @{ @"id": @"job1" }, @{ @"status": @"running" },
+									@{ @"status": @"succeeded", @"output": @"https://example.test/out.mp4" } ] mutableCopy];
+	backend.pollInterval = 30.0;
+	backend.pollTimeout = 0.2;
+
+	NSDate *start = [NSDate date];
+	NSError *error = nil;
+	XCTAssertNotNil([backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:&error], @"%@", error);
+	XCTAssertLessThan(-start.timeIntervalSinceNow, 5.0, @"the wait between reads stops at the timeout");
+	XCTAssertEqual(backend.requestCount, 3u);
 }
 
 - (void)testAParameterJSONCannotCarryIsMissingInputBeforeASubmit
