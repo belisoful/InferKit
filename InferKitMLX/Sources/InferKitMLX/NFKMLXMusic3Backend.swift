@@ -216,10 +216,13 @@ extension NFKMLXMusic3 {
     /// One-time and blocking (the bf16 language model loads whole before packing); run it off the
     /// main thread.
     ///
+    /// - Throws: `NFKMLXError.checkpointNotWritable` for a `destination` that is `source` itself.
+    ///
     /// Introduced in InferKit 0.2.0.
     public static func quantizeRelease(at source: URL, to destination: URL,
                                        bits: Int = 4, transformerBits: Int = 8,
                                        groupSize: Int = 64) throws {
+        try NFKMLXSaveDirectory.requireApart(destination, from: source)
         let manager = FileManager.default
         func copyThrough(_ relative: String) throws {
             let from = source.appendingPathComponent(relative)
@@ -227,8 +230,7 @@ extension NFKMLXMusic3 {
             let to = destination.appendingPathComponent(relative)
             try manager.createDirectory(at: to.deletingLastPathComponent(),
                                         withIntermediateDirectories: true)
-            try? manager.removeItem(at: to)
-            try manager.copyItem(at: from, to: to)
+            try NFKMLXSaveDirectory.copyFile(at: from, to: to)
         }
 
         let languageDestination = destination.appendingPathComponent("language_model")

@@ -161,22 +161,14 @@ extension NFKMLXTrOCR {
     /// release's configuration, processor, and tokenizer files copied from `release`, which fine-tuning
     /// does not change. ``backend(directoryURL:)`` and ``network(directoryURL:)`` load it.
     ///
+    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
+    /// rename, and its other files stay.
+    ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXTrOCRNet, toDirectoryURL directory: URL, release: URL) throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try NFKMLXWeights.save(net, to: directory.appendingPathComponent("model.safetensors"))
-        let copied = ["config.json", "generation_config.json", "preprocessor_config.json", "vocab.json", "merges.txt",
-                      "sentencepiece.bpe.model", "tokenizer_config.json", "special_tokens_map.json"]
-        for name in copied {
-            let source = release.appendingPathComponent(name), destination = directory.appendingPathComponent(name)
-            guard manager.fileExists(atPath: source.path), source.standardizedFileURL != destination.standardizedFileURL else {
-                continue
-            }
-            if manager.fileExists(atPath: destination.path) {
-                try manager.removeItem(at: destination)
-            }
-            try manager.copyItem(at: source, to: destination)
-        }
+        try NFKMLXSaveDirectory.write(
+            net, toDirectoryURL: directory, release: release,
+            copying: ["config.json", "generation_config.json", "preprocessor_config.json", "vocab.json", "merges.txt",
+                      "sentencepiece.bpe.model", "tokenizer_config.json", "special_tokens_map.json"])
     }
 }

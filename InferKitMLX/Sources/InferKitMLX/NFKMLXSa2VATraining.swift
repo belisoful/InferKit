@@ -455,6 +455,9 @@ extension NFKMLXSa2VA {
     /// every other file of `release` (configuration, tokenizer, template) copied. ``backend(directoryURL:)``
     /// and ``network(directoryURL:)`` load it.
     ///
+    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
+    /// rename, and its other files stay.
+    ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXSa2VANet, toDirectoryURL directory: URL, release: URL) throws {
         try write(net, toDirectoryURL: directory, release: release)
@@ -462,6 +465,9 @@ extension NFKMLXSa2VA {
 
     /// Writes a fine-tuned Qwen-VL release; ``NFKMLXSa2VAQwenNet/load(directoryURL:)`` and
     /// ``backend(directoryURL:)`` load it.
+    ///
+    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
+    /// rename, and its other files stay.
     ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXSa2VAQwenNet, toDirectoryURL directory: URL, release: URL) throws {
@@ -471,6 +477,9 @@ extension NFKMLXSa2VA {
     /// Writes the fine-tuned LLaVA release; ``NFKMLXSa2VALLaVANet/load(directoryURL:dtype:)`` and
     /// ``backend(directoryURL:)`` load it.
     ///
+    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
+    /// rename, and its other files stay.
+    ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXSa2VALLaVANet, toDirectoryURL directory: URL, release: URL) throws {
         try write(net, toDirectoryURL: directory, release: release)
@@ -478,19 +487,13 @@ extension NFKMLXSa2VA {
 
     static func write(_ net: Module, toDirectoryURL directory: URL, release: URL) throws {
         let manager = FileManager.default
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try NFKMLXWeights.save(net, to: directory.appendingPathComponent("model.safetensors"))
         let weights: Set<String> = ["safetensors", "bin", "pth", "pt"]
-        for name in try manager.contentsOfDirectory(atPath: release.path) {
+        let copied = try manager.contentsOfDirectory(atPath: release.path).filter { name in
             let source = release.appendingPathComponent(name)
             var isDirectory: ObjCBool = false
-            guard manager.fileExists(atPath: source.path, isDirectory: &isDirectory), !isDirectory.boolValue,
-                  !weights.contains(source.pathExtension), name != "model.safetensors.index.json" else { continue }
-            let destination = directory.appendingPathComponent(name)
-            if manager.fileExists(atPath: destination.path) {
-                try manager.removeItem(at: destination)
-            }
-            try manager.copyItem(at: source, to: destination)
+            return manager.fileExists(atPath: source.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+                && !weights.contains(source.pathExtension) && name != "model.safetensors.index.json"
         }
+        try NFKMLXSaveDirectory.write(net, toDirectoryURL: directory, release: release, copying: copied)
     }
 }

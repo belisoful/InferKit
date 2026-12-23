@@ -165,23 +165,19 @@ extension NFKMLXQwen3TTS {
     /// `custom_voice` with the speaker at codec row ``fineTunedSpeakerRow``, and `model.safetensors` holding
     /// the talker with `speaker` written into that row, without the speaker encoder. The result loads
     /// through ``network(directoryURL:precision:)``, ``load(directoryURL:precision:)``, and
-    /// ``backend(directoryURL:)``. Introduced in InferKit 0.4.0.
+    /// ``backend(directoryURL:)``.
+    ///
+    /// A `directoryURL` that is `baseDirectoryURL` itself saves in place: the weights and then the
+    /// configuration each replace the base's in one rename, which turns the Base release into the CustomVoice
+    /// one.
+    ///
+    /// - Throws: `NFKMLXError.checkpointNotWritable` for a directory that lies inside `baseDirectoryURL`,
+    ///   where the copy would reach its own output.
+    ///
+    /// Introduced in InferKit 0.4.0.
     public static func saveCustomVoice(_ net: NFKMLXQwen3TTSNet, speakerName: String, speaker: MLXArray,
                                        baseDirectoryURL: URL, to directoryURL: URL) throws {
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let rewritten: Set<String> = ["config.json", "model.safetensors"]
-        if let walker = fileManager.enumerator(at: baseDirectoryURL, includingPropertiesForKeys: [.isDirectoryKey]) {
-            for case let url as URL in walker {
-                let relative = String(url.standardizedFileURL.path.dropFirst(baseDirectoryURL.standardizedFileURL.path.count + 1))
-                let target = directoryURL.appendingPathComponent(relative)
-                if (try url.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true {
-                    try fileManager.createDirectory(at: target, withIntermediateDirectories: true)
-                } else if !rewritten.contains(relative), !fileManager.fileExists(atPath: target.path) {
-                    try fileManager.copyItem(at: url, to: target)
-                }
-            }
-        }
+        try NFKMLXSaveDirectory.requireNotInside(directoryURL, of: baseDirectoryURL)
         let configData = try Data(contentsOf: baseDirectoryURL.appendingPathComponent("config.json"))
         guard var config = try JSONSerialization.jsonObject(with: configData) as? [String: Any],
               var talker = config["talker_config"] as? [String: Any] else {
@@ -191,8 +187,7 @@ extension NFKMLXQwen3TTS {
         talker["spk_id"] = [speakerName: fineTunedSpeakerRow]
         talker["spk_is_dialect"] = [speakerName: false]
         config["talker_config"] = talker
-        try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-            .write(to: directoryURL.appendingPathComponent("config.json"))
+        let rewrittenConfig = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
 
         var weights = [String: MLXArray]()
         for (key, value) in net.talker.parameters().flattened() {
@@ -204,7 +199,34 @@ extension NFKMLXQwen3TTS {
         let row = speaker.reshaped([1, -1]).asType(table.dtype)
         weights["talker.model.codec_embedding.weight"] = concatenated(
             [table[..<fineTunedSpeakerRow], row, table[(fineTunedSpeakerRow + 1)...]], axis: 0)
-        try MLX.save(arrays: weights, metadata: ["format": "pt"], url: directoryURL.appendingPathComponent("model.safetensors"))
+
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        if NFKMLXSaveDirectory.placement(of: directoryURL, against: baseDirectoryURL) != .same {
+            try copyBaseFiles(of: baseDirectoryURL, to: directoryURL, except: ["config.json", "model.safetensors"])
+        }
+        // The configuration goes last, so a directory reads as a CustomVoice release only once its weights are.
+        try NFKMLXSaveDirectory.replacing(directoryURL.appendingPathComponent("model.safetensors")) {
+            try MLX.save(arrays: weights, metadata: ["format": "pt"], url: $0)
+        }
+        try NFKMLXSaveDirectory.replacing(directoryURL.appendingPathComponent("config.json")) {
+            try rewrittenConfig.write(to: $0)
+        }
+    }
+
+    /// Copies every file of `base` that `directory` does not hold yet, leaving out the names in `rewritten`.
+    private static func copyBaseFiles(of baseDirectoryURL: URL, to directoryURL: URL, except rewritten: Set<String>) throws {
+        let fileManager = FileManager.default
+        let base = baseDirectoryURL.resolvingSymlinksInPath()
+        for relative in try fileManager.subpathsOfDirectory(atPath: base.path) {
+            let source = base.appendingPathComponent(relative)
+            let target = directoryURL.appendingPathComponent(relative)
+            if (try fileManager.attributesOfItem(atPath: source.path))[.type] as? FileAttributeType == .typeDirectory {
+                try fileManager.createDirectory(at: target, withIntermediateDirectories: true)
+            } else if !rewritten.contains(relative), !fileManager.fileExists(atPath: target.path) {
+                try NFKMLXSaveDirectory.copyFile(at: source, to: target)
+            }
+        }
     }
 }
 

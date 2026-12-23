@@ -123,21 +123,13 @@ extension NFKMLXFlorence2 {
     /// release's `config.json` and `tokenizer.json`, which fine-tuning does not change.
     /// ``backend(directoryURL:)`` and ``network(directoryURL:)`` load it.
     ///
+    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
+    /// rename, and its other files stay.
+    ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXFlorence2Net, toDirectoryURL directory: URL, release: URL) throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try NFKMLXWeights.save(net, to: directory.appendingPathComponent("model.safetensors"))
-        for name in ["config.json", "tokenizer.json", "tokenizer_config.json", "preprocessor_config.json",
-                     "generation_config.json"] {
-            let source = release.appendingPathComponent(name), destination = directory.appendingPathComponent(name)
-            guard manager.fileExists(atPath: source.path), source.standardizedFileURL != destination.standardizedFileURL else {
-                continue
-            }
-            if manager.fileExists(atPath: destination.path) {
-                try manager.removeItem(at: destination)
-            }
-            try manager.copyItem(at: source, to: destination)
-        }
+        try NFKMLXSaveDirectory.write(net, toDirectoryURL: directory, release: release,
+                                      copying: ["config.json", "tokenizer.json", "tokenizer_config.json",
+                                                "preprocessor_config.json", "generation_config.json"])
     }
 }

@@ -219,6 +219,9 @@ extension NFKMLXTableTransformer {
     /// release's `config.json` with the network's labels as `id2label`, and its
     /// `preprocessor_config.json`. ``backend(directoryURL:)`` and ``network(directoryURL:labels:)`` load it.
     ///
+    /// A `directory` that is `release` itself saves in place: the new weights and the configuration each
+    /// replace the release's in one rename.
+    ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXTableTransformerNet, toDirectoryURL directory: URL, release: URL) throws {
         let manager = FileManager.default
@@ -230,15 +233,12 @@ extension NFKMLXTableTransformer {
         config["id2label"] = Dictionary(uniqueKeysWithValues: labels.enumerated().map { (String($0.offset), $0.element) })
         config["label2id"] = Dictionary(uniqueKeysWithValues: labels.enumerated().map { ($0.element, $0.offset) })
         config["num_labels"] = labels.count
-        try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
-            .write(to: directory.appendingPathComponent("config.json"))
+        let rewritten = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
+        try NFKMLXSaveDirectory.replacing(directory.appendingPathComponent("config.json")) { try rewritten.write(to: $0) }
         let processor = release.appendingPathComponent("preprocessor_config.json")
-        let copy = directory.appendingPathComponent("preprocessor_config.json")
-        if manager.fileExists(atPath: processor.path), processor.standardizedFileURL != copy.standardizedFileURL {
-            if manager.fileExists(atPath: copy.path) {
-                try manager.removeItem(at: copy)
-            }
-            try manager.copyItem(at: processor, to: copy)
+        let inPlace = NFKMLXSaveDirectory.placement(of: directory, against: release) == .same
+        if !inPlace, manager.fileExists(atPath: processor.path) {
+            try NFKMLXSaveDirectory.copyFile(at: processor, to: directory.appendingPathComponent("preprocessor_config.json"))
         }
     }
 

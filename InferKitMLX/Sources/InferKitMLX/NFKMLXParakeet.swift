@@ -773,10 +773,7 @@ enum NFKMLXNemoSave {
             throw NFKMLXError.checkpointNotWritable(
                 "the network still holds LoRA adapters; NFKMLXLoRA.merge(into:) folds them into its weights first")
         }
-        guard directory.resolvingSymlinksInPath().standardizedFileURL.path
-            != release.resolvingSymlinksInPath().standardizedFileURL.path else {
-            throw NFKMLXError.checkpointNotWritable("\(directory.lastPathComponent) is the release itself; name another directory")
-        }
+        try NFKMLXSaveDirectory.requireApart(directory, from: release)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try NFKMLXWeights.save(net, extraArrays: ["preprocessor.featurizer.window": frontEnd.window,
                                                   "preprocessor.featurizer.fb": frontEnd.filterbank],

@@ -334,6 +334,41 @@ final class NFKMLXQwen3TTSTests: XCTestCase {
                         .max().item(Float.self), 0, "the reloaded talker computes what the trained one does")
     }
 
+    func testACustomVoiceSaveInsideItsBaseIsRefusedAndASaveIntoTheBaseReplacesItInPlace() throws {
+        try requireMLXRuntime()
+        let configData = try JSONSerialization.data(withJSONObject: tinyConfigJSON)
+        let net = NFKMLXQwen3TTSNet(try NFKMLXQwen3TTSConfiguration.configuration(data: configData))
+        let manager = FileManager.default
+        let base = manager.temporaryDirectory.appendingPathComponent("qwen3tts-base-\(UUID().uuidString)")
+        addTeardownBlock { try? manager.removeItem(at: base) }
+        try manager.createDirectory(at: base.appendingPathComponent("speech_tokenizer"), withIntermediateDirectories: true)
+        try configData.write(to: base.appendingPathComponent("config.json"))
+        try Data("{}".utf8).write(to: base.appendingPathComponent("speech_tokenizer/config.json"))
+        let before = try manager.subpathsOfDirectory(atPath: base.path).sorted()
+        let speaker = MLXRandom.normal([64])
+
+        for directory in [base.appendingPathComponent("voice"), base.appendingPathComponent("speech_tokenizer/voice")] {
+            XCTAssertThrowsError(try NFKMLXQwen3TTS.saveCustomVoice(net, speakerName: "tester", speaker: speaker,
+                                                                    baseDirectoryURL: base, to: directory)) { error in
+                guard case NFKMLXError.checkpointNotWritable = error else {
+                    return XCTFail("\(error)")
+                }
+            }
+        }
+        XCTAssertEqual(try manager.subpathsOfDirectory(atPath: base.path).sorted(), before)
+        XCTAssertEqual(try Data(contentsOf: base.appendingPathComponent("config.json")), configData)
+
+        try NFKMLXQwen3TTS.saveCustomVoice(net, speakerName: "tester", speaker: speaker, baseDirectoryURL: base, to: base)
+        XCTAssertEqual(try manager.subpathsOfDirectory(atPath: base.path).sorted(), (before + ["model.safetensors"]).sorted())
+        let saved = try NFKMLXQwen3TTSConfiguration.configuration(contentsOf: base.appendingPathComponent("config.json"))
+        XCTAssertEqual(saved.variant, .customVoice)
+        XCTAssertEqual(saved.speakers["tester"], Int32(NFKMLXQwen3TTS.fineTunedSpeakerRow))
+        let reloaded = try NFKMLXQwen3TTS.network(directoryURL: base)
+        XCTAssertNil(reloaded.speakerEncoder)
+        let row = reloaded.talker.model.codecEmbedding.weight[NFKMLXQwen3TTS.fineTunedSpeakerRow]
+        XCTAssertEqual(abs(row - speaker).max().item(Float.self), 0, "the speaker's x-vector is its codec row")
+    }
+
     func testReleasedFineTuneSavesACustomVoiceTheFactoryRuns() throws {
         try requireMLXRuntime()
         let env = NFKMLXValidationConfig.environment

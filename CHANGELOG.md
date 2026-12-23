@@ -489,6 +489,28 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### A save into its own release saves in place, and every save replaces a file in one rename
+
+- `save(_:toDirectoryURL:release:)` of `NFKMLXSa2VA`, `NFKMLXFlorence2`, `NFKMLXTrOCR`, and
+  `NFKMLXTableTransformer` saves in place when the directory is the release itself: the new weights replace
+  the release's, and its other files stay. The Sa2VA save deleted a file of the release and then failed. The
+  other three deleted the release's configuration when the directory reached the release through a symbolic
+  link.
+- `NFKMLXQwen3TTS.saveCustomVoice` into the base release itself saves in place, weights first and the
+  configuration last, and it writes nothing when the talker cannot be saved. A directory inside the base
+  fails with `NFKMLXError.checkpointNotWritable`. It was copied into itself until the path grew too long.
+- `NFKMLXMusic3.quantizeRelease(at:to:)` onto its source fails with `NFKMLXError.checkpointNotWritable`. It
+  deleted a file of the release and then failed.
+- Every file a save writes is written whole beside its destination and renamed over it: the weights of
+  `NFKMLXWeights.save`, a rewritten `config.json`, and each copied file. A save that stops part way leaves
+  each file as it was or as the save meant it.
+- A destination that is a symbolic link, as in a Hugging Face cache snapshot, is replaced by the saved file,
+  and the file the link names is left as it is. `NFKMLXWeights.save` failed on such a destination.
+- A release file that is a symbolic link is saved as the file it names. It was saved as the link, which did
+  not resolve from the new directory.
+- The directories are compared by file identity after their symbolic links resolve. The Parakeet and Canary
+  saves use the same comparison.
+
 #### A cache quantization MLX cannot pack fails the request
 
 - A language request whose `NFKMLXGenerationParameterKey.cacheQuantizationBits` is not 2, 3, 4, 5, 6, or 8,

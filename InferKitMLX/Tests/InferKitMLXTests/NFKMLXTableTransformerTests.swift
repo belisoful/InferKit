@@ -314,6 +314,29 @@ final class NFKMLXTableTransformerTrainingTests: XCTestCase {
         return NFKMLXTableTransformerNet(configuration)
     }
 
+    func testASaveIntoTheReleaseItselfReplacesItsWeightsAndConfiguration() throws {
+        try requireMLXRuntime()
+        let manager = FileManager.default
+        let release = manager.temporaryDirectory.appendingPathComponent("tatr-in-place-\(UUID().uuidString)")
+        addTeardownBlock { try? manager.removeItem(at: release) }
+        try manager.createDirectory(at: release, withIntermediateDirectories: true)
+        try Data(#"{"model_type":"table-transformer","num_labels":6}"#.utf8).write(to: release.appendingPathComponent("config.json"))
+        try Data(#"{"size":800}"#.utf8).write(to: release.appendingPathComponent("preprocessor_config.json"))
+        let net = Self.tinyNet()
+
+        try NFKMLXTableTransformer.save(net, toDirectoryURL: release, release: release)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: release.path).sorted(),
+                       ["config.json", "model.safetensors", "preprocessor_config.json"])
+        let data = try Data(contentsOf: release.appendingPathComponent("config.json"))
+        let config = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(config["model_type"] as? String, "table-transformer")
+        XCTAssertEqual(config["num_labels"] as? Int, 2)
+        XCTAssertEqual(config["id2label"] as? [String: String], ["0": "table", "1": "figure"])
+        XCTAssertEqual(try Data(contentsOf: release.appendingPathComponent("preprocessor_config.json")),
+                       Data(#"{"size":800}"#.utf8))
+        XCTAssertNoThrow(try NFKMLXWeights.loadCheckpoint(url: release.appendingPathComponent("model.safetensors")))
+    }
+
     /// Each policy moves what it names and nothing else; the stem, the first stage, and every frozen
     /// batch norm never move, and the loss falls under the reference policy.
     func testEachPolicyMovesWhatItNames() throws {

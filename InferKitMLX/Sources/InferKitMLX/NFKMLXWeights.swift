@@ -417,11 +417,6 @@ public enum NFKMLXWeights {
         let arrays = Dictionary(uniqueKeysWithValues: module.parameters().flattened())
             .merging(extraArrays) { parameter, _ in parameter }
 
-        // A periodic checkpoint overwrites the only copy of the run's progress. Writing in place means
-        // a process killed part way through the write destroys both the new state and the previous
-        // one, which is exactly the suspension this checkpoint exists to survive.
-        let scratch = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(UUID().uuidString).safetensors")
         // A module holding quantized layers records their geometry, so the file cannot be read back
         // into an unquantized structure by mistake. Quantization here is uniform (one bits/groupSize
         // per module), which is what the single metadata entry can say.
@@ -433,17 +428,10 @@ public enum NFKMLXWeights {
             metadata[quantizationKey] = "\(quantized.bits):\(quantized.groupSize)"
                 + (quantized.mode == .affine ? "" : ":\(quantized.mode.rawValue)")
         }
-        try MLX.save(arrays: arrays, metadata: metadata, url: scratch)
-        do {
-            if FileManager.default.fileExists(atPath: url.path) {
-                _ = try FileManager.default.replaceItemAt(url, withItemAt: scratch)
-            } else {
-                try FileManager.default.moveItem(at: scratch, to: url)
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: scratch)
-            throw error
-        }
+        // A periodic checkpoint overwrites the only copy of the run's progress. Writing in place means
+        // a process killed part way through the write destroys both the new state and the previous
+        // one, which is exactly the suspension this checkpoint exists to survive.
+        try NFKMLXSaveDirectory.replacing(url) { try MLX.save(arrays: arrays, metadata: metadata, url: $0) }
     }
 
     /// Receives the module's expected parameter names and the checkpoint's, whenever a load is verified.

@@ -362,6 +362,35 @@ final class NFKMLXTrOCRTrainingTests: XCTestCase {
         }
     }
 
+    func testASaveIntoTheReleaseItselfReplacesItsWeightsAndASaveBesideItCopiesLinkedFiles() throws {
+        try requireMLXRuntime()
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("trocr-save-\(UUID().uuidString)")
+        addTeardownBlock { try? manager.removeItem(at: root) }
+        let release = root.appendingPathComponent("release"), saved = root.appendingPathComponent("tuned")
+        try manager.createDirectory(at: release, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: release.appendingPathComponent("config.json"))
+        try Data("[]".utf8).write(to: root.appendingPathComponent("blob"))
+        try manager.createSymbolicLink(atPath: release.appendingPathComponent("vocab.json").path,
+                                       withDestinationPath: "../blob")
+        let net = Self.tinyNet()
+
+        try NFKMLXTrOCR.save(net, toDirectoryURL: release, release: release)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: release.path).sorted(),
+                       ["config.json", "model.safetensors", "vocab.json"])
+        XCTAssertEqual(try Data(contentsOf: release.appendingPathComponent("config.json")), Data("{}".utf8))
+        let kept = try manager.attributesOfItem(atPath: release.appendingPathComponent("vocab.json").path)[.type]
+        XCTAssertEqual(kept as? FileAttributeType, .typeSymbolicLink, "a file left in place stays as it is")
+        XCTAssertNoThrow(try NFKMLXWeights.loadCheckpoint(url: release.appendingPathComponent("model.safetensors")))
+
+        try NFKMLXTrOCR.save(net, toDirectoryURL: saved, release: release)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: saved.path).sorted(),
+                       ["config.json", "model.safetensors", "vocab.json"])
+        let type = try manager.attributesOfItem(atPath: saved.appendingPathComponent("vocab.json").path)[.type]
+        XCTAssertEqual(type as? FileAttributeType, .typeRegular)
+        XCTAssertEqual(try Data(contentsOf: saved.appendingPathComponent("vocab.json")), Data("[]".utf8))
+    }
+
     /// A run with the decoder's dropout on leaves the network in evaluation mode, so a transcription
     /// after it does not drop.
     func testAFineTuneWithDropoutReturnsTheNetworkToEvaluation() throws {
