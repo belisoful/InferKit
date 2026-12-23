@@ -586,6 +586,10 @@
 		@"no length": @{ @"$nfk": @"buffer", @"index": @0, @"as": @"data" },
 		@"a multi-array longer than its attachment": @{ @"$nfk": @"buffer", @"index": @0, @"as": @"multiArray", @"length": @4096,
 														@"dataType": @(MLMultiArrayDataTypeFloat32), @"shape": @[ @2048 ] },
+		@"a shape whose byte count wraps to its attachment's": @{ @"$nfk": @"buffer", @"index": @0, @"as": @"multiArray", @"length": @4,
+																  @"dataType": @(MLMultiArrayDataTypeFloat32), @"shape": @[ @4611686018427387905 ] },
+		@"an inline shape whose byte count wraps to its bytes": @{ @"$nfk": @"multiArray", @"base64": @"AAAAAA==",
+																   @"dataType": @(MLMultiArrayDataTypeFloat32), @"shape": @[ @4611686018427387905 ] },
 	};
 	[cases enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSDictionary *entry, BOOL *stop) {
 		NSError *failure = nil;
@@ -596,6 +600,70 @@
 	fits[@"height"] = @16;
 	fits[@"planes"] = @[ @{ @"offset": @0, @"bytesPerRow": @256, @"rows": @16 } ];
 	XCTAssertNotNil([decoder valueFromJSONValue:fits key:@"value" error:&error], @"a plane inside the length wraps, %@", error);
+}
+
+- (void)testAFileFormMultiArrayWithoutAShapeArrayFailsCleanly
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	coder.fileDirectoryURL = self.directory;
+	coder.inlineByteLimit = 0;
+	NSError *error = nil;
+	MLMultiArray *array = [[MLMultiArray alloc] initWithShape:@[ @4 ] dataType:MLMultiArrayDataTypeFloat32 error:&error];
+	NSMutableDictionary *entry = [[coder JSONValueForValue:array key:@"value" error:&error] mutableCopy];
+	XCTAssertNotNil(entry[@"path"], @"%@", error);
+	XCTAssertNotNil([coder valueFromJSONValue:entry key:@"value" error:&error], @"%@", error);
+	entry[@"shape"] = @"4";
+	XCTAssertNil([coder valueFromJSONValue:entry key:@"value" error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+}
+
+/*! A 66-byte one-bit BMP whose header declares 8193 × 8193 pixels, one past the limit on each side. */
+- (NSData *)oversizeImage
+{
+	uint8_t bytes[66] = { 'B', 'M', 66 };
+	bytes[10] = 62;
+	bytes[14] = 40;
+	bytes[18] = bytes[22] = 0x01;
+	bytes[19] = bytes[23] = 0x20;
+	bytes[26] = 1;
+	bytes[28] = 1;
+	memset(bytes + 58, 0xFF, 3);
+	return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+}
+
+- (void)testACoderThatHoldsImagesToThePixelLimitRefusesALargerOne
+{
+	NFKPluginAttachmentWriter *writer NS_VALID_UNTIL_END_OF_SCOPE = [[NFKPluginAttachmentWriter alloc] init];
+	NSData *image = [self oversizeImage];
+	NSInteger index = 0;
+	NSError *error = nil;
+	void *region = [writer attachmentRegionOfLength:image.length index:&index error:&error];
+	XCTAssertTrue(region != NULL, @"%@", error);
+	memcpy(region, image.bytes, image.length);
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:self.directory];
+	coder.attachmentSource = [self readerForWriter:writer];
+	coder.holdsImagesToPixelLimit = YES;
+	for (NSString *kind in @[ @"image", @"cgImage" ]) {
+		NSDictionary *inlined = @{ @"$nfk": kind, @"png": [image base64EncodedStringWithOptions:0] };
+		NSDictionary *attached = @{ @"$nfk": @"buffer", @"index": @(index), @"as": kind, @"length": @(image.length) };
+		for (NSDictionary *entry in @[ inlined, attached ]) {
+			error = nil;
+			XCTAssertNil([coder valueFromJSONValue:entry key:@"value" error:&error], @"%@", entry);
+			XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+			XCTAssertTrue([error.localizedDescription containsString:@"8193"], @"the refusal names the declared size: %@", error);
+		}
+	}
+}
+
+- (void)testAnImagePastThePixelLimitDecodesByDefault
+{
+	// ImageIO reads a CGImage's pixels when they are drawn, so this one allocates none.
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	NSDictionary *entry = @{ @"$nfk": @"cgImage", @"png": [[self oversizeImage] base64EncodedStringWithOptions:0] };
+	NSError *error = nil;
+	id image = [coder valueFromJSONValue:entry key:@"value" error:&error];
+	XCTAssertNotNil(image, @"%@", error);
+	XCTAssertEqual(CGImageGetWidth((__bridge CGImageRef)image), 8193u);
 }
 
 - (void)testAMalformedPCMAttachmentFailsCleanly

@@ -7,6 +7,7 @@
 #import "NFKRemoteMediaSupport.h"
 #import "NFKInferenceWireCoding.h"
 #import "NFKServedRequestChecks.h"
+#import "NFKValueFiles.h"
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKImageCoding.h>
 #import <InferKit/NFKAudioAsset.h>
@@ -232,6 +233,9 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 		id reference = part[@"image_url"];
 		id url = [reference isKindOfClass:NSDictionary.class] ? reference[@"url"] : reference;
 		NSData *bytes = NFKServedDataURLBytes(url, NULL);
+		if (bytes != nil && !NFKValueFileImageFitsLimit(bytes, outError)) {
+			return NO;
+		}
 		CVPixelBufferRef buffer = bytes != nil ? [NFKImageCoding pixelBufferWithImageData:bytes] : NULL;
 		if (buffer == NULL) {
 			return [self setError:outError code:kNFKError_InferenceUnsupported
@@ -848,6 +852,9 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 	for (NFKHTTPFormPart *part in parts) {
 		BOOL image = [part.name isEqualToString:@"image"] || [part.name isEqualToString:@"image[]"];
 		if (image || [part.name isEqualToString:@"mask"]) {
+			if (!NFKValueFileImageFitsLimit(part.data, outError)) {
+				return nil;
+			}
 			CVPixelBufferRef buffer = [NFKImageCoding pixelBufferWithImageData:part.data];
 			if (buffer == NULL) {
 				[self setError:outError code:kNFKError_InferenceUnsupported

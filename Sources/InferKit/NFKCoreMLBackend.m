@@ -14,7 +14,8 @@
 #import <CoreVideo/CoreVideo.h>
 #import <Metal/Metal.h>
 
-/*! Maps an IOSurface FourCC pixel format to the Metal format for wrapping it as a texture. */
+/*! Maps an IOSurface FourCC pixel format to the Metal format for wrapping it as a texture, or
+	MTLPixelFormatInvalid for a format with no mapping. */
 static MTLPixelFormat NFKMTLPixelFormatForIOSurface(IOSurfaceRef surface)
 {
 	OSType fourCC = IOSurfaceGetPixelFormat(surface);
@@ -22,7 +23,11 @@ static MTLPixelFormat NFKMTLPixelFormatForIOSurface(IOSurfaceRef surface)
 		case kCVPixelFormatType_64RGBAHalf:		return MTLPixelFormatRGBA16Float;
 		case kCVPixelFormatType_128RGBAFloat:	return MTLPixelFormatRGBA32Float;
 		case kCVPixelFormatType_32BGRA:			return MTLPixelFormatBGRA8Unorm;
-		default:								return MTLPixelFormatRGBA8Unorm;
+		case kCVPixelFormatType_32RGBA:			return MTLPixelFormatRGBA8Unorm;
+		case kCVPixelFormatType_OneComponent8:	return MTLPixelFormatR8Unorm;
+		case kCVPixelFormatType_OneComponent16Half:		return MTLPixelFormatR16Float;
+		case kCVPixelFormatType_OneComponent32Float:	return MTLPixelFormatR32Float;
+		default:								return MTLPixelFormatInvalid;
 	}
 }
 
@@ -106,6 +111,9 @@ static MTLPixelFormat NFKMTLPixelFormatForIOSurface(IOSurfaceRef surface)
 		id value = [request inputForKey:name];
 		if (value == nil) {
 			value = [request parameterForKey:name];
+		}
+		if (value == nil && description.inputDescriptionsByName[name].isOptional) {
+			continue;
 		}
 		if (value == nil) {
 			NSString *reason = [NSString stringWithFormat:@"the model input '%@' is not in the request", name];
@@ -248,6 +256,10 @@ static MTLPixelFormat NFKMTLPixelFormatForIOSurface(IOSurfaceRef surface)
 		case MLFeatureTypeInt64:		return @(feature.int64Value);
 		case MLFeatureTypeString:		return feature.stringValue;
 		case MLFeatureTypeDictionary:	return feature.dictionaryValue;
+		case MLFeatureTypeSequence: {
+			MLSequence *sequence = feature.sequenceValue;
+			return sequence.type == MLFeatureTypeString ? (NSArray *)sequence.stringValues : sequence.int64Values;
+		}
 		default:					return nil;
 	}
 }
@@ -274,6 +286,10 @@ static MTLPixelFormat NFKMTLPixelFormatForIOSurface(IOSurfaceRef surface)
 	if (surface == NULL) {
 		return nil;
 	}
+	MTLPixelFormat pixelFormat = NFKMTLPixelFormatForIOSurface(surface);
+	if (pixelFormat == MTLPixelFormatInvalid) {
+		return nil;
+	}
 	id<MTLDevice> device = _device;
 	BOOL createdDevice = NO;
 	if (device == nil) {
@@ -284,7 +300,7 @@ static MTLPixelFormat NFKMTLPixelFormatForIOSurface(IOSurfaceRef surface)
 		return nil;
 	}
 	MTLTextureDescriptor *descriptor =
-		[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:NFKMTLPixelFormatForIOSurface(surface)
+		[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pixelFormat
 														   width:IOSurfaceGetWidth(surface)
 														  height:IOSurfaceGetHeight(surface)
 													   mipmapped:NO];

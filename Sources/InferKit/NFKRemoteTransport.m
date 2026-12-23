@@ -770,6 +770,18 @@ NFKInferenceResult *NFKResultWithFinishReason(NFKInferenceResult *result, id val
 						   userInfo:@{ NSLocalizedDescriptionKey: reason }];
 }
 
++ (nullable NSData *)JSONDataWithObject:(id)object error:(NSError * _Nullable *)outError
+{
+	NSError *encodeError = nil;
+	NSData *data = [NSJSONSerialization isValidJSONObject:object]
+		? [NSJSONSerialization dataWithJSONObject:object options:0 error:&encodeError] : nil;
+	if (data == nil && outError != NULL) {
+		*outError = encodeError ?: [self errorWithCode:kNFKError_InferenceMissingInput
+												reason:@"an input or a parameter is not JSON-serializable"];
+	}
+	return data;
+}
+
 #pragma mark Pinned sessions
 
 + (NSURLSession *)sessionWithPinnedCertificateSHA256:(NSString *)fingerprint

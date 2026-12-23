@@ -84,6 +84,11 @@
 
 @end
 
+@interface NFKRemoteTranscriptionBackend (NFKBatchSeam)
+- (nullable NSURLRequest *)batchURLRequestForRequest:(NFKInferenceRequest *)request error:(NSError **)outError;
+- (nullable NFKInferenceResult *)batchResultForReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError **)outError;
+@end
+
 @interface NFKRemoteTranscriptionBackendTests : XCTestCase
 @property (nonatomic, strong) StubTranscriptionBackend *backend;
 @end
@@ -557,6 +562,110 @@
 	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded);
 	XCTAssertEqualObjects([job.result outputForKey:NFKOutputText], @"Hello.");
 	XCTAssertTrue([[self formOf:openAI.lastRequest] containsString:@"name=\"stream\"\r\n\r\ntrue"]);
+}
+
+- (void)testAnErrorEventFailsAStreamedTranscriptionWithTheServicesMessage
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] }];
+	NSArray<NSString *> *failures = @[ @"data: {\"error\":{\"message\":\"the model stopped\"}}", @"data: {\"error\":\"the model stopped\"}",
+									   @"data: {\"type\":\"error\",\"message\":\"the model stopped\"}" ];
+	NSDictionary<NSString *, NSString *> *good = @{ @"openai": @"data: {\"type\":\"transcript.text.delta\",\"delta\":\"Hel\"}",
+													@"mistral": @"data: {\"type\":\"transcription.text.delta\",\"delta\":\"Hel\"}",
+													@"meta": @"data: {\"type\":\"transcript\",\"transcript\":\"Hel\"}" };
+	for (NSString *identifier in good) {
+		for (NSString *failure in failures) {
+			StubTranscriptionBackend *stub = [self stubFor:[NFKRemoteProvider providerWithIdentifier:identifier] model:@"m"];
+			stub.streams = YES;
+			stub.stagedLines = @[ good[identifier], failure, good[identifier] ];
+			NFKInferenceJob *job = [stub submitInferenceJobForRequest:request];
+			XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@ %@", identifier, failure);
+			XCTAssertEqualObjects(job.error.localizedDescription, @"the model stopped", @"%@ %@", identifier, failure);
+			XCTAssertEqualObjects(job.partialResult.text, @"Hel", @"an event after the error is not read");
+		}
+	}
+}
+
+- (void)testAStreamEventWhoseErrorReportsNothingIsReadAsUsual
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] }];
+	for (NSString *nothing in @[ @"{}", @"\"\"", @"false", @"null" ]) {
+		StubTranscriptionBackend *openAI = [self stubFor:NFKRemoteProvider.openAI model:@"m"];
+		openAI.streams = YES;
+		NSString *done = [NSString stringWithFormat:@"data: {\"type\":\"transcript.text.done\",\"text\":\"Hello.\",\"error\":%@}", nothing];
+		openAI.stagedLines = @[ done ];
+		NFKInferenceJob *job = [openAI submitInferenceJobForRequest:request];
+		XCTAssertEqualObjects(job.result.text, @"Hello.", @"%@: %@", nothing, job.error);
+	}
+	StubTranscriptionBackend *unworded = [self stubFor:NFKRemoteProvider.openAI model:@"m"];
+	unworded.streams = YES;
+	unworded.stagedLines = @[ @"data: {\"error\":{\"code\":500}}" ];
+	NFKInferenceJob *failed = [unworded submitInferenceJobForRequest:request];
+	XCTAssertEqualObjects(failed.error.localizedDescription, @"the transcription stream reported an error");
+}
+
+- (void)testAnElevenLabsWebhookAcknowledgementIsTheStructuredOutput
+{
+	StubTranscriptionBackend *eleven = [self stubFor:NFKRemoteProvider.elevenLabs model:@"scribe_v2"];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] }
+															   parameters:@{ @"webhook": @"true" }];
+	eleven.stagedData = [@"{\"message\":\"accepted\",\"request_id\":\"r-1\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	NSError *error = nil;
+	NFKInferenceResult *result = [eleven runInferenceForRequest:request error:&error];
+	XCTAssertTrue([[self formOf:eleven.lastRequest] containsString:@"name=\"webhook\"\r\n\r\ntrue"]);
+	NSDictionary *acknowledgement = @{ @"message": @"accepted", @"request_id": @"r-1" };
+	XCTAssertEqualObjects(result.structured, acknowledgement, @"%@", error);
+	XCTAssertNil(result.text);
+
+	for (NSString *body in @[ @"{\"message\":\"accepted\"}", @"{\"request_id\":\"\"}", @"{\"request_id\":7}",
+							  @"{\"request_id\":\"r-1\",\"error\":\"quota exhausted\"}" ]) {
+		eleven.stagedData = [body dataUsingEncoding:NSUTF8StringEncoding];
+		XCTAssertNil([eleven runInferenceForRequest:request error:&error], @"%@", body);
+	}
+	self.backend.stagedData = [@"{\"request_id\":\"r-1\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error], @"only ElevenLabs acknowledges a webhook request");
+}
+
+- (void)testAReplyWithoutATranscriptIsAFailureAndAnEmptyTranscriptIsNot
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] }];
+	NSError *error = nil;
+	self.backend.stagedData = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"the response carries no transcript");
+	XCTAssertNil([self.backend batchResultForReply:@{} request:request error:&error]);
+
+	self.backend.stagedData = [@"{\"error\":{\"message\":\"quota exhausted\"}}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(error.localizedDescription, @"quota exhausted");
+
+	self.backend.stagedData = [@"{\"text\":\"\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:&error].text, @"", @"a silent clip");
+
+	StubTranscriptionBackend *meta = [self stubFor:NFKRemoteProvider.meta model:@"m"];
+	meta.stagedData = [@"{\"sessionId\":\"s\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNil([meta runInferenceForRequest:request error:&error]);
+
+	StubTranscriptionBackend *eleven = [self stubFor:NFKRemoteProvider.elevenLabs model:@"scribe_v2"];
+	eleven.stagedData = [@"{\"transcripts\":[{\"channel_index\":0,\"text\":\"Hi\"}]}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNotNil([[eleven runInferenceForRequest:request error:&error] outputForKey:NFKOutputStructured][@"transcripts"]);
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInput
+{
+	NSError *error = nil;
+	StubTranscriptionBackend *meta = [self stubFor:NFKRemoteProvider.meta model:@"m"];
+	XCTAssertNil([meta runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] }
+																		  parameters:@{ @"threshold": @(NAN) }] error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	XCTAssertNil(meta.lastRequest, @"nothing was sent");
+
+	StubTranscriptionBackend *groq = [self stubFor:NFKRemoteProvider.groq model:@"whisper-large-v3"];
+	NFKAudioAsset *hosted = [NFKAudioAsset audioAssetWithFileURL:[NSURL URLWithString:@"https://example.com/talk.mp3"]];
+	NFKInferenceRequest *batched = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: hosted } parameters:@{ NFKParameterTemperature: @"1e999" }];
+	error = nil;
+	XCTAssertNil([groq batchURLRequestForRequest:batched error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
 }
 
 - (void)testReadinessFollowsTheEndpoint

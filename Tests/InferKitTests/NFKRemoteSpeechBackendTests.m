@@ -275,6 +275,59 @@
 	XCTAssertEqualObjects(audio, [@"abcd" dataUsingEncoding:NSUTF8StringEncoding]);
 }
 
+- (void)testAnErrorEventFailsAStreamedReplyWithTheServicesMessage
+{
+	NSString *audio = [[@"ab" dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+	NSString *good = [NSString stringWithFormat:@"data: {\"type\":\"speech.audio.delta\",\"audio\":\"%@\"}", audio];
+	NSArray<NSString *> *failures = @[ @"data: {\"error\":{\"message\":\"the voice stopped\"}}", @"data: {\"error\":\"the voice stopped\"}",
+									   @"data: {\"type\":\"error\",\"message\":\"the voice stopped\"}" ];
+	for (NFKRemoteProvider *provider in @[ NFKRemoteProvider.openAI, NFKRemoteProvider.mistral, NFKRemoteProvider.modelStudio ]) {
+		NSArray<NSString *> *events = failures;
+		if (provider == NFKRemoteProvider.modelStudio || [provider.identifier isEqualToString:@"modelstudio"]) {
+			events = [failures arrayByAddingObject:@"data: {\"code\":\"Throttling\",\"message\":\"the voice stopped\",\"request_id\":\"r\"}"];
+		}
+		for (NSString *failure in events) {
+			NFKStubSpeechBackend *stub = [self stubFor:provider model:@"m" voice:@"v"];
+			stub.streams = YES;
+			stub.stagedLines = @[ good, @"", failure, @"", good ];
+			NFKInferenceJob *job = [stub submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hi" }]];
+			XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@ %@", provider.identifier, failure);
+			XCTAssertEqualObjects(job.error.localizedDescription, @"the voice stopped", @"%@ %@", provider.identifier, failure);
+		}
+	}
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInputOnEveryStyle
+{
+	NSDictionary *parameters = @{ @"speed": @(NAN), @"when": [NSDate date] };
+	for (NFKRemoteProvider *provider in @[ NFKRemoteProvider.openAI, NFKRemoteProvider.mistral, NFKRemoteProvider.xAI,
+										   NFKRemoteProvider.modelStudio, NFKRemoteProvider.elevenLabs ]) {
+		NFKStubSpeechBackend *stub = [self stubFor:provider model:@"m" voice:@"v"];
+		NSError *error = nil;
+		XCTAssertNil([stub runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hi" } parameters:parameters] error:&error]);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@: %@", provider.identifier, error);
+		XCTAssertNil(stub.lastRequest, @"nothing was sent");
+	}
+	self.backend.streams = YES;
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hi" }
+																								  parameters:parameters]];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, kNFKError_InferenceMissingInput);
+}
+
+- (void)testAnUnreadableReferenceClipIsMissingInputBesideAVoice
+{
+	NFKAudioAsset *absent = [NFKAudioAsset audioAssetWithFileURL:[self.directory URLByAppendingPathComponent:@"absent.wav"]];
+	for (id clip in @[ @"not a clip", absent ]) {
+		NSError *error = nil;
+		NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hi", NFKInputVoiceReference: clip }];
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+		XCTAssertTrue([error.localizedDescription containsString:@"NFKInputVoiceReference"], @"%@", error);
+	}
+	XCTAssertNil(self.backend.lastRequest, @"nothing was sent");
+}
+
 - (void)testVoicesAreListedWhereTheServiceListsThem
 {
 	NFKStubSpeechBackend *xai = [self stubFor:NFKRemoteProvider.xAI model:nil voice:nil];
@@ -438,6 +491,14 @@
 	studio.stagedData = [@"{\"output\":{\"audio\":{\"data\":\"\"}}}" dataUsingEncoding:NSUTF8StringEncoding];
 	XCTAssertNil([studio runInferenceForRequest:request error:&error]);
 	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+
+	for (NSString *encoded in @[ @"abc", @"***" ]) {
+		reply = [NSString stringWithFormat:@"{\"output\":{\"audio\":{\"data\":\"%@\"}}}", encoded];
+		studio.stagedData = [reply dataUsingEncoding:NSUTF8StringEncoding];
+		error = nil;
+		XCTAssertNil([studio runInferenceForRequest:request error:&error]);
+		XCTAssertEqualObjects(error.localizedDescription, @"the audio is not base64");
+	}
 }
 
 // Model Studio's frames may spread one event over several data lines; they join before parsing.
@@ -578,6 +639,25 @@
 	XCTAssertEqualObjects([eleven.requests.lastObject valueForHTTPHeaderField:@"xi-api-key"], @"k");
 	XCTAssertEqualObjects(voices.firstObject.languages, (@[ @"en", @"fr" ]));
 	XCTAssertEqualObjects(voices.lastObject.languages, @[ @"de" ]);
+}
+
+- (void)testAVoiceListingEndsAtANullHasMoreOrARepeatedPage
+{
+	NSError *error = nil;
+	NFKStubSpeechBackend *ended = [self stubFor:NFKRemoteProvider.elevenLabs model:nil voice:nil];
+	ended.stagedData = [@"{\"voices\":[{\"voice_id\":\"a\"}],\"has_more\":null,\"next_page_token\":\"t\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertEqual([ended availableVoicesWithError:&error].count, 1u, @"%@", error);
+
+	NFKStubSpeechBackend *repeating = [self stubFor:NFKRemoteProvider.elevenLabs model:nil voice:nil];
+	__block NSUInteger remaining = 4;
+	repeating.stagedReply = ^NSData *(NSURLRequest *request) {
+		NSString *more = remaining > 0 ? @"true" : @"false";
+		remaining -= remaining > 0 ? 1 : 0;
+		return [[NSString stringWithFormat:@"{\"voices\":[{\"voice_id\":\"a\"}],\"has_more\":%@,\"next_page_token\":\"t\"}", more]
+				dataUsingEncoding:NSUTF8StringEncoding];
+	};
+	XCTAssertEqual([repeating availableVoicesWithError:&error].count, 2u, @"%@", error);
+	XCTAssertEqual(repeating.requests.count, 2u);
 }
 
 @end

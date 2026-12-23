@@ -19,8 +19,8 @@ FOUNDATION_EXPORT NSError *NFKServedInvalidRequest(NSString *reason);
 FOUNDATION_EXPORT BOOL NFKServedIsBoolean(id _Nullable value);
 
 /*! Whether value is of type. A type is boolean, string, number (a finite number that is not a
-	boolean), integer (a number without a fraction), object, array, or null, or several of them
-	joined by |. */
+	boolean), integer (a number without a fraction), count (an integer that is not negative), object,
+	array, or null, or several of them joined by |. */
 FOUNDATION_EXPORT BOOL NFKServedValueIsOfType(id _Nullable value, NSString *type);
 
 /*! The refusal of value, named path in the reason, when it is present and not of type; nil when it

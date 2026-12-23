@@ -152,6 +152,12 @@ NSString *NFKServedFileExtension(NSString * _Nullable extension);
 	whatever the setting. */
 @property (nonatomic, assign) BOOL encodesValueObjectsAsJSON;
 
+/*! Refuses an inline or attached encoded image that declares more pixels than NFKValueFileImagePixelLimit
+	(NFKValueFiles.h) before anything is allocated for it. The server sets it on each coder that decodes a
+	request, whose sender it does not trust. Off by default, so a reply the caller asked for decodes at any
+	size. The file form holds its images to the limit whatever the setting. */
+@property (nonatomic, assign) BOOL holdsImagesToPixelLimit;
+
 /*! The files this coder wrote while decoding, for the caller that owns their lifetime. */
 @property (nonatomic, readonly, copy) NSArray<NSURL *> *temporaryFileURLs;
 

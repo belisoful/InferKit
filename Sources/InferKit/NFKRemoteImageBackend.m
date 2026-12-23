@@ -278,6 +278,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 	NSMutableArray<NSDictionary *> *completed = [NSMutableArray array];
 	__block BOOL finished = NO;
 	__block NSString *eventName = nil;
+	__block NSError *reported = nil;
 	void (^cancel)(void) = [self streamRequest:urlRequest lineHandler:^(NSString *line) {
 		// Meta names each event on an event: line. The type inside the data wins where both are present.
 		if ([line hasPrefix:@"event:"]) {
@@ -286,10 +287,14 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		}
 		NSString *payload = [NFKRemoteTransport SSEDataForLine:line];
 		id event = payload != nil ? [NSJSONSerialization JSONObjectWithData:[payload dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : nil;
-		if (finished || ![event isKindOfClass:NSDictionary.class] || ![event[@"b64_json"] isKindOfClass:NSString.class]) {
+		if (finished || reported != nil || ![event isKindOfClass:NSDictionary.class]) {
 			return;
 		}
 		NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : eventName ?: @"";
+		reported = [self failureInStreamEvent:event type:type];
+		if (reported != nil || ![event[@"b64_json"] isKindOfClass:NSString.class]) {
+			return;
+		}
 		if ([type hasSuffix:@".completed"]) {
 			[completed addObject:@{ @"b64_json": event[@"b64_json"] }];
 			return;
@@ -306,7 +311,7 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 				return;
 			}
 			finished = YES;
-			NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
+			NSError *failure = reported ?: streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
 			NFKInferenceResult *result = failure == nil ? [self resultFromBody:@{ @"data": completed } error:&failure] : nil;
 			if (result != nil) {
 				[job finishWithResult:result];
@@ -317,6 +322,19 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 	}];
 	job.cancellationHandler = cancel;
 	return job;
+}
+
+/*! The failure an event reports, or nil: an error object or string, or a type of error. */
+- (nullable NSError *)failureInStreamEvent:(NSDictionary *)event type:(NSString *)type
+{
+	id error = event[@"error"];
+	BOOL carriesError = [error isKindOfClass:NSDictionary.class] || ([error isKindOfClass:NSString.class] && [error length] > 0);
+	if (!carriesError && ![type isEqualToString:@"error"]) {
+		return nil;
+	}
+	id message = [error isKindOfClass:NSDictionary.class] ? error[@"message"] : [error isKindOfClass:NSString.class] ? error : event[@"message"];
+	return [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure
+									  reason:[message isKindOfClass:NSString.class] ? message : @"the service reported an error during the stream"];
 }
 
 - (BOOL)styleStreams
@@ -507,10 +525,8 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 
 - (nullable NSMutableURLRequest *)JSONRequestToURL:(NSURL *)url fields:(NSDictionary *)fields error:(NSError * _Nullable *)outError
 {
-	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:fields options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:fields error:outError];
 	if (payload == nil) {
-		if (outError != NULL) { *outError = encodeError; }
 		return nil;
 	}
 	NSMutableURLRequest *request = [self requestForURL:url];
@@ -538,7 +554,9 @@ static NFKVideoAsset * _Nullable NFKImageGIFAnimation(NSData *bytes)
 		[body appendData:[@"\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
 	};
 	for (NSString *key in fields) {
-		appendField(key, [fields[key] description]);
+		id value = fields[key];
+		BOOL boolean = [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
+		appendField(key, boolean ? ([value boolValue] ? @"true" : @"false") : [value description]);
 	}
 	NSString *imageField = sources.images.count > 1 ? @"image[]" : @"image";
 	[sources.images enumerateObjectsUsingBlock:^(NSData *png, NSUInteger index, BOOL *stop) {

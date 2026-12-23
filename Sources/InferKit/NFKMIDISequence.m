@@ -11,6 +11,10 @@ static const double NFKMIDIPitchBendTicksPerSemitone = 4096.0;
 static const int32_t NFKMIDIPitchBendMinimum = -8192;
 static const int32_t NFKMIDIPitchBendMaximum = 8191;
 static const uint8_t NFKMIDIPercussionChannel = 9;
+/// The largest variable-length quantity: seven bits in each of four bytes.
+static const uint32_t NFKMIDIVariableLengthMaximum = 0x0FFFFFFF;
+/// The last tick a note starts at, which leaves room for the tick that ends it.
+static const uint32_t NFKMIDITickMaximum = UINT32_MAX - 1;
 
 /// Events sort by tick, then by this order, so a voice is released and its wheel recentered before
 /// anything at the same instant retriggers it.
@@ -301,14 +305,19 @@ static double NFKMIDISecondsAtTick(uint64_t tick, const NFKMIDITempoMap *map)
 - (uint32_t)tickForSeconds:(double)seconds
 {
 	double ticks = seconds * (double)self.ticksPerQuarterNote * self.tempoBPM / 60.0;
-	if (ticks <= 0.0) {
+	if (!isfinite(seconds) || !(ticks > 0.0)) {
 		return 0;
+	}
+	if (ticks >= NFKMIDITickMaximum) {
+		return NFKMIDITickMaximum;
 	}
 	return (uint32_t)llround(ticks);
 }
 
+/*! Appends value as a variable-length quantity, held to the largest one the format has. */
 static void NFKMIDIAppendVariableLength(NSMutableData *data, uint32_t value)
 {
+	value = MIN(value, NFKMIDIVariableLengthMaximum);
 	uint8_t buffer[4];
 	NSUInteger count = 0;
 	buffer[count++] = (uint8_t)(value & 0x7F);
@@ -584,6 +593,7 @@ static void NFKMIDIAppendPitchBend(NSMutableArray<NFKMIDIEvent *> *events, uint3
 	NFKMIDITempoMap tempoMap = NFKMIDITempoMapMake(tempos, division);
 	NSInteger programs[16] = { 0 };
 	NSMutableDictionary<NSNumber *, NSMutableArray<NFKMIDIReadEvent *> *> *sounding = [NSMutableDictionary dictionary];
+	NSMutableDictionary<NSNumber *, NSMutableArray<NFKMIDIReadEvent *> *> *unmatchedEnds = [NSMutableDictionary dictionary];
 	NSMutableDictionary<NSNumber *, NSNumber *> *startPrograms = [NSMutableDictionary dictionary];
 	NSMutableArray<NFKMIDINote *> *notes = [NSMutableArray array];
 	void (^close)(NFKMIDIReadEvent *, uint64_t) = ^(NFKMIDIReadEvent *start, uint64_t endTick) {
@@ -605,9 +615,20 @@ static void NFKMIDIAppendPitchBend(NSMutableArray<NFKMIDIEvent *> *events, uint3
 				programs[event.channel] = event.value;
 				break;
 			case NFKMIDIReadKindNoteOn: {
+				startPrograms[@(event.sequenceIndex)] = @(programs[event.channel]);
+				// Ends sort before starts at one tick, so an end the file writes after this start, in its
+				// track at its tick, has already gone by with no earlier note to end.
+				NSMutableArray<NFKMIDIReadEvent *> *ends = unmatchedEnds[voice];
+				while (ends.count > 0 && (ends[0].tick < event.tick || ends[0].sequenceIndex < event.sequenceIndex)) {
+					[ends removeObjectAtIndex:0];
+				}
+				if (ends.count > 0 && [eventTracks[ends[0].sequenceIndex] isEqual:eventTracks[event.sequenceIndex]]) {
+					[ends removeObjectAtIndex:0];
+					close(event, event.tick);
+					break;
+				}
 				NSMutableArray<NFKMIDIReadEvent *> *open = sounding[voice] ?: [NSMutableArray array];
 				sounding[voice] = open;
-				startPrograms[@(event.sequenceIndex)] = @(programs[event.channel]);
 				[open addObject:event];
 				break;
 			}
@@ -616,7 +637,11 @@ static void NFKMIDIAppendPitchBend(NSMutableArray<NFKMIDIEvent *> *events, uint3
 				if (start != nil) {
 					[sounding[voice] removeObjectAtIndex:0];
 					close(start, event.tick);
+					break;
 				}
+				NSMutableArray<NFKMIDIReadEvent *> *ends = unmatchedEnds[voice] ?: [NSMutableArray array];
+				unmatchedEnds[voice] = ends;
+				[ends addObject:event];
 				break;
 			}
 		}

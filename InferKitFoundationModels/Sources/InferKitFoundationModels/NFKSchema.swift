@@ -87,9 +87,9 @@ enum NFKSchema {
         case "string":
             return try stringSchema(json: json, path: path)
         case "integer":
-            return DynamicGenerationSchema(type: Int.self, guides: integerGuides(json))
+            return DynamicGenerationSchema(type: Int.self, guides: try integerGuides(json, path: path))
         case "number":
-            return DynamicGenerationSchema(type: Double.self, guides: numberGuides(json))
+            return DynamicGenerationSchema(type: Double.self, guides: try numberGuides(json, path: path))
         case "boolean":
             return DynamicGenerationSchema(type: Bool.self)
         case let other:
@@ -159,10 +159,24 @@ enum NFKSchema {
         return DynamicGenerationSchema(type: String.self, guides: guides)
     }
 
-    private static func integerGuides(_ json: [String: Any]) -> [GenerationGuide<Int>] {
-        let minimum = (json["minimum"] as? NSNumber)?.intValue
-        let maximum = (json["maximum"] as? NSNumber)?.intValue
-        switch (minimum, maximum) {
+    private static func integerGuides(_ json: [String: Any], path: String) throws -> [GenerationGuide<Int>] {
+        let bounds = try numericBounds(json, path: path)
+        switch (bounds.minimum?.intValue, bounds.maximum?.intValue) {
+        case let (low?, high?):
+            // A bound outside Int's range converts to an unrelated value.
+            guard low <= high else {
+                throw NFKSchemaError(path: path, reason: "the bounds do not form an integer range")
+            }
+            return [.range(low...high)]
+        case let (low?, nil):   return [.minimum(low)]
+        case let (nil, high?):  return [.maximum(high)]
+        case (nil, nil):        return []
+        }
+    }
+
+    private static func numberGuides(_ json: [String: Any], path: String) throws -> [GenerationGuide<Double>] {
+        let bounds = try numericBounds(json, path: path)
+        switch (bounds.minimum?.doubleValue, bounds.maximum?.doubleValue) {
         case let (low?, high?): return [.range(low...high)]
         case let (low?, nil):   return [.minimum(low)]
         case let (nil, high?):  return [.maximum(high)]
@@ -170,14 +184,16 @@ enum NFKSchema {
         }
     }
 
-    private static func numberGuides(_ json: [String: Any]) -> [GenerationGuide<Double>] {
-        let minimum = (json["minimum"] as? NSNumber)?.doubleValue
-        let maximum = (json["maximum"] as? NSNumber)?.doubleValue
-        switch (minimum, maximum) {
-        case let (low?, high?): return [.range(low...high)]
-        case let (low?, nil):   return [.minimum(low)]
-        case let (nil, high?):  return [.maximum(high)]
-        case (nil, nil):        return []
+    private static func numericBounds(_ json: [String: Any],
+                                      path: String) throws -> (minimum: NSNumber?, maximum: NSNumber?) {
+        let minimum = json["minimum"] as? NSNumber
+        let maximum = json["maximum"] as? NSNumber
+        for bound in [minimum, maximum].compactMap({ $0 }) where !bound.doubleValue.isFinite {
+            throw NFKSchemaError(path: path, reason: "a bound is a finite number")
         }
+        if let minimum, let maximum, minimum.doubleValue > maximum.doubleValue {
+            throw NFKSchemaError(path: path, reason: "minimum exceeds maximum")
+        }
+        return (minimum, maximum)
     }
 }

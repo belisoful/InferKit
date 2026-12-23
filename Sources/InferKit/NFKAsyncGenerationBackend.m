@@ -8,10 +8,30 @@
 #import "NFKInferenceRequest.h"
 #import "NFKInferenceResult.h"
 #import "NFKInferenceKeys.h"
+#import "NFKImageCoding.h"
 #import "NFKVideoAsset.h"
 #import "NFKErrors.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKJobGuard.h"
+#import <objc/runtime.h>
+
+static const void *NFKAsyncFailureKey = &NFKAsyncFailureKey;
+
+@interface NFKAsyncGenerationBackend ()
+/*! Why the request's inputs cannot be submitted, read before anything is sent, or nil. A subclass
+	that leaves out an input it cannot encode names that input here. */
+- (nullable NSError *)inputErrorForRequest:(NFKInferenceRequest *)request;
+/*! The error for an image under key, or in the array under NFKInputImages, that does not convert to a
+	CGImage, or nil. Nothing is encoded, since the submit body encodes each image itself. */
+- (nullable NSError *)errorForImagesUnderKey:(NSString *)key ofRequest:(NFKInferenceRequest *)request;
+/*! Keeps why resultFromStatusResponse:outputModality: returns nil for this response. The failure lives
+	on the response, so jobs running at once on one backend keep their own. */
+- (void)recordFailure:(NSError *)failure forStatusResponse:(NSDictionary *)response;
+- (nullable NSError *)failureForStatusResponse:(NSDictionary *)response;
+/*! The error for a finished output that does not arrive: the host it was fetched from, the HTTP status,
+	and cause as the underlying error. The URL's path and query stay out, since they can be a signature. */
+- (NSError *)errorForOutputAtURL:(NSURL *)url response:(nullable NSHTTPURLResponse *)response cause:(nullable NSError *)cause;
+@end
 
 @implementation NFKAsyncGenerationBackend
 
@@ -65,8 +85,19 @@
 
 - (void)runJob:(NFKInferenceJob *)job forRequest:(NFKInferenceRequest *)request
 {
+	NSError *inputError = [self inputErrorForRequest:request];
+	if (inputError != nil) {
+		[job finishWithError:inputError];
+		return;
+	}
+	NSURLRequest *submitRequest = [self submitRequestForRequest:request];
+	if ([self isJSONRequestWithoutBody:submitRequest]) {
+		[job finishWithError:[NFKRemoteTransport errorWithCode:kNFKError_InferenceMissingInput
+														reason:@"an input or a parameter is not JSON-serializable"]];
+		return;
+	}
 	NSError *error = nil;
-	NSDictionary *submitResponse = [self sendJSONRequest:[self submitRequestForRequest:request] error:&error];
+	NSDictionary *submitResponse = [self sendJSONRequest:submitRequest error:&error];
 	if (submitResponse == nil) {
 		[job finishWithError:error ?: [self errorWithReason:@"submit failed"]];
 		return;
@@ -105,7 +136,8 @@
 			if (result != nil) {
 				[job finishWithResult:result];
 			} else {
-				[job finishWithError:[self errorWithReason:@"the completed job had no usable output"]];
+				[job finishWithError:[self failureForStatusResponse:statusResponse]
+				 ?: [self errorWithReason:@"the completed job had no usable output"]];
 			}
 			return;
 		}
@@ -142,8 +174,36 @@
 	urlRequest.HTTPMethod = @"POST";
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	[self applyAuthorization:urlRequest];
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:[self submitBodyForRequest:request] options:0 error:NULL];
+	urlRequest.HTTPBody = [NFKRemoteTransport JSONDataWithObject:[self submitBodyForRequest:request] error:NULL];
 	return urlRequest;
+}
+
+- (nullable NSError *)inputErrorForRequest:(NFKInferenceRequest *)request
+{
+	return nil;
+}
+
+- (nullable NSError *)errorForImagesUnderKey:(NSString *)key ofRequest:(NFKInferenceRequest *)request
+{
+	id value = [request inputForKey:key];
+	BOOL list = [key isEqualToString:NFKInputImages] && [value isKindOfClass:NSArray.class];
+	for (id image in list ? value : value != nil ? @[ value ] : @[]) {
+		CGImageRef converted = [NFKImageCoding CGImageForImage:image];
+		if (converted == NULL) {
+			NSString *reason = [NSString stringWithFormat:@"an image under %@ is not a CGImage, a BGRA, RGBA, or 8-bit 4:2:0 "
+								@"CVPixelBuffer, or a BGRA/RGBA texture", key];
+			return [NFKRemoteTransport errorWithCode:kNFKError_InferenceMissingInput reason:reason];
+		}
+		CGImageRelease(converted);
+	}
+	return nil;
+}
+
+// A submit request returns no error, so a body that did not encode shows as a JSON request without one.
+- (BOOL)isJSONRequestWithoutBody:(NSURLRequest *)request
+{
+	return [[request valueForHTTPHeaderField:@"Content-Type"] hasPrefix:@"application/json"]
+		&& request.HTTPBody == nil && request.HTTPBodyStream == nil;
 }
 
 - (NSURLRequest *)statusRequestForURL:(NSURL *)url
@@ -208,7 +268,10 @@
 - (BOOL)isFailedStatusResponse:(NSDictionary *)response
 {
 	NSString *status = [response[@"status"] isKindOfClass:NSString.class] ? response[@"status"] : nil;
-	return [status isEqualToString:@"failed"] || [status isEqualToString:@"error"];
+	if (status != nil) {
+		return [@[ @"failed", @"error", @"cancelled", @"canceled", @"expired", @"timed_out" ] containsObject:status];
+	}
+	return NFKRemoteReportsError(response[@"error"]);
 }
 
 - (nullable NSString *)failureReasonFromStatusResponse:(NSDictionary *)response
@@ -283,6 +346,29 @@
 }
 
 #pragma mark Errors
+
+- (void)recordFailure:(NSError *)failure forStatusResponse:(NSDictionary *)response
+{
+	objc_setAssociatedObject(response, NFKAsyncFailureKey, failure, OBJC_ASSOCIATION_RETAIN);
+}
+
+- (nullable NSError *)failureForStatusResponse:(NSDictionary *)response
+{
+	return objc_getAssociatedObject(response, NFKAsyncFailureKey);
+}
+
+- (NSError *)errorForOutputAtURL:(NSURL *)url response:(nullable NSHTTPURLResponse *)response cause:(nullable NSError *)cause
+{
+	BOOL refused = response != nil && (response.statusCode < 200 || response.statusCode >= 300);
+	NSString *detail = refused ? [NSString stringWithFormat:@"HTTP %ld", (long)response.statusCode]
+							   : cause.localizedDescription ?: @"the reply was empty";
+	NSMutableDictionary<NSErrorUserInfoKey, id> *userInfo = [NSMutableDictionary dictionary];
+	userInfo[NSLocalizedDescriptionKey] = [NSString stringWithFormat:@"the finished output could not be fetched from %@: %@",
+										   url.host ?: @"its host", detail];
+	userInfo[NSUnderlyingErrorKey] = cause;
+	userInfo[NFKRemoteErrorStatusCodeKey] = response != nil ? @(response.statusCode) : nil;
+	return [NSError errorWithDomain:NFKInferenceErrorDomain code:kNFKError_InferenceBackendFailure userInfo:userInfo];
+}
 
 - (NSError *)errorWithReason:(NSString *)reason
 {

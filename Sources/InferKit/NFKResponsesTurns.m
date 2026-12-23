@@ -5,6 +5,7 @@
 
 #import "NFKResponsesTurns.h"
 #import "NFKResponsesVideoReader.h"
+#import "NFKRemoteTransportPrivate.h"
 #import <InferKit/NFKInferenceKeys.h>
 
 NSString *NFKResponsesFailureReason(NSDictionary *reply)
@@ -13,7 +14,7 @@ NSString *NFKResponsesFailureReason(NSDictionary *reply)
 	if ([error isKindOfClass:NSDictionary.class] && [error[@"message"] isKindOfClass:NSString.class]) {
 		return error[@"message"];
 	}
-	return [error isKindOfClass:NSString.class] ? error : nil;
+	return [error isKindOfClass:NSString.class] && [error length] > 0 ? error : nil;
 }
 
 /*! Two usage objects added field by field, the details objects inside them included. */
@@ -88,7 +89,7 @@ static NSArray<NSDictionary *> *NFKResponsesOutputItems(NSDictionary * _Nullable
 	if ([reply[@"usage"] isKindOfClass:NSDictionary.class]) {
 		self.usage = NFKResponsesAddedUsage(self.usage, reply[@"usage"]);
 	}
-	if (self.videoReader == nil || ![reply[@"status"] isEqual:@"completed"]) {
+	if (self.videoReader == nil || ![reply[@"status"] isEqual:@"completed"] || NFKRemoteReportsError(reply[@"error"])) {
 		return NO;
 	}
 	NSMutableArray<NSDictionary *> *answers = [NSMutableArray array];
@@ -188,6 +189,12 @@ static NSArray<NSDictionary *> *NFKResponsesOutputItems(NSDictionary * _Nullable
 	NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : @"";
 	NSString *delta = [event[@"delta"] isKindOfClass:NSString.class] ? event[@"delta"] : nil;
 	NSDictionary *response = [event[@"response"] isKindOfClass:NSDictionary.class] ? event[@"response"] : nil;
+	// Read before the type: a service reports an error under any event type.
+	if (NFKRemoteReportsError(event[@"error"]) || [type isEqualToString:@"response.failed"] || [type isEqualToString:@"error"]) {
+		NSString *message = [event[@"message"] isKindOfClass:NSString.class] ? event[@"message"] : nil;
+		self.failure = NFKResponsesFailureReason(event) ?: NFKResponsesFailureReason(response ?: @{}) ?: message ?: @"the stream reported an error";
+		return NO;
+	}
 	if ([type isEqualToString:@"response.output_text.delta"] && delta != nil) {
 		[self.text appendString:delta];
 		return YES;
@@ -198,8 +205,6 @@ static NSArray<NSDictionary *> *NFKResponsesOutputItems(NSDictionary * _Nullable
 	}
 	if ([type isEqualToString:@"response.completed"] || [type isEqualToString:@"response.incomplete"]) {
 		self.reply = response;
-	} else if ([type isEqualToString:@"response.failed"] || [type isEqualToString:@"error"]) {
-		self.failure = NFKResponsesFailureReason(response ?: event) ?: @"the stream reported an error";
 	}
 	return NO;
 }

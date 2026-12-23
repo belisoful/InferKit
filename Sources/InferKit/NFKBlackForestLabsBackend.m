@@ -40,6 +40,15 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 	return statuses;
 }
 
+/*! What the base class shares with its subclasses, implemented in NFKAsyncGenerationBackend.m. */
+@interface NFKAsyncGenerationBackend (NFKSubclassing)
+- (nullable NSError *)inputErrorForRequest:(NFKInferenceRequest *)request;
+- (nullable NSError *)errorForImagesUnderKey:(NSString *)key ofRequest:(NFKInferenceRequest *)request;
+- (void)recordFailure:(NSError *)failure forStatusResponse:(NSDictionary *)response;
+- (nullable NSError *)failureForStatusResponse:(NSDictionary *)response;
+- (NSError *)errorForOutputAtURL:(NSURL *)url response:(nullable NSHTTPURLResponse *)response cause:(nullable NSError *)cause;
+@end
+
 @implementation NFKBlackForestLabsBackend
 
 + (nullable instancetype)backendForProvider:(NFKRemoteProvider *)provider
@@ -101,8 +110,41 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 	[self authorize:urlRequest];
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:[self submitBodyForRequest:request] options:0 error:NULL];
+	urlRequest.HTTPBody = [NFKRemoteTransport JSONDataWithObject:[self submitBodyForRequest:request] error:NULL];
 	return urlRequest;
+}
+
+- (nullable NSError *)inputErrorForRequest:(NFKInferenceRequest *)request
+{
+	for (NSString *key in @[ NFKInputImage, NFKInputMask, NFKInputImages ]) {
+		NSError *error = [self errorForImagesUnderKey:key ofRequest:request];
+		if (error != nil) {
+			return error;
+		}
+	}
+	if ([request inputForKey:NFKInputVideo] != nil && ![self readsVideoOfRequest:request]) {
+		return [NFKRemoteTransport errorWithCode:kNFKError_InferenceMissingInput
+										  reason:@"the clip under NFKInputVideo is not an NFKVideoAsset or a URL that reads"];
+	}
+	return nil;
+}
+
+- (BOOL)readsVideoOfRequest:(NFKInferenceRequest *)request
+{
+	NSURL *url = [self videoURLOfRequest:request];
+	return url != nil && ([self isHostedURL:url] || [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL] != nil);
+}
+
+- (nullable NSURL *)videoURLOfRequest:(NFKInferenceRequest *)request
+{
+	id video = [request inputForKey:NFKInputVideo];
+	return [video isKindOfClass:NFKVideoAsset.class] ? [(NFKVideoAsset *)video fileURL]
+		 : [video isKindOfClass:NSURL.class] ? video : nil;
+}
+
+- (BOOL)isHostedURL:(NSURL *)url
+{
+	return [@[ @"https", @"http" ] containsObject:url.scheme.lowercaseString ?: @""];
 }
 
 - (NSDictionary<NSString *, id> *)submitBodyForRequest:(NFKInferenceRequest *)request
@@ -180,13 +222,11 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 
 - (void)addVideoOf:(NFKInferenceRequest *)request to:(NSMutableDictionary<NSString *, id> *)body
 {
-	id video = [request inputForKey:NFKInputVideo];
-	NSURL *url = [video isKindOfClass:NFKVideoAsset.class] ? [(NFKVideoAsset *)video fileURL]
-			   : [video isKindOfClass:NSURL.class] ? video : nil;
+	NSURL *url = [self videoURLOfRequest:request];
 	if (url == nil) {
 		return;
 	}
-	BOOL hosted = [@[ @"https", @"http" ] containsObject:url.scheme.lowercaseString ?: @""];
+	BOOL hosted = [self isHostedURL:url];
 	NSData *bytes = hosted ? nil : [NSData dataWithContentsOfURL:url];
 	NSString *encoded = [bytes base64EncodedStringWithOptions:0];
 	NSString *reference = hosted ? url.absoluteString : encoded;
@@ -278,7 +318,8 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 
 - (BOOL)isFailedStatusResponse:(NSDictionary *)response
 {
-	return [NFKBlackForestLabsFailedStatuses() containsObject:[self statusInResponse:response] ?: @""];
+	return [NFKBlackForestLabsFailedStatuses() containsObject:[self statusInResponse:response] ?: @""]
+		|| [super isFailedStatusResponse:response];
 }
 
 // The status names the outcome; a moderated job lists its reasons under details.
@@ -311,13 +352,19 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 	if (sampleURL == nil) {
 		return nil;
 	}
-	NSData *bytes = [self fetchSampleAtURL:sampleURL];
+	NSError *failure = nil;
+	NSData *bytes = [self fetchSampleAtURL:sampleURL error:&failure];
 	if (bytes == nil) {
+		[self recordFailure:failure forStatusResponse:response];
 		return nil;
 	}
 	if (self.isVideoModel || outputModality == NFKModalityVideo) {
-		NSURL *fileURL = NFKRemoteWriteMediaFile(bytes, @"flux", @"mp4", self.outputDirectoryURL, NULL);
-		return fileURL != nil ? [NFKInferenceResult resultWithOutputs:@{ NFKOutputVideo: [NFKVideoAsset videoAssetWithFileURL:fileURL] }] : nil;
+		NSURL *fileURL = NFKRemoteWriteMediaFile(bytes, @"flux", @"mp4", self.outputDirectoryURL, &failure);
+		if (fileURL == nil) {
+			[self recordFailure:failure forStatusResponse:response];
+			return nil;
+		}
+		return [NFKInferenceResult resultWithOutputs:@{ NFKOutputVideo: [NFKVideoAsset videoAssetWithFileURL:fileURL] }];
 	}
 	CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:bytes];
 	if (pixelBuffer == NULL) {
@@ -329,14 +376,19 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 }
 
 // The sample sits on a delivery host and is fetched without the key.
-- (nullable NSData *)fetchSampleAtURL:(NSURL *)url
+- (nullable NSData *)fetchSampleAtURL:(NSURL *)url error:(NSError * _Nullable *)outError
 {
 	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
 	request.HTTPMethod = @"GET";
 	request.timeoutInterval = self.timeout;
 	NSHTTPURLResponse *response = nil;
-	NSData *bytes = [self sendRequest:request response:&response error:NULL];
-	if (bytes.length == 0 || [NFKRemoteTransport errorForResponse:response data:bytes] != nil) {
+	NSError *sendError = nil;
+	NSData *bytes = [self sendRequest:request response:&response error:&sendError];
+	NSError *failure = bytes == nil ? sendError : [NFKRemoteTransport errorForResponse:response data:bytes];
+	if (bytes.length == 0 || failure != nil) {
+		if (outError != NULL) {
+			*outError = [self errorForOutputAtURL:url response:response cause:failure];
+		}
 		return nil;
 	}
 	return bytes;

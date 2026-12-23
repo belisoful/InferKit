@@ -22,6 +22,9 @@ enum NFKFoundationModelsFailure {
         if raised.domain == NFKInferenceErrorDomain {
             return raised
         }
+        if error is NFKSchemaError {
+            return coreError(code: NFKInferenceError.error_InferenceUnsupported.rawValue, error: error)
+        }
 
         #if compiler(>=6.4)
         if #available(macOS 27, iOS 27, *), let mapped = modernError(for: error) {

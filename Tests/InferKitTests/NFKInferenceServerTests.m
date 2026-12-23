@@ -447,6 +447,33 @@
 	XCTAssertEqualObjects(seen.lastObject, @"Hello, world");
 }
 
+- (void)testAStreamedChatCarriesTheImagesAndCitationsOfTheWholeReply
+{
+	NFKServedTestBackend *backend = [[NFKServedTestBackend alloc] init];
+	id image = (__bridge_transfer id)[self pixelBufferWidth:4 height:2 format:kCVPixelFormatType_32BGRA];
+	NSDictionary *citation = @{ @"url": @"https://example.com/a", @"title": @"A" };
+	backend.reply = ^NFKInferenceResult *(NFKInferenceRequest *request, NSError **error) {
+		return [NFKInferenceResult resultWithOutputs:@{ NFKOutputImage: image, NFKOutputCitations: @[ citation ] }];
+	};
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"painter": backend }];
+	NSURL *chat = [server.localBaseURL URLByAppendingPathComponent:@"chat/completions"];
+	NSArray *messages = @[ @{ @"role": @"user", @"content": @"draw" } ];
+	NSHTTPURLResponse *response = nil;
+	NSData *whole = [self send:[self postTo:chat JSON:@{ @"messages": messages }] response:&response];
+	NSDictionary *message = [NSJSONSerialization JSONObjectWithData:whole options:0 error:NULL][@"choices"][0][@"message"];
+	XCTAssertEqual([message[@"images"] count], 1u);
+	XCTAssertEqual([message[@"annotations"] count], 1u);
+
+	NSData *streamed = [self send:[self postTo:chat JSON:@{ @"messages": messages, @"stream": @YES }] response:&response];
+	XCTAssertEqual(response.statusCode, 200);
+	NSMutableDictionary *merged = [NSMutableDictionary dictionary];
+	for (NSDictionary *event in [self eventsIn:streamed]) {
+		[merged addEntriesFromDictionary:event[@"choices"][0][@"delta"]];
+	}
+	XCTAssertEqualObjects(merged[@"images"], message[@"images"]);
+	XCTAssertEqualObjects(merged[@"annotations"], message[@"annotations"]);
+}
+
 // Once the first delta is out the status is spent, so a failure after it rides as an error event,
 // and the client reports that error rather than the partial text as an answer.
 - (void)testAStreamThatFailsPartwayFailsTheClientsJob

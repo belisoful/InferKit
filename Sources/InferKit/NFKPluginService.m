@@ -13,6 +13,7 @@
 #import "NFKPluginSignaturePolicy.h"
 #import "NFKInferenceWireCoding.h"
 #import "NFKInferenceTool.h"
+#import "NFKToolLoop.h"
 #import "NFKInferKit.h"
 #import "NFKErrors.h"
 #import "NFKAudioAsset.h"
@@ -821,6 +822,18 @@ static id _Nullable NFKPluginServiceJSONSafe(id _Nullable value)
 			placed[key] = [self value:element placingFilesIn:directory];
 		}];
 		return placed;
+	}
+	if ([value isKindOfClass:NFKToolResult.class]) {
+		NFKToolResult *result = value;
+		return [[NFKToolResult alloc] initWithText:result.text outputs:[self value:result.outputs placingFilesIn:directory]
+										 imagePNGs:result.imagePNGs isError:result.isError];
+	}
+	if ([value isKindOfClass:NFKToolInvocation.class]) {
+		NFKToolInvocation *invocation = value;
+		return [[NFKToolInvocation alloc] initWithCallIdentifier:invocation.callIdentifier toolName:invocation.toolName
+													   arguments:invocation.arguments
+														  result:[self value:invocation.result placingFilesIn:directory]
+												 durationSeconds:invocation.durationSeconds];
 	}
 	return value;
 }

@@ -149,4 +149,53 @@
 	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported);
 }
 
+- (void)testNullScoresAndFlagsReadAsAbsent
+{
+	NSError *error = nil;
+	NFKScriptedRetrievalStore *openAI = [self storeFor:NFKRemoteProvider.openAI];
+	[openAI.replies addObjectsFromArray:@[ @"{\"data\":[{\"file_id\":\"f1\",\"score\":null,\"content\":[]}]}",
+										   @"{\"data\":[{\"id\":\"f1\"}],\"has_more\":null,\"last_id\":\"f1\"}" ]];
+	NSArray<NFKRetrievalMatch *> *matches = [openAI searchStores:@[ @"vs_1" ] query:@"x" limit:1 filter:nil error:&error];
+	XCTAssertEqual(matches.count, 1u, @"%@", error);
+	XCTAssertEqual(matches.firstObject.score, 0.0);
+	XCTAssertEqual([openAI documentsInStore:@"vs_1" error:&error].count, 1u, @"%@", error);
+	XCTAssertEqual(openAI.requests.count, 2u);
+
+	NFKScriptedRetrievalStore *xai = [self storeFor:NFKRemoteProvider.xAI];
+	[xai.replies addObject:@"{\"matches\":[{\"file_id\":\"f1\",\"score\":null}]}"];
+	XCTAssertEqual([xai searchStores:@[ @"c1" ] query:@"x" limit:1 filter:nil error:&error].firstObject.score, 0.0);
+
+	NFKScriptedRetrievalStore *gemini = [self storeFor:NFKRemoteProvider.googleGemini];
+	[gemini.replies addObject:@"{\"name\":\"fileSearchStores/abc/operations/op1\",\"done\":null}"];
+	NFKRetrievalDocument *import = [gemini addFileWithIdentifier:@"files/f1" toStore:@"abc" attributes:nil error:&error];
+	XCTAssertNotNil(import, @"%@", error);
+	XCTAssertNil(import.status);
+}
+
+- (void)testAnAttributeJSONCannotCarryIsMissingInput
+{
+	NFKScriptedRetrievalStore *store = [self storeFor:NFKRemoteProvider.openAI];
+	NSError *error = nil;
+	NSDictionary *attributes = @{ @"added": [NSDate date] };
+	XCTAssertNil([store addFileWithIdentifier:@"file-1" toStore:@"vs_1" attributes:attributes error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(store.requests, @"nothing was sent");
+}
+
+- (void)testAListingWhoseCursorRepeatsEndsWithWhatWasRead
+{
+	NSError *error = nil;
+	NFKScriptedRetrievalStore *openAI = [self storeFor:NFKRemoteProvider.openAI];
+	NSString *page = @"{\"data\":[{\"id\":\"f1\"}],\"has_more\":true,\"last_id\":\"f1\"}";
+	[openAI.replies addObjectsFromArray:@[ page, page, page, page ]];
+	XCTAssertEqual([openAI documentsInStore:@"vs_1" error:&error].count, 2u, @"%@", error);
+	XCTAssertEqual(openAI.requests.count, 2u);
+
+	NFKScriptedRetrievalStore *gemini = [self storeFor:NFKRemoteProvider.googleGemini];
+	page = @"{\"documents\":[{\"name\":\"d1\"}],\"nextPageToken\":\"t\"}";
+	[gemini.replies addObjectsFromArray:@[ page, page, page, page ]];
+	XCTAssertEqual([gemini documentsInStore:@"abc" error:&error].count, 2u, @"%@", error);
+	XCTAssertEqual(gemini.requests.count, 2u);
+}
+
 @end

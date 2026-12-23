@@ -706,6 +706,33 @@
 	XCTAssertEqualObjects([gemini batchesWithError:NULL].firstObject.identifier, @"batches/1");
 }
 
+- (void)testANullPagingFieldEndsTheList
+{
+	NFKStubBatch *openAI = [self batchFor:NFKRemoteProvider.openAI];
+	[openAI.transport stage:@"{\"data\":[{\"id\":\"b1\",\"status\":\"completed\"}],\"has_more\":null,\"last_id\":\"b1\"}"];
+	XCTAssertEqual([openAI batchesWithError:NULL].count, 1u);
+	XCTAssertEqual(openAI.transport.requests.count, 1u);
+
+	NFKStubBatch *mistral = [self batchFor:NFKRemoteProvider.mistral];
+	[mistral.transport stage:@"{\"data\":null,\"batches\":[{\"id\":\"b2\",\"status\":\"SUCCESS\"}],\"total\":5}"];
+	XCTAssertEqual([mistral batchesWithError:NULL].count, 1u);
+	XCTAssertEqual(mistral.transport.requests.count, 1u);
+}
+
+- (void)testAnEntryWithAnEmptyErrorStringIsAFailedRequest
+{
+	NFKStubBatch *batch = [self batchFor:NFKRemoteProvider.mistral];
+	NFKRemoteOCRBackend *backend = [NFKRemoteOCRBackend backendForProvider:NFKRemoteProvider.mistral apiKey:@"k" modelName:@"mistral-ocr-latest"];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputDocument: [NSURL URLWithString:@"https://example.com/paper.pdf"] }];
+	[batch.transport stage:@"{\"id\":\"job\",\"status\":\"SUCCESS\",\"output_file\":\"f\"}"];
+	[batch.transport stage:@"{\"custom_id\":\"r\",\"error\":\"\"}\n"];
+	NSError *error = nil;
+	NFKRemoteBatchResult *result = [batch resultsOfBatchWithIdentifier:@"job" requests:@{ @"r": request } backend:backend error:&error][@"r"];
+	XCTAssertNotNil(result, @"%@", error);
+	XCTAssertNil(result.result);
+	XCTAssertEqualObjects(result.error.localizedDescription, @"the request failed");
+}
+
 - (void)testAFinishedBatchEndsThePolling
 {
 	NFKStubBatch *batch = [self batchFor:NFKRemoteProvider.openAI];

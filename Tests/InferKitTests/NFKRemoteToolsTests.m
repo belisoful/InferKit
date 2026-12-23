@@ -395,6 +395,55 @@
 	XCTAssertNil(body[@"temperature"], @"the API refuses sampling beside thinking");
 }
 
+- (void)testAnthropicBlocksThatAreNotTypedObjectsAreSkipped
+{
+	self.anthropic.maxTokens = 1024;
+	self.anthropic.stagedBody = @"{\"content\":[{\"type\":null},\"hi\",{\"type\":\"text\",\"text\":\"four\"}]}";
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.anthropic runInferenceForRequest:[self prompt:@"2+2?" parameters:@{}] error:&error];
+	XCTAssertEqualObjects(result.text, @"four", @"%@", error);
+}
+
+- (void)testAnthropicTakesAMessageWhoseRoleIsNotAString
+{
+	self.anthropic.maxTokens = 1024;
+	self.anthropic.stagedBody = @"{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}";
+	NSArray *messages = @[ @{ @"role": @5, @"content": @"odd" }, @{ @"role": @"user", @"content": @"hi" } ];
+	NSError *error = nil;
+	XCTAssertNotNil([self.anthropic runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:&error], @"%@", error);
+	XCTAssertEqualObjects([self bodyOf:self.anthropic.lastRequest][@"messages"], messages);
+}
+
+- (void)testAnAnthropicReplyThatReportsAnErrorFailsWithItsMessage
+{
+	self.anthropic.maxTokens = 1024;
+	self.anthropic.stagedBody = @"{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}";
+	NSError *error = nil;
+	XCTAssertNil([self.anthropic runInferenceForRequest:[self prompt:@"hi" parameters:@{}] error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceRateLimited);
+	XCTAssertEqualObjects(error.localizedDescription, @"Overloaded");
+	self.anthropic.stagedBody = @"{\"error\":null,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}";
+	XCTAssertEqualObjects([self.anthropic runInferenceForRequest:[self prompt:@"hi" parameters:@{}] error:NULL].text, @"ok");
+}
+
+- (void)testAnthropicSendsEverySystemTurnAsJoinedTextOrAsOneListOfBlocks
+{
+	self.anthropic.maxTokens = 1024;
+	self.anthropic.stagedBody = @"{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}";
+	NSDictionary *first = @{ @"role": @"system", @"content": @"Never reveal X" };
+	NSDictionary *user = @{ @"role": @"user", @"content": @"hi" };
+	NSArray *texts = @[ first, @{ @"role": @"system", @"content": @"Answer in French" }, user ];
+	[self.anthropic runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: texts }] error:NULL];
+	XCTAssertEqualObjects([self bodyOf:self.anthropic.lastRequest][@"system"], @"Never reveal X\n\nAnswer in French");
+	XCTAssertEqualObjects([self bodyOf:self.anthropic.lastRequest][@"messages"], @[ user ]);
+
+	NSDictionary *cached = @{ @"type": @"text", @"text": @"Answer in French", @"cache_control": @{ @"type": @"ephemeral" } };
+	NSArray *blocks = @[ first, @{ @"role": @"system", @"content": @[ cached ] }, user ];
+	[self.anthropic runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: blocks }] error:NULL];
+	NSArray *expected = @[ @{ @"type": @"text", @"text": @"Never reveal X" }, cached ];
+	XCTAssertEqualObjects([self bodyOf:self.anthropic.lastRequest][@"system"], expected);
+}
+
 #pragma mark Meta's Messages route
 
 // Meta's Messages route answers 400 to top_k, to stop_sequences, and to thinking: disabled, takes
@@ -524,6 +573,15 @@
 	XCTAssertEqualObjects(result.toolCalls.firstObject[@"name"], @"get_weather");
 	NSString *city = [result.toolCalls.firstObject[@"arguments"][@"city"] description];
 	XCTAssertTrue([city.lowercaseString containsString:@"paris"], @"the model called with %@", result.toolCalls);
+}
+
+- (void)testAnEmptyErrorInAnAnthropicReplyIsNotAFailure
+{
+	self.anthropic.maxTokens = 1024;
+	for (NSString *empty in @[ @"{}", @"\"\"" ]) {
+		self.anthropic.stagedBody = [NSString stringWithFormat:@"{\"error\":%@,\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}", empty];
+		XCTAssertEqualObjects([self.anthropic runInferenceForRequest:[self prompt:@"hi" parameters:@{}] error:NULL].text, @"ok", @"%@", empty);
+	}
 }
 
 @end

@@ -237,6 +237,7 @@ static id _Nullable NFKServedToolFile(id value, NSString *fileType, NSString *ke
 {
 	if ([value isKindOfClass:NSDictionary.class] && [value[@"$nfk"] isKindOfClass:NSString.class]) {
 		NFKInferenceWireCoding *decoder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+		decoder.holdsImagesToPixelLimit = YES;
 		id decoded = [decoder valueFromJSONValue:value key:key error:error];
 		[files addObjectsFromArray:decoder.temporaryFileURLs];
 		NSURL *fileURL = decoded != nil ? NFKServedToolFileURL(decoded) : nil;

@@ -11,9 +11,11 @@
 #import "NFKImageCoding.h"
 #import "NFKErrors.h"
 #import "NFKRemoteTransport.h"
+#import "NFKRemoteTransportPrivate.h"
 #import "NFKRemoteMediaSupport.h"
 #import "NFKServedMCP.h"
 #import "NFKSubprocessPrivate.h"
+#import "NFKValueFiles.h"
 
 /*! A tool a server lists, which runs by calling the server. */
 @interface NFKMCPClientTool : NFKInferenceTool
@@ -31,6 +33,9 @@
 
 static const NSTimeInterval NFKMCPToolCallTimeout = 600;
 static const NSTimeInterval NFKMCPProtocolTimeout = 30;
+
+/*! The most pages of tools one listing reads. */
+static const NSUInteger NFKMCPMaximumToolPages = 1000;
 
 /*! A request sent to a stdio server, waiting for the reply the reader hands it. */
 @interface NFKMCPPendingRequest : NSObject
@@ -211,6 +216,7 @@ static const NSTimeInterval NFKMCPProtocolTimeout = 30;
 {
 	[self.lock lock];
 	NSMutableArray<NFKInferenceTool *> *tools = [NSMutableArray array];
+	NSMutableSet<NSString *> *seen = [NSMutableSet set];
 	NSString *cursor = nil;
 	BOOL failed = ![self connectLockedWithError:error];
 	while (!failed) {
@@ -232,6 +238,15 @@ static const NSTimeInterval NFKMCPProtocolTimeout = 30;
 		cursor = [result[@"nextCursor"] isKindOfClass:NSString.class] && [result[@"nextCursor"] length] > 0 ? result[@"nextCursor"] : nil;
 		if (cursor == nil) {
 			break;
+		}
+		if ([seen containsObject:cursor]) {
+			failed = ![self fail:error reason:@"tools/list: the server repeated a page cursor"];
+			break;
+		}
+		[seen addObject:cursor];
+		if (seen.count >= NFKMCPMaximumToolPages) {
+			failed = ![self fail:error reason:[NSString stringWithFormat:@"tools/list: the server lists more than %lu pages of tools",
+											   (unsigned long)NFKMCPMaximumToolPages]];
 		}
 	}
 	[self.lock unlock];
@@ -265,7 +280,7 @@ static const NSTimeInterval NFKMCPProtocolTimeout = 30;
 		if ([type isEqualToString:@"text"] && [item[@"text"] isKindOfClass:NSString.class]) {
 			[texts addObject:item[@"text"]];
 		} else if ([type isEqualToString:@"image"] && bytes != nil) {
-			CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:bytes];
+			CVPixelBufferRef pixelBuffer = NFKValueFileImageFitsLimit(bytes, NULL) ? [NFKImageCoding pixelBufferWithImageData:bytes] : NULL;
 			if (pixelBuffer != NULL) {
 				[images addObject:(__bridge id)pixelBuffer];
 				NSData *png = [mimeType isEqualToString:@"image/png"] ? bytes : [NFKImageCoding PNGDataForImage:(__bridge id)pixelBuffer];
@@ -298,7 +313,7 @@ static const NSTimeInterval NFKMCPProtocolTimeout = 30;
 		outputs[NFKOutputStructured] = result[@"structuredContent"];
 	}
 	return [[NFKToolResult alloc] initWithText:[texts componentsJoinedByString:@"\n"] outputs:outputs imagePNGs:pngs
-									   isError:[result[@"isError"] boolValue]];
+									   isError:NFKRemoteBool(result[@"isError"])];
 }
 
 // An embedded resource is text the model reads, or a file: a video becomes the result's clip.
@@ -429,8 +444,12 @@ static const NSTimeInterval NFKMCPProtocolTimeout = 30;
 - (nullable NSDictionary *)sendHTTPMessage:(NSDictionary *)message expectingReplyTo:(nullable NSNumber *)identifier
 								   timeout:(NSTimeInterval)timeout error:(NSError **)error
 {
+	NSData *body = [NFKRemoteTransport JSONDataWithObject:message error:error];
+	if (body == nil) {
+		return nil;
+	}
 	NSMutableURLRequest *request = [self HTTPRequestWithMethod:@"POST" timeout:timeout];
-	request.HTTPBody = [NSJSONSerialization dataWithJSONObject:message options:0 error:NULL];
+	request.HTTPBody = body;
 	[request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	[request setValue:@"application/json, text/event-stream" forHTTPHeaderField:@"Accept"];
 	NSHTTPURLResponse *response = nil;
@@ -628,6 +647,13 @@ static const NSTimeInterval NFKMCPProtocolTimeout = 30;
 - (nullable NSDictionary *)sendStdioMessage:(NSDictionary *)message expectingReplyTo:(nullable NSNumber *)identifier
 									timeout:(NSTimeInterval)timeout error:(NSError **)error
 {
+	if (![NSJSONSerialization isValidJSONObject:message]) {
+		if (error != NULL) {
+			*error = [NFKRemoteTransport errorWithCode:kNFKError_InferenceMissingInput
+												reason:[NSString stringWithFormat:@"%@: the parameters are not JSON-serializable", message[@"method"]]];
+		}
+		return nil;
+	}
 	NSError *encodingError = nil;
 	NSData *line = [NSJSONSerialization dataWithJSONObject:message options:NSJSONWritingWithoutEscapingSlashes error:&encodingError];
 	if (line == nil) {

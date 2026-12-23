@@ -183,6 +183,111 @@
 	CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
 }
 
+- (void)testAWronglyTypedOptionalFieldReadsAsAbsent
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	NSError *error = nil;
+	NSDictionary *wireNote = @{ @"$nfk": @"midiNote", @"pitch": @60, @"startSeconds": @0, @"endSeconds": @1,
+								@"percussion": NSNull.null, @"pitchBend": @[ @0, NSNull.null ] };
+	NFKMIDINote *note = [coder valueFromJSONValue:wireNote key:@"value" error:&error];
+	XCTAssertEqual(note.pitch, 60, @"%@", error);
+	XCTAssertFalse(note.isPercussion);
+	XCTAssertNil(note.pitchBend);
+
+	NSDictionary *wireBeat = @{ @"$nfk": @"musicBeat", @"timeSeconds": @2.5, @"positionInBar": NSNull.null, @"downbeat": NSNull.null };
+	NFKMusicBeat *beat = [coder valueFromJSONValue:wireBeat key:@"value" error:&error];
+	XCTAssertEqual(beat.timeSeconds, 2.5, @"%@", error);
+	XCTAssertEqual(beat.positionInBar, 0);
+
+	NSDictionary *wireAnswer = @{ @"$nfk": @"decisionAnswer", @"type": @"choice", @"choice": @"spam", @"refused": NSNull.null,
+								  @"probabilities": @{ @"spam": @0.75, @"ham": NSNull.null }, @"legend": @{ @"0": @1 } };
+	NFKDecisionAnswer *answer = [coder valueFromJSONValue:wireAnswer key:@"value" error:&error];
+	XCTAssertEqualObjects(answer.choice, @"spam", @"%@", error);
+	XCTAssertFalse(answer.isRefused);
+	XCTAssertNil(answer.probabilities);
+	XCTAssertNil(answer.legend);
+}
+
+- (void)testAMeshWithANonFinitePositionFailsToEncode
+{
+	float positions[9] = { 0, 0, 0, 1, 0, 0, 0, NAN, 0 };
+	uint32_t indices[3] = { 0, 1, 2 };
+	NSError *error = nil;
+	NFKMeshMaterial *material = [[NFKMeshMaterial alloc] initWithBaseColorTexture:nil normalTexture:nil metallicRoughnessTexture:nil
+																  baseColorFactor:nil metallicFactor:0 roughnessFactor:1 error:&error];
+	NFKMesh *mesh = [[NFKMesh alloc] initWithPositions:[NSData dataWithBytes:positions length:sizeof positions] normals:nil colors:nil
+									textureCoordinates:nil indices:[NSData dataWithBytes:indices length:sizeof indices]
+											  material:material error:&error];
+	XCTAssertNotNil(mesh.material, @"%@", error);
+	NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+	[NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+	[self addTeardownBlock:^{
+		[NSFileManager.defaultManager removeItemAtURL:directory error:NULL];
+	}];
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	coder.encodesValueObjectsAsJSON = YES;
+	XCTAssertNil([coder JSONValueForValue:mesh key:@"mesh" error:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"non-finite position"], @"%@", error);
+
+	error = nil;
+	coder.fileDirectoryURL = directory;
+	XCTAssertNil([coder JSONValueForValue:mesh key:@"mesh" error:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"non-finite position"], @"%@", error);
+	XCTAssertEqual([NSFileManager.defaultManager contentsOfDirectoryAtPath:directory.path error:NULL].count, 0u);
+}
+
+- (void)testANonFiniteDateRoundTrips
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	NSDate *date = [self roundTrip:[NSDate dateWithTimeIntervalSince1970:INFINITY] coder:coder];
+	XCTAssertEqual(date.timeIntervalSince1970, INFINITY);
+}
+
+- (void)testAToolResultsWronglyTypedFieldsNeverRaise
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	NSError *error = nil;
+	NSDictionary *wireResult = @{ @"$nfk": @"toolResult", @"text": @"x", @"isError": NSNull.null };
+	NFKToolResult *result = [coder valueFromJSONValue:wireResult key:@"toolResult" error:&error];
+	XCTAssertEqualObjects(result.text, @"x", @"%@", error);
+	XCTAssertFalse(result.isError);
+
+	NSDictionary *wireInvocation = @{ @"$nfk": @"toolInvocation", @"callIdentifier": @"c1", @"toolName": @"speak",
+									  @"durationSeconds": NSNull.null, @"result": wireResult };
+	NFKToolInvocation *invocation = [coder valueFromJSONValue:wireInvocation key:@"value" error:&error];
+	XCTAssertEqualObjects(invocation.toolName, @"speak", @"%@", error);
+	XCTAssertEqual(invocation.durationSeconds, 0);
+
+	NSDictionary *untexted = @{ @"$nfk": @"toolResult", @"text": NSNull.null };
+	XCTAssertNil([coder valueFromJSONValue:untexted key:@"toolResult" error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+}
+
+- (void)testAnAssetsWronglyTypedDurationReadsAsZero
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	NSError *error = nil;
+	for (id duration in @[ @"3.5", NSNull.null, @{ @"$nfk": @"number", @"value": NSNull.null } ]) {
+		NSDictionary *entry = @{ @"$nfk": @"audio", @"durationSeconds": duration, @"sampleRate": @48000 };
+		NFKAudioAsset *asset = [coder valueFromJSONValue:entry key:@"value" error:&error];
+		XCTAssertEqual(asset.sampleRate, 48000, @"%@", error);
+		XCTAssertEqual(asset.durationSeconds, 0, @"%@", duration);
+	}
+}
+
+- (void)testANonFiniteAssetFigureRoundTrips
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	NFKAudioAsset *audio = [self roundTrip:[NFKAudioAsset audioAssetWithFileURL:nil durationSeconds:NAN sampleRate:48000 channelCount:2] coder:coder];
+	XCTAssertTrue(isnan(audio.durationSeconds));
+	XCTAssertEqual(audio.sampleRate, 48000);
+	NFKVideoAsset *video = [self roundTrip:[NFKVideoAsset videoAssetWithFileURL:nil durationSeconds:INFINITY framesPerSecond:NAN
+																	 dimensions:CGSizeMake(64, 32)] coder:coder];
+	XCTAssertEqual(video.durationSeconds, INFINITY);
+	XCTAssertTrue(isnan(video.framesPerSecond));
+	XCTAssertEqual(video.dimensions.width, 64);
+}
+
 - (void)testAValueObjectMissingARequiredFieldFails
 {
 	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];

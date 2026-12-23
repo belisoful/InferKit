@@ -322,6 +322,25 @@ static NSString * const NFKServedToolTestEngine = @"tool-test-engine";
 	XCTAssertNil(self.builder.backend.lastAudioURL);
 }
 
+- (void)testATaggedImageOfTooManyPixelsIsRefused
+{
+	// A one-bit BMP whose header declares 8193 × 8193 pixels.
+	uint8_t bytes[66] = { 'B', 'M', 66 };
+	bytes[10] = 62;
+	bytes[14] = 40;
+	bytes[18] = bytes[22] = 0x01;
+	bytes[19] = bytes[23] = 0x20;
+	bytes[26] = 1;
+	bytes[28] = 1;
+	memset(bytes + 58, 0xFF, 3);
+	NSString *encoded = [[NSData dataWithBytes:bytes length:sizeof(bytes)] base64EncodedStringWithOptions:0];
+	NSDictionary *image = @{ @"$nfk": @"image", @"png": encoded };
+	NFKBackendTool *tool = [self toolForModelName:@"translator"];
+	NFKToolResult *result = [tool invokeWithArguments:@{ @"prompt": @"Hi", @"targetLanguage": @"fr", @"image": image }];
+	XCTAssertTrue(result.isError);
+	XCTAssertTrue([result.text containsString:@"8193"], @"%@", result.text);
+}
+
 #pragma mark Options
 
 - (void)testAnOptionStatesWhetherItIsRequired

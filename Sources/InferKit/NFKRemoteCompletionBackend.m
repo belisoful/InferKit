@@ -131,11 +131,15 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 	if (![body isKindOfClass:NSDictionary.class]) {
 		return [self failWithCode:kNFKError_InferenceBackendFailure reason:@"the response is not a JSON object" error:outError];
 	}
-	return [self resultFromBody:body];
+	return [self resultFromBody:body error:outError];
 }
 
-- (NFKInferenceResult *)resultFromBody:(NSDictionary *)body
+- (nullable NFKInferenceResult *)resultFromBody:(NSDictionary *)body error:(NSError * _Nullable *)outError
 {
+	NSString *reported = [self errorMessageInBody:body];
+	if (reported != nil) {
+		return [self failWithCode:kNFKError_InferenceBackendFailure reason:reported error:outError];
+	}
 	NSMutableDictionary<NSString *, id> *outputs = [NSMutableDictionary dictionaryWithObject:body forKey:NFKRemoteBackendRawKey];
 	outputs[NFKOutputText] = [self textInBody:body];
 	return [NFKInferenceResult resultWithOutputs:outputs];
@@ -152,6 +156,7 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 	}
 	[job reportProgress:-1.0];
 	NSMutableString *text = [NSMutableString string];
+	__block NSDictionary *lastChunk = nil;
 	__block BOOL finished = NO;
 	void (^cancel)(void) = [self streamRequest:urlRequest lineHandler:^(NSString *line) {
 		NSString *payload = [NFKRemoteTransport SSEDataForLine:line];
@@ -159,7 +164,17 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 			return;
 		}
 		id chunk = [NSJSONSerialization JSONObjectWithData:[payload dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
-		NSString *piece = [chunk isKindOfClass:NSDictionary.class] ? [self textInBody:chunk] : nil;
+		if (![chunk isKindOfClass:NSDictionary.class]) {
+			return;
+		}
+		NSString *reported = [self errorMessageInBody:chunk];
+		if (reported != nil) {
+			finished = YES;
+			[job finishWithError:[NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:reported]];
+			return;
+		}
+		lastChunk = chunk;
+		NSString *piece = [self textInBody:chunk];
 		if (piece.length > 0) {
 			[text appendString:piece];
 			[job reportProgress:-1.0 partialResult:[NFKInferenceResult resultWithOutputs:@{ NFKOutputText: [text copy] }]];
@@ -175,7 +190,10 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 				[job finishWithError:failure];
 				return;
 			}
-			[job finishWithResult:[NFKInferenceResult resultWithOutputs:@{ NFKOutputText: [text copy] }]];
+			// The last chunk carries what the reply closes with: the finish reason, the usage, llama.cpp's timings.
+			NSMutableDictionary<NSString *, id> *outputs = [NSMutableDictionary dictionaryWithObject:[text copy] forKey:NFKOutputText];
+			outputs[NFKRemoteBackendRawKey] = lastChunk;
+			[job finishWithResult:[NFKInferenceResult resultWithOutputs:outputs]];
 		});
 	}];
 	job.cancellationHandler = cancel;
@@ -208,7 +226,7 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 		url = [self.endpointURL URLByAppendingPathComponent:suffixText != nil ? @"infill" : @"completion"];
 	}
 	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
 	if (payload == nil) {
 		if (outError != NULL) { *outError = encodeError; }
 		return nil;
@@ -258,6 +276,19 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 }
 
 #pragma mark Response
+
+/*! The message of the error a body reports, as an object or a string, or nil when it reports none. */
+- (nullable NSString *)errorMessageInBody:(NSDictionary *)body
+{
+	id error = body[@"error"];
+	if (!NFKRemoteReportsError(error)) {
+		return nil;
+	}
+	if ([error isKindOfClass:NSString.class]) {
+		return error;
+	}
+	return [error[@"message"] isKindOfClass:NSString.class] ? error[@"message"] : @"the endpoint reported an error";
+}
 
 // choices[].text (OpenAI style), choices[].message.content or a streamed choices[].delta.content
 // (Mistral), or content (llama.cpp).
@@ -326,7 +357,7 @@ static NSSet<NSString *> *NFKCompletionMappedParameters(void)
 											 request:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
-	return [self resultFromBody:reply];
+	return [self resultFromBody:reply error:outError];
 }
 
 @end

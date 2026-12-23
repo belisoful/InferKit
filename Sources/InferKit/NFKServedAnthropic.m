@@ -8,6 +8,7 @@
 #import "NFKInferenceWireCoding.h"
 #import "NFKInferenceServerPrivate.h"
 #import "NFKServedRequestChecks.h"
+#import "NFKValueFiles.h"
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKInferenceTool.h>
 #import <InferKit/NFKToolMessages.h>
@@ -41,7 +42,7 @@ static NSString *NFKServedAnthropicIdentifier(NSString *prefix)
 /*! The documented fields of a Messages body and their types. */
 static NSDictionary<NSString *, NSString *> *NFKServedAnthropicFields(void)
 {
-	return @{ @"model": @"string", @"messages": @"array", @"system": @"string|array", @"max_tokens": @"integer",
+	return @{ @"model": @"string", @"messages": @"array", @"system": @"string|array", @"max_tokens": @"count",
 			  @"temperature": @"number", @"top_p": @"number", @"top_k": @"integer", @"stop_sequences": @"array",
 			  @"stream": @"boolean", @"tools": @"array", @"tool_choice": @"object", @"thinking": @"object",
 			  @"output_config": @"object", @"metadata": @"object", @"service_tier": @"string", @"mcp_servers": @"array",
@@ -457,6 +458,9 @@ static NSError * _Nullable NFKServedAnthropicBlockTypeError(id block, NSString *
 + (nullable id)imageForSource:(id)source error:(NSError * _Nullable *)outError
 {
 	NSData *bytes = [self bytesOfSource:source error:outError];
+	if (bytes != nil && !NFKValueFileImageFitsLimit(bytes, outError)) {
+		return nil;
+	}
 	CVPixelBufferRef buffer = bytes != nil ? [NFKImageCoding pixelBufferWithImageData:bytes] : NULL;
 	if (buffer == NULL) {
 		if (bytes != nil) {
@@ -470,7 +474,8 @@ static NSError * _Nullable NFKServedAnthropicBlockTypeError(id block, NSString *
 + (nullable NSData *)PNGDataForSource:(id)source error:(NSError * _Nullable *)outError
 {
 	if ([source isKindOfClass:NSDictionary.class] && [source[@"media_type"] isEqual:@"image/png"]) {
-		return [self bytesOfSource:source error:outError];
+		NSData *bytes = [self bytesOfSource:source error:outError];
+		return bytes != nil && NFKValueFileImageFitsLimit(bytes, outError) ? bytes : nil;
 	}
 	id image = [self imageForSource:source error:outError];
 	return image != nil ? [NFKImageCoding PNGDataForImage:image] : nil;

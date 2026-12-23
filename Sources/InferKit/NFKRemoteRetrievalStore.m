@@ -295,7 +295,7 @@ static NSDictionary *NFKRetrievalDictionary(id value)
 			NSDictionary *entry = NFKRetrievalDictionary(match);
 			[matches addObject:[[NFKRetrievalMatch alloc] initWithFileIdentifier:NFKRetrievalString(entry[@"file_id"]) ?: @""
 																		filename:nil
-																		   score:[entry[@"score"] doubleValue]
+																		   score:NFKRemoteNumber(entry[@"score"]).doubleValue
 																			text:NFKRetrievalString(entry[@"chunk_content"]) ?: @""
 																	  attributes:[entry[@"fields"] isKindOfClass:NSDictionary.class] ? entry[@"fields"] : nil
 																			 raw:entry]];
@@ -321,7 +321,7 @@ static NSDictionary *NFKRetrievalDictionary(id value)
 			}
 			[matches addObject:[[NFKRetrievalMatch alloc] initWithFileIdentifier:NFKRetrievalString(entry[@"file_id"]) ?: @""
 																		filename:NFKRetrievalString(entry[@"filename"])
-																		   score:[entry[@"score"] doubleValue]
+																		   score:NFKRemoteNumber(entry[@"score"]).doubleValue
 																			text:[texts componentsJoinedByString:@"\n"]
 																	  attributes:[entry[@"attributes"] isKindOfClass:NSDictionary.class] ? entry[@"attributes"] : nil
 																			 raw:entry]];
@@ -363,8 +363,8 @@ static NSDictionary *NFKRetrievalDictionary(id value)
 		return nil;
 	}
 	NSString *status = NFKRetrievalString(record[@"status"]) ?: NFKRetrievalString(record[@"state"]) ?: NFKRetrievalString(record[@"process_status"]);
-	if (status == nil && record[@"done"] != nil) {
-		status = [record[@"done"] boolValue] ? @"done" : @"pending";
+	if (status == nil && NFKRemoteNumber(record[@"done"]) != nil) {
+		status = NFKRemoteBool(record[@"done"]) ? @"done" : @"pending";
 	}
 	NSString *filename = NFKRetrievalString(metadata[@"name"]) ?: NFKRetrievalString(record[@"displayName"])
 		?: NFKRetrievalString(record[@"filename"]) ?: (self.apiStyle == NFKRemoteRetrievalAPIStyleMistral ? NFKRetrievalString(record[@"name"]) : nil);
@@ -425,10 +425,11 @@ static NSDictionary *NFKRetrievalDictionary(id value)
 }
 
 // Every page of a list: OpenAI's has_more / last_id, Gemini's nextPageToken, xAI's pagination_token,
-// Mistral's page_token.
+// Mistral's page_token. A token seen before ends the reading.
 - (nullable NSArray<NSDictionary *> *)allRecordsAt:(NSURL *)url listKey:(NSString *)listKey management:(BOOL)management error:(NSError * _Nullable *)outError
 {
 	NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
+	NSMutableSet<NSString *> *seen = [NSMutableSet set];
 	NSDictionary<NSString *, NSString *> *query = nil;
 	while (YES) {
 		NSDictionary *page = [self JSONFrom:query != nil ? [self URL:url withQuery:query] : url method:@"GET" body:nil management:management error:outError];
@@ -441,18 +442,16 @@ static NSDictionary *NFKRetrievalDictionary(id value)
 			}
 		}
 		NSString *token = NFKRetrievalString(page[@"nextPageToken"]) ?: NFKRetrievalString(page[@"pagination_token"]) ?: NFKRetrievalString(page[@"next_page_token"]);
-		if (token.length > 0) {
-			NSString *name = self.apiStyle == NFKRemoteRetrievalAPIStyleGemini ? @"pageToken"
-						   : self.apiStyle == NFKRemoteRetrievalAPIStyleXAI ? @"pagination_token" : @"page_token";
-			query = @{ name: token };
-			continue;
+		NSString *last = token.length == 0 && NFKRemoteBool(page[@"has_more"]) ? NFKRetrievalString(page[@"last_id"]) : nil;
+		NSString *cursor = token.length > 0 ? token : last;
+		if (cursor == nil || [seen containsObject:cursor]) {
+			return records;
 		}
-		NSString *last = NFKRetrievalString(page[@"last_id"]);
-		if ([page[@"has_more"] boolValue] && last != nil) {
-			query = @{ @"after": last };
-			continue;
-		}
-		return records;
+		[seen addObject:cursor];
+		NSString *name = token.length == 0 ? @"after"
+					   : self.apiStyle == NFKRemoteRetrievalAPIStyleGemini ? @"pageToken"
+					   : self.apiStyle == NFKRemoteRetrievalAPIStyleXAI ? @"pagination_token" : @"page_token";
+		query = @{ name: cursor };
 	}
 }
 
@@ -480,7 +479,11 @@ static NSDictionary *NFKRetrievalDictionary(id value)
 {
 	NSMutableURLRequest *request = [self requestTo:url method:method management:management];
 	if (body != nil) {
-		request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+		NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+		if (payload == nil) {
+			return nil;
+		}
+		request.HTTPBody = payload;
 		[request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	}
 	return [self JSONForRequest:request error:outError];

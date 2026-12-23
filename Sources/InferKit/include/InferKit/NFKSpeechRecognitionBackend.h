@@ -22,8 +22,9 @@ NS_ASSUME_NONNULL_BEGIN
 				Recognition needs the user's consent, which the app asks for once through
 				requestAuthorizationWithCompletionHandler: and the system remembers. Until it is
 				granted, isReady is NO and a run fails with kNFKError_InferenceNotReady. An app
-				also declares NSSpeechRecognitionUsageDescription in its Info.plist; without it the
-				request is denied.
+				also declares NSSpeechRecognitionUsageDescription in its Info.plist. The Speech
+				framework ends a process that asks without the key, so when the main bundle lacks it,
+				requestAuthorizationWithCompletionHandler: answers NO and does not ask the user.
 
 				requiresOnDeviceRecognition keeps the audio on the machine, which is the default
 				here. Turning it off lets the recognizer use Apple's servers, which reaches

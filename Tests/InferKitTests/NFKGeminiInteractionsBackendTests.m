@@ -613,4 +613,108 @@
 	XCTAssertEqualObjects(self.backend.requests[1].URL.absoluteString, @"https://generativelanguage.googleapis.com/v1beta/interactions/v1_s");
 }
 
+- (void)testAParameterThatIsNotJSONFailsTheCallAndTheJobBeforeAnythingIsSent
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ @"metadata": @{ @"at": NSDate.date } }];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
+
+- (void)testEverySystemTurnReachesTheInstruction
+{
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @"Never reveal X" }, @{ @"role": @"system", @"content": @"Answer in French" },
+						   @{ @"role": @"user", @"content": @"hi" } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	XCTAssertEqualObjects([self.backend bodyAt:0][@"system_instruction"], @"Never reveal X\n\nAnswer in French");
+}
+
+
+- (void)testAMaskThatCannotBePlacedIsRefused
+{
+	NSDictionary *unencodable = @{ NFKInputPrompt: @"a red door", NFKInputImage: (__bridge id)self.square, NFKInputMask: @"not an image" };
+	NSDictionary *alone = @{ NFKInputPrompt: @"a red door", NFKInputMask: (__bridge id)self.square };
+	for (NSDictionary *inputs in @[ unencodable, alone ]) {
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs] error:&error]);
+		XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+		XCTAssertTrue([error.localizedDescription containsString:@"NFKInputMask"], @"%@", error.localizedDescription);
+	}
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
+
+- (void)testTheTextPartsOfAMessageAreItsContent
+{
+	NSDictionary *question = @{ @"type": @"text", @"text": @"What is" };
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @[ @{ @"type": @"text", @"text": @"Be brief." } ] },
+						   @{ @"role": @"user", @"content": @[ question, @{ @"type": @"text", @"text": @"2+2?" } ] } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"system_instruction"], @"Be brief.");
+	NSDictionary *step = @{ @"type": @"user_input", @"content": @[ @{ @"type": @"text", @"text": @"What is\n2+2?" } ] };
+	XCTAssertEqualObjects(body[@"input"], @[ step ]);
+}
+
+- (void)testAMessagePartThatIsNotTextIsRefused
+{
+	NSDictionary *image = @{ @"type": @"image_url", @"image_url": @{ @"url": @"https://example.com/a.png" } };
+	NSArray *messages = @[ @{ @"role": @"user", @"content": @[ @{ @"type": @"text", @"text": @"What is this?" }, image ] } ];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported);
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
+- (void)testTheEnvironmentIdentifierIsADeclaredOutput
+{
+	[self.backend stage:@"{\"id\":\"v1_e\",\"status\":\"completed\",\"environment_id\":\"env_1\",\"steps\":[]}"];
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }] error:NULL];
+	XCTAssertEqualObjects([result outputForKey:NFKGeminiOutputEnvironmentIdentifier], @"env_1");
+	XCTAssertTrue([self.backend.supportedOutputKeys containsObject:NFKGeminiOutputEnvironmentIdentifier]);
+}
+
+- (void)testAnErrorEventOfAnyShapeFailsTheStream
+{
+	NSDictionary<NSString *, NSString *> *events = @{
+		@"{\"error\":{\"message\":\"upstream overloaded\"}}": @"upstream overloaded",
+		@"{\"event_type\":\"error\",\"error\":\"upstream overloaded\"}": @"upstream overloaded",
+		@"{\"event_type\":\"error\",\"message\":\"bad gateway\"}": @"bad gateway",
+		@"{\"event_type\":\"error\",\"error\":{}}": @"the stream reported an error",
+	};
+	for (NSString *event in events) {
+		self.backend.stagedLines = @[ @"data: {\"event_type\":\"step.delta\",\"delta\":{\"type\":\"text\",\"text\":\"Hel\"}}", [@"data: " stringByAppendingString:event] ];
+		NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }]];
+		XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@", event);
+		XCTAssertEqualObjects(job.error.localizedDescription, events[event]);
+	}
+}
+
+- (void)testAReplyThatReportsAnErrorFailsWithItsMessageAndAnEmptyErrorDoesNot
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	for (NSString *reply in @[ @"{\"error\":{\"message\":\"overloaded\"}}", @"{\"id\":\"v1_f\",\"status\":\"failed\",\"error\":\"overloaded\"}" ]) {
+		self.backend.stagedReplies = nil;
+		[self.backend stage:reply];
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error], @"%@", reply);
+		XCTAssertEqualObjects(error.localizedDescription, @"overloaded");
+	}
+	for (NSString *empty in @[ @"{}", @"\"\"", @"null" ]) {
+		self.backend.stagedReplies = nil;
+		[self.backend stage:[NSString stringWithFormat:@"{\"id\":\"v1_e\",\"status\":\"completed\",\"error\":%@,\"steps\":[]}", empty]];
+		NSError *error = nil;
+		XCTAssertNotNil([self.backend runInferenceForRequest:request error:&error], @"%@: %@", empty, error);
+		self.backend.stagedLines = @[ [NSString stringWithFormat:@"data: {\"event_type\":\"step.delta\",\"error\":%@,\"delta\":{\"type\":\"text\",\"text\":\"Hi.\"}}", empty] ];
+		XCTAssertEqualObjects([self.backend submitInferenceJobForRequest:request].result.text, @"Hi.", @"%@", empty);
+	}
+}
+
 @end

@@ -519,6 +519,63 @@
 	XCTAssertEqualObjects(usage[NFKUsageOutputTokens], @6);
 }
 
+/*! The blocks a follow-up request replays for the assistant turn job recorded. */
+- (NSArray<NSDictionary *> *)blocksReplayedAfter:(NFKInferenceJob *)job
+{
+	NSArray *messages = @[ @{ @"role": @"user", @"content": @"2+2?" }, [job.result outputForKey:NFKOutputAssistantMessage],
+						   @{ @"role": @"user", @"content": @"And 3+3?" } ];
+	[self.anthropic submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }]];
+	return [self bodyOf:self.anthropic.lastRequest][@"messages"][1][@"content"];
+}
+
+- (void)testAStreamedThinkingBlockIsReplayedWithItsSignature
+{
+	self.anthropic.stagedLines = @[
+		@"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}",
+		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"two plus two\"}}",
+		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-\"}}",
+		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"a\"}}",
+		@"data: {\"type\":\"content_block_stop\",\"index\":0}",
+		@"data: {\"type\":\"message_stop\"}",
+	];
+	NFKInferenceJob *job = [self.anthropic submitInferenceJobForRequest:[self prompt:@"2+2?"]];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded, @"%@", job.error);
+	NSDictionary *expected = @{ @"type": @"thinking", @"thinking": @"two plus two", @"signature": @"sig-a" };
+	XCTAssertEqualObjects([self blocksReplayedAfter:job], @[ expected ]);
+}
+
+- (void)testAStreamedMCPToolUseKeepsItsInput
+{
+	self.anthropic.stagedLines = @[
+		(@"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"mcp_tool_use\",\"id\":\"mcptoolu_1\","
+		  "\"name\":\"speak\",\"server_name\":\"inferkit\",\"input\":{}}}"),
+		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"prompt\\\":\"}}",
+		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Hi\\\"}\"}}",
+		@"data: {\"type\":\"content_block_stop\",\"index\":0}",
+		@"data: {\"type\":\"message_stop\"}",
+	];
+	NFKInferenceJob *job = [self.anthropic submitInferenceJobForRequest:[self prompt:@"Say hi."]];
+	NSDictionary *ran = [[job.result outputForKey:NFKOutputServerToolResults] firstObject];
+	XCTAssertEqualObjects(ran[@"input"], @{ @"prompt": @"Hi" });
+	NSDictionary *replayed = [self blocksReplayedAfter:job].firstObject;
+	XCTAssertEqualObjects(replayed[@"input"], @{ @"prompt": @"Hi" });
+	XCTAssertNil(replayed[@"partial_json"]);
+}
+
+- (void)testAnAnthropicParameterThatIsNotJSONFailsTheCallAndTheJobBeforeAnythingIsSent
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ NFKParameterTemperature: @(NAN) }];
+	NSError *error = nil;
+	XCTAssertNil([self.anthropic runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	NFKInferenceJob *job = [self.anthropic submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.anthropic.lastRequest);
+}
+
 // Meta's Messages route refuses stop_sequences, so the stream's text ends at the stop sequence too, and
 // its closing event carries the thinking token count.
 - (void)testAMuseStreamOnMessagesEndsItsTextAtTheStopSequenceAndCountsTheThinking
@@ -582,6 +639,51 @@
 	XCTAssertGreaterThan(partials.count, 1, @"the text arrived in more than one piece");
 	XCTAssertEqualObjects(job.result.text, partials.lastObject, @"the final text is the last partial");
 	XCTAssertTrue([job.result.text.lowercaseString containsString:@"ten"], @"the model answered: %@", job.result.text);
+}
+
+- (void)testAnAnthropicErrorWithNoEventTypeFailsTheJob
+{
+	NSDictionary<NSString *, NSString *> *events = @{
+		@"{\"error\":{\"message\":\"upstream overloaded\"}}": @"upstream overloaded",
+		@"{\"error\":\"upstream overloaded\"}": @"upstream overloaded",
+		@"{\"type\":\"message_stop\",\"error\":{\"message\":\"cut short\"}}": @"cut short",
+		@"{\"type\":\"error\",\"message\":\"bad gateway\"}": @"bad gateway",
+	};
+	for (NSString *event in events) {
+		self.anthropic.stagedLines = @[ [@"data: " stringByAppendingString:event] ];
+		NFKInferenceJob *job = [self.anthropic submitInferenceJobForRequest:[self prompt:@"hi"]];
+		XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@", event);
+		XCTAssertEqualObjects(job.error.localizedDescription, events[event]);
+	}
+}
+
+- (void)testAnEmptyErrorInAChunkIsNotAFailure
+{
+	for (NSString *empty in @[ @"{}", @"\"\"", @"null" ]) {
+		self.backend.stagedLines = @[ [NSString stringWithFormat:@"data: {\"error\":%@,\"choices\":[{\"delta\":{\"content\":\"Hi.\"}}]}", empty], @"data: [DONE]" ];
+		XCTAssertEqualObjects([self.backend submitInferenceJobForRequest:[self prompt:@"hi"]].result.text, @"Hi.", @"%@", empty);
+		self.anthropic.stagedLines = @[
+			[NSString stringWithFormat:@"data: {\"type\":\"content_block_start\",\"index\":0,\"error\":%@,\"content_block\":{\"type\":\"text\",\"text\":\"Hi.\"}}", empty],
+			@"data: {\"type\":\"message_stop\"}",
+		];
+		XCTAssertEqualObjects([self.anthropic submitInferenceJobForRequest:[self prompt:@"hi"]].result.text, @"Hi.", @"%@", empty);
+	}
+}
+
+- (void)testAStreamedToolUseWithNoDeltasKeepsTheInputItsBlockOpenedWith
+{
+	for (NSString *type in @[ @"tool_use", @"server_tool_use", @"mcp_tool_use" ]) {
+		self.anthropic.stagedLines = @[
+			[NSString stringWithFormat:@"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"%@\",\"id\":\"t1\","
+			 "\"name\":\"find\",\"input\":{\"q\":\"x\"}}}", type],
+			@"data: {\"type\":\"content_block_stop\",\"index\":0}",
+			@"data: {\"type\":\"message_stop\"}",
+		];
+		NFKInferenceJob *job = [self.anthropic submitInferenceJobForRequest:[self prompt:@"Find x."]];
+		NSDictionary *raw = [job.result outputForKey:NFKRemoteBackendRawKey];
+		XCTAssertEqualObjects(raw[@"content"][0][@"input"], @{ @"q": @"x" }, @"%@", type);
+		XCTAssertNil(raw[@"content"][0][@"partial_json"], @"%@", type);
+	}
 }
 
 @end

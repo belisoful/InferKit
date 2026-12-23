@@ -7,6 +7,7 @@
 
 #if TARGET_OS_OSX
 
+#import "NFKJobGuard.h"
 #import "NFKPluginChannel.h"
 #import "NFKPluginProcessPrivate.h"
 #import "NFKPluginWire.h"
@@ -84,16 +85,20 @@
 	BOOL sent = [self.process performWithReservation:nil block:^BOOL(NFKPluginConnection *connection, NSError **blockError) {
 		return [connection sendRequest:message descriptors:nil progressHandler:nil
 						  replyHandler:^(NSDictionary<NSString *, id> * _Nullable received, NSArray<NFKPluginDescriptor *> *descriptors, NSError * _Nullable replyError) {
-			NSError *replyFailure = received != nil ? NFKPluginErrorFromReply(received) : replyError;
-			if (replyFailure != nil) {
-				replyHandler(nil, replyFailure);
-				return;
+			NSError *callError = nil;
+			NFKToolResult *decoded = nil;
+			@try {
+				callError = received != nil ? NFKPluginErrorFromReply(received) : replyError;
+				if (callError == nil) {
+					id result = received[@"result"];
+					id value = [result isKindOfClass:NSDictionary.class] ? result[@"toolResult"] : nil;
+					decoded = [self toolResultFromJSONValue:value descriptors:descriptors error:&callError];
+				}
+			} @catch (NSException *exception) {
+				decoded = nil;
+				callError = NFKJobExceptionError(exception);
 			}
-			id result = received[@"result"];
-			id value = [result isKindOfClass:NSDictionary.class] ? result[@"toolResult"] : nil;
-			NSError *decodeError = nil;
-			NFKToolResult *decoded = [self toolResultFromJSONValue:value descriptors:descriptors error:&decodeError];
-			replyHandler(decoded, decodeError);
+			replyHandler(decoded, decoded != nil ? nil : callError);
 		} error:blockError] != 0;
 	} error:&failure];
 	if (!sent) {

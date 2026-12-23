@@ -5,6 +5,7 @@
 
 #import <XCTest/XCTest.h>
 #import <InferKit/NFKMesh.h>
+#import <InferKit/NFKMeshMaterial.h>
 #import <InferKit/NFKInferenceResult.h>
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKModelVocabulary.h>
@@ -93,6 +94,20 @@ static void NFKAssertMeshesClose(XCTestCase *test, NFKMesh *a, NFKMesh *b, float
 	XCTAssertNil(bare.colors);
 	XCTAssertTrue(NFKVectorEqual([bare normalAtIndex:0], NFKMeshVectorMake(0, 0, 0)));
 	XCTAssertTrue(NFKVectorEqual([bare positionAtIndex:99], NFKMeshVectorMake(0, 0, 0)), @"an index past the end reads as zero");
+}
+
+- (void)testAnIndexOfNotFoundReadsAsZero
+{
+	NFKMesh *mesh = self.tetrahedron;
+	// (NSUIntegerMax + 1) * stride wraps to zero.
+	NSUInteger indices[2] = { NSNotFound, NSUIntegerMax };
+	for (NSUInteger i = 0; i < 2; i++) {
+		XCTAssertTrue(NFKVectorEqual([mesh positionAtIndex:indices[i]], NFKMeshVectorMake(0, 0, 0)));
+		XCTAssertTrue(NFKVectorEqual([mesh normalAtIndex:indices[i]], NFKMeshVectorMake(0, 0, 0)));
+		XCTAssertTrue(NFKVectorEqual([mesh colorAtIndex:indices[i]], NFKMeshVectorMake(0, 0, 0)));
+		XCTAssertTrue(NFKUVEqual([mesh textureCoordinateAtIndex:indices[i]], NFKUV(0, 0)));
+		XCTAssertTrue(NFKTriangleEqual([mesh faceAtIndex:indices[i]], NFKTri(0, 0, 0)));
+	}
 }
 
 - (void)testMalformedArraysAreRefused
@@ -242,6 +257,234 @@ static void NFKAssertMeshesClose(XCTestCase *test, NFKMesh *a, NFKMesh *b, float
 	XCTAssertNil([NFKMesh meshWithPLYData:[big subdataWithRange:NSMakeRange(0, big.length - 3)] error:&error], @"a truncated body is refused");
 	XCTAssertEqual(error.code, NSFileReadCorruptFileError);
 	XCTAssertNil([NFKMesh meshWithPLYData:[@"not a ply" dataUsingEncoding:NSASCIIStringEncoding] error:&error]);
+}
+
+- (void)testAPLYListCountPastTheBodyIsRefused
+{
+	NSMutableData *binary = [[@"ply\nformat binary_little_endian 1.0\nelement face 1\n"
+							   "property list uint uint vertex_indices\nend_header\n" dataUsingEncoding:NSASCIIStringEncoding] mutableCopy];
+	uint32_t body[4] = { 0xFFFFFFFF, 0, 1, 2 };
+	[binary appendBytes:body length:sizeof body];
+	NSString *text = @"ply\nformat ascii 1.0\nelement face 1\nproperty list uint uint vertex_indices\nend_header\n100000000 0 1 2\n";
+	NSData *ascii = [text dataUsingEncoding:NSASCIIStringEncoding];
+	for (NSData *file in @[ binary, ascii ]) {
+		NSError *error = nil;
+		XCTAssertNil([NFKMesh meshWithPLYData:file error:&error]);
+		XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain);
+		XCTAssertEqual(error.code, NSFileReadCorruptFileError);
+	}
+}
+
+- (void)testANegativePLYFaceIndexIsRefusedAndANegativeValueInAnotherListIsNot
+{
+	NSString *header = @"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n"
+		"element face 1\nproperty list uchar int vertex_indices\nproperty list uchar float texcoord\nend_header\n"
+		"0 0 0\n1 0 0\n0 1 0\n";
+	NSError *error = nil;
+	NSString *negativeIndex = [header stringByAppendingString:@"3 0 1 -1 0\n"];
+	XCTAssertNil([NFKMesh meshWithPLYData:[negativeIndex dataUsingEncoding:NSASCIIStringEncoding] error:&error]);
+	XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain);
+	XCTAssertEqual(error.code, NSFileReadCorruptFileError);
+
+	NSString *negativeCoordinate = [header stringByAppendingString:@"3 0 1 2 2 -0.5 0.5\n"];
+	NFKMesh *mesh = [NFKMesh meshWithPLYData:[negativeCoordinate dataUsingEncoding:NSASCIIStringEncoding] error:&error];
+	XCTAssertNotNil(mesh, @"%@", error);
+	XCTAssertTrue(NFKTriangleEqual([mesh faceAtIndex:0], NFKTri(0, 1, 2)));
+}
+
+- (void)testAPLYElementCountPastTheBodyIsRefusedAndAnElementWithoutPropertiesIsSkipped
+{
+	NSString *vertices = @"property float x\nproperty float y\nproperty float z\n";
+	NSString *body = @"0 0 0\n1 0 0\n0 1 0\n";
+	NSError *error = nil;
+	NSString *empty = [NSString stringWithFormat:@"ply\nformat ascii 1.0\nelement foo 9000000000000000000\nelement vertex 3\n%@end_header\n%@",
+					   vertices, body];
+	NFKMesh *mesh = [NFKMesh meshWithPLYData:[empty dataUsingEncoding:NSASCIIStringEncoding] error:&error];
+	XCTAssertNotNil(mesh, @"%@", error);
+	XCTAssertEqual(mesh.vertexCount, 3u);
+
+	for (NSString *format in @[ @"ascii", @"binary_little_endian" ]) {
+		NSString *huge = [NSString stringWithFormat:@"ply\nformat %@ 1.0\nelement vertex 9000000000000000000\n%@end_header\n%@",
+						  format, vertices, body];
+		error = nil;
+		XCTAssertNil([NFKMesh meshWithPLYData:[huge dataUsingEncoding:NSASCIIStringEncoding] error:&error], @"%@", format);
+		XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain);
+		XCTAssertEqual(error.code, NSFileReadCorruptFileError);
+	}
+}
+
+/*! The bare triangle's GLB file with its JSON document changed by edit. */
+- (NSData *)triangleGLBWithDocument:(void (^)(NSMutableDictionary *document))edit
+{
+	return [self GLBOfMesh:self.bareTriangle withDocument:edit];
+}
+
+/*! mesh's GLB file with its JSON document changed by edit. */
+- (NSData *)GLBOfMesh:(NFKMesh *)mesh withDocument:(void (^)(NSMutableDictionary *document))edit
+{
+	NSData *glb = mesh.GLBData;
+	uint32_t jsonLength = 0;
+	[glb getBytes:&jsonLength range:NSMakeRange(12, 4)];
+	jsonLength = CFSwapInt32LittleToHost(jsonLength);
+	NSMutableDictionary *document = [NSJSONSerialization JSONObjectWithData:[glb subdataWithRange:NSMakeRange(20, jsonLength)]
+																   options:NSJSONReadingMutableContainers error:NULL];
+	edit(document);
+	NSMutableData *json = [[NSJSONSerialization dataWithJSONObject:document options:0 error:NULL] mutableCopy];
+	while (json.length % 4 != 0) {
+		[json appendBytes:" " length:1];
+	}
+	NSData *binaryChunk = [glb subdataWithRange:NSMakeRange(20 + jsonLength, glb.length - 20 - jsonLength)];
+	uint32_t fileLength = CFSwapInt32HostToLittle((uint32_t)(20 + json.length + binaryChunk.length));
+	uint32_t newLength = CFSwapInt32HostToLittle((uint32_t)json.length);
+	NSMutableData *file = [[glb subdataWithRange:NSMakeRange(0, 20)] mutableCopy];
+	[file replaceBytesInRange:NSMakeRange(8, 4) withBytes:&fileLength];
+	[file replaceBytesInRange:NSMakeRange(12, 4) withBytes:&newLength];
+	[file appendData:json];
+	[file appendData:binaryChunk];
+	return file;
+}
+
+- (void)testMalformedGLBDocumentValuesAreRefused
+{
+	NSError *error = nil;
+	NSData *unchanged = [self triangleGLBWithDocument:^(NSMutableDictionary *document) {}];
+	XCTAssertEqualObjects([NFKMesh meshWithGLBData:unchanged error:&error], self.bareTriangle, @"%@", error);
+
+	NSDictionary<NSString *, void (^)(NSMutableDictionary *)> *edits = @{
+		@"a null buffer view": ^(NSMutableDictionary *document) { document[@"accessors"][0][@"bufferView"] = NSNull.null; },
+		@"a mesh that is a number": ^(NSMutableDictionary *document) { document[@"meshes"] = @[ @1 ]; },
+		@"a primitive that is a number": ^(NSMutableDictionary *document) { document[@"meshes"][0][@"primitives"] = @[ @1 ]; },
+		@"attributes that are an array": ^(NSMutableDictionary *document) { document[@"meshes"][0][@"primitives"][0][@"attributes"] = @[]; },
+		@"a null accessor index": ^(NSMutableDictionary *document) { document[@"meshes"][0][@"primitives"][0][@"indices"] = NSNull.null; },
+		@"a null mode": ^(NSMutableDictionary *document) { document[@"meshes"][0][@"primitives"][0][@"mode"] = NSNull.null; },
+		@"a null normalized flag": ^(NSMutableDictionary *document) { document[@"accessors"][0][@"normalized"] = NSNull.null; },
+		@"a negative view offset": ^(NSMutableDictionary *document) { document[@"bufferViews"][0][@"byteOffset"] = @-8; },
+		@"a negative accessor offset": ^(NSMutableDictionary *document) { document[@"accessors"][0][@"byteOffset"] = @-8; },
+		// (count - 1) * 2^32 is 2^64, which wraps to zero.
+		@"a count whose product wraps": ^(NSMutableDictionary *document) {
+			document[@"accessors"][0][@"count"] = @4294967297;
+			document[@"bufferViews"][0][@"byteStride"] = @4294967296;
+		},
+	};
+	for (NSString *name in edits) {
+		error = nil;
+		XCTAssertNil([NFKMesh meshWithGLBData:[self triangleGLBWithDocument:edits[name]] error:&error], @"%@", name);
+		XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain, @"%@", name);
+		XCTAssertEqual(error.code, NSFileReadCorruptFileError, @"%@", name);
+	}
+}
+
+/*! A GLB file of two primitives that each hold the bare triangle's three vertices, with the second
+	primitive's indices replaced by the bytes of indices, read as componentType. */
+- (NSData *)twoPrimitiveGLBWithSecondIndices:(NSData *)indices componentType:(NSNumber *)componentType
+{
+	float positions[9] = { 0, 0, 0,  1, 0, 0,  0, 1, 0 };
+	uint32_t faces[6] = { 0, 1, 2,  0, 1, 2 };
+	NFKMesh *mesh = [NFKMesh meshWithPositions:[NSData dataWithBytes:positions length:sizeof positions]
+									   indices:[NSData dataWithBytes:faces length:sizeof faces] error:NULL];
+	__block NSUInteger fromEnd = 0;
+	NSMutableData *file = [[self GLBOfMesh:mesh withDocument:^(NSMutableDictionary *document) {
+		NSMutableDictionary *first = document[@"meshes"][0][@"primitives"][0];
+		NSMutableDictionary *firstIndices = document[@"accessors"][[first[@"indices"] unsignedIntegerValue]];
+		firstIndices[@"count"] = @3;
+		NSMutableDictionary *secondIndices = [firstIndices mutableCopy];
+		secondIndices[@"byteOffset"] = @12;
+		secondIndices[@"componentType"] = componentType;
+		[document[@"accessors"] addObject:secondIndices];
+		NSMutableDictionary *second = [first mutableCopy];
+		second[@"indices"] = @([document[@"accessors"] count] - 1);
+		[document[@"meshes"][0][@"primitives"] addObject:second];
+		NSDictionary *view = document[@"bufferViews"][[firstIndices[@"bufferView"] unsignedIntegerValue]];
+		fromEnd = [document[@"buffers"][0][@"byteLength"] unsignedIntegerValue] - [view[@"byteOffset"] unsignedIntegerValue] - 12;
+	}] mutableCopy];
+	[file replaceBytesInRange:NSMakeRange(file.length - fromEnd, indices.length) withBytes:indices.bytes];
+	return file;
+}
+
+- (void)testAGLBIndexOutsideItsOwnPrimitiveIsRefused
+{
+	uint32_t valid[3] = { 2, 1, 0 };
+	NSError *error = nil;
+	NFKMesh *mesh = [NFKMesh meshWithGLBData:[self twoPrimitiveGLBWithSecondIndices:[NSData dataWithBytes:valid length:sizeof valid]
+																	  componentType:@5125] error:&error];
+	XCTAssertEqual(mesh.vertexCount, 6u, @"%@", error);
+	XCTAssertTrue(NFKTriangleEqual([mesh faceAtIndex:0], NFKTri(0, 1, 2)));
+	XCTAssertTrue(NFKTriangleEqual([mesh faceAtIndex:1], NFKTri(5, 4, 3)));
+
+	// Three vertices precede the second primitive, so each wrapped index lands on one of them.
+	uint32_t wrapping[3] = { 0xFFFFFFFF, 1, 0 };
+	int8_t negative[3] = { -1, 1, 0 };
+	NSData *pastTheFirst = [self GLBOfMesh:self.bareTriangle withDocument:^(NSMutableDictionary *document) {
+		NSMutableDictionary *first = document[@"meshes"][0][@"primitives"][0];
+		NSMutableDictionary *shorter = [document[@"accessors"][[first[@"attributes"][@"POSITION"] unsignedIntegerValue]] mutableCopy];
+		shorter[@"count"] = @2;
+		[document[@"accessors"] addObject:shorter];
+		[document[@"meshes"][0][@"primitives"] addObject:@{ @"attributes": [first[@"attributes"] copy], @"indices": first[@"indices"] }];
+		first[@"attributes"] = @{ @"POSITION": @([document[@"accessors"] count] - 1) };
+	}];
+	NSDictionary<NSString *, NSData *> *files = @{
+		@"a 32-bit index that wraps": [self twoPrimitiveGLBWithSecondIndices:[NSData dataWithBytes:wrapping length:sizeof wrapping] componentType:@5125],
+		@"a negative index": [self twoPrimitiveGLBWithSecondIndices:[NSData dataWithBytes:negative length:sizeof negative] componentType:@5120],
+		@"an index into the next primitive": pastTheFirst,
+	};
+	for (NSString *name in files) {
+		error = nil;
+		XCTAssertNil([NFKMesh meshWithGLBData:files[name] error:&error], @"%@", name);
+		XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain, @"%@", name);
+		XCTAssertEqual(error.code, NSFileReadCorruptFileError, @"%@", name);
+	}
+}
+
+- (void)testAGLBAttributeThatDoesNotNumberOnePerPositionIsRefused
+{
+	for (NSString *attribute in @[ @"NORMAL", @"COLOR_0", @"TEXCOORD_0" ]) {
+		NSData *file = [self GLBOfMesh:self.tetrahedron withDocument:^(NSMutableDictionary *document) {
+			NSNumber *accessor = document[@"meshes"][0][@"primitives"][0][@"attributes"][attribute];
+			document[@"accessors"][accessor.unsignedIntegerValue][@"count"] = @3;
+		}];
+		NSError *error = nil;
+		XCTAssertNil([NFKMesh meshWithGLBData:file error:&error], @"%@", attribute);
+		XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain, @"%@", attribute);
+		XCTAssertEqual(error.code, NSFileReadCorruptFileError, @"%@", attribute);
+	}
+}
+
+- (void)testAGLBTextureViewOutsideTheBinaryChunkLeavesTheTextureOut
+{
+	NSArray *offsets = @[ @-8, NSNull.null, @1e18 ];
+	for (id offset in offsets) {
+		NSData *file = [self triangleGLBWithDocument:^(NSMutableDictionary *document) {
+			[document[@"bufferViews"] addObject:@{ @"buffer": @0, @"byteOffset": offset, @"byteLength": @16 }];
+			document[@"images"] = @[ @{ @"bufferView": @([document[@"bufferViews"] count] - 1), @"mimeType": @"image/png" } ];
+			document[@"textures"] = @[ @{ @"source": @0 } ];
+			document[@"materials"] = @[ @{ @"normalTexture": @{ @"index": @0 } } ];
+			document[@"meshes"][0][@"primitives"][0][@"material"] = @0;
+		}];
+		NSError *error = nil;
+		NFKMesh *mesh = [NFKMesh meshWithGLBData:file error:&error];
+		XCTAssertNotNil(mesh, @"%@", error);
+		XCTAssertNotNil(mesh.material);
+		XCTAssertNil(mesh.material.normalTexture, @"byteOffset %@", offset);
+	}
+}
+
+- (void)testAGLBFileOfANonFinitePositionIsRefused
+{
+	float values[2] = { INFINITY, NAN };
+	for (NSUInteger i = 0; i < 2; i++) {
+		// The bounds of these positions are finite when the value is NaN.
+		float positions[9] = { 0, 0, 0,  1, values[i], 0,  0, 1, 0 };
+		NFKMesh *mesh = [NFKMesh meshWithPositions:[NSData dataWithBytes:positions length:sizeof positions] indices:[NSData data] error:NULL];
+		XCTAssertNotNil(mesh);
+		XCTAssertEqual(mesh.GLBData.length, 0u);
+		NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"glb"];
+		NSURL *url = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:name];
+		NSError *error = nil;
+		XCTAssertFalse([mesh writeToURL:url error:&error]);
+		XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+		XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+		XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:url.path]);
+	}
 }
 
 - (void)testGLBRoundTripAndLayout

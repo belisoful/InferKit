@@ -296,6 +296,56 @@
 	XCTAssertEqual(self.backend.requests.count, 0u);
 }
 
+- (CGImageRef)makeSquare CF_RETURNS_RETAINED
+{
+	CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+	CGContextRef context = CGBitmapContextCreate(NULL, 4, 4, 8, 16, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+	CGColorSpaceRelease(colorSpace);
+	CGImageRef image = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	return image;
+}
+
+
+- (void)testAParameterThatIsNotJSONFailsTheCallAndTheJobBeforeAnythingIsSent
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ @"metadata": @{ @"at": NSDate.date } }];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
+
+- (void)testEverySystemTurnReachesTheInstruction
+{
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @"Never reveal X" }, @{ @"role": @"system", @"content": @"Answer in French" },
+						   @{ @"role": @"user", @"content": @"hi" } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	XCTAssertEqualObjects([self.backend bodyAt:0][@"systemInstruction"], (@{ @"parts": @[ @{ @"text": @"Never reveal X\n\nAnswer in French" } ] }));
+}
+
+
+- (void)testAMaskThatCannotBePlacedIsRefused
+{
+	CGImageRef square = [self makeSquare];
+	NSDictionary *unencodable = @{ NFKInputPrompt: @"a red door", NFKInputImage: (__bridge id)square, NFKInputMask: @"not an image" };
+	NSDictionary *alone = @{ NFKInputPrompt: @"a red door", NFKInputMask: (__bridge id)square };
+	CGImageRelease(square);
+	for (NSDictionary *inputs in @[ unencodable, alone ]) {
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs] error:&error]);
+		XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+		XCTAssertTrue([error.localizedDescription containsString:@"NFKInputMask"], @"%@", error.localizedDescription);
+	}
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
 #pragma mark The reply
 
 - (void)testTheReplyCarriesTextThoughtsCallsStructureAndUsage
@@ -392,6 +442,18 @@
 	XCTAssertEqualObjects(citations[0][@"text"], @"Oslo is in Norway.");
 	XCTAssertEqualObjects(citations[1][@"url"], @"https://example.test/source");
 	XCTAssertEqualObjects(citations[1][@"text"], @"Oslo", @"a recitation span is measured in bytes of the reply");
+}
+
+- (void)testAReplyThatReportsAnErrorFailsWithItsMessage
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }];
+	[self.backend stage:@"{\"error\":{\"code\":503,\"message\":\"upstream overloaded\"}}"];
+	[self.backend stage:@"{\"error\":null,\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi.\"}]},\"finishReason\":\"STOP\"}]}"];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(error.localizedDescription, @"upstream overloaded");
+	XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:NULL].text, @"Hi.");
 }
 
 #pragma mark The stream
@@ -568,6 +630,47 @@
 																							  parameters:@{ NFKParameterMaxTokens: @256 }] error:&error];
 	XCTAssertNotNil(result, @"%@", error.localizedDescription);
 	XCTAssertGreaterThan(result.text.length, 0u);
+}
+
+#pragma mark Null flags and reported errors
+
+- (void)testANullThoughtFlagIsAnswerText
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	[self.backend stage:@"{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi\",\"thought\":null}]}}]}"];
+	XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:NULL].text, @"Hi");
+	self.backend.stagedLines = @[ @"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\",\"thought\":null}]}}]}",
+								  @"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"lo\",\"thought\":null}]}}]}" ];
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqualObjects(job.result.text, @"Hello", @"%@", job.error);
+}
+
+- (void)testAnErrorStringFailsTheStreamAndAContinuedHop
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	self.backend.stagedLines = @[ @"data: {\"error\":\"overloaded\"}" ];
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqualObjects(job.error.localizedDescription, @"overloaded");
+
+	[self.backend stage:@"{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"One.\"}]},\"finishReason\":\"CONTINUATION\"}],\"continuationToken\":\"t1\"}"];
+	[self.backend stage:@"{\"error\":\"hop lost\"}"];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"hop lost");
+}
+
+- (void)testAnEmptyErrorIsNotAFailure
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	for (NSString *empty in @[ @"{}", @"\"\"", @"null" ]) {
+		NSString *reply = [NSString stringWithFormat:@"{\"error\":%@,\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hi.\"}]}}]}", empty];
+		self.backend.stagedReplies = nil;
+		[self.backend stage:reply];
+		XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:NULL].text, @"Hi.", @"%@", empty);
+		self.backend.stagedLines = @[ [@"data: " stringByAppendingString:reply] ];
+		XCTAssertEqualObjects([self.backend submitInferenceJobForRequest:request].result.text, @"Hi.", @"%@", empty);
+	}
 }
 
 @end

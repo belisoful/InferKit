@@ -4,6 +4,7 @@
 //
 
 #import "NFKServedLive.h"
+#import "NFKServedRequestChecks.h"
 #import "NFKInferenceServerPrivate.h"
 #import "NFKInferenceWireCoding.h"
 #import "NFKImageCoding.h"
@@ -43,6 +44,22 @@ static NSData *NFKServedLiveFramed(NSDictionary *header, NSData *payload)
 
 #pragma mark - Buffers in
 
+/*! Whether a buffer entry is an object that names its key and format as strings and whose sizes, rates,
+	and offsets are numbers where present. */
+static BOOL NFKServedLiveBufferIsTyped(id buffer)
+{
+	if (![buffer isKindOfClass:NSDictionary.class] || ![buffer[@"key"] isKindOfClass:NSString.class]
+		|| ![buffer[@"format"] isKindOfClass:NSString.class]) {
+		return NO;
+	}
+	for (NSString *field in @[ @"offset", @"length", @"width", @"height", @"bytesPerRow", @"chromaBytesPerRow", @"sampleRate", @"channels" ]) {
+		if (buffer[field] != nil && ![buffer[field] isKindOfClass:NSNumber.class]) {
+			return NO;
+		}
+	}
+	return YES;
+}
+
 /*! A pixel buffer of the format, copied row by row from bytes. */
 static CVPixelBufferRef _Nullable NFKServedLivePixelBuffer(NSDictionary *buffer, NSData *bytes, NSError **error) CF_RETURNS_RETAINED
 {
@@ -53,10 +70,13 @@ static CVPixelBufferRef _Nullable NFKServedLivePixelBuffer(NSDictionary *buffer,
 	OSType pixelFormat = bgra ? kCVPixelFormatType_32BGRA
 		: [format isEqualToString:@"nv12"] ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
 	NSInteger chromaRowBytes = buffer[@"chromaBytesPerRow"] != nil ? [buffer[@"chromaBytesPerRow"] integerValue] : rowBytes;
-	NSInteger minimumRow = bgra ? width * 4 : width;
-	NSInteger planeBytes = rowBytes * height + (bgra ? 0 : chromaRowBytes * ((height + 1) / 2));
-	if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || rowBytes < minimumRow
-		|| (!bgra && chromaRowBytes < ((width + 1) / 2) * 2) || (NSInteger)bytes.length < planeBytes) {
+	BOOL sized = width > 0 && height > 0 && width <= 16384 && height <= 16384;
+	NSInteger minimumRow = sized ? (bgra ? width * 4 : width) : 0;
+	NSInteger chromaRows = sized && !bgra ? (height + 1) / 2 : 0;
+	NSInteger lumaBytes = 0, chromaBytes = 0, planeBytes = 0;
+	if (!sized || rowBytes < minimumRow || (!bgra && chromaRowBytes < ((width + 1) / 2) * 2)
+		|| __builtin_mul_overflow(rowBytes, height, &lumaBytes) || __builtin_mul_overflow(chromaRowBytes, chromaRows, &chromaBytes)
+		|| __builtin_add_overflow(lumaBytes, chromaBytes, &planeBytes) || (NSInteger)bytes.length < planeBytes) {
 		if (error != NULL) {
 			*error = NFKServedLiveError(kNFKError_InferenceMissingInput,
 										[NSString stringWithFormat:@"the %@ buffer's size, rows, or bytes do not agree", format]);
@@ -97,15 +117,18 @@ static AVAudioPCMBuffer * _Nullable NFKServedLivePCMBuffer(NSDictionary *buffer,
 	double sampleRate = [buffer[@"sampleRate"] doubleValue];
 	NSInteger channels = [buffer[@"channels"] integerValue];
 	NSUInteger sampleBytes = floats ? 4 : 2;
-	if (!(sampleRate > 0) || channels <= 0 || channels > 64 || bytes.length % (sampleBytes * (NSUInteger)channels) != 0) {
+	BOOL sized = sampleRate > 0 && isfinite(sampleRate) && channels > 0 && channels <= 64;
+	NSUInteger frameBytes = sized ? sampleBytes * (NSUInteger)channels : 1;
+	// AVAudioFormat has no common format of more than two channels without a channel layout, and answers nil.
+	AVAudioFormat *format = sized ? [[AVAudioFormat alloc] initWithCommonFormat:floats ? AVAudioPCMFormatFloat32 : AVAudioPCMFormatInt16
+																	 sampleRate:sampleRate channels:(AVAudioChannelCount)channels interleaved:YES] : nil;
+	if (format == nil || bytes.length % frameBytes != 0 || bytes.length / frameBytes > UINT32_MAX) {
 		if (error != NULL) {
 			*error = NFKServedLiveError(kNFKError_InferenceMissingInput, @"the PCM buffer's rate, channels, or bytes do not agree");
 		}
 		return nil;
 	}
-	AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:floats ? AVAudioPCMFormatFloat32 : AVAudioPCMFormatInt16
-															 sampleRate:sampleRate channels:(AVAudioChannelCount)channels interleaved:YES];
-	AVAudioFrameCount frames = (AVAudioFrameCount)(bytes.length / (sampleBytes * (NSUInteger)channels));
+	AVAudioFrameCount frames = (AVAudioFrameCount)(bytes.length / frameBytes);
 	AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:MAX(frames, 1)];
 	pcm.frameLength = frames;
 	memcpy(floats ? (void *)pcm.floatChannelData[0] : (void *)pcm.int16ChannelData[0], bytes.bytes, bytes.length);
@@ -248,7 +271,7 @@ static NSDictionary * _Nullable NFKServedLiveOutputBuffer(id value, NSString *ke
 		[self sendError:NFKServedLiveError(kNFKError_InferenceMissingInput, @"a message is not a JSON object, or a binary message's header length runs past it") sequence:nil];
 		return;
 	}
-	NSString *type = message[@"type"];
+	NSString *type = [message[@"type"] isKindOfClass:NSString.class] ? message[@"type"] : nil;
 	if ([type isEqualToString:@"start"]) {
 		[self start:message];
 	} else if ([type isEqualToString:@"unit"]) {
@@ -280,9 +303,15 @@ static NSDictionary * _Nullable NFKServedLiveOutputBuffer(id value, NSString *ke
 		[self sendError:error sequence:nil];
 		return;
 	}
+	NFKInferenceRequest *opening = NFKServedRequestWithoutNullContractValues([NFKInferenceRequest requestWithInputs:@{} parameters:parameters]);
+	NSError *typeError = NFKServedContractTypeError(opening.inputs, opening.parameters);
+	if (typeError != nil) {
+		[self sendError:typeError sequence:nil];
+		return;
+	}
 	@synchronized (self) {
 		self.target = target;
-		self.parameters = parameters ?: @{};
+		self.parameters = opening.parameters;
 		self.valueObjectsAsJSON = [valueObjects isEqual:@"json"];
 		self.generation += 1;
 		[self.queue removeAllObjects];
@@ -310,20 +339,21 @@ static NSDictionary * _Nullable NFKServedLiveOutputBuffer(id value, NSString *ke
 		return;
 	}
 	NFKInferenceWireCoding *decoder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	decoder.holdsImagesToPixelLimit = YES;
 	NSError *error = nil;
 	NFKInferenceRequest *decoded = [decoder requestFromJSONObject:@{ @"inputs": inputs, @"parameters": parameters } error:&error];
 	NSMutableDictionary<NSString *, id> *allInputs = [decoded.inputs mutableCopy];
 	BOOL video = NO;
 	for (id buffer in decoded != nil ? buffers : @[]) {
-		NSUInteger offset = [buffer isKindOfClass:NSDictionary.class] ? [buffer[@"offset"] unsignedIntegerValue] : 0;
-		NSUInteger length = [buffer isKindOfClass:NSDictionary.class] ? [buffer[@"length"] unsignedIntegerValue] : 0;
-		NSString *key = [buffer isKindOfClass:NSDictionary.class] ? buffer[@"key"] : nil;
-		NSString *format = [buffer isKindOfClass:NSDictionary.class] ? buffer[@"format"] : nil;
-		if (![key isKindOfClass:NSString.class] || ![format isKindOfClass:NSString.class] || offset > payload.length
-			|| length > payload.length - offset) {
-			error = NFKServedLiveError(kNFKError_InferenceMissingInput, @"a buffer names no key or format, or reaches past the message");
+		BOOL typed = NFKServedLiveBufferIsTyped(buffer);
+		NSUInteger offset = typed ? [buffer[@"offset"] unsignedIntegerValue] : 0;
+		NSUInteger length = typed ? [buffer[@"length"] unsignedIntegerValue] : 0;
+		if (!typed || offset > payload.length || length > payload.length - offset) {
+			error = NFKServedLiveError(kNFKError_InferenceMissingInput,
+									   @"a buffer names no key or format, gives a size that is not a number, or reaches past the message");
 			break;
 		}
+		NSString *key = buffer[@"key"], *format = buffer[@"format"];
 		NSData *bytes = [payload subdataWithRange:NSMakeRange(offset, length)];
 		if ([@[ @"bgra", @"nv12", @"nv12-full" ] containsObject:format]) {
 			CVPixelBufferRef pixels = NFKServedLivePixelBuffer(buffer, bytes, &error);

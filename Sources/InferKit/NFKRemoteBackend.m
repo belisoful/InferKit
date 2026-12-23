@@ -238,7 +238,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 		id chunk = [NSJSONSerialization JSONObjectWithData:[payload dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
 		// A server that fails mid-stream sends an error object in place of a chunk, and the reply so
 		// far is not the answer.
-		if ([chunk isKindOfClass:NSDictionary.class] && [chunk[@"error"] isKindOfClass:NSDictionary.class]) {
+		if ([chunk isKindOfClass:NSDictionary.class] && [self bodyReportsError:chunk]) {
 			state.finished = YES;
 			[job finishWithError:[self errorForStreamedErrorChunk:chunk]];
 			return;
@@ -285,7 +285,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 		return nil;
 	}
 	NSError *encodeError = nil;
-	NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *bodyData = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
 	if (bodyData == nil) {
 		[self propagateError:encodeError to:outError];
 		return nil;
@@ -682,6 +682,10 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 		return nil;
 	}
 	NSDictionary *responseBody = object;
+	if ([self bodyReportsError:responseBody]) {
+		[self propagateError:[self errorForStreamedErrorChunk:responseBody] to:outError];
+		return nil;
+	}
 	NSDictionary *message = nil;
 	NSString *content = nil;
 	NSMutableString *chunkReasoning = [NSMutableString string];
@@ -1085,10 +1089,17 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	}
 }
 
+/*! Whether a reply or a chunk carries an error, as an object or a string. */
+- (BOOL)bodyReportsError:(NSDictionary *)body
+{
+	return NFKRemoteReportsError(body[@"error"]);
+}
+
 - (NSError *)errorForStreamedErrorChunk:(NSDictionary *)chunk
 {
-	NSDictionary *error = chunk[@"error"];
-	NSString *message = [error[@"message"] isKindOfClass:NSString.class] ? error[@"message"] : @"the stream reported an error";
+	NSString *reason = [chunk[@"error"] isKindOfClass:NSString.class] ? chunk[@"error"] : nil;
+	NSDictionary *error = [chunk[@"error"] isKindOfClass:NSDictionary.class] ? chunk[@"error"] : nil;
+	NSString *message = [error[@"message"] isKindOfClass:NSString.class] ? error[@"message"] : reason ?: @"the endpoint reported an error";
 	NSNumber *served = [error[@"inferkit_code"] isKindOfClass:NSNumber.class] && [error[@"inferkit_domain"] isEqual:NFKInferenceErrorDomain]
 		? error[@"inferkit_code"] : nil;
 	NSString *type = [error[@"type"] isKindOfClass:NSString.class] ? error[@"type"] : @"";

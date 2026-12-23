@@ -20,6 +20,7 @@
 #import <InferKit/NFKToolMessages.h>
 #import <InferKit/NFKRemoteFileStore.h>
 #import "NFKJobGuard.h"
+#import "NFKRemoteTransportPrivate.h"
 
 /*! The contract keys this backend translates; every other parameter goes into generation_config. */
 static NSSet<NSString *> *NFKInteractionsMappedParameters(void)
@@ -144,7 +145,8 @@ static double NFKInteractionsSeconds(id offset)
 								  NFKOutputImages, NFKOutputAudio, NFKOutputVideo, NFKOutputWords,
 								  NFKOutputSegments, NFKOutputCitations, NFKOutputToolCalls,
 								  NFKOutputServerToolResults, NFKOutputAssistantMessage,
-								  NFKOutputResponseIdentifier, NFKOutputUsage, NFKRemoteBackendRawKey ]];
+								  NFKOutputResponseIdentifier, NFKGeminiOutputEnvironmentIdentifier,
+								  NFKOutputUsage, NFKRemoteBackendRawKey ]];
 }
 
 - (nullable NFKInferenceResult *)runInferenceForRequest:(NFKInferenceRequest *)request
@@ -205,11 +207,13 @@ static double NFKInteractionsSeconds(id offset)
 		if ([interaction[@"id"] isKindOfClass:NSString.class]) {
 			identifier = interaction[@"id"];
 		}
+		if (NFKRemoteReportsError(event[@"error"]) || [type isEqualToString:@"error"]) {
+			NSString *message = [event[@"message"] isKindOfClass:NSString.class] ? event[@"message"] : nil;
+			streamFailure = [self failureReasonInReply:event] ?: message ?: @"the stream reported an error";
+			return;
+		}
 		if ([type isEqualToString:@"interaction.completed"] && interaction[@"steps"] != nil) {
 			finalInteraction = interaction;
-		} else if ([type isEqualToString:@"error"]) {
-			NSDictionary *detail = [event[@"error"] isKindOfClass:NSDictionary.class] ? event[@"error"] : @{};
-			streamFailure = [detail[@"message"] isKindOfClass:NSString.class] ? detail[@"message"] : @"the stream reported an error";
 		} else if ([type isEqualToString:@"step.delta"]) {
 			NSDictionary *delta = [event[@"delta"] isKindOfClass:NSDictionary.class] ? event[@"delta"] : nil;
 			if ([delta[@"type"] isEqual:@"text"] && [delta[@"text"] isKindOfClass:NSString.class]) {
@@ -277,7 +281,8 @@ static double NFKInteractionsSeconds(id offset)
 }
 
 /*!
-	Polls the interaction until its status is terminal; nil after a cancelled job, with an error otherwise.
+	Polls the interaction until its status is terminal or it reports an error; nil after a cancelled job,
+	with an error otherwise.
 	- backgroundTimeout passing on the uptime clock → the server run is cancelled and the call fails;
 	  the last sleep and poll request are cut to the time left, so the overrun is at most the transport's
 	  retry waits for that one poll
@@ -291,7 +296,7 @@ static double NFKInteractionsSeconds(id offset)
 	NSString *identifier = [interaction[@"id"] isKindOfClass:NSString.class] ? interaction[@"id"] : nil;
 	NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + self.backgroundTimeout;
 	NSUInteger failures = 0;
-	while (!NFKInteractionsIsTerminalStatus(interaction[@"status"])) {
+	while (!NFKInteractionsIsTerminalStatus(interaction[@"status"]) && !NFKRemoteReportsError(interaction[@"error"])) {
 		if (job.status == NFKInferenceJobStatusCancelled) {
 			return nil;
 		}
@@ -351,8 +356,7 @@ static double NFKInteractionsSeconds(id offset)
 	} else {
 		body[@"model"] = self.modelName;
 	}
-	if (![self addInputForRequest:request attachments:attachments to:body]) {
-		[self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt, messages, nor media"];
+	if (![self addInputForRequest:request attachments:attachments to:body error:outError]) {
 		return nil;
 	}
 	[self addConfigurationForRequest:request attachments:attachments to:body];
@@ -364,7 +368,7 @@ static double NFKInteractionsSeconds(id offset)
 		body[@"store"] = body[@"store"] ?: @YES;
 	}
 	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
 	if (payload == nil) {
 		if (outError != NULL) { *outError = encodeError; }
 		return nil;
@@ -397,11 +401,19 @@ static double NFKInteractionsSeconds(id offset)
 // content blocks, the system turn is system_instruction, and the media ride on the last user turn. A
 // tool conversation's calls are function_call steps and their answers function_result steps; an
 // assistant turn this endpoint wrote replays its own steps, whose thought signatures the API checks.
-- (BOOL)addInputForRequest:(NFKInferenceRequest *)request attachments:(NFKRemoteAttachments *)attachments to:(NSMutableDictionary *)body
+- (BOOL)addInputForRequest:(NFKInferenceRequest *)request
+			   attachments:(NFKRemoteAttachments *)attachments
+						to:(NSMutableDictionary *)body
+					 error:(NSError * _Nullable *)outError
 {
+	NSArray<NSDictionary *> *media = [self mediaBlocksFor:attachments request:request error:outError];
+	if (media == nil) {
+		return NO;
+	}
 	NSArray *messages = request.messages;
 	if (messages.count == 0 && attachments.isEmpty) {
 		if (request.prompt.length == 0) {
+			[self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt, messages, nor media"];
 			return NO;
 		}
 		body[@"input"] = request.prompt;
@@ -411,13 +423,21 @@ static double NFKInteractionsSeconds(id offset)
 		messages = @[ @{ @"role": @"user", @"content": request.prompt ?: @"" } ];
 	}
 	NSMutableArray *steps = [NSMutableArray array];
+	NSMutableArray<NSString *> *instructions = [NSMutableArray array];
 	for (NSDictionary *message in messages) {
 		if (![message isKindOfClass:NSDictionary.class]) {
 			continue;
 		}
-		NSString *content = [message[@"content"] isKindOfClass:NSString.class] ? message[@"content"] : nil;
+		if (!NFKMessageIsToolResult(message) && ![self isTextContent:message[@"content"]]) {
+			[self fail:outError code:kNFKError_InferenceUnsupported
+				reason:@"a message's content parts may hold text only; attach media under the request's own input keys"];
+			return NO;
+		}
+		NSString *content = [self textOfMessageContent:message[@"content"]];
 		if ([message[@"role"] isEqual:@"system"]) {
-			body[@"system_instruction"] = content;
+			if (content.length > 0) {
+				[instructions addObject:content];
+			}
 			continue;
 		}
 		if ([self addToolTurn:message conversation:messages to:steps]) {
@@ -428,6 +448,9 @@ static double NFKInteractionsSeconds(id offset)
 			[blocks addObject:@{ @"type": @"text", @"text": content }];
 		}
 		[steps addObject:@{ @"type": [message[@"role"] isEqual:@"assistant"] ? @"model_output" : @"user_input", @"content": blocks }];
+	}
+	if (instructions.count > 0) {
+		body[@"system_instruction"] = [instructions componentsJoinedByString:@"\n\n"];
 	}
 	NSInteger last = -1;
 	for (NSInteger index = (NSInteger)steps.count - 1; index >= 0; index--) {
@@ -441,18 +464,54 @@ static double NFKInteractionsSeconds(id offset)
 		last = (NSInteger)steps.count - 1;
 	}
 	NSMutableArray *blocks = [steps[last][@"content"] mutableCopy];
-	[blocks addObjectsFromArray:[self mediaBlocksFor:attachments request:request]];
+	[blocks addObjectsFromArray:media];
 	steps[last] = @{ @"type": @"user_input", @"content": blocks };
 	body[@"input"] = steps;
 	return YES;
+}
+
+/*! Whether content is anything but a list of parts, or a list whose every part carries text. */
+- (BOOL)isTextContent:(nullable id)content
+{
+	for (NSDictionary *part in [content isKindOfClass:NSArray.class] ? content : @[]) {
+		if (![part isKindOfClass:NSDictionary.class] || ![part[@"text"] isKindOfClass:NSString.class]) {
+			return NO;
+		}
+	}
+	return YES;
+}
+
+/*! A message's text: its string content, or the text of its parts, one to a line. */
+- (NSString *)textOfMessageContent:(nullable id)content
+{
+	if ([content isKindOfClass:NSString.class]) {
+		return content;
+	}
+	NSMutableArray<NSString *> *texts = [NSMutableArray array];
+	for (NSDictionary *part in [content isKindOfClass:NSArray.class] ? content : @[]) {
+		if ([part isKindOfClass:NSDictionary.class] && [part[@"text"] isKindOfClass:NSString.class]) {
+			[texts addObject:part[@"text"]];
+		}
+	}
+	return [texts componentsJoinedByString:@"\n"];
 }
 
 // A "processing" parameter (agentic) rides on each video block: the model then fetches frames,
 // transcripts, or audio from the video as it needs them. A mask under NFKInputMask follows the first
 // image, and the two carry the image_metadata annotations that name them the base and the mask of a
 // hard-masked edit.
-- (NSArray<NSDictionary *> *)mediaBlocksFor:(NFKRemoteAttachments *)attachments request:(NFKInferenceRequest *)request
+- (nullable NSArray<NSDictionary *> *)mediaBlocksFor:(NFKRemoteAttachments *)attachments
+											 request:(NFKInferenceRequest *)request
+											   error:(NSError * _Nullable *)outError
 {
+	id maskImage = [request inputForKey:NFKInputMask];
+	if (maskImage != nil && attachments.imagePNGs.count == 0) {
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the mask under NFKInputMask has no image to edit"];
+	}
+	NSData *mask = maskImage != nil ? [NFKImageCoding PNGDataForImage:maskImage] : nil;
+	if (maskImage != nil && mask == nil) {
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the mask under NFKInputMask could not be encoded"];
+	}
 	NSMutableArray<NSMutableDictionary<NSString *, id> *> *blocks = [NFKGeminiContentBlocks(attachments) mutableCopy];
 	id processing = request.parameters[@"processing"];
 	if ([processing isKindOfClass:NSString.class]) {
@@ -462,20 +521,13 @@ static double NFKInteractionsSeconds(id offset)
 			}
 		}
 	}
-	NSData *mask = [self maskPNGForRequest:request];
-	if (mask != nil && attachments.imagePNGs.count > 0) {
+	if (mask != nil) {
 		blocks[0][@"annotations"] = @[ @{ @"type": @"image_metadata", @"reference_type": @"base_image" } ];
 		[blocks insertObject:[@{ @"type": @"image", @"mime_type": @"image/png", @"data": [mask base64EncodedStringWithOptions:0],
 								 @"annotations": @[ @{ @"type": @"image_metadata", @"reference_type": @"mask" } ] } mutableCopy]
 					 atIndex:1];
 	}
 	return blocks;
-}
-
-- (nullable NSData *)maskPNGForRequest:(NFKInferenceRequest *)request
-{
-	id mask = [request inputForKey:NFKInputMask];
-	return mask != nil ? [NFKImageCoding PNGDataForImage:mask] : nil;
 }
 
 - (void)addConfigurationForRequest:(NFKInferenceRequest *)request attachments:(NFKRemoteAttachments *)attachments to:(NSMutableDictionary *)body
@@ -732,8 +784,9 @@ static double NFKInteractionsSeconds(id offset)
 	if (![message[@"tool_calls"] isKindOfClass:NSArray.class]) {
 		return NO;
 	}
-	if ([message[@"content"] isKindOfClass:NSString.class] && [message[@"content"] length] > 0) {
-		[steps addObject:@{ @"type": @"model_output", @"content": @[ @{ @"type": @"text", @"text": message[@"content"] } ] }];
+	NSString *text = [self textOfMessageContent:message[@"content"]];
+	if (text.length > 0) {
+		[steps addObject:@{ @"type": @"model_output", @"content": @[ @{ @"type": @"text", @"text": text } ] }];
 	}
 	for (NSDictionary *call in [NFKToolMessages toolCallsOfAssistantMessage:message]) {
 		[steps addObject:@{ @"type": @"function_call", @"id": call[@"id"], @"name": call[@"name"], @"arguments": call[@"arguments"] }];
@@ -756,13 +809,23 @@ static double NFKInteractionsSeconds(id offset)
 	return content;
 }
 
+/*! The message of the error an interaction or an event carries, as an object or a string, or nil when it
+	carries none. */
+- (nullable NSString *)failureReasonInReply:(NSDictionary *)reply
+{
+	id error = reply[@"error"];
+	if ([error isKindOfClass:NSDictionary.class] && [error[@"message"] isKindOfClass:NSString.class]) {
+		return error[@"message"];
+	}
+	return [error isKindOfClass:NSString.class] && [error length] > 0 ? error : nil;
+}
+
 - (nullable NFKInferenceResult *)resultFromInteraction:(NSDictionary *)interaction request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
-	if ([interaction[@"status"] isEqual:@"failed"] || [interaction[@"status"] isEqual:@"cancelled"]) {
-		id error = interaction[@"error"];
-		NSString *reason = [error isKindOfClass:NSDictionary.class] && [error[@"message"] isKindOfClass:NSString.class] ? error[@"message"]
-			: [NSString stringWithFormat:@"the interaction ended %@", interaction[@"status"]];
-		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:reason];
+	BOOL ended = [interaction[@"status"] isEqual:@"failed"] || [interaction[@"status"] isEqual:@"cancelled"];
+	if (ended || NFKRemoteReportsError(interaction[@"error"])) {
+		NSString *reason = ended ? [NSString stringWithFormat:@"the interaction ended %@", interaction[@"status"]] : @"the endpoint reported an error";
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:[self failureReasonInReply:interaction] ?: reason];
 	}
 	NSMutableArray<NSString *> *texts = [NSMutableArray array];
 	NSMutableArray<NSString *> *thoughts = [NSMutableArray array];

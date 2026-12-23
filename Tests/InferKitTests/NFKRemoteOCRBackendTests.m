@@ -35,6 +35,11 @@
 }
 @end
 
+@interface NFKRemoteOCRBackend (NFKBatchSeam)
+- (nullable NSURLRequest *)batchURLRequestForRequest:(NFKInferenceRequest *)request error:(NSError **)outError;
+- (nullable NFKInferenceResult *)batchResultForReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError **)outError;
+@end
+
 @interface NFKRemoteOCRBackendTests : XCTestCase
 @property (nonatomic, strong) NFKStubOCRBackend *backend;
 @end
@@ -98,6 +103,35 @@
 	NSError *error = nil;
 	XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:&error]);
 	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+}
+
+- (void)testAReplyWithoutPagesIsAFailureThatQuotesTheService
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputDocument: [@"%PDF" dataUsingEncoding:NSUTF8StringEncoding] }];
+	NSError *error = nil;
+	self.backend.stagedBody = @"{}";
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"the response carries no pages");
+	self.backend.stagedBody = @"{\"error\":{\"message\":\"the document is locked\"}}";
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(error.localizedDescription, @"the document is locked");
+	error = nil;
+	XCTAssertNil([self.backend batchResultForReply:@{} request:request error:&error]);
+	XCTAssertNotNil(error);
+
+	self.backend.stagedBody = @"{\"pages\":[]}";
+	XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:&error].text, @"");
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInput
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputDocument: [@"%PDF" dataUsingEncoding:NSUTF8StringEncoding] }
+															   parameters:@{ @"image_limit": @(NAN) }];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.backend.lastRequest, @"nothing was sent");
 }
 
 @end

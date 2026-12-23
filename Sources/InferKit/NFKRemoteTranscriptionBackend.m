@@ -68,8 +68,8 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 }
 @end
 
-/*! What a streamed transcription assembles into. The turns, the open turn, the event name, and the
-	failure belong to the Meta style. */
+/*! What a streamed transcription assembles into. The turns, the open turn, and the event name belong to
+	the Meta style. */
 @interface NFKTranscriptionStreamState : NSObject
 @property (nonatomic, strong) NSMutableString *text;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *segments;
@@ -82,6 +82,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 @property (nonatomic, assign) BOOL appendsPartials;
 /*! The name on the latest SSE event line, until the blank line that ends its event. */
 @property (nonatomic, copy, nullable) NSString *eventName;
+/*! The failure an event reported, which ends the reading. */
 @property (nonatomic, strong, nullable) NSError *failure;
 /*! The turn with the identifier, added in arrival order when the stream first names it. Nil for an
 	identifier that is neither a number nor a string. */
@@ -304,12 +305,13 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 				return;
 			}
 			state.finished = YES;
-			NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody] ?: state.failure;
-			if (failure != nil) {
-				[job finishWithError:failure];
-				return;
+			NSError *failure = state.failure ?: streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
+			NFKInferenceResult *result = failure == nil ? [self resultFromStreamState:state error:&failure] : nil;
+			if (result != nil) {
+				[job finishWithResult:result];
+			} else {
+				[job finishWithError:failure ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the transcription call failed"]];
 			}
-			[job finishWithResult:[self resultFromStreamState:state]];
 		});
 	}];
 	job.cancellationHandler = cancel;
@@ -348,12 +350,16 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 		}
 	}
 
+	NSDictionary<NSString *, id> *settings = self.apiStyle == NFKRemoteTranscriptionAPIStyleMeta ? [self metaSettingsForRequest:request] : nil;
+	if (settings != nil && [NFKRemoteTransport JSONDataWithObject:settings error:outError] == nil) {
+		return nil;
+	}
 	NSString *boundary = [@"InferKitBoundary-" stringByAppendingString:NSUUID.UUID.UUIDString];
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:[self requestURL]];
 	urlRequest.HTTPMethod = @"POST";
 	urlRequest.timeoutInterval = self.timeout;
-	urlRequest.HTTPBody = self.apiStyle == NFKRemoteTranscriptionAPIStyleMeta
-		? [self metaMultipartBodyForAudio:audio settings:[self metaSettingsForRequest:request] boundary:boundary]
+	urlRequest.HTTPBody = settings != nil
+		? [self metaMultipartBodyForAudio:audio settings:settings boundary:boundary]
 		: [self multipartBodyForAudio:audio fields:[self fieldsForRequest:request streaming:streaming] boundary:boundary];
 	[urlRequest setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
 	if (streaming) {
@@ -572,8 +578,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 {
 	NSMutableData *body = [NSMutableData data];
 	NSData *dashBoundary = [[NSString stringWithFormat:@"--%@\r\n", boundary] dataUsingEncoding:NSUTF8StringEncoding];
-	NSData *json = [NSJSONSerialization isValidJSONObject:settings]
-		? [NSJSONSerialization dataWithJSONObject:settings options:NSJSONWritingSortedKeys error:NULL] : nil;
+	NSData *json = [NSJSONSerialization dataWithJSONObject:settings options:NSJSONWritingSortedKeys error:NULL];
 	[body appendData:dashBoundary];
 	[body appendData:[@"Content-Disposition: form-data; name=\"request\"\r\nContent-Type: application/json\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
 	[body appendData:json ?: [@"{}" dataUsingEncoding:NSUTF8StringEncoding]];
@@ -592,7 +597,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 {
 	id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
 	if ([object isKindOfClass:NSDictionary.class]) {
-		return [self resultFromBody:object];
+		return [self resultFromBody:object error:outError];
 	}
 	// response_format=text/srt/vtt returns a plain body, not JSON; take it as the transcript.
 	NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -603,8 +608,17 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	return [NFKInferenceResult resultWithOutputs:@{ NFKOutputText: text }];
 }
 
-- (NFKInferenceResult *)resultFromBody:(NSDictionary *)body
+// ElevenLabs answers a multi-channel clip with a transcript per channel under transcripts and no text,
+// which stays readable as the structured output.
+- (nullable NFKInferenceResult *)resultFromBody:(NSDictionary *)body error:(NSError * _Nullable *)outError
 {
+	NSString *textKey = self.apiStyle == NFKRemoteTranscriptionAPIStyleMeta ? @"transcript" : @"text";
+	if (![body[textKey] isKindOfClass:NSString.class] && ![body[@"transcripts"] isKindOfClass:NSArray.class]
+		&& ![self isWebhookAcknowledgement:body]) {
+		[self setError:outError code:kNFKError_InferenceBackendFailure
+				reason:[self reportedMessageIn:body] ?: @"the response carries no transcript"];
+		return nil;
+	}
 	if (self.apiStyle == NFKRemoteTranscriptionAPIStyleMeta) {
 		return [self resultFromMetaBody:body];
 	}
@@ -626,6 +640,23 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 		outputs[NFKOutputSegments] = segments;
 	}
 	return [NFKInferenceResult resultWithOutputs:outputs];
+}
+
+/*! Whether an ElevenLabs body acknowledges a request sent with its webhook field: a request_id, with
+	the transcript to follow at the caller's webhook. */
+- (BOOL)isWebhookAcknowledgement:(NSDictionary *)body
+{
+	return self.apiStyle == NFKRemoteTranscriptionAPIStyleElevenLabs
+		&& [body[@"request_id"] isKindOfClass:NSString.class] && [body[@"request_id"] length] > 0
+		&& !NFKRemoteReportsError(body[@"error"]);
+}
+
+/*! The message of a body's error object, or its error string, or nil. */
+- (nullable NSString *)reportedMessageIn:(NSDictionary *)body
+{
+	id error = body[@"error"];
+	id message = [error isKindOfClass:NSDictionary.class] ? error[@"message"] : error;
+	return [message isKindOfClass:NSString.class] && [message length] > 0 ? message : nil;
 }
 
 /*! ElevenLabs' words without its spacing and audio-event entries, each with its logprob as a
@@ -746,14 +777,26 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 #pragma mark Streaming
 
 // OpenAI streams transcript.text.delta and ends with transcript.text.done; Mistral streams
-// transcription.text.delta and transcription.segment and ends with transcription.done. Returns
-// whether the event changed the text.
+// transcription.text.delta and transcription.segment and ends with transcription.done. An event of
+// type error, or one that carries an error, is the failure the job ends with. Returns whether the event
+// changed the text.
 - (BOOL)applyStreamEvent:(NSDictionary *)event toState:(NFKTranscriptionStreamState *)state
 {
+	if (state.failure != nil) {
+		return NO;
+	}
+	if (NFKRemoteReportsError(event[@"error"])) {
+		[self setStreamFailureWithMessage:[self reportedMessageIn:event] toState:state];
+		return NO;
+	}
 	if (self.apiStyle == NFKRemoteTranscriptionAPIStyleMeta) {
 		return [self applyMetaStreamEvent:event toState:state];
 	}
 	NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : @"";
+	if ([type isEqualToString:@"error"]) {
+		[self setStreamFailureWithMessage:event[@"message"] toState:state];
+		return NO;
+	}
 	if ([type hasSuffix:@".text.delta"] && [event[@"delta"] isKindOfClass:NSString.class]) {
 		[state.text appendString:event[@"delta"]];
 		return YES;
@@ -768,10 +811,17 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	return NO;
 }
 
-- (NFKInferenceResult *)resultFromStreamState:(NFKTranscriptionStreamState *)state
+- (void)setStreamFailureWithMessage:(nullable id)message toState:(NFKTranscriptionStreamState *)state
+{
+	BOOL readable = [message isKindOfClass:NSString.class] && [message length] > 0;
+	state.failure = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure
+											   reason:readable ? message : @"the transcription stream reported an error"];
+}
+
+- (nullable NFKInferenceResult *)resultFromStreamState:(NFKTranscriptionStreamState *)state error:(NSError * _Nullable *)outError
 {
 	if (self.apiStyle == NFKRemoteTranscriptionAPIStyleMeta) {
-		return [self resultFromBody:[self metaBodyFromStreamState:state]];
+		return [self resultFromBody:[self metaBodyFromStreamState:state] error:outError];
 	}
 	NSMutableDictionary *body = [state.finalBody mutableCopy] ?: [NSMutableDictionary dictionary];
 	if (![body[@"text"] isKindOfClass:NSString.class]) {
@@ -780,7 +830,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	if (body[@"segments"] == nil && state.segments.count > 0) {
 		body[@"segments"] = [state.segments copy];
 	}
-	return [self resultFromBody:body];
+	return [self resultFromBody:body error:outError];
 }
 
 #pragma mark Meta's event stream
@@ -816,9 +866,6 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	- audioProgress, or a type the backend does not know → no change. */
 - (BOOL)applyMetaStreamEvent:(NSDictionary *)event toState:(NFKTranscriptionStreamState *)state
 {
-	if (state.failure != nil) {
-		return NO;
-	}
 	NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : state.eventName;
 	NSNumber *processed = [event[@"audioProcessedMs"] isKindOfClass:NSNumber.class] ? event[@"audioProcessedMs"] : nil;
 	NSString *transcript = [event[@"transcript"] isKindOfClass:NSString.class] ? event[@"transcript"] : nil;
@@ -990,9 +1037,13 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 		}
 	}
 	body[self.audioURLFieldName] = audio.remoteURL.absoluteString;
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+	if (payload == nil) {
+		return nil;
+	}
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:[self requestURL]];
 	urlRequest.HTTPMethod = @"POST";
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	urlRequest.HTTPBody = payload;
 	return urlRequest;
 }
 
@@ -1000,7 +1051,7 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 											 request:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
-	return [self resultFromBody:reply];
+	return [self resultFromBody:reply error:outError];
 }
 
 @end

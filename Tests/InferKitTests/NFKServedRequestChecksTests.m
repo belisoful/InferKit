@@ -418,6 +418,117 @@
 	[self assertStillServes:@"the refused contract values"];
 }
 
+- (void)testANegativeTokenLimitIsRefusedOnEveryRoute
+{
+	NSArray *messages = @[ @{ @"role": @"user", @"content": @"hi" } ];
+	NSDictionary *contents = @{ @"contents": @[ @{ @"parts": @[ @{ @"text": @"hi" } ] } ], @"generationConfig": @{ @"maxOutputTokens": @-1 } };
+	NSDictionary *native = @{ @"inputs": @{ NFKInputPrompt: @"hi" }, @"parameters": @{ NFKParameterMaxTokens: @-1 } };
+	NSArray<NSArray *> *cases = @[ @[ @"/v1/chat/completions", @"max_tokens", @{ @"messages": messages, @"max_tokens": @-1 } ],
+								   @[ @"/v1/chat/completions", @"max_completion_tokens", @{ @"messages": messages, @"max_completion_tokens": @-1 } ],
+								   @[ @"/v1/messages", @"max_tokens", @{ @"model": @"served", @"messages": messages, @"max_tokens": @-1 } ],
+								   @[ @"/v1/responses", @"max_output_tokens", @{ @"input": @"hi", @"max_output_tokens": @-1 } ],
+								   @[ @"/v1beta/models/served:generateContent", @"generationConfig.maxOutputTokens", contents ],
+								   @[ @"/v1/inferkit/run", NFKParameterMaxTokens, @{ @"request": native } ] ];
+	for (NSArray *each in cases) {
+		NSInteger status = 0;
+		NSDictionary *reply = [self post:each[2] path:each[0] status:&status];
+		XCTAssertEqual(status, 400, @"%@ %@: %@", each[0], each[1], reply);
+		XCTAssertTrue([reply[@"error"][@"message"] containsString:each[1]], @"%@", reply);
+		if ([each[0] isEqualToString:@"/v1/messages"]) {
+			XCTAssertEqualObjects(reply[@"type"], @"error", @"the Messages route refuses in Anthropic's shape");
+		} else if ([each[0] hasPrefix:@"/v1beta"]) {
+			XCTAssertEqualObjects(reply[@"error"][@"status"], @"INVALID_ARGUMENT", @"Google's route refuses in Google's shape");
+		}
+	}
+	XCTAssertEqual(self.backend.runs, 0u);
+	[self assertStillServes:@"the refused limits"];
+}
+
+#pragma mark Oversize bodies and images
+
+- (void)testAChunkSizeThatOverflowsIsRefusedAndTheServerKeepsServing
+{
+	NSString *host = [NSString stringWithFormat:@"localhost:%u", (unsigned)self.server.listeningPort];
+	NSData *body = [@"1\r\nA\r\nFFFFFFFFFFFFFFFF\r\nBB" dataUsingEncoding:NSASCIIStringEncoding];
+	XCTAssertEqual([self statusOfHandWrittenPost:@"/v1/chat/completions" host:host headers:@{ @"Transfer-Encoding": @"chunked" } body:body], 413);
+	XCTAssertEqual(self.backend.runs, 0u);
+	[self assertStillServes:@"a chunk size near 2^64"];
+}
+
+- (void)testAContentLengthThatOverflowsLeavesTheRequestIncompleteAndTheServerKeepsServing
+{
+	[self.server stop];
+	self.server.maximumRequestBodyBytes = NSUIntegerMax;
+	NSError *error = nil;
+	XCTAssertTrue([self.server startWithError:&error], @"%@", error);
+	NSString *host = [NSString stringWithFormat:@"localhost:%u", (unsigned)self.server.listeningPort];
+	NSDictionary<NSString *, NSString *> *headers = @{ @"Content-Length": @"18446744073709551615", @"Expect": @"100-continue" };
+	NSData *body = [@"{}" dataUsingEncoding:NSASCIIStringEncoding];
+	XCTAssertEqual([self statusOfHandWrittenPost:@"/v1/chat/completions" host:host headers:headers body:body], 100,
+				   @"the server asks for the rest of the body");
+	XCTAssertEqual(self.backend.runs, 0u);
+	[self assertStillServes:@"a Content-Length near 2^64"];
+}
+
+/*! A 66-byte one-bit BMP whose header declares 8193 × 8193 pixels, one past the limit on each side. */
+- (NSData *)oversizeImage
+{
+	uint8_t bytes[66] = { 'B', 'M', 66 };
+	bytes[10] = 62;
+	bytes[14] = 40;
+	bytes[18] = bytes[22] = 0x01;
+	bytes[19] = bytes[23] = 0x20;
+	bytes[26] = 1;
+	bytes[28] = 1;
+	memset(bytes + 58, 0xFF, 3);
+	return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+}
+
+- (void)testAnImageOfTooManyPixelsIsRefusedOnEveryRoute
+{
+	NSString *encoded = [[self oversizeImage] base64EncodedStringWithOptions:0];
+	NSString *dataURL = [@"data:image/bmp;base64," stringByAppendingString:encoded];
+	NSDictionary *chatPart = @{ @"type": @"image_url", @"image_url": @{ @"url": dataURL } };
+	NSDictionary *block = @{ @"type": @"image", @"source": @{ @"type": @"base64", @"media_type": @"image/bmp", @"data": encoded } };
+	// An image/png block of a tool result reaches the backend without being decoded.
+	NSDictionary *PNGBlock = @{ @"type": @"image", @"source": @{ @"type": @"base64", @"media_type": @"image/png", @"data": encoded } };
+	NSDictionary *toolUse = @{ @"type": @"tool_use", @"id": @"toolu_1", @"name": @"look", @"input": @{} };
+	NSDictionary *toolResult = @{ @"type": @"tool_result", @"tool_use_id": @"toolu_1", @"content": @[ PNGBlock ] };
+	NSArray *toolTurns = @[ @{ @"role": @"user", @"content": @"look" }, @{ @"role": @"assistant", @"content": @[ toolUse ] },
+							@{ @"role": @"user", @"content": @[ toolResult ] } ];
+	NSDictionary *item = @{ @"role": @"user", @"content": @[ @{ @"type": @"input_image", @"image_url": dataURL } ] };
+	NSDictionary *inlinePart = @{ @"inlineData": @{ @"mimeType": @"image/bmp", @"data": encoded } };
+	NSDictionary *call = @{ @"role": @"model", @"parts": @[ @{ @"functionCall": @{ @"name": @"look", @"args": @{} } } ] };
+	NSDictionary *answer = @{ @"role": @"user", @"parts": @[ @{ @"functionResponse": @{ @"name": @"look", @"response": @{ @"output": @"seen" },
+																						@"parts": @[ inlinePart ] } } ] };
+	NSDictionary *native = @{ @"inputs": @{ NFKInputImage: @{ @"$nfk": @"image", @"png": encoded } } };
+	NSDictionary *nativeCGImage = @{ @"inputs": @{ NFKInputImage: @{ @"$nfk": @"cgImage", @"png": encoded } } };
+	NSString *gemini = @"/v1beta/models/served:generateContent";
+	NSArray<NSArray *> *cases = @[ @[ @"/v1/chat/completions", @{ @"messages": @[ @{ @"role": @"user", @"content": @[ chatPart ] } ] } ],
+								   @[ @"/v1/inferkit/run", @{ @"request": native } ],
+								   @[ @"/v1/inferkit/run", @{ @"request": nativeCGImage } ],
+								   @[ @"/v1/messages", @{ @"model": @"served", @"max_tokens": @16,
+														  @"messages": @[ @{ @"role": @"user", @"content": @[ block ] } ] } ],
+								   @[ @"/v1/messages", @{ @"model": @"served", @"max_tokens": @16, @"messages": toolTurns } ],
+								   @[ @"/v1/responses", @{ @"input": @[ item ] } ],
+								   @[ gemini, @{ @"contents": @[ @{ @"parts": @[ inlinePart ] } ] } ],
+								   @[ gemini, @{ @"contents": @[ call, answer ] } ] ];
+	for (NSArray *each in cases) {
+		NSInteger status = 0;
+		NSDictionary *reply = [self post:each[1] path:each[0] status:&status];
+		XCTAssertEqual(status, 400, @"%@: %@", each[0], reply);
+		XCTAssertTrue([reply[@"error"][@"message"] containsString:@"8193"], @"%@ names the declared size: %@", each[0], reply);
+	}
+	NSString *contentType = nil;
+	NSData *edit = [self formWithFields:@{ @"model": @"served", @"prompt": @"a hat" } file:[self oversizeImage] fileName:@"image" contentType:&contentType];
+	NSInteger status = 0;
+	NSDictionary *reply = [self send:@"POST" path:@"/v1/images/edits" data:edit headers:@{ @"Content-Type": contentType } status:&status];
+	XCTAssertEqual(status, 400, @"%@", reply);
+	XCTAssertTrue([reply[@"error"][@"message"] containsString:@"8193"], @"%@", reply);
+	XCTAssertEqual(self.backend.runs, 0u);
+	[self assertStillServes:@"the refused images"];
+}
+
 #pragma mark Form fields
 
 /*! A multipart/form-data body of fields, with a file part when file is set, and its Content-Type. */
@@ -485,7 +596,10 @@
 	[headers enumerateKeysAndObjectsUsingBlock:^(NSString *field, NSString *value, BOOL *stop) {
 		[head appendFormat:@"%@: %@\r\n", field, value];
 	}];
-	[head appendFormat:@"Content-Length: %lu\r\n\r\n", (unsigned long)body.length];
+	if (headers[@"Content-Length"] == nil) {
+		[head appendFormat:@"Content-Length: %lu\r\n", (unsigned long)body.length];
+	}
+	[head appendString:@"\r\n"];
 	NSMutableData *message = [[head dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
 	[message appendData:body];
 	write(descriptor, message.bytes, message.length);

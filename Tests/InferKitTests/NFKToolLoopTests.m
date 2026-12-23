@@ -309,6 +309,28 @@
 	XCTAssertEqual(job.status, NFKInferenceJobStatusCancelled);
 }
 
+- (void)testAToolHandlerThatRaisesFailsTheJobOnce
+{
+	NFKInferenceTool *raising = [NFKInferenceTool toolWithName:@"get_weather" description:@"Current weather in a city."
+													parameters:@{ @"type": @"object" }
+													   handler:^NFKToolResult *(NSDictionary *arguments, NSError **error) {
+		[NSException raise:NSInternalInconsistencyException format:@"the station is gone"];
+		return nil;
+	}];
+	[self.model stageCalls:@[ [self call:@"c" city:@"Paris"] ] usage:nil];
+	NFKToolLoop *loop = [[NFKToolLoop alloc] initWithBackend:self.model tools:@[ raising ]];
+	XCTestExpectation *ended = [self expectationWithDescription:@"the job ends once"];
+	NFKInferenceJob *job = [loop submitInferenceJobForRequest:[self prompt:@"Weather?"]];
+	job.completionHandler = ^(NFKInferenceJob *completed) {
+		[ended fulfill];
+	};
+	[self waitForExpectations:@[ ended ] timeout:10];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+	XCTAssertTrue([job.error.localizedDescription containsString:@"the station is gone"], @"%@", job.error);
+	XCTAssertEqual(self.model.requests.count, 1u);
+}
+
 #pragma mark Serving
 
 - (void)testAHostedLoopsInvocationsCrossTheNativeRoute

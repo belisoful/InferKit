@@ -7,6 +7,7 @@
 #import "NFKToolMessages.h"
 #import "NFKInferenceKeys.h"
 #import "NFKErrors.h"
+#import "NFKJobGuard.h"
 
 @implementation NFKToolInvocation
 
@@ -149,7 +150,7 @@
 		[strongRun.lock unlock];
 		[turnJob cancel];
 	};
-	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+	NFKJobDispatchGuarded(job, ^{
 		NSError *error = nil;
 		NFKInferenceResult *result = [self resultForRequest:request run:run error:&error];
 		if (result != nil) {

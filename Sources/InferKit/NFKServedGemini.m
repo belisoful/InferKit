@@ -8,6 +8,7 @@
 #import "NFKInferenceWireCoding.h"
 #import "NFKInferenceServerPrivate.h"
 #import "NFKServedRequestChecks.h"
+#import "NFKValueFiles.h"
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKInferenceTool.h>
 #import <InferKit/NFKToolMessages.h>
@@ -445,6 +446,17 @@ static id NFKServedGeminiSchema(id schema)
 		NSDictionary *inlineData = [part isKindOfClass:NSDictionary.class] ? part[@"inlineData"] : nil;
 		NSData *bytes = [inlineData[@"data"] isKindOfClass:NSString.class]
 			? [[NSData alloc] initWithBase64EncodedString:inlineData[@"data"] options:NSDataBase64DecodingIgnoreUnknownCharacters] : nil;
+		BOOL declaresImage = [inlineData[@"mimeType"] isKindOfClass:NSString.class] && [inlineData[@"mimeType"] hasPrefix:@"image/"];
+		NSError *limitError = nil;
+		if (bytes != nil && !NFKValueFileImageFitsLimit(bytes, &limitError)) {
+			if (!declaresImage) {
+				continue;
+			}
+			if (outError != NULL) {
+				*outError = limitError;
+			}
+			return nil;
+		}
 		id image = bytes != nil ? (__bridge_transfer id)[NFKImageCoding pixelBufferWithImageData:bytes] : nil;
 		NSData *png = image != nil ? [NFKImageCoding PNGDataForImage:image] : nil;
 		if (png != nil) {
@@ -466,6 +478,9 @@ static id NFKServedGeminiSchema(id schema)
 		return [NFKServedOpenAI setError:outError code:kNFKError_InferenceUnsupported reason:@"inlineData carries no base64 data"];
 	}
 	if ([mimeType hasPrefix:@"image/"]) {
+		if (!NFKValueFileImageFitsLimit(bytes, outError)) {
+			return NO;
+		}
 		CVPixelBufferRef buffer = [NFKImageCoding pixelBufferWithImageData:bytes];
 		if (buffer == NULL) {
 			return [NFKServedOpenAI setError:outError code:kNFKError_InferenceUnsupported
@@ -494,7 +509,7 @@ static id NFKServedGeminiSchema(id schema)
 {
 	NSMutableDictionary<NSString *, id> *parameters = [NSMutableDictionary dictionary];
 	NSDictionary *generation = [body[@"generationConfig"] isKindOfClass:NSDictionary.class] ? body[@"generationConfig"] : @{};
-	NSError *typeError = NFKServedFieldTypeError(generation, @{ @"maxOutputTokens": @"integer", @"temperature": @"number",
+	NSError *typeError = NFKServedFieldTypeError(generation, @{ @"maxOutputTokens": @"count", @"temperature": @"number",
 																@"topP": @"number", @"topK": @"integer", @"seed": @"integer",
 																@"stopSequences": @"array", @"responseMimeType": @"string",
 																@"responseSchema": @"object", @"responseJsonSchema": @"object",

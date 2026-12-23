@@ -77,10 +77,8 @@
 	body[@"top_n"] = @(documents.count);
 	body[@"return_documents"] = @NO;
 
-	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
 	if (payload == nil) {
-		if (outError != NULL) { *outError = encodeError; }
 		return nil;
 	}
 	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:self.endpointURL];
@@ -111,7 +109,7 @@
 	for (NSUInteger i = 0; i < documents.count; i++) {
 		[scores addObject:@0];
 	}
-	NSUInteger placed = 0;
+	NSMutableIndexSet *placed = [NSMutableIndexSet indexSet];
 	for (NSDictionary *entry in results) {
 		if (![entry isKindOfClass:NSDictionary.class]) {
 			continue;
@@ -121,11 +119,17 @@
 		if ([index isKindOfClass:NSNumber.class] && [score isKindOfClass:NSNumber.class]
 			&& index.integerValue >= 0 && (NSUInteger)index.integerValue < documents.count) {
 			scores[(NSUInteger)index.integerValue] = score;
-			placed++;
+			[placed addIndex:(NSUInteger)index.integerValue];
 		}
 	}
-	if (placed == 0) {
+	if (placed.count == 0) {
 		return [self failWithCode:kNFKError_InferenceBackendFailure reason:@"the response scored none of the documents" error:outError];
+	}
+	if (placed.count < documents.count) {
+		return [self failWithCode:kNFKError_InferenceBackendFailure
+						   reason:[NSString stringWithFormat:@"the response scored %lu of the %lu documents",
+								   (unsigned long)placed.count, (unsigned long)documents.count]
+							error:outError];
 	}
 	return scores;
 }

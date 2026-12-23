@@ -144,6 +144,7 @@ final class FoundationModelsExamples: XCTestCase {
 
         // What the model showed comes back under NFKOutputReasoning, and what the turn cost under
         // NFKOutputUsage, the same keys a remote backend fills.
+        try XCTSkipUnless(backend.isReady, "system language model unavailable on this host")
         let answered = try backend.runInference(for: request)
         XCTAssertNotNil(answered.output(forKey: NFKOutputUsage))
     }

@@ -94,6 +94,18 @@
 	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
 }
 
+- (void)testADocumentTheReplyLeavesUnscoredIsAnError
+{
+	for (NSString *body in @[ @"{\"results\":[{\"index\":0,\"relevance_score\":-2.5},{\"index\":2,\"relevance_score\":-0.5}]}",
+							  @"{\"results\":[{\"index\":0,\"relevance_score\":-2.5},{\"index\":2,\"relevance_score\":-0.5},{\"index\":2,\"relevance_score\":-0.5}]}",
+							  @"{\"results\":[{\"index\":0,\"relevance_score\":-2.5},{\"index\":1,\"relevance_score\":null},{\"index\":2,\"relevance_score\":-0.5}]}" ]) {
+		self.reranker.stagedBody = body;
+		NSError *error = nil;
+		XCTAssertNil([self.reranker rankedIndicesForQuery:@"q" documents:self.documents error:&error], @"%@", body);
+		XCTAssertEqualObjects(error.localizedDescription, @"the response scored 2 of the 3 documents");
+	}
+}
+
 - (void)testTheFactoryDerivesTheRerankURLAndDeclinesAnthropic
 {
 	NFKRemoteReranker *together = [NFKRemoteReranker rerankerForProvider:NFKRemoteProvider.together apiKey:@"k" modelName:@"m"];

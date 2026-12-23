@@ -73,7 +73,9 @@ NS_ASSUME_NONNULL_BEGIN
 /*! YES when a status response reports completion. The default matches status "succeeded"/"completed". */
 - (BOOL)isSucceededStatusResponse:(NSDictionary *)response;
 
-/*! YES when a status response reports failure. The default matches status "failed"/"error". */
+/*! YES when a status response reports failure. The default matches status "failed", "error",
+	"cancelled", "canceled", "expired", and "timed_out", and a response without a status that carries
+	an error. */
 - (BOOL)isFailedStatusResponse:(NSDictionary *)response;
 
 /*! The result from a completed status response. The default reads an output URL and returns an

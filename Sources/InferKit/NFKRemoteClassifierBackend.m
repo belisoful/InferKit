@@ -109,12 +109,19 @@
 	if (![reply isKindOfClass:NSDictionary.class]) {
 		return [self failWithCode:kNFKError_InferenceBackendFailure reason:@"the response is not a JSON object" error:outError];
 	}
-	return [self resultFromReply:reply];
+	return [self resultFromReply:reply error:outError];
 }
 
-- (NFKInferenceResult *)resultFromReply:(NSDictionary *)reply
+- (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply error:(NSError * _Nullable *)outError
 {
-	NSArray<NFKClassification *> *classifications = self.apiStyle == NFKRemoteClassifierAPIStyleVLLM
+	BOOL vLLM = self.apiStyle == NFKRemoteClassifierAPIStyleVLLM;
+	if (![reply[vLLM ? @"data" : @"results"] isKindOfClass:NSArray.class]) {
+		id failure = reply[@"error"];
+		id message = [failure isKindOfClass:NSDictionary.class] ? failure[@"message"] : failure;
+		return [self failWithCode:kNFKError_InferenceBackendFailure
+						   reason:[message isKindOfClass:NSString.class] ? message : @"the response carries no classification" error:outError];
+	}
+	NSArray<NFKClassification *> *classifications = vLLM
 		? [self vLLMClassificationsIn:reply] : [self mistralClassificationsIn:reply];
 	return [NFKInferenceResult resultWithOutputs:@{ NFKOutputClassifications: classifications, NFKRemoteBackendRawKey: reply }];
 }
@@ -142,10 +149,14 @@
 		body[key] = request.parameters[key];
 	}
 
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+	if (payload == nil) {
+		return nil;
+	}
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:url];
 	urlRequest.HTTPMethod = @"POST";
 	urlRequest.timeoutInterval = self.timeout;
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	urlRequest.HTTPBody = payload;
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	[NFKRemoteTransport authorizeRequest:urlRequest apiKey:self.apiKey style:NFKRemoteAPIStyleOpenAIChat];
 	return urlRequest;
@@ -247,7 +258,7 @@
 											 request:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
-	return [self resultFromReply:reply];
+	return [self resultFromReply:reply error:outError];
 }
 
 @end

@@ -109,7 +109,7 @@
 	if (![reply isKindOfClass:NSDictionary.class]) {
 		return [self failWithCode:kNFKError_InferenceBackendFailure reason:@"the response is not a JSON object" error:outError];
 	}
-	return [self resultFromReply:reply];
+	return [self resultFromReply:reply error:outError];
 }
 
 - (nullable NSMutableURLRequest *)urlRequestForRequest:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
@@ -136,10 +136,14 @@
 			body[key] = request.parameters[key];
 		}
 	}
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+	if (payload == nil) {
+		return nil;
+	}
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:self.endpointURL];
 	urlRequest.HTTPMethod = @"POST";
 	urlRequest.timeoutInterval = self.timeout;
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	urlRequest.HTTPBody = payload;
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	[NFKRemoteTransport authorizeRequest:urlRequest apiKey:self.apiKey style:NFKRemoteAPIStyleOpenAIChat];
 	return urlRequest;
@@ -171,11 +175,17 @@
 	return nil;
 }
 
-- (NFKInferenceResult *)resultFromReply:(NSDictionary *)reply
+- (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply error:(NSError * _Nullable *)outError
 {
+	NSArray *pages = [reply[@"pages"] isKindOfClass:NSArray.class] ? reply[@"pages"] : nil;
+	if (pages == nil) {
+		id failure = reply[@"error"];
+		id message = [failure isKindOfClass:NSDictionary.class] ? failure[@"message"] : failure;
+		return [self failWithCode:kNFKError_InferenceBackendFailure
+						   reason:[message isKindOfClass:NSString.class] ? message : @"the response carries no pages" error:outError];
+	}
 	NSMutableArray<NSString *> *markdown = [NSMutableArray array];
 	NSMutableArray *images = [NSMutableArray array];
-	NSArray *pages = [reply[@"pages"] isKindOfClass:NSArray.class] ? reply[@"pages"] : @[];
 	for (NSDictionary *page in pages) {
 		if (![page isKindOfClass:NSDictionary.class]) {
 			continue;
@@ -250,7 +260,7 @@
 											 request:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
-	return [self resultFromReply:reply];
+	return [self resultFromReply:reply error:outError];
 }
 
 @end

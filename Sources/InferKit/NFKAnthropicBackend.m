@@ -245,14 +245,14 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	// The Messages API has no repetition penalty, so that core key has nothing to become here.
 	return [NSSet setWithArray:@[ NFKParameterTools, NFKParameterJSONSchema, NFKParameterTemperature,
 								  NFKParameterMaxTokens, NFKParameterTopP, NFKParameterTopK,
-								  NFKParameterStopSequences, NFKParameterAudioOutput,
+								  NFKParameterStopSequences, NFKParameterCitations, NFKParameterVideoFrameCount,
 								  NFKParameterReasoningEffort, NFKParameterMCPServers, NFKParameterSkills ]];
 }
 
 - (NSSet<NSString *> *)supportedInputKeys
 {
 	return [NSSet setWithArray:@[ NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages,
-								  NFKInputVideo, NFKInputAudio, NFKInputDocument, NFKInputDocuments ]];
+								  NFKInputVideo, NFKInputDocument, NFKInputDocuments ]];
 }
 
 - (NSSet<NSString *> *)supportedOutputKeys
@@ -293,6 +293,12 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		return [self failWithCode:kNFKError_InferenceBackendFailure
 					  description:@"the endpoint returned a body that is not a JSON object"
 							error:outError];
+	}
+	if ([self bodyReportsError:responseBody]) {
+		if (outError != NULL) {
+			*outError = [self errorForReportedErrorIn:responseBody];
+		}
+		return nil;
 	}
 	if ([responseBody[@"stop_reason"] isEqual:@"refusal"]) {
 		return [self failWithCode:kNFKError_InferenceRefused description:@"the model declined to answer" error:outError];
@@ -368,16 +374,14 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 			return;
 		}
 		NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : @"";
+		if ([self bodyReportsError:event] || [type isEqualToString:@"error"]) {
+			state.finished = YES;
+			[job finishWithError:[self errorForReportedErrorIn:event]];
+			return;
+		}
 		if ([type isEqualToString:@"message_stop"]) {
 			state.finished = YES;
 			[self finishJob:job fromStreamState:state request:request];
-			return;
-		}
-		if ([type isEqualToString:@"error"]) {
-			state.finished = YES;
-			NSDictionary *detail = [event[@"error"] isKindOfClass:NSDictionary.class] ? event[@"error"] : @{};
-			NSString *message = [detail[@"message"] isKindOfClass:NSString.class] ? detail[@"message"] : @"the stream reported an error";
-			[job finishWithError:[NFKRemoteTransport errorWithCode:[self codeForStreamErrorType:detail[@"type"]] reason:message]];
 			return;
 		}
 		if ([self applyStreamEvent:event type:type toState:state]) {
@@ -564,6 +568,23 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	return kNFKError_InferenceBackendFailure;
 }
 
+/*! Whether a body carries an error, as an object or a string. */
+- (BOOL)bodyReportsError:(NSDictionary *)body
+{
+	return NFKRemoteReportsError(body[@"error"]);
+}
+
+/*! The error of a stream's error event, or of a reply that carries one in place of a message. */
+- (NSError *)errorForReportedErrorIn:(NSDictionary *)body
+{
+	NSString *reason = [body[@"error"] isKindOfClass:NSString.class] && [body[@"error"] length] > 0 ? body[@"error"] : nil;
+	NSDictionary *detail = [body[@"error"] isKindOfClass:NSDictionary.class] ? body[@"error"] : nil;
+	NSString *outer = [body[@"message"] isKindOfClass:NSString.class] ? body[@"message"] : nil;
+	NSString *message = [detail[@"message"] isKindOfClass:NSString.class] ? detail[@"message"]
+					  : reason ?: outer ?: @"the endpoint reported an error";
+	return [NFKRemoteTransport errorWithCode:[self codeForStreamErrorType:detail[@"type"]] reason:message];
+}
+
 #pragma mark Token counting
 
 - (nullable NSDictionary<NSString *, id> *)countTokensBodyForRequest:(NFKInferenceRequest *)request
@@ -657,7 +678,7 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		body[@"stream"] = @YES;
 	}
 	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
 	if (payload == nil) {
 		if (outError != NULL) { *outError = encodeError; }
 		return nil;
@@ -771,14 +792,22 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	NSMutableArray *conversation = [NSMutableArray array];
 	NSArray *messages = request.messages;
 	if (messages != nil) {
+		NSMutableArray *systemContents = [NSMutableArray array];
 		for (NSDictionary *message in messages) {
+			if (![message isKindOfClass:NSDictionary.class]) {
+				continue;
+			}
 			// A system turn is a top-level field here, not a message with a role.
-			if ([message[@"role"] isEqualToString:@"system"]) {
-				body[@"system"] = message[@"content"];
+			if ([message[@"role"] isEqual:@"system"]) {
+				id content = message[@"content"];
+				if ([content isKindOfClass:NSArray.class] || ([content isKindOfClass:NSString.class] && [content length] > 0)) {
+					[systemContents addObject:content];
+				}
 				continue;
 			}
 			[conversation addObject:message];
 		}
+		body[@"system"] = [self systemFieldForContents:systemContents];
 	} else if (request.prompt.length > 0) {
 		[conversation addObject:@{ @"role": @"user", @"content": request.prompt }];
 	}
@@ -820,6 +849,26 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		body[@"output_config"] = outputConfig;
 	}
 	return body;
+}
+
+/*! The system field for the contents of the system turns, in order: their texts joined by a blank line,
+	or one list of blocks when any of them is a list. nil when there is none. */
+- (nullable id)systemFieldForContents:(NSArray *)contents
+{
+	NSMutableArray *blocks = [NSMutableArray array];
+	BOOL carriesBlocks = NO;
+	for (id content in contents) {
+		if ([content isKindOfClass:NSArray.class]) {
+			carriesBlocks = YES;
+			[blocks addObjectsFromArray:content];
+		} else {
+			[blocks addObject:@{ @"type": @"text", @"text": content }];
+		}
+	}
+	if (carriesBlocks) {
+		return blocks;
+	}
+	return contents.count > 0 ? [contents componentsJoinedByString:@"\n\n"] : nil;
 }
 
 /*! Writes the thinking a reasoning effort asks for and returns whether it wrote any. A model before
@@ -1203,7 +1252,10 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	NSMutableArray<NSDictionary *> *serverResults = [NSMutableArray array];
 	NSMutableArray *turn = [NSMutableArray array];
 	for (NSDictionary *block in content) {
-		BOOL structuredBlock = expectsStructured && [block isKindOfClass:NSDictionary.class]
+		if (![block isKindOfClass:NSDictionary.class]) {
+			continue;
+		}
+		BOOL structuredBlock = expectsStructured
 			&& [block[@"type"] isEqual:@"tool_use"] && [block[@"name"] isEqual:NFKAnthropicStructuredToolName];
 		if (!structuredBlock) {
 			[turn addObject:block];
@@ -1213,29 +1265,30 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		if (![block isKindOfClass:NSDictionary.class]) {
 			continue;
 		}
-		if ([block[@"type"] isEqualToString:@"text"] && [block[@"text"] isKindOfClass:NSString.class]) {
+		NSString *type = [block[@"type"] isKindOfClass:NSString.class] ? block[@"type"] : @"";
+		if ([type isEqualToString:@"text"] && [block[@"text"] isKindOfClass:NSString.class]) {
 			[pieces addObject:block[@"text"]];
 			[self addCitationsOfTextBlock:block to:citations];
 			continue;
 		}
-		if ([block[@"type"] isEqualToString:@"server_tool_use"] || [block[@"type"] isEqualToString:@"mcp_tool_use"]) {
+		if ([type isEqualToString:@"server_tool_use"] || [type isEqualToString:@"mcp_tool_use"]) {
 			[serverCalls addObject:block];
 			continue;
 		}
-		if ([block[@"type"] hasSuffix:@"_tool_result"]) {
+		if ([type hasSuffix:@"_tool_result"]) {
 			[serverResults addObject:block];
 			continue;
 		}
 		// A thinking block carries the chain; a redacted one carries encrypted bytes with nothing
 		// to read, and one whose display was omitted carries an empty string, so neither
 		// contributes reasoning text.
-		if ([block[@"type"] isEqualToString:@"thinking"]) {
+		if ([type isEqualToString:@"thinking"]) {
 			if ([block[@"thinking"] isKindOfClass:NSString.class] && [block[@"thinking"] length] > 0) {
 				[reasoning addObject:block[@"thinking"]];
 			}
 			continue;
 		}
-		if (![block[@"type"] isEqualToString:@"tool_use"] || ![block[@"name"] isKindOfClass:NSString.class]) {
+		if (![type isEqualToString:@"tool_use"] || ![block[@"name"] isKindOfClass:NSString.class]) {
 			continue;
 		}
 		NSDictionary *input = [block[@"input"] isKindOfClass:NSDictionary.class] ? block[@"input"] : @{};
@@ -1387,6 +1440,11 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		block[@"thinking"] = [(block[@"thinking"] ?: @"") stringByAppendingString:delta[@"thinking"]];
 		return [delta[@"thinking"] length] > 0;
 	}
+	if ([delta[@"type"] isEqual:@"signature_delta"] && [delta[@"signature"] isKindOfClass:NSString.class]) {
+		NSString *signature = [block[@"signature"] isKindOfClass:NSString.class] ? block[@"signature"] : @"";
+		block[@"signature"] = [signature stringByAppendingString:delta[@"signature"]];
+		return NO;
+	}
 	if ([delta[@"type"] isEqual:@"citations_delta"] && [delta[@"citation"] isKindOfClass:NSDictionary.class]) {
 		NSArray *existing = [block[@"citations"] isKindOfClass:NSArray.class] ? block[@"citations"] : @[];
 		block[@"citations"] = [existing arrayByAddingObject:delta[@"citation"]];
@@ -1423,16 +1481,17 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 }
 
 // The assembled blocks are read the way a blocking reply's are; a tool use's input is the parse of
-// its accumulated partial JSON (an empty input streams as no deltas at all).
+// its accumulated partial JSON, or the input its block opened with when no delta arrived.
 - (NFKInferenceResult *)resultFromStreamState:(NFKAnthropicStreamState *)state request:(NFKInferenceRequest *)request
 {
 	NSMutableArray *content = [NSMutableArray array];
 	for (NSNumber *index in [state.blocksByIndex.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
 		NSMutableDictionary *block = [state.blocksByIndex[index] mutableCopy];
-		if ([block[@"type"] isEqual:@"tool_use"] || [block[@"type"] isEqual:@"server_tool_use"]) {
+		if ([block[@"type"] isEqual:@"tool_use"] || [block[@"type"] isEqual:@"server_tool_use"]
+			|| [block[@"type"] isEqual:@"mcp_tool_use"]) {
 			NSString *partial = block[@"partial_json"];
 			id input = partial.length > 0
-				? [NSJSONSerialization JSONObjectWithData:[partial dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : nil;
+				? [NSJSONSerialization JSONObjectWithData:[partial dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] : block[@"input"];
 			block[@"input"] = [input isKindOfClass:NSDictionary.class] ? input : @{};
 			[block removeObjectForKey:@"partial_json"];
 		}

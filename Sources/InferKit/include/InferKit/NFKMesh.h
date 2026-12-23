@@ -165,7 +165,8 @@ NS_INLINE NFKMeshVector NFKMeshVectorMake(float x, float y, float z)
 - (NSData *)PLYData;
 
 /*! The mesh as a glTF 2.0 binary (GLB) file. COLOR_0 holds the colors converted from sRGB to linear,
-	as glTF defines it. */
+	as glTF defines it. The data is empty for a mesh that holds a non-finite position; writeToURL:error:
+	reports the reason. */
 - (NSData *)GLBData;
 
 /*! Writes the mesh in the format url's extension names: "obj", "ply", or "glb". Returns NO and fills

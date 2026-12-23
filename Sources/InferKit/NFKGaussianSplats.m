@@ -98,6 +98,9 @@ static NFKGaussianRotation NFKSplatsTurnedRotation(NFKGaussianRotation q)
 
 static NFKMeshVector NFKSplatsVector(NSData *data, NSUInteger index)
 {
+	if (index >= data.length / (3 * sizeof(float))) {
+		return NFKMeshVectorMake(0, 0, 0);
+	}
 	const float *values = (const float *)data.bytes + index * 3;
 	return NFKMeshVectorMake(values[0], values[1], values[2]);
 }
@@ -114,17 +117,26 @@ static NFKMeshVector NFKSplatsVector(NSData *data, NSUInteger index)
 
 - (NFKGaussianRotation)rotationAtIndex:(NSUInteger)index
 {
+	if (index >= self.count) {
+		return (NFKGaussianRotation){ 0, 0, 0, 0 };
+	}
 	const float *values = (const float *)self.rotations.bytes + index * 4;
 	return (NFKGaussianRotation){ values[0], values[1], values[2], values[3] };
 }
 
 - (float)opacityAtIndex:(NSUInteger)index
 {
+	if (index >= self.count) {
+		return 0;
+	}
 	return ((const float *)self.opacities.bytes)[index];
 }
 
 - (NFKMeshVector)colorAtIndex:(NSUInteger)index
 {
+	if (index >= self.count) {
+		return NFKMeshVectorMake(0, 0, 0);
+	}
 	NFKMeshVector coefficients = NFKSplatsVector(self.colors, index);
 	float (^shown)(float) = ^float(float coefficient) {
 		return fminf(fmaxf(0.5f + NFKSplatsHarmonicDC * coefficient, 0), 1);
@@ -230,7 +242,12 @@ static NFKMeshVector NFKSplatsVector(NSData *data, NSUInteger index)
 				NFKSplatsReadFail(error, @"it holds an element other than vertex");
 				return nil;
 			}
-			count = (NSUInteger)words[2].longLongValue;
+			long long stated = words[2].longLongValue;
+			if (stated < 0) {
+				NFKSplatsReadFail(error, @"its vertex count is negative");
+				return nil;
+			}
+			count = (NSUInteger)stated;
 		} else if ([words.firstObject isEqualToString:@"property"]) {
 			if (words.count != 3 || ![words[1] isEqualToString:@"float"]) {
 				NFKSplatsReadFail(error, [NSString stringWithFormat:@"the property \"%@\" is not a float", line]);
@@ -250,7 +267,7 @@ static NFKMeshVector NFKSplatsVector(NSData *data, NSUInteger index)
 		}
 	}
 	NSUInteger start = NSMaxRange(end), stride = names.count * sizeof(float);
-	if (data.length < start + count * stride) {
+	if (count > (data.length - start) / stride) {
 		NFKSplatsReadFail(error, @"it is shorter than its header says");
 		return nil;
 	}

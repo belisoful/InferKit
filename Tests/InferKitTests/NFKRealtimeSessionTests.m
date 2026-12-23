@@ -10,6 +10,7 @@
 #import <XCTest/XCTest.h>
 #import <InferKit/NFKRealtimeSession.h>
 #import <InferKit/NFKRemoteProvider.h>
+#import <InferKit/NFKErrors.h>
 #import "NFKStubHubProtocol.h"
 
 /*! A socket that records what is sent and hands the session whatever the test pushes. */
@@ -936,8 +937,13 @@
 	NFKScriptedSession *creating = [self interactionSessionAttachedTo:nil];
 	creating.apiKey = @"auth_tokens/t";
 	__block NSError *closedWith = nil;
-	creating.closeHandler = ^(NSError *error) { closedWith = error; };
+	XCTestExpectation *closed = [self expectationWithDescription:@"closed"];
+	creating.closeHandler = ^(NSError *error) {
+		closedWith = error;
+		[closed fulfill];
+	};
 	[creating connect];
+	[self waitForExpectations:@[ closed ] timeout:5];
 	XCTAssertNil(creating.scripted);
 	XCTAssertTrue([closedWith.localizedDescription containsString:@"interactionIdentifier"]);
 }
@@ -1051,6 +1057,8 @@
 - (void)testAFailedInteractionCreationReachesTheErrorAndCloseHandlersAndOpensNoSocket
 {
 	[NFKStubHubProtocol reset];
+	NSData *refusal = [@"{\"error\":{\"message\":\"API key not valid\"}}" dataUsingEncoding:NSUTF8StringEncoding];
+	[NFKStubHubProtocol setResponse:[NFKStubHubResponse responseWithStatus:401 body:refusal] forPath:@"/v1beta/interactions"];
 	NFKScriptedSession *session = [self interactionSessionAttachedTo:nil];
 	session.endpointURL = [NSURL URLWithString:@"ws://hub.test/v1beta/interactions/live"];
 	session.URLSession = [NFKStubHubProtocol session];
@@ -1060,10 +1068,81 @@
 	session.closeHandler = ^(NSError *error) { [closed fulfill]; };
 	[session connect];
 	[self waitForExpectations:@[ closed ] timeout:10];
-	XCTAssertNotNil(reported);
+	XCTAssertTrue([reported.localizedDescription containsString:@"API key not valid"], @"%@", reported);
 	XCTAssertNil(session.scripted);
 	XCTAssertFalse(session.isConnected);
 	[NFKStubHubProtocol reset];
+}
+
+- (void)testAConfigurationThatIsNotJSONFailsTheConnectionAndOpensNoSocket
+{
+	NFKScriptedSession *conversation = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAIConversation model:@"gpt-realtime-2.1"];
+	NFKScriptedSession *interaction = [self interactionSessionAttachedTo:nil];
+	for (NFKScriptedSession *session in @[ conversation, interaction ]) {
+		session.extraConfiguration = @{ @"metadata": @{ @"at": NSDate.date } };
+		__block NSError *reported = nil;
+		__block NSOperationQueue *queue = nil;
+		XCTestExpectation *closed = [self expectationWithDescription:@"closed"];
+		session.errorHandler = ^(NSError *error) { reported = error; queue = NSOperationQueue.currentQueue; };
+		session.closeHandler = ^(NSError *error) { [closed fulfill]; };
+		[session connect];
+		[self waitForExpectations:@[ closed ] timeout:5];
+		XCTAssertEqual(reported.code, (NSInteger)kNFKError_InferenceMissingInput);
+		XCTAssertEqualObjects(queue, NSURLSession.sharedSession.delegateQueue, @"the queue the socket's messages arrive on");
+		XCTAssertNil(session.scripted);
+		XCTAssertFalse(session.isConnected);
+	}
+}
+
+- (void)testAnEventThatIsNotJSONReachesTheErrorHandlerAndIsNotSent
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAIConversation model:@"gpt-realtime-2.1"];
+	__block NSError *reported = nil;
+	__block NSOperationQueue *queue = nil;
+	XCTestExpectation *failed = [self expectationWithDescription:@"failed"];
+	session.errorHandler = ^(NSError *error) {
+		reported = error;
+		queue = NSOperationQueue.currentQueue;
+		[failed fulfill];
+	};
+	[session connect];
+	NSUInteger sent = session.scripted.sentEvents.count;
+	[session sendEvent:@{ @"type": @"response.create", @"temperature": @(NAN) }];
+	[self waitForExpectations:@[ failed ] timeout:5];
+	XCTAssertEqualObjects(queue, NSURLSession.sharedSession.delegateQueue, @"the queue the socket's messages arrive on");
+	XCTAssertEqual(reported.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertEqual(session.scripted.sentEvents.count, sent);
+	XCTAssertTrue(session.isConnected);
+}
+
+- (void)testNullFlagsInAGeminiEventReadAsFalseAndANullErrorIsNotReported
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.googleGemini style:NFKRealtimeAPIStyleGeminiLive model:@"gemini-4-live"];
+	NSMutableArray *texts = [NSMutableArray array];
+	NSMutableArray<NSError *> *errors = [NSMutableArray array];
+	__block NSUInteger turns = 0;
+	session.textHandler = ^(NSString *text, NFKRealtimeTextKind kind) { [texts addObject:@[ text, @(kind) ]]; };
+	session.turnHandler = ^{ turns += 1; };
+	session.errorHandler = ^(NSError *error) { [errors addObject:error]; };
+	[session connect];
+	[session.scripted push:(@"{\"error\":null,\"serverContent\":{\"turnComplete\":null,\"modelTurn\":{\"parts\":[{\"text\":\"Hi\",\"thought\":null}]},"
+							"\"inputTranscription\":{\"text\":\"Hey\",\"finished\":null}}}")];
+	NSArray *expected = @[ @[ @"Hi", @(NFKRealtimeTextKindResponse) ], @[ @"Hey", @(NFKRealtimeTextKindInputTranscript) ] ];
+	XCTAssertEqualObjects(texts, expected);
+	XCTAssertEqual(turns, 0u);
+	XCTAssertEqual(errors.count, 0u);
+	[session.scripted push:@"{\"error\":{\"message\":\"quota\"}}"];
+	XCTAssertEqualObjects(errors.firstObject.localizedDescription, @"quota");
+}
+
+- (void)testANullFinalFlagIsAnInterimTranscript
+{
+	NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.xAI style:NFKRealtimeAPIStyleXAITranscription model:@"m"];
+	__block NFKRealtimeTextKind reported = NFKRealtimeTextKindInputTranscriptFinal;
+	session.textHandler = ^(NSString *text, NFKRealtimeTextKind kind) { reported = kind; };
+	[session connect];
+	[session.scripted push:@"{\"type\":\"transcript.partial\",\"text\":\"hel\",\"is_final\":null}"];
+	XCTAssertEqual(reported, NFKRealtimeTextKindInputTranscript);
 }
 
 @end

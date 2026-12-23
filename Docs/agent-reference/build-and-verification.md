@@ -166,8 +166,8 @@ The causes and their fixes:
   dictionary literal) the same way, as 25-row dictionaries one `Dictionary(uniqueKeysWithValues:)` joins.
 
 1. `swift build` + `swift test` on the host — **0 warnings**, all tests green. Grep the log for
-   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2338 tests
-   (2026-12-23): the Objective-C `- (void)test` methods under `Tests/` (2201) and in
+   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2495 tests
+   (2026-12-23): the Objective-C `- (void)test` methods under `Tests/` (2358) and in
    `Examples/NFKExamples.m` (72, the `InferKitExamples` target), plus the `func test` methods in
    `SwiftExamples/` (65).
 2. `xcodebuild build` for a `generic/platform=iOS` destination (cross-platform compile), and for tvOS
@@ -278,7 +278,7 @@ The causes and their fixes:
    package declares, so the core (step 1's count), `InferKitFoundationModels` (100), and `InferKitAppleSwift`
    (30) are covered by steps 1, 5, and 6 whatever Xcode does with their schemes.
 5. `InferKitFoundationModels/` `swift build` + `swift test` when a change touches that companion. That
-   covers all 102 tests across its three test targets. Through Xcode it collapses the same way MLX does
+   covers all 106 tests across its three test targets. Through Xcode it collapses the same way MLX does
    — the generated `InferKitFoundationModels` scheme runs 82 and skips the 20 in the two examples
    targets — so it carries the same per-target shared schemes
    (`InferKitFoundationModelsTests` / `…Examples` / `…ObjCExamples`, 82 / 11 / 9). Nothing here needs

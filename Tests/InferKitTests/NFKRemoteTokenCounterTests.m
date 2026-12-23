@@ -199,4 +199,40 @@
 	XCTAssertNil([NFKRemoteClassifierBackend backendForProvider:NFKRemoteProvider.openAI apiKey:@"k" modelName:@"m"]);
 }
 
+- (void)testAClassificationReplyWithoutItsListIsAFailureThatQuotesTheService
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }];
+	for (NFKRemoteProvider *provider in @[ NFKRemoteProvider.mistral, NFKRemoteProvider.vLLM ]) {
+		NFKRemoteClassifierBackend *made = [NFKRemoteClassifierBackend backendForProvider:provider apiKey:@"k" modelName:@"m"];
+		NFKStubClassifier *classifier = [[NFKStubClassifier alloc] init];
+		classifier.endpointURL = made.endpointURL;
+		classifier.apiStyle = made.apiStyle;
+		NSError *error = nil;
+		classifier.stagedBody = @"{}";
+		XCTAssertNil([classifier runInferenceForRequest:request error:&error]);
+		XCTAssertEqualObjects(error.localizedDescription, @"the response carries no classification", @"%@", provider.identifier);
+		classifier.stagedBody = @"{\"error\":{\"message\":\"no such model\"}}";
+		XCTAssertNil([classifier runInferenceForRequest:request error:&error]);
+		XCTAssertEqualObjects(error.localizedDescription, @"no such model", @"%@", provider.identifier);
+	}
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInputForAClassifierAndACounter
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ @"threshold": @(NAN) }];
+	NFKStubClassifier *classifier = [[NFKStubClassifier alloc] init];
+	classifier.endpointURL = [NSURL URLWithString:@"https://api.mistral.ai/v1/classifications"];
+	NSError *error = nil;
+	XCTAssertNil([classifier runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(classifier.lastRequest, @"nothing was sent");
+
+	NFKInferenceRequest *sampled = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ NFKParameterTemperature: @(NAN) }];
+	NFKStubTokenCounter *counter = [self counterFor:NFKRemoteProvider.anthropic model:@"claude-sonnet-4-6"];
+	error = nil;
+	XCTAssertNil([counter tokenCountForRequest:sampled error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(counter.lastRequest, @"nothing was sent");
+}
+
 @end

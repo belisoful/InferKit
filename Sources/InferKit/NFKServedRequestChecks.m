@@ -5,6 +5,7 @@
 
 #import "NFKServedRequestChecks.h"
 #import <InferKit/NFKInferenceServer.h>
+#import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKModelVocabulary.h>
 #import <InferKit/NFKErrors.h>
 
@@ -55,6 +56,9 @@ static BOOL NFKServedValueIsOfOneType(id _Nullable value, NSString *type)
 	if ([type isEqualToString:@"integer"]) {
 		return NFKServedIsInteger(value);
 	}
+	if ([type isEqualToString:@"count"]) {
+		return NFKServedIsInteger(value) && [value doubleValue] >= 0;
+	}
 	if ([type isEqualToString:@"object"]) {
 		return [value isKindOfClass:NSDictionary.class];
 	}
@@ -79,7 +83,7 @@ static NSString *NFKServedTypeDescription(NSString *type)
 {
 	NSDictionary<NSString *, NSString *> *names = @{ @"boolean": @"a boolean", @"string": @"a string", @"number": @"a number",
 													  @"integer": @"an integer", @"object": @"an object", @"array": @"an array",
-													  @"null": @"null" };
+													  @"null": @"null", @"count": @"a non-negative integer" };
 	NSMutableArray<NSString *> *described = [NSMutableArray array];
 	for (NSString *each in [type componentsSeparatedByString:@"|"]) {
 		[described addObject:names[each] ?: each];
@@ -126,7 +130,7 @@ static NSString * _Nullable NFKServedFieldTypeForValueType(NSString * _Nullable 
 static NSError * _Nullable NFKServedContractValueError(NSString *role, NSString *key, id value)
 {
 	NSString *valueType = NFKModelValueTypeForKey(key);
-	NSString *fieldType = NFKServedFieldTypeForValueType(valueType);
+	NSString *fieldType = [key isEqualToString:NFKParameterMaxTokens] ? @"count" : NFKServedFieldTypeForValueType(valueType);
 	if (fieldType == nil) {
 		return nil;
 	}

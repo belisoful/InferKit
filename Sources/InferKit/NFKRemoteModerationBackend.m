@@ -166,10 +166,8 @@
 		body[key] = request.parameters[key];
 	}
 
-	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
 	if (payload == nil) {
-		if (outError != NULL) { *outError = encodeError; }
 		return nil;
 	}
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:url];
@@ -185,7 +183,7 @@
 // derived from them: the input is flagged when any category tripped.
 - (NSDictionary *)verdictWithFlag:(NSDictionary *)verdict
 {
-	if (verdict[@"flagged"] != nil) {
+	if (NFKRemoteNumber(verdict[@"flagged"]) != nil) {
 		return verdict;
 	}
 	NSDictionary *categories = [verdict[@"categories"] isKindOfClass:NSDictionary.class] ? verdict[@"categories"] : @{};

@@ -196,10 +196,11 @@ static NFKHTTPChunkedState NFKHTTPDecodeChunked(NSData *buffer, NSUInteger start
 			*outBody = body;
 			return NFKHTTPChunkedComplete;
 		}
-		if (body.length + size > limit) {
+		if (size > limit - body.length) {
 			return NFKHTTPChunkedTooLarge;
 		}
-		if (position + size + 2 > buffer.length) {
+		NSUInteger remaining = buffer.length - position;
+		if (size > remaining || remaining - size < 2) {
 			return NFKHTTPChunkedIncomplete;
 		}
 		[body appendBytes:(const char *)buffer.bytes + position length:(NSUInteger)size];
@@ -487,7 +488,7 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 				[self rejectWithStatus:413 message:@"the request body exceeds the server's limit"];
 				return;
 			}
-			if (self.buffer.length < bodyStart + length) {
+			if (length > self.buffer.length - bodyStart) {
 				[self sendContinueIfExpected:headers];
 				return;
 			}
@@ -541,11 +542,12 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 			[socket closeWithCode:1002 reason:@"the frame breaks the protocol"];
 			return;
 		}
-		if (length + socket.fragments.length > self.maximumBodyBytes) {
+		if (length > self.maximumBodyBytes - socket.fragments.length) {
 			[socket closeWithCode:1009 reason:@"the message exceeds the server's limit"];
 			return;
 		}
-		if (self.buffer.length < offset + 4 + length) {
+		NSUInteger remaining = self.buffer.length - offset;
+		if (remaining < 4 || remaining - 4 < length) {
 			return;
 		}
 		uint8_t mask[4];
@@ -954,7 +956,11 @@ static NSString *NFKHTTPEndpointAddress(nw_endpoint_t _Nullable endpoint)
 	}
 	void (^handler)(NSData * _Nullable, NSString * _Nullable) = self.messageHandler;
 	if (handler != nil) {
-		handler(kind == NFKWebSocketOpcodeBinary ? message : nil, text);
+		@try {
+			handler(kind == NFKWebSocketOpcodeBinary ? message : nil, text);
+		} @catch (NSException *exception) {
+			[self closeWithCode:1011 reason:[NSString stringWithFormat:@"the server raised %@ while handling the message", exception.name]];
+		}
 	}
 }
 

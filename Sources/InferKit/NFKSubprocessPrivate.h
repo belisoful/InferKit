@@ -35,6 +35,10 @@ NS_ASSUME_NONNULL_BEGIN
 	system's choice. Read at each launch. */
 @property (atomic, assign) qos_class_t ownerQualityOfService;
 
+/*! How long output may trail the process's exit before the run ends without it, in seconds. A grandchild
+	that inherited the pipes can hold them open after the child exits. Defaults to 0.5. Read at each exit. */
+@property (atomic, assign) NSTimeInterval drainGrace;
+
 @end
 
 #endif

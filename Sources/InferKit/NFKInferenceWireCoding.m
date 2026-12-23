@@ -56,6 +56,13 @@ static BOOL NFKWireWholeNumber(id value, unsigned long long *outValue)
 	return YES;
 }
 
+/*! The non-finite number a tagged entry's value names, "nan", "inf", or "-inf", or nil for any other. */
+static NSNumber * _Nullable NFKWireNonFiniteNumber(id _Nullable name)
+{
+	NSDictionary<NSString *, NSNumber *> *numbers = @{ @"nan": @(NAN), @"inf": @(INFINITY), @"-inf": @(-INFINITY) };
+	return [name isKindOfClass:NSString.class] ? numbers[name] : nil;
+}
+
 /*! Whether a multi-array's elements are floating point. A data type carries its kind above its low byte,
 	which holds the element's width in bits. */
 static BOOL NFKWireMultiArrayIsFloating(MLMultiArrayDataType dataType)
@@ -369,7 +376,7 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 		return @{ NFKWireTag: @"data", @"base64": [value base64EncodedStringWithOptions:0] };
 	}
 	if ([value isKindOfClass:NSDate.class]) {
-		return @{ NFKWireTag: @"date", @"seconds": @([value timeIntervalSince1970]) };
+		return @{ NFKWireTag: @"date", @"seconds": [self JSONValueForFigure:[value timeIntervalSince1970]] };
 	}
 	if ([value isKindOfClass:NSURL.class]) {
 		return [self JSONValueForURL:value key:key error:outError];
@@ -401,6 +408,10 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 							   : [self failForKey:key reason:@"a Core ML feature value of this type has no wire form" error:outError];
 	}
 	NSDictionary *valueObject = self.encodesValueObjectsAsJSON ? NFKWireJSONForValueObject(value) : nil;
+	// GLBData answers empty data for positions a GLB cannot state.
+	if ([value isKindOfClass:NFKMesh.class] && [valueObject[@"glb"] isEqual:@""]) {
+		return [self failForKey:key reason:@"the mesh holds a non-finite position" error:outError];
+	}
 	if (valueObject != nil && self.fileDirectoryURL != nil && [value isKindOfClass:NFKMIDISequence.class]) {
 		NSDictionary *standardFile = [self fileEntryAs:@"midiSequence" fields:@{} data:[value standardMIDIFileData] extension:@"mid"
 												   key:key error:outError];
@@ -506,7 +517,13 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 		return nil;
 	}
 	return @{ NFKWireTag: @"toolInvocation", @"callIdentifier": invocation.callIdentifier, @"toolName": invocation.toolName,
-			  @"arguments": arguments, @"durationSeconds": @(invocation.durationSeconds), @"result": result };
+			  @"arguments": arguments, @"durationSeconds": [self JSONValueForFigure:invocation.durationSeconds], @"result": result };
+}
+
+/*! A figure of an entry: the number itself, or the tagged form of one that is not finite. */
+- (id)JSONValueForFigure:(double)figure
+{
+	return isfinite(figure) ? @(figure) : [self JSONValueForNumber:@(figure)];
 }
 
 // JSON carries integers exactly, and NSJSONSerialization rounds some doubles in the last bit on the
@@ -643,8 +660,8 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 		return nil;
 	}
 	entry[NFKWireTag] = @"audio";
-	entry[@"durationSeconds"] = @(asset.durationSeconds);
-	entry[@"sampleRate"] = @(asset.sampleRate);
+	entry[@"durationSeconds"] = [self JSONValueForFigure:asset.durationSeconds];
+	entry[@"sampleRate"] = [self JSONValueForFigure:asset.sampleRate];
 	entry[@"channelCount"] = @(asset.channelCount);
 	return entry;
 }
@@ -656,10 +673,10 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 		return nil;
 	}
 	entry[NFKWireTag] = @"video";
-	entry[@"durationSeconds"] = @(asset.durationSeconds);
-	entry[@"framesPerSecond"] = @(asset.framesPerSecond);
-	entry[@"width"] = @(asset.dimensions.width);
-	entry[@"height"] = @(asset.dimensions.height);
+	entry[@"durationSeconds"] = [self JSONValueForFigure:asset.durationSeconds];
+	entry[@"framesPerSecond"] = [self JSONValueForFigure:asset.framesPerSecond];
+	entry[@"width"] = [self JSONValueForFigure:asset.dimensions.width];
+	entry[@"height"] = [self JSONValueForFigure:asset.dimensions.height];
 	return entry;
 }
 
@@ -1064,7 +1081,8 @@ static void NFKWireCopyMultiArrayElements(void *strided, NSArray<NSNumber *> *sh
 	if ([tag isEqualToString:@"multiArray"]) {
 		MLMultiArrayDataType dataType = (MLMultiArrayDataType)[self doubleIn:entry forKey:@"dataType"];
 		NSString *expected = NFKValueFileNPYDescription(NFKWireMultiArrayIsFloating(dataType), (NSUInteger)(dataType & 0xFF) / 8);
-		if (![description isEqualToString:expected] || ![shape isEqualToArray:entry[@"shape"]]) {
+		NSArray *entryShape = [entry[@"shape"] isKindOfClass:NSArray.class] ? entry[@"shape"] : @[];
+		if (![description isEqualToString:expected] || ![shape isEqualToArray:entryShape]) {
 			return [self failForKey:key reason:@"the .npy file's type or shape is not the entry's" error:outError];
 		}
 		return [self multiArrayFromEntry:entry bytes:elements key:key error:outError];
@@ -1159,11 +1177,7 @@ static void NFKWireCopyMultiArrayElements(void *strided, NSArray<NSNumber *> *sh
 		return [self CGImageFromData:data key:key error:outError];
 	}
 	if ([kind isEqualToString:@"image"]) {
-		CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:data];
-		if (pixelBuffer == NULL) {
-			return [self failForKey:key reason:@"the image could not be decoded" error:outError];
-		}
-		return (__bridge_transfer id)pixelBuffer;
+		return [self pixelBufferFromImageData:data key:key error:outError];
 	}
 	return [self failForKey:key reason:[NSString stringWithFormat:@"the attachment kind \"%@\" is unknown", kind] error:outError];
 }
@@ -1174,7 +1188,8 @@ static unsigned long long NFKWireShapeByteCount(NSArray *shape, NSInteger elemen
 {
 	unsigned long long expected = elementSize > 0 && shape.count > 0 ? (unsigned long long)elementSize : 0;
 	for (NSNumber *extent in shape) {
-		BOOL valid = [extent isKindOfClass:NSNumber.class] && extent.longLongValue > 0 && expected <= limit;
+		BOOL valid = expected > 0 && [extent isKindOfClass:NSNumber.class] && extent.longLongValue > 0
+			&& (unsigned long long)extent.longLongValue <= limit / expected;
 		expected = valid ? expected * (unsigned long long)extent.longLongValue : 0;
 	}
 	return expected;
@@ -1389,8 +1404,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 		return [self numberKeyedDictionaryFromJSON:entry[@"value"] key:key error:outError];
 	}
 	if ([tag isEqualToString:@"number"]) {
-		NSDictionary<NSString *, NSNumber *> *numbers = @{ @"nan": @(NAN), @"inf": @(INFINITY), @"-inf": @(-INFINITY) };
-		return numbers[entry[@"value"]] ?: [self failForKey:key reason:@"an unknown non-finite number" error:outError];
+		return NFKWireNonFiniteNumber(entry[@"value"]) ?: [self failForKey:key reason:@"an unknown non-finite number" error:outError];
 	}
 	if ([tag isEqualToString:@"double"] && [entry[@"value"] isKindOfClass:NSString.class]) {
 		return @(strtod([entry[@"value"] UTF8String], NULL));
@@ -1398,8 +1412,8 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 	if ([tag isEqualToString:@"url"] && [entry[@"value"] isKindOfClass:NSString.class]) {
 		return [NSURL URLWithString:entry[@"value"]] ?: [self failForKey:key reason:@"a malformed URL" error:outError];
 	}
-	if ([tag isEqualToString:@"date"] && [entry[@"seconds"] isKindOfClass:NSNumber.class]) {
-		return [NSDate dateWithTimeIntervalSince1970:[entry[@"seconds"] doubleValue]];
+	if ([tag isEqualToString:@"date"] && [self figureNumberIn:entry forKey:@"seconds"] != nil) {
+		return [NSDate dateWithTimeIntervalSince1970:[self figureIn:entry forKey:@"seconds"]];
 	}
 	if ([tag isEqualToString:@"decisionQuestion"] && [entry[@"value"] isKindOfClass:NSDictionary.class]) {
 		return [NFKDecisionQuestion questionWithDictionary:entry[@"value"]]
@@ -1449,11 +1463,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 		return [self CGImageFromData:png key:key error:outError];
 	}
 	if ([tag isEqualToString:@"image"] && png != nil) {
-		CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:png];
-		if (pixelBuffer == NULL) {
-			return [self failForKey:key reason:@"the image could not be decoded" error:outError];
-		}
-		return (__bridge_transfer id)pixelBuffer;
+		return [self pixelBufferFromImageData:png key:key error:outError];
 	}
 	if ([tag isEqualToString:@"multiArray"] && bytes != nil) {
 		return [self multiArrayFromEntry:entry bytes:bytes key:key error:outError];
@@ -1505,7 +1515,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 		}
 		[images addObject:png];
 	}
-	return [[NFKToolResult alloc] initWithText:entry[@"text"] outputs:outputs imagePNGs:images isError:[entry[@"isError"] boolValue]];
+	return [[NFKToolResult alloc] initWithText:entry[@"text"] outputs:outputs imagePNGs:images isError:[self boolIn:entry forKey:@"isError"]];
 }
 
 - (nullable NFKToolInvocation *)toolInvocationFromEntry:(NSDictionary *)entry key:(NSString *)key error:(NSError * _Nullable *)outError
@@ -1522,7 +1532,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 		return nil;
 	}
 	return [[NFKToolInvocation alloc] initWithCallIdentifier:entry[@"callIdentifier"] toolName:entry[@"toolName"] arguments:arguments
-													  result:result durationSeconds:[entry[@"durationSeconds"] doubleValue]];
+													  result:result durationSeconds:[self figureIn:entry forKey:@"durationSeconds"]];
 }
 
 - (nullable NSData *)bytesIn:(NSDictionary *)entry forKey:(NSString *)field
@@ -1534,6 +1544,26 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 - (double)doubleIn:(NSDictionary *)entry forKey:(NSString *)field
 {
 	return [entry[field] isKindOfClass:NSNumber.class] ? [entry[field] doubleValue] : 0.0;
+}
+
+/*! A figure JSONValueForFigure: wrote, or nil when the field is absent or another type. */
+- (nullable NSNumber *)figureNumberIn:(NSDictionary *)entry forKey:(NSString *)field
+{
+	if ([entry[field] isKindOfClass:NSNumber.class]) {
+		return entry[field];
+	}
+	NSDictionary *tagged = [entry[field] isKindOfClass:NSDictionary.class] ? entry[field] : nil;
+	return [tagged[NFKWireTag] isEqual:@"number"] ? NFKWireNonFiniteNumber(tagged[@"value"]) : nil;
+}
+
+- (double)figureIn:(NSDictionary *)entry forKey:(NSString *)field
+{
+	return [self figureNumberIn:entry forKey:field].doubleValue;
+}
+
+- (BOOL)boolIn:(NSDictionary *)entry forKey:(NSString *)field
+{
+	return [entry[field] isKindOfClass:NSNumber.class] && [entry[field] boolValue];
 }
 
 - (nullable id)floatingArrayFromBytes:(NSData *)bytes singles:(BOOL)singles key:(NSString *)key error:(NSError * _Nullable *)outError
@@ -1589,23 +1619,40 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 	}
 	if ([tag isEqualToString:@"audio"]) {
 		return [NFKAudioAsset audioAssetWithFileURL:fileURL
-									durationSeconds:[self doubleIn:entry forKey:@"durationSeconds"]
-										 sampleRate:[self doubleIn:entry forKey:@"sampleRate"]
+									durationSeconds:[self figureIn:entry forKey:@"durationSeconds"]
+										 sampleRate:[self figureIn:entry forKey:@"sampleRate"]
 									   channelCount:(NSInteger)[self doubleIn:entry forKey:@"channelCount"]];
 	}
 	return [NFKVideoAsset videoAssetWithFileURL:fileURL
-								durationSeconds:[self doubleIn:entry forKey:@"durationSeconds"]
-								framesPerSecond:[self doubleIn:entry forKey:@"framesPerSecond"]
-									 dimensions:CGSizeMake([self doubleIn:entry forKey:@"width"], [self doubleIn:entry forKey:@"height"])];
+								durationSeconds:[self figureIn:entry forKey:@"durationSeconds"]
+								framesPerSecond:[self figureIn:entry forKey:@"framesPerSecond"]
+									 dimensions:CGSizeMake([self figureIn:entry forKey:@"width"], [self figureIn:entry forKey:@"height"])];
 }
 
 - (nullable id)CGImageFromData:(NSData *)data key:(NSString *)key error:(NSError * _Nullable *)outError
 {
+	NSError *limitError = nil;
+	if (self.holdsImagesToPixelLimit && !NFKValueFileImageFitsLimit(data, &limitError)) {
+		return [self failForKey:key reason:limitError.localizedDescription error:outError];
+	}
 	CGImageRef image = [NFKImageCoding CGImageWithImageData:data];
 	if (image == NULL) {
 		return [self failForKey:key reason:@"the image could not be decoded" error:outError];
 	}
 	return (__bridge_transfer id)image;
+}
+
+- (nullable id)pixelBufferFromImageData:(NSData *)data key:(NSString *)key error:(NSError * _Nullable *)outError
+{
+	NSError *limitError = nil;
+	if (self.holdsImagesToPixelLimit && !NFKValueFileImageFitsLimit(data, &limitError)) {
+		return [self failForKey:key reason:limitError.localizedDescription error:outError];
+	}
+	CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:data];
+	if (pixelBuffer == NULL) {
+		return [self failForKey:key reason:@"the image could not be decoded" error:outError];
+	}
+	return (__bridge_transfer id)pixelBuffer;
 }
 
 - (nullable id)pixelBufferFromEntry:(NSDictionary *)entry key:(NSString *)key error:(NSError * _Nullable *)outError
@@ -1658,11 +1705,7 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 	MLMultiArrayDataType dataType = (MLMultiArrayDataType)[self doubleIn:entry forKey:@"dataType"];
 	NSInteger elementSize = (dataType & 0xFF) / 8;
 	// The shape must account for exactly the bytes sent before anything is allocated for it.
-	unsigned long long expected = elementSize > 0 && shape.count > 0 ? (unsigned long long)elementSize : 0;
-	for (NSNumber *extent in shape) {
-		BOOL valid = [extent isKindOfClass:NSNumber.class] && extent.longLongValue > 0 && expected <= bytes.length;
-		expected = valid ? expected * (unsigned long long)extent.longLongValue : 0;
-	}
+	unsigned long long expected = NFKWireShapeByteCount(shape, elementSize, bytes.length);
 	if (expected == 0 || expected != bytes.length) {
 		return [self failForKey:key reason:@"the multi-array's shape does not match its bytes" error:outError];
 	}

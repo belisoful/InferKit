@@ -15,12 +15,14 @@
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKVideoAsset.h>
 #import <InferKit/NFKErrors.h>
+#import <InferKit/NFKRemoteTransport.h>
 
 @interface NFKStubBlackForestLabsBackend : NFKBlackForestLabsBackend
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *jsonRequests;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *stagedJSON;
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *fetches;
 @property (nonatomic, copy) NSData *stagedSample;
+@property (nonatomic, assign) NSInteger stagedFetchStatus;
 @end
 
 @implementation NFKStubBlackForestLabsBackend
@@ -43,7 +45,7 @@
 	}
 	[self.fetches addObject:request];
 	if (outResponse != NULL) {
-		*outResponse = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
+		*outResponse = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:self.stagedFetchStatus ?: 200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
 	}
 	return self.stagedSample;
 }
@@ -239,6 +241,57 @@
 	NSError *error = nil;
 	XCTAssertNotNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error], @"%@", error);
 	XCTAssertEqualObjects(self.backend.jsonRequests[1].URL.absoluteString, @"https://api.bfl.ai/v1/get_result?id=job3");
+}
+
+- (void)testEveryDeclaredParameterGoesOutUnderTheServicesName
+{
+	NSDictionary *parameters = @{ NFKParameterAspectRatio: @"16:9", NFKParameterResolution: @"1080p", NFKParameterWidth: @1920,
+								  NFKParameterHeight: @1080, NFKParameterSeed: @7, NFKParameterOutputFormat: @"png",
+								  NFKParameterDurationSeconds: @6, NFKParameterSteps: @28, NFKParameterGuidanceScale: @3.5 };
+	XCTAssertEqualObjects([NSSet setWithArray:parameters.allKeys], self.backend.supportedParameterKeys);
+	NSError *error = nil;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a red door" } parameters:parameters];
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:&error], @"%@", error);
+	NSDictionary *expected = @{ @"prompt": @"a red door", @"aspect_ratio": @"16:9", @"resolution": @"1080p", @"width": @1920, @"height": @1080,
+								@"seed": @7, @"output_format": @"png", @"duration": @6, @"steps": @28, @"guidance": @3.5 };
+	XCTAssertEqualObjects([self.backend submitBody], expected);
+}
+
+- (void)testAnInputThatDoesNotEncodeIsMissingInputBeforeASubmit
+{
+	NFKVideoAsset *absent = [NFKVideoAsset videoAssetWithFileURL:[self.directory URLByAppendingPathComponent:@"absent.mp4"]];
+	NSArray *references = @[ (__bridge id)self.square, @"not an image" ];
+	NSDictionary<NSString *, id> *inputs = @{ NFKInputImage: @"not an image", NFKInputImages: references, NFKInputMask: @"not an image",
+											  NFKInputVideo: absent };
+	NSDictionary<NSString *, NSString *> *names = @{ NFKInputImage: @"image", NFKInputImages: @"images", NFKInputMask: @"mask",
+													 NFKInputVideo: @"NFKInputVideo" };
+	for (NSString *key in inputs) {
+		NSError *error = nil;
+		NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", key: inputs[key] }];
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@: %@", key, error);
+		XCTAssertTrue([error.localizedDescription containsString:names[key]], @"%@: %@", key, error);
+	}
+	XCTAssertNil(self.backend.jsonRequests, @"nothing was sent");
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInputBeforeASubmit
+{
+	NSError *error = nil;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ NFKParameterGuidanceScale: @(NAN) }];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.backend.jsonRequests, @"nothing was sent");
+}
+
+- (void)testASampleThatDoesNotDownloadFailsWithTheHostAndTheStatus
+{
+	self.backend.stagedFetchStatus = 403;
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"the finished output could not be fetched from delivery-us1.bfl.ai: HTTP 403");
+	XCTAssertEqualObjects(error.userInfo[NFKRemoteErrorStatusCodeKey], @403);
+	XCTAssertNotNil(error.userInfo[NSUnderlyingErrorKey]);
 }
 
 @end

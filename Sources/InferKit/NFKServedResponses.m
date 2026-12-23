@@ -8,6 +8,7 @@
 #import "NFKInferenceServerPrivate.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKServedRequestChecks.h"
+#import "NFKValueFiles.h"
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKInferenceTool.h>
 #import <InferKit/NFKToolMessages.h>
@@ -67,7 +68,7 @@ static NSDictionary<NSString *, NSString *> *NFKServedResponsesFields(void)
 {
 	return @{ @"model": @"string", @"input": @"string|array", @"instructions": @"string", @"stream": @"boolean",
 			  @"stream_options": @"object", @"tools": @"array", @"tool_choice": @"string|object", @"temperature": @"number",
-			  @"top_p": @"number", @"max_output_tokens": @"integer", @"reasoning": @"object", @"text": @"object",
+			  @"top_p": @"number", @"max_output_tokens": @"count", @"reasoning": @"object", @"text": @"object",
 			  @"prompt_cache_key": @"string", @"prompt_cache_retention": @"string", @"prompt_cache_options": @"object",
 			  @"previous_response_id": @"string", @"conversation": @"string|object",
 			  @"store": @"boolean", @"include": @"array", @"background": @"boolean", @"metadata": @"object", @"user": @"string",
@@ -480,6 +481,9 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	id reference = part[@"image_url"];
 	id url = [reference isKindOfClass:NSDictionary.class] ? reference[@"url"] : reference;
 	NSData *bytes = NFKServedDataURLBytes(url, NULL);
+	if (bytes != nil && !NFKValueFileImageFitsLimit(bytes, outError)) {
+		return nil;
+	}
 	CVPixelBufferRef buffer = bytes != nil ? [NFKImageCoding pixelBufferWithImageData:bytes] : NULL;
 	if (buffer == NULL) {
 		[NFKServedOpenAI setError:outError code:kNFKError_InferenceUnsupported

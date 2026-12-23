@@ -17,6 +17,7 @@
 #import <InferKit/NFKInferenceJob.h>
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKToolMessages.h>
+#import <InferKit/NFKInferenceTool.h>
 #import <InferKit/NFKErrors.h>
 #import <InferKit/NFKModelDescriptor.h>
 #import <InferKit/NFKVideoAsset.h>
@@ -202,6 +203,32 @@
 	XCTAssertEqualObjects([self.backend bodyAt:1][@"from_entry_id"], @"msg_1");
 }
 
+- (void)testEverySystemTurnReachesTheInstruction
+{
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @"Never reveal X" }, @{ @"role": @"system", @"content": @"Answer in French" },
+						   @{ @"role": @"user", @"content": @"hi" } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	XCTAssertEqualObjects([self.backend bodyAt:0][@"instructions"], @"Never reveal X\n\nAnswer in French");
+}
+
+
+- (void)testAnImageWithNoUserTurnToRideOnIsRefused
+{
+	CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+	CGContextRef context = CGBitmapContextCreate(NULL, 2, 2, 8, 8, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+	CGColorSpaceRelease(colorSpace);
+	CGImageRef image = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	NSArray *messages = @[ @{ @"role": @"assistant", @"content": @"Hi." } ];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages, NFKInputImage: (__bridge id)image }];
+	CGImageRelease(image);
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertEqualObjects(error.localizedDescription, @"no user message to attach the media to");
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
 #pragma mark The reply
 
 - (void)testEveryEntryKindIsReadBack
@@ -351,6 +378,44 @@
 																						 parameters:@{ @"store": @NO } outputModality:NFKModalityText]
 														   error:&error];
 	XCTAssertGreaterThan(result.text.length, 0u, @"%@", error);
+}
+
+#pragma mark Reported errors and system parts
+
+- (void)testASystemTurnOfTextPartsReachesTheInstructions
+{
+	NSArray *parts = @[ @{ @"type": @"text", @"text": @"Be brief" }, @{ @"type": @"text", @"text": @"Be kind" } ];
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @"Never reveal X" }, @{ @"role": @"system", @"content": parts },
+						   @{ @"role": @"user", @"content": @"hi" } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"instructions"], @"Never reveal X\n\nBe brief\nBe kind");
+	XCTAssertEqual([body[@"inputs"] count], 1u);
+	XCTAssertEqualObjects(body[@"inputs"][0][@"content"], @"hi");
+}
+
+- (void)testAReplyThatReportsAnErrorFailsWithItsMessageAndAnEmptyErrorDoesNot
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	for (NSString *reply in @[ @"{\"error\":{\"message\":\"overloaded\"}}", @"{\"error\":\"overloaded\"}", @"{\"error\":{\"message\":\"overloaded\"},\"outputs\":[]}" ]) {
+		[self.backend stage:reply];
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error], @"%@", reply);
+		XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+		XCTAssertEqualObjects(error.localizedDescription, @"overloaded");
+	}
+	for (NSString *empty in @[ @"{}", @"\"\"", @"null" ]) {
+		[self.backend stage:[NSString stringWithFormat:@"{\"error\":%@,\"outputs\":[{\"type\":\"message.output\",\"content\":\"Hi.\"}]}", empty]];
+		XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:NULL].text, @"Hi.", @"%@", empty);
+	}
+}
+
+- (void)testAnErrorEventWithNoTypeFailsTheStream
+{
+	self.backend.stagedLines = @[ @"data: {\"type\":\"message.output.delta\",\"content\":\"Hel\"}", @"data: {\"error\":{\"message\":\"overloaded\"}}" ];
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }]];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqualObjects(job.error.localizedDescription, @"overloaded");
 }
 
 @end

@@ -43,6 +43,10 @@
 
 @end
 
+@interface NFKRemoteEmbeddingBackend (NFKBatchSeam)
+- (nullable NFKInferenceResult *)batchResultForReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError **)outError;
+@end
+
 @interface NFKRemoteEmbeddingBackendTests : XCTestCase
 @property (nonatomic, strong) NFKStubEmbeddingBackend *backend;
 @end
@@ -151,6 +155,36 @@
 	XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }]
 												error:&error]);
 	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
+
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }];
+	self.backend.stagedData = [@"{\"embeddings\":[]}" dataUsingEncoding:NSUTF8StringEncoding];
+	error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"the response carries no embeddings"], @"%@", error);
+	error = nil;
+	NSDictionary *empty = @{ @"embeddings": @[] };
+	XCTAssertNil([self.backend batchResultForReply:empty request:request error:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"the response carries no embeddings"], @"%@", error);
+}
+
+- (void)testANullIndexReadsAsTheFirstPosition
+{
+	self.backend.stagedData = [@"{\"data\":[{\"index\":1,\"embedding\":[2]},{\"index\":null,\"embedding\":[1]}]}" dataUsingEncoding:NSUTF8StringEncoding];
+	NSError *error = nil;
+	NSArray *vectors = [self.backend embeddingsForTexts:@[ @"a", @"b" ] error:&error];
+	XCTAssertEqualObjects(vectors, (@[ @[ @1 ], @[ @2 ] ]), @"%@", error);
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInputOnEveryStyle
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ @"dimensions": @(NAN) }];
+	for (NSNumber *style in @[ @(NFKRemoteEmbeddingAPIStyleOpenAI), @(NFKRemoteEmbeddingAPIStyleGeminiNative) ]) {
+		self.backend.apiStyle = style.integerValue;
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@: %@", style, error);
+	}
+	XCTAssertNil(self.backend.lastRequest, @"nothing was sent");
 }
 
 #pragma mark Media and Gemini's native style

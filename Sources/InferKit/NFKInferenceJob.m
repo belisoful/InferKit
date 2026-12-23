@@ -14,6 +14,8 @@
 	NFKInferenceResult *_partialResult;
 	NSError *_error;
 	void (^_completionHandler)(NFKInferenceJob *);
+	void (^_progressHandler)(NFKInferenceJob *);
+	void (^_cancellationHandler)(void);
 }
 
 - (instancetype)init
@@ -78,12 +80,16 @@
 
 #pragma mark completionHandler (fires immediately if already terminal)
 
+// Each handler's setter releases the replaced block after unlocking: the release can run a captured
+// object's dealloc, which may call back into the job.
+
 - (void)setCompletionHandler:(void (^)(NFKInferenceJob *))completionHandler
 {
+	void (^handler)(NFKInferenceJob *) = [completionHandler copy];
 	[_lock lock];
-	_completionHandler = [completionHandler copy];
+	NS_VALID_UNTIL_END_OF_SCOPE void (^replaced)(NFKInferenceJob *) = _completionHandler;
+	_completionHandler = handler;
 	BOOL alreadyFinished = [self isTerminalStatus:_status];
-	void (^handler)(NFKInferenceJob *) = _completionHandler;
 	[_lock unlock];
 
 	if (alreadyFinished && handler != nil) {
@@ -95,6 +101,42 @@
 {
 	[_lock lock];
 	void (^handler)(NFKInferenceJob *) = _completionHandler;
+	[_lock unlock];
+	return handler;
+}
+
+#pragma mark progressHandler and cancellationHandler
+
+- (void)setProgressHandler:(void (^)(NFKInferenceJob *))progressHandler
+{
+	void (^handler)(NFKInferenceJob *) = [progressHandler copy];
+	[_lock lock];
+	NS_VALID_UNTIL_END_OF_SCOPE void (^replaced)(NFKInferenceJob *) = _progressHandler;
+	_progressHandler = handler;
+	[_lock unlock];
+}
+
+- (void (^)(NFKInferenceJob *))progressHandler
+{
+	[_lock lock];
+	void (^handler)(NFKInferenceJob *) = _progressHandler;
+	[_lock unlock];
+	return handler;
+}
+
+- (void)setCancellationHandler:(void (^)(void))cancellationHandler
+{
+	void (^handler)(void) = [cancellationHandler copy];
+	[_lock lock];
+	NS_VALID_UNTIL_END_OF_SCOPE void (^replaced)(void) = _cancellationHandler;
+	_cancellationHandler = handler;
+	[_lock unlock];
+}
+
+- (void (^)(void))cancellationHandler
+{
+	[_lock lock];
+	void (^handler)(void) = _cancellationHandler;
 	[_lock unlock];
 	return handler;
 }
@@ -120,10 +162,11 @@
 	if (partialResult != nil) {
 		_partialResult = partialResult;
 	}
+	void (^handler)(NFKInferenceJob *) = _progressHandler;
 	[_lock unlock];
 
-	if (self.progressHandler != nil) {
-		self.progressHandler(self);
+	if (handler != nil) {
+		handler(self);
 	}
 }
 
@@ -145,7 +188,7 @@
 		return;
 	}
 	_status = NFKInferenceJobStatusCancelled;
-	void (^cancellation)(void) = self.cancellationHandler;
+	void (^cancellation)(void) = _cancellationHandler;
 	void (^completion)(NFKInferenceJob *) = _completionHandler;
 	[_lock unlock];
 

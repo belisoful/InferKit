@@ -55,6 +55,15 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 	return a;
 }
 
+/*! What the base class shares with its subclasses, implemented in NFKAsyncGenerationBackend.m. */
+@interface NFKAsyncGenerationBackend (NFKSubclassing)
+- (nullable NSError *)inputErrorForRequest:(NFKInferenceRequest *)request;
+- (nullable NSError *)errorForImagesUnderKey:(NSString *)key ofRequest:(NFKInferenceRequest *)request;
+- (void)recordFailure:(NSError *)failure forStatusResponse:(NSDictionary *)response;
+- (nullable NSError *)failureForStatusResponse:(NSDictionary *)response;
+- (NSError *)errorForOutputAtURL:(NSURL *)url response:(nullable NSHTTPURLResponse *)response cause:(nullable NSError *)cause;
+@end
+
 @implementation NFKRemoteVideoBackend
 
 + (nullable instancetype)backendForProvider:(NFKRemoteProvider *)provider
@@ -257,6 +266,17 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 		case NFKRemoteVideoAPIStyleMeta:
 			return [self metaSourceVideoForRequest:request] != nil
 				? nil : @"Meta edits and continues the clip under NFKInputVideo or the video named by NFKParameterSourceVideoIdentifier";
+	}
+	return nil;
+}
+
+- (nullable NSError *)inputErrorForRequest:(NFKInferenceRequest *)request
+{
+	for (NSString *key in @[ NFKInputImage, NFKInputLastFrame, NFKInputImages ]) {
+		NSError *error = [self.supportedInputKeys containsObject:key] ? [self errorForImagesUnderKey:key ofRequest:request] : nil;
+		if (error != nil) {
+			return error;
+		}
 	}
 	return nil;
 }
@@ -760,7 +780,7 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:url];
 	urlRequest.HTTPMethod = @"POST";
 	urlRequest.timeoutInterval = self.timeout;
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	urlRequest.HTTPBody = [NFKRemoteTransport JSONDataWithObject:body error:NULL];
 	[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	[self authorize:urlRequest];
 	return urlRequest;
@@ -870,7 +890,7 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 - (BOOL)isSucceededStatusResponse:(NSDictionary *)response
 {
 	if (self.apiStyle == NFKRemoteVideoAPIStyleGeminiVeo) {
-		return [response[@"done"] boolValue] && response[@"error"] == nil;
+		return NFKRemoteBool(response[@"done"]) && ![self isFailedStatusResponse:response];
 	}
 	NSString *status = [self statusInResponse:response];
 	return [status isEqualToString:@"completed"] || [status isEqualToString:@"succeeded"] || [status isEqualToString:@"done"];
@@ -879,10 +899,9 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 - (BOOL)isFailedStatusResponse:(NSDictionary *)response
 {
 	if (self.apiStyle == NFKRemoteVideoAPIStyleGeminiVeo) {
-		return response[@"error"] != nil;
+		return NFKRemoteReportsError(response[@"error"]);
 	}
-	NSString *status = [self statusInResponse:response];
-	return [@[ @"failed", @"error", @"cancelled", @"expired" ] containsObject:status ?: @""];
+	return [super isFailedStatusResponse:response];
 }
 
 #pragma mark Result
@@ -893,8 +912,10 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 	NSArray<NSURL *> *clipURLs = [self clipURLsInStatusResponse:response];
 	NSMutableArray<NFKVideoAsset *> *clips = [NSMutableArray array];
 	for (NSURL *url in clipURLs) {
-		NFKVideoAsset *clip = [self downloadClipAtURL:url];
+		NSError *failure = nil;
+		NFKVideoAsset *clip = [self downloadClipAtURL:url error:&failure];
 		if (clip == nil) {
+			[self recordFailure:failure forStatusResponse:response];
 			return nil;
 		}
 		[clips addObject:clip];
@@ -972,7 +993,7 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 }
 
 // The key goes only to the service's own host: a clip on a storage host is fetched without it.
-- (nullable NFKVideoAsset *)downloadClipAtURL:(NSURL *)url
+- (nullable NFKVideoAsset *)downloadClipAtURL:(NSURL *)url error:(NSError * _Nullable *)outError
 {
 	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
 	request.HTTPMethod = @"GET";
@@ -981,12 +1002,17 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 		[self authorize:request];
 	}
 	NSHTTPURLResponse *httpResponse = nil;
-	NSData *bytes = [self sendRequest:request response:&httpResponse error:NULL];
-	if (bytes == nil || [NFKRemoteTransport errorForResponse:httpResponse data:bytes] != nil) {
+	NSError *sendError = nil;
+	NSData *bytes = [self sendRequest:request response:&httpResponse error:&sendError];
+	NSError *failure = bytes == nil ? sendError : [NFKRemoteTransport errorForResponse:httpResponse data:bytes];
+	if (bytes == nil || failure != nil) {
+		if (outError != NULL) {
+			*outError = [self errorForOutputAtURL:url response:httpResponse cause:failure];
+		}
 		return nil;
 	}
 	NSString *extension = NFKRemoteVideoIsWebM(bytes) ? @"webm" : @"mp4";
-	NSURL *fileURL = NFKRemoteWriteMediaFile(bytes, @"video", extension, self.outputDirectoryURL, NULL);
+	NSURL *fileURL = NFKRemoteWriteMediaFile(bytes, @"video", extension, self.outputDirectoryURL, outError);
 	return fileURL != nil ? [NFKVideoAsset videoAssetWithFileURL:fileURL] : nil;
 }
 
@@ -1019,7 +1045,16 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 		}
 		return nil;
 	}
-	return [self submitRequestForRequest:request];
+	NSError *inputError = [self inputErrorForRequest:request];
+	NSURLRequest *urlRequest = inputError == nil ? [self submitRequestForRequest:request] : nil;
+	if (urlRequest.HTTPBody == nil) {
+		if (outError != NULL) {
+			*outError = inputError ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceMissingInput
+																 reason:@"an input or a parameter is not JSON-serializable"];
+		}
+		return nil;
+	}
+	return urlRequest;
 }
 
 - (nullable NFKInferenceResult *)batchResultForReply:(NSDictionary *)reply
@@ -1028,7 +1063,8 @@ static NSInteger NFKRemoteVideoGreatestCommonDivisor(NSInteger a, NSInteger b)
 {
 	NFKInferenceResult *result = [self resultFromStatusResponse:reply outputModality:request.outputModality];
 	if (result == nil && outError != NULL) {
-		*outError = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the reply names no clip that downloads"];
+		*outError = [self failureForStatusResponse:reply]
+			?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the reply names no clip that downloads"];
 	}
 	return result;
 }

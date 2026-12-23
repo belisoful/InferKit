@@ -44,7 +44,9 @@ extern "C" {
 				  and code are optional.
 
 				A payload's JSON is InferKit's tagged wire form. A value larger than the inline limit
-				arrives as {"$nfk": "buffer", "index": i, "as": …} and its bytes are @c buffers[i].
+				arrives as {"$nfk": "buffer", "index": i, "as": …, "length": n} and its bytes are the
+				first n bytes of @c buffers[i]. A result's buffer entry takes the same form, and
+				"length" is required.
 				InferKit's value classes cross as JSON objects tagged by class, such as
 				{"$nfk": "detection", "boundingBox": {…}}, in both directions.
 				Docs/agent-reference/plugins.md specifies the form. Introduced in InferKit 0.4.0.

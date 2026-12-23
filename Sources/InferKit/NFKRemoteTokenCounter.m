@@ -177,10 +177,14 @@
 	if (url == nil) {
 		return [self fail:outError code:kNFKError_InferenceNotReady reason:@"no endpoint URL is set"];
 	}
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+	if (payload == nil) {
+		return nil;
+	}
 	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
 	request.HTTPMethod = @"POST";
 	request.timeoutInterval = self.timeout;
-	request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	request.HTTPBody = payload;
 	[request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	if (self.apiStyle == NFKRemoteTokenCounterAPIStyleAnthropic) {
 		[NFKRemoteTransport authorizeRequest:request apiKey:self.apiKey style:NFKRemoteAPIStyleAnthropicMessages];

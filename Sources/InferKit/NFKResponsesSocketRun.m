@@ -5,6 +5,7 @@
 
 #import "NFKResponsesSocketRun.h"
 #import "NFKJobGuard.h"
+#import "NFKRemoteTransportPrivate.h"
 #import <InferKit/NFKRemoteTransport.h>
 #import <InferKit/NFKErrors.h>
 
@@ -110,7 +111,7 @@
 - (void)sendEvent:(NSDictionary<NSString *, id> *)event
 {
 	NSError *error = nil;
-	NSData *data = [NSJSONSerialization dataWithJSONObject:event options:0 error:&error];
+	NSData *data = [NFKRemoteTransport JSONDataWithObject:event error:&error];
 	if (data == nil) {
 		[self endWithError:error];
 		return;
@@ -134,7 +135,7 @@
 	}
 	NSError *error = nil;
 	NSArray<NSDictionary *> *items = self.steeringItems(request, &error);
-	if (items == nil) {
+	if (items == nil || [NFKRemoteTransport JSONDataWithObject:items error:&error] == nil) {
 		completion(error);
 		return;
 	}
@@ -167,7 +168,7 @@
 		return;
 	}
 	NSString *type = [event[@"type"] isKindOfClass:NSString.class] ? event[@"type"] : @"";
-	if ([type isEqualToString:@"response.created"]) {
+	if ([type isEqualToString:@"response.created"] && !NFKRemoteReportsError(event[@"error"])) {
 		[self beginResponse:event[@"response"]];
 		return;
 	}
@@ -210,7 +211,7 @@
 		[self sendCreate];
 		return;
 	}
-	if (self.turns.awaitsApp || self.turns.reachedReadLimit || ![self awaitsSteeredResponse]) {
+	if (self.turns.awaitsApp || self.turns.reachedReadLimit || NFKRemoteReportsError(reply[@"error"]) || ![self awaitsSteeredResponse]) {
 		[self end];
 	}
 }

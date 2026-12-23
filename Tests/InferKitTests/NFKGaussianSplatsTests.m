@@ -125,6 +125,40 @@ static float NFKPLYFloat(NSData *ply, NSUInteger row, NSUInteger column)
 	XCTAssertEqual(error.code, NSFileReadCorruptFileError);
 }
 
+- (void)testAVertexCountTheBodyCannotHoldIsRefused
+{
+	NSData *ply = self.pair.PLYData;
+	NSData *stated = [@"element vertex 2\n" dataUsingEncoding:NSASCIIStringEncoding];
+	NSRange line = [ply rangeOfData:stated options:0 range:NSMakeRange(0, ply.length)];
+	XCTAssertNotEqual(line.location, (NSUInteger)NSNotFound);
+	// 2^62 rows of 68 bytes is 17 * 2^64, which wraps to zero.
+	for (NSString *count in @[ @"-1", @"3", @"4611686018427387904" ]) {
+		NSMutableData *file = [ply mutableCopy];
+		NSData *replacement = [[NSString stringWithFormat:@"element vertex %@\n", count] dataUsingEncoding:NSASCIIStringEncoding];
+		[file replaceBytesInRange:line withBytes:replacement.bytes length:replacement.length];
+		NSError *error = nil;
+		XCTAssertNil([NFKGaussianSplats splatsWithPLYData:file error:&error], @"%@", count);
+		XCTAssertEqualObjects(error.domain, NSCocoaErrorDomain);
+		XCTAssertEqual(error.code, NSFileReadCorruptFileError);
+	}
+}
+
+- (void)testAnIndexPastTheEndReadsAsZero
+{
+	NFKGaussianSplats *splats = self.pair;
+	NSUInteger indices[3] = { 2, NSNotFound, NSUIntegerMax };
+	for (NSUInteger i = 0; i < 3; i++) {
+		NFKMeshVector position = [splats positionAtIndex:indices[i]], scale = [splats scaleAtIndex:indices[i]];
+		NFKMeshVector color = [splats colorAtIndex:indices[i]];
+		NFKGaussianRotation rotation = [splats rotationAtIndex:indices[i]];
+		XCTAssertTrue(position.x == 0 && position.y == 0 && position.z == 0);
+		XCTAssertTrue(scale.x == 0 && scale.y == 0 && scale.z == 0);
+		XCTAssertTrue(color.x == 0 && color.y == 0 && color.z == 0);
+		XCTAssertTrue(rotation.w == 0 && rotation.x == 0 && rotation.y == 0 && rotation.z == 0);
+		XCTAssertEqual([splats opacityAtIndex:indices[i]], 0.0f);
+	}
+}
+
 - (void)testTheSplatsArchiveAndCompareByValue
 {
 	NFKGaussianSplats *splats = self.pair;

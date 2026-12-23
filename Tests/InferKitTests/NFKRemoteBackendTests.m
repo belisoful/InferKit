@@ -11,6 +11,7 @@
 #import <InferKit/NFKInferenceRequest.h>
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKInferenceResult.h>
+#import <InferKit/NFKInferenceJob.h>
 #import <InferKit/NFKErrors.h>
 
 /*! A remote backend whose transport is stubbed: it records the request and returns staged data. */
@@ -416,6 +417,47 @@
 	self.backend.stagedData = [@"{\"choices\":[]}" dataUsingEncoding:NSUTF8StringEncoding];
 	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:NULL];
 	XCTAssertEqualObjects([self.backend.lastRequest valueForHTTPHeaderField:@"Authorization"], @"Bearer secret");
+}
+
+- (void)testAParameterThatIsNotJSONFailsTheCallAndTheJobBeforeAnythingIsSent
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ @"metadata": @{ @"at": NSDate.date } }];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.backend.lastRequest);
+}
+
+
+- (void)testAReplyThatReportsAnErrorFailsWithItsMessageAndANullErrorDoesNot
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }];
+	NSError *error = nil;
+	self.backend.stagedData = [@"{\"error\":{\"message\":\"upstream overloaded\"}}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(error.localizedDescription, @"upstream overloaded");
+	self.backend.stagedData = [@"{\"error\":\"model not loaded\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"model not loaded");
+	self.backend.stagedData = [@"{\"error\":null,\"choices\":[{\"message\":{\"content\":\"Hi.\"}}]}" dataUsingEncoding:NSUTF8StringEncoding];
+	XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:&error].text, @"Hi.");
+}
+
+- (void)testAnEmptyErrorIsNotAFailure
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }];
+	for (NSString *empty in @[ @"{}", @"\"\"" ]) {
+		NSString *reply = [NSString stringWithFormat:@"{\"error\":%@,\"choices\":[{\"message\":{\"content\":\"Hi.\"}}]}", empty];
+		self.backend.stagedData = [reply dataUsingEncoding:NSUTF8StringEncoding];
+		NSError *error = nil;
+		XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:&error].text, @"Hi.", @"%@: %@", empty, error);
+	}
 }
 
 @end

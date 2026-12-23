@@ -58,6 +58,17 @@ static float NFKHalfToFloat(uint16_t half)
 	return result;
 }
 
+static NSString *NFKNameOfDataType(MLMultiArrayDataType dataType)
+{
+	switch (dataType) {
+		case MLMultiArrayDataTypeDouble:	return @"Double";
+		case MLMultiArrayDataTypeFloat32:	return @"Float32";
+		case MLMultiArrayDataTypeFloat16:	return @"Float16";
+		case MLMultiArrayDataTypeInt32:		return @"Int32";
+		default:							return [NSString stringWithFormat:@"%ld", (long)dataType];
+	}
+}
+
 typedef struct {
 	int32_t token;
 	float score;
@@ -90,7 +101,6 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 	NSString *_positionFeatureName;
 	NSDictionary *_chatTemplate;
 	NSInteger _contextLength;
-	BOOL _replyIsJSON;
 	NSDictionary<NSString *, id> *_loadedModelInfo;
 }
 
@@ -391,7 +401,7 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 	NSArray *choices = [request.parameters[NFKParameterChoices] isKindOfClass:NSArray.class]
 		? request.parameters[NFKParameterChoices] : nil;
 	BOOL constrained = outputFormat != nil || choices.count > 0;
-	_replyIsJSON = outputFormat != nil;
+	BOOL replyIsJSON = outputFormat != nil;
 
 	MLState *state = [_model newState];
 	NSInteger cachePosition = 0;
@@ -403,6 +413,9 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 	MLMultiArray *logits = nil;
 	NSUInteger consumed = 0;
 	while (_prefillModel != nil && promptTokens.count - consumed >= (NSUInteger)_prefillLength) {
+		if (isCancelled != nil && isCancelled()) {
+			return nil;
+		}
 		NSArray<NSNumber *> *chunk = [promptTokens subarrayWithRange:NSMakeRange(consumed, _prefillLength)];
 		logits = [self runTokens:chunk position:cachePosition model:_prefillModel intoState:state error:&error];
 		if (logits == nil) {
@@ -413,6 +426,9 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 		cachePosition += _prefillLength;
 	}
 	for (NSUInteger i = consumed; i < promptTokens.count; i++) {
+		if (isCancelled != nil && isCancelled()) {
+			return nil;
+		}
 		logits = [self runTokens:@[promptTokens[i]] position:cachePosition model:_model intoState:state error:&error];
 		if (logits == nil) {
 			[self propagateError:error to:outError];
@@ -442,7 +458,10 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 										 cursor:cursor
 											rng:&rng];
 		if (next < 0) {
-			break;
+			[self setError:outError code:kNFKError_InferenceBackendFailure
+					reason:[NSString stringWithFormat:@"the logits output '%@' has shape [%@] and data type %@; the backend reads [..., positions, vocabulary] in Float16, Float32, or Double",
+							_logitsFeatureName, [logits.shape componentsJoinedByString:@", "], NFKNameOfDataType(logits.dataType)]];
+			return nil;
 		}
 		if (_tokenizer.eosTokenId >= 0 && next == _tokenizer.eosTokenId) {
 			break;
@@ -455,7 +474,7 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 
 		NSString *trimmed = [self textTrimmedAtStop:text stops:stops];
 		if (trimmed != nil) {
-			return [self resultForText:trimmed];
+			return [self resultForText:trimmed isJSON:replyIsJSON];
 		}
 
 		if (progress != nil) {
@@ -470,7 +489,7 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 		cachePosition += 1;
 	}
 
-	return [self resultForText:text];
+	return [self resultForText:text isJSON:replyIsJSON];
 }
 
 /*! The grammar a request asks for, over the tokenizer's bytes at the model's logit width. */
@@ -493,9 +512,9 @@ API_AVAILABLE(macos(15.0), ios(18.0), tvos(18.0))
 
 // JSON that was asked for comes back parsed too, as the remote backends return it; JSON-looking text
 // that was not asked for is not guessed at.
-- (NFKInferenceResult *)resultForText:(NSString *)text
+- (NFKInferenceResult *)resultForText:(NSString *)text isJSON:(BOOL)isJSON
 {
-	if (_replyIsJSON) {
+	if (isJSON) {
 		id parsed = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding]
 													options:NSJSONReadingFragmentsAllowed error:NULL];
 		if (parsed != nil) {

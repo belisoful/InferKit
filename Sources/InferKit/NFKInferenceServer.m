@@ -204,8 +204,8 @@ static NSDictionary<NSString *, NSString *> *NFKServedChatFields(void)
 	return @{ @"model": @"string", @"messages": @"array", @"stream": @"boolean", @"stream_options": @"object",
 			  @"n": @"integer", @"modalities": @"array", @"audio": @"object", @"tools": @"array",
 			  @"tool_choice": @"string|object", @"parallel_tool_calls": @"boolean", @"response_format": @"object",
-			  @"stop": @"string|array", @"reasoning_effort": @"string", @"max_tokens": @"integer",
-			  @"max_completion_tokens": @"integer", @"temperature": @"number", @"top_p": @"number",
+			  @"stop": @"string|array", @"reasoning_effort": @"string", @"max_tokens": @"count",
+			  @"max_completion_tokens": @"count", @"temperature": @"number", @"top_p": @"number",
 			  @"top_k": @"integer", @"seed": @"integer", @"repetition_penalty": @"number",
 			  @"repeat_penalty": @"number", @"presence_penalty": @"number", @"frequency_penalty": @"number",
 			  @"prompt_cache_key": @"string", @"prompt_cache_retention": @"string", @"prompt_cache_options": @"object",
@@ -4309,6 +4309,8 @@ static BOOL NFKHostNamesLoopback(NSString * _Nullable host)
 			if (calls.count > 0) {
 				delta[@"tool_calls"] = calls;
 			}
+			delta[@"images"] = message[@"images"];
+			delta[@"annotations"] = message[@"annotations"];
 			if (message[@"audio"] != nil) {
 				delta[@"audio"] = @{ @"data": message[@"audio"][@"data"], @"transcript": message[@"audio"][@"transcript"] };
 			}
@@ -4591,6 +4593,7 @@ static BOOL NFKHostNamesLoopback(NSString * _Nullable host)
 	}
 	NFKServedTarget *target = error == nil ? [self modelNamed:body[@"model"] error:&error] : nil;
 	NFKInferenceWireCoding *decoder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	decoder.holdsImagesToPixelLimit = YES;
 	NFKInferenceRequest *inference = nil;
 	if (target != nil && body[@"request"] == nil) {
 		error = NFKServedError(NFKInferenceErrorDomain, kNFKError_InferenceMissingInput, @"the body carries no request");

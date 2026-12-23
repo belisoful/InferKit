@@ -376,14 +376,14 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		return nil;
 	}
 	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
-	NSArray *contents = [self contentsForRequest:request attachments:attachments body:body];
+	NSArray *contents = [self contentsForRequest:request attachments:attachments body:body error:outError];
 	if (contents == nil) {
-		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt, messages, nor media"];
+		return nil;
 	}
 	body[@"contents"] = contents;
 	[self addConfigurationForRequest:request to:body];
 	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
 	if (payload == nil) {
 		if (outError != NULL) {
 			*outError = encodeError;
@@ -418,16 +418,18 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 - (nullable NSArray *)contentsForRequest:(NFKInferenceRequest *)request
 							 attachments:(NFKRemoteAttachments *)attachments
 									body:(NSMutableDictionary *)body
+								   error:(NSError * _Nullable *)outError
 {
 	NSArray *messages = request.messages;
 	if (messages.count == 0) {
 		if (request.prompt.length == 0 && attachments.isEmpty) {
-			return nil;
+			return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt, messages, nor media"];
 		}
 		messages = @[ @{ @"role": @"user", @"content": request.prompt ?: @"" } ];
 	}
 	NSMutableArray<NSDictionary *> *contents = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *answers = [NSMutableArray array];
+	NSMutableArray<NSString *> *instructions = [NSMutableArray array];
 	for (NSDictionary *message in messages) {
 		if (![message isKindOfClass:NSDictionary.class]) {
 			continue;
@@ -435,7 +437,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		if ([message[@"role"] isEqual:@"system"]) {
 			NSString *system = [self textOfMessageContent:message[@"content"]];
 			if (system.length > 0) {
-				body[@"systemInstruction"] = @{ @"parts": @[ @{ @"text": system } ] };
+				[instructions addObject:system];
 			}
 			continue;
 		}
@@ -462,7 +464,13 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 	if (answers.count > 0) {
 		[contents addObject:@{ @"role": @"user", @"parts": [answers copy] }];
 	}
-	NSArray *media = [self mediaPartsFor:attachments request:request];
+	if (instructions.count > 0) {
+		body[@"systemInstruction"] = @{ @"parts": @[ @{ @"text": [instructions componentsJoinedByString:@"\n\n"] } ] };
+	}
+	NSArray *media = [self mediaPartsFor:attachments request:request error:outError];
+	if (media == nil) {
+		return nil;
+	}
 	if (media.count > 0) {
 		NSInteger last = -1;
 		for (NSInteger index = (NSInteger)contents.count - 1; index >= 0; index--) {
@@ -477,7 +485,10 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 			contents[last] = @{ @"role": @"user", @"parts": [contents[last][@"parts"] arrayByAddingObjectsFromArray:media] };
 		}
 	}
-	return contents.count > 0 ? contents : nil;
+	if (contents.count == 0) {
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt, messages, nor media"];
+	}
+	return contents;
 }
 
 - (NSString *)textOfMessageContent:(id)content
@@ -551,11 +562,19 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 
 // A mask under NFKInputMask follows the first image, and the two carry the imageMetadata that names
 // them the base and the mask of a hard-masked edit.
-- (NSArray<NSDictionary *> *)mediaPartsFor:(NFKRemoteAttachments *)attachments request:(NFKInferenceRequest *)request
+- (nullable NSArray<NSDictionary *> *)mediaPartsFor:(NFKRemoteAttachments *)attachments
+											request:(NFKInferenceRequest *)request
+											  error:(NSError * _Nullable *)outError
 {
 	NSMutableArray<NSDictionary *> *parts = [NSMutableArray array];
 	id maskImage = [request inputForKey:NFKInputMask];
-	NSData *mask = maskImage != nil && attachments.imagePNGs.count > 0 ? [NFKImageCoding PNGDataForImage:maskImage] : nil;
+	if (maskImage != nil && attachments.imagePNGs.count == 0) {
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the mask under NFKInputMask has no image to edit"];
+	}
+	NSData *mask = maskImage != nil ? [NFKImageCoding PNGDataForImage:maskImage] : nil;
+	if (maskImage != nil && mask == nil) {
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the mask under NFKInputMask could not be encoded"];
+	}
 	for (NSData *png in attachments.imagePNGs) {
 		NSDictionary *part = [self inlinePartWithMIMEType:@"image/png" data:png];
 		if (mask != nil && parts.count == 0) {
@@ -678,6 +697,10 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 
 - (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
+	NSString *reported = [self failureReasonInReply:reply];
+	if (reported != nil) {
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:reported];
+	}
 	NSString *blockReason = NFKGenerateContentValue(NFKGenerateContentValue(reply[@"promptFeedback"], NSDictionary.class)[@"blockReason"], NSString.class);
 	if (blockReason.length > 0) {
 		return [self fail:outError code:kNFKError_InferenceRefused reason:[NSString stringWithFormat:@"the prompt was blocked (%@)", blockReason]];
@@ -694,7 +717,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 			continue;
 		}
 		NSString *partText = NFKGenerateContentValue(part[@"text"], NSString.class);
-		if (partText != nil && [part[@"thought"] boolValue]) {
+		if (partText != nil && NFKRemoteBool(part[@"thought"])) {
 			if (partText.length > 0) {
 				[thoughts addObject:partText];
 			}
@@ -759,12 +782,24 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 	return NFKResultWithFinishReason([NFKInferenceResult resultWithOutputs:outputs], finishReason);
 }
 
+/*! The message of the error a reply or a chunk reports, as an object or a string, or nil when it reports none. */
+- (nullable NSString *)failureReasonInReply:(NSDictionary *)reply
+{
+	id error = reply[@"error"];
+	if (!NFKRemoteReportsError(error)) {
+		return nil;
+	}
+	NSDictionary *detail = NFKGenerateContentValue(error, NSDictionary.class);
+	return NFKGenerateContentValue(detail[@"message"], NSString.class) ?: NFKGenerateContentValue(error, NSString.class)
+		?: @"the endpoint reported an error";
+}
+
 - (NSString *)textOfParts:(NSArray *)parts
 {
 	NSMutableString *text = [NSMutableString string];
 	for (NSDictionary *part in parts) {
 		NSString *partText = [part isKindOfClass:NSDictionary.class] ? NFKGenerateContentValue(part[@"text"], NSString.class) : nil;
-		if (partText != nil && ![part[@"thought"] boolValue]) {
+		if (partText != nil && !NFKRemoteBool(part[@"thought"])) {
 			[text appendString:partText];
 		}
 	}
@@ -853,9 +888,9 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 // the visible text grew.
 - (BOOL)applyChunk:(NSDictionary *)chunk toState:(NFKGenerateContentStreamState *)state
 {
-	NSDictionary *error = NFKGenerateContentValue(chunk[@"error"], NSDictionary.class);
-	if (error != nil) {
-		state.failure = NFKGenerateContentValue(error[@"message"], NSString.class) ?: @"the stream reported an error";
+	NSString *reported = [self failureReasonInReply:chunk];
+	if (reported != nil) {
+		state.failure = reported;
 		return NO;
 	}
 	for (NSString *key in @[ @"usageMetadata", @"promptFeedback", @"modelVersion", @"responseId", @"continuationToken" ]) {
@@ -877,7 +912,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		NSString *partText = NFKGenerateContentValue(part[@"text"], NSString.class);
 		NSMutableDictionary *previous = state.parts.lastObject;
 		BOOL continues = partText != nil && [previous[@"text"] isKindOfClass:NSString.class] && previous[@"thoughtSignature"] == nil &&
-						 [previous[@"thought"] boolValue] == [part[@"thought"] boolValue];
+						 NFKRemoteBool(previous[@"thought"]) == NFKRemoteBool(part[@"thought"]);
 		if (continues) {
 			previous[@"text"] = [previous[@"text"] stringByAppendingString:partText];
 			if (part[@"thoughtSignature"] != nil) {
@@ -886,7 +921,7 @@ static const NSUInteger NFKGenerateContentHopLimit = 64;
 		} else {
 			[state.parts addObject:[part mutableCopy]];
 		}
-		grew = grew || (partText.length > 0 && ![part[@"thought"] boolValue]);
+		grew = grew || (partText.length > 0 && !NFKRemoteBool(part[@"thought"]));
 	}
 	return grew;
 }

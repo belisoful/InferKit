@@ -234,4 +234,31 @@
 	XCTAssertEqualObjects(clip.identifier, @"files/v1");
 }
 
+- (void)testNullFlagsInARecordAndAListingReadAsAbsent
+{
+	NFKScriptedFileStore *openAI = [self storeFor:NFKRemoteProvider.openAI];
+	[openAI.replies addObject:@"{\"data\":[{\"id\":\"f1\",\"downloadable\":null}],\"has_more\":null,\"last_id\":\"f1\"}"];
+	NSError *error = nil;
+	NSArray<NFKRemoteFile *> *files = [openAI filesWithError:&error];
+	XCTAssertEqual(files.count, 1u, @"%@", error);
+	XCTAssertTrue(files.firstObject.isDownloadable);
+	XCTAssertEqual(openAI.requests.count, 1u);
+
+	NFKScriptedFileStore *anthropic = [self storeFor:NFKRemoteProvider.anthropic];
+	[anthropic.replies addObject:@"{\"data\":[{\"id\":\"f2\",\"downloadable\":null}],\"has_more\":false}"];
+	files = [anthropic filesWithError:&error];
+	XCTAssertEqual(files.count, 1u, @"%@", error);
+	XCTAssertFalse(files.firstObject.isDownloadable);
+}
+
+- (void)testAListingWhoseCursorRepeatsEndsWithWhatWasRead
+{
+	NFKScriptedFileStore *store = [self storeFor:NFKRemoteProvider.openAI];
+	NSString *page = @"{\"data\":[{\"id\":\"f1\"}],\"has_more\":true,\"last_id\":\"f1\"}";
+	[store.replies addObjectsFromArray:@[ page, page, page, page ]];
+	NSError *error = nil;
+	XCTAssertEqual([store filesWithError:&error].count, 2u, @"%@", error);
+	XCTAssertEqual(store.requests.count, 2u);
+}
+
 @end

@@ -7,7 +7,6 @@
 //
 
 #if __has_include(<InferKitC/NFKInferKitC.h>)
-#import "NFKLiveStream.h"
 #import <InferKitC/NFKInferKitC.h>
 #elif __has_include(<InferKit/NFKInferKitC.h>)
 #import <InferKit/NFKInferKitC.h>
@@ -24,6 +23,7 @@
 #import "NFKInferenceRequest.h"
 #import "NFKInferenceResult.h"
 #import "NFKInferenceWireCoding.h"
+#import "NFKLiveStream.h"
 #import "NFKModelBuilding.h"
 #import "NFKModelCatalog.h"
 #import "NFKModelOptions.h"

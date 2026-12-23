@@ -23,11 +23,31 @@
 @end
 
 
-/*! A result buffer as the value it describes: a pixel buffer for an image, a PCM buffer for audio. */
+/*! Whether a result buffer's entry is an object that names its key and format as strings and whose sizes,
+	rates, and offsets are numbers where present. */
+static BOOL NFKRemoteLiveBufferIsTyped(id buffer)
+{
+	if (![buffer isKindOfClass:NSDictionary.class] || ![buffer[@"key"] isKindOfClass:NSString.class]
+		|| ![buffer[@"format"] isKindOfClass:NSString.class]) {
+		return NO;
+	}
+	for (NSString *field in @[ @"offset", @"length", @"width", @"height", @"bytesPerRow", @"sampleRate", @"channels" ]) {
+		if (buffer[field] != nil && ![buffer[field] isKindOfClass:NSNumber.class]) {
+			return NO;
+		}
+	}
+	return YES;
+}
+
+/*! A result buffer as the value it describes: a pixel buffer for an image, a PCM buffer for audio. nil
+	when its entry is malformed or does not agree with the payload. */
 static id _Nullable NFKRemoteLiveBufferValue(NSDictionary *buffer, NSData * _Nullable payload)
 {
+	if (!NFKRemoteLiveBufferIsTyped(buffer)) {
+		return nil;
+	}
 	NSUInteger offset = [buffer[@"offset"] unsignedIntegerValue], length = [buffer[@"length"] unsignedIntegerValue];
-	if (![buffer[@"key"] isKindOfClass:NSString.class] || offset > payload.length || length > payload.length - offset) {
+	if (offset > payload.length || length > payload.length - offset) {
 		return nil;
 	}
 	const uint8_t *bytes = (const uint8_t *)payload.bytes + offset;
@@ -35,12 +55,17 @@ static id _Nullable NFKRemoteLiveBufferValue(NSDictionary *buffer, NSData * _Nul
 	if ([format isEqualToString:@"pcm-f32"]) {
 		NSInteger channels = [buffer[@"channels"] integerValue];
 		double sampleRate = [buffer[@"sampleRate"] doubleValue];
-		if (channels <= 0 || !(sampleRate > 0) || length % ((NSUInteger)channels * 4) != 0) {
+		if (channels <= 0 || channels > 64 || !(sampleRate > 0) || !isfinite(sampleRate)) {
 			return nil;
 		}
+		NSUInteger frameBytes = (NSUInteger)channels * 4;
+		// AVAudioFormat has no common format of more than two channels without a channel layout, and answers nil.
 		AVAudioFormat *pcmFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:sampleRate
 																	  channels:(AVAudioChannelCount)channels interleaved:YES];
-		AVAudioFrameCount frames = (AVAudioFrameCount)(length / ((NSUInteger)channels * 4));
+		if (pcmFormat == nil || length % frameBytes != 0 || length / frameBytes > UINT32_MAX) {
+			return nil;
+		}
+		AVAudioFrameCount frames = (AVAudioFrameCount)(length / frameBytes);
 		AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:pcmFormat frameCapacity:MAX(frames, 1)];
 		pcm.frameLength = frames;
 		memcpy(pcm.floatChannelData[0], bytes, length);
@@ -52,7 +77,7 @@ static id _Nullable NFKRemoteLiveBufferValue(NSDictionary *buffer, NSData * _Nul
 	NSArray<NSNumber *> *pixelFormat = pixelFormats[format];
 	size_t width = [buffer[@"width"] unsignedIntegerValue], height = [buffer[@"height"] unsignedIntegerValue];
 	size_t rowBytes = [buffer[@"bytesPerRow"] unsignedIntegerValue];
-	if (pixelFormat == nil || width == 0 || height == 0 || rowBytes < width * pixelFormat[1].unsignedIntegerValue || length < rowBytes * height) {
+	if (pixelFormat == nil || width == 0 || height == 0 || width > rowBytes / pixelFormat[1].unsignedIntegerValue || height > length / rowBytes) {
 		return nil;
 	}
 	CVPixelBufferRef pixels = NULL;
@@ -152,12 +177,13 @@ static id _Nullable NFKRemoteLiveBufferValue(NSDictionary *buffer, NSData * _Nul
 			continue;
 		}
 		BOOL answersThis = sequence == nil || [answer[@"seq"] isEqual:sequence];
-		if ([answer[@"type"] isEqualToString:@"error"] && (answer[@"seq"] == nil || answersThis)) {
+		NSString *answerType = [answer[@"type"] isKindOfClass:NSString.class] ? answer[@"type"] : nil;
+		if ([answerType isEqualToString:@"error"] && (answer[@"seq"] == nil || answersThis)) {
 			return [self fail:[NFKInferenceWireCoding errorFromJSONObject:answer]
 						?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the live route failed the unit"]
 						error:outError];
 		}
-		if ([answer[@"type"] isEqualToString:type] && answersThis) {
+		if ([answerType isEqualToString:type] && answersThis) {
 			if (outPayload != NULL) {
 				*outPayload = payload;
 			}

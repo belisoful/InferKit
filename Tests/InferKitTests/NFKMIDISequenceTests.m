@@ -329,6 +329,37 @@
 	}
 }
 
+- (void)testAGapPastTheLongestDeltaTimeIsClamped
+{
+	// 1,000,000 seconds at 120 BPM and 480 ticks a quarter note is 960,000,000 ticks, past 2^28.
+	NFKMIDISequence *sequence = [NFKMIDISequence sequenceWithNotes:@[ [self noteWithPitch:60 start:0.0 end:1e6] ]];
+	NSError *error = nil;
+	NFKMIDISequence *read = [NFKMIDISequence sequenceWithStandardMIDIFileData:sequence.standardMIDIFileData error:&error];
+	XCTAssertNotNil(read, @"%@", error);
+	XCTAssertEqual(read.notes.count, 1u);
+	XCTAssertEqual(read.notes[0].startSeconds, 0.0);
+	XCTAssertEqualWithAccuracy(read.notes[0].endSeconds, 0x0FFFFFFF / 960.0, 1e-6);
+
+	// A start past the last 32-bit tick still ends after it starts.
+	sequence = [NFKMIDISequence sequenceWithNotes:@[ [self noteWithPitch:60 start:1e12 end:2e12] ]];
+	read = [NFKMIDISequence sequenceWithStandardMIDIFileData:sequence.standardMIDIFileData error:&error];
+	XCTAssertEqual(read.notes.count, 1u, @"%@", error);
+	XCTAssertEqualWithAccuracy(read.notes[0].startSeconds, 0x0FFFFFFF / 960.0, 1e-6);
+	XCTAssertEqualWithAccuracy(read.notes[0].durationSeconds, 1 / 960.0, 1e-6);
+}
+
+- (void)testANonFiniteTimeWritesAsZero
+{
+	double times[2] = { INFINITY, NAN };
+	for (NSUInteger i = 0; i < 2; i++) {
+		NFKMIDISequence *sequence = [NFKMIDISequence sequenceWithNotes:@[ [self noteWithPitch:60 start:0.0 end:times[i]] ]];
+		NSError *error = nil;
+		NFKMIDISequence *read = [NFKMIDISequence sequenceWithStandardMIDIFileData:sequence.standardMIDIFileData error:&error];
+		XCTAssertEqual(read.notes.count, 1u, @"%@", error);
+		XCTAssertEqualWithAccuracy(read.notes[0].endSeconds, 1 / 960.0, 1e-9, @"the note keeps the one tick that lets it sound");
+	}
+}
+
 - (void)testAnEmptySequenceWritesAPlayableFile
 {
 	NFKMIDISequence *sequence = [NFKMIDISequence sequenceWithNotes:@[]];
@@ -592,6 +623,51 @@
 	XCTAssertEqual(read.notes.count, 1u);
 	XCTAssertTrue(read.notes[0].isPercussion);
 	XCTAssertEqualWithAccuracy(read.notes[0].endSeconds, 0.5, 1e-9);
+}
+
+- (void)testANoteThatEndsAtTheTickItStartsIsZeroLength
+{
+	const uint8_t bytes[] = {
+		'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0,
+		'M', 'T', 'r', 'k', 0, 0, 0, 13,
+		0x00, 0x90, 0x3C, 0x64,                         // note on 60
+		0x00, 0x80, 0x3C, 0x00,                         // its note off at the same tick
+		0x83, 0x60, 0xFF, 0x2F, 0x00,                   // the track ends 480 ticks later
+	};
+	NSError *error = nil;
+	NFKMIDISequence *read = [NFKMIDISequence sequenceWithStandardMIDIFileData:[NSData dataWithBytes:bytes length:sizeof(bytes)] error:&error];
+	XCTAssertNotNil(read, @"%@", error);
+	XCTAssertEqual(read.notes.count, 1u);
+	XCTAssertEqual(read.notes[0].startSeconds, 0.0);
+	XCTAssertEqual(read.notes[0].endSeconds, 0.0);
+}
+
+- (void)testANoteOffAtARetriggersTickEndsTheEarlierNote
+{
+	// The retrigger is written before the note off that ends the first note, then after it.
+	const uint8_t onFirst[] = { 0x83, 0x60, 0x90, 0x3C, 0x50, 0x00, 0x80, 0x3C, 0x00 };
+	const uint8_t offFirst[] = { 0x83, 0x60, 0x80, 0x3C, 0x00, 0x00, 0x90, 0x3C, 0x50 };
+	const uint8_t start[] = {
+		'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0,
+		'M', 'T', 'r', 'k', 0, 0, 0, 22,
+		0x00, 0x90, 0x3C, 0x64,
+	};
+	const uint8_t end[] = { 0x83, 0x60, 0x80, 0x3C, 0x00, 0x00, 0xFF, 0x2F, 0x00 };
+	const uint8_t *orders[2] = { onFirst, offFirst };
+	for (NSUInteger i = 0; i < 2; i++) {
+		NSMutableData *file = [NSMutableData dataWithBytes:start length:sizeof(start)];
+		[file appendBytes:orders[i] length:sizeof(onFirst)];
+		[file appendBytes:end length:sizeof(end)];
+		NSError *error = nil;
+		NFKMIDISequence *read = [NFKMIDISequence sequenceWithStandardMIDIFileData:file error:&error];
+		XCTAssertNotNil(read, @"%@", error);
+		XCTAssertEqual(read.notes.count, 2u);
+		XCTAssertEqual(read.notes[0].velocity, 0x64);
+		XCTAssertEqualWithAccuracy(read.notes[0].endSeconds, 0.5, 1e-9);
+		XCTAssertEqual(read.notes[1].velocity, 0x50);
+		XCTAssertEqualWithAccuracy(read.notes[1].startSeconds, 0.5, 1e-9);
+		XCTAssertEqualWithAccuracy(read.notes[1].endSeconds, 1.0, 1e-9);
+	}
 }
 
 - (void)testOversizedLengthsAndOverlongNumbersAreRefused

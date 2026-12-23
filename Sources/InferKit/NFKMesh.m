@@ -134,9 +134,20 @@ static NSUInteger NFKPLYTypeSize(NFKPLYType type)
 @property (nonatomic, strong) NSArray<NSString *> *tokens;
 @property (nonatomic) NSUInteger tokenIndex;
 - (BOOL)read:(NFKPLYType)type into:(double *)outValue;
+/*! How many values of type the rest of the body can hold. */
+- (NSUInteger)remainingCountOfType:(NFKPLYType)type;
 @end
 
 @implementation NFKPLYCursor
+
+- (NSUInteger)remainingCountOfType:(NFKPLYType)type
+{
+	if (!self.binary) {
+		return self.tokens.count - self.tokenIndex;
+	}
+	NSUInteger size = NFKPLYTypeSize(type);
+	return size > 0 ? (self.data.length - self.offset) / size : 0;
+}
 
 - (BOOL)read:(NFKPLYType)type into:(double *)outValue
 {
@@ -275,7 +286,7 @@ static NSUInteger NFKPLYTypeSize(NFKPLYType type)
 
 static simd_float3 NFKMeshFloat3(NSData *data, NSUInteger index)
 {
-	if (data == nil || (index + 1) * 12 > data.length) {
+	if (index >= data.length / 12) {
 		return simd_make_float3(0, 0, 0);
 	}
 	const float *values = (const float *)data.bytes + index * 3;
@@ -306,7 +317,7 @@ static NFKMeshVector NFKMeshVectorFrom(simd_float3 v)
 {
 	NFKMeshTextureCoordinate coordinate = { 0, 0 };
 	NSData *data = self.textureCoordinates;
-	if (data == nil || (index + 1) * 8 > data.length) {
+	if (index >= data.length / 8) {
 		return coordinate;
 	}
 	const float *values = (const float *)data.bytes + index * 2;
@@ -318,7 +329,7 @@ static NFKMeshVector NFKMeshVectorFrom(simd_float3 v)
 - (NFKMeshTriangle)faceAtIndex:(NSUInteger)index
 {
 	NFKMeshTriangle triangle = { 0, 0, 0 };
-	if ((index + 1) * 12 > self.indices.length) {
+	if (index >= self.indices.length / 12) {
 		return triangle;
 	}
 	const uint32_t *values = (const uint32_t *)self.indices.bytes + index * 3;
@@ -490,6 +501,23 @@ static NFKMeshVector NFKMeshVectorFrom(simd_float3 v)
 
 - (NSData *)GLBData
 {
+	return [self GLBDataWithError:NULL] ?: [NSData data];
+}
+
+/*! The GLB file, or nil with an error when a position is not finite: the format states the positions'
+	bounds in JSON, which holds finite numbers only. */
+- (nullable NSData *)GLBDataWithError:(NSError **)error
+{
+	const float *coordinates = self.positions.bytes;
+	NSUInteger coordinateCount = self.positions.length / sizeof(float);
+	for (NSUInteger i = 0; i < coordinateCount; i++) {
+		if (!isfinite(coordinates[i])) {
+			NFKMeshInvalid(error, @"a position is not finite, which a GLB file cannot state");
+			return nil;
+		}
+	}
+	simd_float3 minimum, maximum;
+	[self boundsMinimum:&minimum maximum:&maximum];
 	NSMutableData *binary = [NSMutableData data];
 	NSMutableArray<NSDictionary *> *bufferViews = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *accessors = [NSMutableArray array];
@@ -508,8 +536,6 @@ static NFKMeshVector NFKMeshVectorFrom(simd_float3 v)
 		NSMutableDictionary *accessor = [@{ @"bufferView": addView(bytes, @34962), @"componentType": @5126,
 											@"count": @(vertexCount), @"type": type } mutableCopy];
 		if (bounds) {
-			simd_float3 minimum, maximum;
-			[self boundsMinimum:&minimum maximum:&maximum];
 			accessor[@"min"] = @[ @(minimum.x), @(minimum.y), @(minimum.z) ];
 			accessor[@"max"] = @[ @(maximum.x), @(maximum.y), @(maximum.z) ];
 		}
@@ -606,7 +632,10 @@ static NFKMeshVector NFKMeshVectorFrom(simd_float3 v)
 	} else if ([extension isEqualToString:@"ply"]) {
 		data = self.PLYData;
 	} else if ([extension isEqualToString:@"glb"]) {
-		data = self.GLBData;
+		data = [self GLBDataWithError:error];
+		if (data == nil) {
+			return NO;
+		}
 	} else {
 		return NFKMeshFail(error, NSFileWriteUnsupportedSchemeError, NSCocoaErrorDomain,
 						   [NSString stringWithFormat:@"A mesh is written as .obj, .ply, or .glb, not .%@.", extension]);
@@ -922,7 +951,7 @@ static BOOL NFKMeshOBJCorner(NSString *token, NSUInteger positionCount, NSUInteg
 	}
 
 	NSMutableData *positions = [NSMutableData data], *normals = [NSMutableData data], *colors = [NSMutableData data];
-	NSMutableData *textures = [NSMutableData data], *indices = [NSMutableData data];
+	NSMutableData *textures = [NSMutableData data], *indices = [NSMutableData data], *polygonStorage = [NSMutableData data];
 	BOOL hasNormals = NO, hasColors = NO, hasTextures = NO;
 	NSSet<NSString *> *normalNames = [NSSet setWithArray:@[ @"nx", @"ny", @"nz" ]];
 	NSSet<NSString *> *colorNames = [NSSet setWithArray:@[ @"red", @"green", @"blue", @"r", @"g", @"b" ]];
@@ -946,26 +975,48 @@ static BOOL NFKMeshOBJCorner(NSString *token, NSUInteger positionCount, NSUInteg
 				return nil;
 			}
 		}
+		// The least one element takes: a token a property in text, and in binary each scalar and list count.
+		NSUInteger smallest = 0;
+		for (NFKPLYProperty *property in element.properties) {
+			smallest += cursor.binary ? NFKPLYTypeSize(property.isList ? property.countType : property.type) : 1;
+		}
+		if (smallest == 0) {
+			continue;
+		}
+		if (element.count > [cursor remainingCountOfType:NFKPLYTypeUInt8] / smallest) {
+			NFKMeshReadFail(error, @"PLY", @"the body ends before every element is read");
+			return nil;
+		}
 		for (NSUInteger i = 0; i < element.count; i++) {
 			float position[3] = { 0 }, normal[3] = { 0 }, color[3] = { 0 }, texture[2] = { 0 };
 			for (NFKPLYProperty *property in element.properties) {
 				if (property.isList) {
 					double count = 0;
-					if (![cursor read:property.countType into:&count]) {
+					if (![cursor read:property.countType into:&count] || !(count <= [cursor remainingCountOfType:property.type])) {
 						NFKMeshReadFail(error, @"PLY", @"the body ends inside a list");
 						return nil;
 					}
 					NSUInteger items = (NSUInteger)MAX(0, count);
-					uint32_t polygon[items > 0 ? items : 1];
+					BOOL faceIndices = isFace && ([property.name isEqualToString:@"vertex_indices"] || [property.name isEqualToString:@"vertex_index"]);
+					if (faceIndices && polygonStorage.length < items * sizeof(uint32_t)) {
+						polygonStorage.length = items * sizeof(uint32_t);
+					}
+					uint32_t *polygon = polygonStorage.mutableBytes;
 					for (NSUInteger k = 0; k < items; k++) {
 						double value = 0;
 						if (![cursor read:property.type into:&value]) {
 							NFKMeshReadFail(error, @"PLY", @"the body ends inside a list");
 							return nil;
 						}
-						polygon[k] = (uint32_t)MAX(0, value);
+						if (!faceIndices) {
+							continue;
+						}
+						if (!(value >= 0 && value <= UINT32_MAX)) {
+							NFKMeshReadFail(error, @"PLY", @"a face index is negative or out of range");
+							return nil;
+						}
+						polygon[k] = (uint32_t)value;
 					}
-					BOOL faceIndices = isFace && ([property.name isEqualToString:@"vertex_indices"] || [property.name isEqualToString:@"vertex_index"]);
 					for (NSUInteger k = 1; faceIndices && k + 1 < items; k++) {
 						uint32_t triangle[3] = { polygon[0], polygon[k], polygon[k + 1] };
 						[indices appendBytes:triangle length:12];
@@ -1015,6 +1066,25 @@ static uint32_t NFKMeshReadUInt32(const uint8_t *bytes)
 	return CFSwapInt32LittleToHost(value);
 }
 
+/*! Reads a glTF document's non-negative integer into outValue, or fallback when the document leaves it
+	out. Returns NO for any other value. A number past 2^53 is refused, so two of them add without wrapping. */
+static BOOL NFKMeshGLBReadInteger(id value, NSUInteger fallback, NSUInteger *outValue)
+{
+	if (value == nil) {
+		*outValue = fallback;
+		return YES;
+	}
+	if (![value isKindOfClass:NSNumber.class]) {
+		return NO;
+	}
+	double number = [value doubleValue];
+	if (!(number >= 0 && number <= 0x1p53)) {
+		return NO;
+	}
+	*outValue = [value unsignedIntegerValue];
+	return YES;
+}
+
 /*! The image a glTF texture-info entry names, from the binary chunk, or nil when the entry, its texture,
 	its image, or the image's buffer view is missing or malformed, or the image is not PNG or JPEG. */
 static NFKMeshTexture *NFKMeshGLBTexture(NSDictionary *document, NSData *binary, id info)
@@ -1045,8 +1115,12 @@ static NFKMeshTexture *NFKMeshGLBTexture(NSDictionary *document, NSData *binary,
 		return nil;
 	}
 	NSDictionary *view = views[viewIndex];
-	NSUInteger offset = [view[@"byteOffset"] unsignedIntegerValue], length = [view[@"byteLength"] unsignedIntegerValue];
-	if ([view[@"buffer"] unsignedIntegerValue] != 0 || offset + length > binary.length) {
+	NSUInteger buffer = 0, offset = 0, length = 0;
+	if (!NFKMeshGLBReadInteger(view[@"buffer"], 0, &buffer) || !NFKMeshGLBReadInteger(view[@"byteOffset"], 0, &offset)
+		|| !NFKMeshGLBReadInteger(view[@"byteLength"], 0, &length)) {
+		return nil;
+	}
+	if (buffer != 0 || offset > binary.length || length > binary.length - offset) {
 		return nil;
 	}
 	return [[NFKMeshTexture alloc] initWithData:[binary subdataWithRange:NSMakeRange(offset, length)]
@@ -1130,31 +1204,42 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 
 	// Reads accessor `index` as doubles, `components` per element. Returns nil when malformed.
 	__block NSString *problem = nil;
-	NSArray<NSNumber *> *(^readAccessor)(NSNumber *, NSUInteger *) = ^NSArray<NSNumber *> *(NSNumber *index, NSUInteger *outComponents) {
-		NSDictionary *accessor = index.unsignedIntegerValue < accessors.count ? accessors[index.unsignedIntegerValue] : nil;
-		if (![accessor isKindOfClass:NSDictionary.class] || accessor[@"bufferView"] == nil) {
+	NSArray<NSNumber *> *(^readAccessor)(id, NSUInteger *) = ^NSArray<NSNumber *> *(id index, NSUInteger *outComponents) {
+		NSUInteger accessorIndex = 0, viewIndex = 0, buffer = 0;
+		NSDictionary *accessor = NFKMeshGLBReadInteger(index, NSNotFound, &accessorIndex) && accessorIndex < accessors.count
+			? accessors[accessorIndex] : nil;
+		if (![accessor isKindOfClass:NSDictionary.class] || !NFKMeshGLBReadInteger(accessor[@"bufferView"], NSNotFound, &viewIndex)
+			|| viewIndex == NSNotFound) {
 			problem = @"an accessor is missing or has no buffer view";
 			return nil;
 		}
-		NSUInteger viewIndex = [accessor[@"bufferView"] unsignedIntegerValue];
 		NSDictionary *view = viewIndex < bufferViews.count ? bufferViews[viewIndex] : nil;
-		if (![view isKindOfClass:NSDictionary.class] || [view[@"buffer"] unsignedIntegerValue] != 0) {
+		if (![view isKindOfClass:NSDictionary.class] || !NFKMeshGLBReadInteger(view[@"buffer"], 0, &buffer) || buffer != 0) {
 			problem = @"an accessor's buffer view is missing or names a second buffer";
 			return nil;
 		}
 		NSUInteger components = componentCounts[accessor[@"type"] ?: @""].unsignedIntegerValue;
-		NSUInteger componentType = [accessor[@"componentType"] unsignedIntegerValue];
+		NSUInteger componentType = 0, count = 0, viewStride = 0, viewOffset = 0, accessorOffset = 0;
+		id normalizedValue = accessor[@"normalized"];
+		if (!NFKMeshGLBReadInteger(accessor[@"componentType"], 0, &componentType) || !NFKMeshGLBReadInteger(accessor[@"count"], 0, &count)
+			|| !NFKMeshGLBReadInteger(view[@"byteStride"], 0, &viewStride) || !NFKMeshGLBReadInteger(view[@"byteOffset"], 0, &viewOffset)
+			|| !NFKMeshGLBReadInteger(accessor[@"byteOffset"], 0, &accessorOffset)
+			|| (normalizedValue != nil && ![normalizedValue isKindOfClass:NSNumber.class])) {
+			problem = @"an accessor or its buffer view holds a malformed value";
+			return nil;
+		}
+		BOOL normalized = [normalizedValue boolValue];
 		NSUInteger componentSize = componentType == 5126 || componentType == 5125 ? 4 : componentType == 5123 || componentType == 5122 ? 2
 			: componentType == 5121 || componentType == 5120 ? 1 : 0;
 		if (components == 0 || componentSize == 0) {
 			problem = @"an accessor has an unsupported type";
 			return nil;
 		}
-		NSUInteger count = [accessor[@"count"] unsignedIntegerValue];
 		NSUInteger elementSize = components * componentSize;
-		NSUInteger stride = [view[@"byteStride"] unsignedIntegerValue] ?: elementSize;
-		NSUInteger start = [view[@"byteOffset"] unsignedIntegerValue] + [accessor[@"byteOffset"] unsignedIntegerValue];
-		if (count > 0 && start + (count - 1) * stride + elementSize > binary.length) {
+		NSUInteger stride = viewStride ?: elementSize;
+		NSUInteger start = viewOffset + accessorOffset;
+		if (count > 0 && (start > binary.length || elementSize > binary.length - start
+						  || count - 1 > (binary.length - start - elementSize) / stride)) {
 			problem = @"an accessor reads past the binary chunk";
 			return nil;
 		}
@@ -1173,7 +1258,6 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 					case 5121: value = *at; break;
 					case 5120: value = *(const int8_t *)at; break;
 				}
-				BOOL normalized = [accessor[@"normalized"] boolValue];
 				if (normalized && componentType == 5121) { value /= 255.0; }
 				if (normalized && componentType == 5123) { value /= 65535.0; }
 				[values addObject:@(value)];
@@ -1197,16 +1281,24 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 		};
 	NSNumber *materialIndex = nil;
 	for (NSDictionary *mesh in meshes) {
+		if (![mesh isKindOfClass:NSDictionary.class]) {
+			NFKMeshReadFail(error, @"GLB", @"a mesh is not an object");
+			return nil;
+		}
 		for (NSDictionary *primitive in [mesh[@"primitives"] isKindOfClass:NSArray.class] ? mesh[@"primitives"] : @[]) {
+			if (![primitive isKindOfClass:NSDictionary.class]) {
+				NFKMeshReadFail(error, @"GLB", @"a primitive is not an object");
+				return nil;
+			}
 			if (materialIndex == nil && [primitive[@"material"] isKindOfClass:NSNumber.class]) {
 				materialIndex = primitive[@"material"];
 			}
-			NSUInteger mode = primitive[@"mode"] != nil ? [primitive[@"mode"] unsignedIntegerValue] : 4;
-			if (mode != 4) {
+			NSUInteger mode = 0;
+			if (!NFKMeshGLBReadInteger(primitive[@"mode"], 4, &mode) || mode != 4) {
 				NFKMeshReadFail(error, @"GLB", @"a primitive is not a triangle list");
 				return nil;
 			}
-			NSDictionary *attributes = primitive[@"attributes"];
+			NSDictionary *attributes = [primitive[@"attributes"] isKindOfClass:NSDictionary.class] ? primitive[@"attributes"] : nil;
 			NSUInteger positionComponents = 0;
 			NSArray<NSNumber *> *positionValues = attributes[@"POSITION"] != nil ? readAccessor(attributes[@"POSITION"], &positionComponents) : nil;
 			if (positionValues == nil || positionComponents != 3) {
@@ -1219,8 +1311,8 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 
 			NSUInteger components = 0;
 			NSArray<NSNumber *> *values = attributes[@"NORMAL"] != nil ? readAccessor(attributes[@"NORMAL"], &components) : nil;
-			if (attributes[@"NORMAL"] != nil && values == nil) {
-				NFKMeshReadFail(error, @"GLB", problem);
+			if (attributes[@"NORMAL"] != nil && (values == nil || values.count != count * components)) {
+				NFKMeshReadFail(error, @"GLB", problem ?: @"NORMAL does not number one per position");
 				return nil;
 			}
 			anyNormals = anyNormals || values != nil;
@@ -1228,8 +1320,8 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 			appendFloats(normals, values, components, 3, count);
 
 			values = attributes[@"COLOR_0"] != nil ? readAccessor(attributes[@"COLOR_0"], &components) : nil;
-			if (attributes[@"COLOR_0"] != nil && values == nil) {
-				NFKMeshReadFail(error, @"GLB", problem);
+			if (attributes[@"COLOR_0"] != nil && (values == nil || values.count != count * components)) {
+				NFKMeshReadFail(error, @"GLB", problem ?: @"COLOR_0 does not number one per position");
 				return nil;
 			}
 			anyColors = anyColors || values != nil;
@@ -1241,8 +1333,8 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 			}
 
 			values = attributes[@"TEXCOORD_0"] != nil ? readAccessor(attributes[@"TEXCOORD_0"], &components) : nil;
-			if (attributes[@"TEXCOORD_0"] != nil && values == nil) {
-				NFKMeshReadFail(error, @"GLB", problem);
+			if (attributes[@"TEXCOORD_0"] != nil && (values == nil || values.count != count * components)) {
+				NFKMeshReadFail(error, @"GLB", problem ?: @"TEXCOORD_0 does not number one per position");
 				return nil;
 			}
 			anyTextures = anyTextures || values != nil;
@@ -1269,6 +1361,12 @@ static NFKMeshMaterial *NFKMeshGLBMaterial(NSDictionary *document, NSData *binar
 					[sequence addObject:@(i)];
 				}
 				indexValues = sequence;
+			}
+			for (NSNumber *value in indexValues) {
+				if (!(value.doubleValue >= 0 && value.doubleValue < count)) {
+					NFKMeshReadFail(error, @"GLB", @"an index is not one of its primitive's vertices");
+					return nil;
+				}
 			}
 			for (NSUInteger i = 0; i + 2 < indexValues.count; i += 3) {
 				uint32_t triangle[3] = { (uint32_t)(indexValues[i].unsignedIntegerValue + base),

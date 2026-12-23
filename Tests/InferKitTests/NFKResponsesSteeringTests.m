@@ -353,6 +353,43 @@
 	XCTAssertTrue([job.error.localizedDescription containsString:@"Create a new connection."]);
 }
 
+- (void)testInputThatIsNotJSONFailsItsOwnCallAndTheReplyGoesOn
+{
+	NFKSteerableInferenceJob *job = [self startedJob];
+	NSDictionary *part = @{ @"type": @"input_text", @"text": @"Shorter.", @"weight": @(NAN) };
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: @[ @{ @"role": @"user", @"content": @[ part ] } ] }];
+	NFKSteeringOutcome *refused = [self steer:job with:request];
+	[self waitForExpectations:@[ refused.reported ] timeout:10];
+	XCTAssertEqual(refused.error.code, kNFKError_InferenceMissingInput);
+
+	XCTestExpectation *ended = [self endOf:job];
+	[self.backend.socket pushEnd:@"resp_1" status:@"completed" items:@[ [self messageItem:@"The plan."] ]];
+	[self waitForExpectations:@[ ended ] timeout:10];
+	XCTAssertEqualObjects(job.result.text, @"The plan.");
+}
+
+- (void)testAnErrorOnAnAnnouncedResponseOrOnAFinishedOneFailsTheJob
+{
+	NFKSteerableInferenceJob *job = [self.backend submitSteerableJobForRequest:[self requestWithPrompt:@"Draft a plan."]];
+	XCTAssertEqualObjects([self.backend.socket nextEvent][@"type"], @"response.create");
+	XCTestExpectation *ended = [self endOf:job];
+	[self.backend.socket push:@{ @"type": @"response.created", @"error": @{ @"message": @"The model is overloaded." } }];
+	[self waitForExpectations:@[ ended ] timeout:10];
+	XCTAssertTrue([job.error.localizedDescription containsString:@"The model is overloaded."], @"%@", job.error);
+
+	job = [self startedJob];
+	NFKSteeringOutcome *outcome = [self steer:job with:[self requestWithPrompt:@"Shorter."]];
+	XCTAssertNotNil([self.backend.socket nextEvent]);
+	[self.backend.socket pushAccepted:@"steer_1" response:@"resp_1"];
+	ended = [self endOf:job];
+	NSDictionary *response = @{ @"id": @"resp_1", @"status": @"completed", @"error": @{ @"message": @"The reply was cut short." },
+								@"output": @[ [self messageItem:@"The plan."] ] };
+	[self.backend.socket push:@{ @"type": @"response.completed", @"response": response }];
+	[self waitForExpectations:@[ ended, outcome.reported ] timeout:10];
+	XCTAssertTrue([job.error.localizedDescription containsString:@"The reply was cut short."], @"%@", job.error);
+	XCTAssertNotNil(outcome.error);
+}
+
 - (void)testReadsOfALocalClipAreAnsweredOnTheSameConnection
 {
 	NSError *error = nil;

@@ -57,6 +57,16 @@ final class NFKFoundationModelsErrorTests: XCTestCase {
                        NFKInferenceError.error_InferenceBackendFailure.rawValue)
     }
 
+    func testAnUnsupportedSchemaIsUnsupportedAndKeepsItsReason() {
+        let schema: [String: Any] = ["type": "date"]
+        XCTAssertThrowsError(try NFKSchema.generationSchema(name: "Response", json: schema)) { raised in
+            let error = NFKFoundationModelsFailure.coreError(for: raised)
+            XCTAssertEqual(error.domain, NFKInferenceErrorDomain)
+            XCTAssertEqual(error.code, NFKInferenceError.error_InferenceUnsupported.rawValue)
+            XCTAssertEqual(error.localizedDescription, (raised as? NFKSchemaError)?.description)
+        }
+    }
+
     // MARK: What the error carries
 
     func testAMappedErrorKeepsTheOriginalAndItsReason() throws {

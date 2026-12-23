@@ -21,9 +21,7 @@ NSString * const NFKSubprocessErrorDomain = @"NFKSubprocessErrorDomain";
 #import <errno.h>
 #import <string.h>
 
-/*! How long output may trail the process's exit before the run ends without it. A grandchild that
-	inherited the pipes can hold them open after the child exits. */
-static const NSTimeInterval NFKSubprocessDrainGrace = 0.5;
+static const NSTimeInterval NFKSubprocessDefaultDrainGrace = 0.5;
 
 /*! The first and the longest wait between reap attempts after the exit event finds no exited child. */
 static const NSTimeInterval NFKSubprocessReapRetryFirst = 0.001;
@@ -33,6 +31,17 @@ static const NSTimeInterval NFKSubprocessReapRetryLongest = 0.1;
 static const int NFKSubprocessWritePollMilliseconds = 100;
 
 static const NSTimeInterval NFKSubprocessDefaultWriteTimeout = 30;
+
+/*! The bytes one read of the process's output takes: the most a macOS pipe holds. */
+enum { NFKSubprocessReadLength = 65536 };
+
+/*! The reads one readable event makes. The source fires again while output remains, so a process that
+	never stops writing leaves the event queue free for a stop, the exit event, and the signal timers. */
+static const NSUInteger NFKSubprocessReadsPerEvent = 1;
+
+/*! The most reads a finishing run makes of each stream. An exited process left at most one pipe's worth,
+	ahead of anything a grandchild still writes, so the bound loses none of its output. */
+static const NSUInteger NFKSubprocessReadsPerDrain = 16;
 
 static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 
@@ -110,6 +119,7 @@ static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 		_writeTimeout = NFKSubprocessDefaultWriteTimeout;
 		_stopInputTimeout = 2;
 		_stopTerminateTimeout = 3;
+		_drainGrace = NFKSubprocessDefaultDrainGrace;
 		_restartPolicy = NFKSubprocessRestartPolicyNever;
 		_maximumRestarts = 5;
 		_restartDelay = 0.5;
@@ -519,7 +529,7 @@ static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 {
 	dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)descriptor, 0, self.eventQueue);
 	dispatch_source_set_event_handler(source, ^{
-		[self readDescriptor:descriptor run:run output:isOutput];
+		[self readDescriptor:descriptor run:run output:isOutput maximumReads:NFKSubprocessReadsPerEvent];
 	});
 	dispatch_source_set_cancel_handler(source, ^{
 		close(descriptor);
@@ -528,13 +538,13 @@ static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 	return source;
 }
 
-- (void)readDescriptor:(int)descriptor run:(NFKSubprocessRun *)run output:(BOOL)isOutput
+- (void)readDescriptor:(int)descriptor run:(NFKSubprocessRun *)run output:(BOOL)isOutput maximumReads:(NSUInteger)maximumReads
 {
 	if ((isOutput ? run.outputSource : run.errorSource) == nil) {
 		return;
 	}
-	uint8_t buffer[65536];
-	for (;;) {
+	uint8_t buffer[NFKSubprocessReadLength];
+	for (NSUInteger reads = 0; reads < maximumReads; reads++) {
 		ssize_t count = read(descriptor, buffer, sizeof buffer);
 		if (count > 0) {
 			[self receiveBytes:buffer length:(size_t)count run:run output:isOutput];
@@ -733,7 +743,7 @@ static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 	}
 	[self finishRunIfDrained:run];
 	if (!run.finished) {
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NFKSubprocessDrainGrace * NSEC_PER_SEC)), self.eventQueue, ^{
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(self.drainGrace, 0.0) * NSEC_PER_SEC)), self.eventQueue, ^{
 			[self drainAndFinishRun:run];
 		});
 	}
@@ -744,8 +754,8 @@ static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 	if (run.finished) {
 		return;
 	}
-	[self readDescriptor:run.outputDescriptor run:run output:YES];
-	[self readDescriptor:run.errorDescriptor run:run output:NO];
+	[self readDescriptor:run.outputDescriptor run:run output:YES maximumReads:NFKSubprocessReadsPerDrain];
+	[self readDescriptor:run.errorDescriptor run:run output:NO maximumReads:NFKSubprocessReadsPerDrain];
 	[self closeStreamOfRun:run output:YES];
 	[self closeStreamOfRun:run output:NO];
 	[self finishRunIfDrained:run];
@@ -928,7 +938,7 @@ static void *NFKSubprocessQueueKey = &NFKSubprocessQueueKey;
 		dispatch_semaphore_signal(stopped);
 	}];
 	// SIGKILL cannot be ignored, so the wait ends; the bound covers a process the kernel holds.
-	NSTimeInterval bound = MAX(self.stopInputTimeout, 0.0) + MAX(self.stopTerminateTimeout, 0.0) + NFKSubprocessDrainGrace + 5;
+	NSTimeInterval bound = MAX(self.stopInputTimeout, 0.0) + MAX(self.stopTerminateTimeout, 0.0) + MAX(self.drainGrace, 0.0) + 5;
 	return dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(bound * NSEC_PER_SEC))) == 0;
 }
 

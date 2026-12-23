@@ -10,6 +10,7 @@
 #import "NFKPluginWire.h"
 #import "NFKInferenceWireCoding.h"
 #import "NFKErrors.h"
+#import "NFKJobGuard.h"
 #import "NFKInferenceTool.h"
 #import "NFKModelVocabulary.h"
 
@@ -903,8 +904,15 @@ static const char *NFKPluginCHostOutputDirectory(void *context, nfk_plugin_run *
 		entry[@"text"] = @"";
 	}
 	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:self.context.temporaryDirectoryURL];
-	id result = [coder valueFromJSONValue:entry key:@"toolResult" error:error];
-	return [result isKindOfClass:NFKToolResult.class] ? result : nil;
+	@try {
+		id result = [coder valueFromJSONValue:entry key:@"toolResult" error:error];
+		return [result isKindOfClass:NFKToolResult.class] ? result : nil;
+	} @catch (NSException *exception) {
+		if (error != NULL) {
+			*error = NFKJobExceptionError(exception);
+		}
+		return nil;
+	}
 }
 
 #pragma mark Strings, errors, and results
@@ -1004,7 +1012,14 @@ static const char *NFKPluginCHostOutputDirectory(void *context, nfk_plugin_run *
 	source.temporaryDirectoryURL = self.context.temporaryDirectoryURL;
 	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:self.context.temporaryDirectoryURL];
 	coder.attachmentSource = source;
-	return [coder resultFromJSONObject:object error:error];
+	@try {
+		return [coder resultFromJSONObject:object error:error];
+	} @catch (NSException *exception) {
+		if (error != NULL) {
+			*error = NFKJobExceptionError(exception);
+		}
+		return nil;
+	}
 }
 
 #pragma mark NFKPlugin

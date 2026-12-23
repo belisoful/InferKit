@@ -9,6 +9,7 @@
 #import <XCTest/XCTest.h>
 #import <InferKit/NFKRemoteCompletionBackend.h>
 #import <InferKit/NFKRemoteProvider.h>
+#import <InferKit/NFKRemoteBackend.h>
 #import <InferKit/NFKInferenceRequest.h>
 #import <InferKit/NFKInferenceResult.h>
 #import <InferKit/NFKInferenceJob.h>
@@ -144,6 +145,69 @@
 	NFKStubCompletionBackend *backend = [self stubFor:NFKRemoteProvider.together model:@"m"];
 	XCTAssertNil([backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{}] error:&error]);
 	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+}
+
+- (void)testAParameterThatIsNotJSONFailsTheCallAndTheJobBeforeAnythingIsSent
+{
+	NFKStubCompletionBackend *backend = [self stubFor:NFKRemoteProvider.together model:@"m"];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ @"metadata": @{ @"at": NSDate.date } }];
+	NSError *error = nil;
+	XCTAssertNil([backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	NFKInferenceJob *job = [backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertNil(backend.lastRequest);
+}
+
+
+- (void)testAReplyThatReportsAnErrorFailsWithItsMessage
+{
+	NFKStubCompletionBackend *backend = [self stubFor:NFKRemoteProvider.together model:@"m"];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Say" }];
+	backend.stagedBody = @"{\"error\":{\"message\":\"upstream overloaded\"}}";
+	NSError *error = nil;
+	XCTAssertNil([backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(error.localizedDescription, @"upstream overloaded");
+	backend.stagedBody = @"{\"error\":null,\"choices\":[{\"text\":\"Hi.\"}]}";
+	XCTAssertEqualObjects([backend runInferenceForRequest:request error:NULL].text, @"Hi.");
+}
+
+- (void)testAnErrorChunkFailsTheStreamedContinuation
+{
+	NFKStubCompletionBackend *backend = [self stubFor:NFKRemoteProvider.together model:@"m"];
+	backend.stagedLines = @[ @"data: {\"choices\":[{\"text\":\"Hel\"}]}", @"data: {\"error\":{\"message\":\"out of memory\"}}", @"data: [DONE]" ];
+	NFKInferenceJob *job = [backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Say" }]];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(job.error.localizedDescription, @"out of memory");
+}
+
+- (void)testAStreamedContinuationCarriesItsLastChunkAsTheRawReply
+{
+	NFKStubCompletionBackend *backend = [self stubFor:NFKRemoteProvider.together model:@"m"];
+	backend.stagedLines = @[ @"data: {\"choices\":[{\"text\":\"Hi\"}]}",
+							 @"data: {\"choices\":[{\"text\":\"\",\"finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":1}}", @"data: [DONE]" ];
+	NFKInferenceJob *job = [backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Say" }]];
+	XCTAssertEqualObjects(job.result.text, @"Hi");
+	NSDictionary *raw = [job.result outputForKey:NFKRemoteBackendRawKey];
+	XCTAssertEqualObjects(raw[@"choices"][0][@"finish_reason"], @"stop");
+	XCTAssertEqualObjects(raw[@"usage"], @{ @"completion_tokens": @1 });
+}
+
+- (void)testAnEmptyErrorIsNotAFailure
+{
+	NFKStubCompletionBackend *backend = [self stubFor:NFKRemoteProvider.together model:@"m"];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Say" }];
+	for (NSString *empty in @[ @"{}", @"\"\"", @"null" ]) {
+		backend.stagedBody = [NSString stringWithFormat:@"{\"error\":%@,\"choices\":[{\"text\":\"Hi.\"}]}", empty];
+		XCTAssertEqualObjects([backend runInferenceForRequest:request error:NULL].text, @"Hi.", @"%@", empty);
+		backend.stagedLines = @[ [@"data: " stringByAppendingString:backend.stagedBody], @"data: [DONE]" ];
+		XCTAssertEqualObjects([backend submitInferenceJobForRequest:request].result.text, @"Hi.", @"%@", empty);
+	}
 }
 
 @end

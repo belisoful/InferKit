@@ -272,6 +272,18 @@
 	}
 }
 
+// An undeclared parameter goes to Black Forest Labs under its own name, so the probes cover the declared ones.
+- (void)testTheBlackForestLabsBackendDeclaresTheKeysItReads
+{
+	NFKBlackForestLabsBackend *backend = [NFKBlackForestLabsBackend backendForProvider:[self provider:@"bfl"] apiKey:@"k" modelName:@"flux-2-pro"];
+	[self assertDeclaredKeysAreTheKeysReadInCase:
+	 [self caseNamed:@"bfl" backend:backend inputs:@{ NFKInputPrompt: @"A square" }
+		   inputKeys:@[ NFKInputPrompt, NFKInputNegativePrompt, NFKInputImage, NFKInputImages, NFKInputMask, NFKInputLastFrame, NFKInputVideo ]
+	   parameterKeys:@[ NFKParameterAspectRatio, NFKParameterResolution, NFKParameterWidth, NFKParameterHeight, NFKParameterSeed,
+						NFKParameterOutputFormat, NFKParameterDurationSeconds, NFKParameterSteps, NFKParameterGuidanceScale ]
+			contexts:@{}]];
+}
+
 - (void)testTheTextAndDocumentBackendsDeclareTheKeysTheyRead
 {
 	NSDictionary *messagesAlone = @{ NFKInputMessages: @{ NFKInputPrompt: NSNull.null } };

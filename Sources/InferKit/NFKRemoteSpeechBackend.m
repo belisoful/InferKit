@@ -155,6 +155,8 @@ static NSString *NFKElevenLabsFieldValue(id value)
 @property (nonatomic, strong) NSMutableData *audio;
 @property (nonatomic, strong) NSMutableString *pendingEvent;
 @property (nonatomic, assign) BOOL finished;
+/*! The failure an event reported, which ends the reading. */
+@property (nonatomic, strong, nullable) NSError *failure;
 @end
 
 @implementation NFKSpeechStreamState
@@ -348,7 +350,7 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	state.pendingEvent = [NSMutableString string];
 	NSString *format = [self formatForRequest:request];
 	void (^cancel)(void) = [self streamRequest:urlRequest lineHandler:^(NSString *line) {
-		if (state.finished) {
+		if (state.finished || state.failure != nil) {
 			return;
 		}
 		if (line.length == 0) {
@@ -369,7 +371,11 @@ static NSString *NFKElevenLabsFieldValue(id value)
 			return;
 		}
 		[state.pendingEvent setString:@""];
-		NSData *chunk = [event isKindOfClass:NSDictionary.class] ? [self audioInStreamEvent:event] : nil;
+		if (![event isKindOfClass:NSDictionary.class]) {
+			return;
+		}
+		state.failure = [self failureInStreamEvent:event];
+		NSData *chunk = state.failure == nil ? [self audioInStreamEvent:event] : nil;
 		if (chunk.length > 0) {
 			[state.audio appendData:chunk];
 			[job reportProgress:-1.0 partialResult:[NFKInferenceResult resultWithOutputs:@{ NFKOutputAudio: [state.audio copy] }]];
@@ -380,7 +386,7 @@ static NSString *NFKElevenLabsFieldValue(id value)
 				return;
 			}
 			state.finished = YES;
-			NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
+			NSError *failure = state.failure ?: streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
 			NFKInferenceResult *result = failure == nil ? [self resultForAudio:state.audio format:format error:&failure] : nil;
 			if (result != nil) {
 				[job finishWithResult:result];
@@ -406,6 +412,11 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	if (text == nil) {
 		return [self failWithCode:kNFKError_InferenceMissingInput
 						   reason:@"the request carries neither a prompt nor messages" error:outError] != nil;
+	}
+	if ([self.supportedInputKeys containsObject:NFKInputVoiceReference] && [request inputForKey:NFKInputVoiceReference] != nil
+		&& [self referenceClipForRequest:request] == nil) {
+		return [self failWithCode:kNFKError_InferenceMissingInput
+						   reason:@"the clip under NFKInputVoiceReference is not NSData or a readable NFKAudioAsset" error:outError] != nil;
 	}
 	BOOL hasVoice = [self voiceForRequest:request].length > 0;
 	BOOL hasReference = [self referenceClipForRequest:request] != nil;
@@ -519,13 +530,10 @@ static NSString *NFKElevenLabsFieldValue(id value)
 											  error:(NSError * _Nullable *)outError
 {
 	if (self.apiStyle == NFKRemoteSpeechAPIStyleElevenLabs) {
-		return [self elevenLabsURLRequestForText:text request:request];
+		return [self elevenLabsURLRequestForText:text request:request error:outError];
 	}
-	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:[self bodyForText:text request:request streaming:streaming]
-													  options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:[self bodyForText:text request:request streaming:streaming] error:outError];
 	if (payload == nil) {
-		if (outError != NULL) { *outError = encodeError; }
 		return nil;
 	}
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:self.endpointURL];
@@ -591,7 +599,12 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	NSDictionary *audio = [output[@"audio"] isKindOfClass:NSDictionary.class] ? output[@"audio"] : nil;
 	NSString *encoded = [audio[@"data"] isKindOfClass:NSString.class] ? audio[@"data"] : nil;
 	if (encoded.length > 0) {
-		return [[NSData alloc] initWithBase64EncodedString:encoded options:NSDataBase64DecodingIgnoreUnknownCharacters];
+		NSData *decoded = [[NSData alloc] initWithBase64EncodedString:encoded options:NSDataBase64DecodingIgnoreUnknownCharacters];
+		if (decoded.length == 0) {
+			[self failWithCode:kNFKError_InferenceBackendFailure reason:@"the audio is not base64" error:outError];
+			return nil;
+		}
+		return decoded;
 	}
 	NSURL *url = [audio[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:audio[@"url"]] : nil;
 	if (![@[ @"https", @"http" ] containsObject:url.scheme.lowercaseString ?: @""]) {
@@ -609,6 +622,22 @@ static NSString *NFKElevenLabsFieldValue(id value)
 		return nil;
 	}
 	return data;
+}
+
+/*! The failure an event reports, or nil: an error object or string, a type of error, or Model Studio's
+	frame of a code and a message with no output. */
+- (nullable NSError *)failureInStreamEvent:(NSDictionary *)event
+{
+	id error = event[@"error"];
+	BOOL carriesError = [error isKindOfClass:NSDictionary.class] || ([error isKindOfClass:NSString.class] && [error length] > 0);
+	BOOL carriesCode = self.apiStyle == NFKRemoteSpeechAPIStyleModelStudio && [event[@"code"] isKindOfClass:NSString.class]
+		&& [event[@"code"] length] > 0 && ![event[@"output"] isKindOfClass:NSDictionary.class];
+	if (!carriesError && !carriesCode && ![event[@"type"] isEqual:@"error"]) {
+		return nil;
+	}
+	id message = [error isKindOfClass:NSDictionary.class] ? error[@"message"] : [error isKindOfClass:NSString.class] ? error : event[@"message"];
+	return [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure
+									  reason:[message isKindOfClass:NSString.class] ? message : @"the service reported an error during the stream"];
 }
 
 // OpenAI's speech.audio.delta carries audio, Together's audio.tts.chunk b64, Mistral's
@@ -764,9 +793,16 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	return body;
 }
 
-- (NSMutableURLRequest *)elevenLabsURLRequestForText:(nullable NSString *)text request:(NFKInferenceRequest *)request
+- (nullable NSMutableURLRequest *)elevenLabsURLRequestForText:(nullable NSString *)text
+													  request:(NFKInferenceRequest *)request
+														error:(NSError * _Nullable *)outError
 {
 	NFKElevenLabsOperation operation = [self elevenLabsOperationForRequest:request];
+	NSDictionary<NSString *, id> *body = [self elevenLabsBodyForText:text request:request operation:operation];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+	if (payload == nil) {
+		return nil;
+	}
 	NSURLComponents *components = [NSURLComponents componentsWithURL:[self elevenLabsURLForOperation:operation request:request]
 											 resolvingAgainstBaseURL:NO];
 	if (operation != NFKElevenLabsOperationIsolation) {
@@ -776,14 +812,13 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:components.URL];
 	urlRequest.HTTPMethod = @"POST";
 	urlRequest.timeoutInterval = self.timeout;
-	NSDictionary<NSString *, id> *body = [self elevenLabsBodyForText:text request:request operation:operation];
 	if (operation == NFKElevenLabsOperationVoiceChange || operation == NFKElevenLabsOperationIsolation) {
 		NSString *boundary = [@"InferKitBoundary-" stringByAppendingString:NSUUID.UUID.UUIDString];
 		urlRequest.HTTPBody = [self multipartBodyWithFields:body audio:[self audioInputForRequest:request] ?: [NSData data]
 												   filename:[self audioFilenameForRequest:request] boundary:boundary];
 		[urlRequest setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary] forHTTPHeaderField:@"Content-Type"];
 	} else {
-		urlRequest.HTTPBody = [NSJSONSerialization isValidJSONObject:body] ? [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL] : nil;
+		urlRequest.HTTPBody = payload;
 		[urlRequest setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
 	}
 	[self authorize:urlRequest];
@@ -954,8 +989,10 @@ static NSString *NFKElevenLabsFieldValue(id value)
 		return documented;
 	}
 	NSMutableArray<NFKRemoteVoice *> *voices = [NSMutableArray array];
+	NSMutableSet<NSURL *> *seen = [NSMutableSet set];
 	NSURL *pageURL = url;
-	while (pageURL != nil) {
+	while (pageURL != nil && ![seen containsObject:pageURL]) {
+		[seen addObject:pageURL];
 		NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:pageURL];
 		request.timeoutInterval = self.timeout;
 		[self authorize:request];
@@ -985,11 +1022,12 @@ static NSString *NFKElevenLabsFieldValue(id value)
 	return voices;
 }
 
-// ElevenLabs pages its list: has_more, and a next_page_token to pass back.
+// ElevenLabs pages its list: has_more, and a next_page_token to pass back. A page seen before ends the
+// reading.
 - (nullable NSURL *)voicesPageAfter:(NSDictionary *)body listURL:(NSURL *)listURL
 {
 	NSString *token = [body[@"next_page_token"] isKindOfClass:NSString.class] ? body[@"next_page_token"] : nil;
-	if (self.apiStyle != NFKRemoteSpeechAPIStyleElevenLabs || ![body[@"has_more"] boolValue] || token.length == 0) {
+	if (self.apiStyle != NFKRemoteSpeechAPIStyleElevenLabs || !NFKRemoteBool(body[@"has_more"]) || token.length == 0) {
 		return nil;
 	}
 	NSURLComponents *components = [NSURLComponents componentsWithURL:listURL resolvingAgainstBaseURL:NO];

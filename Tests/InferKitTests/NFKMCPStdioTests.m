@@ -277,6 +277,16 @@ static NSString * const NFKFakeMCPServerScript =
 	XCTAssertEqualObjects(result.text, @" ping-answered sampling-refused", @"%@", error);
 }
 
+- (void)testAToolCallWithArgumentsThatAreNotJSONFailsAndTheClientCarriesOn
+{
+	NFKMCPClient *client = self.client;
+	NSError *error = nil;
+	NSDictionary *unnumbered = @{ @"count": @(NAN) };
+	XCTAssertNil([client resultOfToolNamed:@"where" arguments:unnumbered error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@", error);
+	XCTAssertTrue([client pingWithError:&error], @"%@", error);
+}
+
 - (void)testARequestPastItsTimeoutFailsAndTheClientCarriesOn
 {
 	NFKMCPClient *client = self.client;

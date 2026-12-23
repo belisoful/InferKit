@@ -37,6 +37,117 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `NFKInferenceServer`'s Responses route takes `input_audio` parts with a data URL, raw PCM with its
   sample rate included, and hands them to the hosted backend as the chat route does.
 
+#### Malformed input fails the request and the process keeps running
+
+An audit of every backend's inputs and outputs found requests, replies, and files that ended the
+process or returned a wrong result without an error. Each case below now fails its own request.
+
+Server and native route:
+
+- A chunk size or a WebSocket frame length near `UINT64_MAX` wrapped the bounds check and read past the
+  buffer. The chunk answers 413 and the frame closes the socket with 1009.
+- A live-stream message whose `type` is not a string, or whose buffer offset and length overflow, is
+  answered with an error and the stream goes on. PCM entries are held to 1–64 channels and a positive
+  sample rate. `NFKRemoteInferKitBackend` applies the same checks to a server's replies.
+- An exception in a WebSocket message handler closes that socket with 1011.
+- A negative token limit answers 400 on every route. An image past 8192 × 8192 pixels is refused on
+  every route, an Anthropic `tool_result` image included.
+- A streamed chat reply carries its images and annotations in the final delta.
+
+Value types and file readers:
+
+- `NFKMesh` PLY: a list count is bounded by the bytes that remain, a negative or non-finite face index
+  is a corrupt file, and an element count past the body is refused. GLB: accessor and buffer-view
+  arithmetic is checked for wrap, and an attribute whose count differs from `POSITION` is refused.
+- `-[NFKMesh writeToURL:error:]` returns NO with `kNFKError_InferenceUnsupported` for a mesh that holds
+  a non-finite position. `GLBData` returns empty data for one, and the wire encoder fails the value.
+- `NFKGaussianSplats` refuses a negative count and an accessor past its buffer.
+- `NFKMIDISequence` writes a delta time of any size as a valid variable-length quantity, a non-finite
+  time as zero, and a note that starts and ends on one tick as a zero-length note.
+
+Wire coding, plugins, and MCP:
+
+- A wire boolean or number of another JSON class reads as absent. A multi-array shape whose product
+  overflows is refused. A non-finite number, a date's included, encodes as a tagged value.
+- The server holds an image a request carries to its pixel limit on the native route, the live route,
+  and a served model tool's arguments (`NFKInferenceWireCoding.holdsImagesToPixelLimit`). A reply the
+  caller asked for decodes at any size, as before.
+- A GLB index outside its own primitive is refused. It reached another primitive's vertices before.
+- A `Content-Length` near `UINT64_MAX` under an unlimited body size leaves the request incomplete.
+  A live stream's start parameters pass the checks a unit's parameters pass.
+- `NFKMCPClient` leaves an image past the pixel limit out of a tool result.
+- `NFKMCPClient` ends a listing whose cursor repeats and stops at 1000 pages. Arguments JSON cannot
+  carry fail with `kNFKError_InferenceMissingInput`. `isError` reads as a boolean only.
+- An exception in a plugin tool or in a C plugin's callback fails that call.
+- A plugin service moves the files inside a tool result and a tool invocation.
+
+Hosted chat backends:
+
+- A parameter or an input JSON cannot carry (a NaN temperature, a date in `metadata`) fails the call
+  with `kNFKError_InferenceMissingInput` before anything is sent. It raised before. The realtime
+  session reports an event it cannot encode to `errorHandler`, on the queue its other handlers use.
+- `-[NFKRealtimeSession connect]` reports a connection that fails before its socket opens
+  (a configuration JSON cannot carry, an `auth_tokens/…` key with no `interactionIdentifier`) to
+  `errorHandler` and `closeHandler` asynchronously, on the queue the other handlers use. The handlers
+  ran on the caller's thread, inside `connect`, before. A caller that read the failure when `connect`
+  returned waits for `closeHandler`.
+- A steerable Responses run fails when the service reports an error on the response it announces or on
+  the one it finishes, and stops answering a local clip's reads at a reply that reports an error.
+  Steering input JSON cannot carry fails its own `steerWithRequest:completionHandler:` call, and the
+  run goes on. An `NFKParameterRenewsReasoningDeadline` that is not a number renews nothing.
+- A 200 reply whose body reports an `error` (an object with an entry or a non-empty string) fails with
+  the provider's message in the chat, Responses, completion, Gemini, Interactions, Mistral, and
+  Anthropic backends. A streamed error event fails the job whatever its event type.
+- A background Responses run ends at a reply that reports an error, at a reply without an `id` or a
+  `status`, and at `canceled` and `expired`. Each polled without end before.
+- A reply flag that is `null` (`thought`, `turnComplete`, `is_final`) reads as false in the Gemini
+  backend and the realtime session. Each raised on `NSNull` before.
+- Anthropic: a streamed thinking block keeps its signature, so the turn replays. A streamed
+  `mcp_tool_use` keeps its input, from its deltas or from the block that opened it. A content block
+  or a message role of another JSON class is skipped.
+- Every system turn reaches the provider's instruction field, joined in order, a turn written as text
+  parts included. The last one won before in the Responses, Gemini, Interactions, Mistral, and
+  Anthropic backends.
+- The Interactions backend sends the text parts of a message and refuses a part it cannot send.
+- An image with no user turn to carry it, and a mask that cannot be placed, are refused.
+- A tool handler that raises fails the job once.
+- `NFKAnthropicBackend` declares the citations and frame count it reads and no audio.
+  `NFKGeminiInteractionsBackend` declares its environment identifier output.
+
+Hosted media and store backends:
+
+- A reply field that is `null` reads as absent across the embedding, moderation, file-store, batch,
+  retrieval-store, usage, speech, and video backends. Each raised on `NSNull` before.
+- An `error` event in a streamed speech, image, or transcription reply fails the job.
+- A listing whose cursor repeats ends with what was read.
+- `NFKAsyncGenerationBackend` reads an input it cannot encode before it submits, and ends its polling
+  at `cancelled`, `expired`, and `timed_out`, and at a reply that carries an error and no status.
+- A finished clip or sample that does not download fails with the host and the HTTP status.
+- An OCR, classification, or transcription reply without its payload is a failure. An ElevenLabs
+  webhook acknowledgement stays a success with its body as structured output.
+- The reranker fails when the reply leaves a document unscored.
+- A streamed image edit writes booleans as `true` and `false`.
+- `NFKBlackForestLabsBackend` sends every parameter it declares.
+
+Runtime:
+
+- `NFKSubprocess` reads one pipe's worth per event, so a child that never stops writing leaves the
+  queue free to stop and reap it.
+- `NFKInferenceJob` reads and replaces `progressHandler` and `cancellationHandler` under its lock, and
+  releases a replaced handler outside it.
+- `NFKSpeechRecognitionBackend` answers NO to an authorization request in a process with no
+  `NSSpeechRecognitionUsageDescription`, where the framework ends the process. Its recognizer calls
+  back on a private queue, and its temporary audio file is removed on every exit path.
+- `NFKCoreMLBackend` leaves an absent optional input to the model, returns a sequence output's
+  values, and keeps an image output's pixel format. A format it has no texture format for stays a
+  pixel buffer.
+- `NFKCoreMLLanguageBackend` fails a run whose logits have an unreadable shape or type, and checks
+  for cancellation between prompt chunks. Whether a reply is JSON belongs to its own run, so a JSON
+  request overlapping a plain one on one backend no longer changes how the plain reply is read.
+- `NFKInferKitC.m` and the public-interface table import `NFKLiveStream.h` in every include layout,
+  which a CocoaPods build needs.
+- The `NFKVisionCropAndScale` header describes scale-to-fit and scale-to-fill the right way round.
+
 #### Speaking ends when the synthesizer says so
 
 - `NFKSpeechSynthesisBackend` takes both of the signals `AVSpeechSynthesizer` uses to report the end
@@ -1250,6 +1361,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   the core's default chain.
 
 ### InferKitFoundationModels (companion)
+
+#### A schema's numeric bounds are checked
+
+- `NFKSchema` refuses a `minimum` above its `maximum` and a bound that is not finite. Each built a
+  range that trapped, which ended the process from a request's JSON schema or a tool's parameters.
+- The refusal reaches the caller as `kNFKError_InferenceUnsupported` with the schema path in its
+  reason.
+- The reasoning example skips where the system model is unavailable, as the other generation
+  examples do.
 
 #### The system model's settings are catalog options
 

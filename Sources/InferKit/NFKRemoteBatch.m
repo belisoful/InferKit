@@ -748,14 +748,14 @@ static NSDictionary<NSNumber *, NSSet<NSString *> *> *NFKBatchRoutesByStyle(void
 			if (cursor != nil) {
 				return [@"cursor:" stringByAppendingString:cursor];
 			}
-			return [page[@"has_more"] boolValue] ? NFKBatchString(page[@"last_id"]) : nil;
+			return NFKRemoteBool(page[@"has_more"]) ? NFKBatchString(page[@"last_id"]) : nil;
 		}
 		case NFKRemoteBatchAPIStyleGemini:
 			return NFKBatchString(page[@"nextPageToken"]);
 		case NFKRemoteBatchAPIStyleXAI:
 			return NFKBatchString(page[@"pagination_token"]);
 		case NFKRemoteBatchAPIStyleMistral:
-			return (NSInteger)count < NFKBatchCount(page[@"total"]) && [page[@"data"] count] > 0
+			return (NSInteger)count < NFKBatchCount(page[@"total"]) && [page[@"data"] isKindOfClass:NSArray.class] && [page[@"data"] count] > 0
 				? [NSString stringWithFormat:@"page-%lu", (unsigned long)count] : nil;
 		case NFKRemoteBatchAPIStyleTogether:
 			return nil;
@@ -995,7 +995,8 @@ static NSDictionary<NSNumber *, NSSet<NSString *> *> *NFKBatchRoutesByStyle(void
 	}
 	id failure = entry[@"error"];
 	if ([failure isKindOfClass:NSDictionary.class] || [failure isKindOfClass:NSString.class]) {
-		NSString *message = NFKBatchString(failure) ?: NFKBatchString(failure[@"message"]) ?: NFKBatchString(failure[@"code"]) ?: @"the request failed";
+		NSString *message = NFKBatchString(failure) ?: NFKBatchString(NFKBatchDictionary(failure)[@"message"])
+			?: NFKBatchString(NFKBatchDictionary(failure)[@"code"]) ?: @"the request failed";
 		return [self errorWithMessage:message];
 	}
 	NSDictionary *response = NFKBatchDictionary(entry[@"response"]);

@@ -351,6 +351,28 @@ final class NFKFoundationModelsBackendTests: XCTestCase {
         }
     }
 
+    private func assertPropertyRefused(_ property: [String: Any],
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        let schema: [String: Any] = ["type": "object", "properties": ["value": property]]
+        XCTAssertThrowsError(try NFKSchema.generationSchema(name: "Response", json: schema),
+                             file: file, line: line) { error in
+            XCTAssertEqual((error as? NFKSchemaError)?.path, "Response.value", file: file, line: line)
+        }
+    }
+
+    func testAnInvertedIntegerRangeIsRefused() {
+        assertPropertyRefused(["type": "integer", "minimum": 10, "maximum": 1])
+    }
+
+    func testAnInvertedNumberRangeIsRefused() {
+        assertPropertyRefused(["type": "number", "minimum": 1.5, "maximum": 0.5])
+    }
+
+    func testANaNBoundIsRefused() {
+        assertPropertyRefused(["type": "number", "minimum": Double.nan, "maximum": 1])
+        assertPropertyRefused(["type": "integer", "minimum": Double.nan])
+    }
+
     func testTheOutputFormatFollowsTheCoreKeys() throws {
         let plain = try NFKFoundationModelsBackend.outputFormat(for: request([NFKInputPrompt: "x"]))
         guard case .text = plain else { return XCTFail("expected text") }

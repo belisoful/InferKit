@@ -198,4 +198,20 @@
 	XCTAssertEqualObjects([reporter queryAt:0][@"year"].firstObject, @"2026");
 }
 
+- (void)testANullHasMoreAndARepeatedPageEndTheReport
+{
+	NSDate *start = [NSDate dateWithTimeIntervalSince1970:1788220800];
+	NSError *error = nil;
+	NFKScriptedUsageReporter *ended = [self reporterFor:NFKRemoteProvider.anthropic];
+	[ended.replies addObject:@"{\"data\":[{\"starting_at\":\"2026-09-01T00:00:00Z\",\"results\":[]}],\"has_more\":null,\"next_page\":\"p2\"}"];
+	XCTAssertEqual([ended usageFromDate:start toDate:nil bucketWidth:@"1d" groupBy:nil report:nil error:&error].count, 1u, @"%@", error);
+	XCTAssertEqual(ended.requests.count, 1u);
+
+	NFKScriptedUsageReporter *repeating = [self reporterFor:NFKRemoteProvider.anthropic];
+	NSString *page = @"{\"data\":[{\"starting_at\":\"2026-09-01T00:00:00Z\",\"results\":[]}],\"has_more\":true,\"next_page\":\"p2\"}";
+	[repeating.replies addObjectsFromArray:@[ page, page, page, page ]];
+	XCTAssertEqual([repeating usageFromDate:start toDate:nil bucketWidth:@"1d" groupBy:nil report:nil error:&error].count, 2u, @"%@", error);
+	XCTAssertEqual(repeating.requests.count, 2u);
+}
+
 @end

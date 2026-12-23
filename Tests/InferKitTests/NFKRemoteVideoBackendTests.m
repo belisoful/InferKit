@@ -16,6 +16,7 @@
 #import <InferKit/NFKInferenceKeys.h>
 #import <InferKit/NFKVideoAsset.h>
 #import <InferKit/NFKErrors.h>
+#import <InferKit/NFKRemoteTransport.h>
 
 @interface NFKStubVideoBackend : NFKRemoteVideoBackend
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *jsonRequests;
@@ -23,6 +24,7 @@
 @property (nonatomic, strong) NSURLRequest *downloadRequest;
 @property (nonatomic, strong) NSMutableArray<NSURLRequest *> *downloadRequests;
 @property (nonatomic, copy) NSData *stagedClip;
+@property (nonatomic, assign) NSInteger stagedDownloadStatus;
 /*! When set, the first request waits until the test signals it. */
 @property (atomic, strong, nullable) dispatch_semaphore_t startGate;
 @end
@@ -53,10 +55,15 @@
 	}
 	[self.downloadRequests addObject:request];
 	if (outResponse != NULL) {
-		*outResponse = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
+		*outResponse = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:self.stagedDownloadStatus ?: 200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
 	}
 	return self.stagedClip;
 }
+@end
+
+@interface NFKRemoteVideoBackend (NFKBatchSeam)
+- (nullable NSURLRequest *)batchURLRequestForRequest:(NFKInferenceRequest *)request error:(NSError **)outError;
+- (nullable NFKInferenceResult *)batchResultForReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError **)outError;
 @end
 
 @interface NFKRemoteVideoBackendTests : XCTestCase
@@ -164,6 +171,86 @@
 	XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error]);
 	XCTAssertTrue([error.localizedDescription containsString:@"prompt rejected"], @"%@", error);
 	XCTAssertNil(self.backend.downloadRequest, @"nothing was downloaded");
+}
+
+- (void)testACancelledExpiredOrTimedOutJobEndsThePolling
+{
+	for (NSString *status in @[ @"cancelled", @"canceled", @"expired", @"timed_out" ]) {
+		self.backend.stagedJSON = [@[ @{ @"id": @"video_3" }, @{ @"id": @"video_3", @"status": status },
+									  @{ @"id": @"video_3", @"status": @"completed" } ] mutableCopy];
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error], @"%@", status);
+		XCTAssertTrue([error.localizedDescription containsString:@"the generation job failed"], @"%@: %@", status, error);
+	}
+}
+
+- (void)testAVeoOperationWithANullDoneAndANullErrorIsStillRunning
+{
+	NFKStubVideoBackend *veo = [self stubForProvider:NFKRemoteProvider.googleGemini style:NFKRemoteVideoAPIStyleGeminiVeo model:@"veo"];
+	NSDictionary *sample = @{ @"video": @{ @"uri": @"https://generativelanguage.googleapis.com/v1beta/files/one:download" } };
+	veo.stagedJSON = [@[ @{ @"name": @"op" }, @{ @"name": @"op", @"done": NSNull.null, @"error": NSNull.null },
+						 @{ @"name": @"op", @"done": @YES, @"error": NSNull.null,
+							@"response": @{ @"generateVideoResponse": @{ @"generatedSamples": @[ sample ] } } } ] mutableCopy];
+	NSError *error = nil;
+	XCTAssertNotNil([veo runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error], @"%@", error);
+	XCTAssertEqual(veo.jsonRequests.count, 3u);
+}
+
+- (void)testAVeoOperationWhoseErrorReportsNothingFinishes
+{
+	NSDictionary *sample = @{ @"video": @{ @"uri": @"https://generativelanguage.googleapis.com/v1beta/files/one:download" } };
+	NSDictionary *generated = @{ @"generateVideoResponse": @{ @"generatedSamples": @[ sample ] } };
+	for (id nothing in @[ @{}, @"", @NO ]) {
+		NFKStubVideoBackend *veo = [self stubForProvider:NFKRemoteProvider.googleGemini style:NFKRemoteVideoAPIStyleGeminiVeo model:@"veo"];
+		veo.stagedJSON = [@[ @{ @"name": @"op" }, @{ @"name": @"op", @"done": @NO, @"error": nothing },
+							 @{ @"name": @"op", @"done": @YES, @"error": nothing, @"response": generated } ] mutableCopy];
+		NSError *error = nil;
+		XCTAssertNotNil([veo runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error], @"%@: %@", nothing, error);
+		XCTAssertEqual(veo.jsonRequests.count, 3u, @"%@", nothing);
+	}
+}
+
+- (void)testAClipThatDoesNotDownloadFailsWithTheHostAndTheStatus
+{
+	NFKStubVideoBackend *xai = [self stubForProvider:NFKRemoteProvider.xAI style:NFKRemoteVideoAPIStyleXAI model:@"grok-video"];
+	NSDictionary *finished = @{ @"status": @"done", @"video": @{ @"url": @"https://clips.example/v.mp4?signature=secret" } };
+	xai.stagedJSON = [@[ @{ @"request_id": @"r" }, finished ] mutableCopy];
+	xai.stagedDownloadStatus = 403;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }];
+	NSError *error = nil;
+	XCTAssertNil([xai runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"the finished output could not be fetched from clips.example: HTTP 403");
+	XCTAssertEqualObjects(error.userInfo[NFKRemoteErrorStatusCodeKey], @403);
+	XCTAssertNotNil(error.userInfo[NSUnderlyingErrorKey]);
+
+	error = nil;
+	XCTAssertNil([xai batchResultForReply:finished request:request error:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"HTTP 403"], @"%@", error);
+}
+
+- (void)testAnImageThatDoesNotEncodeOrAParameterJSONCannotCarryIsMissingInputBeforeASubmit
+{
+	NFKStubVideoBackend *xai = [self stubForProvider:NFKRemoteProvider.xAI style:NFKRemoteVideoAPIStyleXAI model:@"grok-video"];
+	NSArray *references = @[ @"not an image" ];
+	NSDictionary<NSString *, id> *inputs = @{ NFKInputImage: @"not an image", NFKInputLastFrame: @"not an image", NFKInputImages: references };
+	for (NSString *key in inputs) {
+		NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", key: inputs[key] }];
+		NSError *error = nil;
+		XCTAssertNil([xai runInferenceForRequest:request error:&error]);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@: %@", key, error);
+		XCTAssertTrue([error.localizedDescription containsString:key], @"%@: %@", key, error);
+		error = nil;
+		XCTAssertNil([xai batchURLRequestForRequest:request error:&error]);
+		XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@: %@", key, error);
+	}
+	NFKInferenceRequest *unencodable = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ @"strength": @(NAN) }];
+	NSError *error = nil;
+	XCTAssertNil([xai runInferenceForRequest:unencodable error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	error = nil;
+	XCTAssertNil([xai batchURLRequestForRequest:unencodable error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	XCTAssertNil(xai.jsonRequests, @"nothing was sent");
 }
 
 #pragma mark Provider styles

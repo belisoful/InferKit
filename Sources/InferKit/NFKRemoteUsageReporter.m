@@ -442,10 +442,12 @@ static NSArray *NFKUsageArray(id value)
 
 #pragma mark Plumbing
 
-// Every page of a report: has_more with next_page, handed back as page.
+// Every page of a report: has_more with next_page, handed back as page. A page seen before ends the
+// reading.
 - (nullable NSArray<NSDictionary *> *)pagedPath:(NSString *)path query:(NSArray<NSURLQueryItem *> *)query error:(NSError * _Nullable *)outError
 {
 	NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
+	NSMutableSet<NSString *> *seen = [NSMutableSet set];
 	NSString *page = nil;
 	while (YES) {
 		NSMutableArray<NSURLQueryItem *> *items = [query mutableCopy];
@@ -461,10 +463,11 @@ static NSArray *NFKUsageArray(id value)
 				[records addObject:record];
 			}
 		}
-		page = [reply[@"has_more"] boolValue] && [reply[@"next_page"] isKindOfClass:NSString.class] ? reply[@"next_page"] : nil;
-		if (page == nil) {
+		page = NFKRemoteBool(reply[@"has_more"]) && [reply[@"next_page"] isKindOfClass:NSString.class] ? reply[@"next_page"] : nil;
+		if (page == nil || [seen containsObject:page]) {
 			return records;
 		}
+		[seen addObject:page];
 	}
 }
 

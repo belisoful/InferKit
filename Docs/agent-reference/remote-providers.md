@@ -3594,3 +3594,30 @@ as RFC 6750 specifies, a loopback request naming another host without a key that
 (`NFKInferenceServerErrorMisdirected`), a full queue (`NFKInferenceServerErrorBusy`) 503 with `Retry-After`. The transport retries that 503 only when the
 `Retry-After` is within `maximumRetryDelay` (8 s by default).
 
+
+**Reply and body hygiene on the client side (2026-12-22).** An audit found the client backends ending
+the process on values a provider or a caller controls. Four rules came out of it, and a new backend
+keeps all four.
+
+- A body built from the caller's request encodes through `+[NFKRemoteTransport JSONDataWithObject:error:]`
+  (`NFKRemoteTransportPrivate.h`). `NSJSONSerialization` raises on a NaN, a date, or any object that is
+  not JSON, and `request.parameters` can carry each. The helper returns nil with
+  `kNFKError_InferenceMissingInput`. A body made only of values parsed from a reply may use the
+  serializer directly. The helper writes escaped slashes. The MCP stdio path writes them unescaped, so
+  it checks `isValidJSONObject:` and keeps its own encoder.
+- A scalar read from a reply goes through `NFKRemoteNumber` or `NFKRemoteBool`. JSON `null` parses to
+  `NSNull`, which answers neither `boolValue` nor `integerValue`, and providers send `"has_more": null`
+  and `"done": null` in ordinary replies.
+- A 200 reply or a stream event whose body reports an `error` is a failure, tested with
+  `NFKRemoteReportsError`: a dictionary with an entry or a non-empty string. A null, `{}`, `""`, and
+  `false` report nothing. Gateways and several providers report a refused or failed generation that
+  way, and reading the body as a result returns empty text with no error. A stream checks it before
+  it dispatches on the event type, since an error event may carry no type.
+- A paging loop ends when the cursor it receives is one it already sent, and returns what it read.
+  A listing that repeats its cursor otherwise never returns.
+
+`NFKAsyncGenerationBackend` adds two of its own. A subclass that drops an input it cannot encode names
+it in `inputErrorForRequest:` (a class-extension hook), which runs before the submit;
+`errorForImagesUnderKey:ofRequest:` checks that each image converts without encoding it. A failure found
+while reading a finished response is recorded on that response dictionary with `recordFailure:forStatusResponse:`,
+because `resultFromStatusResponse:outputModality:` returns no error and jobs on one backend run at once.

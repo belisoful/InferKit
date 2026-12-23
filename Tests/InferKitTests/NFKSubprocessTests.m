@@ -3,13 +3,16 @@
 //  InferKitTests
 //
 //  Launching and supervising a program: line framing, a write larger than the pipe, the restart policy's
-//  limit, and the reaping of many short-lived children started at once. The programs are /bin/sh, cat,
-//  and codesign, which ship with macOS. The stdio MCP client's tests cover the stop escalation, the
+//  limit, the reaping of many short-lived children started at once, and a child that never stops
+//  writing. The programs are /bin/sh, cat, codesign, and yes, which ship with macOS. The stdio MCP client's tests cover the stop escalation, the
 //  environment, and the working directory.
 //
 
 #import <XCTest/XCTest.h>
 #import <InferKit/InferKit.h>
+#import "../../Sources/InferKit/NFKSubprocessPrivate.h"
+#import <errno.h>
+#import <sys/wait.h>
 
 @interface NFKSubprocessTests : XCTestCase
 @end
@@ -163,6 +166,60 @@
 	XCTAssertEqual(process.restartCount, 2u);
 	XCTAssertEqual(process.terminationStatus, 7);
 	XCTAssertEqual(process.state, NFKSubprocessStateExited);
+}
+
+- (void)testAChildThatNeverStopsWritingIsStoppedAndReaped
+{
+	NFKSubprocess *process = [[NFKSubprocess alloc] initWithCommand:@"/usr/bin/yes" arguments:@[]];
+	process.stopInputTimeout = 0;
+	process.stopTerminateTimeout = 0.2;
+	dispatch_semaphore_t wrote = dispatch_semaphore_create(0);
+	__block BOOL signaled = NO;
+	process.lineHandler = ^(NSData *line) {
+		if (!signaled) {
+			signaled = YES;
+			dispatch_semaphore_signal(wrote);
+		}
+	};
+	NSError *error = nil;
+	XCTAssertTrue([process startWithError:&error], @"%@", error);
+	pid_t child = process.processIdentifier;
+	XCTAssertEqual(dispatch_semaphore_wait(wrote, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
+
+	NSDate *stopping = [NSDate date];
+	XCTAssertTrue([process stop]);
+	XCTAssertLessThan(-stopping.timeIntervalSinceNow, 3.0);
+	XCTAssertEqual(process.state, NFKSubprocessStateExited);
+	XCTAssertEqual(process.terminationReason, NFKSubprocessTerminationReasonSignal);
+	XCTAssertEqual(waitpid(child, NULL, WNOHANG), -1);
+	XCTAssertEqual(errno, ECHILD, @"the child is already reaped");
+}
+
+- (void)testAGrandchildThatNeverStopsWritingDoesNotHoldTheExitOpen
+{
+	// The shell exits once its input closes, which the first line of the grandchild's output brings about.
+	NFKSubprocess *process = [[NFKSubprocess alloc] initWithCommand:@"/bin/sh" arguments:@[ @"-c", @"/usr/bin/yes & read line; exit 3" ]];
+	process.drainGrace = 0.01;
+	dispatch_semaphore_t wrote = dispatch_semaphore_create(0);
+	__block BOOL signaled = NO;
+	process.lineHandler = ^(NSData *line) {
+		if (!signaled) {
+			signaled = YES;
+			dispatch_semaphore_signal(wrote);
+		}
+	};
+	dispatch_semaphore_t exited = dispatch_semaphore_create(0);
+	process.stateHandler = ^(NFKSubprocess *subprocess, NFKSubprocessState state) {
+		if (state == NFKSubprocessStateExited) {
+			dispatch_semaphore_signal(exited);
+		}
+	};
+	NSError *error = nil;
+	XCTAssertTrue([process startWithError:&error], @"%@", error);
+	XCTAssertEqual(dispatch_semaphore_wait(wrote, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
+	[process closeStandardInput];
+	XCTAssertEqual(dispatch_semaphore_wait(exited, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
+	XCTAssertEqual(process.terminationStatus, 3);
 }
 
 @end

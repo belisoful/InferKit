@@ -55,10 +55,39 @@ static NSSet<NSString *> *NFKResponsesMappedParameters(void)
 	return mapped;
 }
 
+/*! The reason a response that ended in a failing status gives, naming the status, or nil for any other status. */
+static NSString * _Nullable NFKResponsesFailureForStatus(id status)
+{
+	NSDictionary<NSString *, NSString *> *reasons = @{ @"failed": @"the response failed", @"cancelled": @"the response was cancelled",
+													   @"canceled": @"the response was canceled", @"expired": @"the response expired" };
+	return reasons[status ?: @""];
+}
+
 /*! The status a background job ends in; any other status is still running. */
 static BOOL NFKResponsesIsTerminalStatus(id status)
 {
-	return [@[ @"completed", @"failed", @"cancelled", @"incomplete" ] containsObject:status ?: @""];
+	return [@[ @"completed", @"incomplete" ] containsObject:status ?: @""] || NFKResponsesFailureForStatus(status) != nil;
+}
+
+/*! The text of a system turn's content, a string or a list whose every part is text; nil for any other content. */
+static NSString * _Nullable NFKResponsesSystemText(id content)
+{
+	if ([content isKindOfClass:NSString.class]) {
+		return content;
+	}
+	if (![content isKindOfClass:NSArray.class] || [content count] == 0) {
+		return nil;
+	}
+	NSMutableArray<NSString *> *texts = [NSMutableArray array];
+	for (NSDictionary *part in content) {
+		BOOL isText = [part isKindOfClass:NSDictionary.class] && [part[@"text"] isKindOfClass:NSString.class]
+			&& ([part[@"type"] isEqual:@"text"] || [part[@"type"] isEqual:@"input_text"]);
+		if (!isText) {
+			return nil;
+		}
+		[texts addObject:part[@"text"]];
+	}
+	return [texts componentsJoinedByString:@"\n"];
 }
 
 /*! The request's NFKParameterReasoningDeadline, or nil. */
@@ -73,7 +102,7 @@ static NSString *NFKResponsesReasoningDeadline(NFKInferenceRequest *request)
 static NSDictionary *NFKResponsesDeadlineRenewal(NFKInferenceRequest *request)
 {
 	NSString *deadline = NFKResponsesReasoningDeadline(request);
-	if (deadline == nil || ![request.parameters[NFKParameterRenewsReasoningDeadline] boolValue]) {
+	if (deadline == nil || !NFKRemoteBool(request.parameters[NFKParameterRenewsReasoningDeadline])) {
 		return nil;
 	}
 	return @{ @"type": @"configuration_update", @"reasoning": @{ @"experimental": @{ @"persistent": @{ @"deadline": deadline } } } };
@@ -217,12 +246,17 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		NSURLRequest *urlRequest = turns != nil ? [self urlRequestWithBody:turns.body forRequest:request error:outError] : nil;
 		reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:outError] : nil;
 		BOOL background = [self runsInBackgroundForRequest:request];
-		while (reply != nil && background && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
-			[NSThread sleepForTimeInterval:self.pollInterval];
-			reply = [self JSONForRequest:[self pollRequestForReply:reply] error:outError];
+		while (reply != nil && background && ![self replyHasEnded:reply]) {
+			reply = [self replyByPollingAfterReply:reply error:outError];
 		}
 	} while (reply != nil && [turns continueAfterReply:reply]);
 	return reply != nil ? [self resultOfTurns:turns request:request error:outError] : nil;
+}
+
+// A reply that reports an error may carry no status, and polling it would never end.
+- (BOOL)replyHasEnded:(NSDictionary *)reply
+{
+	return NFKResponsesIsTerminalStatus(reply[@"status"]) || [self replyReportsError:reply];
 }
 
 // A turn with a reasoning deadline can outlast any connection, so it runs as a background job.
@@ -405,13 +439,12 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 			[self sendRequest:cancel response:NULL error:NULL];
 		};
 	}
-	while (reply != nil && !NFKResponsesIsTerminalStatus(reply[@"status"])) {
+	while (reply != nil && ![self replyHasEnded:reply]) {
 		if (job.status == NFKInferenceJobStatusCancelled) {
 			return nil;
 		}
 		[job reportProgress:-1.0];
-		[NSThread sleepForTimeInterval:self.pollInterval];
-		reply = [self JSONForRequest:[self pollRequestForReply:reply] error:outError];
+		reply = [self replyByPollingAfterReply:reply error:outError];
 	}
 	return reply;
 }
@@ -500,7 +533,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 											   error:(NSError * _Nullable *)outError
 {
 	NSError *encodeError = nil;
-	NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
 	if (payload == nil) {
 		if (outError != NULL) { *outError = encodeError; }
 		return nil;
@@ -541,7 +574,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return items;
 }
 
-// A system turn becomes instructions; each other turn an input message whose text is input_text
+// A system turn of text becomes instructions; each other turn an input message whose text is input_text
 // (output_text for the assistant's); the media ride on the last user turn. A tool conversation's
 // calls are function_call items and their answers function_call_output items; an assistant turn this
 // endpoint wrote replays its own output items, reasoning included. A message that is an input item
@@ -565,6 +598,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		messages = @[ @{ @"role": @"user", @"content": request.prompt } ];
 	}
 	NSMutableArray *items = [NSMutableArray array];
+	NSMutableArray<NSString *> *instructions = [NSMutableArray array];
 	for (NSDictionary *message in messages) {
 		if (![message isKindOfClass:NSDictionary.class]) {
 			continue;
@@ -573,8 +607,9 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 			[items addObject:NFKMessageWithoutMetadata(message)];
 			continue;
 		}
-		if ([message[@"role"] isEqual:@"system"] && [message[@"content"] isKindOfClass:NSString.class]) {
-			*outInstructions = message[@"content"];
+		NSString *systemText = [message[@"role"] isEqual:@"system"] ? NFKResponsesSystemText(message[@"content"]) : nil;
+		if (systemText != nil) {
+			[instructions addObject:systemText];
 			continue;
 		}
 		if ([self addToolTurn:message to:items]) {
@@ -589,6 +624,9 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (items.count == 0) {
 		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt nor messages"];
 	}
+	if (instructions.count > 0) {
+		*outInstructions = [instructions componentsJoinedByString:@"\n\n"];
+	}
 	if (!attachments.isEmpty || videoReader != nil) {
 		NSInteger last = -1;
 		for (NSInteger index = (NSInteger)items.count - 1; index >= 0; index--) {
@@ -597,25 +635,26 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 				break;
 			}
 		}
-		if (last >= 0) {
-			NSMutableArray *parts = [items[last][@"content"] mutableCopy];
-			for (NSData *png in attachments.imagePNGs) {
-				[parts addObject:@{ @"type": @"input_image",
-									@"image_url": [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] }];
-			}
-			if (videoReader != nil) {
-				[parts addObject:videoReader.referencePart];
-			}
-			for (NFKRemoteAudioClip *clip in attachments.audioClips) {
-				[parts addObject:[self audioPartForClip:clip]];
-			}
-			for (NSDictionary *document in attachments.documents) {
-				[parts addObject:[self filePartForDocument:document]];
-			}
-			NSMutableDictionary *message = [items[last] mutableCopy];
-			message[@"content"] = parts;
-			items[last] = message;
+		if (last < 0) {
+			return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"no user message to attach the media to"];
 		}
+		NSMutableArray *parts = [items[last][@"content"] mutableCopy];
+		for (NSData *png in attachments.imagePNGs) {
+			[parts addObject:@{ @"type": @"input_image",
+								@"image_url": [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]] }];
+		}
+		if (videoReader != nil) {
+			[parts addObject:videoReader.referencePart];
+		}
+		for (NFKRemoteAudioClip *clip in attachments.audioClips) {
+			[parts addObject:[self audioPartForClip:clip]];
+		}
+		for (NSDictionary *document in attachments.documents) {
+			[parts addObject:[self filePartForDocument:document]];
+		}
+		NSMutableDictionary *message = [items[last] mutableCopy];
+		message[@"content"] = parts;
+		items[last] = message;
 	}
 	return items;
 }
@@ -931,10 +970,19 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return [request.parameters[NFKParameterJSONSchema] isKindOfClass:NSDictionary.class];
 }
 
-- (NSURLRequest *)pollRequestForReply:(NSDictionary *)reply
+/*! The next reply of an unfinished background response, after the poll interval. A reply with no id or
+	no status names nothing to wait for, so it fails the run. */
+- (nullable NSDictionary *)replyByPollingAfterReply:(NSDictionary *)reply error:(NSError * _Nullable *)outError
 {
-	NSString *identifier = [reply[@"id"] isKindOfClass:NSString.class] ? reply[@"id"] : @"";
-	return [self getRequestForURL:[self.endpointURL URLByAppendingPathComponent:identifier]];
+	NSString *identifier = [reply[@"id"] isKindOfClass:NSString.class] ? reply[@"id"] : nil;
+	if (identifier.length == 0) {
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:@"the unfinished response has no id to poll"];
+	}
+	if (![reply[@"status"] isKindOfClass:NSString.class]) {
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:@"the background response has no status"];
+	}
+	[NSThread sleepForTimeInterval:self.pollInterval];
+	return [self JSONForRequest:[self getRequestForURL:[self.endpointURL URLByAppendingPathComponent:identifier]] error:outError];
 }
 
 - (nullable NSDictionary *)JSONForRequest:(NSURLRequest *)request error:(NSError * _Nullable *)outError
@@ -970,8 +1018,10 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 - (nullable NFKInferenceResult *)resultOfTurns:(NFKResponsesTurns *)turns request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
 	NSDictionary *reply = turns.reply ?: @{};
-	if ([reply[@"status"] isEqual:@"failed"]) {
-		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:NFKResponsesFailureReason(reply) ?: @"the response failed"];
+	NSString *ended = NFKResponsesFailureForStatus(reply[@"status"]);
+	if (ended != nil || [self replyReportsError:reply]) {
+		NSString *reason = NFKResponsesFailureReason(reply) ?: ended ?: @"the endpoint reported an error";
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:reason];
 	}
 	BOOL expectsStructured = [self expectsStructured:request];
 	NSMutableArray<NSString *> *texts = [NSMutableArray array];
@@ -984,14 +1034,22 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	NSArray *lastItems = [reply[@"output"] isKindOfClass:NSArray.class] ? reply[@"output"] : @[];
 	NSArray *runItems = [[turns.earlierItems arrayByAddingObjectsFromArray:lastItems] arrayByAddingObjectsFromArray:turns.unsentAnswers];
 	NSUInteger earlierCount = turns.earlierItems.count, position = 0;
+	NSMutableArray<NSDictionary *> *recordedItems = [NSMutableArray array];
 	for (NSDictionary *item in runItems) {
 		BOOL earlier = position++ < earlierCount;
-		if (![item isKindOfClass:NSDictionary.class] || (earlier && [@[ @"message", @"function_call" ] containsObject:item[@"type"] ?: @"message"])) {
+		if (![item isKindOfClass:NSDictionary.class]) {
+			continue;
+		}
+		[recordedItems addObject:item];
+		if (earlier && [@[ @"message", @"function_call" ] containsObject:item[@"type"] ?: @"message"]) {
 			continue;
 		}
 		NSString *type = [item[@"type"] isKindOfClass:NSString.class] ? item[@"type"] : @"";
 		if ([type isEqualToString:@"message"]) {
 			for (NSDictionary *part in [item[@"content"] isKindOfClass:NSArray.class] ? item[@"content"] : @[]) {
+				if (![part isKindOfClass:NSDictionary.class]) {
+					continue;
+				}
 				if ([part[@"type"] isEqual:@"refusal"]) {
 					NSString *refusal = [part[@"refusal"] isKindOfClass:NSString.class] ? part[@"refusal"] : @"the model declined to answer";
 					return [self fail:outError code:kNFKError_InferenceRefused reason:refusal];
@@ -1061,7 +1119,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (toolCalls.count > 0) {
 		outputs[NFKOutputToolCalls] = toolCalls;
 	}
-	NSArray *turn = [[self inputItemsRecordedWithReplyOf:request] arrayByAddingObjectsFromArray:runItems];
+	NSArray *turn = [[self inputItemsRecordedWithReplyOf:request] arrayByAddingObjectsFromArray:recordedItems];
 	outputs[NFKOutputAssistantMessage] = NFKAssistantMessage(text, toolCalls, NFKProviderTurnFormatOpenAIResponses,
 															 self.endpointURL.absoluteString, turn);
 	if (deadline.count > 0) {
@@ -1157,6 +1215,11 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		citation[@"end"] = annotation[@"end_index"];
 		[citations addObject:citation];
 	}
+}
+
+- (BOOL)replyReportsError:(NSDictionary *)reply
+{
+	return NFKRemoteReportsError(reply[@"error"]);
 }
 
 #pragma mark Transport

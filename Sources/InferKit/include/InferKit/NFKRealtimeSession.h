@@ -175,7 +175,10 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 				with {id, name, arguments}, turnHandler when a reply ends, mediaHandler with any
 				other media the service streams (a Live Avatar's video), errorHandler, and
 				eventHandler with every event as the service sent it. The handlers run on the
-				socket's queue; hop to the main queue before touching UI.
+				socket's queue; hop to the main queue before touching UI. A connection that
+				fails before its socket opens reaches errorHandler and closeHandler on that queue too,
+				asynchronously, and so does errorHandler for an event that does not encode as JSON.
+				close runs closeHandler on the caller's thread.
 
 				Gemini Live reads the model from modelName:
 				- gemini-4-live → a spoken conversation. A thinking level and the model's thoughts

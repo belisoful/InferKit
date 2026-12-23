@@ -267,9 +267,9 @@ static NSString * _Nullable NFKConversationsString(id value)
 	}
 	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
 	NSString *instructions = nil;
-	id inputs = [self inputsForRequest:request attachments:attachments instructions:&instructions];
+	id inputs = [self inputsForRequest:request attachments:attachments instructions:&instructions error:outError];
 	if (inputs == nil) {
-		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt nor messages"];
+		return nil;
 	}
 	body[@"inputs"] = inputs;
 	if (previous == nil) {
@@ -321,6 +321,7 @@ static NSString * _Nullable NFKConversationsString(id value)
 - (nullable id)inputsForRequest:(NFKInferenceRequest *)request
 					attachments:(NFKRemoteAttachments *)attachments
 				   instructions:(NSString * _Nullable * _Nonnull)outInstructions
+						  error:(NSError * _Nullable *)outError
 {
 	NSArray *messages = request.messages;
 	if (messages.count == 0 && request.prompt.length > 0) {
@@ -330,12 +331,14 @@ static NSString * _Nullable NFKConversationsString(id value)
 		messages = @[ @{ @"role": @"user", @"content": request.prompt } ];
 	}
 	NSMutableArray *entries = [NSMutableArray array];
+	NSMutableArray<NSString *> *systemTexts = [NSMutableArray array];
 	for (NSDictionary *message in messages) {
 		if (![message isKindOfClass:NSDictionary.class]) {
 			continue;
 		}
-		if ([message[@"role"] isEqual:@"system"] && [message[@"content"] isKindOfClass:NSString.class]) {
-			*outInstructions = message[@"content"];
+		NSString *systemText = [message[@"role"] isEqual:@"system"] ? NFKToolMessageText(message) : @"";
+		if (systemText.length > 0) {
+			[systemTexts addObject:systemText];
 			continue;
 		}
 		if (NFKMessageIsToolResult(message)) {
@@ -362,15 +365,18 @@ static NSString * _Nullable NFKConversationsString(id value)
 		}
 	}
 	if (entries.count == 0) {
-		return nil;
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"the request carries neither a prompt nor messages"];
 	}
-	if (attachments.imagePNGs.count > 0) {
-		[self attachImages:attachments.imagePNGs toLastUserEntryOf:entries];
+	if (systemTexts.count > 0) {
+		*outInstructions = [systemTexts componentsJoinedByString:@"\n\n"];
+	}
+	if (attachments.imagePNGs.count > 0 && ![self attachImages:attachments.imagePNGs toLastUserEntryOf:entries]) {
+		return [self fail:outError code:kNFKError_InferenceMissingInput reason:@"no user message to attach the media to"];
 	}
 	return entries;
 }
 
-- (void)attachImages:(NSArray<NSData *> *)images toLastUserEntryOf:(NSMutableArray *)entries
+- (BOOL)attachImages:(NSArray<NSData *> *)images toLastUserEntryOf:(NSMutableArray *)entries
 {
 	for (NSInteger index = (NSInteger)entries.count - 1; index >= 0; index--) {
 		NSDictionary *entry = entries[index];
@@ -387,8 +393,9 @@ static NSString * _Nullable NFKConversationsString(id value)
 		NSMutableDictionary *withImages = [entry mutableCopy];
 		withImages[@"content"] = chunks;
 		entries[(NSUInteger)index] = withImages;
-		return;
+		return YES;
 	}
+	return NO;
 }
 
 // The contract's {name, description, parameters} becomes a function tool; an entry with a type is the
@@ -438,6 +445,10 @@ static NSString * _Nullable NFKConversationsString(id value)
 
 - (nullable NFKInferenceResult *)resultFromReply:(NSDictionary *)reply request:(NFKInferenceRequest *)request error:(NSError * _Nullable *)outError
 {
+	NSString *reported = [self failureReasonInReply:reply];
+	if (reported != nil) {
+		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:reported];
+	}
 	NSArray *entries = [reply[@"outputs"] isKindOfClass:NSArray.class] ? reply[@"outputs"] : nil;
 	if (entries == nil) {
 		return [self fail:outError code:kNFKError_InferenceBackendFailure reason:@"the reply carries no outputs"];
@@ -449,6 +460,16 @@ static NSString * _Nullable NFKConversationsString(id value)
 		[self readEntry:NFKConversationsDictionary(entry) ?: @{} into:reading];
 	}
 	return [self resultFromReading:reading request:request entries:entries raw:reply];
+}
+
+/*! The message of the error a reply or an event reports, as an object or a string, or nil when it reports none. */
+- (nullable NSString *)failureReasonInReply:(NSDictionary *)reply
+{
+	id error = reply[@"error"];
+	if (!NFKRemoteReportsError(error)) {
+		return nil;
+	}
+	return NFKConversationsString(NFKConversationsDictionary(error)[@"message"]) ?: NFKConversationsString(error) ?: @"the endpoint reported an error";
 }
 
 - (void)readEntry:(NSDictionary *)entry into:(NFKConversationsReading *)reading
@@ -608,6 +629,11 @@ static NSString * _Nullable NFKConversationsString(id value)
 	streams its arguments in pieces under its tool_call_id. */
 - (BOOL)readEvent:(NSDictionary *)event into:(NFKConversationsReading *)reading
 {
+	NSString *reported = [self failureReasonInReply:event];
+	if (reported != nil) {
+		reading.failure = reported;
+		return NO;
+	}
 	NSString *type = NFKConversationsString(event[@"type"]) ?: @"";
 	if ([type isEqualToString:@"message.output.delta"]) {
 		NSUInteger before = reading.text.length + reading.reasoning.length;

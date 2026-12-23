@@ -94,8 +94,8 @@ static NSString * _Nullable NFKRemoteFileString(id value)
 	id size = record[@"bytes"] ?: record[@"size_bytes"] ?: record[@"sizeBytes"];
 	NSString *uri = NFKRemoteFileString(record[@"uri"]);
 	BOOL downloadable = apiStyle == NFKRemoteFileStoreAPIStyleOpenAI && ![record[@"downloadable"] isEqual:@NO];
-	if (apiStyle == NFKRemoteFileStoreAPIStyleAnthropic || record[@"downloadable"] != nil) {
-		downloadable = [record[@"downloadable"] boolValue];
+	if (apiStyle == NFKRemoteFileStoreAPIStyleAnthropic || NFKRemoteNumber(record[@"downloadable"]) != nil) {
+		downloadable = NFKRemoteBool(record[@"downloadable"]);
 	}
 	return [[self alloc] initWithIdentifier:identifier
 								   filename:NFKRemoteFileString(record[@"filename"]) ?: NFKRemoteFileString(record[@"displayName"])
@@ -281,9 +281,11 @@ static NSString * _Nullable NFKRemoteFileString(id value)
 
 #pragma mark Listing and fetching
 
+// A cursor seen before ends the reading.
 - (nullable NSArray<NFKRemoteFile *> *)filesWithError:(NSError * _Nullable *)outError
 {
 	NSMutableArray<NFKRemoteFile *> *files = [NSMutableArray array];
+	NSMutableSet<NSString *> *seen = [NSMutableSet set];
 	NSString *cursor = nil;
 	do {
 		NSURLComponents *components = [NSURLComponents componentsWithURL:[self collectionURL] resolvingAgainstBaseURL:NO];
@@ -307,6 +309,12 @@ static NSString * _Nullable NFKRemoteFileString(id value)
 			}
 		}
 		cursor = [self nextCursorIn:page lastFile:files.lastObject];
+		if (cursor != nil && [seen containsObject:cursor]) {
+			break;
+		}
+		if (cursor != nil) {
+			[seen addObject:cursor];
+		}
 	} while (cursor != nil);
 	return files;
 }
@@ -319,7 +327,7 @@ static NSString * _Nullable NFKRemoteFileString(id value)
 	if (token.length > 0) {
 		return token;
 	}
-	if ([page[@"has_more"] boolValue]) {
+	if (NFKRemoteBool(page[@"has_more"])) {
 		return NFKRemoteFileString(page[@"last_id"]) ?: lastFile.identifier;
 	}
 	return nil;

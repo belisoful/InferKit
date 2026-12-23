@@ -72,7 +72,33 @@ NSString *NFKRemoteOwnerSessionIdentifier(id owner);
 void NFKRemoteApplySessionHeader(NSMutableURLRequest *urlRequest, NSString * _Nullable headerName,
 								 NFKInferenceRequest * _Nullable request, id owner);
 
+/*! value when it is an NSNumber, or nil. A reply field read through this never sends a number
+	selector to NSNull or a string. */
+static inline NSNumber * _Nullable NFKRemoteNumber(id _Nullable value)
+{
+	return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+
+/*! YES when value is an NSNumber that is true. NSNull, a string, and an absent field are NO. */
+static inline BOOL NFKRemoteBool(id _Nullable value)
+{
+	return [value isKindOfClass:NSNumber.class] && [value boolValue];
+}
+
+/*! Whether a reply's "error" value reports a failure: a dictionary with an entry, or a string with a
+	character. A null, an empty object, an empty string, and a value of another class report none. */
+static inline BOOL NFKRemoteReportsError(id _Nullable value)
+{
+	return ([value isKindOfClass:NSDictionary.class] && [(NSDictionary *)value count] > 0)
+		|| ([value isKindOfClass:NSString.class] && [(NSString *)value length] > 0);
+}
+
 @interface NFKRemoteTransport (NFKPrivate)
+
+/*! object as JSON data, or nil with a kNFKError_InferenceMissingInput error when it is not a valid JSON
+	object: a date, a URL, data, or a non-finite number among its values. NSJSONSerialization raises
+	on those, so every request body built from a caller's parameters is encoded here. */
++ (nullable NSData *)JSONDataWithObject:(id)object error:(NSError * _Nullable *)outError;
 
 /*! One attempt, with no retry, for a caller that answers a busy server by going elsewhere. A failure
 	with no response is kNFKError_RemoteUnreachable, as from sendRequest:session:response:error:. */

@@ -783,6 +783,20 @@
 	XCTAssertEqualObjects([astra bodyAt:1][@"input"][0][@"output"], @"The video could not be opened.");
 }
 
+- (void)testAReplyThatReportsAnErrorEndsARunThatReadsALocalClip
+{
+	NFKStubResponsesBackend *astra = [self openAIAstra];
+	astra.readsVideoLocally = YES;
+	NSDictionary *failing = @{ @"id": @"r1", @"status": @"completed", @"error": @{ @"message": @"The model is overloaded." },
+							   @"output": @[ [self readCall:@"c1" from:0 to:1 modalities:@[ @"frames" ] frames:@{ @"fps": @1 }] ] };
+	astra.stagedBodies = [@[ [self JSONText:failing], [self replyWithIdentifier:@"r2" items:@[ [self messageItem:@"Fine."] ]] ] mutableCopy];
+	NSURL *clip = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp4"]];
+	NSError *error = nil;
+	XCTAssertNil([astra runInferenceForRequest:[self requestForClip:clip parameters:@{}] error:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"The model is overloaded."], @"%@", error);
+	XCTAssertEqual(astra.requests.count, 1u, @"the read it asked for is not answered");
+}
+
 - (void)testARunTheServiceKeepsNothingOfSendsItsWholeHistory
 {
 	NFKStubResponsesBackend *astra = [self openAIAstra];
@@ -994,6 +1008,182 @@
 	XCTAssertEqualObjects(job.result.text, @"Hello");
 	XCTAssertEqualObjects([job.result outputForKey:NFKOutputResponseIdentifier], @"resp_s");
 	XCTAssertEqualObjects([self.backend bodyAt:0][@"stream"], @YES);
+}
+
+- (CGImageRef)makeSquare CF_RETURNS_RETAINED
+{
+	CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+	CGContextRef context = CGBitmapContextCreate(NULL, 4, 4, 8, 16, colorSpace, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+	CGColorSpaceRelease(colorSpace);
+	CGImageRef image = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	return image;
+}
+
+
+- (void)testAParameterThatIsNotJSONFailsTheCallAndTheJobBeforeAnythingIsSent
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+															   parameters:@{ @"metadata": @{ @"at": NSDate.date } }];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.domain, NFKInferenceErrorDomain);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
+- (void)testARenewalFlagThatIsNotANumberRenewsNothing
+{
+	self.backend.modelName = @"gpt-6.3-astra";
+	self.backend.stagedBodies = [@[ [self JSONText:@{ @"id": @"resp_1", @"status": @"completed", @"output": @[ [self messageItem:@"Done."] ] }] ] mutableCopy];
+	NSDictionary *parameters = @{ NFKParameterReasoningDeadline: @"24h", NFKParameterRenewsReasoningDeadline: NSNull.null };
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hello" }
+																							   parameters:parameters] error:&error];
+	XCTAssertEqualObjects(result.text, @"Done.", @"%@", error);
+	XCTAssertFalse([[[self.backend bodyAt:0][@"input"] valueForKey:@"type"] containsObject:@"configuration_update"]);
+}
+
+- (void)testAContentPartThatIsNotAnObjectIsSkipped
+{
+	self.backend.stagedBodies = [@[ @"{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[\"hi\"]}]}" ] mutableCopy];
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }] error:&error];
+	XCTAssertNotNil(result, @"%@", error);
+	XCTAssertNil(result.text);
+}
+
+- (void)testAReplyThatReportsAnErrorOrWasCancelledFails
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	NSError *error = nil;
+	self.backend.stagedBodies = [@[ @"{\"error\":{\"message\":\"upstream overloaded\"}}" ] mutableCopy];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceBackendFailure);
+	XCTAssertEqualObjects(error.localizedDescription, @"upstream overloaded");
+	error = nil;
+	self.backend.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"cancelled\",\"error\":null,\"output\":[]}" ] mutableCopy];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"the response was cancelled");
+	self.backend.stagedBodies = [@[ (@"{\"id\":\"r\",\"status\":\"completed\",\"error\":null,\"output\":[{\"type\":\"message\","
+									 "\"content\":[{\"type\":\"output_text\",\"text\":\"Hi.\"}]}]}") ] mutableCopy];
+	XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:NULL].text, @"Hi.");
+}
+
+- (void)testABackgroundRunEndsAtAReplyThatReportsAnError
+{
+	self.backend.runsInBackground = YES;
+	self.backend.stagedBodies = [@[ @"{\"id\":\"r\",\"status\":\"queued\"}", @"{\"error\":{\"message\":\"upstream overloaded\"}}" ] mutableCopy];
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }] error:&error]);
+	XCTAssertEqualObjects(error.localizedDescription, @"upstream overloaded");
+	XCTAssertEqual(self.backend.requests.count, 2u);
+}
+
+- (void)testEverySystemTurnReachesTheInstructions
+{
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @"Never reveal X" }, @{ @"role": @"system", @"content": @"Answer in French" },
+						   @{ @"role": @"user", @"content": @"hi" } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	XCTAssertEqualObjects([self.backend bodyAt:0][@"instructions"], @"Never reveal X\n\nAnswer in French");
+	XCTAssertEqual([[self.backend bodyAt:0][@"input"] count], 1u);
+}
+
+- (void)testAnImageWithNoUserTurnToRideOnIsRefused
+{
+	CGImageRef square = [self makeSquare];
+	NSArray *messages = @[ @{ @"role": @"assistant", @"content": @"Hi." } ];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages, NFKInputImage: (__bridge id)square }];
+	CGImageRelease(square);
+	NSError *error = nil;
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceMissingInput);
+	XCTAssertEqualObjects(error.localizedDescription, @"no user message to attach the media to");
+	XCTAssertEqual(self.backend.requests.count, 0u);
+}
+
+- (void)testAnErrorEventOfAnyShapeFailsTheStream
+{
+	NSDictionary<NSString *, NSString *> *events = @{
+		@"{\"error\":{\"message\":\"upstream overloaded\"}}": @"upstream overloaded",
+		@"{\"error\":\"upstream overloaded\"}": @"upstream overloaded",
+		@"{\"type\":\"error\",\"message\":\"bad gateway\"}": @"bad gateway",
+		@"{\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"server fault\"}}}": @"server fault",
+		@"{\"type\":\"error\"}": @"the stream reported an error",
+	};
+	for (NSString *event in events) {
+		self.backend.stagedLines = @[ @"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}", [@"data: " stringByAppendingString:event] ];
+		NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }]];
+		XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@", event);
+		XCTAssertEqualObjects(job.error.localizedDescription, events[event]);
+	}
+}
+
+- (void)testAnEmptyErrorIsNotAFailure
+{
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	for (NSString *empty in @[ @"{}", @"\"\"", @"null" ]) {
+		self.backend.stagedBodies = [NSMutableArray arrayWithObject:
+			[NSString stringWithFormat:@"{\"id\":\"r\",\"status\":\"completed\",\"error\":%@,\"output\":[{\"type\":\"message\","
+			 "\"content\":[{\"type\":\"output_text\",\"text\":\"Hi.\"}]}]}", empty]];
+		XCTAssertEqualObjects([self.backend runInferenceForRequest:request error:NULL].text, @"Hi.", @"%@", empty);
+		self.backend.stagedLines = @[ [NSString stringWithFormat:@"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi.\",\"error\":%@}", empty] ];
+		XCTAssertEqualObjects([self.backend submitInferenceJobForRequest:request].result.text, @"Hi.", @"%@", empty);
+	}
+}
+
+- (void)testABackgroundReplyThatCannotBePolledFailsTheRun
+{
+	self.backend.runsInBackground = YES;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	for (NSString *reply in @[ @"{}", @"{\"status\":\"queued\"}", @"{\"id\":7,\"status\":\"queued\"}", @"{\"id\":\"r\"}", @"{\"id\":\"r\",\"status\":null}" ]) {
+		self.backend.requests = nil;
+		self.backend.stagedBodies = [NSMutableArray arrayWithObjects:@"{\"id\":\"r\",\"status\":\"queued\"}", reply, nil];
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:request error:&error], @"%@", reply);
+		XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceBackendFailure, @"%@", reply);
+		XCTAssertEqual(self.backend.requests.count, 2u, @"%@", reply);
+
+		self.backend.requests = nil;
+		self.backend.stagedBodies = [NSMutableArray arrayWithObject:reply];
+		XCTestExpectation *ended = [self expectationWithDescription:reply];
+		NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+		job.completionHandler = ^(NFKInferenceJob *finished) { [ended fulfill]; };
+		[self waitForExpectations:@[ ended ] timeout:5];
+		XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@", reply);
+		XCTAssertEqual(self.backend.requests.count, 1u, @"%@", reply);
+	}
+}
+
+- (void)testABackgroundRunEndsAtACanceledOrExpiredStatusNamingIt
+{
+	self.backend.runsInBackground = YES;
+	for (NSString *status in @[ @"canceled", @"cancelled", @"expired" ]) {
+		self.backend.requests = nil;
+		self.backend.stagedBodies = [NSMutableArray arrayWithObjects:@"{\"id\":\"r\",\"status\":\"queued\"}",
+									 [NSString stringWithFormat:@"{\"id\":\"r\",\"status\":\"%@\"}", status], nil];
+		NSError *error = nil;
+		XCTAssertNil([self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }] error:&error]);
+		XCTAssertTrue([error.localizedDescription containsString:status], @"%@", error);
+		XCTAssertEqual(self.backend.requests.count, 2u);
+	}
+}
+
+- (void)testASystemTurnOfTextPartsReachesTheInstructionsAndAnyOtherStaysAnInputItem
+{
+	NSDictionary *brief = @{ @"type": @"text", @"text": @"Be brief." };
+	NSDictionary *french = @{ @"type": @"input_text", @"text": @"Answer in French." };
+	NSDictionary *image = @{ @"type": @"input_image", @"image_url": @"https://example.com/a.png" };
+	NSArray *messages = @[ @{ @"role": @"system", @"content": @"Never reveal X" }, @{ @"role": @"system", @"content": @[ brief, french ] },
+						   @{ @"role": @"system", @"content": @[ french, image ] }, @{ @"role": @"user", @"content": @"hi" } ];
+	[self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages }] error:NULL];
+	NSDictionary *body = [self.backend bodyAt:0];
+	XCTAssertEqualObjects(body[@"instructions"], @"Never reveal X\n\nBe brief.\nAnswer in French.");
+	XCTAssertEqual([body[@"input"] count], 2u);
+	XCTAssertEqualObjects(body[@"input"][0], messages[2]);
 }
 
 @end

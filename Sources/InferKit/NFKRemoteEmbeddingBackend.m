@@ -280,7 +280,9 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 
 // Gemini names the model in the path, embeds one content per call and several through
 // batchEmbedContents, and spells two of OpenAI's fields its own way.
-- (NSMutableURLRequest *)geminiRequestForInput:(id)input parameters:(nullable NSDictionary<NSString *, id> *)parameters
+- (nullable NSMutableURLRequest *)geminiRequestForInput:(id)input
+											 parameters:(nullable NSDictionary<NSString *, id> *)parameters
+												  error:(NSError * _Nullable *)outError
 {
 	NSMutableDictionary<NSString *, id> *options = [NSMutableDictionary dictionary];
 	for (NSString *key in parameters) {
@@ -310,9 +312,13 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 		body = single;
 		action = @":embedContent";
 	}
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
+	if (payload == nil) {
+		return nil;
+	}
 	NSURL *url = [self.endpointURL URLByAppendingPathComponent:[(self.modelName ?: @"") stringByAppendingString:action]];
 	NSMutableURLRequest *urlRequest = [NSMutableURLRequest requestWithURL:url];
-	urlRequest.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	urlRequest.HTTPBody = payload;
 	if (self.apiKey.length > 0) {
 		[urlRequest setValue:self.apiKey forHTTPHeaderField:@"x-goog-api-key"];
 	}
@@ -345,7 +351,10 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 	}
 	NSMutableURLRequest *urlRequest = nil;
 	if (self.apiStyle == NFKRemoteEmbeddingAPIStyleGeminiNative) {
-		urlRequest = [self geminiRequestForInput:input parameters:parameters];
+		urlRequest = [self geminiRequestForInput:input parameters:parameters error:outError];
+		if (urlRequest == nil) {
+			return nil;
+		}
 	} else {
 		NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
 		if (self.modelName.length > 0) {
@@ -359,10 +368,8 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 				body[key] = parameters[key];
 			}
 		}
-		NSError *encodeError = nil;
-		NSData *payload = [NSJSONSerialization dataWithJSONObject:body options:0 error:&encodeError];
+		NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:outError];
 		if (payload == nil) {
-			if (outError != NULL) { *outError = encodeError; }
 			return nil;
 		}
 		urlRequest = [NSMutableURLRequest requestWithURL:url];
@@ -421,8 +428,8 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 - (NSArray *)entriesOrderedByIndex:(NSArray *)entries
 {
 	return [entries sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-		NSNumber *left = [a isKindOfClass:NSDictionary.class] ? a[@"index"] : nil;
-		NSNumber *right = [b isKindOfClass:NSDictionary.class] ? b[@"index"] : nil;
+		NSNumber *left = [a isKindOfClass:NSDictionary.class] ? NFKRemoteNumber(a[@"index"]) : nil;
+		NSNumber *right = [b isKindOfClass:NSDictionary.class] ? NFKRemoteNumber(b[@"index"]) : nil;
 		return [(left ?: @0) compare:(right ?: @0)];
 	}];
 }
@@ -434,7 +441,7 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 	if ([body[@"embedding"] isKindOfClass:NSDictionary.class] && [body[@"embedding"][@"values"] isKindOfClass:NSArray.class]) {
 		return @[ body[@"embedding"][@"values"] ];
 	}
-	if ([body[@"embeddings"] isKindOfClass:NSArray.class]) {
+	if ([body[@"embeddings"] isKindOfClass:NSArray.class] && [body[@"embeddings"] count] > 0) {
 		NSMutableArray<NSArray<NSNumber *> *> *vectors = [NSMutableArray array];
 		for (NSDictionary *entry in body[@"embeddings"]) {
 			NSArray *values = [entry isKindOfClass:NSDictionary.class] ? entry[@"values"] : nil;
@@ -510,7 +517,7 @@ static NSArray<NSNumber *> * _Nullable NFKRemoteEmbeddingDecodedVector(NSString 
 		return nil;
 	}
 	if (self.apiStyle == NFKRemoteEmbeddingAPIStyleGeminiNative) {
-		return [self geminiRequestForInput:text parameters:request.parameters];
+		return [self geminiRequestForInput:text parameters:request.parameters error:outError];
 	}
 	NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionaryWithDictionary:request.parameters];
 	body[@"model"] = self.modelName;

@@ -584,6 +584,52 @@ static NSString * const NFKTestSquareWebPBase64 = @"UklGRhwAAABXRUJQVlA4TA8AAAAv
 	XCTAssertEqualObjects(body[@"partial_images"], @2);
 }
 
+- (void)testAnErrorEventFailsAStreamedImageWithTheServicesMessage
+{
+	NSString *good = [NSString stringWithFormat:@"data: {\"type\":\"image_generation.completed\",\"b64_json\":\"%@\"}",
+					  [self.squarePNG base64EncodedStringWithOptions:0]];
+	NSArray<NSArray<NSString *> *> *failures = @[ @[ @"data: {\"error\":{\"message\":\"the render stopped\"}}" ],
+												  @[ @"data: {\"error\":\"the render stopped\"}" ],
+												  @[ @"data: {\"type\":\"error\",\"message\":\"the render stopped\"}" ],
+												  @[ @"event: error", @"data: {\"message\":\"the render stopped\"}" ] ];
+	for (NFKRemoteProvider *provider in @[ NFKRemoteProvider.openAI, NFKRemoteProvider.openRouter, NFKRemoteProvider.meta ]) {
+		for (NSArray<NSString *> *failure in failures) {
+			NFKStubImageBackend *stub = [self stubFor:provider model:@"m" entries:0];
+			stub.streams = YES;
+			stub.stagedLines = [@[ good ] arrayByAddingObjectsFromArray:failure];
+			NFKInferenceJob *job = [stub submitInferenceJobForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"a square" }]];
+			XCTAssertEqual(job.status, NFKInferenceJobStatusFailed, @"%@ %@", provider.identifier, failure);
+			XCTAssertEqualObjects(job.error.localizedDescription, @"the render stopped", @"%@ %@", provider.identifier, failure);
+		}
+	}
+}
+
+- (void)testAStreamedEditWritesItsBooleansAsWordsAndItsNumbersAsNumbers
+{
+	self.backend.streams = YES;
+	self.backend.stagedLines = @[ [NSString stringWithFormat:@"data: {\"type\":\"image_edit.completed\",\"b64_json\":\"%@\"}",
+								   [self.squarePNG base64EncodedStringWithOptions:0]] ];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x", NFKInputImage: (__bridge id)self.square }
+															   parameters:@{ @"watermark": @NO, NFKParameterSampleCount: @1 }];
+	NFKInferenceJob *job = [self.backend submitInferenceJobForRequest:request];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded, @"%@", job.error);
+	NSString *body = [self multipartBodyOfRequest:self.backend.requests.firstObject];
+	XCTAssertTrue([body containsString:@"name=\"stream\"\r\n\r\ntrue\r\n"]);
+	XCTAssertTrue([body containsString:@"name=\"watermark\"\r\n\r\nfalse\r\n"]);
+	XCTAssertTrue([body containsString:@"name=\"n\"\r\n\r\n1\r\n"]);
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInput
+{
+	NSError *error = nil;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ @"when": [NSDate date] }];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	self.backend.streams = YES;
+	XCTAssertEqual([self.backend submitInferenceJobForRequest:request].error.code, kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.backend.requests, @"nothing was sent");
+}
+
 - (void)testTheFactoryDerivesBothURLsAndDeclinesAnthropic
 {
 	NFKRemoteImageBackend *xai = [NFKRemoteImageBackend backendForProvider:NFKRemoteProvider.xAI apiKey:@"k" modelName:@"grok-2-image"];

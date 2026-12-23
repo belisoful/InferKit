@@ -10,7 +10,13 @@
 #if TARGET_OS_OSX
 
 #import "InferKit.h"
+#if __has_include(<InferKitC/NFKInferKitC.h>)
 #import <InferKitC/NFKInferKitC.h>
+#elif __has_include(<InferKit/NFKInferKitC.h>)
+#import <InferKit/NFKInferKitC.h>
+#else
+#import "../InferKitC/include/InferKitC/NFKInferKitC.h"
+#endif
 
 /*! Every constant and function the public headers declare. */
 static const void *const NFKPluginPublicInterface[] = {

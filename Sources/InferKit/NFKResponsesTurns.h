@@ -42,9 +42,9 @@ NS_ASSUME_NONNULL_BEGIN
 	@method     continueAfterReply:
 	@abstract   Takes a finished response, answers the reads it makes of the clip, and returns whether body
 				is now a request that sends the answers.
-	@discussion Returns NO for a response that made no read, that did not complete, that also calls a tool
-				only the app can run, or that reached maximumReadTurns. The answers are recorded in every
-				case. Blocks while it decodes.
+	@discussion Returns NO for a response that made no read, that did not complete, that reports an error,
+				that also calls a tool only the app can run, or that reached maximumReadTurns. The answers
+				are recorded in every case. Blocks while it decodes.
 */
 - (BOOL)continueAfterReply:(NSDictionary *)reply;
 
@@ -87,12 +87,13 @@ NS_ASSUME_NONNULL_BEGIN
 /*! The response of a response.completed or response.incomplete event, or nil before one. */
 @property (nonatomic, copy, readonly, nullable) NSDictionary *reply;
 
-/*! Why the stream failed, from a response.failed or error event, or nil. */
+/*! Why the stream failed, from a response.failed or error event or an event of any type that reports
+	an error, or nil. */
 @property (nonatomic, copy, readonly, nullable) NSString *failure;
 
 @end
 
-/*! The message in a reply's or an event's error, or nil. */
+/*! The message in a reply's or an event's error, or nil when it carries none or an empty one. */
 FOUNDATION_EXPORT NSString * _Nullable NFKResponsesFailureReason(NSDictionary *reply);
 
 NS_ASSUME_NONNULL_END

@@ -18,6 +18,7 @@
 #import <InferKit/NFKVideoAsset.h>
 #import <InferKit/NFKErrors.h>
 #import <InferKit/NFKRemoteProvider.h>
+#import <InferKit/NFKRemoteFileStore.h>
 #import <InferKit/NFKImageCoding.h>
 #import "NFKTestClip.h"
 
@@ -184,6 +185,14 @@
 														   outputModality:NFKModalityText];
 	XCTAssertNil([self.anthropic runInferenceForRequest:audioOut error:&error]);
 	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+}
+
+- (void)testAnthropicDeclaresTheCitationsAndFrameCountItReadsAndNoAudio
+{
+	XCTAssertTrue([self.anthropic.supportedParameterKeys containsObject:NFKParameterCitations]);
+	XCTAssertTrue([self.anthropic.supportedParameterKeys containsObject:NFKParameterVideoFrameCount]);
+	XCTAssertFalse([self.anthropic.supportedParameterKeys containsObject:NFKParameterAudioOutput]);
+	XCTAssertFalse([self.anthropic.supportedInputKeys containsObject:NFKInputAudio]);
 }
 
 #pragma mark Documents

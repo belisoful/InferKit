@@ -40,7 +40,8 @@ static NSInteger NFKServiceTestThreadCount(void)
 #pragma mark - Test plugin
 
 /*! Echoes its prompt in upper case, returns an input "data" as it came, and with the parameter "file"
-	writes its prompt to a file of its own and returns that file. An input "region" comes back as it came,
+	writes its prompt to a file of its own and returns that file, also as the output of a tool result and of
+	a tool invocation. An input "region" comes back as it came,
 	with the class it arrived as under "regionClass". */
 @interface NFKServiceTestEchoBackend : NSObject <NFKInferenceBackend>
 @property (atomic, assign) BOOL loaded;
@@ -121,6 +122,10 @@ static NSInteger NFKServiceTestThreadCount(void)
 					   [NSString stringWithFormat:@"service-test-%@.txt", NSUUID.UUID.UUIDString]];
 		[prompt writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 		outputs[@"file"] = file;
+		NFKToolResult *written = [NFKToolResult resultWithText:@"written" outputs:@{ @"file": file } imagePNGs:nil];
+		outputs[@"toolResult"] = written;
+		outputs[NFKOutputToolInvocations] = @[ [[NFKToolInvocation alloc] initWithCallIdentifier:@"c1" toolName:@"write" arguments:@{}
+																						  result:written durationSeconds:0.5] ];
 	}
 	self.loaded = YES;
 	return [NFKInferenceResult resultWithOutputs:outputs];
@@ -665,6 +670,19 @@ static NSInteger NFKServiceTestThreadCount(void)
 	NSString *path = reply[@"result"][@"outputs"][@"file"][@"path"];
 	XCTAssertTrue([path hasPrefix:[directory.URLByStandardizingPath.path stringByAppendingString:@"/"]], @"%@", reply);
 	XCTAssertEqualObjects([NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL], @"keep");
+
+	NSDictionary<NSString *, id> *outputs = [self resultOfReply:reply descriptors:@[]].outputs;
+	NFKToolInvocation *invocation = [outputs[NFKOutputToolInvocations] firstObject];
+	XCTAssertEqualObjects(invocation.callIdentifier, @"c1");
+	XCTAssertEqualObjects(invocation.toolName, @"write");
+	XCTAssertEqual(invocation.durationSeconds, 0.5);
+	NFKToolResult *toolResult = outputs[@"toolResult"];
+	for (NFKToolResult *result in @[ toolResult, invocation.result ]) {
+		XCTAssertEqualObjects(result.text, @"written");
+		NSURL *file = result.outputs[@"file"];
+		XCTAssertTrue([file.path hasPrefix:[directory.URLByStandardizingPath.path stringByAppendingString:@"/"]], @"%@", file);
+		XCTAssertEqualObjects([NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:NULL], @"keep");
+	}
 }
 
 - (void)testRunsWaitingForASlotHoldNoThreads

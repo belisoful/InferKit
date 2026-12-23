@@ -91,6 +91,60 @@
 
 @end
 
+/*! A server that raises on the connection's queue while a stream's start message is handled, by
+	overriding the private descriptor lookup only the live route makes. */
+@interface NFKLiveRouteRaisingServer : NFKInferenceServer
+@end
+
+@implementation NFKLiveRouteRaisingServer
+
+- (nullable NFKModelDescriptor *)descriptorOfTarget:(id)target
+{
+	[NSException raise:NSInternalInconsistencyException format:@"the test server raises"];
+	return nil;
+}
+
+@end
+
+/*! A session and its one WebSocket task in memory: what is sent is dropped, and each receive answers the
+	next staged message. */
+@interface NFKStagedLiveConnection : NSObject
+@property (nonatomic, strong) NSMutableArray<NSURLSessionWebSocketMessage *> *staged;
+@end
+
+@implementation NFKStagedLiveConnection
+
+- (id)webSocketTaskWithRequest:(NSURLRequest *)request
+{
+	return self;
+}
+
+- (void)resume
+{
+}
+
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError * _Nullable error))completionHandler
+{
+	completionHandler(nil);
+}
+
+- (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage * _Nullable message, NSError * _Nullable error))completionHandler
+{
+	NSURLSessionWebSocketMessage *next = self.staged.firstObject;
+	if (next == nil) {
+		completionHandler(nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil]);
+		return;
+	}
+	[self.staged removeObjectAtIndex:0];
+	completionHandler(next, nil);
+}
+
+- (void)cancelWithCloseCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(nullable NSData *)reason
+{
+}
+
+@end
+
 @interface NFKServedLiveTests : XCTestCase
 @end
 
@@ -348,7 +402,49 @@
 	XCTAssertEqual(error.code, NFKInferenceServerErrorModelNotFound);
 }
 
-#pragma mark Refusals
+- (void)testTheNativeClientFailsAUnitWhoseResultBufferIsMalformed
+{
+	NSDictionary *valid = @{ @"key": NFKOutputMask, @"format": @"bgra", @"width": @1, @"height": @1, @"bytesPerRow": @4, @"offset": @0, @"length": @4 };
+	NSArray<NSDictionary *> *changes = @[ @{ @"height": @4, @"bytesPerRow": @4611686018427387904 }, @{ @"width": @4611686018427387904 },
+										  @{ @"width": NSNull.null }, @{ @"offset": @[] }, @{ @"format": @5 } ];
+	NSMutableArray *entries = [NSMutableArray arrayWithObject:@5];
+	for (NSDictionary *change in changes) {
+		NSMutableDictionary *entry = [valid mutableCopy];
+		[entry addEntriesFromDictionary:change];
+		[entries addObject:entry];
+	}
+	[entries addObject:@{ @"key": NFKOutputAudio, @"format": @"pcm-f32", @"sampleRate": @16000, @"channels": @3, @"offset": @0, @"length": @12 }];
+	[entries addObject:@{ @"key": NFKOutputAudio, @"format": @"pcm-f32", @"sampleRate": @16000, @"channels": @4611686018427387904,
+						  @"offset": @0, @"length": @12 }];
+	[entries addObject:valid];
+	NFKStagedLiveConnection *connection = [[NFKStagedLiveConnection alloc] init];
+	connection.staged = [NSMutableArray array];
+	for (NSString *text in @[ @"{\"type\": 1}", @"{\"type\": \"started\"}" ]) {
+		[connection.staged addObject:[[NSURLSessionWebSocketMessage alloc] initWithString:text]];
+	}
+	[entries enumerateObjectsUsingBlock:^(id entry, NSUInteger index, BOOL *stop) {
+		[connection.staged addObject:[self binaryUnit:@{ @"type": @"result", @"seq": @(index + 1), @"outputs": @{}, @"buffers": @[ entry ] }
+											  payload:[NSMutableData dataWithLength:12]]];
+	}];
+	NFKRemoteInferKitBackend *client = [NFKRemoteInferKitBackend backendWithBaseURL:[NSURL URLWithString:@"http://localhost/v1"]];
+	client.session = (NSURLSession *)(id)connection;
+	NSError *error = nil;
+	id<NFKLiveStream> stream = [client openLiveStreamWithParameters:nil error:&error];
+	XCTAssertNotNil(stream, @"a message whose type is not a string is passed over: %@", error);
+	NFKInferenceRequest *unit = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }];
+	for (id entry in entries) {
+		error = nil;
+		NFKInferenceResult *result = [stream resultForUnit:unit error:&error];
+		if (entry == valid) {
+			XCTAssertNotNil([result outputForKey:NFKOutputMask], @"the stream goes on: %@", error);
+		} else {
+			XCTAssertNil(result, @"%@", entry);
+			XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure, @"%@", entry);
+		}
+	}
+	[stream close];
+}
+
 #pragma mark Refusals
 
 - (void)testAMalformedOrEarlyUnitIsAnsweredWithAnErrorAndTheStreamGoesOn
@@ -372,6 +468,81 @@
 	XCTAssertEqualObjects(short_[@"seq"], @2);
 	[self send:task JSON:@{ @"type": @"unit", @"seq": @3, @"inputs": @{ NFKInputPrompt: @"still here" } }];
 	XCTAssertEqualObjects([self receive:task payload:NULL][@"outputs"][NFKInputPrompt], @"still here");
+}
+
+- (void)testAMessageOfAnotherTypeOrAnOverflowingBufferIsAnsweredWithAnErrorAndTheStreamGoesOn
+{
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	NSURLSessionWebSocketTask *task = [self socketTo:server];
+	for (id type in @[ @1, NSNull.null, @[ @"start" ] ]) {
+		[self send:task JSON:@{ @"type": type, @"seq": @1 }];
+		NSDictionary *refused = [self receive:task payload:NULL];
+		XCTAssertEqualObjects(refused[@"type"], @"error", @"type = %@", type);
+		XCTAssertEqualObjects(refused[@"seq"], @1);
+	}
+	[self send:task JSON:@{ @"type": @"start" }];
+	XCTAssertEqualObjects([self receive:task payload:NULL][@"type"], @"started");
+
+	NSDictionary *valid = @{ @"key": NFKInputImage, @"format": @"bgra", @"width": @4, @"height": @16, @"bytesPerRow": @16,
+							 @"offset": @0, @"length": @16 };
+	NSArray<NSDictionary *> *changes = @[ @{ @"width": NSNull.null }, @{ @"offset": @[] }, @{ @"format": @5 }, @{ @"key": NSNull.null },
+										  @{ @"bytesPerRow": @1152921504606846976 },
+										  @{ @"format": @"nv12", @"height": @2, @"bytesPerRow": @4, @"chromaBytesPerRow": @(NSIntegerMax) },
+										  @{ @"format": @"pcm-f32", @"sampleRate": @16000, @"channels": @3, @"length": @12 },
+										  @{ @"format": @"pcm-s16", @"sampleRate": @16000, @"channels": @4611686018427387904 },
+										  @{ @"format": @"pcm-f32", @"sampleRate": @"fast", @"channels": @1 } ];
+	NSInteger sequence = 1;
+	for (NSDictionary *change in changes) {
+		NSMutableDictionary *buffer = [valid mutableCopy];
+		[buffer addEntriesFromDictionary:change];
+		sequence += 1;
+		[self send:task message:[self binaryUnit:@{ @"type": @"unit", @"seq": @(sequence), @"buffers": @[ buffer ] }
+										 payload:[NSMutableData dataWithLength:16]]];
+		NSDictionary *refused = [self receive:task payload:NULL];
+		XCTAssertEqualObjects(refused[@"type"], @"error", @"%@", change);
+		XCTAssertEqualObjects(refused[@"seq"], @(sequence));
+		XCTAssertEqualObjects(refused[@"error"][@"inferkit_code"], @(kNFKError_InferenceMissingInput), @"%@", change);
+	}
+	[self send:task JSON:@{ @"type": @"unit", @"inputs": @{ NFKInputPrompt: @"still here" } }];
+	XCTAssertEqualObjects([self receive:task payload:NULL][@"outputs"][NFKInputPrompt], @"still here");
+}
+
+- (void)testAStartWithAContractParameterOfAnotherKindIsRefused
+{
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	NSURLSessionWebSocketTask *task = [self socketTo:server];
+	for (id limit in @[ @-1, @"many" ]) {
+		[self send:task JSON:@{ @"type": @"start", @"parameters": @{ NFKParameterMaxTokens: limit } }];
+		NSDictionary *refused = [self receive:task payload:NULL];
+		XCTAssertEqualObjects(refused[@"type"], @"error", @"%@", limit);
+		XCTAssertTrue([refused[@"error"][@"message"] containsString:NFKParameterMaxTokens], @"%@", refused);
+	}
+	[self send:task JSON:@{ @"type": @"start", @"parameters": @{ NFKParameterMaxTokens: NSNull.null, @"mode": @"fast" } }];
+	XCTAssertEqualObjects([self receive:task payload:NULL][@"type"], @"started");
+	[self send:task JSON:@{ @"type": @"unit", @"inputs": @{ NFKInputPrompt: @"hi" } }];
+	NSDictionary *outputs = [self receive:task payload:NULL][@"outputs"];
+	XCTAssertEqualObjects(outputs[@"mode"], @"fast");
+	XCTAssertNil(outputs[NFKParameterMaxTokens], @"a null contract parameter reads as absent");
+}
+
+- (void)testAUnitWithAnImageOfTooManyPixelsIsRefused
+{
+	// A one-bit BMP whose header declares 8193 × 8193 pixels.
+	uint8_t bytes[66] = { 'B', 'M', 66 };
+	bytes[10] = 62;
+	bytes[14] = 40;
+	bytes[18] = bytes[22] = 0x01;
+	bytes[19] = bytes[23] = 0x20;
+	bytes[26] = bytes[28] = 1;
+	NSString *encoded = [[NSData dataWithBytes:bytes length:sizeof bytes] base64EncodedStringWithOptions:0];
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	NSURLSessionWebSocketTask *task = [self socketTo:server];
+	[self send:task JSON:@{ @"type": @"start" }];
+	XCTAssertEqualObjects([self receive:task payload:NULL][@"type"], @"started");
+	[self send:task JSON:@{ @"type": @"unit", @"seq": @1, @"inputs": @{ NFKInputImage: @{ @"$nfk": @"image", @"png": encoded } } }];
+	NSDictionary *refused = [self receive:task payload:NULL];
+	XCTAssertEqualObjects(refused[@"type"], @"error");
+	XCTAssertTrue([refused[@"error"][@"message"] containsString:@"8193"], @"%@", refused);
 }
 
 - (void)testAPlainRequestIsRefusedAndAKeyIsCheckedAtTheUpgrade
@@ -531,6 +702,42 @@
 	closing = [self readFrameFrom:descriptor opcode:&opcode];
 	XCTAssertEqual(opcode, 0x8);
 	XCTAssertEqual(CFSwapInt16BigToHost(*(const uint16_t *)closing.bytes), 1009);
+}
+
+- (void)testAContinuationLengthThatOverflowsClosesTheSocketAndTheServerKeepsServing
+{
+	NFKInferenceServer *server = [self serverHosting:@{ @"echo": [[NFKLiveRouteBackend alloc] init] }];
+	int descriptor = [self upgradedSocketTo:server];
+	NSData *head = [self frameWithOpcode:0x1 final:NO payload:[@"{" dataUsingEncoding:NSUTF8StringEncoding] masked:YES];
+	send(descriptor, head.bytes, head.length, 0);
+	uint8_t tail[14] = { 0x80, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x12, 0x34, 0x56, 0x78 };
+	send(descriptor, tail, sizeof tail, 0);
+	uint8_t opcode = 0;
+	NSData *closing = [self readFrameFrom:descriptor opcode:&opcode];
+	XCTAssertEqual(opcode, 0x8);
+	XCTAssertEqual(CFSwapInt16BigToHost(*(const uint16_t *)closing.bytes), 1009);
+	XCTAssertGreaterThanOrEqual([self upgradedSocketTo:server], 0, @"the server takes the next connection");
+}
+
+- (void)testAnExceptionInAMessageHandlerClosesTheSocketAndTheServerKeepsServing
+{
+	NFKInferenceServer *server = [[NFKLiveRouteRaisingServer alloc] init];
+	server.port = 0;
+	server.loopbackOnly = YES;
+	[server addBackend:[[NFKLiveRouteBackend alloc] init] forModelName:@"echo"];
+	NSError *error = nil;
+	XCTAssertTrue([server startWithError:&error], @"%@", error);
+	[self addTeardownBlock:^{
+		[server stop];
+	}];
+	int descriptor = [self upgradedSocketTo:server];
+	NSData *start = [self frameWithOpcode:0x1 final:YES payload:[@"{\"type\": \"start\"}" dataUsingEncoding:NSUTF8StringEncoding] masked:YES];
+	send(descriptor, start.bytes, start.length, 0);
+	uint8_t opcode = 0;
+	NSData *closing = [self readFrameFrom:descriptor opcode:&opcode];
+	XCTAssertEqual(opcode, 0x8);
+	XCTAssertEqual(CFSwapInt16BigToHost(*(const uint16_t *)closing.bytes), 1011);
+	XCTAssertGreaterThanOrEqual([self upgradedSocketTo:server], 0, @"the server takes the next connection");
 }
 
 @end

@@ -8,6 +8,39 @@
 
 #import <XCTest/XCTest.h>
 #import <InferKit/InferKit.h>
+#if !TARGET_OS_TV
+#import <Speech/Speech.h>
+#endif
+
+@interface NFKSpeechRecognitionBackend (NFKTests)
++ (nullable NSString *)usageDescription;
+@end
+
+/*! The backend in an app whose Info.plist has no speech usage description. */
+@interface NFKUndescribedSpeechRecognitionBackend : NFKSpeechRecognitionBackend
+@end
+
+@implementation NFKUndescribedSpeechRecognitionBackend
+
++ (nullable NSString *)usageDescription
+{
+	return nil;
+}
+
+@end
+
+/*! The backend in an app the user has not authorized, whatever this machine's setting is. */
+@interface NFKUnauthorizedSpeechRecognitionBackend : NFKSpeechRecognitionBackend
+@end
+
+@implementation NFKUnauthorizedSpeechRecognitionBackend
+
++ (BOOL)isAuthorized
+{
+	return NO;
+}
+
+@end
 
 @interface NFKSpeechRecognitionBackendTests : XCTestCase
 @end
@@ -80,7 +113,55 @@
 #endif
 		return;
 	}
-	XCTAssertTrue(backend.isReady || !backend.isReady, @"an authorized app depends on the locale's recognizer");
+#if !TARGET_OS_TV
+	SFSpeechRecognizer *recognizer = [[SFSpeechRecognizer alloc] initWithLocale:backend.locale];
+	XCTAssertEqual(backend.isReady, recognizer != nil && recognizer.isAvailable, @"an authorized app depends on the locale's recognizer");
+#endif
+}
+
+- (void)testAskingWithoutAUsageDescriptionAnswersNo
+{
+	__block NSNumber *answer = nil;
+	[NFKUndescribedSpeechRecognitionBackend requestAuthorizationWithCompletionHandler:^(BOOL authorized) {
+		answer = @(authorized);
+	}];
+	XCTAssertEqualObjects(answer, @NO);
+}
+
+- (void)testARefusedRequestLeavesNoAudioInTheTemporaryDirectory
+{
+	NSData *audio = [NSUUID.UUID.UUIDString dataUsingEncoding:NSUTF8StringEncoding];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: audio }];
+	NSError *error = nil;
+	XCTAssertNil([[NFKUnauthorizedSpeechRecognitionBackend backend] runInferenceForRequest:request error:&error]);
+#if !TARGET_OS_TV
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceNotReady);
+#endif
+	XCTAssertEqual([self temporaryAudioFilesHolding:audio], 0u);
+}
+
+#pragma mark Helpers
+
+// Matched by content, since other processes share the temporary directory.
+- (NSUInteger)temporaryAudioFilesHolding:(NSData *)audio
+{
+	NSURL *directory = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+	NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory
+														  includingPropertiesForKeys:@[ NSURLFileSizeKey ]
+																			 options:0
+																			   error:NULL];
+	NSUInteger count = 0;
+	for (NSURL *file in files) {
+		NSNumber *size = nil;
+		[file getResourceValue:&size forKey:NSURLFileSizeKey error:NULL];
+		if (![file.pathExtension isEqualToString:@"wav"] || size.unsignedIntegerValue != audio.length) {
+			continue;
+		}
+		if ([[NSData dataWithContentsOfURL:file] isEqualToData:audio]) {
+			count += 1;
+		}
+	}
+	return count;
 }
 
 @end

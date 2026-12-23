@@ -307,6 +307,14 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 
 - (void)openSocketForGeneration:(NSUInteger)generation
 {
+	NSDictionary *message = [self configurationMessage];
+	NSError *encodeError = nil;
+	NSString *configuration = message != nil ? [self textForEvent:message error:&encodeError] : nil;
+	if (message != nil && configuration == nil) {
+		[self discardHeldEventsForGeneration:generation];
+		[self failConnectionWithError:encodeError];
+		return;
+	}
 	NSURLRequest *request = [self connectionRequest];
 	self.socket = [self socketForRequest:request];
 	__weak NFKRealtimeSession *weakSelf = self;
@@ -325,7 +333,6 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	}];
 	self.connected = YES;
 	// Sent past the hold, so interaction.connect or session.start precedes the held events.
-	NSString *configuration = [self textForEvent:[self configurationMessage]];
 	if (configuration != nil) {
 		[self.socket sendText:configuration];
 	}
@@ -343,15 +350,24 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		[self failConnectionWithError:error];
 		return;
 	}
+	NSError *encodeError = nil;
+	NSURLRequest *request = [self interactionCreationRequestWithError:&encodeError];
+	if (request == nil) {
+		[self failConnectionWithError:encodeError];
+		return;
+	}
 	[self holdEvents];
-	NSURLRequest *request = [self interactionCreationRequest];
 	NSURLSession *URLSession = self.URLSession ?: NSURLSession.sharedSession;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		NSError *error = nil;
-		NSData *data = [NFKRemoteTransport sendRequest:request session:URLSession response:NULL error:&error];
+		NSHTTPURLResponse *response = nil;
+		NSData *data = [NFKRemoteTransport sendRequest:request session:URLSession response:&response error:&error];
+		error = data != nil ? [NFKRemoteTransport errorForResponse:response data:data] : error;
 		id reply = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
 		NSString *identifier = [reply isKindOfClass:NSDictionary.class] && [reply[@"id"] isKindOfClass:NSString.class] ? reply[@"id"] : nil;
-		if (identifier == nil && error == nil) {
+		if (error != nil) {
+			identifier = nil;
+		} else if (identifier == nil) {
 			error = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"The interaction was created without an id."];
 		}
 		[self finishInteractionCreationWithIdentifier:identifier error:error generation:generation];
@@ -380,17 +396,29 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 - (void)failConnectionWithError:(NSError *)error
 {
 	self.connected = NO;
-	if (self.errorHandler != nil) {
-		self.errorHandler(error);
-	}
-	if (self.closeHandler != nil) {
-		self.closeHandler(error);
-	}
+	[self.handlerQueue addOperationWithBlock:^{
+		if (self.errorHandler != nil) {
+			self.errorHandler(error);
+		}
+		if (self.closeHandler != nil) {
+			self.closeHandler(error);
+		}
+	}];
+}
+
+/*! The queue the socket's messages arrive on, for a failure found on the caller's thread. */
+- (NSOperationQueue *)handlerQueue
+{
+	return (self.URLSession ?: NSURLSession.sharedSession).delegateQueue;
 }
 
 // POST …/v1beta/interactions beside the socket's …/v1beta/interactions/live, on https (http for ws).
-- (NSURLRequest *)interactionCreationRequest
+- (nullable NSURLRequest *)interactionCreationRequestWithError:(NSError * _Nullable *)outError
 {
+	NSData *body = [NFKRemoteTransport JSONDataWithObject:[self interactionCreationBody] error:outError];
+	if (body == nil) {
+		return nil;
+	}
 	NSURLComponents *components = [NSURLComponents componentsWithURL:self.endpointURL.URLByDeletingLastPathComponent resolvingAgainstBaseURL:NO];
 	components.scheme = [components.scheme isEqualToString:@"ws"] ? @"http" : @"https";
 	components.query = nil;
@@ -402,7 +430,7 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	if (self.apiKey.length > 0) {
 		[request setValue:self.apiKey forHTTPHeaderField:@"x-goog-api-key"];
 	}
-	request.HTTPBody = [NSJSONSerialization dataWithJSONObject:[self interactionCreationBody] options:0 error:NULL];
+	request.HTTPBody = body;
 	return request;
 }
 
@@ -788,16 +816,22 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 
 #pragma mark Sending
 
-- (nullable NSString *)textForEvent:(nullable NSDictionary *)event
+- (nullable NSString *)textForEvent:(NSDictionary *)event error:(NSError * _Nullable *)outError
 {
-	NSData *json = event != nil ? [NSJSONSerialization dataWithJSONObject:event options:0 error:NULL] : nil;
+	NSData *json = [NFKRemoteTransport JSONDataWithObject:event error:outError];
 	return json != nil ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
 }
 
 - (void)sendEvent:(NSDictionary<NSString *, id> *)event
 {
-	NSString *text = [self textForEvent:event];
+	NSError *error = nil;
+	NSString *text = [self textForEvent:event error:&error];
 	if (text == nil) {
+		[self.handlerQueue addOperationWithBlock:^{
+			if (self.errorHandler != nil) {
+				self.errorHandler(error);
+			}
+		}];
 		return;
 	}
 	@synchronized (self) {
@@ -1255,7 +1289,7 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		[self reportText:event[@"text"] kind:NFKRealtimeTextKindInputTranscript];
 	} else if ([type isEqualToString:@"transcript.partial"]) {
 		NSString *text = event[@"text"] ?: event[@"transcript"];
-		[self reportText:text kind:[event[@"is_final"] boolValue] ? NFKRealtimeTextKindInputTranscriptFinal : NFKRealtimeTextKindInputTranscript];
+		[self reportText:text kind:NFKRemoteBool(event[@"is_final"]) ? NFKRealtimeTextKindInputTranscriptFinal : NFKRealtimeTextKindInputTranscript];
 	} else if ([type isEqualToString:@"conversation.item.input_audio_transcription.completed"]) {
 		[self reportText:event[@"transcript"] kind:NFKRealtimeTextKindInputTranscriptFinal];
 	} else if ([type isEqualToString:@"transcription.done"] || [type isEqualToString:@"transcript.done"]) {
@@ -1286,7 +1320,7 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		[self reportText:event[@"transcript"] kind:NFKRealtimeTextKindInputTranscriptFinal];
 		[self reportTurn];
 	} else if ([type isEqualToString:@"transcript"]) {
-		BOOL final = [event[@"final"] isKindOfClass:NSNumber.class] && [event[@"final"] boolValue];
+		BOOL final = NFKRemoteBool(event[@"final"]);
 		BOOL completes = final && !self.metaTurnsEndAtSpeechComplete;
 		[self reportText:event[@"transcript"] kind:completes ? NFKRealtimeTextKindInputTranscriptFinal : NFKRealtimeTextKindInputTranscript];
 		if (completes) {
@@ -1310,7 +1344,7 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 			if ([inlineData[@"data"] isKindOfClass:NSString.class]) {
 				[self reportInlineData:inlineData];
 			} else if ([part isKindOfClass:NSDictionary.class]) {
-				[self reportText:part[@"text"] kind:[part[@"thought"] boolValue] ? NFKRealtimeTextKindReasoning : NFKRealtimeTextKindResponse];
+				[self reportText:part[@"text"] kind:NFKRemoteBool(part[@"thought"]) ? NFKRealtimeTextKindReasoning : NFKRealtimeTextKindResponse];
 			}
 		}
 		for (NSDictionary *chunk in [content[@"audioChunks"] isKindOfClass:NSArray.class] ? content[@"audioChunks"] : @[]) {
@@ -1321,7 +1355,7 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		NSDictionary *interim = [content[@"interimInputTranscription"] isKindOfClass:NSDictionary.class] ? content[@"interimInputTranscription"] : nil;
 		[self reportText:interim[@"text"] kind:NFKRealtimeTextKindInputTranscript];
 		NSDictionary *input = [content[@"inputTranscription"] isKindOfClass:NSDictionary.class] ? content[@"inputTranscription"] : nil;
-		BOOL inputIsFinal = [input[@"finished"] boolValue] || [self.modelName containsString:@"transcribe"];
+		BOOL inputIsFinal = NFKRemoteBool(input[@"finished"]) || [self.modelName containsString:@"transcribe"];
 		[self reportText:input[@"text"] kind:inputIsFinal ? NFKRealtimeTextKindInputTranscriptFinal : NFKRealtimeTextKindInputTranscript];
 		NSDictionary *output = [content[@"outputTranscription"] isKindOfClass:NSDictionary.class] ? content[@"outputTranscription"] : nil;
 		[self reportText:output[@"text"] kind:NFKRealtimeTextKindOutputTranscript];
@@ -1332,8 +1366,8 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 			[self reportToolCall:call[@"id"] name:call[@"name"] arguments:call[@"args"]];
 		}
 	}
-	[self followGeminiTurnWithStatus:content[@"interactionStatus"] ?: event[@"interactionStatus"] turnComplete:[content[@"turnComplete"] boolValue]];
-	if (event[@"error"] != nil) {
+	[self followGeminiTurnWithStatus:content[@"interactionStatus"] ?: event[@"interactionStatus"] turnComplete:NFKRemoteBool(content[@"turnComplete"])];
+	if (NFKRemoteReportsError(event[@"error"])) {
 		[self reportError:event];
 	}
 }
@@ -1409,7 +1443,7 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	}
 	id error = event[@"error"];
 	NSString *message = [error isKindOfClass:NSDictionary.class] && [error[@"message"] isKindOfClass:NSString.class] ? error[@"message"]
-					  : [error isKindOfClass:NSString.class] ? error
+					  : [error isKindOfClass:NSString.class] && [error length] > 0 ? error
 					  : [event[@"message"] isKindOfClass:NSString.class] ? event[@"message"] : @"the realtime service reported an error";
 	self.errorHandler([NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:message]);
 }

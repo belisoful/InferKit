@@ -30,7 +30,9 @@
 @end
 
 /*! Answers every MCP request in an event stream, assigns a session on initialize, and records the
-	headers each request carried. */
+	headers each request carried. A tool call answers with a null isError, and an endpoint whose path ends
+	in "repeating" gives every page of tools the same cursor. A tool call to a path that ends in "oversize"
+	also returns a one-bit BMP whose header declares 8193 × 8193 pixels. */
 @interface NFKMCPEventStreamProtocol : NSURLProtocol
 @property (class, nonatomic, strong) NSMutableArray<NSURLRequest *> *requests;
 @end
@@ -72,8 +74,18 @@ static NSMutableArray<NSURLRequest *> *NFKMCPRecordedRequests;
 		reply = [self eventsWith:@{ @"protocolVersion": @"2025-06-18", @"capabilities": @{ @"tools": @{} },
 									@"serverInfo": @{ @"name": @"stub", @"version": @"1" } } identifier:message[@"id"]];
 	} else if ([method isEqualToString:@"tools/list"]) {
-		reply = [self eventsWith:@{ @"tools": @[ @{ @"name": @"lookup", @"description": @"Looks up a word.",
-											 @"inputSchema": @{ @"type": @"object" } } ] } identifier:message[@"id"]];
+		NSMutableDictionary *page = [@{ @"tools": @[ @{ @"name": @"lookup", @"description": @"Looks up a word.",
+														@"inputSchema": @{ @"type": @"object" } } ] } mutableCopy];
+		page[@"nextCursor"] = [self.request.URL.path hasSuffix:@"repeating"] ? @"again" : nil;
+		reply = [self eventsWith:page identifier:message[@"id"]];
+	} else if ([method isEqualToString:@"tools/call"]) {
+		NSMutableArray *content = [NSMutableArray arrayWithObject:@{ @"type": @"text", @"text": @"found" }];
+		if ([self.request.URL.path hasSuffix:@"oversize"]) {
+			[content addObject:@{ @"type": @"image", @"mimeType": @"image/bmp", @"data": [[self oversizeImage] base64EncodedStringWithOptions:0] }];
+		}
+		reply = [self eventsWith:@{ @"content": content, @"isError": NSNull.null } identifier:message[@"id"]];
+	} else if ([method isEqualToString:@"ping"]) {
+		reply = [self eventsWith:@{} identifier:message[@"id"]];
 	} else {
 		status = 202;
 		headers = [NSMutableDictionary dictionary];
@@ -82,6 +94,17 @@ static NSMutableArray<NSURLRequest *> *NFKMCPRecordedRequests;
 	[self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
 	[self.client URLProtocol:self didLoadData:reply];
 	[self.client URLProtocolDidFinishLoading:self];
+}
+
+- (NSData *)oversizeImage
+{
+	uint8_t bytes[66] = { 'B', 'M', 66 };
+	bytes[10] = 62;
+	bytes[14] = 40;
+	bytes[18] = bytes[22] = 0x01;
+	bytes[19] = bytes[23] = 0x20;
+	bytes[26] = bytes[28] = 1;
+	return [NSData dataWithBytes:bytes length:sizeof bytes];
 }
 
 // A progress notification first, then the response written across several data lines, broken
@@ -227,14 +250,59 @@ static NSMutableArray<NSURLRequest *> *NFKMCPRecordedRequests;
 	XCTAssertTrue(gone.isError, @"a tool the server no longer serves fails as an error result the model reads");
 }
 
-- (void)testAnEventStreamReplyAndASessionAreRead
+/*! A client of the stubbed transport at path, whose requests are recorded from here on. */
+- (NFKMCPClient *)stubbedClientAtPath:(NSString *)path
 {
 	NFKMCPEventStreamProtocol.requests = [NSMutableArray array];
 	[NSURLProtocol registerClass:NFKMCPEventStreamProtocol.class];
 	[self addTeardownBlock:^{
 		[NSURLProtocol unregisterClass:NFKMCPEventStreamProtocol.class];
 	}];
-	NFKMCPClient *client = [[NFKMCPClient alloc] initWithEndpointURL:[NSURL URLWithString:@"https://mcp.stub.invalid/mcp"] apiKey:@"k"];
+	NSURL *endpoint = [NSURL URLWithString:[@"https://mcp.stub.invalid" stringByAppendingString:path]];
+	return [[NFKMCPClient alloc] initWithEndpointURL:endpoint apiKey:@"k"];
+}
+
+- (void)testAServerThatRepeatsItsCursorFailsTheListingAndTheClientCarriesOn
+{
+	NFKMCPClient *client = [self stubbedClientAtPath:@"/repeating"];
+	NSError *error = nil;
+	XCTAssertNil([client toolsWithError:&error]);
+	XCTAssertTrue([error.localizedDescription containsString:@"repeated a page cursor"], @"%@", error);
+	XCTAssertEqual(NFKMCPEventStreamProtocol.requests.count, 4u, @"initialize, the initialized notification, and two pages");
+	XCTAssertTrue([client pingWithError:&error], @"%@", error);
+}
+
+- (void)testAToolCallWithArgumentsThatAreNotJSONFailsAndTheClientCarriesOn
+{
+	NFKMCPClient *client = [self stubbedClientAtPath:@"/mcp"];
+	NSError *error = nil;
+	NSDictionary *dated = @{ @"when": NSDate.date };
+	XCTAssertNil([client resultOfToolNamed:@"lookup" arguments:dated error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput, @"%@", error);
+	NFKToolResult *result = [client resultOfToolNamed:@"lookup" arguments:@{} error:&error];
+	XCTAssertEqualObjects(result.text, @"found", @"%@", error);
+}
+
+- (void)testANullErrorFlagReadsAsSuccess
+{
+	NSError *error = nil;
+	NFKToolResult *result = [[self stubbedClientAtPath:@"/mcp"] resultOfToolNamed:@"lookup" arguments:@{} error:&error];
+	XCTAssertEqualObjects(result.text, @"found", @"%@", error);
+	XCTAssertFalse(result.isError);
+}
+
+- (void)testAnImageOfTooManyPixelsIsLeftOutOfTheResult
+{
+	NSError *error = nil;
+	NFKToolResult *result = [[self stubbedClientAtPath:@"/oversize"] resultOfToolNamed:@"lookup" arguments:@{} error:&error];
+	XCTAssertEqualObjects(result.text, @"found", @"%@", error);
+	XCTAssertNil(result.outputs[NFKOutputImage]);
+	XCTAssertEqual(result.imagePNGs.count, 0u);
+}
+
+- (void)testAnEventStreamReplyAndASessionAreRead
+{
+	NFKMCPClient *client = [self stubbedClientAtPath:@"/mcp"];
 	NSError *error = nil;
 	NSArray<NFKInferenceTool *> *tools = [client toolsWithError:&error];
 	XCTAssertEqualObjects(tools.firstObject.name, @"lookup", @"%@", error);

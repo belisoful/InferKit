@@ -17,10 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 	@enum       NFKVisionCropAndScale
 	@abstract   How an image is fitted to the model's input size.
 	@constant   NFKVisionCropAndScaleCenterCrop  Scale the short side and crop the centre.
-	@constant   NFKVisionCropAndScaleScaleToFit  Squash the whole image into the input, changing its
-				aspect ratio.
-	@constant   NFKVisionCropAndScaleScaleToFill  Scale the long side and crop nothing, letting the
-				image extend past the input.
+	@constant   NFKVisionCropAndScaleScaleToFit  Scale the whole image to fit inside the input, keeping its
+				aspect ratio and padding the rest.
+	@constant   NFKVisionCropAndScaleScaleToFill  Scale each axis on its own so the whole image fills the
+				input, changing its aspect ratio.
 */
 typedef NS_ENUM(NSInteger, NFKVisionCropAndScale) {
 	NFKVisionCropAndScaleCenterCrop		= 0,

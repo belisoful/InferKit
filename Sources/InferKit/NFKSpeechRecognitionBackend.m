@@ -89,9 +89,20 @@
 #endif
 }
 
+/*! The main bundle's NSSpeechRecognitionUsageDescription. A test overrides it. */
++ (nullable NSString *)usageDescription
+{
+	return [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSSpeechRecognitionUsageDescription"];
+}
+
 + (void)requestAuthorizationWithCompletionHandler:(void (^)(BOOL authorized))handler
 {
 #if NFK_HAS_SPEECH_RECOGNITION
+	// The Speech framework ends a process that asks without a usage description.
+	if (self.usageDescription == nil) {
+		handler(NO);
+		return;
+	}
 	[SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
 		handler(status == SFSpeechRecognizerAuthorizationStatusAuthorized);
 	}];
@@ -140,8 +151,10 @@
 {
 	NFKInferenceJob *job = [[NFKInferenceJob alloc] init];
 #if NFK_HAS_SPEECH_RECOGNITION
-	NSURL *audioURL = [self audioURLForRequest:request];
-	if (audioURL == nil) {
+	id audio = [request inputForKey:NFKInputAudio];
+	NSData *audioData = [audio isKindOfClass:NSData.class] ? audio : nil;
+	NSURL *audioURL = [self audioURLForInput:audio];
+	if (audioURL == nil && audioData == nil) {
 		[job finishWithError:[self errorWithCode:kNFKError_InferenceMissingInput
 										  reason:@"no audio file is set under NFKInputAudio"]];
 		return job;
@@ -164,6 +177,21 @@
 										  reason:@"no recognizer is available for this locale"]];
 		return job;
 	}
+	NSURL *temporaryURL = nil;
+	if (audioData != nil) {
+		temporaryURL = [self temporaryURLForAudioData:audioData];
+		if (temporaryURL == nil) {
+			[job finishWithError:[self errorWithCode:kNFKError_InferenceBackendFailure
+											  reason:@"the audio could not be written to a temporary file"]];
+			return job;
+		}
+		audioURL = temporaryURL;
+	}
+	void (^discardTemporaryAudio)(void) = ^{
+		if (temporaryURL != nil) {
+			[NSFileManager.defaultManager removeItemAtURL:temporaryURL error:NULL];
+		}
+	};
 
 	SFSpeechURLRecognitionRequest *speechRequest = [[SFSpeechURLRecognitionRequest alloc] initWithURL:audioURL];
 	speechRequest.requiresOnDeviceRecognition = self.requiresOnDeviceRecognition;
@@ -176,6 +204,9 @@
 	SFSpeechRecognitionTask *task =
 		[recognizer recognitionTaskWithRequest:speechRequest
 								 resultHandler:^(SFSpeechRecognitionResult * _Nullable result, NSError * _Nullable error) {
+		if (error != nil || result.isFinal) {
+			discardTemporaryAudio();
+		}
 		if (error != nil) {
 			[job finishWithError:error];
 			return;
@@ -191,9 +222,13 @@
 			}
 			[job finishWithResult:mapped];
 		});
+		if (job.status == NFKInferenceJobStatusFailed) {
+			discardTemporaryAudio();
+		}
 	}];
 	job.cancellationHandler = ^{
 		[task cancel];
+		discardTemporaryAudio();
 	};
 #else
 	[job finishWithError:[self errorWithCode:kNFKError_InferenceUnsupported
@@ -211,25 +246,34 @@
 
 - (nullable SFSpeechRecognizer *)recognizerForLocale:(NSLocale *)locale
 {
-	return [[SFSpeechRecognizer alloc] initWithLocale:locale];
+	SFSpeechRecognizer *recognizer = [[SFSpeechRecognizer alloc] initWithLocale:locale];
+	// The recognizer calls back on the main queue by default, where a synchronous run on the main thread
+	// waits for the callback.
+	NSOperationQueue *queue = [[NSOperationQueue alloc] init];
+	queue.name = @"com.inferkit.speech-recognition";
+	queue.maxConcurrentOperationCount = 1;
+	queue.qualityOfService = NSQualityOfServiceUserInitiated;
+	recognizer.queue = queue;
+	return recognizer;
 }
 
-// Recognition reads a file, so audio held in memory is written to one the caller never sees.
-- (nullable NSURL *)audioURLForRequest:(NFKInferenceRequest *)request
+- (nullable NSURL *)audioURLForInput:(nullable id)audio
 {
-	id audio = [request inputForKey:NFKInputAudio];
 	if ([audio isKindOfClass:NFKAudioAsset.class]) {
 		return ((NFKAudioAsset *)audio).fileURL;
 	}
 	if ([audio isKindOfClass:NSURL.class]) {
 		return audio;
 	}
-	if ([audio isKindOfClass:NSData.class]) {
-		NSString *name = [NSString stringWithFormat:@"%@.wav", NSUUID.UUID.UUIDString];
-		NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
-		return [(NSData *)audio writeToURL:url atomically:YES] ? url : nil;
-	}
 	return nil;
+}
+
+// Recognition reads a file, so audio held in memory is written to one the caller never sees.
+- (nullable NSURL *)temporaryURLForAudioData:(NSData *)audio
+{
+	NSString *name = [NSString stringWithFormat:@"%@.wav", NSUUID.UUID.UUIDString];
+	NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+	return [audio writeToURL:url atomically:YES] ? url : nil;
 }
 
 - (NFKInferenceResult *)resultFromTranscription:(SFTranscription *)transcription

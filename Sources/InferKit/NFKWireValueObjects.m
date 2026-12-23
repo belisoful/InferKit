@@ -262,6 +262,39 @@ static NSInteger NFKWireOptionalInteger(id field, NSInteger fallback)
 	return [field isKindOfClass:NSNumber.class] ? [field integerValue] : fallback;
 }
 
+static BOOL NFKWireOptionalBool(id field)
+{
+	return [field isKindOfClass:NSNumber.class] && [field boolValue];
+}
+
+/*! field when it is an array of numbers alone, or nil. */
+static NSArray<NSNumber *> * _Nullable NFKWireOptionalNumbers(id field)
+{
+	if (![field isKindOfClass:NSArray.class]) {
+		return nil;
+	}
+	for (id element in field) {
+		if (![element isKindOfClass:NSNumber.class]) {
+			return nil;
+		}
+	}
+	return field;
+}
+
+/*! field when it is a dictionary whose values are all of valueClass, or nil. */
+static NSDictionary<NSString *, id> * _Nullable NFKWireOptionalMap(id field, Class valueClass)
+{
+	if (![field isKindOfClass:NSDictionary.class]) {
+		return nil;
+	}
+	for (id value in [field allValues]) {
+		if (![value isKindOfClass:valueClass]) {
+			return nil;
+		}
+	}
+	return field;
+}
+
 static id _Nullable NFKWireFail(NSString * _Nullable * _Nullable outReason, NSString *reason)
 {
 	if (outReason != NULL) {
@@ -300,11 +333,11 @@ static NFKMIDINote * _Nullable NFKWireMIDINoteFromJSON(NSDictionary *entry, NSSt
 		|| !NFKWireReadFigure(entry[@"endSeconds"], &end)) {
 		return NFKWireFail(outReason, @"a MIDI note needs pitch, startSeconds, and endSeconds");
 	}
-	NSArray *bend = [entry[@"pitchBend"] isKindOfClass:NSArray.class] ? entry[@"pitchBend"] : nil;
 	return [[NFKMIDINote alloc] initWithPitch:[entry[@"pitch"] integerValue] startSeconds:start endSeconds:end
 									 velocity:NFKWireOptionalInteger(entry[@"velocity"], 100)
 									  program:NFKWireOptionalInteger(entry[@"program"], 0)
-								   percussion:[entry[@"percussion"] boolValue] pitchBend:bend];
+								   percussion:NFKWireOptionalBool(entry[@"percussion"])
+									pitchBend:NFKWireOptionalNumbers(entry[@"pitchBend"])];
 }
 
 static NFKDecisionType NFKWireDecisionTypeNamed(NSString *name)
@@ -407,15 +440,15 @@ id _Nullable NFKWireValueObjectFromJSON(NSString *tag, NSDictionary<NSString *, 
 		}
 		NFKDecisionType type = NFKWireDecisionTypeNamed(typeName);
 		NSDictionary *raw = [entry[@"raw"] isKindOfClass:NSDictionary.class] ? entry[@"raw"] : nil;
-		if ([entry[@"refused"] boolValue]) {
+		if (NFKWireOptionalBool(entry[@"refused"])) {
 			return [NFKDecisionAnswer refusalForType:type raw:raw];
 		}
 		return [[NFKDecisionAnswer alloc] initWithType:type choice:NFKWireOptionalString(entry[@"choice"])
 												 score:NFKWireOptionalFigure(entry[@"score"])
 										   probability:NFKWireOptionalFigure(entry[@"probability"])
 											confidence:NFKWireOptionalFigure(entry[@"confidence"])
-										 probabilities:[entry[@"probabilities"] isKindOfClass:NSDictionary.class] ? entry[@"probabilities"] : nil
-												legend:[entry[@"legend"] isKindOfClass:NSDictionary.class] ? entry[@"legend"] : nil
+										 probabilities:NFKWireOptionalMap(entry[@"probabilities"], NSNumber.class)
+												legend:NFKWireOptionalMap(entry[@"legend"], NSString.class)
 												   raw:raw];
 	}
 	return NFKWireFail(outReason, [NSString stringWithFormat:@"\"%@\" is no value class", tag]);

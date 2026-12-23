@@ -125,6 +125,23 @@
 	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure);
 }
 
+- (void)testANullFlagIsDerivedFromTheCategories
+{
+	self.backend.stagedBody = @"{\"results\":[{\"flagged\":null,\"categories\":{\"violence\":true},\"category_scores\":{\"violence\":0.9}}]}";
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" }] error:&error];
+	XCTAssertEqualObjects([result outputForKey:NFKOutputStructured][@"flagged"], @YES, @"%@", error);
+}
+
+- (void)testAParameterJSONCannotCarryIsMissingInput
+{
+	NSError *error = nil;
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"x" } parameters:@{ @"when": [NSDate date] }];
+	XCTAssertNil([self.backend runInferenceForRequest:request error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceMissingInput);
+	XCTAssertNil(self.backend.lastRequest, @"nothing was sent");
+}
+
 - (void)testTheFactoryDerivesTheModerationsURLAndDeclinesAnthropic
 {
 	NFKRemoteModerationBackend *mistral = [NFKRemoteModerationBackend backendForProvider:NFKRemoteProvider.mistral
