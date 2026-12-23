@@ -474,10 +474,11 @@ Runtime:
 
 ### InferKitMLX (companion)
 
-#### Fine-tuned Voxtral, SANA, hFT-Transformer, Canary, and Parakeet networks reload
+#### Fine-tuned Granite Speech, Voxtral, SANA, hFT-Transformer, Canary, and Parakeet networks reload
 
-- The Voxtral, SANA transformer, and hFT-Transformer loaders read the layout
+- The Granite Speech, Voxtral, SANA transformer, and hFT-Transformer loaders read the layout
   `NFKMLXWeights.save` records. They transposed a saved file's convolutions a second time.
+- Granite Speech no longer folds its audio adapter into saved weights that already hold it.
 - `NFKMLXCanary.save(_:toDirectoryURL:release:)` and `NFKMLXParakeet.save(_:toDirectoryURL:release:)` write a
   network, its mel window and filterbank, and the release's tokenizer as a directory that
   `backend(directoryURL:)` loads.

@@ -879,10 +879,14 @@ public final class NFKMLXGraniteSpeech: NSObject {
     /// switched on with `train(false)`. The audio LoRA adapter (`adapter_model.safetensors`), which
     /// Granite Speech enables for audio inputs, is folded into the decoder's query and value projections
     /// when present, so the loaded weights are the audio-active model.
+    ///
+    /// Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as the network that was saved: neither
+    /// transposed nor folded again, even with the release's adapter beside them.
     public static func loadWeights(into net: NFKMLXGraniteSpeechNet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .checkpoint,
                                    mergeAudioAdapter: Bool = true) throws {
         let tied = net.languageModel.lmHead == nil
+        let isRelease = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let read = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: { key in
             if key.hasSuffix("num_batches_tracked") { return nil }
             if tied && key.hasPrefix("language_model.lm_head.") { return nil }
@@ -891,10 +895,10 @@ public final class NFKMLXGraniteSpeech: NSObject {
         var base = Dictionary(uniqueKeysWithValues: read.map { name, value in
             // Conv1d weights are the only 3-D `.weight` tensors; move them to channels-last. The learned
             // query is also 3-D but ends `.query`, so gating on `.weight` leaves it untouched.
-            (name, value.ndim == 3 && name.hasSuffix(".weight") ? value.transposed(0, 2, 1) : value)
+            (name, isRelease && value.ndim == 3 && name.hasSuffix(".weight") ? value.transposed(0, 2, 1) : value)
         })
         let adapterURL = directory.appendingPathComponent("adapter_model.safetensors")
-        if mergeAudioAdapter, FileManager.default.fileExists(atPath: adapterURL.path) {
+        if mergeAudioAdapter, isRelease, FileManager.default.fileExists(atPath: adapterURL.path) {
             try foldAudioAdapter(into: &base, directory: directory, adapterURL: adapterURL)
         }
         try NFKMLXWeights.apply(Array(base), to: net)

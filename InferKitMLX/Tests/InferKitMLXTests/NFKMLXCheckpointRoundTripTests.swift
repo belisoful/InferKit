@@ -219,6 +219,22 @@ final class NFKMLXCheckpointRoundTripTests: XCTestCase {
             audioTokenId: 39, text: text))
     }
 
+    private func graniteSpeechNet() -> NFKMLXGraniteSpeechNet {
+        let encoder = NFKMLXGraniteSpeechEncoderConfiguration(
+            inputDim: 16, hiddenDim: 32, outputDim: 24, layerCount: 2, headCount: 2, headDimensions: 16,
+            feedForwardMultiplier: 2, convolutionExpansionFactor: 2, convolutionKernel: 5,
+            contextSize: 8, maxPositionEmbeddings: 16)
+        let projector = NFKMLXGraniteSpeechProjectorConfiguration(
+            hiddenSize: 32, layerCount: 1, headCount: 2, intermediateSize: 64, encoderHiddenSize: 32,
+            layerNormEpsilon: 1e-12, windowSize: 4, downsampleRate: 2)
+        let text = NFKMLXGraniteTextConfiguration(
+            hiddenSize: 32, layerCount: 1, headCount: 4, keyValueHeadCount: 2, headDimensions: 8,
+            intermediateSize: 64, vocabularySize: 40, ropeTheta: 1_000_000, rmsEpsilon: 1e-5,
+            embeddingMultiplier: 2, residualMultiplier: 0.5, attentionMultiplier: 0.25, logitsScaling: 3,
+            tiesWordEmbeddings: false)
+        return NFKMLXGraniteSpeechNet(encoder: encoder, projector: projector, text: text, audioTokenId: 39)
+    }
+
     func testHFTTransformerRoundTripsThroughItsOwnLoader() throws {
         try requireMLXRuntime()
         let configuration = NFKMLXHFTTransformerConfiguration(hidden: 32, feedForward: 32, layers: 1)
@@ -254,6 +270,32 @@ final class NFKMLXCheckpointRoundTripTests: XCTestCase {
         let released = voxtralNet()
         try NFKMLXVoxtral.loadWeights(into: released, fromDirectory: directory)
         assertSameParameters(source, released)
+    }
+
+    // The release's adapter beside saved weights is already in them; a second fold would change them.
+    func testGraniteSpeechFoldsItsAdapterIntoAReleaseAndNotIntoASavedNetwork() throws {
+        try requireMLXRuntime()
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let weights = directory.appendingPathComponent("model.safetensors")
+        let base = graniteSpeechNet()
+        try MLX.save(arrays: releaseArrays(of: base), url: weights)
+        let projection = "language_model.model.layers.0.self_attn.q_proj"
+        try MLX.save(arrays: [projection + ".lora_A.weight": MLXArray.ones([2, 32]),
+                              projection + ".lora_B.weight": MLXArray.ones([32, 2])],
+                     url: directory.appendingPathComponent("adapter_model.safetensors"))
+        try Data(#"{"r": 2, "lora_alpha": 4}"#.utf8).write(to: directory.appendingPathComponent("adapter_config.json"))
+
+        let released = graniteSpeechNet()
+        try NFKMLXGraniteSpeech.loadWeights(into: released, fromDirectory: directory)
+        let folded = Dictionary(uniqueKeysWithValues: released.parameters().flattened())[projection + ".weight"]!
+        let original = Dictionary(uniqueKeysWithValues: base.parameters().flattened())[projection + ".weight"]!
+        XCTAssertEqual((folded - original).mean().item(Float.self), 4, accuracy: 1e-4)
+
+        try NFKMLXWeights.save(released, to: weights)
+        let reloaded = graniteSpeechNet()
+        try NFKMLXGraniteSpeech.loadWeights(into: reloaded, fromDirectory: directory)
+        assertSameParameters(released, reloaded)
     }
 
     func testShardsInDifferentLayoutsAreRefused() throws {
