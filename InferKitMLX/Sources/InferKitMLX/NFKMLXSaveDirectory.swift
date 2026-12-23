@@ -80,17 +80,49 @@ enum NFKMLXSaveDirectory {
     }
 
     /// Writes `net` as `model.safetensors` in `directory`, beside those files of `release` that `names` lists
-    /// and the release holds. In place, the weights replace the release's and its other files stay.
+    /// and the release holds. In place, the weights replace the release's, numbered parts included, and its
+    /// other files stay.
     static func write(_ net: Module, toDirectoryURL directory: URL, release: URL, copying names: [String]) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         try NFKMLXWeights.save(net, to: directory.appendingPathComponent("model.safetensors"))
         guard placement(of: directory, against: release) != .same else {
+            try removeReplacedParts(in: directory)
             return
         }
         for name in names where manager.fileExists(atPath: release.appendingPathComponent(name).path) {
             try copyFile(at: release.appendingPathComponent(name), to: directory.appendingPathComponent(name))
         }
+    }
+
+    /// Removes `model.safetensors.index.json` from `directory` and the weight parts it names, which a
+    /// `model.safetensors` saved in place replaces.
+    ///
+    /// @discussion The index goes first, so a removal that stops part way leaves a directory that reads as the
+    /// saved file alone. A part is removed by the name the index gives it and only from `directory` itself. A
+    /// part held as a symbolic link loses the link, and the file it names stays.
+    static func removeReplacedParts(in directory: URL) throws {
+        let manager = FileManager.default
+        let index = directory.appendingPathComponent("model.safetensors.index.json")
+        guard let data = try? Data(contentsOf: index),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let weightMap = json["weight_map"] as? [String: String] else {
+            return
+        }
+        try manager.removeItem(at: index)
+        for name in Set(weightMap.values).sorted() where isReplacedPartName(name) {
+            let part = directory.appendingPathComponent(name)
+            // attributesOfItem reads a link itself, so a part whose link no longer resolves is removed too.
+            if (try? manager.attributesOfItem(atPath: part.path)) != nil {
+                try manager.removeItem(at: part)
+            }
+        }
+    }
+
+    /// Whether an index's entry names a weight file of the directory other than the saved one.
+    private static func isReplacedPartName(_ name: String) -> Bool {
+        let url = URL(fileURLWithPath: name)
+        return url.lastPathComponent == name && url.pathExtension == "safetensors" && name != "model.safetensors"
     }
 
     /// `url` with the symbolic links of its deepest existing ancestor resolved.

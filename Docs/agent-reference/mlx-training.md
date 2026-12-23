@@ -59,8 +59,9 @@ The entry records the level and the reason.
    the forward (`NFKMLXCheckpointRoundTripTests`). The fine-tuned file must also load through the
    `@objc` factory, which is the Objective-C reach a closure-taking recipe can have. A saver that copies
    files from the release it started from goes through `NFKMLXSaveDirectory`:
-   `write(_:toDirectoryURL:release:copying:)` saves in place when the directory is the release itself and
-   copies the listed files otherwise, `replacing(_:write:)` writes any other file whole beside its
+   `write(_:toDirectoryURL:release:copying:)` saves in place when the directory is the release itself,
+   removing the numbered parts and the index that the saved `model.safetensors` replaces, and copies the
+   listed files otherwise, `replacing(_:write:)` writes any other file whole beside its
    destination and renames it into place, `copyFile(at:to:)` writes a linked file as the file the link
    names, and `requireNotInside` refuses a directory inside the release for a saver that copies the
    release's subfolders (`NFKMLXSaveDirectoryTests`). A saver never removes a destination before its

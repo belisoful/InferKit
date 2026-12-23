@@ -455,8 +455,9 @@ extension NFKMLXSa2VA {
     /// every other file of `release` (configuration, tokenizer, template) copied. ``backend(directoryURL:)``
     /// and ``network(directoryURL:)`` load it.
     ///
-    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
-    /// rename, and its other files stay.
+    /// A `directory` that is `release` itself saves in place: the new `model.safetensors` is renamed into
+    /// place whole, then the release's numbered weight parts and their index, which it replaces, are removed.
+    /// The release's other files stay.
     ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXSa2VANet, toDirectoryURL directory: URL, release: URL) throws {
@@ -466,8 +467,9 @@ extension NFKMLXSa2VA {
     /// Writes a fine-tuned Qwen-VL release; ``NFKMLXSa2VAQwenNet/load(directoryURL:)`` and
     /// ``backend(directoryURL:)`` load it.
     ///
-    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
-    /// rename, and its other files stay.
+    /// A `directory` that is `release` itself saves in place: the new `model.safetensors` is renamed into
+    /// place whole, then the release's numbered weight parts and their index, which it replaces, are removed.
+    /// The release's other files stay.
     ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXSa2VAQwenNet, toDirectoryURL directory: URL, release: URL) throws {
@@ -477,8 +479,9 @@ extension NFKMLXSa2VA {
     /// Writes the fine-tuned LLaVA release; ``NFKMLXSa2VALLaVANet/load(directoryURL:dtype:)`` and
     /// ``backend(directoryURL:)`` load it.
     ///
-    /// A `directory` that is `release` itself saves in place: the new weights replace the release's in one
-    /// rename, and its other files stay.
+    /// A `directory` that is `release` itself saves in place: the new `model.safetensors` is renamed into
+    /// place whole, then the release's numbered weight parts and their index, which it replaces, are removed.
+    /// The release's other files stay.
     ///
     /// Introduced in InferKit 0.4.0.
     public static func save(_ net: NFKMLXSa2VALLaVANet, toDirectoryURL directory: URL, release: URL) throws {

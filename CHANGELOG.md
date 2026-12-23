@@ -496,6 +496,9 @@ Runtime:
   the release's, and its other files stay. The Sa2VA save deleted a file of the release and then failed. The
   other three deleted the release's configuration when the directory reached the release through a symbolic
   link.
+- An in-place save removes the numbered weight parts that the release's `model.safetensors.index.json`
+  names, and the index, once the new `model.safetensors` is in place. A part held as a symbolic link loses
+  the link, and the file it names stays.
 - `NFKMLXQwen3TTS.saveCustomVoice` into the base release itself saves in place, weights first and the
   configuration last, and it writes nothing when the talker cannot be saved. A directory inside the base
   fails with `NFKMLXError.checkpointNotWritable`. It was copied into itself until the path grew too long.

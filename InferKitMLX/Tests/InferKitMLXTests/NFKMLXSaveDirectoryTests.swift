@@ -237,6 +237,62 @@ final class NFKMLXSaveDirectoryTests: XCTestCase {
         XCTAssertEqual(try listing(snapshot), ["config.json", "model.safetensors"])
     }
 
+    /// A release in numbered parts: an index naming two parts, one of them a link into `blobs`, beside a
+    /// weight file the index does not name.
+    private func partedRelease(in root: URL) throws -> URL {
+        let manager = FileManager.default
+        let release = try release(in: root)
+        let blobs = root.appendingPathComponent("blobs")
+        try manager.createDirectory(at: blobs, withIntermediateDirectories: true)
+        try Data("part two".utf8).write(to: blobs.appendingPathComponent("p2"))
+        try manager.createSymbolicLink(atPath: release.appendingPathComponent("model-00002-of-00002.safetensors").path,
+                                       withDestinationPath: "../blobs/p2")
+        try Data("apart".utf8).write(to: release.appendingPathComponent("sam.safetensors"))
+        try Data("outside".utf8).write(to: root.appendingPathComponent("outside.safetensors"))
+        let weightMap = ["a": "model-00001-of-00002.safetensors", "b": "model-00002-of-00002.safetensors",
+                         "c": "../outside.safetensors", "d": "config.json", "e": "model.safetensors"]
+        let index = try JSONSerialization.data(withJSONObject: ["weight_map": weightMap])
+        try index.write(to: release.appendingPathComponent("model.safetensors.index.json"))
+        return release
+    }
+
+    func testTheReplacedPartsAreTheOnesTheIndexNamesInTheDirectory() throws {
+        let root = try scratch()
+        let release = try partedRelease(in: root)
+        try Data("saved".utf8).write(to: release.appendingPathComponent("model.safetensors"))
+
+        try NFKMLXSaveDirectory.removeReplacedParts(in: release)
+        XCTAssertEqual(try listing(release), ["config.json", "model.safetensors", "sam.safetensors", "speech_tokenizer",
+                                              "speech_tokenizer/config.json", "tokenizer.json"])
+        XCTAssertEqual(try Data(contentsOf: release.appendingPathComponent("model.safetensors")), Data("saved".utf8))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("blobs/p2")), Data("part two".utf8),
+                       "a linked part loses its link, and the file it names stays")
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("outside.safetensors")), Data("outside".utf8))
+
+        try NFKMLXSaveDirectory.removeReplacedParts(in: release)
+        XCTAssertEqual(try listing(release).count, 6, "a directory with no index is left as it is")
+    }
+
+    func testAnInPlaceSaveRemovesTheReleasesPartsAndASaveBesideItLeavesThem() throws {
+        try requireMLXRuntime()
+        let root = try scratch()
+        let release = try partedRelease(in: root)
+        let before = try listing(release)
+        let beside = root.appendingPathComponent("tuned")
+
+        try NFKMLXSa2VA.write(Linear(2, 2), toDirectoryURL: beside, release: release)
+        XCTAssertEqual(try listing(release), before)
+        XCTAssertEqual(try listing(beside), ["config.json", "model.safetensors", "tokenizer.json"])
+
+        let net = Linear(2, 2)
+        try NFKMLXSa2VA.write(net, toDirectoryURL: release, release: release)
+        XCTAssertEqual(try listing(release), ["config.json", "model.safetensors", "sam.safetensors", "speech_tokenizer",
+                                              "speech_tokenizer/config.json", "tokenizer.json"])
+        let saved = try NFKMLXWeights.loadCheckpoint(url: release.appendingPathComponent("model.safetensors")).arrays
+        XCTAssertEqual(saved["weight"]?.asArray(Float.self), net.weight.asArray(Float.self))
+        XCTAssertEqual(try NFKMLXReleaseWeights.files(inDirectory: release).map(\.lastPathComponent), ["model.safetensors"])
+    }
+
     func testAnInPlaceSaveOfANetworkStillReadingTheReplacedFileKeepsItsWeights() throws {
         try requireMLXRuntime()
         let root = try scratch()
