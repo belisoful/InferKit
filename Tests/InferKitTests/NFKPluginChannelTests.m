@@ -536,8 +536,11 @@
 		XCTAssertEqualObjects(failures, @[], @"every channel answers every round trip");
 	}
 	XCTAssertGreaterThan(launches, 0u, @"subprocesses launched during the trips");
+	// Closing one end closes its peer, so every channel is checked before any is closed.
 	for (NFKPluginChannel *channel in channels) {
 		XCTAssertFalse(channel.isClosed, @"no channel closed before the test closed it");
+	}
+	for (NFKPluginChannel *channel in channels) {
 		[channel close];
 	}
 }
