@@ -118,7 +118,11 @@ Models floor; the model itself needs Apple Intelligence enabled). It depends onl
     one executor per distinct configuration, so identity is the right equality.
   - Capabilities come from the core protocol's new `supportedParameterKeys` / `supportedInputKeys`
     (`NFKParameterJSONSchema` → `.guidedGeneration`, `NFKParameterTools` → `.toolCalling`,
-    `NFKInputImage` → `.vision`), read by `NFKInferKitLanguageModelCapabilities`. That class is
+    `NFKInputImage` → `.vision`), read by `NFKInferKitLanguageModelCapabilities`. What the backend
+    declares there comes from the selected model's own `capabilities` on macOS 27, not from the OS
+    version: measured on 27.3, the on-device model reports no reasoning while Private Cloud Compute
+    reports it, and both report vision. A key declared from the OS alone accepts a request the model
+    answers with `unsupportedCapability`. That class is
     `@objc` and ungated, so the capability reading is testable on macOS 26 and reachable from
     Objective-C, which cannot use `LanguageModelSession` at all.
   - The mapping functions that name only macOS 26 types (`messages(for:)`, `parameters(for:)`,

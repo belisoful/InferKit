@@ -120,9 +120,8 @@ to each item (an `@objc` key, enum, or `NSObject` wrapper), per the CLAUDE.md ru
    `NFKInferencePrepare(backend, &error)`. The remote, Anthropic, Core ML language, and Foundation
    Models backends declare their keys, and every InferKitMLX backend followed on 2026-09-18, so an
    MLX language model reports guided generation through the bridge and a Gemma 3 model reports
-   vision. Unmeasured on this host: the bridge needs macOS 27 at run time, so the model, the
-   executor, and the streaming are compile-verified only; the capability reading and the transcript,
-   option, and schema mappings run in the test bundle on 26. Details:
+   vision. Measured on macOS 27.3, 2026-12-22: the model, the executor, and the streaming run, and the
+   capability reading answers from the model rather than from the OS (see item 4). Details:
    `foundation-models-companion.md` and `mlx-companion.md`.
 4. **Images, reasoning, usage. Shipped 2026-09-19.** The three keys are in the core's
    `NFKInferenceKeys.h`: `NFKParameterReasoningEffort` (a string, with `NFKReasoningEffortLight` /
@@ -139,8 +138,17 @@ to each item (an `@objc` key, enum, or `NSObject` wrapper), per the CLAUDE.md ru
    The remote backends fill the same keys: `NFKRemoteBackend` renames the effort's value to
    `low` / `medium` / `high` under `reasoning_effort` and reads `reasoning_content` and `usage`;
    `NFKAnthropicBackend` turns it into a `thinking` budget, drops the sampling the API forbids
-   beside it, and reads thinking blocks and the message events' counts. Unmeasured on this host:
-   every companion path needs OS 27, so the tests assert the refusal and the declarations instead.
+   beside it, and reads thinking blocks and the message events' counts.
+   **Measured on macOS 27.3, 2026-12-22, and it changed the design: a capability belongs to the model,
+   not to the OS.** `SystemLanguageModel.capabilities` and `PrivateCloudComputeLanguageModel.capabilities`
+   report `.vision`, `.guidedGeneration`, and `.reasoning` per model. On this machine the on-device
+   model reports vision and guided generation and **no reasoning**, while Private Cloud Compute reports
+   all three. Declaring `NFKParameterReasoningEffort` from the OS version made the backend accept a
+   request the on-device model refuses with `LanguageModelError.unsupportedCapability`, which is what
+   three of the suite's failures were. The backend now declares the image keys, the reasoning key, and
+   `NFKOutputReasoning` from the selected model's own capabilities, and refuses a reasoning request
+   before generation. The pure mappers (`reasoningEffort(for:)`, `reasoningLevel(named:)`) stay
+   OS-gated, so they remain testable without a model.
    Details: `foundation-models-companion.md`, `remote-providers.md`, and `core-runtime-notes.md`.
 5. **Errors. Shipped 2026-09-21.** The core gained `kNFKError_InferenceRefused` and
    `kNFKError_InferenceRateLimited`, because the distinction the framework draws is the one an app
@@ -308,3 +316,22 @@ remaining load-time win on the Apple model.
   APIs are gated, not a floor bump.
 - CI: the hosted runners build the 27 SDK items only once their image carries Xcode 27; the MLX job's
   Metal-component step is already in `.github/workflows/ci.yml` (see `build-and-verification.md`).
+
+## Private Cloud Compute, measured 2026-12-22
+
+`PrivateCloudComputeLanguageModel` on this machine reports `availability: available`, `isAvailable:
+true`, a quota `belowLimit` with `isApproachingLimit: false`, and the capabilities `.vision`,
+`.guidedGeneration`, and `.reasoning`. Generation still fails, with
+`FoundationModels.LanguageModelError -1` wrapping `ModelManagerServices.ModelManagerError 1046`.
+
+**So Private Cloud Compute text generation is unverified, on any machine, to this date.** The
+availability, the quota, the capabilities, and the context size are measured; a generated reply is
+not. A green suite does not say otherwise, because the test skips on this refusal. Anyone who gets a
+27 machine that serves PCC should run `testPrivateCloudComputeGeneratesText` and record the result
+here.
+
+A standalone binary outside the test bundle and outside the toolkit gets the identical error, so this
+is the machine and not `NFKFoundationModelsBackend`. The lesson for the tests is that availability is
+not a promise that a request will be served: `testPrivateCloudComputeGeneratesText` skips when that
+error appears beneath the failure, and fails on anything else. The framework nests its causes under
+`NSMultipleUnderlyingErrorsKey`, not `NSUnderlyingErrorKey`, so a walker has to read both.

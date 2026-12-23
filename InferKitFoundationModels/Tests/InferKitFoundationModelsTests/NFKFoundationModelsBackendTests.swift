@@ -239,12 +239,39 @@ final class NFKFoundationModelsBackendTests: XCTestCase {
 
     // MARK: Images, reasoning, and usage
 
-    func testTheDeclaredKeysFollowTheOS() {
+    func testTheDeclaredKeysFollowTheModelsCapabilities() {
         let backend = NFKFoundationModelsBackend()
-        let reads27 = reachesOS27
-        XCTAssertEqual(backend.supportedParameterKeys.contains(NFKParameterReasoningEffort), reads27)
-        XCTAssertEqual(backend.supportedInputKeys.contains(NFKInputImage), reads27)
+        // The OS decides whether a capability can exist at all, and the model decides whether it does.
+        // Below macOS 27 neither key is declared. On 27 each follows the selected model's own report,
+        // which on 27.3 is vision and no reasoning for the on-device model.
+        XCTAssertEqual(backend.supportedParameterKeys.contains(NFKParameterReasoningEffort),
+                       Self.systemModelReportsReasoning)
+        XCTAssertEqual(backend.supportedInputKeys.contains(NFKInputImage), Self.systemModelReportsVision)
         XCTAssertTrue(backend.supportedParameterKeys.contains(NFKParameterJSONSchema), "the schema key is read everywhere")
+        if !reachesOS27 {
+            XCTAssertFalse(Self.systemModelReportsReasoning, "below macOS 27 there is no capability to report")
+            XCTAssertFalse(Self.systemModelReportsVision)
+        }
+    }
+
+    /// What the default on-device model reports, which is what the backend declares from. The
+    /// capability type is a macOS 27 name, so it is read inside the gate and never in a signature.
+    private static var systemModelReportsReasoning: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27, iOS 27, *) {
+            return SystemLanguageModel.default.capabilities.contains(.reasoning)
+        }
+        #endif
+        return false
+    }
+
+    private static var systemModelReportsVision: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27, iOS 27, *) {
+            return SystemLanguageModel.default.capabilities.contains(.vision)
+        }
+        #endif
+        return false
     }
 
     func testARequestWithNoImageCarriesNone() throws {
@@ -603,6 +630,24 @@ final class NFKFoundationModelsBackendTests: XCTestCase {
         print("[live] foundation-models content-tagging reply: \(text)")
     }
 
+    /// Whether an error, or anything beneath it, is the named domain and code. The framework nests
+    /// its causes under `NSMultipleUnderlyingErrorsKey` rather than the single-error key.
+    private static func error(_ error: Error, wraps domain: String, code: Int) -> Bool {
+        var pending: [NSError] = [error as NSError]
+        while let next = pending.popLast() {
+            if next.domain == domain, next.code == code {
+                return true
+            }
+            if let one = next.userInfo[NSUnderlyingErrorKey] as? NSError {
+                pending.append(one)
+            }
+            if let many = next.userInfo[NSMultipleUnderlyingErrorsKey] as? [NSError] {
+                pending.append(contentsOf: many)
+            }
+        }
+        return false
+    }
+
     func testPrivateCloudComputeGeneratesText() throws {
         guard #available(macOS 27, iOS 27, *) else {
             throw XCTSkip("Private Cloud Compute needs macOS 27")
@@ -610,13 +655,23 @@ final class NFKFoundationModelsBackendTests: XCTestCase {
         let backend = NFKFoundationModelsBackend()
         backend.model = .privateCloudCompute
         try XCTSkipUnless(backend.isReady, "Private Cloud Compute is unavailable on this host")
-        try backend.prepare()
-        XCTAssertGreaterThan(backend.contextSize, 0)
-        let result = try backend.runInference(for: request(
-            [NFKInputPrompt: "Reply with exactly one word: the color of a clear daytime sky."],
-            [NFKParameterMaxTokens: 16]))
-        XCTAssertFalse(result.text?.isEmpty ?? true)
-        print("[live] private cloud compute reply: \(result.text ?? "")")
+        do {
+            try backend.prepare()
+            XCTAssertGreaterThan(backend.contextSize, 0)
+            let result = try backend.runInference(for: request(
+                [NFKInputPrompt: "Reply with exactly one word: the color of a clear daytime sky."],
+                [NFKParameterMaxTokens: 16]))
+            XCTAssertFalse(result.text?.isEmpty ?? true)
+            print("[live] private cloud compute reply: \(result.text ?? "")")
+        } catch {
+            // The service reports itself available, with quota below its limit, and still refuses to
+            // serve here: ModelManagerError 1046 under a LanguageModelError. A standalone binary gets
+            // the same answer, so it is the machine and not the backend. Availability is not a promise
+            // that a request will be served, which is why this is a skip rather than a failure.
+            try XCTSkipIf(Self.error(error, wraps: "ModelManagerServices.ModelManagerError", code: 1046),
+                          "Private Cloud Compute answered ModelManagerError 1046")
+            throw error
+        }
 }
 
 /// A thread-safe boolean, set from a tool handler that runs on the generation task.

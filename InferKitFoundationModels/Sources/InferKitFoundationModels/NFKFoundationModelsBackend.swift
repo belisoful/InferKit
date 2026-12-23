@@ -164,26 +164,67 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
 
     @objc public var backendIdentifier: String { "foundation-models" }
 
-    /// The request parameters the backend reads. `NFKParameterReasoningEffort` is among them on
-    /// macOS 27 / iOS 27, where the model takes a reasoning level. Introduced in InferKit 0.4.0.
+    /// The request parameters the backend reads. `NFKParameterReasoningEffort` is among them where
+    /// the selected model reports the reasoning capability. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterMaxTokens, NFKParameterTopK,
                                  NFKParameterTopP, NFKParameterSeed, NFKParameterJSONSchema,
                                  NFKParameterChoices, NFKParameterTools]
         #if compiler(>=6.4)
-        if #available(macOS 27, iOS 27, *) {
+        if #available(macOS 27, iOS 27, *), modelCapabilities.contains(.reasoning) {
             keys.insert(NFKParameterReasoningEffort)
         }
         #endif
         return keys
     }
 
-    /// The request inputs the backend reads. The image inputs are among them on macOS 27 / iOS 27,
-    /// where a prompt takes an image attachment. Introduced in InferKit 0.4.0.
+    #if compiler(>=6.4)
+    /// What the selected model itself reports it can do.
+    ///
+    /// The capability belongs to the model, not to the OS. On macOS 27.3 the on-device model reports
+    /// no reasoning while Private Cloud Compute reports it, and both report vision. A backend that
+    /// declares a key from the OS version alone therefore accepts a request its model refuses, and
+    /// the framework answers `LanguageModelError.unsupportedCapability`.
+    @available(macOS 27, iOS 27, *)
+    private var modelCapabilities: LanguageModelCapabilities {
+        Self.capabilities(of: lock.withLock { configuration })
+    }
+
+    @available(macOS 27, iOS 27, *)
+    static func capabilities(of configuration: NFKFoundationModelConfiguration) -> LanguageModelCapabilities {
+        switch configuration.model {
+        case .onDevice:
+            return configuration.systemModel.capabilities
+        case .privateCloudCompute:
+            return PrivateCloudComputeLanguageModel().capabilities
+        }
+    }
+    #endif
+
+    /// Fails a request that asks for a reasoning level the selected model does not report, so the
+    /// refusal names the model and arrives before generation rather than as the framework's
+    /// unsupported-capability error partway through.
+    static func checkReasoning(_ effort: String?,
+                               configuration: NFKFoundationModelConfiguration) throws {
+        guard effort != nil else {
+            return
+        }
+        #if compiler(>=6.4)
+        if #available(macOS 27, iOS 27, *), !capabilities(of: configuration).contains(.reasoning) {
+            throw NSError(domain: NFKInferenceErrorDomain,
+                          code: NFKInferenceError.error_InferenceUnsupported.rawValue,
+                          userInfo: [NSLocalizedDescriptionKey: "this model reports no reasoning capability"])
+        }
+        #endif
+    }
+
+    /// The request inputs the backend reads. The image inputs are among them where the selected model
+    /// reports the vision capability, which is where a prompt takes an image attachment. Introduced in
+    /// InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> {
         var keys: Set<String> = [NFKInputPrompt, NFKInputMessages]
         #if compiler(>=6.4)
-        if #available(macOS 27, iOS 27, *) {
+        if #available(macOS 27, iOS 27, *), modelCapabilities.contains(.vision) {
             keys.formUnion([NFKInputImage, NFKInputImages])
         }
         #endif
@@ -192,14 +233,17 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
 
     /// The result keys the backend writes: the reply under `NFKOutputText`, the parsed object of a
     /// schema request under `NFKOutputStructured`, the calls a caller runs under `NFKOutputToolCalls`,
-    /// and the tools the session ran under `NFKOutputToolInvocations`. `NFKOutputReasoning` and
-    /// `NFKOutputUsage` are among them on macOS 27 / iOS 27, where the framework reports them.
-    /// Introduced in InferKit 0.4.0.
+    /// and the tools the session ran under `NFKOutputToolInvocations`. `NFKOutputUsage` is among them
+    /// on macOS 27 / iOS 27, where the framework reports the counts, and `NFKOutputReasoning` where
+    /// the selected model reports the reasoning capability. Introduced in InferKit 0.4.0.
     @objc public var supportedOutputKeys: Set<String> {
         var keys: Set<String> = [NFKOutputText, NFKOutputStructured, NFKOutputToolCalls, NFKOutputToolInvocations]
         #if compiler(>=6.4)
         if #available(macOS 27, iOS 27, *) {
-            keys.formUnion([NFKOutputReasoning, NFKOutputUsage])
+            keys.insert(NFKOutputUsage)
+            if modelCapabilities.contains(.reasoning) {
+                keys.insert(NFKOutputReasoning)
+            }
         }
         #endif
         return keys
@@ -307,6 +351,7 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
                 let plan = Self.plan(for: request)
                 let prompt = Self.prompt(text: plan.prompt, images: try Self.images(in: request))
                 let effort = try Self.reasoningEffort(for: request)
+                try Self.checkReasoning(effort, configuration: configuration)
                 let recorder = NFKToolCallRecorder()
                 let adapted = try Self.toolAdapters(for: request, registered: registered, recorder: recorder)
                 let session = try Self.makeSession(for: plan, tools: adapted, configuration: configuration)

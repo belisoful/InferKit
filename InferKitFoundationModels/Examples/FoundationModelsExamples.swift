@@ -130,10 +130,15 @@ final class FoundationModelsExamples: XCTestCase {
             parameters: [NFKParameterReasoningEffort: NFKReasoningEffortDeep])
         let backend = NFKFoundationModelsBackend()
         guard backend.supportedParameterKeys.contains(NFKParameterReasoningEffort) else {
-            // Below macOS 27 / iOS 27 the model takes no reasoning level, and says so both by
-            // leaving the key out of what it declares and by refusing a request that asks for one.
-            XCTAssertThrowsError(try NFKFoundationModelsBackend.reasoningEffort(for: request))
-            throw XCTSkip("a reasoning level needs macOS 27 / iOS 27")
+            // The level is the model's to offer, not the OS's. Below macOS 27 / iOS 27 there is no
+            // level at all, and on 27 the on-device model reports no reasoning capability. Either way
+            // the backend leaves the key out of what it declares and refuses a request asking for one.
+            XCTAssertThrowsError(try backend.runInference(for: request)) { error in
+                XCTAssertEqual((error as NSError).code,
+                               backend.isReady ? NFKInferenceError.error_InferenceUnsupported.rawValue
+                                               : NFKInferenceError.error_InferenceNotReady.rawValue)
+            }
+            throw XCTSkip("this model reports no reasoning capability")
         }
         XCTAssertEqual(try NFKFoundationModelsBackend.reasoningEffort(for: request), "deep")
 

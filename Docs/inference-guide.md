@@ -439,6 +439,13 @@ Private Cloud Compute (macOS 27 / iOS 27), where the request leaves the device a
 against a quota. Below macOS 27 a Private Cloud Compute backend is not ready and a request fails with
 `kNFKError_InferenceUnsupported`.
 
+
+Private Cloud Compute generation is unverified. On the only macOS 27 machine available to the project
+the service reports itself available, with quota below its limit, and then refuses every request with
+`ModelManagerError 1046`, which a program outside InferKit gets as well. The path is implemented and
+the availability, quota, and capability readings are measured; a reply has never been received from
+it. Its test skips on that refusal, so a green suite says nothing about whether generation works.
+
 ```swift
 let backend = NFKFoundationModelsBackend()
 if #available(macOS 27, iOS 27, *) {

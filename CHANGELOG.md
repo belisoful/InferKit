@@ -9,6 +9,19 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ## [Unreleased]
 
+### InferKitFoundationModels (companion)
+
+#### A capability belongs to the model, not to the OS
+
+- `NFKFoundationModelsBackend` declares the image keys, `NFKParameterReasoningEffort`, and
+  `NFKOutputReasoning` from the selected model's own `capabilities`, where it read the OS version
+  before. Measured on macOS 27.3: the on-device model reports vision and guided generation and no
+  reasoning, and Private Cloud Compute reports all three.
+- A request that asks for a reasoning level the model does not report is refused with
+  `kNFKError_InferenceUnsupported` before generation starts, in place of the framework's
+  `unsupportedCapability` arriving partway through.
+- The pure mappers stay gated on the OS alone, so they are still exercised without a model.
+
 ### InferKit (core)
 
 #### Speaking ends when the synthesizer says so

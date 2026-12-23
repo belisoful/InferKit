@@ -20,7 +20,20 @@ final class NFKInferKitLanguageModelTests: XCTestCase {
         let capabilities = NFKInferKitLanguageModelCapabilities(backend: NFKFoundationModelsBackend())
         XCTAssertTrue(capabilities.guidedGeneration)
         XCTAssertTrue(capabilities.toolCalling)
-        XCTAssertFalse(capabilities.vision, "the system language model takes no image")
+        // Vision is the model's to report. The on-device model reports it on macOS 27.3, and below 27
+        // a prompt takes no attachment at all, so the expected answer comes from the model itself.
+        // `testABackendThatDeclaresNothingReportsNoCapabilities` covers the negative with a stub.
+        XCTAssertEqual(capabilities.vision, Self.systemModelReportsVision)
+    }
+
+    /// What the default on-device model says about images, which is what the backend declares from.
+    private static var systemModelReportsVision: Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27, iOS 27, *) {
+            return SystemLanguageModel.default.capabilities.contains(.vision)
+        }
+        #endif
+        return false
     }
 
     func testABackendThatDeclaresNothingReportsNoCapabilities() {
@@ -195,7 +208,7 @@ final class NFKInferKitLanguageModelTests: XCTestCase {
         let model = NFKInferKitLanguageModel(backend: NFKFoundationModelsBackend())
         XCTAssertTrue(model.capabilities.contains(.toolCalling))
         XCTAssertTrue(model.capabilities.contains(.guidedGeneration))
-        XCTAssertFalse(model.capabilities.contains(.vision))
+        XCTAssertEqual(model.capabilities.contains(.vision), Self.systemModelReportsVision)
         #else
         throw XCTSkip("built with an SDK before macOS 27")
         #endif
