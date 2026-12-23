@@ -112,12 +112,12 @@ Demucs, and HT Demucs ship.
 | `NFKMLXSAM` | trainable | head-retarget | internal | No SAM 1 training source is vendored. The shipped SAM 2 objective covers the same two-way decoder. |
 | `NFKMLXU2Net` | trainable | full | internal | 44M parameters, BCE over the side maps. `xuebinqin/U-2-Net`'s training script pins the optimizer. Both releases are at support level 3 (`u2net`, `u2netp`): their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
 | `NFKMLXISNet` | trainable | full | internal | The vendored `isnet.py` itself ships `muti_loss_fusion` and its `ISNetGTEncoder` teacher. Read on disk. |
-| `NFKMLXBiRefNet` | trainable | head-retarget | internal | The decoder trains with Swin-v1-L frozen. `ZhengPeng7/BiRefNet` pins the terms. |
+| `NFKMLXBiRefNet` | trainable | head-retarget | internal | The decoder trains with Swin-v1-L frozen. `ZhengPeng7/BiRefNet` pins the terms. The loader drops the release's multi-scale and gradient heads (`conv_ms_spvn*`, `gdt_convs_pred*`), which the reference's loss reads; a recipe builds and loads them first. |
 | `NFKMLXRVM` | trainable | full | internal | An existing test already trains the tiny net to a falling loss with an ad-hoc alpha term. `PeterL1n/RobustVideoMatting` holds the real terms. |
 | `NFKMLXMODNet` | trainable | full | internal | 6M parameters, three separately supervised branches. `ZHKKKe/MODNet` pins them. |
 | `NFKMLXDeepLab` | ships | head-retarget | public | torchvision's `references/segmentation` (v0.23.0): cross-entropy over both heads ignoring label 255, SGD with the auxiliary head at ten times the rate, `PolynomialLR`. Loss, schedule, and one training step measured by `run_reference.py deeplab_loss` and `deeplab_training`. |
 | `NFKMLXBiSeNet` | ships | head-retarget | public | CoinCheung/BiSeNet at 6b4b67a, `tools/train_amp.py`: OHEM cross-entropy on all three heads, SGD over `get_params`' four groups, an exponential warm-up into `poly`. Loss, schedule, and one training step measured by `run_reference.py bisenet_loss` and `bisenet_training`. |
-| `NFKMLXBiSeNetV2` | trainable | head-retarget | internal | Same repository. Its four auxiliary heads the port neither builds nor loads, and the release's pixel-shuffle heads predate the repository's training code, which now interpolates; a recipe pins the older heads' code first. |
+| `NFKMLXBiSeNetV2` | trainable | head-retarget | internal | Same repository. The port neither builds nor loads its four auxiliary heads, which the converted release keeps. The release's pixel-shuffle heads are the repository's own at 12cd095 through c6d7405, with `tools/train_amp.py` beside them; 6b4b67a interpolates instead. A recipe follows the older commits. |
 | `NFKMLXDepthAnything` | ships | full | public | `metric_depth/train.py`'s fine-tune: SiLog within float32 rounding of the reference, every gradient at its float32 floor, over the released relative encoder at 5e-6 and a fresh Sigmoid × `max_depth` head at ten times the rate. The relative release's distillation recipe is not published. |
 | `NFKMLXDepthAnything3` | untrainable | — | internal | The repository at 3d835ec carries inference, benchmark, and streaming code only, with no loss and no training script. |
 | `NFKMLXTripoSR` | untrainable | — | public | The repository at 107cefd carries inference code only; the paper's rendering loss has no published training script to measure against. `network(weightsURL:configuration:)` is public for an offline recipe. |
@@ -136,9 +136,9 @@ Demucs, and HT Demucs ship.
 | `NFKMLXYOLO` | ships | full | public | ultralytics' `v8DetectionLoss`, `optimizer=auto`, schedule, and `ModelEMA`, each matched; the class retarget transfers shapes alike. |
 | `NFKMLXYOLOGenerations` | ships | full | public | YOLOv8's recipe, with `E2ELoss` for the v10 and YOLO26 end-to-end heads, matched on both. |
 | `NFKMLXRTDetr` | ships | full | public | The original repository's criterion, denoising queries, and each release's configuration (freezing, AdamW groups, v2's warm-up), all eight releases matched; the class retarget transfers shapes alike. The v1 releases are at support level 3: their released-weight tests skip by default, and v2's released-weight tests, the loss, the training forward, and all eight training setups keep running. |
-| `NFKMLXRFDetr` | trainable | head-retarget | partial | transformers `LwDetrForObjectDetectionLoss`. Read on disk. |
-| `NFKMLXRFDetrSegmentationNet` | trainable | head-retarget | public | transformers `RfDetrForSegmentationLoss`. Its point-sampled mask terms reduce to gathers MLX has. |
-| `NFKMLXPose` | trainable | head-retarget | internal | Heatmap MSE. The objective is in mmpose's own losses. |
+| `NFKMLXRFDetr` | trainable | head-retarget | partial | roboflow/rf-detr publishes its own criterion, matcher, parameter groups, and augmentation. transformers' `LwDetrForObjectDetectionLoss` computes the same IoU-aware class loss. |
+| `NFKMLXRFDetrSegmentationNet` | trainable | head-retarget | public | roboflow/rf-detr's criterion with its mask terms, which transformers' `RfDetrForSegmentationLoss` also publishes. The point-sampled mask terms reduce to gathers MLX has. |
+| `NFKMLXPose` | trainable | head-retarget | internal | Heatmap MSE, from microsoft/human-pose-estimation.pytorch, with a 0.5 factor that mmpose's loss omits. The released weights are mmpose's. |
 | `NFKMLXVitPose` | trainable | head-retarget | internal | transformers states its loss is unsupported and points at `ViTAE-Transformer/ViTPose`. |
 | `NFKMLXRetinaFace` | ships | full | public | biubug6/Pytorch_Retinaface's `MultiBoxLoss` over `match`, every prior's label equal and the terms within 3e-7, with `train.py`'s SGD at 1e-3 and its step schedule. facexlib ships the same network. |
 
@@ -199,7 +199,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXGTCRN` | ships | full | public | The repo's `HybridLoss`, matched exactly by `run_reference.py gtcrn_loss`, over 48.2K parameters. |
 | `NFKMLXSGMSE` | trainable | full | internal | `sgmse/model.py` `_loss` is denoising score matching. `train.py` has no discriminator. |
 | `NFKMLXStoRM` | trainable | full | internal | `_loss` is MSE for the discriminative predictor and for the score net. No adversary in either role. |
-| `NFKMLXDeepFilterNet` | trainable | full | internal | The installed `df/train.py` assembles spectral, mask, SDR, and local-SNR terms with no discriminator. |
+| `NFKMLXDeepFilterNet` | trainable | full | internal | `df/loss.py` holds spectral, mask, SDR, and local-SNR terms with no discriminator, each switched by config. The released DeepFilterNet3 `config.ini` turns on two: the multi-resolution spectral loss and the local-SNR loss. |
 | `NFKMLXNUWave2` | ships | full | public | `NuWave2.common_step`'s noise-prediction L1, measured on the official checkpoint by `run_reference.py nuwave2_loss`. |
 | `NFKMLXMPSENet` | offline | — | internal | `train.py` builds a `MetricDiscriminator` and the release ships only the generator half. |
 | `NFKMLXResembleEnhance` | offline | — | internal | `enhancer/train.py` defines `load_D` over a discriminator the released shard does not carry. |
@@ -255,7 +255,7 @@ residual or the velocity objective is known, and the working set is what rules i
 
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
-| `NFKMLXSANATransformerNet` | trainable | LoRA | partial | The measured `Sana_600M` release holds with the backbone frozen. NVlabs' own script is unread, which item 5 of the minimum set needs. |
+| `NFKMLXSANATransformerNet` | trainable | LoRA | partial | The transformer's parity is measured at a tiny random configuration; the `Sana_600M` figure is the DC-AE's. A recipe measures a released transformer first. NVlabs publishes its LoRA script, which derives from diffusers' `train_dreambooth_lora_sana.py`. |
 | `NFKMLXLTXTransformer` | ships | LoRA | public | Lightricks' LTX-Video-Trainer recipe (`ltxv_2b_lora.yaml`, `LTXV_2B_0.9.0`): LoRA rank 32 on `to_q`/`to_k`/`to_v`/`to_out.0` of both attentions, over the float32 release or a 4/8-bit base (QLoRA), the trainer's shifted logit-normal sampler, integer per-token timesteps, masked MSE, and AdamW at 2e-4. The objective, gradients, and saved file are held to the trainer's own code (`ltxv_loss`). On the released transformer, a 49-frame 512×320 step peaks at 9.92 GB at float32 and 3.58 GB at 4 bits, about 5 s a step, with each block recomputed in the backward pass. The release is at support level 3: this step skips by default, and `IK_TEST_RETIRED=1` runs it. |
 | `NFKMLXLTX2TransformerNet` | ships | LoRA | public | Lightricks' `ltx-trainer` recipe: LoRA on `to_q`/`to_k`/`to_v`/`to_out.0` of all six attentions, over a float or 4/8-bit base (QLoRA, `NFKMLXQuantizedLoRALinear`), the trainer's own sampler, objective, and AdamW. The objective is held to `ltx_core`'s model under peft (`ltx2_loss`). On the released `transformer_full/` at 4 bits a 32 GB machine trains it: build 11.3 GB, step peak 17.5 GB, 36–61 s a step for a 49-frame 512×320 clip, with each block recomputed in the backward pass as the trainer's recipes do. LTX-2.3's distilled 1.1 transformer builds from its single file through `network(directoryURL:variant:quantizationBits:quantizationGroupSize:)` (`.ltx23Distilled11`), whole or packed, for the same recipe; the trainer fine-tunes the checkpoint it is pointed at. |
 | `NFKMLXLTX2ConnectorsNet` | offline | — | public | 3.2B; the trainer holds it frozen and trains only through the transformer it conditions. |
@@ -291,7 +291,7 @@ largest size this machine holds at float32.
 | `NFKMLXNemotronH` | ships | LoRA | public | Matches within 1e-3. The recipe serves both releases, the 9B at ~17.8 GB bfloat16 and Nemotron 3 Nano 4B at ~7.9 GB, and takes no `precision:` argument. |
 | `NFKMLXLanguage` (dense) | ships to 4B, offline above | LoRA | public | The `labels=` loss of `Qwen3ForCausalLM` within 1e-5, prompt masked and not, and through the forward on the reference's weights. LoRA on `q_proj` and `v_proj`, PEFT's default. A 4B release is ~16 GB at float32. |
 | `NFKMLXHybridLanguage` | ships at 2B and 4B, offline at 27B | LoRA | public | The `labels=` loss of `Qwen3_5ForCausalLM` within 1e-5. LoRA on Open-Jev's released target set, attention and recurrence projections. Qwen3.8-27B is ~54 GB. |
-| `NFKMLXGemma2Net` | trainable at 2B, offline at 9B and 27B | LoRA | public | The 2B release runs at float32 in the entry's own layer probe. |
+| `NFKMLXGemma2Net` | trainable at 2B, offline at 9B and 27B | LoRA | public | The 2B release runs at float32 in the entry's own layer probe. The network returns hidden states: it has no logits, no text backend, and no Objective-C class, so a recipe adds those first. |
 | `NFKMLXLanguage` (mixture of experts) | offline | — | public | LoRA adapts `Linear` only and never the expert switch layers. gpt-oss's experts stay MXFP4-packed at load. |
 | `NFKMLXEagle3Draft` (EAGLE-3 draft) | ships | full | public | speculators 0.10.0's three-step `kl_div` objective against a frozen target (loss 1.5056667 vs 1.5056664, gradients within relative 1.62e-6); `torch.optim.Muon` within relative 1.43e-6. The embedding and `lm_head` stay frozen; `save(to:)` writes a release the draft factories read. |
 | `NFKMLXQwen4Exp` | offline | — | public | The smallest release is 180B. Its n-gram table alone is 51 billion parameters. |
@@ -351,9 +351,9 @@ negatives.
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
 | `NFKMLXWhisper` | ships | LoRA | public | LoRA on the decoder's attention with the encoder frozen. |
-| `NFKMLXGraniteSpeech` | trainable | LoRA | public | transformers computes a `labels=` loss, and the 2B decoder is under the 4B line. |
-| `NFKMLXVoxtral` | trainable | LoRA | public | The 3B decoder with the Whisper encoder frozen is the shipped Whisper recipe at one more billion parameters. |
-| `NFKMLXCanary` | trainable | LoRA | public | NeMo publishes `transf_loss` with a prompt loss mask, and a 1B encoder-decoder is within budget. |
+| `NFKMLXGraniteSpeech` | trainable | LoRA | public | ibm-granite/granite-speech-models' `fine_tuning_granite_speech.ipynb` at 19d8590 fine-tunes this release: it trains the projector and the release's own LoRA on the target text, with the prompt masked. Its later version targets 5.0-2b and trains the projector alone. The 2B decoder is under the 4B line. |
+| `NFKMLXVoxtral` | trainable | LoRA | public | The decoder holds 4.0B parameters: 3.2B in its layers and 0.4B each in the embedding table and the separate head. The Whisper encoder stays frozen. transformers computes a `labels=` loss; no published fine-tuning script was found. |
+| `NFKMLXCanary` | trainable | LoRA | public | NeMo publishes `transf_loss`. Its prompt loss mask is off by default and the release's config does not set it, so the prompt is scored. NVIDIA trains the whole model; LoRA is this package's choice. A 1B encoder-decoder is within budget. |
 | `NFKMLXWav2Vec2` | ships | full | public | transformers' `run_speech_recognition_ctc.py`: a retargetable CTC head, the feature encoder frozen, SpecAugment; loss and steps at measured parity. |
 | `NFKMLXWav2Vec2Bert` | ships | full | public | Hugging Face's W2V-BERT recipe: the output adapter and a CTC head added, every parameter trained; loss and steps at measured parity. |
 | `NFKMLXNemotronASR` | ships | head-retarget | public | The release's `model_config.yaml` loss, NeMo's `RNNTLoss` with FastEmit 0.005 and `mean_volume`, matched against the numba kernel and `RNNTLossPytorch`; the encoder projection, prediction network, and joint retrain over the frozen streaming FastConformer under the release's own optimizer. Transcripts train as text through SentencePiece's encoding, whose ids equal those of the `.nemo`'s SentencePiece model on 29 of 29 transcripts. |
@@ -395,6 +395,13 @@ the recipe detail.
 | --- | --- | --- |
 | `NFKMLXDepthAnything` | ships, full | DepthAnything/Depth-Anything-V2 at a561b84, `metric_depth/train.py`. |
 | `NFKMLXDepthAnything3` | untrainable | ByteDance-Seed/Depth-Anything-3 at 3d835ec, the whole tree. |
+| `NFKMLXU2Net` | trainable, full | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`. |
+| `NFKMLXBiRefNet` | trainable, head-retarget | ZhengPeng7/BiRefNet at 0dcc783, `config.py`, `loss.py`, and `train.py`. |
+| `NFKMLXRVM` | trainable, full | PeterL1n/RobustVideoMatting at 53d74c6, `train.py` and `train_loss.py`. |
+| `NFKMLXMODNet` | trainable, full | ZHKKKe/MODNet at 28165a4, `src/trainer.py`. Its data loader and augmentation are unpublished. |
+| `NFKMLXBiSeNetV2` | trainable, head-retarget | CoinCheung/BiSeNet at 12cd095 and c6d7405, `lib/models/bisenetv2.py` and `tools/train_amp.py`. |
+| `NFKMLXPose` | trainable, head-retarget | microsoft/human-pose-estimation.pytorch at 49f3f44, `lib/core/loss.py` and the COCO ResNet-50 config. |
+| `NFKMLXVitPose` | trainable, head-retarget | ViTAE-Transformer/ViTPose at c050ed2, its COCO configs and mmpose losses. |
 | `NFKMLXRetinaFace` | ships, full | biubug6/Pytorch_Retinaface at b984b4b, `train.py` and `multibox_loss.py`. |
 | `NFKMLXColorizer` | ships, full | richzhang/colorization `caffe` at a1642d6, `train/`; colorization-pytorch at 66a1cb2. |
 | `NFKMLXDDColor` | offline | piddnad/DDColor at 2adb63f, `options/train/train_ddcolor.yml`. |
@@ -434,13 +441,6 @@ Two readings are the weakest. The upscaler's source is a mirror whose commit cou
 because the original repository is gone. DC-AE's rests on DC-Gen leaving `forward_train`
 unimplemented; a later DC-Gen commit that implements it reopens the row.
 
-## Rows ruled on architecture, with the reference still unread
-
-These are `trainable` on the architecture and the entry's own prose. The level is settled and the
-reference's optimizer, rate, and loss weights are not, which item 3 and item 5 of the minimum shipped
-set both need: `NFKMLXU2Net`, `NFKMLXBiRefNet`, `NFKMLXRVM`, `NFKMLXMODNet`, `NFKMLXBiSeNetV2`,
-`NFKMLXPose`, `NFKMLXVitPose`.
-
 ## Corrections this triage found
 
 Ten entries stated something the code or the reference contradicts. Each was corrected in its class
@@ -477,6 +477,6 @@ Ordered by what a session gets per unit of effort, and grounded in what the tria
 3. **Reachability for the language decoders.** The dense Qwen, Qwen3.5 hybrid, and Gemma 3 decoders
    ship LoRA recipes at 4B and under. `NFKMLXGemma2Net` and the speech and vision-language decoders
    that are trainable at LoRA remain.
-4. **Parakeet's transducer loss.** The only genuinely new numerical work in the whole ledger.
-   `TDTLossPytorch` is pure PyTorch and portable, so it is a forward-probability recursion to write
-   rather than a blocked path.
+4. **Parakeet's duration term.** `NFKMLXNemotronASRObjective` ships the transducer's forward recursion.
+   The token-and-duration loss adds the duration logits to it. NeMo's `TDTLossPytorch` is pure PyTorch
+   and portable.

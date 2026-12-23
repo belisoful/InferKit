@@ -352,10 +352,12 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   (`train(false)` after load). The release ships `vocab.json` without `merges.txt`, so the shared
   release-tokenizer reader was generalized to extract the byte-level pair from `tokenizer.json` unless
   both files are present. **Customization is trainable at LoRA, with no recipe written yet.**
-  transformers' `GraniteSpeechForConditionalGeneration` computes a `labels=` loss, and the 2B decoder
-  is under the 4B float line. The shipped Whisper recipe already trains on `(mel, tokens)` pairs from a
+  ibm-granite/granite-speech-models' `fine_tuning_granite_speech.ipynb` at 19d8590 fine-tunes this
+  release: it trains the projector and the release's own LoRA on the target text, with the prompt
+  masked. The 2B decoder is under the 4B float line. The shipped Whisper recipe already trains on `(mel, tokens)` pairs from a
   closure, which is the labeled audio-and-transcript input this model needs. The release's own audio
-  LoRA adapter is folded in at load, so a recipe adapts on top of the merged weights. Weights: `ibm-granite/granite-speech-3.3-2b` (~6 GB;
+  LoRA adapter is folded in at load unless `loadWeights` takes `mergeAudioAdapter: false`, which leaves it
+  for a recipe to train. Weights: `ibm-granite/granite-speech-3.3-2b` (~6 GB;
   the 4-shard set the index names, plus `adapter_model.safetensors`). `IK_VAL_GRANITE_SPEECH`,
   `IK_PARITY_GRANITE_SPEECH_TINY` / `_REAL`, `IK_SHAPES_GRANITE_SPEECH` / `IK_CONFIG_GRANITE_SPEECH`,
   `IK_PARITY_GRANITE_SPEECH_FEATURES` / `IK_SPEECH_WAV`.
@@ -404,9 +406,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   with a merge rank, control tokens in `[0, numSpecial)`, regular tokens at `numSpecial + rank`, a
   tiktoken split regex, the byte-pair merge by lowest rank), token-exact against mistral-common. The
   transcription prompt is Voxtral's own: `<s> [INST] [BEGIN_AUDIO] [AUDIO]×N [/INST] lang:<code>
-  [TRANSCRIBE]`. **Customization is trainable at LoRA, with no recipe written yet.** The 3B decoder
-  over a frozen Whisper encoder is the shipped Whisper recipe with one more billion parameters, and
-  transformers' `VoxtralForConditionalGeneration` computes a `labels=` loss. Weights: `mistralai/Voxtral-Mini-3B-2507` (~9 GB; the 2-shard set plus `tekken.json`,
+  [TRANSCRIBE]`. **Customization is trainable at LoRA, with no recipe written yet.** The decoder
+  holds 4.0B parameters with its embedding table and separate head, over a frozen Whisper encoder.
+  transformers' `VoxtralForConditionalGeneration` computes a `labels=` loss; no published fine-tuning
+  script was found. Weights: `mistralai/Voxtral-Mini-3B-2507` (~9 GB; the 2-shard set plus `tekken.json`,
   `preprocessor_config.json`). `IK_VAL_VOXTRAL`, `IK_PARITY_VOXTRAL_TINY` / `_REAL`, `IK_SHAPES_VOXTRAL` /
   `IK_CONFIG_VOXTRAL`.
   **At bf16**, the backend's default, every Whisper-encoder and decoder piece matches transformers'
@@ -498,8 +501,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   random overlapping transcripts, 40 of them in `NFKMLXCanaryChunkingTests.testChunkTranscriptsMergeAsTheReferenceMergesThem`,
   and the chunk sizes and ranges match at eight lengths. `testALongRecordingDecodesEachChunkAndMergesTheirIds`
   runs a 45 s recording through the tiny net. **Customization is trainable at LoRA, with no recipe
-  written yet.** NeMo publishes `transf_loss` with a prompt loss mask, and a 1B encoder-decoder trains
-  on `(audio, transcript)` pairs the way the shipped Whisper recipe does. The release directory holds
+  written yet.** NeMo publishes `transf_loss`; its prompt loss mask is off by default and unset in the
+  release's config. NVIDIA trains the whole model, so LoRA is this package's choice. A 1B encoder-decoder
+  trains on `(audio, transcript)` pairs the way the shipped Whisper recipe does. The release directory holds
   `tokenizer.json` and either the `canary-1b-v2.nemo` archive the repository serves, read in place through
   `NFKMLXNemoArchive` (Parakeet's reader), or the unpacked `model_weights.ckpt`
   (`NFKMLXCanary.releaseCheckpoint(inDirectory:)`), so the registry name loads the download as served;

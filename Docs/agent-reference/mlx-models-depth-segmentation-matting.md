@@ -583,9 +583,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   not three ×2 shuffles (the channel interleaving differs), so `NFKBiSeNetPixelShuffle` implements
   PyTorch's `c·r² + i·r + j` order directly and a test asserts it. The four `aux*` heads supervise
   training only and are neither built nor loaded — they hold the largest tensors in the file.
-  Customization is a head retarget with no recipe yet: the repository's training code at 6b4b67a
-  trains the interpolating heads, not the release's pixel-shuffle ones, so a recipe pins the older
-  heads' training code first.
+  Customization is a head retarget with no recipe yet. The repository's training code at 6b4b67a
+  trains the interpolating heads. The release's pixel-shuffle heads and their training code are the same
+  repository's at 12cd095 through c6d7405, which a recipe follows.
 
 - `NFKMLXMatteOperations`, `NFKMLXMatteRefiner` (`@objc`), `NFKMLXMatteTemporalBlender` (`@objc`):
   model-agnostic matte finishing, in `NFKMLXMatteOperations.swift` and `NFKMLXMatteRefiner.swift`. The
