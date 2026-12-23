@@ -506,7 +506,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   trains on `(audio, transcript)` pairs the way the shipped Whisper recipe does. The release directory holds
   `tokenizer.json` and either the `canary-1b-v2.nemo` archive the repository serves, read in place through
   `NFKMLXNemoArchive` (Parakeet's reader), or the unpacked `model_weights.ckpt`
-  (`NFKMLXCanary.releaseCheckpoint(inDirectory:)`), so the registry name loads the download as served;
+  (`NFKMLXCanary.releaseCheckpoint(inDirectory:)`), so the registry name loads the download as served.
+  `NFKMLXCanary.save(_:toDirectoryURL:release:)` writes a trained network as a directory the same factory
+  loads. Its `model_weights.safetensors` also holds the mel window and filterbank, which are not
+  parameters, and it is read ahead of a `.ckpt` or an archive. `NFKMLXParakeet.save` does the same with the
+  release's piece table. The release is
   `nvidia/canary-1b-v2` (~6 GB `.nemo`), the `nemo` oracle env. `IK_VAL_CANARY`, `IK_PARITY_CANARY`.
 - `NFKMLXWav2Vec2` / `NFKMLXWav2Vec2Net` / `NFKMLXWav2Vec2Backend` (`@objc`) — **Wav2Vec2 and HuBERT**
   (transformers `Wav2Vec2Model` / `HubertModel` and their `…ForCTC` heads, Meta, Apache-2.0), the

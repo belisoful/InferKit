@@ -36,6 +36,28 @@ public enum NFKMLXSafetensors {
     /// kilobytes, which is the whole point: a caller that means to map the file needs the layout
     /// without paying for the contents.
     public static func entries(inFile url: URL) throws -> [String: NFKMLXSafetensorsEntry] {
+        let (json, base) = try header(inFile: url)
+        var entries = [String: NFKMLXSafetensorsEntry]()
+        for (name, value) in json where name != "__metadata__" {
+            guard let fields = value as? [String: Any],
+                  let dtype = fields["dtype"] as? String,
+                  let shape = fields["shape"] as? [Int],
+                  let offsets = fields["data_offsets"] as? [Int], offsets.count == 2 else {
+                continue
+            }
+            entries[name] = NFKMLXSafetensorsEntry(dtype: dtype, shape: shape,
+                                                   start: base + offsets[0], end: base + offsets[1])
+        }
+        return entries
+    }
+
+    /// The metadata a file's header records, empty when it records none.
+    static func metadata(inFile url: URL) throws -> [String: String] {
+        try header(inFile: url).json["__metadata__"] as? [String: String] ?? [:]
+    }
+
+    /// The header's JSON and the offset its tensors' bytes start at.
+    private static func header(inFile url: URL) throws -> (json: [String: Any], base: Int) {
         NFKMLXFileReads.note(url)
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -54,19 +76,7 @@ public enum NFKMLXSafetensors {
             throw NFKMLXError.unsupportedConfiguration(
                 "\(url.lastPathComponent) has no readable safetensors header")
         }
-        let base = 8 + Int(headerLength)
-        var entries = [String: NFKMLXSafetensorsEntry]()
-        for (name, value) in json where name != "__metadata__" {
-            guard let fields = value as? [String: Any],
-                  let dtype = fields["dtype"] as? String,
-                  let shape = fields["shape"] as? [Int],
-                  let offsets = fields["data_offsets"] as? [Int], offsets.count == 2 else {
-                continue
-            }
-            entries[name] = NFKMLXSafetensorsEntry(dtype: dtype, shape: shape,
-                                                   start: base + offsets[0], end: base + offsets[1])
-        }
-        return entries
+        return (json, 8 + Int(headerLength))
     }
 }
 

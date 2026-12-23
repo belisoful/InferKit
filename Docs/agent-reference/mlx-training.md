@@ -446,7 +446,9 @@ counts below are the ledger's, over its 186 rows.
     reads through `loadCheckpoint`, and every transpose in a loader is gated on the flag — including
     the branches keyed on a name rather than a rank (LaMa's `up.`, Demucs's and Conv-TasNet's 3-D
     transposed convolutions). An ungated loader double-transposes a fine-tuned file and loads silently
-    wrong weights: `NFKMLXCheckpointRoundTripTests` saves and reloads through each model's own loader,
+    wrong weights. The readers in `NFKMLXReleaseWeights` return arrays without the flag, so a loader over a
+    release directory that transposes asks `NFKMLXReleaseWeights.needsConvTranspose(inDirectory:)` first.
+    `NFKMLXCheckpointRoundTripTests` saves and reloads through each model's own loader,
     and removing one gate makes it fail with a transposed shape rather than a bad number.
   - **A frozen normalization stays in evaluation mode; a frozen dropout drops.** `train(true)` sets the
     flag on every module in the tree and freezing does not touch it, so a frozen `BatchNorm` normalizes

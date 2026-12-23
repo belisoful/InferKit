@@ -360,10 +360,12 @@ extension NFKMLXSANATransformerNet {
 
     /// Loads a diffusers `transformer/` directory (one file or a shard index). The module keys are
     /// diffusers' own names; the patch convolution moves from `[out, in, kH, kW]` to MLX's
-    /// `[out, kH, kW, in]`. Introduced in InferKit 0.4.0.
+    /// `[out, kH, kW, in]`, except in weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote. Introduced
+    /// in InferKit 0.4.0.
     public static func loadWeights(into net: NFKMLXSANATransformerNet, fromDirectory directory: URL) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory).map { key, value in
-            (key, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+            (key, transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
         try NFKMLXWeights.apply(arrays, to: net)
     }

@@ -193,17 +193,19 @@ public final class NFKMLXVoxtral: NSObject {
     }
 
     /// Loads a released Voxtral-Mini decoder from its directory. The audio encoder's Conv1d weights are
-    /// transposed to channels-last; a tied release ships no `lm_head`.
+    /// transposed to channels-last, except in weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote; a tied
+    /// release ships no `lm_head`.
     public static func loadWeights(into net: NFKMLXVoxtralNet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .checkpoint) throws {
         let tied = net.languageModel.lmHead == nil
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let read = try NFKMLXReleaseWeights.materializedArrays(
             inDirectory: directory, precision: precision == .float32 ? .checkpoint : precision, remap: { key in
             if tied && key.hasPrefix("language_model.lm_head.") { return nil }
             return remap(key)
         })
         let merged = read.map { name, value -> (String, MLXArray) in
-            var array = value.ndim == 3 && name.hasSuffix(".weight") ? value.transposed(0, 2, 1) : value
+            var array = transposes && value.ndim == 3 && name.hasSuffix(".weight") ? value.transposed(0, 2, 1) : value
             if precision == .float32 && widensAtFloat32(name, array) {
                 array = array.asType(.float32)
                 eval(array)

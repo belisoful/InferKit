@@ -338,8 +338,13 @@ public enum NFKMLXWeights {
             }
             quantization = Quantization(bits: parts[0], groupSize: parts[1], mode: mode)
         }
-        return Checkpoint(arrays: arrays, needsConvTranspose: metadata[layoutKey] != mlxLayout,
+        return Checkpoint(arrays: arrays, needsConvTranspose: needsConvTranspose(metadata: metadata),
                           quantization: quantization)
+    }
+
+    /// Whether a file with this safetensors metadata stores its convolution weights in PyTorch's layout.
+    static func needsConvTranspose(metadata: [String: String]) -> Bool {
+        metadata[layoutKey] != mlxLayout
     }
 
     /// Reads a checkpoint as ``loadCheckpoint(url:)`` does and evaluates the arrays `reading` keeps, in

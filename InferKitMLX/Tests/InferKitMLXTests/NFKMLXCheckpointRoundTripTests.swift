@@ -181,4 +181,133 @@ final class NFKMLXCheckpointRoundTripTests: XCTestCase {
             try NFKMLXMusic3.loadConditionWeights(into: net as! NFKMusic3ConditionEncoderNet, from: url)
         }
     }
+
+    // MARK: Models that load a release directory
+
+    private func temporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("round-trip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func assertSameParameters(_ source: Module, _ reloaded: Module,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        let after = Dictionary(uniqueKeysWithValues: reloaded.parameters().flattened())
+        let before = source.parameters().flattened()
+        XCTAssertEqual(before.count, after.count, file: file, line: line)
+        for (key, original) in before {
+            XCTAssertTrue(after[key].map { $0.shape == original.shape && ($0 .== original).all().item(Bool.self) } ?? false,
+                          "\(key) reloads exactly", file: file, line: line)
+        }
+    }
+
+    /// `net`'s parameters as a PyTorch release stores them, with each 3-D `.weight` as `[out, in, kernel]`.
+    private func releaseArrays(of net: Module) -> [String: MLXArray] {
+        Dictionary(uniqueKeysWithValues: net.parameters().flattened().map { key, value in
+            (key, value.ndim == 3 && key.hasSuffix(".weight") ? value.transposed(0, 2, 1) : value)
+        })
+    }
+
+    private func voxtralNet() -> NFKMLXVoxtralNet {
+        let text = NFKMLXGraniteTextConfiguration(
+            hiddenSize: 64, layerCount: 1, headCount: 4, keyValueHeadCount: 2, headDimensions: 16,
+            intermediateSize: 128, vocabularySize: 40, ropeTheta: 10_000, rmsEpsilon: 1e-5,
+            embeddingMultiplier: 1, residualMultiplier: 1, attentionMultiplier: 0.25, logitsScaling: 1,
+            tiesWordEmbeddings: false)
+        return NFKMLXVoxtral.makeNet(NFKMLXVoxtralConfiguration(
+            audioMels: 32, audioState: 64, audioHeads: 4, audioLayers: 1, projectorInputSize: 256,
+            audioTokenId: 39, text: text))
+    }
+
+    func testHFTTransformerRoundTripsThroughItsOwnLoader() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXHFTTransformerConfiguration(hidden: 32, feedForward: 32, layers: 1)
+        try assertRoundTrips(NFKMLXHFTTransformer.makeNet(configuration),
+                             into: NFKMLXHFTTransformer.makeNet(configuration)) { net, url in
+            try NFKMLXHFTTransformer.loadWeights(into: net as! NFKMLXHFTTransformerNet, from: url)
+        }
+    }
+
+    func testSANARoundTripsThroughItsDirectoryLoader() throws {
+        try requireMLXRuntime()
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = NFKMLXSANATransformerNet(.tiny), reloaded = NFKMLXSANATransformerNet(.tiny)
+        try NFKMLXWeights.save(source, to: directory.appendingPathComponent("diffusion_pytorch_model.safetensors"))
+        try NFKMLXSANATransformerNet.loadWeights(into: reloaded, fromDirectory: directory)
+        assertSameParameters(source, reloaded)
+    }
+
+    func testVoxtralLoadsASavedDirectoryAndARelease() throws {
+        try requireMLXRuntime()
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let weights = directory.appendingPathComponent("model.safetensors")
+        let source = voxtralNet()
+
+        try NFKMLXWeights.save(source, to: weights)
+        let reloaded = voxtralNet()
+        try NFKMLXVoxtral.loadWeights(into: reloaded, fromDirectory: directory)
+        assertSameParameters(source, reloaded)
+
+        try MLX.save(arrays: releaseArrays(of: source), url: weights)
+        let released = voxtralNet()
+        try NFKMLXVoxtral.loadWeights(into: released, fromDirectory: directory)
+        assertSameParameters(source, released)
+    }
+
+    func testShardsInDifferentLayoutsAreRefused() throws {
+        try requireMLXRuntime()
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try NFKMLXWeights.save(Linear(2, 2), to: directory.appendingPathComponent("a.safetensors"))
+        try MLX.save(arrays: ["other": MLXArray.ones([2])], url: directory.appendingPathComponent("b.safetensors"))
+        try Data(#"{"weight_map": {"weight": "a.safetensors", "other": "b.safetensors"}}"#.utf8)
+            .write(to: directory.appendingPathComponent("model.safetensors.index.json"))
+        XCTAssertThrowsError(try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory))
+    }
+
+    // MARK: NeMo releases
+
+    func testCanaryLoadsTheDirectoryItSaves() throws {
+        try requireMLXRuntime()
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let release = root.appendingPathComponent("release"), saved = root.appendingPathComponent("saved")
+        try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: release.appendingPathComponent("tokenizer.json"))
+        let source = NFKMLXCanaryNet(.tiny)
+        source.frontEnd.load(window: source.frontEnd.window * 0.5)
+        source.frontEnd.load(filterbank: source.frontEnd.filterbank * 2)
+
+        XCTAssertThrowsError(try NFKMLXCanary.save(source, toDirectoryURL: release, release: release))
+        try NFKMLXCanary.save(source, toDirectoryURL: saved, release: release)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved.appendingPathComponent("tokenizer.json").path))
+        let reloaded = NFKMLXCanaryNet(.tiny)
+        try NFKMLXCanary.loadWeights(into: reloaded, checkpoint: try NFKMLXCanary.releaseCheckpoint(inDirectory: saved))
+        assertSameParameters(source, reloaded)
+        XCTAssertTrue((reloaded.frontEnd.window .== source.frontEnd.window).all().item(Bool.self))
+        XCTAssertTrue((reloaded.frontEnd.filterbank .== source.frontEnd.filterbank).all().item(Bool.self))
+    }
+
+    func testParakeetLoadsTheDirectoryItSaves() throws {
+        try requireMLXRuntime()
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let release = root.appendingPathComponent("release"), saved = root.appendingPathComponent("saved")
+        try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
+        let source = NFKMLXParakeetNet(.tiny)
+        source.frontEnd.load(window: source.frontEnd.window * 0.5)
+
+        XCTAssertThrowsError(try NFKMLXParakeet.save(source, toDirectoryURL: saved, release: release),
+                             "a release without a piece table cannot decode")
+        let table = Data("a\t0\nb\t-1\n".utf8)
+        try table.write(to: release.appendingPathComponent("0123_tokenizer.vocab"))
+        try NFKMLXParakeet.save(source, toDirectoryURL: saved, release: release)
+        XCTAssertEqual(try Data(contentsOf: saved.appendingPathComponent("model_tokenizer.vocab")), table)
+        let reloaded = NFKMLXParakeetNet(.tiny)
+        try NFKMLXParakeet.loadWeights(into: reloaded, checkpoint: try NFKMLXParakeet.releaseCheckpoint(inDirectory: saved))
+        assertSameParameters(source, reloaded)
+        XCTAssertTrue((reloaded.frontEnd.window .== source.frontEnd.window).all().item(Bool.self))
+    }
 }

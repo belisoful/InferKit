@@ -474,6 +474,14 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Fine-tuned Voxtral, SANA, hFT-Transformer, Canary, and Parakeet networks reload
+
+- The Voxtral, SANA transformer, and hFT-Transformer loaders read the layout
+  `NFKMLXWeights.save` records. They transposed a saved file's convolutions a second time.
+- `NFKMLXCanary.save(_:toDirectoryURL:release:)` and `NFKMLXParakeet.save(_:toDirectoryURL:release:)` write a
+  network, its mel window and filterbank, and the release's tokenizer as a directory that
+  `backend(directoryURL:)` loads.
+
 #### The catalog flags a conversion only where one is needed
 
 - 79 catalog sources no longer state `requiresConversion`, so `NFKHFHub` downloads them. InferKit reads

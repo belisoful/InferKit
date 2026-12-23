@@ -643,7 +643,8 @@ public final class NFKMLXParakeetBackend: NSObject, NFKInferenceBackend {
 extension NFKMLXParakeet {
     /// Builds the recognizer from an UNPACKED `.nemo` release directory (`tar -xf parakeet-tdt-0.6b-v3.nemo`):
     /// `model_weights.ckpt` loads through the native checkpoint reader and the `*_tokenizer.vocab` piece
-    /// table decodes the ids. Blocking on the load; run off the render thread.
+    /// table decodes the ids. A directory ``save(_:toDirectoryURL:release:)`` wrote loads the same way.
+    /// Blocking on the load; run off the render thread.
     ///
     /// The piece table also SIZES the model: the English v2 ships 1024 pieces and the multilingual v3
     /// ships 8192, and every other dimension is shared, so the release states its own geometry and both
@@ -653,8 +654,39 @@ extension NFKMLXParakeet {
         let vocabURL = try FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)
             .first { $0.lastPathComponent.hasSuffix("_tokenizer.vocab") }
         let vocabulary = try vocabURL.map { try NFKMLXParakeetVocabulary(vocabURL: $0) }
-        return try backend(vocabulary: vocabulary, checkpoint: try NFKMLXWeights.materializedCheckpoint(
-            url: directoryURL.appendingPathComponent("model_weights.ckpt")))
+        return try backend(vocabulary: vocabulary, checkpoint: try releaseCheckpoint(inDirectory: directoryURL))
+    }
+
+    /// The checkpoint a directory holds: the weights ``save(_:toDirectoryURL:release:)`` wrote, else the
+    /// unpacked `model_weights.ckpt`.
+    static func releaseCheckpoint(inDirectory directoryURL: URL) throws -> NFKMLXWeights.Checkpoint {
+        let saved = directoryURL.appendingPathComponent(NFKMLXNemoSave.weightsFile)
+        return try NFKMLXWeights.materializedCheckpoint(
+            url: FileManager.default.fileExists(atPath: saved.path)
+                ? saved : directoryURL.appendingPathComponent("model_weights.ckpt"))
+    }
+
+    /// Writes a trained network as a directory ``backend(directoryURL:)`` loads: its weights, the front end's
+    /// window and filterbank, and the piece table of `release`, the unpacked directory or `.nemo` archive the
+    /// network came from.
+    ///
+    /// - Throws: `NFKMLXError.checkpointNotWritable` for a network that still holds adapters, which
+    ///   `NFKMLXLoRA.merge(into:)` folds in, for a release without a `*_tokenizer.vocab`, and for a directory
+    ///   that is `release` itself.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public static func save(_ net: NFKMLXParakeetNet, toDirectoryURL directory: URL, release: URL) throws {
+        var isDirectory: ObjCBool = false
+        _ = FileManager.default.fileExists(atPath: release.path, isDirectory: &isDirectory)
+        let table = isDirectory.boolValue
+            ? try FileManager.default.contentsOfDirectory(at: release, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.hasSuffix("_tokenizer.vocab") }.map { try Data(contentsOf: $0) }
+            : try NFKMLXNemoArchive(url: release).member(suffix: "_tokenizer.vocab")
+        guard let table else {
+            throw NFKMLXError.checkpointNotWritable("\(release.lastPathComponent) holds no *_tokenizer.vocab piece table")
+        }
+        try NFKMLXNemoSave.write(net, frontEnd: net.frontEnd, toDirectoryURL: directory, release: release,
+                                 tokenizer: table, named: "model_tokenizer.vocab")
     }
 
     static func backend(vocabulary: NFKMLXParakeetVocabulary?,
@@ -722,6 +754,34 @@ extension NFKMLXParakeet {
         let net = NFKMLXParakeetNet(configuration)
         net.train(false)
         return NFKMLXParakeetBackend(net: net, vocabulary: nil, identifier: modelName)
+    }
+}
+
+// MARK: - A trained network's directory
+
+/// The directory a trained Parakeet or Canary network is written as.
+enum NFKMLXNemoSave {
+    /// The saved weights' file. A NeMo repository serves none by this name, and Canary's serves a
+    /// `model.safetensors` under names its loader does not read.
+    static let weightsFile = "model_weights.safetensors"
+
+    /// Writes `net` with the front end's window and filterbank, which are not parameters, under the names the
+    /// release stores them by, and `tokenizer` beside it.
+    static func write(_ net: Module, frontEnd: NFKParakeetFrontEnd, toDirectoryURL directory: URL, release: URL,
+                      tokenizer: Data, named tokenizerFile: String) throws {
+        guard !net.leafModules().flattened().contains(where: { $0.1 is NFKMLXLoRAAdapter }) else {
+            throw NFKMLXError.checkpointNotWritable(
+                "the network still holds LoRA adapters; NFKMLXLoRA.merge(into:) folds them into its weights first")
+        }
+        guard directory.resolvingSymlinksInPath().standardizedFileURL.path
+            != release.resolvingSymlinksInPath().standardizedFileURL.path else {
+            throw NFKMLXError.checkpointNotWritable("\(directory.lastPathComponent) is the release itself; name another directory")
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try NFKMLXWeights.save(net, extraArrays: ["preprocessor.featurizer.window": frontEnd.window,
+                                                  "preprocessor.featurizer.fb": frontEnd.filterbank],
+                               to: directory.appendingPathComponent(weightsFile))
+        try tokenizer.write(to: directory.appendingPathComponent(tokenizerFile), options: .atomic)
     }
 }
 

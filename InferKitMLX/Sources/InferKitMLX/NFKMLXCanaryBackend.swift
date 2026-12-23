@@ -113,8 +113,8 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
 
 extension NFKMLXCanary {
     /// Builds the recognizer from a release directory holding `tokenizer.json` and the weights: either
-    /// the `canary-1b-v2.nemo` archive the repository serves, read in place, or the unpacked
-    /// `model_weights.ckpt`. Blocking on the load; run off the render thread.
+    /// the `canary-1b-v2.nemo` archive the repository serves, read in place, the unpacked
+    /// `model_weights.ckpt`, or the file ``save(_:toDirectoryURL:release:)`` writes. Blocking on the load; run off the render thread.
     @objc(backendWithDirectoryURL:error:)
     public static func backend(directoryURL: URL) throws -> any NFKInferenceBackend {
         let tokenizer = try NFKMLXCanaryTokenizer(tokenizerURL: directoryURL.appendingPathComponent("tokenizer.json"))
@@ -123,10 +123,14 @@ extension NFKMLXCanary {
         return NFKMLXCanaryBackend(net: net, tokenizer: tokenizer, identifier: modelName)
     }
 
-    /// The release checkpoint a directory holds: the unpacked `model_weights.ckpt` where the directory has
-    /// one, else `model_weights.ckpt` inside the directory's `.nemo` archive. The archive also carries
+    /// The checkpoint a directory holds: the weights ``save(_:toDirectoryURL:release:)`` wrote, else the
+    /// unpacked `model_weights.ckpt` where the directory has one, else `model_weights.ckpt` inside the directory's `.nemo` archive. The archive also carries
     /// `timestamps_asr_model_weights.ckpt`, which this model does not read.
     static func releaseCheckpoint(inDirectory directoryURL: URL) throws -> NFKMLXWeights.Checkpoint {
+        let saved = directoryURL.appendingPathComponent(NFKMLXNemoSave.weightsFile)
+        if FileManager.default.fileExists(atPath: saved.path) {
+            return try NFKMLXWeights.materializedCheckpoint(url: saved)
+        }
         let unpacked = directoryURL.appendingPathComponent("model_weights.ckpt")
         if FileManager.default.fileExists(atPath: unpacked.path) {
             return try NFKMLXWeights.materializedCheckpoint(url: unpacked)
@@ -137,6 +141,19 @@ extension NFKMLXCanary {
                 "\(directoryURL.lastPathComponent) holds neither model_weights.ckpt nor \(weightFiles[0])")
         }
         return try NFKMLXNemoArchive(url: archiveURL).checkpoint(named: "model_weights.ckpt")
+    }
+
+    /// Writes a trained network as a directory ``backend(directoryURL:)`` loads: its weights, the front end's
+    /// window and filterbank, and the `tokenizer.json` of `release`, the directory the network came from.
+    ///
+    /// - Throws: `NFKMLXError.checkpointNotWritable` for a network that still holds adapters, which
+    ///   `NFKMLXLoRA.merge(into:)` folds in, and for a directory that is `release` itself.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public static func save(_ net: NFKMLXCanaryNet, toDirectoryURL directory: URL, release: URL) throws {
+        let tokenizer = try Data(contentsOf: release.appendingPathComponent("tokenizer.json"))
+        try NFKMLXNemoSave.write(net, frontEnd: net.frontEnd, toDirectoryURL: directory, release: release,
+                                 tokenizer: tokenizer, named: "tokenizer.json")
     }
 
     // The repo's `model.safetensors` carries transformers names this loader does not read, so the

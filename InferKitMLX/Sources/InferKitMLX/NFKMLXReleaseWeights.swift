@@ -164,6 +164,22 @@ enum NFKMLXReleaseWeights {
         return merged
     }
 
+    /// Whether a release's convolution weights are in PyTorch's layout and need the model's transpose:
+    /// false for a directory whose weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote. The readers
+    /// above return arrays alone, so a loader that transposes asks here first. Only headers are read.
+    ///
+    /// - Throws: `NFKMLXError.malformedCheckpoint` for shards that record different layouts.
+    static func needsConvTranspose(inDirectory directory: URL) throws -> Bool {
+        let layouts = Set(try files(inDirectory: directory).map {
+            NFKMLXWeights.needsConvTranspose(metadata: try NFKMLXSafetensors.metadata(inFile: $0))
+        })
+        guard layouts.count < 2 else {
+            throw NFKMLXError.malformedCheckpoint(
+                "\(directory.lastPathComponent) mixes shards in the module's layout with shards in PyTorch's")
+        }
+        return layouts.first ?? true
+    }
+
     /// The bytes a release's weight files occupy on disk, which is what they occupy resident once
     /// materialized at the stored element type.
     static func weightBytes(inDirectory directory: URL) throws -> Int {

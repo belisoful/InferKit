@@ -757,7 +757,8 @@ public final class NFKMLXHFTTransformer: NSObject {
         NFKMLXModelRegistry.register(name: modelName) { weightsURL in try backend(weightsURL: weightsURL) }
     }
 
-    /// Loads a converted checkpoint, transposing the stem's convolution into MLX's layout.
+    /// Loads a converted checkpoint, transposing the stem's convolution into MLX's layout, or a file
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote, whose convolution is already there.
     ///
     /// The converter already shortens the reference's `encoder_spec2midi.*` / `decoder_spec2midi.*`
     /// names, so nothing else is remapped here.
@@ -765,7 +766,7 @@ public final class NFKMLXHFTTransformer: NSObject {
         let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
         var mapped = [(String, MLXArray)]()
         for (key, value) in checkpoint.arrays {
-            mapped.append((key, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value))
+            mapped.append((key, checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value))
         }
         try NFKMLXWeights.apply(mapped, to: net)
     }
