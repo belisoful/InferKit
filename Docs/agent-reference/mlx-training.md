@@ -338,10 +338,10 @@ counts below are the ledger's, over its 186 rows.
 | Outcome | Rows |
 | --- | --- |
 | `ships` | 86 |
-| `trainable`, no recipe yet | 39 |
+| `trainable`, no recipe yet | 37 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
-| `untrainable` | 19 |
+| `untrainable` | 21 |
 | Shared infrastructure, no objective of its own | 1 |
 
 **Gaps against this rule.** These are package-level rather than per-model:

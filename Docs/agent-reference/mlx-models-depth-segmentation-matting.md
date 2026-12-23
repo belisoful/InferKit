@@ -200,6 +200,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   global attention at 5/11/17/23; `.vitH`: 1280 wide, 32 blocks, global at 7/15/23/31): encoder
   0.99999799 / 0.99999669, binary mask agreement 1.0 on both. SAM 2 is `NFKMLXSAM2` below.
   Segment + round-trip tested under xcodebuild.
+  **Untrainable here** (ruled 2026-12-23): facebookresearch/segment-anything at dca509f carries inference and
+  export code only, with no loss and no training script. SAM 2's recipe trains the same two-way decoder at a
+  published objective.
   `NFKMLXSAM2` ports SAM 2's Hiera image encoder, at reference parity against facebookresearch's own
   sources (finest FPN level 0.9999999999986, second 0.9999999999918, vision features 0.9999999999939),
   every parameter covered on the first triage run. Hiera is hierarchical where SAM's ViT is flat: four

@@ -26,6 +26,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   Support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)): the parity, raw
   checkpoint, and real-clip tests skip by default, and `IK_TEST_RETIRED=1` runs them. RIFE v4 covers the
   frame backend, the clip backend, and the video file path on its released weights.
+  **Untrainable here** (ruled 2026-12-23): hzwer/ECCV2022-RIFE at 5d8adbd trains the paper's network
+  (`model/IFNet.py`, `train.py`) and names HDv3 only in its inference scripts. The training archives
+  hzwer/Practical-RIFE links are v4.12's and v4.15's. RIFE v4's recipe is the training path for frame
+  interpolation.
 - `NFKMLXRIFEv4` (`@objc`) — the third IFNet generation, a separate architecture from HDv3. Reference
   parity on the released `rife-flownet-4.13.2` weights (interpolated cosine 0.9999999999995, mean
   |difference| 2.3e-7). Four blocks instead of three (widths 192/128/96/64), a learned frame `encode`

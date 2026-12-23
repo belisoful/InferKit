@@ -74,10 +74,10 @@ round trip keep running. A training test that loads a retired release's weights 
 | Outcome | Rows |
 | --- | --- |
 | `ships` | 86 |
-| `trainable`, no recipe yet | 39 |
+| `trainable`, no recipe yet | 37 |
 | `offline` | 41 |
 | `uncertain` | 0 |
-| `untrainable` | 19 |
+| `untrainable` | 21 |
 | Shared infrastructure, no objective of its own | 1 |
 | Total rows | 186 |
 
@@ -88,7 +88,7 @@ The model entries become 186 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Eighty-six rows ship a recipe and 39 models are trainable with none written. That is the size of
+Eighty-six rows ship a recipe and 37 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -109,7 +109,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXSAM2` | ships | head-retarget | public | The reference's `MultiStepMultiMasksAndIous`, trunk and memory path frozen. |
 | `NFKMLXSAM3` | ships | head-retarget | public | `odinw_text_only_train.yaml`'s matcher and losses. A full fine-tune is offline at 3.44 GB. |
 | `NFKMLXSegFormer` | ships | head-retarget | public | Shipped end to end: mmseg's cross entropy, measured by `run_reference.py segformer_loss`. |
-| `NFKMLXSAM` | trainable | head-retarget | internal | No SAM 1 training source is vendored. The shipped SAM 2 objective covers the same two-way decoder. |
+| `NFKMLXSAM` | untrainable | — | internal | facebookresearch/segment-anything at dca509f carries inference and export code only, with no loss and no training script. `NFKMLXSAM2`'s recipe trains the same two-way decoder at a published objective. The release is at support level 3. |
 | `NFKMLXU2Net` | trainable | full | internal | 44M parameters, BCE over the side maps. `xuebinqin/U-2-Net`'s training script pins the optimizer. Both releases are at support level 3 (`u2net`, `u2netp`): their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
 | `NFKMLXISNet` | trainable | full | internal | The vendored `isnet.py` itself ships `muti_loss_fusion` and its `ISNetGTEncoder` teacher. Read on disk. |
 | `NFKMLXBiRefNet` | trainable | head-retarget | internal | The decoder trains with Swin-v1-L frozen. `ZhengPeng7/BiRefNet` pins the terms. The loader drops the release's multi-scale and gradient heads (`conv_ms_spvn*`, `gdt_convs_pred*`), which the reference's loss reads; a recipe builds and loads them first. |
@@ -165,7 +165,7 @@ Demucs, and HT Demucs ship.
 | --- | --- | --- | --- | --- |
 | `NFKMLXVJEPA2` | ships | probe | public | `evals/video_classification_frozen` freezes the encoder and trains the attentive pooler and classifier. |
 | `NFKMLXCosmosTokenizer` | ships | full | public | cosmos-predict1's post-training objective, with `.everything` and `.decoder` policies. |
-| `NFKMLXRIFE` | trainable | full | internal | The reference distills through the `block_tea` teacher the entry records as dropped at load. The release is at support level 3 (`rife`): its released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
+| `NFKMLXRIFE` | untrainable | — | internal | hzwer/ECCV2022-RIFE at 5d8adbd trains the paper's network and names HDv3 only in its inference scripts, with no HDv3 network or trainer. `NFKMLXRIFEv4`'s recipe covers frame interpolation. The release is at support level 3 (`rife`): its released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
 | `NFKMLXRAFT` | trainable | full | internal | 5.3M parameters. The sequence loss needs ground-truth flow, and the correlation volume bounds the crop size. |
 | `NFKMLXVideoSR` | trainable | full | internal | BasicVSR's mmediting configuration supplies the loss and the reduced SPyNet rate. Memory scales with clip length. |
 | `NFKMLXWanAnimate` | ships | LoRA | public | DiffSynth-Studio's Animate 2 recipe: LoRA on the blocks' self-attention query, key, and value, both passes in one forward with the reference image's latent noised in the loss, its sampler and AdamW, over a float or packed base (QLoRA); objective and gradients held to DiffSynth's own model (`wan_animate_lora_diffsynth`, its flex attention evaluated densely). The adapters save in DiffSynth's layout and load through `NFKMLXWanLoRA`. Each block's reference and generation passes are recomputed in the backward as the recipe's `--use_gradient_checkpointing` does: at the release's geometry over a 13-frame 640 × 352 clip a recomputed block adds 1.258 GB to a step and a plain one 15.825 GB; the 40-block release's step is unmeasured. |
