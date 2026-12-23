@@ -365,6 +365,24 @@ final class NFKMLXSaveDirectoryTests: XCTestCase {
                          "a directory inside the release holds its own folders")
     }
 
+    func testAWrittenFolderThatIsTheReleaseIsRefused() throws {
+        let root = try scratch()
+        let manager = FileManager.default
+        let source = root.appendingPathComponent("transformer")
+        try manager.createDirectory(at: source.appendingPathComponent("language_model"), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: source.appendingPathComponent("config.json"))
+        let before = try listing(root)
+
+        assertNotWritable(try NFKMLXSaveDirectory.requireFoldersApart(of: ["transformer/model.safetensors"], in: root,
+                                                                      from: source))
+        assertNotWritable(try NFKMLXSaveDirectory.requireFoldersApart(of: ["transformer/language_model/model.safetensors"],
+                                                                      in: root, from: source))
+        XCTAssertNoThrow(try NFKMLXSaveDirectory.requireFoldersApart(of: ["language_model/model.safetensors"], in: root,
+                                                                     from: source))
+        assertNotWritable(try NFKMLXMusic3.quantizeRelease(at: source, to: root))
+        XCTAssertEqual(try listing(root), before)
+    }
+
     func testAMusicQuantizationIntoAFolderLinkedIntoItsSourceIsRefusedBeforeAnythingIsRead() throws {
         let root = try scratch()
         let manager = FileManager.default

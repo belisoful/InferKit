@@ -223,7 +223,8 @@ extension NFKMLXMusic3 {
     /// main thread.
     ///
     /// - Throws: `NFKMLXError.checkpointNotWritable`, before anything is read, for a `destination` that is
-    ///   `source` itself or that holds a link into `source` where the quantized weights are written.
+    ///   `source` itself, or where a folder the quantized weights are written to is a link into `source` or is
+    ///   `source`.
     ///
     /// Introduced in InferKit 0.2.0.
     public static func quantizeRelease(at source: URL, to destination: URL,

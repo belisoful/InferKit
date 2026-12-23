@@ -52,17 +52,20 @@ enum NFKMLXSaveDirectory {
     }
 
     /// - Throws: `NFKMLXError.checkpointNotWritable` when the folder of one of `files`, paths under
-    ///   `directory` that the caller writes, is reached through a symbolic link that leads into `release`. A
-    ///   file written there would take the place of the release's own.
+    ///   `directory` that the caller writes, is the release or lies in it: reached through a symbolic link, or
+    ///   because `directory` holds the release. A file written there would land among the release's own. A
+    ///   `directory` inside the release holds its own folders, which pass.
     static func requireFoldersApart(of files: [String], in directory: URL, from release: URL) throws {
         let root = resolved(directory)
+        let isNested = placement(of: directory, against: release) == .inside
         for file in files {
             let folder = (file as NSString).deletingLastPathComponent
             let place = resolved(directory.appendingPathComponent(folder))
             let isLinked = place.path != root.appendingPathComponent(folder).standardizedFileURL.path
-            guard !isLinked || placement(of: place, against: release) == .apart else {
+            let isOwnFolder = isNested && !isLinked
+            guard isOwnFolder || placement(of: place, against: release) == .apart else {
                 throw NFKMLXError.checkpointNotWritable(
-                    "\(folder) in \(directory.lastPathComponent) is a link into the release; name another directory")
+                    "\(folder) in \(directory.lastPathComponent) is part of the release; name another directory")
             }
         }
     }
