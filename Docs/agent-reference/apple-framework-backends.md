@@ -274,8 +274,9 @@ the prompted segmenter SAM answers for on chosen weights.
 
 ## VideoToolbox
 
-Measured on an M1 Max running macOS 26.6.2 with a probe program, because none of this is in the
-headers:
+Measured on an M1 Max with a probe program, because none of this is in the headers. The readings
+below are from macOS 26.6.2, and the ones dated 2026-12-22 from macOS 27.3 on the same machine. One
+processor on this list has never run here at all, which its own bullet names.
 
 - `VTSuperResolutionScalerConfiguration.supportedScaleFactors` is **[4]** on this machine. A
   configuration built with any other factor returns nil and logs "unsupported scaleFactor". The
@@ -338,15 +339,21 @@ headers:
   neither takes one frame alone:
   - **Motion blur** (macOS 15.4, iOS 26, no tvOS) blurs the **second** frame of two, or the
     **middle** of three, so the frame to blur is always at index 1 and the others are its neighbors.
-    `usePrecomputedFlow` is NO, so the processor estimates the motion itself rather than taking a
-    flow map the optical-flow task produced; passing one would tie the two tasks' pixel formats
-    together for no measured gain.
+    `usePrecomputedFlow` is NO, so by the header's account the processor estimates the motion
+    itself rather than taking a flow map the optical-flow task produced. Nothing here measures that
+    claim; what the choice buys is that the two tasks' pixel formats stay independent.
   - **The temporal noise filter** (macOS 26, iOS 26, no tvOS, no visionOS) denoises the **last**
     frame and reads the frames before it as references. `previousFrameCount` on the configuration
     caps how many it accepts, so a longer run keeps the frames nearest the source. Future references
     (`nextFrames`) stay empty: a streaming caller has none, and the contract has no way to say which
     frame of a run is the one to denoise. `hasDiscontinuity` is YES because every run opens its own
-    session.
+    session. **`VTTemporalNoiseFilterConfiguration.isSupported` is false on an M1 Max running
+    macOS 27.3** (gate gw-applegap1, 2026-12-22), and Apple's header names no hardware requirement,
+    only that the property "reports whether the system supports this processor". So the processor has
+    never run on any machine here. What is tested is the contract around it: the declared keys, the
+    clamp, the descriptor, and the example. The filtering itself, the reference count the
+    configuration publishes, and the source pixel format it asks for are unmeasured, and the bullets
+    above about them are read from the headers.
   - The configuration's init takes the **source pixel format**, unlike the other processors, and
     `supportedSourcePixelFormats` is a class property; the backend takes the first. The class also
     publishes `minimumDimensions` and `maximumDimensions`, and a frame outside them is refused by
@@ -357,8 +364,9 @@ headers:
     50) and `NFKVideoToolboxParameterNoiseFilterStrength` (0 to 1, 0.5 here). Both clamp.
   - The blur test asserts where the blur lands rather than what it looks like: the mean difference
     along a row the subject crosses exceeds the difference along a row it never touches, which holds
-    whatever the pixel-format round trip does. The filter test compares the filtered frame with the
-    clean plate it was built from.
+    whatever the pixel-format round trip does. It ran on this machine in 0.748 s. The filter test
+    compares the filtered frame with the clean plate it was built from, and has only ever skipped,
+    with the reason; it is the test to watch on the first machine whose `isSupported` answers true.
 
 ## Speech
 
