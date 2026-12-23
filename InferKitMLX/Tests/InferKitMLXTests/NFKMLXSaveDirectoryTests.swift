@@ -383,6 +383,60 @@ final class NFKMLXSaveDirectoryTests: XCTestCase {
         XCTAssertEqual(try listing(root), before)
     }
 
+    func testAWrittenFileTheReleaseLinksToIsRefused() throws {
+        let root = try scratch()
+        let manager = FileManager.default
+        let source = root.appendingPathComponent("release"), target = root.appendingPathComponent("tuned")
+        let blobs = root.appendingPathComponent("blobs")
+        for directory in [source.appendingPathComponent("language_model"), source.appendingPathComponent("codec"), blobs,
+                          target.appendingPathComponent("transformer/deeper"), target.appendingPathComponent("language_model"),
+                          target.appendingPathComponent("codec")] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let held = target.appendingPathComponent("language_model/model.safetensors")
+        try Data("held".utf8).write(to: held)
+        try Data("blob".utf8).write(to: blobs.appendingPathComponent("0a1b"))
+        try Data("codec".utf8).write(to: source.appendingPathComponent("codec/model.safetensors"))
+        try manager.createSymbolicLink(at: source.appendingPathComponent("vocoder"),
+                                       withDestinationURL: target.appendingPathComponent("transformer"))
+        try manager.createSymbolicLink(at: source.appendingPathComponent("language_model/model.safetensors"),
+                                       withDestinationURL: held)
+        try manager.createSymbolicLink(at: source.appendingPathComponent("config.json"),
+                                       withDestinationURL: blobs.appendingPathComponent("0a1b"))
+        try manager.createSymbolicLink(at: source.appendingPathComponent("gone"),
+                                       withDestinationURL: root.appendingPathComponent("missing"))
+        try manager.linkItem(at: source.appendingPathComponent("codec/model.safetensors"),
+                             to: target.appendingPathComponent("codec/model.safetensors"))
+        func check(_ file: String) throws {
+            try NFKMLXSaveDirectory.requireFoldersApart(of: [file], in: target, from: source)
+        }
+
+        assertNotWritable(try check("transformer/diffusion_pytorch_model.safetensors"))
+        assertNotWritable(try check("transformer/deeper/model.safetensors"))
+        assertNotWritable(try check("language_model/model.safetensors"))
+        XCTAssertNoThrow(try check("language_model/config.json"), "another file of the folder")
+        XCTAssertNoThrow(try check("codec/model.safetensors"), "a hard link is another file")
+        XCTAssertNoThrow(try check("unmade/model.safetensors"))
+        XCTAssertNoThrow(try check("config.json"), "the link names a file elsewhere")
+    }
+
+    func testAMusicQuantizationIntoAFolderItsSourceLinksToIsRefusedBeforeAnythingIsRead() throws {
+        let root = try scratch()
+        let manager = FileManager.default
+        let source = root.appendingPathComponent("release"), destination = root.appendingPathComponent("originals")
+        try manager.createDirectory(at: source, withIntermediateDirectories: true)
+        try manager.createDirectory(at: destination.appendingPathComponent("transformer"), withIntermediateDirectories: true)
+        let weights = destination.appendingPathComponent("transformer/diffusion_pytorch_model.safetensors")
+        try Data("released".utf8).write(to: weights)
+        try manager.createSymbolicLink(at: source.appendingPathComponent("transformer"),
+                                       withDestinationURL: destination.appendingPathComponent("transformer"))
+        let before = try listing(root)
+
+        assertNotWritable(try NFKMLXMusic3.quantizeRelease(at: source, to: destination))
+        XCTAssertEqual(try listing(root), before)
+        XCTAssertEqual(try Data(contentsOf: weights), Data("released".utf8))
+    }
+
     func testAMusicQuantizationIntoAFolderLinkedIntoItsSourceIsRefusedBeforeAnythingIsRead() throws {
         let root = try scratch()
         let manager = FileManager.default

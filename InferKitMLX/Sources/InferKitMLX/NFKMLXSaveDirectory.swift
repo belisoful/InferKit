@@ -54,10 +54,12 @@ enum NFKMLXSaveDirectory {
     /// - Throws: `NFKMLXError.checkpointNotWritable` when the folder of one of `files`, paths under
     ///   `directory` that the caller writes, is the release or lies in it: reached through a symbolic link, or
     ///   because `directory` holds the release. A file written there would land among the release's own. A
-    ///   `directory` inside the release holds its own folders, which pass.
+    ///   `directory` inside the release holds its own folders, which pass. Also thrown when one of `files` is
+    ///   a file the release reads through a symbolic link of its own, or lies in a folder it reads that way.
     static func requireFoldersApart(of files: [String], in directory: URL, from release: URL) throws {
         let root = resolved(directory)
         let isNested = placement(of: directory, against: release) == .inside
+        let linked = linkedItems(of: release)
         for file in files {
             let folder = (file as NSString).deletingLastPathComponent
             let place = resolved(directory.appendingPathComponent(folder))
@@ -67,7 +69,42 @@ enum NFKMLXSaveDirectory {
                 throw NFKMLXError.checkpointNotWritable(
                     "\(folder) in \(directory.lastPathComponent) is part of the release; name another directory")
             }
+            let name = (file as NSString).lastPathComponent
+            guard !linked.contains(where: { reaches($0, fileNamed: name, in: place) }) else {
+                throw NFKMLXError.checkpointNotWritable(
+                    "\(file) in \(directory.lastPathComponent) is a file the release links to; name another directory")
+            }
         }
+    }
+
+    /// What the symbolic links under `release` name, each resolved. A link whose target is missing is left out.
+    private static func linkedItems(of release: URL) -> [URL] {
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey]
+        guard let walker = FileManager.default.enumerator(at: resolved(release), includingPropertiesForKeys: keys) else {
+            return []
+        }
+        var items = [URL]()
+        for case let entry as URL in walker {
+            let isLink = (try? entry.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink ?? false
+            let target = entry.resolvingSymlinksInPath()
+            if isLink, identity(target) != nil {
+                items.append(target)
+            }
+        }
+        return items
+    }
+
+    /// Whether `item`, a file or folder a release links to, is the file `name` in the folder `place` or a
+    /// folder that holds it. A file is matched by its folder and its name, so a hard link to it is another file.
+    private static func reaches(_ item: URL, fileNamed name: String, in place: URL) -> Bool {
+        let isFolder = (try? item.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+        if isFolder {
+            return placement(of: place, against: item) != .apart
+        }
+        guard item.lastPathComponent.caseInsensitiveCompare(name) == .orderedSame else {
+            return false
+        }
+        return placement(of: place, against: item.deletingLastPathComponent()) == .same
     }
 
     /// Writes the file at `url` through `write`, which is handed a new path beside it. The finished file takes

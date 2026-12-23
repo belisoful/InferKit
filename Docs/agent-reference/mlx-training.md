@@ -64,7 +64,8 @@ The entry records the level and the reason.
    listed files otherwise, `replacing(_:write:)` writes any other file whole beside its
    destination and renames it into place, `copyFile(at:to:)` writes a linked file as the file the link
    names, `requireNotInside` refuses a directory inside the release for a saver that copies the release's
-   subfolders, and `requireFoldersApart` refuses a written subfolder that is a link into the release or is the release
+   subfolders, and `requireFoldersApart` refuses a written subfolder that is a link into the release or is the release,
+   and a written file or folder the release reaches through a link of its own
    (`NFKMLXSaveDirectoryTests`). A saver never removes a destination before its
    replacement is complete.
 7. Tests on the tiny configuration: the loss falls over a few steps; the targeted parameters move and

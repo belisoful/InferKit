@@ -504,8 +504,9 @@ Runtime:
   fails with `NFKMLXError.checkpointNotWritable`. It was copied into itself until the path grew too long.
 - `NFKMLXMusic3.quantizeRelease(at:to:)` onto its source fails with `NFKMLXError.checkpointNotWritable`. It
   deleted a file of the release and then failed. A destination whose `language_model`, `rvq_depth_decoder`,
-  or `transformer` folder is a link into the source, or is the source, fails the same way, before anything
-  is read; the quantized weights would land among the source's own.
+  or `transformer` folder is a link into the source, is the source, or is a folder the source links to
+  fails the same way, before anything is read, and so does one where a weight file to write is a file the
+  source links to; the quantized weights would land among the source's own or take their place.
 - Every file a save writes is written whole beside its destination and renamed over it: the weights of
   `NFKMLXWeights.save`, a rewritten `config.json`, and each copied file. A save that stops part way leaves
   each file as it was or as the save meant it.
