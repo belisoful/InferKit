@@ -70,7 +70,7 @@ The reasons behind each step, and how to find the offender when a leg breaks, ar
    `swift test` must still exit 0 with the MLX tests skipped; a crash mid-run prints "0 failures" and
    is a truncated run, not a green one. Read the exit code.
 5. `InferKitFoundationModels/`: `swift build` + `swift test` when a change touches that companion
-   (all 106 tests across its three test targets).
+   (all 109 tests across its three test targets).
 6. `InferKitAppleSwift/`: `swift build` + `swift test` when a change touches that companion (all 53
    tests across its three test targets; one skips without an installed translation model, and the
    analyzer's live-stream tests skip without installed English speech assets).

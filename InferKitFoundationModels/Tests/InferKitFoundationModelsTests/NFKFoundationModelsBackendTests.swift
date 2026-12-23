@@ -383,12 +383,38 @@ final class NFKFoundationModelsBackendTests: XCTestCase {
 
         let choice = try NFKFoundationModelsBackend.outputFormat(
             for: request([NFKInputPrompt: "x"], [NFKParameterChoices: ["yes", "no"]]))
-        guard case .choice = choice else { return XCTFail("expected a choice") }
+        guard case .choice(_, let carried) = choice else { return XCTFail("expected a choice") }
+        XCTAssertEqual(carried, ["yes", "no"])
 
         XCTAssertThrowsError(try NFKFoundationModelsBackend.outputFormat(
             for: request([NFKInputPrompt: "x"], [NFKParameterOutputFormat: "json"]))) { error in
             XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceUnsupported.rawValue)
         }
+    }
+
+    func testAChoiceReplyWithSurroundingWhiteSpaceMapsToTheCallersString() throws {
+        let choices = ["yes", "no", "unsure"]
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "yes", in: choices), "yes")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: " yes", in: choices), "yes")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "no ", in: choices), "no")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "\n unsure \n", in: choices), "unsure")
+    }
+
+    func testAChoiceCarryingItsOwnSpacesComesBackAsTheRequestWroteIt() throws {
+        let choices = ["  indented", "two words", "trailing  "]
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "  indented", in: choices), "  indented")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "indented", in: choices), "  indented")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "two words", in: choices), "two words")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: " two words ", in: choices), "two words")
+        XCTAssertEqual(try NFKFoundationModelsBackend.choice(matching: "trailing", in: choices), "trailing  ")
+    }
+
+    func testAReplyMatchingNoChoiceIsABackendFailure() {
+        XCTAssertThrowsError(try NFKFoundationModelsBackend.choice(matching: "maybe", in: ["yes", "no"])) { error in
+            XCTAssertEqual((error as NSError).domain, NFKInferenceErrorDomain)
+            XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceBackendFailure.rawValue)
+        }
+        XCTAssertThrowsError(try NFKFoundationModelsBackend.choice(matching: "", in: ["yes", "no"]))
     }
 
     // MARK: Tools

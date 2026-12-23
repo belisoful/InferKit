@@ -22,6 +22,14 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `unsupportedCapability` arriving partway through.
 - The pure mappers stay gated on the OS alone, so they are still exercised without a model.
 
+#### A constrained choice comes back as the request wrote it
+
+- `NFKParameterChoices` promises exactly one of the caller's strings, and a guided reply can carry
+  surrounding white space. The backend maps the reply to the caller's own string: an exact match
+  first, then a match once both sides are trimmed.
+- A reply that matches no choice fails with `kNFKError_InferenceBackendFailure` in place of returning
+  a string the caller cannot compare.
+
 ### InferKit (core)
 
 #### Responses: local video reads, steering, and several clips

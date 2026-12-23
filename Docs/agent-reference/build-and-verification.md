@@ -278,7 +278,7 @@ The causes and their fixes:
    package declares, so the core (step 1's count), `InferKitFoundationModels` (100), and `InferKitAppleSwift`
    (30) are covered by steps 1, 5, and 6 whatever Xcode does with their schemes.
 5. `InferKitFoundationModels/` `swift build` + `swift test` when a change touches that companion. That
-   covers all 106 tests across its three test targets. Through Xcode it collapses the same way MLX does
+   covers all 109 tests across its three test targets. Through Xcode it collapses the same way MLX does
    — the generated `InferKitFoundationModels` scheme runs 82 and skips the 20 in the two examples
    targets — so it carries the same per-target shared schemes
    (`InferKitFoundationModelsTests` / `…Examples` / `…ObjCExamples`, 82 / 11 / 9). Nothing here needs

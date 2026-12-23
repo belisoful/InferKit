@@ -55,7 +55,11 @@ Models floor; the model itself needs Apple Intelligence enabled). It depends onl
   and number with bounds as `GenerationGuide`s / boolean / anyOf / `$ref` into `$defs` as dependencies;
   nested schemas are named by property path, since names must be unique in the graph); an unsupported
   keyword throws `NFKSchemaError` by path. `NFKParameterChoices` → `DynamicGenerationSchema(anyOf:
-  [String])`, the reply read with `content.value(String.self)`. `NFKParameterOutputFormat` is refused
+  [String])`, the reply read with `content.value(String.self)` and mapped back to the caller's own
+  string by `choice(matching:in:)` (exact match, then a match with both sides trimmed, then
+  `kNFKError_InferenceBackendFailure`). A guided reply can carry a leading space (seen on macOS 27.3),
+  so `OutputFormat.choice` carries the request's strings beside the schema.
+  `NFKParameterOutputFormat` is refused
   (`kNFKError_InferenceUnsupported`): guided generation has no "any JSON" schema. Results are read back
   through `GeneratedContent.jsonString` + `JSONSerialization` (`.fragmentsAllowed`), which keeps integers
   integral.

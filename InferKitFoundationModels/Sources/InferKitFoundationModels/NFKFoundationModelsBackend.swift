@@ -48,7 +48,8 @@ extension NFKInferenceJob: @retroactive @unchecked Sendable {}
 ///   temperature of zero is greedy decoding.
 /// - Structured output: `NFKParameterJSONSchema` (a JSON Schema object) constrains generation to the
 ///   schema; the parsed object rides under `NFKOutputStructured` and its JSON under `NFKOutputText`.
-///   `NFKParameterChoices` constrains the reply to exactly one of the strings.
+///   `NFKParameterChoices` constrains the reply to exactly one of the strings, and `NFKOutputText`
+///   carries that string as the request wrote it.
 /// - Tools: `NFKParameterTools` declares the tools a request offers; a registered `NFKFoundationTool`
 ///   of the same name supplies the handler. Without the key, every registered tool is offered. A
 ///   declared tool with no handler ends the turn with the call under `NFKOutputToolCalls`, and the
@@ -401,14 +402,15 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
                         }
                         job.finish(with: NFKInferenceResult(outputs: outputs))
 
-                    case .choice(let schema):
+                    case .choice(let schema, let choices):
                         let response = try await Self.choiceResponse(from: session, prompt: prompt, schema: schema,
                                                                      options: options, reasoningEffort: effort)
                         if Task.isCancelled {
                             job.cancel()
                             return
                         }
-                        let chosen = (try? response.content.value(String.self)) ?? response.content.jsonString
+                        let reply = (try? response.content.value(String.self)) ?? response.content.jsonString
+                        let chosen = try Self.choice(matching: reply, in: choices)
                         job.finish(with: NFKInferenceResult(outputs: Self.outputs(text: chosen, reported: Self.runOutputs(of: response),
                                                                                   recorder: recorder)))
                     }
@@ -468,7 +470,7 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
         }
         switch format {
         case .text: break
-        case .schema(let schema), .choice(let schema):
+        case .schema(let schema), .choice(let schema, _):
             count += try await model.tokenCount(for: schema)
         }
         return count
@@ -820,7 +822,7 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
     enum OutputFormat {
         case text
         case schema(GenerationSchema)
-        case choice(GenerationSchema)
+        case choice(GenerationSchema, [String])
     }
 
     /// `NFKParameterJSONSchema` and `NFKParameterChoices` become schemas. `NFKParameterOutputFormat`
@@ -836,7 +838,7 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
             return .schema(try NFKSchema.generationSchema(name: "Response", json: json))
         }
         if let choices = request.parameter(forKey: NFKParameterChoices) as? [String], !choices.isEmpty {
-            return .choice(try NFKSchema.choiceSchema(choices))
+            return .choice(try NFKSchema.choiceSchema(choices), choices)
         }
         if request.parameter(forKey: NFKParameterOutputFormat) != nil {
             throw NSError(domain: NFKInferenceErrorDomain,
@@ -844,6 +846,23 @@ public final class NFKFoundationModelsBackend: NSObject, NFKInferenceBackend {
                           userInfo: [NSLocalizedDescriptionKey: "the system language model constrains JSON through NFKParameterJSONSchema, not NFKParameterOutputFormat"])
         }
         return .text
+    }
+
+    /// The caller's own choice string for a constrained reply. A guided reply can carry surrounding
+    /// white space, so a reply that matches a choice once both are trimmed is reported as the string
+    /// the request wrote. A reply that matches no choice is a backend failure, since
+    /// `NFKParameterChoices` promises one of the strings.
+    static func choice(matching reply: String, in choices: [String]) throws -> String {
+        if let exact = choices.first(where: { $0 == reply }) {
+            return exact
+        }
+        let trimmed = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let match = choices.first(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) {
+            return match
+        }
+        throw NSError(domain: NFKInferenceErrorDomain,
+                      code: NFKInferenceError.error_InferenceBackendFailure.rawValue,
+                      userInfo: [NSLocalizedDescriptionKey: "the reply \"\(reply)\" is none of the choices the request names"])
     }
 
     /// Temperature and the token limit map directly. The sampling mode follows the core keys: a
