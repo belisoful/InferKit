@@ -806,8 +806,9 @@ on the on-device engines; `[job cancel]` closes the connection, so an abandoned 
 costing then. Tools go under `NFKParameterTools` (`{name, description, parameters}`, translated into
 each provider's shape) and what the model called comes back under `NFKOutputToolCalls`
 (`result.toolCalls`, arguments parsed); a JSON Schema under `NFKParameterJSONSchema` comes back parsed
-under `NFKOutputStructured` — a `json_schema` response format on the OpenAI shape, a forced tool on
-Anthropic's, which has none. Several images go under `NFKInputImages`. Every blocking remote call
+under `NFKOutputStructured`: a `json_schema` response format on the OpenAI shape, and on Anthropic's a
+forced tool, or `output_config.format` for the models that refuse one (Claude Opus and Sonnet 5.5 and
+5.6, Claude Fable and Mythos 5.1 and 5.2). Several images go under `NFKInputImages`. Every blocking remote call
 retries a rate limit or gateway error after the provider's `Retry-After` or an exponential delay,
 bounded by `NFKRemoteTransport.retryAttempts` and `maximumRetryDelay`; a refused connection is not
 retried. A status that survives the retries arrives under the code an app acts on: a rate limit, a
@@ -815,7 +816,9 @@ quota, or an overload is `kNFKError_InferenceRateLimited` with the provider's re
 `NFKRemoteErrorRetryAfterKey`; a request the provider will not take as written, a content-policy
 rejection included, is `kNFKError_InferenceRefused`; a rejected key or an unknown model is
 `kNFKError_InferenceBackendFailure`. A reply the model itself declined (a content-filter stop, a
-`refusal` message, Anthropic's `refusal` stop reason) is a refusal too, streamed or not. Streaming and the tool call are measured against a live Ollama.
+`refusal` message, Anthropic's `refusal` stop reason) is a refusal too, streamed or not. A reply that
+Claude Opus 5.6 or Claude Sonnet 5.6 ends with `schema_enforcement_failed` does not match its schema, so
+the run fails with `kNFKError_InferenceBackendFailure`, and sending the request again can succeed. Streaming and the tool call are measured against a live Ollama.
 
 **Audio, documents, and video in; speech out.** Beside images, the chat backends take `NFKInputAudio`
 and further clips under `NFKInputAudios` (an `input_audio` part each, in order; the Messages API refuses audio rather than dropping it), `NFKInputDocument` /

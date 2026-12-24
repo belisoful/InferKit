@@ -551,6 +551,14 @@ NFK_STAGED_TRANSPORT
 	XCTAssertEqualObjects([stub bodyAt:2][@"thinking"][@"block_binding"], (@{ @"prefix_mismatch_behavior": @"error" }));
 	XCTAssertEqualObjects(stub.requests[2].allHTTPHeaderFields[@"anthropic-beta"], @"thinking-binding-controls-2026-08-01");
 
+	for (NSString *model in @[ @"claude-opus-5-6", @"claude-sonnet-5-6" ]) {
+		stub.modelName = model;
+		[stub.requests removeAllObjects];
+		[stub runInferenceForRequest:plain error:NULL];
+		XCTAssertEqualObjects([stub bodyAt:0][@"thinking"][@"block_binding"], (@{ @"prefix_mismatch_behavior": @"error" }), @"%@", model);
+		XCTAssertEqualObjects(stub.requests[0].allHTTPHeaderFields[@"anthropic-beta"], @"thinking-binding-controls-2026-08-01", @"%@", model);
+	}
+
 	// Claude Opus 5 and Claude Haiku 4.5 run no prefix check, and Meta's route refuses fields it does not name.
 	for (NSString *model in @[ @"claude-opus-5", @"claude-haiku-4-5", @"muse-spark-1.3" ]) {
 		stub.modelName = model;

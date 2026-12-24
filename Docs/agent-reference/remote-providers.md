@@ -85,6 +85,7 @@ which is where a provider explains itself. The two chat backends also read the m
 from a successful reply: `finish_reason: content_filter` or a `message.refusal` string on the OpenAI
 shape (streamed too, from the chunk's `finish_reason` and `delta.refusal`), and `stop_reason: refusal`
 on the Messages API (streamed as `message_delta`'s `stop_reason`), each `kNFKError_InferenceRefused`;
+the Messages API's `stop_reason: schema_enforcement_failed` is `kNFKError_InferenceBackendFailure`;
 an Anthropic stream `error` event maps its `type` (`overloaded_error` / `rate_limit_error` → rate
 limited, `invalid_request_error` → refused). `NFKAsyncGenerationBackend`'s own transport goes through
 the same mapping, so a 429 on submit fails the job under its code instead of being parsed for a job
@@ -265,7 +266,7 @@ not thinking: Opus 4.7 onward, Sonnet 5, Fable, and Opus 5 / 5.5 return 400 on `
 `top_k`. Outside the 4.6 families the request adds `display: summarized`, since the default display
 from 4.7 on is `omitted` (an empty `thinking` string, now skipped when joining the reasoning).
 Thinking counts toward `max_tokens`, so an effort raises the limit by the same budget table (deep for a
-pass-through level). `NFKAnthropicUnforcedToolFamilies()` (Opus 5.5, Sonnet 5.5, Fable 5.1 and 5.2, Mythos 5.1 and 5.2) returns 400 on a forced
+pass-through level). `NFKAnthropicUnforcedToolFamilies()` (Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.1 and 5.2, Mythos 5.1 and 5.2) returns 400 on a forced
 `tool_choice`, so there the schema goes out as `output_config.format` and the reply's JSON text is
 parsed into `NFKOutputStructured`. Every model also refuses a forced tool beside
 `thinking: {type: enabled}`, so a budget-family request that carries both a schema and an effort takes
@@ -311,7 +312,7 @@ the release notes, the 5.2 migration guide, and the thinking and prefix-check pa
   one request, so it stays set for the rest of a conversation whose history holds the change.
   The object needs `thinking.type: adaptive`, so a request without an effort gains
   `{type: adaptive}`, which is what these models run unasked. `NFKAnthropicPrefixCheckFamilies()`
-  names who is sent it: the seven models the prefix-check page lists. Every other model, a
+  names who is sent it: the nine models the prefix-check page lists. Every other model, a
   `muse-` model included, is sent neither the field nor the header. `count_tokens` takes the
   setting under the same header and returns no `input_transformations`. A batch item with the
   setting unset is never refused: the API drops the failing blocks.
@@ -323,6 +324,35 @@ the release notes, the 5.2 migration guide, and the thinking and prefix-check pa
 - Fast mode is `speed: "fast"` with no beta header, a body field the backend passes by name.
   `computer_toolset_20260801` replaces `computer_20251124`, which returns 400 outside Bedrock.
 - Fable 5.1 drops 5.2's thinking blocks without an error, and 5.2 reads Opus 5.5's.
+
+Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`; `global.anthropic.` / `us.anthropic.`
+on Bedrock's `bedrock-runtime`) joined the unforced and prefix-check lists on 2026-12-23. Read that day
+from their release notes, the 5.6 migration guide, and the prefix-check and structured-output pages:
+- Both have a 1M context and 128K output, always think adaptively, and take the efforts `low` to `max`
+  with `medium` as the default. `thinking: {type: disabled}`, a budget, sampling, a forced
+  `tool_choice`, and a prefill return 400, as on Opus 5.5. Sonnet 5.6 refuses the `between_tools`
+  thinking type that Sonnet 5.5 takes.
+- A name missing from the unforced list is sent a forced tool, which these models refuse. Each new
+  Claude release therefore needs its forced-tool rule read and its row added.
+- `stop_reason: schema_enforcement_failed` is new: the output misses the schema of
+  `output_config.format` or of a strict tool. The reply is a billed 200, `content` can be empty or cut
+  short, an earlier tool call can stay in it, and a batch item that carries it is `succeeded`.
+  Anthropic's page says to discard the reply, run none of its calls, and send the request again.
+  `errorForStopReason:` fails the run, the streamed job, and the batch item. The backend does not
+  resend, because server tools may already have run. On Bedrock the case is a 400, which arrives as
+  `kNFKError_InferenceRefused`.
+- Most schema keywords outside JSON Schema (`nullable`) return 400, and so do some MCP server names
+  (`localhost:8080`, for its colon). The backend sends both as the caller wrote them.
+- A failed prefix check is a 400 on every account. Opus 5.6 reads the thinking of Opus 5.5, Sonnet 5.6,
+  Fable 5.2, and Mythos 5.2. No other model reads Opus 5.6's blocks, and Opus 5.6 alone reads Sonnet
+  5.6's. Opus 5.6's blocks work only in the account that produced them or a linked one. The API drops a
+  block it cannot use without an error.
+- A `summarized` display arrives when the thinking block ends. Until then the stream carries an empty
+  `thinking_delta` about once a second, which reports no partial result.
+- Opus 5.6 requires 30-day data retention: an organization under zero data retention that is not
+  eligible gets a 400. Sonnet 5.6 has no such requirement.
+- `speed: "fast"` can return an error, the `output-300k-2026-03-24` batch beta has no effect, and
+  `computer_20251124` returns 400 on Bedrock too. The backend passes these through as body fields.
 
 **OpenAI
 reasoning families (2026-09-22):** `NFKRemoteBackend` spells the limit `max_completion_tokens` when
@@ -338,7 +368,7 @@ pass through. OpenAI's latest-model guide says to remove `temperature`, `top_p`,
 **Model audit (2026-09-22).** The providers' official model pages were checked against the request
 shapes:
 - **Anthropic:** there is no Claude Opus 5.1. The Opus line runs `claude-opus-5` → `claude-opus-5-5`
-  (released 2026-09-22); "5.1" is Fable 5.1 and Mythos 5.1, and "5.2" is Fable 5.2 and Mythos 5.2
+  (released 2026-09-22) → `claude-opus-5-6` (2026-12-21); "5.1" is Fable 5.1 and Mythos 5.1, and "5.2" is Fable 5.2 and Mythos 5.2
   (released 2026-11-09). The deprecations table and the thinking
   troubleshooting page are the sources for the family tables above. `claude-mythos-preview` is
   deprecated but served, accepts a budget, and does not refuse a forced tool.
@@ -2059,6 +2089,11 @@ live at `opencode.ai/docs/console/models` and `opencode.ai/docs/console/go` (Mar
   made with a key; `testOpenCodeAnswersOnEachRoutedProtocol` (gated on `INFERKIT_OPENCODE_API_KEY`)
   lists both gateways and asks one free model per text protocol on Zen. Free models now answer only
   OpenCode's own client, so that test needs a paid model before it can pass.
+- 2026-12-23: Zen's docs table and `GET /models` list `claude-opus-5-6` and `claude-sonnet-5-6` on
+  Messages, and both joined the preset's table. The docs table now names a base per API
+  (`https://opencode.ai/inference/anthropic/v1/messages`); `/inference/v1/messages` still answers a
+  request without a key with the same `AuthError`. The other names added since 2026-11-20 are not in
+  the presets' tables.
 - Refreshing the tables: read `GET /models` on both gateways (`recommended_api` per id) and the docs
   table, and update `openCodeZen` / `openCodeGo` in `NFKRemoteProvider.m` with the date. A caller
   reaches a newer model before a release through `providerWithAPIStyle:forModelName:`.

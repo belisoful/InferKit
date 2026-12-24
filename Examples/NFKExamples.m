@@ -1454,7 +1454,7 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertEqualObjects(museChat.endpointURL.absoluteString, @"https://api.meta.ai/v1/messages");
 	XCTAssertTrue(museChat.authorizesWithBearerToken);
 
-	// Claude Fable 5.2 refuses replayed thinking after the system prompt or tools change. The backend
+	// Claude Fable 5.2 and Claude Opus 5.6 refuse replayed thinking after the system prompt or tools change. The backend
 	// sends such a request once more without the refused thinking unless this is turned off, and
 	// DropBlock asks the API to drop the blocks itself.
 	NFKAnthropicBackend *fable = [NFKAnthropicBackend backendForProvider:NFKRemoteProvider.anthropic

@@ -310,13 +310,16 @@
 	[batch.transport stage:(@"{\"custom_id\":\"q1\",\"result\":{\"type\":\"succeeded\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Hello.\"}],\"stop_reason\":\"end_turn\"}}}\n"
 							"{\"custom_id\":\"q2\",\"result\":{\"type\":\"errored\",\"error\":{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"max_tokens too large\"}}}}\n"
 							"{\"custom_id\":\"q3\",\"result\":{\"type\":\"expired\"}}\n"
-							"{\"custom_id\":\"q4\",\"result\":{\"type\":\"succeeded\",\"message\":{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}\n")];
+							"{\"custom_id\":\"q4\",\"result\":{\"type\":\"succeeded\",\"message\":{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}}}\n"
+							"{\"custom_id\":\"q5\",\"result\":{\"type\":\"succeeded\",\"message\":{\"content\":[],\"stop_reason\":\"schema_enforcement_failed\"}}}\n")];
 	NSDictionary<NSString *, NFKRemoteBatchResult *> *results = [batch resultsOfBatchWithIdentifier:@"msgbatch_1" requests:requests backend:claude error:&error];
 	XCTAssertEqualObjects(results[@"q1"].result.text, @"Hello.", @"%@", error);
 	XCTAssertNil(results[@"q4"].result);
 	XCTAssertEqual(results[@"q4"].error.code, kNFKError_InferenceRateLimited);
 	XCTAssertTrue([results[@"q4"].error.localizedDescription containsString:@"Overloaded"]);
 	XCTAssertTrue([results[@"q2"].error.localizedDescription containsString:@"max_tokens too large"]);
+	XCTAssertNil(results[@"q5"].result, @"a succeeded item can still miss its schema");
+	XCTAssertEqual(results[@"q5"].error.code, kNFKError_InferenceBackendFailure);
 	XCTAssertEqual(results[@"q3"].error.code, kNFKError_InferenceBackendFailure);
 	XCTAssertEqualObjects(batch.transport.requests[2].URL.absoluteString, @"https://api.anthropic.com/v1/messages/batches/msgbatch_1/results");
 	XCTAssertEqualObjects([batch.transport.requests[2] valueForHTTPHeaderField:@"x-api-key"], @"key");

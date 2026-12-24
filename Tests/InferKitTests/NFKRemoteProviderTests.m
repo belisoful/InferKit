@@ -396,6 +396,8 @@ static const uint16_t NFKDeadPort = 9;
 	NFKRemoteProvider *zen = NFKRemoteProvider.openCodeZen;
 	NSArray<NSArray *> *rows = @[
 		@[ @"claude-opus-5-5", @"https://opencode.ai/inference/v1/messages", NFKAnthropicBackend.class ],
+		@[ @"claude-opus-5-6", @"https://opencode.ai/inference/v1/messages", NFKAnthropicBackend.class ],
+		@[ @"claude-sonnet-5-6", @"https://opencode.ai/inference/v1/messages", NFKAnthropicBackend.class ],
 		@[ @"qwen3.8-flash", @"https://opencode.ai/inference/v1/messages", NFKAnthropicBackend.class ],
 		@[ @"gpt-5.5", @"https://opencode.ai/inference/v1/responses", NFKRemoteResponsesBackend.class ],
 		@[ @"grok-4.7", @"https://opencode.ai/inference/v1/responses", NFKRemoteResponsesBackend.class ],
@@ -663,6 +665,19 @@ static const uint16_t NFKDeadPort = 9;
 	XCTAssertNil([self.anthropic runInferenceForRequest:
 				  [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }] error:&error]);
 	XCTAssertEqual(error.code, kNFKError_InferenceRefused);
+}
+
+// The reply is discarded whole: a tool call that precedes the mismatch is not one to run.
+- (void)testAReplyThatMissesItsSchemaIsAFailureAndNotARefusal
+{
+	self.anthropic.stagedData = [@"{\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"pay\",\"input\":{\"amount\":5}},"
+								 "{\"type\":\"text\",\"text\":\"{\\\"answer\\\":4\"}],\"stop_reason\":\"schema_enforcement_failed\"}"
+								 dataUsingEncoding:NSUTF8StringEncoding];
+	NSError *error = nil;
+	XCTAssertNil([self.anthropic runInferenceForRequest:
+				  [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"hi" }] error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceBackendFailure, @"the request is valid, so a retry can succeed");
+	XCTAssertTrue([error.localizedDescription containsString:@"schema_enforcement_failed"], @"%@", error);
 }
 
 - (void)testAnEmptyRequestIsRejected

@@ -341,6 +341,36 @@
 						  @"Haiku 5.5's release notes list no change to tool_choice, so it keeps the forced tool");
 }
 
+// Claude Opus 5.6 and Claude Sonnet 5.6 refuse what the 5.5 models refuse: a forced tool, sampling,
+// and a thinking budget.
+- (void)testAnthropicAsksClaudeOpus56AndSonnet56ForAnAdaptiveEffortAndTheResponseFormat
+{
+	NSDictionary *schema = @{ @"type": @"object", @"properties": @{ @"answer": @{ @"type": @"integer" } } };
+	NSDictionary *parameters = @{ NFKParameterJSONSchema: schema, NFKParameterReasoningEffort: NFKReasoningEffortModerate,
+								  NFKParameterTemperature: @0.4, NFKParameterTopP: @0.9, NFKParameterTopK: @40 };
+	NSDictionary *outputConfig = @{ @"effort": @"medium", @"format": @{ @"type": @"json_schema", @"schema": schema } };
+	for (NSString *model in @[ @"claude-opus-5-6", @"global.anthropic.claude-opus-5-6",
+							   @"claude-sonnet-5-6", @"us.anthropic.claude-sonnet-5-6" ]) {
+		self.anthropic.modelName = model;
+		self.anthropic.stagedBody = @"{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"answer\\\":42}\"}],\"stop_reason\":\"end_turn\"}";
+		NFKInferenceResult *result = [self.anthropic runInferenceForRequest:[self prompt:@"the answer?" parameters:parameters] error:NULL];
+		NSDictionary *body = [self bodyOf:self.anthropic.lastRequest];
+		XCTAssertNil(body[@"tool_choice"], @"%@ refuses a forced tool", model);
+		XCTAssertNil(body[@"tools"], @"%@", model);
+		XCTAssertEqualObjects(body[@"thinking"], (@{ @"type": @"adaptive", @"display": @"summarized" }), @"%@", model);
+		XCTAssertEqualObjects(body[@"output_config"], outputConfig, @"%@", model);
+		XCTAssertNil(body[@"temperature"], @"%@", model);
+		XCTAssertNil(body[@"top_p"], @"%@", model);
+		XCTAssertNil(body[@"top_k"], @"%@", model);
+		XCTAssertEqualObjects(result.structured, (@{ @"answer": @42 }), @"%@", model);
+
+		NSError *error = nil;
+		XCTAssertNil([self.anthropic runInferenceForRequest:[self prompt:@"hi" parameters:@{ NFKParameterReasoningEffort: @"12000" }]
+													  error:&error], @"%@", model);
+		XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported, @"%@", model);
+	}
+}
+
 - (void)testAnthropicAsksClaudeFableAndMythosForASchemaThroughTheResponseFormat
 {
 	NSDictionary *schema = @{ @"type": @"object", @"properties": @{ @"answer": @{ @"type": @"integer" } } };

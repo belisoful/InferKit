@@ -430,6 +430,20 @@
 	XCTAssertEqual(invalid.error.code, kNFKError_InferenceRefused);
 }
 
+- (void)testAnthropicStreamThatMissesItsSchemaFailsTheJobAndDeliversNoToolCall
+{
+	self.anthropic.stagedLines = @[
+		@"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"pay\",\"input\":{}}}",
+		@"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"amount\\\":\"}}",
+		@"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"}}",
+		@"data: {\"type\":\"message_stop\"}",
+	];
+	NFKInferenceJob *job = [self.anthropic submitInferenceJobForRequest:[self prompt:@"hi"]];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusFailed);
+	XCTAssertEqual(job.error.code, kNFKError_InferenceBackendFailure);
+	XCTAssertNil(job.result.toolCalls);
+}
+
 - (void)testAnthropicStreamsTheForcedStructuredToolIntoTheStructuredOutput
 {
 	self.anthropic.stagedLines = @[

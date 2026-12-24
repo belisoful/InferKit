@@ -5321,8 +5321,8 @@ NFKInferenceResult *named = [museChat runInferenceForRequest:rivers error:&error
 NSNumber *inputTokens = [museChat tokenCountForRequest:rivers error:&error];
 ```
 
-Claude Fable 5.2 and Claude Mythos 5.2 refuse a request that replays a thinking block after the
-system prompt, the tools, or an earlier message changed. The backend sends such a request once more
+Claude Opus 5.6, Claude Sonnet 5.6, Claude Fable 5.2, and Claude Mythos 5.2 refuse a request that
+replays a thinking block after the system prompt, the tools, or an earlier message changed. The backend sends such a request once more
 without the refused thinking and reports what it removed. Asking the API to drop the blocks itself
 saves the refused request on every later turn of that conversation:
 

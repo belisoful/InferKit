@@ -43,12 +43,13 @@ static NSString * const NFKAnthropicThinkingBindingBeta = @"thinking-binding-con
 static NSString * const NFKAnthropicPrefixMismatchSentence = @"The block is bound to a different conversation";
 
 /*! The families that run the prefix check on replayed thinking blocks, which are the models
-	Anthropic's prefix-check page lists (2026-11-18). All of them think adaptively when a request
+	Anthropic's prefix-check page lists (2026-12-23). All of them think adaptively when a request
 	names no thinking. */
 static NSArray<NSString *> *NFKAnthropicPrefixCheckFamilies(void)
 {
 	return @[ @"claude-fable-5-2", @"claude-mythos-5-2", @"claude-fable-5-1", @"claude-mythos-5-1",
-			  @"claude-opus-5-5", @"claude-sonnet-5-5", @"claude-haiku-5-5" ];
+			  @"claude-opus-5-6", @"claude-sonnet-5-6", @"claude-opus-5-5", @"claude-sonnet-5-5",
+			  @"claude-haiku-5-5" ];
 }
 
 /*! The thinking budget each reasoning effort the contract names asks for. The Messages API takes a
@@ -100,8 +101,8 @@ static NSArray<NSString *> *NFKAnthropicSummarizingFamilies(void)
 /*! The families that refuse a forced tool_choice, so a schema goes through output_config.format. */
 static NSArray<NSString *> *NFKAnthropicUnforcedToolFamilies(void)
 {
-	return @[ @"claude-opus-5-5", @"claude-sonnet-5-5", @"claude-fable-5-1", @"claude-mythos-5-1",
-			  @"claude-fable-5-2", @"claude-mythos-5-2" ];
+	return @[ @"claude-opus-5-6", @"claude-sonnet-5-6", @"claude-opus-5-5", @"claude-sonnet-5-5",
+			  @"claude-fable-5-1", @"claude-mythos-5-1", @"claude-fable-5-2", @"claude-mythos-5-2" ];
 }
 
 static BOOL NFKAnthropicModelIsInFamilies(NSString * _Nullable model, NSArray<NSString *> *families)
@@ -300,8 +301,12 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		}
 		return nil;
 	}
-	if ([responseBody[@"stop_reason"] isEqual:@"refusal"]) {
-		return [self failWithCode:kNFKError_InferenceRefused description:@"the model declined to answer" error:outError];
+	NSError *stopError = [self errorForStopReason:responseBody[@"stop_reason"]];
+	if (stopError != nil) {
+		if (outError != NULL) {
+			*outError = stopError;
+		}
+		return nil;
 	}
 	NSArray *content = [responseBody[@"content"] isKindOfClass:NSArray.class] ? responseBody[@"content"] : @[];
 	return [self resultForContentBlocks:content
@@ -545,11 +550,27 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	return maximum;
 }
 
-/*! A stream that ended with a refusal fails the job as one; any other end delivers what streamed. */
+/*! The error of a stop reason that leaves no usable reply, or nil for every other one. A refusal is the
+	request's problem. A schema_enforcement_failed reply does not match its schema, and Anthropic says to
+	discard it, its tool calls included; the request is valid, so sending it again can succeed. */
+- (nullable NSError *)errorForStopReason:(nullable id)stopReason
+{
+	if ([stopReason isEqual:@"refusal"]) {
+		return [NFKRemoteTransport errorWithCode:kNFKError_InferenceRefused reason:@"the model declined to answer"];
+	}
+	if ([stopReason isEqual:@"schema_enforcement_failed"]) {
+		return [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure
+										  reason:@"the reply does not match the requested schema (schema_enforcement_failed); sending the request again can succeed"];
+	}
+	return nil;
+}
+
+/*! A stream whose stop reason leaves no usable reply fails the job; any other end delivers what streamed. */
 - (void)finishJob:(NFKInferenceJob *)job fromStreamState:(NFKAnthropicStreamState *)state request:(NFKInferenceRequest *)request
 {
-	if ([state.stopReason isEqual:@"refusal"]) {
-		[job finishWithError:[NFKRemoteTransport errorWithCode:kNFKError_InferenceRefused reason:@"the model declined to answer"]];
+	NSError *stopError = [self errorForStopReason:state.stopReason];
+	if (stopError != nil) {
+		[job finishWithError:stopError];
 		return;
 	}
 	[job finishWithResult:[self resultFromStreamState:state request:request]];
@@ -1700,8 +1721,12 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		}
 		return nil;
 	}
-	if ([reply[@"stop_reason"] isEqual:@"refusal"]) {
-		return [self failWithCode:kNFKError_InferenceRefused description:@"the model declined to answer" error:outError];
+	NSError *stopError = [self errorForStopReason:reply[@"stop_reason"]];
+	if (stopError != nil) {
+		if (outError != NULL) {
+			*outError = stopError;
+		}
+		return nil;
 	}
 	NSArray *content = [reply[@"content"] isKindOfClass:NSArray.class] ? reply[@"content"] : @[];
 	return [self resultForContentBlocks:content

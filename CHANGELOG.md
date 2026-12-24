@@ -32,6 +32,16 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### Claude Opus 5.6 and Claude Sonnet 5.6
+
+- `NFKAnthropicBackend` asks Claude Opus 5.6 and Claude Sonnet 5.6 for a JSON schema through
+  `output_config.format`, because both refuse a forced `tool_choice` with HTTP 400, as the 5.5 models do.
+- `prefixMismatchBehavior` reaches both models, which run the prefix check on every account.
+- A reply that stops with `schema_enforcement_failed` does not match its schema. The run, the streamed
+  job, or the batch item fails with `kNFKError_InferenceBackendFailure` and returns no part of the
+  reply. The request is valid, so sending it again can succeed.
+- The OpenCode Zen preset routes `claude-opus-5-6` and `claude-sonnet-5-6` to the Messages API.
+
 #### The server refuses a sampling number no backend can run at
 
 - `NFKInferenceServer` answers 400 to a step count, a frame count, a width, or a height below 1, and to a

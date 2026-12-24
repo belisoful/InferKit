@@ -35,8 +35,8 @@ extern NSString * const NFKAnthropicBackendInputTransformationsKey;
 				thinking-binding-controls-2026-08-01 adds. Introduced in InferKit 0.4.0.
 */
 typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
-	/*! Sends neither the setting nor the beta header. The model decides: Claude Fable 5.2 and Claude
-		Mythos 5.2 answer 400. */
+	/*! Sends neither the setting nor the beta header. The model decides: Claude Fable 5.2, Claude
+		Mythos 5.2, Claude Mythos 5.1, Claude Opus 5.6, and Claude Sonnet 5.6 answer 400. */
 	NFKAnthropicPrefixMismatchBehaviorUnset = 0,
 	/*! "error": a failing block is a 400 on every model that runs the check. */
 	NFKAnthropicPrefixMismatchBehaviorError = 1,
@@ -82,21 +82,30 @@ typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
 				- every later model, and any name outside those families → the same adaptive effort
 				  with a summarized thinking display, and temperature, top_p, and top_k are dropped,
 				  because these models refuse them
-				- Claude Opus 5.5, Claude Fable 5.1, and Claude Mythos 5.1 refuse a forced tool, so
-				  NFKParameterJSONSchema goes out as output_config.format and the reply's JSON text
-				  becomes NFKOutputStructured; every other model answers through a forced tool,
-				  except beside a thinking budget, which refuses one and takes output_config.format
+				- Claude Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, Claude Fable 5.2 and 5.1, and
+				  Claude Mythos 5.2 and 5.1 refuse a forced tool, so NFKParameterJSONSchema goes out
+				  as output_config.format and the reply's JSON text becomes NFKOutputStructured;
+				  every other model answers through a forced tool, except beside a thinking budget,
+				  which refuses one and takes output_config.format
+
+				Claude Opus 5.6 and Claude Sonnet 5.6 can stop with schema_enforcement_failed, which
+				means the reply does not match the schema of the request or of a strict tool. The run
+				fails with kNFKError_InferenceBackendFailure and returns no part of the reply. The
+				request is valid, so sending it again can succeed. Both models answer 400 to most
+				schema keywords outside JSON Schema, such as nullable; the backend sends a schema as
+				the caller wrote it.
 
 				A numeric thinking budget sent to an adaptive model is refused with
 				kNFKError_InferenceUnsupported. Thinking counts toward max_tokens, so a reasoning
 				effort raises it above the matching budget.
 
-				Claude Fable 5.2 and Claude Mythos 5.2 run a prefix check on every request that replays
-				thinking blocks, and Claude Fable 5.1, Claude Mythos 5.1, Claude Opus 5.5, Claude
-				Sonnet 5.5, and Claude Haiku 5.5 can. A block is valid only while the system prompt,
-				the tools, and every earlier message are what they were when the model produced it. A
-				conversation that keeps its system prompt and tools and only appends messages passes.
-				One that changed any of them answers 400, and the same body fails again.
+				A prefix check covers every request that replays thinking blocks to Claude Fable 5.2 and
+				5.1, Claude Mythos 5.2 and 5.1, Claude Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, and
+				Claude Haiku 5.5. A block is valid only while the system prompt, the tools, and every
+				earlier message are what they were when the model produced it. A conversation that keeps
+				its system prompt and tools and only appends messages passes. One that changed any of
+				them answers 400, and the same body fails again; Claude Fable 5.1, Claude Opus 5.5,
+				Claude Sonnet 5.5, and Claude Haiku 5.5 can answer it instead.
 				recoversFromPrefixMismatch and prefixMismatchBehavior are the two recoveries.
 
 				Meta's Model API serves its Muse models on the same route (POST /v1/messages), which
@@ -206,8 +215,8 @@ typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
 				value sends thinking.block_binding.prefix_mismatch_behavior and the anthropic-beta value
 				thinking-binding-controls-2026-08-01 on a run, a count, and a batch item, to the models
 				that run the prefix check: Claude Fable 5.2 and 5.1, Claude Mythos 5.2 and 5.1, Claude
-				Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5. The setting rides on an adaptive
-				thinking object, so a request without NFKParameterReasoningEffort gains
+				Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, and Claude Haiku 5.5. The setting rides on
+				an adaptive thinking object, so a request without NFKParameterReasoningEffort gains
 				thinking: {type: adaptive}, which is what those models run when a request names none.
 				Every other model is sent neither the setting nor the header.
 
