@@ -426,11 +426,13 @@ public enum NFKMLXLTX2Vocoder {
         return (key, key.contains(".upsamplers.") ? value.transposed(1, 2, 0) : value.transposed(0, 2, 1))
     }
 
-    /// Loads a release's `vocoder/` directory into `net`.
+    /// Loads a release's `vocoder/` directory into `net`. Weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     public static func loadWeights(into net: NFKMLXLTX2VocoderNet, from directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(
-            inDirectory: directory, precision: precision, transform: mapped)
+            inDirectory: directory, precision: precision, transform: { transposes ? mapped($0, $1) : ($0, $1) })
         try NFKMLXWeights.apply(arrays, to: net)
     }
 }

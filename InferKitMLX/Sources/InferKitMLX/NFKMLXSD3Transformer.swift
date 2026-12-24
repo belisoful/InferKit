@@ -518,12 +518,14 @@ public final class NFKMLXSD3TransformerNet: Module {
     }
 
     /// Loads a released SD3 / SD3.5 transformer directory (`transformer/`) into `net`. The only tensor
-    /// needing a layout change is the 4-D patch-embed convolution, transposed to MLX's NHWC.
+    /// needing a layout change is the 4-D patch-embed convolution, transposed to MLX's NHWC except in
+    /// weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote.
     public static func loadWeights(into net: NFKMLXSD3TransformerNet, from directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
         let weights = arrays.map { name, value -> (String, MLXArray) in
-            (name, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+            (name, transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
         try NFKMLXWeights.apply(weights, to: net)
     }
@@ -547,6 +549,7 @@ public final class NFKMLXSD3TransformerNet: Module {
     /// `conversion` where it is given, and otherwise the type `precision` says.
     static func loadWeights(into net: NFKMLXSD3TransformerNet, from directory: URL, precision: NFKMLXWeightPrecision,
                             converting conversion: DType? = nil, streamed: Set<Int>) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let vacated = try NFKMLXLayerStream.vacating(streamed, of: net.transformerBlocks, prefix: "transformer_blocks.",
                                                      directory: directory, precision: precision,
                                                      converting: conversion, layerOf: block(ofKey:))
@@ -556,7 +559,7 @@ public final class NFKMLXSD3TransformerNet: Module {
         let arrays = try conversion.map { try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: $0, remap: held) }
             ?? NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: held)
         let weights = arrays.map { name, value -> (String, MLXArray) in
-            (name, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+            (name, transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
         try NFKMLXWeights.apply(weights + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
         net.layerStream = vacated?.stream

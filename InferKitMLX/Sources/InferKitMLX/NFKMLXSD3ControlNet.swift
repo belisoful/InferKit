@@ -258,12 +258,13 @@ public final class NFKMLXSD3ControlNetNet: Module {
     }
 
     /// Loads a released SD3 ControlNet directory into `net`. Only the 4-D patch-embed convolutions
-    /// transpose to MLX's NHWC.
+    /// transpose to MLX's NHWC, except in weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote.
     public static func loadWeights(into net: NFKMLXSD3ControlNetNet, from directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
         let weights = arrays.map { name, value -> (String, MLXArray) in
-            (name, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+            (name, transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
         try NFKMLXWeights.apply(weights, to: net)
     }

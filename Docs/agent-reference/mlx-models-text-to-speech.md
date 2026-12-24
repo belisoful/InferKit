@@ -313,7 +313,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   returns an `NFKMLXSpeechBackend` (24 kHz WAV under `NFKOutputAudio`); a voicepack `.pt` is a bare tensor
   the native reader will not interpret, so it converts to a single-`voice` safetensors offline (the
   `Tools/kokoro-voice-to-safetensors` treatment), which `loadVoice` reads. The weights are
-  `hexgrad/Kokoro-82M` (327 MB `kokoro-v1_0.pth` + `config.json` + `voices/*.pt`).
+  `hexgrad/Kokoro-82M` (327 MB `kokoro-v1_0.pth` + `config.json` + `voices/*.pt`). A network saved in the
+  directory as `kokoro-v1_0.safetensors` loads in place of the `.pth`.
 - **Kokoro voices (2026-10-27).** A request names its voicepack under `NFKParameterVoice`; the build's
   `voiceName` is the default. The holder reads a named voicepack from `voices/` on first use and keeps
   it. A name is letters, digits, `_`, and `-` only, so a request cannot reach outside `voices/`.

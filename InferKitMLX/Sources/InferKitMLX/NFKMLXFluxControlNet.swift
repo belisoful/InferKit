@@ -249,12 +249,14 @@ public final class NFKMLXFluxControlNetNet: Module {
     }
 
     /// Loads a released FLUX ControlNet directory into `net`. Only the `input_hint_block`'s 4-D
-    /// convolutions transpose to MLX's NHWC; every other weight is at most 2-D.
+    /// convolutions transpose to MLX's NHWC, except in weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote; every other weight is at most 2-D.
     public static func loadWeights(into net: NFKMLXFluxControlNetNet, from directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
         let weights = arrays.map { name, value -> (String, MLXArray) in
-            (name, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+            (name, transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         }
         try NFKMLXWeights.apply(weights, to: net)
     }

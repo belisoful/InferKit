@@ -602,6 +602,16 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Ten more loaders read back a network InferKit saved
+
+- The Stable Diffusion 3 transformer, SD3 ControlNet, FLUX ControlNet, LTX-2 vocoder, LTX-2 latent
+  upsampler, Wan Animate image encoder, Qwen-Image 2.1 autoencoder, and Qwen4-Exp loaders read the layout
+  `NFKMLXWeights.save` records. They transposed a saved file's convolutions a second time.
+- The Kokoro and Mimi loaders apply a saved file as it is. They also renamed or reshaped its tensors as if
+  they were a release's.
+- `NFKMLXKokoro.backend(directoryURL:voiceName:)` reads a network saved in the directory as
+  `kokoro-v1_0.safetensors` in place of the release's `kokoro-v1_0.pth`.
+
 #### Audio in memory goes to every audio backend, and each failure to read audio has its own code
 
 - Every batch audio backend takes an `AVAudioPCMBuffer` under `NFKInputAudio` and `NFKInputAudios`, beside an

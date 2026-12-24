@@ -498,8 +498,15 @@ extension NFKMLXMimiNet {
     /// Loads the released `model.safetensors` (`kyutai/mimi`): folds each codebook's EMA state into
     /// `embed`, squeezes the k1 projection convolutions to `Linear`, transposes the Conv1d weights to
     /// MLX's NLC layout, and assembles each transposed convolution's forward kernel (transpose + flip).
+    /// A file ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote already holds all of that and loads as
+    /// stored.
     public func loadWeights(from url: URL) throws {
-        let raw = try NFKMLXWeights.materializedCheckpoint(url: url).arrays
+        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: url)
+        guard checkpoint.needsConvTranspose else {
+            try NFKMLXWeights.apply(checkpoint.arrays.map { ($0.key, $0.value) }, to: self, verifyShapes: true)
+            return
+        }
+        let raw = checkpoint.arrays
         var clusterUsage = [String: MLXArray]()
         for (key, value) in raw where key.hasSuffix(".cluster_usage") { clusterUsage[key] = value }
 

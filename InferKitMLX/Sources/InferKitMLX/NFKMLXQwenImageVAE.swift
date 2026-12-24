@@ -86,11 +86,13 @@ public final class NFKMLXQwenImageVAE: NSObject {
         return (key, spatial ? transposed : transposed.expandedDimensions(axis: 1))
     }
 
-    /// Loads a release's `vae/` weights.
+    /// Loads a release's `vae/` weights. Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as
+    /// stored.
     public static func loadWeights(into net: NFKMLXWanVideoVAENet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision)
-        try NFKMLXWeights.apply(arrays.map { adapted(key: $0.0, value: $0.1) }, to: net,
+        try NFKMLXWeights.apply(transposes ? arrays.map { adapted(key: $0.0, value: $0.1) } : arrays, to: net,
                                 verifyShapes: true)
     }
 

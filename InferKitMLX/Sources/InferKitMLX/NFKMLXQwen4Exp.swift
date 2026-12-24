@@ -1210,7 +1210,7 @@ extension NFKMLXQwen4Exp {
     /// tensors so that the saved layout matches the one it was trained under. Only the decoder's
     /// tensors are taken, and each table's parts are concatenated in index order. The tensors are read
     /// and converted on the CPU before they are applied, so the decoder's first GPU evaluation waits on
-    /// no file read.
+    /// no file read. Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote keep their layout.
     public static func loadWeights(into net: NFKMLXQwen4ExpNet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
         try loadWeights(into: net, fromDirectory: directory, precision: precision, skipping: { _ in false })
@@ -1245,6 +1245,7 @@ extension NFKMLXQwen4Exp {
     static func loadWeights(into net: NFKMLXQwen4ExpNet, fromDirectory directory: URL,
                             precision: NFKMLXWeightPrecision, skipping skipped: (String) -> Bool) throws {
         let tied = net.lmHead == nil
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         var shards = [String: [(index: Int, value: MLXArray)]]()
         var direct = [(String, MLXArray)]()
 
@@ -1257,7 +1258,7 @@ extension NFKMLXQwen4Exp {
             if let shard = ngramShard(key: key) {
                 shards[shard.table, default: []].append((shard.index, value))
             } else {
-                direct.append(adapted(key: key, value: value))
+                direct.append(transposes ? adapted(key: key, value: value) : (key, value))
             }
         }
         for (table, parts) in shards {

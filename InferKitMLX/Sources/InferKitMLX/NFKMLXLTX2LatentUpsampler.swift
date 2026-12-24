@@ -291,14 +291,15 @@ public enum NFKMLXLTX2LatentUpsamplers {
     }
 
     /// Loads a release's upsampler directory (`latent_upsampler/` or `temporal_latent_upsampler/`) at
-    /// `precision`.
+    /// `precision`. Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     public static func load(from directory: URL, precision: NFKMLXWeightPrecision = .float32) throws
         -> NFKMLXLTX2LatentUpsamplerNet {
         let net = NFKMLXLTX2LatentUpsamplerNet(
             try configuration(fromHuggingFace: directory.appendingPathComponent("config.json")))
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(
             inDirectory: directory, precision: precision, remap: { $0 },
-            transform: { key, value in (key, laid(value)) })
+            transform: { key, value in (key, transposes ? laid(value) : value) })
         try apply(arrays, to: net)
         return net
     }

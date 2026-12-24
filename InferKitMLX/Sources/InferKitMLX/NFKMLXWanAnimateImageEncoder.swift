@@ -194,13 +194,15 @@ public final class NFKMLXWanAnimateImageEncoderNet: Module {
     }
 
     /// Loads an `image_encoder/` directory (one file or a shard index): the patch convolution moves from
-    /// `[out, in, h, w]` to MLX's `[out, h, w, in]`, and every other tensor loads as stored. `precision`
-    /// `.checkpoint` keeps the release's stored type.
+    /// `[out, in, h, w]` to MLX's `[out, h, w, in]`, except in weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote, and every other tensor loads as stored.
+    /// `precision` `.checkpoint` keeps the release's stored type.
     public static func loadWeights(into net: NFKMLXWanAnimateImageEncoderNet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
                                                                  transform: { key, value in
-            (key, value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+            (key, transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
         })
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
     }

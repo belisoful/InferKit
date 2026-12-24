@@ -458,6 +458,8 @@ counts below are the ledger's, over its 186 rows.
     transposed convolutions). An ungated loader double-transposes a fine-tuned file and loads silently
     wrong weights. The readers in `NFKMLXReleaseWeights` return arrays without the flag, so a loader over a
     release directory that transposes asks `NFKMLXReleaseWeights.needsConvTranspose(inDirectory:)` first.
+    A loader that also renames or folds a release's tensors (Kokoro splits one LSTM and norm index into
+    two, Mimi folds its codebooks and flips its transposed kernels) applies a saved file as it is.
     `NFKMLXCheckpointRoundTripTests` saves and reloads through each model's own loader,
     and removing one gate makes it fail with a transposed shape rather than a bad number.
   - **A frozen normalization stays in evaluation mode; a frozen dropout drops.** `train(true)` sets the

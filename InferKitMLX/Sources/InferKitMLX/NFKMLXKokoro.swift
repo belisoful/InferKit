@@ -616,9 +616,15 @@ public final class NFKMLXKokoro: NSObject {
         return result
     }
 
-    /// Loads the full model weights (text path + iSTFTNet decoder) into `net`.
+    /// Loads the full model weights (text path + iSTFTNet decoder) into `net`. A file
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote already carries the module's names and layout and
+    /// loads as stored.
     public static func loadWeights(into net: NFKMLXKokoroNet, from url: URL) throws {
         let checkpoint = try NFKMLXWeights.loadCheckpoint(url: url)
+        guard checkpoint.needsConvTranspose else {
+            try NFKMLXWeights.apply(checkpoint.arrays.map { ($0.key, $0.value) }, to: net, verifyShapes: true)
+            return
+        }
         let fused = stackAlphas(foldLSTM(fuseWeightNorm(checkpoint.arrays)))
         var mapped = [(String, MLXArray)]()
         for (key, value) in fused {
@@ -1212,10 +1218,18 @@ extension NFKMLXKokoro {
     /// The rate Kokoro generates at. A request that names another rate receives the speech resampled.
     static let speechConfiguration = NFKMLXSpeechConfiguration(sampleRate: 24000, hasFixedRate: true)
 
+    /// The weights a directory holds: a saved network's `kokoro-v1_0.safetensors` where it exists, else the
+    /// released `kokoro-v1_0.pth`.
+    static func weightsURL(inDirectory directory: URL) -> URL {
+        let saved = directory.appendingPathComponent("kokoro-v1_0.safetensors")
+        return FileManager.default.fileExists(atPath: saved.path) ? saved : directory.appendingPathComponent("kokoro-v1_0.pth")
+    }
+
     /// Builds a text-to-speech backend from a Kokoro release directory. The backend reads a **phoneme**
     /// string under `NFKInputPrompt` (Kokoro's front end, misaki, is separate) and returns a 24 kHz
     /// waveform. `voiceName` names the voicepack under `voices/` it speaks in (e.g. `af_heart`); a request
-    /// names another under `NFKParameterVoice`, which is read from the directory on first use and kept.
+    /// names another under `NFKParameterVoice`, which is read from the directory on first use and kept. A
+    /// network saved in the directory as `kokoro-v1_0.safetensors` loads in place of the release's.
     ///
     /// A symbol outside the release's phoneme vocabulary is not spoken, and the result names it under
     /// ``NFKMLXKokoroOutputKey/droppedSymbols``. Text without a single phoneme fails.
@@ -1224,7 +1238,7 @@ extension NFKMLXKokoro {
             throw NFKMLXError.unsupportedConfiguration("\(voiceName) does not name a voicepack")
         }
         let net = NFKMLXKokoroNet(.v1)
-        try loadWeights(into: net, from: directoryURL.appendingPathComponent("kokoro-v1_0.pth"))
+        try loadWeights(into: net, from: weightsURL(inDirectory: directoryURL))
         let holder = try NFKKokoroHolder(net, vocab: try loadVocab(directoryURL: directoryURL),
                                          directoryURL: directoryURL, defaultVoice: voiceName)
         return speechBackend(vocab: holder.vocab,
