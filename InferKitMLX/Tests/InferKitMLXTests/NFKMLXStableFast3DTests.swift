@@ -561,7 +561,43 @@ final class NFKMLXStableFast3DTests: XCTestCase {
 
     // MARK: - Parity
 
-    func testTheReleaseReconstructsTheReferenceMeshEndToEnd() throws {
+    /// The bit mismatches of a reference-arithmetic run's seams against the record, in the order the run
+    /// reaches them. A seam the run did not report counts every recorded value.
+    private func seamMismatches(_ seams: [String: [Float]], positionEmbeddings: [Float],
+                                record: [String: MLXArray]) throws -> [(seam: String, count: Int)] {
+        func floats(_ key: String) throws -> [Float] { try XCTUnwrap(record[key], key).asType(.float32).reshaped([-1]).asArray(Float.self) }
+        let configuration = NFKMLXStableFast3DConfiguration.released
+        var mismatches = [(seam: String, count: Int)]()
+        func compare(_ seam: String, _ values: [Float]?, _ expected: [Float]) {
+            mismatches.append((seam: seam, count: bitMismatches(values ?? [], expected)))
+        }
+        compare("conditioning", seams["conditioning"], try floats("conditioning"))
+        compare("mask", seams["mask"], try floats("conditioning_mask"))
+        compare("camera", seams["camera"], try floats("camera_embedding"))
+        compare("positions", positionEmbeddings, try floats("position_embeddings"))
+        compare("imageTokens", seams["imageTokens"], try floats("image_tokens"))
+        let tokens: [Float] = transposed(seams["triplaneTokens"] ?? [], rows: configuration.tokenWidth)
+        compare("triplaneTokens", tokens, try floats("triplane_tokens"))                        // [count, width]
+        let planeSide: Int = configuration.planeSize * configuration.upsampleFactor
+        let planeArea: Int = planeSide * planeSide
+        let planeCount: Int = planeArea * configuration.planeChannels
+        let referenceCode = try floats("output")                                                // [3, side, side, channels]
+        var code = [Float]()                                                                    // [3, channels, side, side]
+        for plane in 0 ..< 3 {
+            let start: Int = plane * planeCount
+            let values = Array(referenceCode[start ..< start + planeCount])
+            code += transposed(values, rows: planeArea)
+        }
+        compare("sceneCode", seams["sceneCode"], code)
+        compare("gridDensity", seams["gridDensity"], try floats("grid_density"))
+        compare("gridOffsets", seams["gridOffsets"], try floats("grid_vertex_offset"))
+        compare("bakedPositions", seams["bakedPositions"], try floats("baked_positions"))
+        compare("albedoTexels", seams["albedoTexels"], try floats("albedo_texels"))
+        compare("perturbedNormals", seams["perturbedNormals"], try floats("perturbed_normals"))
+        return mismatches
+    }
+
+    func testTheReferenceArithmeticReproducesTheReleaseFromTheConditioningToTheMesh() throws {
         let directory = try envPath("IK_VAL_SF3D")
         let record = try loadArrays(url: try envPath("IK_PARITY_SF3D"))
         func floats(_ key: String) throws -> [Float] { try XCTUnwrap(record[key], key).asType(.float32).reshaped([-1]).asArray(Float.self) }
@@ -572,7 +608,20 @@ final class NFKMLXStableFast3DTests: XCTestCase {
         let (rgba, side) = try recordRGBA(record)
         var options = NFKMLXStableFast3DOptions.default
         options.referenceArithmetic = true
-        let mesh = try reference.reconstruct(rgba: rgba, width: side, height: side, grid: grid, net: net, options: options).mesh
+        var seams = [String: [Float]]()
+        let run = Result {
+            try reference.reconstruct(rgba: rgba, width: side, height: side, grid: grid, net: net, options: options,
+                                      observe: { seams[$0] = $1 })
+        }
+        // Every stage reads the previous stage's output, so while the seams match, each stage has run on the
+        // reference's own input. The first seam that differs names the stage at fault.
+        let mismatches = try seamMismatches(seams, positionEmbeddings: try reference.resizedPositions(), record: record)
+        let counts: [String] = mismatches.map { "\($0.seam) \($0.count) mismatches" }
+        print("Stable Fast 3D reference arithmetic: " + counts.joined(separator: ", "))
+        for (seam, count) in mismatches {
+            XCTAssertEqual(count, 0, seam)
+        }
+        let mesh = try run.get().mesh
         let releasedPositions = try floats("released_positions"), releasedNormals = try floats("released_normals")
         let releasedFaces = try XCTUnwrap(record["released_faces"]).asType(.int64).reshaped([-1]).asArray(Int64.self)
         XCTAssertEqual(Int(mesh.faceCount) * 3, releasedFaces.count, "the surface has the release's triangles")
@@ -622,51 +671,6 @@ final class NFKMLXStableFast3DTests: XCTestCase {
         XCTAssertGreaterThan(normalCosine, 0.9999)
         XCTAssertEqual(albedoApart, 0)
         XCTAssertEqual(normalApart, 0)
-    }
-
-    func testTheReferenceArithmeticReproducesTheNetworkBitForBit() throws {
-        let directory = try envPath("IK_VAL_SF3D")
-        let record = try loadArrays(url: try envPath("IK_PARITY_SF3D"))
-        func floats(_ key: String) throws -> [Float] { try XCTUnwrap(record[key], key).asType(.float32).reshaped([-1]).asArray(Float.self) }
-        let configuration = NFKMLXStableFast3DConfiguration.released
-        let network = try NFKMLXStableFast3DReferenceNetwork(weightsURL: directory.appendingPathComponent(NFKMLXStableFast3D.weightsFileName))
-        var mismatches = [String: Int]()
-
-        // Each seam from the reference's own input.
-        let (rgba, side) = try recordRGBA(record)
-        let (color, mask) = NFKMLXStableFast3D.referenceConditioning(rgba: rgba, width: side, height: side, side: configuration.imageSize,
-                                                                      foregroundRatio: 0.85, background: configuration.background)
-        mismatches["conditioning"] = bitMismatches(color, try floats("conditioning"))
-        mismatches["mask"] = bitMismatches(mask, try floats("conditioning_mask"))
-        mismatches["camera"] = bitMismatches(try network.cameraEmbedding(condition: configuration.cameraCondition), try floats("camera_embedding"))
-        mismatches["positions"] = bitMismatches(try network.resizedPositions(), try floats("position_embeddings"))
-        mismatches["imageTokens"] = bitMismatches(try network.imageTokens(try floats("conditioning"), camera: try floats("camera_embedding")),
-                                                  try floats("image_tokens"))
-        let referenceTokens = try floats("triplane_tokens")                                     // [count, width]
-        let tokenCount = referenceTokens.count / configuration.tokenWidth
-        mismatches["triplaneTokens"] = bitMismatches(transposed(try network.triplaneTokens(try floats("image_tokens")),
-                                                                rows: configuration.tokenWidth), referenceTokens)
-        let planeSide = configuration.planeSize * configuration.upsampleFactor, planeArea = planeSide * planeSide
-        let referenceCode = try floats("output")                                                // [3, side, side, channels]
-        var code = [Float]()                                                                    // [3, channels, side, side]
-        for plane in 0 ..< 3 {
-            code += transposed(Array(referenceCode[(plane * planeArea * configuration.planeChannels) ..< ((plane + 1) * planeArea * configuration.planeChannels)]),
-                               rows: planeArea)
-        }
-        mismatches["sceneCode"] = bitMismatches(try network.sceneCode(transposed(referenceTokens, rows: tokenCount)), code)
-        let grid = try NFKMLXTetrahedralGrid(contentsOf: directory.appendingPathComponent(NFKMLXStableFast3D.gridFileName))
-        let span = configuration.radius - (-configuration.radius)
-        let decoded = try network.geometry(grid.vertices.map { $0 * span + (-configuration.radius) }, sceneCode: code)
-        mismatches["gridDensity"] = bitMismatches(decoded.density, try floats("grid_density"))
-        mismatches["gridOffsets"] = bitMismatches(decoded.vertexOffset, try floats("grid_vertex_offset"))
-        let surface = try network.surface(try floats("baked_positions"), sceneCode: code)
-        mismatches["albedoTexels"] = bitMismatches(surface.albedo, try floats("albedo_texels"))
-        mismatches["perturbedNormals"] = bitMismatches(surface.normal, try floats("perturbed_normals"))
-        print("Stable Fast 3D reference arithmetic: "
-              + mismatches.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value) mismatches" }.joined(separator: ", "))
-        for (seam, count) in mismatches.sorted(by: { $0.key < $1.key }) {
-            XCTAssertEqual(count, 0, seam)
-        }
     }
 
     func testTheLadderHoldsTheReleaseNearTheRecord() throws {

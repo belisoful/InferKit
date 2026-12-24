@@ -247,10 +247,11 @@ static simd_double3 NFKRawPoint(const float *positions, uint32_t index)
 	return simd_make_double3(p[0], p[1], p[2]);
 }
 
-/*! A uniform grid over a mesh's triangles that answers a point's distance to the surface. */
+/*! A uniform grid over a mesh's triangles that answers points' distances to the surface. */
 @interface NFKSurfaceGrid : NSObject
-- (instancetype)initWithMesh:(NFKMesh *)mesh minimum:(simd_double3)minimum maximum:(simd_double3)maximum;
-- (double)distanceToPoint:(simd_double3)point;
+- (instancetype)initWithMesh:(NFKMesh *)mesh;
+/*! The distance of each point (packed simd_double3) to the surface, as doubles in the points' order. */
+- (NSData *)distancesToPoints:(NSData *)points;
 @end
 
 @implementation NFKSurfaceGrid {
@@ -260,14 +261,16 @@ static simd_double3 NFKRawPoint(const float *positions, uint32_t index)
 	int _dimensions[3];
 	NSMutableData *_starts;
 	NSMutableData *_triangles;
-	NSMutableData *_stamps;
-	uint32_t _stamp;
 }
 
-- (instancetype)initWithMesh:(NFKMesh *)mesh minimum:(simd_double3)minimum maximum:(simd_double3)maximum
+- (instancetype)initWithMesh:(NFKMesh *)mesh
 {
 	self = [super init];
 	_mesh = mesh;
+	NFKMeshVector lowest = mesh.boundingBoxMinimum;
+	NFKMeshVector highest = mesh.boundingBoxMaximum;
+	simd_double3 minimum = simd_make_double3(lowest.x, lowest.y, lowest.z);
+	simd_double3 maximum = simd_make_double3(highest.x, highest.y, highest.z);
 	simd_double3 extent = maximum - minimum;
 	double largest = fmax(extent.x, fmax(extent.y, extent.z));
 	double cells = fmin(160, fmax(8, ceil(cbrt((double)mesh.faceCount) * 2)));
@@ -314,7 +317,6 @@ static simd_double3 NFKRawPoint(const float *positions, uint32_t index)
 			_triangles = [NSMutableData dataWithLength:MAX(count[cellCount], 1) * sizeof(uint32_t)];
 		}
 	}
-	_stamps = [NSMutableData dataWithLength:MAX(mesh.faceCount, 1) * sizeof(uint32_t)];
 	return self;
 }
 
@@ -331,16 +333,35 @@ static simd_double3 NFKRawPoint(const float *positions, uint32_t index)
 	return ((NSUInteger)z * _dimensions[1] + y) * _dimensions[0] + x;
 }
 
-- (double)distanceToPoint:(simd_double3)point
+- (NSData *)distancesToPoints:(NSData *)points
+{
+	NSUInteger count = points.length / sizeof(simd_double3);
+	NSMutableData *distances = [NSMutableData dataWithLength:count * sizeof(double)];
+	const simd_double3 *point = points.bytes;
+	double *slots = distances.mutableBytes;
+	NSUInteger ranges = MAX(1, MIN(count, NSProcessInfo.processInfo.activeProcessorCount * 4));
+	dispatch_apply(ranges, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t range) {
+		@autoreleasepool {
+			NSMutableData *stamps = [NSMutableData dataWithLength:MAX(self->_mesh.faceCount, 1) * sizeof(uint32_t)];
+			uint32_t stamp = 0;
+			for (NSUInteger i = count * range / ranges; i < count * (range + 1) / ranges; i++) {
+				stamp++;
+				slots[i] = [self distanceToPoint:point[i] stamps:stamps.mutableBytes stamp:stamp];
+			}
+		}
+	});
+	return distances;
+}
+
+/*! The distance to one point. Each triangle visited takes the stamp, a value stamps does not yet hold. */
+- (double)distanceToPoint:(simd_double3)point stamps:(uint32_t *)stamps stamp:(uint32_t)stamp
 {
 	int center[3];
 	[self cellOf:point into:center];
 	const uint32_t *starts = _starts.bytes;
 	const uint32_t *triangles = _triangles.bytes;
-	uint32_t *stamps = _stamps.mutableBytes;
 	const float *positions = _mesh.positions.bytes;
 	const uint32_t *faces = _mesh.indices.bytes;
-	_stamp++;
 	double best = INFINITY;
 	int largest = MAX(_dimensions[0], MAX(_dimensions[1], _dimensions[2]));
 	for (int shell = 0; shell <= largest; shell++) {
@@ -360,10 +381,10 @@ static simd_double3 NFKRawPoint(const float *positions, uint32_t index)
 					NSUInteger index = [self indexOfX:x y:y z:z];
 					for (uint32_t s = starts[index]; s < starts[index + 1]; s++) {
 						uint32_t f = triangles[s];
-						if (stamps[f] == _stamp) {
+						if (stamps[f] == stamp) {
 							continue;
 						}
-						stamps[f] = _stamp;
+						stamps[f] = stamp;
 						const uint32_t *t = faces + (NSUInteger)f * 3;
 						simd_double3 closest = NFKClosestOnTriangle(point, NFKRawPoint(positions, t[0]), NFKRawPoint(positions, t[1]), NFKRawPoint(positions, t[2]));
 						best = fmin(best, simd_distance(point, closest));
@@ -431,6 +452,25 @@ static NSData *NFKSurfaceSamples(NFKMesh *mesh, NSUInteger count)
 	return samples;
 }
 
+/*! A mesh's distance grid and its samples (its vertices and count points), shared by every measurement of the mesh. */
+@interface NFKMeasuredSurface : NSObject
+@property (nonatomic, readonly) NFKSurfaceGrid *grid;
+@property (nonatomic, readonly) NSData *samples;
+- (instancetype)initWithMesh:(NFKMesh *)mesh sampleCount:(NSUInteger)count;
+@end
+
+@implementation NFKMeasuredSurface
+
+- (instancetype)initWithMesh:(NFKMesh *)mesh sampleCount:(NSUInteger)count
+{
+	self = [super init];
+	_grid = [[NFKSurfaceGrid alloc] initWithMesh:mesh];
+	_samples = NFKSurfaceSamples(mesh, count);
+	return self;
+}
+
+@end
+
 typedef struct {
 	double hausdorff;
 	double chamfer;
@@ -438,24 +478,20 @@ typedef struct {
 
 /*!
 	The symmetric Hausdorff distance (the larger of the two one-sided maxima) and the Chamfer distance (the
-	sum of the two one-sided means) between two meshes, each side sampled at its vertices and count points.
+	sum of the two one-sided means) between two surfaces, each side measured at its samples.
+	@discussion The distances reduce in the samples' order, so the figures do not depend on the threads.
 */
-static NFKSurfaceDistances NFKMeasureSurfaces(NFKMesh *first, NFKMesh *second, NSUInteger count)
+static NFKSurfaceDistances NFKMeasureSurfaces(NFKMeasuredSurface *first, NFKMeasuredSurface *second)
 {
-	simd_double3 minimum = simd_min(simd_make_double3(first.boundingBoxMinimum.x, first.boundingBoxMinimum.y, first.boundingBoxMinimum.z),
-									simd_make_double3(second.boundingBoxMinimum.x, second.boundingBoxMinimum.y, second.boundingBoxMinimum.z));
-	simd_double3 maximum = simd_max(simd_make_double3(first.boundingBoxMaximum.x, first.boundingBoxMaximum.y, first.boundingBoxMaximum.z),
-									simd_make_double3(second.boundingBoxMaximum.x, second.boundingBoxMaximum.y, second.boundingBoxMaximum.z));
 	NFKSurfaceDistances distances = { 0, 0 };
-	NFKMesh *pair[2] = { first, second };
+	NFKMeasuredSurface *pair[2] = { first, second };
 	for (NSUInteger side = 0; side < 2; side++) {
-		NFKSurfaceGrid *grid = [[NFKSurfaceGrid alloc] initWithMesh:pair[1 - side] minimum:minimum maximum:maximum];
-		NSData *samples = NFKSurfaceSamples(pair[side], count);
-		const simd_double3 *points = samples.bytes;
-		NSUInteger n = samples.length / sizeof(simd_double3);
+		NSData *measured = [pair[1 - side].grid distancesToPoints:pair[side].samples];
+		const double *values = measured.bytes;
+		NSUInteger n = measured.length / sizeof(double);
 		double sum = 0;
 		for (NSUInteger i = 0; i < n; i++) {
-			double d = [grid distanceToPoint:points[i]];
+			double d = values[i];
 			sum += d;
 			distances.hausdorff = fmax(distances.hausdorff, d);
 		}
@@ -848,6 +884,7 @@ static const double NFKDecimationChamferRatioPlaceholder = 1.5;
 		NSData *targets = [record doublesOf:[prefix stringByAppendingString:@".targets"]];
 		XCTAssertNotNil(targets, @"%@ has no targets", prefix);
 		const double *target = targets.bytes;
+		NFKMeasuredSurface *inputSurface = [[NFKMeasuredSurface alloc] initWithMesh:input sampleCount:200000];
 		for (NSUInteger j = 0; j < targets.length / sizeof(double); j++) {
 			NSUInteger faces = (NSUInteger)target[j];
 			NFKMesh *theirs = [record meshAt:[NSString stringWithFormat:@"%@.target%lu", prefix, (unsigned long)j]];
@@ -856,8 +893,8 @@ static const double NFKDecimationChamferRatioPlaceholder = 1.5;
 			XCTAssertNotNil(ours, @"%@", error);
 			XCTAssertLessThanOrEqual(ours.faceCount, faces);
 			XCTAssertGreaterThanOrEqual(ours.faceCount + 1, faces);
-			NFKSurfaceDistances ourDistances = NFKMeasureSurfaces(ours, input, 200000);
-			NFKSurfaceDistances theirDistances = NFKMeasureSurfaces(theirs, input, 200000);
+			NFKSurfaceDistances ourDistances = NFKMeasureSurfaces([[NFKMeasuredSurface alloc] initWithMesh:ours sampleCount:200000], inputSurface);
+			NFKSurfaceDistances theirDistances = NFKMeasureSurfaces([[NFKMeasuredSurface alloc] initWithMesh:theirs sampleCount:200000], inputSurface);
 			NSLog(@"%@ → %lu faces: ours %lu faces, Hausdorff %.6g, Chamfer %.6g; reference %lu faces, Hausdorff %.6g, Chamfer %.6g; ratios %.4f, %.4f",
 				  prefix, (unsigned long)faces, (unsigned long)ours.faceCount, ourDistances.hausdorff, ourDistances.chamfer,
 				  (unsigned long)theirs.faceCount, theirDistances.hausdorff, theirDistances.chamfer,
@@ -870,10 +907,11 @@ static const double NFKDecimationChamferRatioPlaceholder = 1.5;
 
 - (void)testTheSurfaceMeasureIsZeroForAMeshAndItself
 {
-	NFKMesh *sphere = NFKIcosphere(2);
-	NFKSurfaceDistances same = NFKMeasureSurfaces(sphere, sphere, 2000);
+	NFKMeasuredSurface *sphere = [[NFKMeasuredSurface alloc] initWithMesh:NFKIcosphere(2) sampleCount:2000];
+	NFKSurfaceDistances same = NFKMeasureSurfaces(sphere, sphere);
 	XCTAssertLessThan(same.hausdorff, 1e-6);
-	NFKSurfaceDistances coarse = NFKMeasureSurfaces(NFKIcosphere(1), NFKIcosphere(3), 2000);
+	NFKSurfaceDistances coarse = NFKMeasureSurfaces([[NFKMeasuredSurface alloc] initWithMesh:NFKIcosphere(1) sampleCount:2000],
+													[[NFKMeasuredSurface alloc] initWithMesh:NFKIcosphere(3) sampleCount:2000]);
 	XCTAssertGreaterThan(coarse.hausdorff, 0.01);
 }
 

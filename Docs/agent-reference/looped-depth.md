@@ -91,7 +91,9 @@ Shipped:
 
 Measured (`NFKMLXLoopBridgeTests.testThePublishedQwen3_8_27BBridge`, 2026-12-16, the bridge at
 revision `47c13e12`, the 27B at 4 bits with a 4-bit embedding, 32 GB M-series, peak 18 GB). The test
-runs where `IK_VAL_LOOPED_QWEN3_8_27B` names `ckpt_final.safetensors`.
+runs where `IK_VAL_LOOPED_QWEN3_8_27B` names `ckpt_final.safetensors`. Its replies are 16 tokens long;
+`IK_BENCH_LOOP_REPLY_TOKENS=160` gives the replies the rates and cache sizes below were measured on. The
+first token of each per-loop reply is held to the uncached forward at its pass count.
 
 - Structure: 682 float32 tensors, 62,853,632 parameters, in the groups the layout file names.
 - One pass with the bridge equals the stock decoder exactly (maximum logit difference 0).

@@ -394,8 +394,10 @@ final class NFKMLXLoopBridgeTests: XCTestCase {
 
     // A measurement of `sliderforthewin/Looped-Qwen3.8-27B` (`ckpt_final`), run where `IK_VAL_LOOPED_QWEN3_8_27B` names
     // its safetensors file and `IK_VAL_QWEN3_8_27B` the base release. It checks the file's structure, records the gate
-    // statistics the tensors give, holds one pass with the bridge to the stock decoder exactly, and prints the logits'
-    // movement and a greedy reply with its rate at each pass count and cache mode, the decoder at 4 bits.
+    // statistics the tensors give, holds one pass with the bridge to the stock decoder exactly, holds each per-loop
+    // reply's first token to the uncached forward at its pass count, and prints the logits' movement and a greedy reply
+    // with its rate at each pass count and cache mode, the decoder at 4 bits. `IK_BENCH_LOOP_REPLY_TOKENS` sets the
+    // reply's length (16 without it); the recorded rates and cache sizes are of 160.
     func testThePublishedQwen3_8_27BBridge() throws {
         try requireMLXRuntime()
         let environment = NFKMLXValidationConfig.environment
@@ -462,15 +464,19 @@ final class NFKMLXLoopBridgeTests: XCTestCase {
         func cosine(_ a: MLXArray, _ b: MLXArray) -> Float {
             ((a * b).sum() / (sqrt((a * a).sum()) * sqrt((b * b).sum()))).item(Float.self)
         }
+        let stockToken = stock.argMax().item(Int.self)
+        var uncachedTokens = [1: stockToken]
         for passes in 2 ... 4 {
             try net.setLoopedDepth(NFKMLXLoopedDepth(core: 24 ..< 40, passes: passes, cacheMode: .perLoop))
             let looped = lastLogits()
             XCTAssertTrue(looped.max().item(Float.self).isFinite)
+            let loopedToken = looped.argMax().item(Int.self)
+            uncachedTokens[passes] = loopedToken
             line(String(format: "T=%d: last-position logits cosine to T=1 %.6f, top token %d (T=1 %d)", passes,
-                        cosine(looped, stock), looped.argMax().item(Int.self), stock.argMax().item(Int.self)))
+                        cosine(looped, stock), loopedToken, stockToken))
         }
 
-        let replyLength = 160
+        let replyLength = environment["IK_BENCH_LOOP_REPLY_TOKENS"].flatMap(Int.init) ?? 16
         let runs: [(Int, NFKMLXLoopCacheMode)] = [(1, .perLoop), (2, .perLoop), (3, .perLoop), (4, .perLoop), (3, .lastLoop)]
         for (passes, mode) in runs {
             let depth = NFKMLXLoopedDepth(core: 24 ..< 40, passes: passes, cacheMode: mode)
@@ -485,9 +491,13 @@ final class NFKMLXLoopBridgeTests: XCTestCase {
                 token = net.lastLogits(token.reshaped([1, 1]), cache: cache)[0].argMax()
             }
             let seconds = Date().timeIntervalSince(decoding)
+            if mode == .perLoop {
+                XCTAssertEqual(reply.first, uncachedTokens[passes],
+                               "T=\(passes): the per-loop prefill picks the uncached forward's token")
+            }
             let text = tokenizer.decode(reply.map { NSNumber(value: $0) }).replacingOccurrences(of: "\n", with: " ")
-            line(String(format: "T=%d %@: %.2f tokens/s, cache %.1f MiB, reply: ", passes, mode.rawValue,
-                        Double(replyLength) / seconds, Double(cache.allocatedBytes) / 1_048_576) + text)
+            line(String(format: "T=%d %@: %.2f tokens/s over %d tokens, cache %.1f MiB, reply: ", passes, mode.rawValue,
+                        Double(replyLength) / seconds, replyLength, Double(cache.allocatedBytes) / 1_048_576) + text)
             MLX.Memory.clearCache()
         }
     }

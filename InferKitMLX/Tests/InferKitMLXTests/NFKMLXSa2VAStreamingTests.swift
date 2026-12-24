@@ -191,10 +191,15 @@ final class NFKMLXSa2VAStreamingTests: XCTestCase {
 
     // MARK: Released weights
 
-    /// The answer and the mask's bytes of one request.
-    private func answer(_ backend: NFKMLXSa2VABackend) throws -> (text: String, mask: Data?) {
-        let result = try backend.runInference(for: NFKInferenceRequest(
-            inputs: [NFKInputImage: NFKMLXSa2VATests.plate(), NFKInputPrompt: "<image>Please segment the bright object."]))
+    /// The answer and the mask's bytes of one request, the answer at most `maxTokens` long where given.
+    private func answer(_ backend: NFKMLXSa2VABackend, maxTokens: Int?) throws -> (text: String, mask: Data?) {
+        let inputs: [String: Any] = [NFKInputImage: NFKMLXSa2VATests.plate(),
+                                     NFKInputPrompt: "<image>Please segment the bright object."]
+        var parameters = [String: Any]()
+        if let maxTokens {
+            parameters[NFKParameterMaxTokens] = maxTokens
+        }
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: parameters))
         let text = try XCTUnwrap(result.output(forKey: NFKOutputText) as? String)
         let mask = (result.output(forKey: NFKOutputMask) as! CGImage?).flatMap { $0.dataProvider?.data as Data? }
         return (text, mask)
@@ -204,7 +209,12 @@ final class NFKMLXSa2VAStreamingTests: XCTestCase {
         try requireMLXRuntime()
         let env = NFKMLXValidationConfig.environment
         var measured = [String]()
-        for (name, layerOf) in [("QWEN3_VL_4B_SAM3", NFKMLXSa2VA.qwenLayer), ("LLAVA_CUT4", NFKMLXSa2VA.llavaLayer)] {
+        // The four-layer cut writes no end token, so uncapped it runs to the backend's 2,048-token default.
+        let releases: [(name: String, layerOf: (String) -> Int?, maxTokens: Int?)] = [
+            ("QWEN3_VL_4B_SAM3", NFKMLXSa2VA.qwenLayer, nil),
+            ("LLAVA_CUT4", NFKMLXSa2VA.llavaLayer, 16),
+        ]
+        for (name, layerOf, maxTokens) in releases {
             guard let path = env["IK_VAL_SA2VA_\(name)"],
                   FileManager.default.fileExists(atPath: path + "/config.json") else { continue }
             let url = URL(fileURLWithPath: path)
@@ -213,7 +223,7 @@ final class NFKMLXSa2VAStreamingTests: XCTestCase {
             let held = try autoreleasepool { () throws -> (text: String, mask: Data?) in
                 let backend = try NFKMLXSa2VA.backend(directoryURL: url, residency: .resident, budget: Int.max / 4)
                 XCTAssertEqual(backend.streamedLayerCount, 0, name)
-                return try answer(backend)
+                return try answer(backend, maxTokens: maxTokens)
             }
             NFKMLXGPU.clearCache()
             // The minimum already holds the two layers in flight, so a 4-layer cut holds one more and streams three.
@@ -223,7 +233,7 @@ final class NFKMLXSa2VAStreamingTests: XCTestCase {
             let started = Date()
             let streamed = try autoreleasepool { () throws -> (text: String, mask: Data?, layers: Int, bytes: Int) in
                 let backend = try NFKMLXSa2VA.backend(directoryURL: url, residency: .streamed, budget: budget)
-                let result = try answer(backend)
+                let result = try answer(backend, maxTokens: maxTokens)
                 return (result.text, result.mask, backend.streamedLayerCount, backend.streamedBytesPerPass)
             }
             let seconds = Date().timeIntervalSince(started)

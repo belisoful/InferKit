@@ -5219,26 +5219,36 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
     // layers (`truncate.py`, the tower whole). The vision tower, its mergers, and the decoder over the fused
     // prompt and the teacher-forced answer, against the release's own code at bf16 with eager attention
     // (`sa2va_qwen_probe`, transformers 4.57). Qwen2.5-VL's tower states are in window order. A mixture cut's
-    // record carries the reference's routing (`IK_PROBE_ROUTES=1`), which the decoder is forced to.
+    // record carries the reference's routing (`IK_PROBE_ROUTES=1`), which the decoder is forced to. Each
+    // release's probed tower blocks and merger are then held piece by piece on the same load.
     func testSa2VAQwenInBFloat16MatchesTheBFloat16Reference() throws {
-        var measured = 0
+        try requireMLXRuntime()
+        var measured = [String]()
         // `IK_QWEN_VL_ONLY=<record name>` measures one release.
         let only = ProcessInfo.processInfo.environment["IK_QWEN_VL_ONLY"]
         for (name, key) in Self.qwenVLReleases where only == nil || only == name {
             do {
-                try autoreleasepool { try sa2vaQwen(name, directoryKey: key) }
+                try autoreleasepool {
+                    let (net, bf16, f32) = try sa2vaQwenRelease(name, directoryKey: key)
+                    try sa2vaQwenSeams(name, net, bf16, f32)
+                    try sa2vaQwenPieces(name, net, bf16)
+                }
             } catch is XCTSkip {
                 continue
             }
             Memory.clearCache()
-            measured += 1
+            measured.append(name)
         }
-        if measured == 0 { throw XCTSkip("set IK_VAL_SA2VA_QWEN3_VL_2B, IK_VAL_SA2VA_QWEN2_5_VL_3B, or a Qwen3-VL cut") }
+        print("Sa2VA Qwen-VL bf16: seams and pieces measured on \(measured.count) of "
+              + "\(Self.qwenVLReleases.count) releases: " + measured.joined(separator: ", "))
+        if measured.isEmpty {
+            throw XCTSkip("set IK_VAL_SA2VA_QWEN3_VL_2B, IK_VAL_SA2VA_QWEN2_5_VL_3B, or a Qwen3-VL cut")
+        }
     }
 
-    private func sa2vaQwen(_ name: String, directoryKey: String) throws {
-        try requireMLXRuntime()
-        let (net, bf16, f32) = try sa2vaQwenRelease(name, directoryKey: directoryKey)
+    /// One Qwen-VL release's tower, mergers, and decoder seams against its `sa2va_qwen_probe` pair.
+    private func sa2vaQwenSeams(_ name: String, _ net: QwenVLParts, _ bf16: [String: MLXArray],
+                                _ f32: [String: MLXArray]) throws {
         let routed = bf16["route.0.index"] != nil
         if routed {
             for (index, layer) in net.decoder.model.layers.enumerated() {
@@ -5353,25 +5363,9 @@ final class NFKMLXBFloat16ParityTests: XCTestCase {
         assertRoundingPlacement(name, endToEnd: rows, isolated: isolatedRows)
     }
 
-    // Each piece of the probed Qwen-VL tower blocks and of the merger on the reference's own bf16 input,
-    // so a rounding placed differently shows as a count at the one seam that places it.
-    func testSa2VAQwenTowerPiecesMatchTheBFloat16Reference() throws {
-        var measured = 0
-        for (name, key) in Self.qwenVLReleases {
-            do {
-                try autoreleasepool { try sa2vaQwenPieces(name, directoryKey: key) }
-            } catch is XCTSkip {
-                continue
-            }
-            Memory.clearCache()
-            measured += 1
-        }
-        if measured == 0 { throw XCTSkip("set IK_VAL_SA2VA_QWEN3_VL_2B, IK_VAL_SA2VA_QWEN2_5_VL_3B, or a Qwen3-VL cut") }
-    }
-
-    private func sa2vaQwenPieces(_ name: String, directoryKey: String) throws {
-        try requireMLXRuntime()
-        let (net, probe, _) = try sa2vaQwenRelease(name, directoryKey: directoryKey)
+    /// Each piece of the probed Qwen-VL tower blocks and of the merger on the reference's own bf16 input,
+    /// so a rounding placed differently shows as a count at the one seam that places it.
+    private func sa2vaQwenPieces(_ name: String, _ net: QwenVLParts, _ probe: [String: MLXArray]) throws {
         func input(_ key: String) throws -> MLXArray { try XCTUnwrap(probe[key], "no \(key)").asType(.bfloat16) }
         let gridValues = try XCTUnwrap(probe["image_grid_thw"]).reshaped([-1]).asArray(Int32.self).map(Int.init)
         let grid = (t: gridValues[0], h: gridValues[1], w: gridValues[2])

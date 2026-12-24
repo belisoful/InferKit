@@ -35,6 +35,13 @@ final class NFKMLXDeepSeekTests: XCTestCase {
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
     }
 
+    override func tearDown() {
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
+        super.tearDown()
+    }
+
     private func released(_ suffix: String = "") throws
         -> (NFKMLXDeepSeekConfiguration, [String: [String: Any]]) {
         guard let shapesPath = config["IK_SHAPES_DEEPSEEK_V4" + suffix],
@@ -782,7 +789,12 @@ final class NFKMLXDeepSeekTests: XCTestCase {
         let map = try NFKMLXDeepSeek.compressedTokens(fromTokenizerJSON: url, in: .v41Flash)
         XCTAssertEqual(map.count, vocabulary)
         XCTAssertNil(NFKMLXDeepSeek.unbuiltMechanism(in: .v41Flash, compressedTokens: map))
-        XCTAssertNoThrow(try NFKMLXDeepSeek.makeNet(.v41Flash, compressedTokens: map))
+        // Each of the net's 46,000 expert layers splits the random key it draws from without evaluating the
+        // split. A state of its own drops that chain with the net; on the global state, the next test to read
+        // an initial weight evaluates all of it.
+        XCTAssertNoThrow(try withRandomState(MLXRandom.RandomState(seed: 0)) {
+            try NFKMLXDeepSeek.makeNet(.v41Flash, compressedTokens: map)
+        })
     }
 
     // The normalizer chain the collapse runs on, at the cases that decide the bucket count: a token

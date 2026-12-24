@@ -1195,20 +1195,54 @@ final class NFKMLXStableFast3DReferenceNetwork: @unchecked Sendable {
     }
 }
 
+/// The reference-arithmetic fields, reporting what the surface stage reads from them to `observe`:
+/// `gridDensity` and `gridOffsets` at the grid's vertices, then `bakedPositions`, the texels' world
+/// positions, and `albedoTexels` and `perturbedNormals` decoded there.
+private struct NFKSF3DObservedFields: NFKSF3DFields {
+    let fields: NFKSF3DReferenceFields
+    let observe: ((String, [Float]) -> Void)?
+
+    func geometry(_ points: [Float]) throws -> (density: [Float], vertexOffset: [Float]) {
+        let decoded = try fields.geometry(points)
+        observe?("gridDensity", decoded.density)
+        observe?("gridOffsets", decoded.vertexOffset)
+        return decoded
+    }
+
+    func surface(_ points: [Float]) throws -> (albedo: [Float], normal: [Float]) {
+        observe?("bakedPositions", points)
+        let decoded = try fields.surface(points)
+        observe?("albedoTexels", decoded.albedo)
+        observe?("perturbedNormals", decoded.normal)
+        return decoded
+    }
+}
+
 extension NFKMLXStableFast3DReferenceNetwork {
 
     /// The whole run with the network and its fields in the reference's arithmetic: the release's
     /// conditioning, the scene code, and the mesh. The material estimate and, when asked, the illumination
-    /// estimate come from `net` on the GPU, from the same conditioning and triplane tokens.
+    /// estimate come from `net` on the GPU, from the same conditioning and triplane tokens. Each seam is
+    /// reported to `observe` as the run reaches it: `conditioning`, `mask`, `camera`, `imageTokens`,
+    /// `triplaneTokens` (`[tokenWidth, count]`), `sceneCode` (`[3, planeChannels, side, side]`), and the
+    /// fields' seams.
     func reconstruct(rgba: [UInt8], width: Int, height: Int, grid: NFKMLXTetrahedralGrid, net: NFKMLXStableFast3DNet,
-                     options: NFKMLXStableFast3DOptions) throws -> NFKMLXStableFast3DReconstruction {
+                     options: NFKMLXStableFast3DOptions,
+                     observe: ((String, [Float]) -> Void)? = nil) throws -> NFKMLXStableFast3DReconstruction {
         let side = configuration.imageSize
         let (color, mask) = NFKMLXStableFast3D.referenceConditioning(rgba: rgba, width: width, height: height, side: side,
                                                                       foregroundRatio: options.foregroundRatio,
                                                                       background: configuration.background)
+        observe?("conditioning", color)
+        observe?("mask", mask)
         let camera = try cameraEmbedding(condition: configuration.cameraCondition)
-        let tokens = try triplaneTokens(try imageTokens(color, camera: camera))
+        observe?("camera", camera)
+        let conditioned = try imageTokens(color, camera: camera)
+        observe?("imageTokens", conditioned)
+        let tokens = try triplaneTokens(conditioned)
+        observe?("triplaneTokens", tokens)
         let code = try sceneCode(tokens)
+        observe?("sceneCode", code)
         let images = MLXArray(color).reshaped([1, side, side, 3])
         let materials = net.materials(images * MLXArray(mask).reshaped([1, side, side, 1]))
         var amplitudes: [Float]? = nil
@@ -1223,7 +1257,8 @@ extension NFKMLXStableFast3DReferenceNetwork {
             amplitudes = estimate.asArray(Float.self)
         }
         eval(materials.roughness, materials.metallic)
-        let mesh = try NFKMLXStableFast3DGeometry.mesh(fields: NFKSF3DReferenceFields(network: self, sceneCode: code),
+        let fields = NFKSF3DObservedFields(fields: NFKSF3DReferenceFields(network: self, sceneCode: code), observe: observe)
+        let mesh = try NFKMLXStableFast3DGeometry.mesh(fields: fields,
                                                        configuration: configuration, grid: grid,
                                                        roughness: materials.roughness[0].item(Float.self),
                                                        metallic: materials.metallic[0].item(Float.self), options: options)

@@ -1317,8 +1317,8 @@ arithmetic as before.
   Oracle `run_flux`, `IK_PARITY_FLUX`. The released FLUX.1 [schnell] transformer is also at numeric parity
   against diffusers on a tiny-spatial input (4 image tokens) at the bfloat16 it ships in: velocity
   0.9999831167429072 (`run_reference.py flux_real`, `IK_PARITY_FLUX_REAL` / `IK_VAL_FLUX_SCHNELL`, from the
-  ungated `cocktailpeanut/xulf-s` mirror). The 12B transformer needs ~24 GB resident, so that test runs
-  where the machine can hold it, not by default. The catalog measures `black-forest-labs/FLUX.1-dev` at
+  ungated `cocktailpeanut/xulf-s` mirror). The 12B transformer needs ~24 GB resident, so the check runs
+  where the machine can hold it, on the held load of `testStreamedFluxHeldAdaptersMatchTheReference`. The catalog measures `black-forest-labs/FLUX.1-dev` at
   `45d95c49` and `FLUX.1-schnell` at `169573f5`, Black Forest Labs' commits of 2026-11-19, which change
   `README.md` and no file the download fetches (`3de623fc` and `741f7c3c` before them).
   **Streaming (2026-12-07).** The transformer streams blocks from both stacks under one index: the 19 double
@@ -1381,7 +1381,7 @@ arithmetic as before.
   `adaLN_modulation.1` swaps its halves onto `norm_out.linear`, whose scale and shift diffusers orders the other
   way. A [dev] adapter's guidance-embedding part is left out on [schnell], as diffusers leaves it out; any other
   missing layer is refused. `NFKMLXFlux` attaches the adapters inside its pipeline stage's loader, so a staged
-  release holds them again at each load. Parity (`testFluxHeldAdaptersMatchTheReference`,
+  release holds them again at each load. Parity (`testStreamedFluxHeldAdaptersMatchTheReference`, its held load,
   `run_reference.py flux_adapters`, `IK_PARITY_FLUX_ADAPTERS`): `strangerzonehf/Flux-Super-Realism-LoRA` (kohya)
   at 0.8 with Hyper-SD's eight-step FLUX adapter (diffusers) at 0.6, on `run_flux_real`'s input at bfloat16,
   against diffusers' FLUX loader with `set_adapters`: velocity 0.99999434, base transformer 0.99999610, the
@@ -2184,7 +2184,7 @@ SentencePiece reader against the fast tokenizer the pipeline names (`run_referen
 Cyrillic, accents, emoji, digits and runs of whitespace, padded and masked to 512. Both sides clean each
 prompt as `prompt_clean` does; `ftfy.fix_text` brings the CJK prompt's fullwidth comma to `,`. Unmeasured against a
 reference: LTX-Video and Wan end to end on released weights. The Wan 2.1 T2V 1.3B release runs end to end
-(`testWanReleaseRunsEndToEnd`). The
+(`testWanReleaseRunsEndToEnd`, 4 sampling steps; `IK_WAN21_E2E_STEPS=20` runs the release's 20). The
 0.9.1+ LTX autoencoder's decode timestep is refused, not ported. `framesForPrompt:` returns `[Any]`: an
 `@objc` `[CGImage]` exports as `NSArray<CGImageRef>`, which clang rejects in the generated header.
 

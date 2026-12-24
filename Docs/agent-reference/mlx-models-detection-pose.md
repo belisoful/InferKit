@@ -526,8 +526,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     float64 power), torch's `grid_sample` weights in the deformable sampling, the sampled points added in
     order, and Sleef's `logf` with torch's `1 / (1 + exp(0 − x))` in the proposals, the box refinements, and
     the reference points. The kernels are in `mlx-companion.md`.
-  - Fast arithmetic (the default), reported by `testThe{Tiny,Base}FastArithmeticIsMeasured`, which assert
-    nothing. Seven seams of tiny and five of base sit beyond the widest rerun, all in the decoder and the
+  - Fast arithmetic (the default), held by `testThe{Tiny,Base}FastArithmeticIsMeasured` to its 133 seams, to
+    no more seams beyond the widest rerun than recorded, and to the farthest seam and its distance. Seven
+    seams of tiny and five of base sit beyond the widest rerun, all in the decoder and the
     labels' outputs, at most 1.94 (tiny) and 1.16 (base) times its distance from float64, both at label 3's
     `decoder.delta4`. The labels' logits and boxes reach cosines 0.99999995 (tiny) and 0.99999999 (base) or
     closer, at most 8.27 (tiny, label 3's boxes) and 6.79 (base, label 0's logits) times torch's own distance

@@ -134,10 +134,12 @@ final class NFKMLXGeneratorStagingTests: XCTestCase {
     }
 
     // The released Wan 2.1 T2V 1.3B runs end to end through its factory: umT5-XXL (stored float32,
-    // 22.7 GB) and the transformer take turns on a 32 GB machine.
+    // 22.7 GB) and the transformer take turns on a 32 GB machine. `IK_WAN21_E2E_STEPS` sets the sampling
+    // steps (4 without it).
     func testWanReleaseRunsEndToEnd() throws {
         try requireMLXRuntime()
-        guard let release = NFKMLXValidationConfig.environment["IK_VAL_WAN21_T2V_1_3B"] else {
+        let environment = NFKMLXValidationConfig.environment
+        guard let release = environment["IK_VAL_WAN21_T2V_1_3B"] else {
             throw XCTSkip("set IK_VAL_WAN21_T2V_1_3B (Wan-AI/Wan2.1-T2V-1.3B-Diffusers)")
         }
         // The release may sit on a volume this process is not granted, or be mid-download.
@@ -150,7 +152,8 @@ final class NFKMLXGeneratorStagingTests: XCTestCase {
         try XCTSkipUnless(readable, "the Wan release at \(release) is not readable from this process")
         let start = Date()
         let generator = try NFKMLXWanVideoGenerator.generator(directoryURL: URL(fileURLWithPath: release))
-        generator.steps = 20
+        let steps = environment["IK_WAN21_E2E_STEPS"].flatMap(Int.init) ?? 4
+        generator.steps = steps
         let clip = try generator.video(forPrompt: "A red fox walking through fresh snow in a pine forest, "
                                        + "soft morning light, cinematic", frames: 17, width: 832, height: 480, seed: 0)
         let seconds = Date().timeIntervalSince(start)
@@ -161,7 +164,8 @@ final class NFKMLXGeneratorStagingTests: XCTestCase {
         let spread = values.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(values.count)
         XCTAssertGreaterThan(spread, 1e-3, "the clip is not a flat field")
         print("VALIDATION runtime wan21-t2v-1.3b-e2e: resident \(generator.holdsStagesResident), umT5 float32 "
-              + "\(generator.encodesInFloat32), umT5 blocks streamed \(generator.streamedTextEncoderLayerCount), 17x480x832 at 20 steps in \(String(format: "%.1f", seconds)) s")
+              + "\(generator.encodesInFloat32), umT5 blocks streamed \(generator.streamedTextEncoderLayerCount), "
+              + "17x480x832 at \(steps) steps in \(String(format: "%.1f", seconds)) s, spread \(spread)")
         for index in [0, 8, 16] {
             if let image = try? NFKMLXImageBridge.cgImage(from: clip[index], options: NFKMLXImageOptions()),
                let destination = CGImageDestinationCreateWithURL(

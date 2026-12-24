@@ -2263,25 +2263,67 @@ final class NFKMLXReferenceParityTests: XCTestCase {
                              "the predicted velocity matches the reference FLUX.2 transformer")
     }
 
-    // FLUX.1 [schnell] transformer on the RELEASED 12B weights, at the bfloat16 they ship in. The tiny
-    // configuration above measures the arithmetic exactly; this holds the released weights to diffusers'
-    // FluxTransformer2DModel on a deliberately tiny spatial input (4 image tokens, 8 text tokens) so only
-    // the weights are large. schnell carries no guidance embedding, so guidance is nil. The 12B transformer
-    // needs ~24 GB resident, so this runs only when IK_PARITY_FLUX_REAL and IK_VAL_FLUX_SCHNELL are set,
-    // on a machine that can hold it.
-    func testFluxSchnellTransformerMatchesTheReferenceOnReleasedWeights() throws {
+    // The released FLUX.1 [schnell] 12B transformer on one held load, about 24 GB resident, and one streamed load,
+    // each part under its own keys.
+    //
+    // - IK_PARITY_FLUX_REAL and IK_VAL_FLUX_SCHNELL: the transformer before any adapter is held
+    //   (assertFluxSchnell).
+    // - The adapter record's keys (fluxAdapterRecord): two released adapters held beside it at their own
+    //   strengths, one in kohya's layout over the original model's fused layers and one in diffusers', against
+    //   diffusers' FLUX loader with both active through set_adapters, at bfloat16 on run_flux_real's inputs. The
+    //   adapters' change to the velocity compares apart from the bfloat16 distance between the two transformers.
+    // - The same adapters with six blocks streamed, three double and three single, the adapters' detours held
+    //   beside them: the held transformer's velocities, element for element, at the record's strengths and at 0,
+    //   and the record's bars.
+    func testStreamedFluxHeldAdaptersMatchTheReference() throws {
         try requireMLXRuntime()
-        guard let path = config["IK_PARITY_FLUX_REAL"], let release = config["IK_VAL_FLUX_SCHNELL"] else {
-            throw XCTSkip("set IK_PARITY_FLUX_REAL (run_reference.py flux_real) and IK_VAL_FLUX_SCHNELL")
+        var schnell: [String: MLXArray]?
+        if let path = config["IK_PARITY_FLUX_REAL"] {
+            schnell = try loadArrays(url: URL(fileURLWithPath: path))
         }
-        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
-        let directory = URL(fileURLWithPath: release)
-        let configuration = try NFKMLXFluxTransformerNet.configuration(
-            fromHuggingFace: directory.appendingPathComponent("config.json"))
-        XCTAssertFalse(configuration.guidanceEmbeds, "schnell carries no guidance embedding")
-        let net = NFKMLXFluxTransformerNet(configuration)
-        try NFKMLXFluxTransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint)
+        let record: FluxAdapterRecord
+        do {
+            record = try fluxAdapterRecord()
+        } catch let skip as XCTSkip {
+            guard let schnell, let release = config["IK_VAL_FLUX_SCHNELL"] else { throw skip }
+            let net = try fluxSchnellTransformer(from: URL(fileURLWithPath: release), streamed: [])
+            try assertFluxSchnell(net, record: schnell)
+            return
+        }
+        let held = try fluxAdapterVelocities(record, streamed: [], schnell: schnell)
+        try assertFluxAdapters("flux-adapters", held, record: record)
+        NFKMLXGPU.clearCache()
+        let streamed = try fluxAdapterVelocities(record, streamed: [2, 9, 18, 19, 37, 56])
+        XCTAssertEqual(abs(streamed.adapted - held.adapted).max().item(Float.self), 0,
+                       "the streamed velocity at the record's strengths is the held one")
+        XCTAssertEqual(abs(streamed.base - held.base).max().item(Float.self), 0,
+                       "the streamed velocity with every adapter at 0 is the held one")
+        try assertFluxAdapters("flux-adapters-streamed", streamed, record: record)
+        if schnell == nil {
+            throw XCTSkip("set IK_PARITY_FLUX_REAL (run_reference.py flux_real) to hold the released transformer "
+                          + "before it takes its adapters; the adapters were measured")
+        }
+    }
 
+    /// The released [schnell] transformer at the bfloat16 it ships in, `streamed` blocks left in the release.
+    private func fluxSchnellTransformer(from directory: URL, streamed: Set<Int>) throws -> NFKMLXFluxTransformerNet {
+        let net = NFKMLXFluxTransformerNet(try NFKMLXFluxTransformerNet.configuration(
+            fromHuggingFace: directory.appendingPathComponent("config.json")))
+        // No other test loads through the public loader, which takes no streamed blocks.
+        if streamed.isEmpty {
+            try NFKMLXFluxTransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint)
+        } else {
+            try NFKMLXFluxTransformerNet.loadWeights(into: net, from: directory, precision: .checkpoint,
+                                                     streamed: streamed)
+        }
+        return net
+    }
+
+    /// Holds the released [schnell] transformer to diffusers' FluxTransformer2DModel on a deliberately tiny
+    /// spatial input (4 image tokens, 8 text tokens), so only the weights are large. The tiny configuration
+    /// measures the arithmetic exactly. schnell carries no guidance embedding, so guidance is nil.
+    private func assertFluxSchnell(_ net: NFKMLXFluxTransformerNet, record arrays: [String: MLXArray]) throws {
+        XCTAssertFalse(net.config.guidanceEmbeds, "schnell carries no guidance embedding")
         let output = net(try XCTUnwrap(arrays["hidden"]).asType(.bfloat16),
                          encoderHidden: try XCTUnwrap(arrays["encoder"]).asType(.bfloat16),
                          pooled: try XCTUnwrap(arrays["pooled"]).asType(.bfloat16),
@@ -2292,33 +2334,6 @@ final class NFKMLXReferenceParityTests: XCTestCase {
                                 try XCTUnwrap(arrays["output"]).reshaped([-1]).asArray(Float.self).map(Double.init))
         print("VALIDATION PARITY flux-schnell-real: velocity cosine \(similarity)")
         XCTAssertGreaterThan(similarity, 0.99, "the released FLUX.1 [schnell] transformer matches the reference")
-    }
-
-    // Two released FLUX.1 adapters held beside the released [schnell] transformer at their own strengths, one in
-    // kohya's layout over the original model's fused layers and one in diffusers', against diffusers' FLUX loader
-    // with both active through set_adapters, at bfloat16 on run_flux_real's inputs. The adapters' change to the
-    // velocity compares apart from the bfloat16 distance between the two transformers.
-    func testFluxHeldAdaptersMatchTheReference() throws {
-        try requireMLXRuntime()
-        let record = try fluxAdapterRecord()
-        let velocities = try fluxAdapterVelocities(record, streamed: [])
-        try assertFluxAdapters("flux-adapters", velocities, record: record)
-    }
-
-    // testFluxHeldAdaptersMatchTheReference with six blocks streamed, three double and three single, the
-    // adapters' detours held beside them: the held transformer's velocities, element for element, at the
-    // record's strengths and at 0, and the record's bars.
-    func testStreamedFluxHeldAdaptersMatchTheReference() throws {
-        try requireMLXRuntime()
-        let record = try fluxAdapterRecord()
-        let held = try fluxAdapterVelocities(record, streamed: [])
-        NFKMLXGPU.clearCache()
-        let streamed = try fluxAdapterVelocities(record, streamed: [2, 9, 18, 19, 37, 56])
-        XCTAssertEqual(abs(streamed.adapted - held.adapted).max().item(Float.self), 0,
-                       "the streamed velocity at the record's strengths is the held one")
-        XCTAssertEqual(abs(streamed.base - held.base).max().item(Float.self), 0,
-                       "the streamed velocity with every adapter at 0 is the held one")
-        try assertFluxAdapters("flux-adapters-streamed", streamed, record: record)
     }
 
     /// The FLUX.1 adapter record with the release and the adapters it was made over.
@@ -2333,7 +2348,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         guard let path = config["IK_PARITY_FLUX_ADAPTERS"], let release = config["IK_VAL_FLUX_SCHNELL"],
               let realism = config["IK_VAL_LORA_FLUX_SUPER_REALISM"], let hyper = config["IK_VAL_HYPER_FLUX_8STEP_LORA"] else {
             throw XCTSkip("set IK_PARITY_FLUX_ADAPTERS, IK_VAL_FLUX_SCHNELL, IK_VAL_LORA_FLUX_SUPER_REALISM, and "
-                          + "IK_VAL_HYPER_FLUX_8STEP_LORA")
+                          + "IK_VAL_HYPER_FLUX_8STEP_LORA, or IK_PARITY_FLUX_REAL and IK_VAL_FLUX_SCHNELL")
         }
         let arrays = try loadArrays(url: URL(fileURLWithPath: path))
         let strengths = try XCTUnwrap(arrays["strengths"]).asArray(Float.self)
@@ -2344,14 +2359,16 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     }
 
     /// The released [schnell] transformer's velocity on the record's inputs with its adapters held, `streamed`
-    /// blocks left in the release: at the record's strengths, and with every adapter at 0.
-    private func fluxAdapterVelocities(_ record: FluxAdapterRecord,
-                                       streamed: Set<Int>) throws -> (adapted: MLXArray, base: MLXArray) {
+    /// blocks left in the release: at the record's strengths, and with every adapter at 0. Given `schnell`, the
+    /// transformer is held to that record before it takes the adapters.
+    private func fluxAdapterVelocities(_ record: FluxAdapterRecord, streamed: Set<Int>,
+                                       schnell: [String: MLXArray]? = nil) throws
+        -> (adapted: MLXArray, base: MLXArray) {
         let arrays = record.arrays
-        let net = NFKMLXFluxTransformerNet(try NFKMLXFluxTransformerNet.configuration(
-            fromHuggingFace: record.release.appendingPathComponent("config.json")))
-        try NFKMLXFluxTransformerNet.loadWeights(into: net, from: record.release, precision: .checkpoint,
-                                                 streamed: streamed)
+        let net = try fluxSchnellTransformer(from: record.release, streamed: streamed)
+        if let schnell {
+            try assertFluxSchnell(net, record: schnell)
+        }
         try NFKMLXFluxAdapters.hold(zip(record.adapters, record.strengths).map { (url: $0, strength: $1) }, in: net)
 
         func velocity(at run: [Float]) throws -> MLXArray {
@@ -2383,11 +2400,11 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let control = cosine(values(base), values(reference))
         print("VALIDATION PARITY \(label): strengths \(record.strengths), velocity cosine \(similarity); base transformer "
               + "\(baseSimilarity); the adapters' change to the velocity, cosine \(change); control at strength 0 \(control)")
-        XCTAssertLessThan(control, similarity, "the record tells the adapted transformer from the base")
-        XCTAssertGreaterThan(similarity, 0.99999)
+        XCTAssertLessThan(control, similarity, "\(label): the record tells the adapted transformer from the base")
+        XCTAssertGreaterThan(similarity, 0.99999, "\(label): the adapted velocity")
         // The change is a tenth of the velocity's norm (the control's distance), and each side's bfloat16 velocity
         // carries its own error (the base comparison's distance), so the change compares to about 1 − 1e-3.
-        XCTAssertGreaterThan(change, 0.999)
+        XCTAssertGreaterThan(change, 0.999, "\(label): the adapters' change")
     }
 
     // MARK: Held diffusion transformer adapters
@@ -10386,18 +10403,32 @@ final class NFKMLXReferenceParityTests: XCTestCase {
 
         var mismatched = [String]()
         var shapeWrong = [String]()
-        // Each released tensor is read as it is compared, and on the CPU: a GPU comparison would wait on
-        // the read inside its command buffer, and the per-layer table alone is 4 GB.
+        var typeWrong = [String]()
+        // Each released tensor is read as it is compared, and on the CPU: a GPU evaluation would wait on the
+        // read inside its command buffer, and the per-layer table alone is 4 GB. Contiguous buffers are
+        // compared in place; only a feed-forward sliced by columns is copied first.
         Device.withDefaultDevice(.cpu) {
             for key in theirs.keys.sorted() {
                 guard let a = mine[key], let b = theirs[key] else { continue }
-                if a.shape != b.shape { shapeWrong.append("\(key) \(a.shape) vs \(b.shape)"); continue }
-                if !(a .== b).all().item(Bool.self) { mismatched.append(key) }
+                if a.shape != b.shape {
+                    shapeWrong.append("\(key) \(a.shape) vs \(b.shape)")
+                    continue
+                }
+                if a.dtype != b.dtype {
+                    typeWrong.append("\(key) \(a.dtype) vs \(b.dtype)")
+                    continue
+                }
+                let slicedBytes: Data = a.asData(access: .noCopyIfContiguous).data
+                let releasedBytes: Data = b.asData(access: .noCopyIfContiguous).data
+                if slicedBytes != releasedBytes {
+                    mismatched.append(key)
+                }
             }
         }
         print("VALIDATION PARITY gemma3n-matformer: \(theirs.count) tensors compared, "
               + "\(shapeWrong.count) wrong shape, \(mismatched.count) not byte-identical")
         XCTAssertEqual(shapeWrong, [], "every sliced tensor has the released shape")
+        XCTAssertEqual(typeWrong, [], "every sliced tensor has the released element type")
         XCTAssertEqual(mismatched, [], "every sliced tensor is byte-identical to the released E2B")
     }
 

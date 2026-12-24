@@ -244,7 +244,7 @@ The causes and their fixes:
    -skipPackagePluginValidation` throughout):
 
    ```
-   xcodebuild test -scheme InferKitMLXTests        …    # 4514 — the model and API suite
+   xcodebuild test -scheme InferKitMLXTests        …    # 4510 — the model and API suite
    xcodebuild test -scheme InferKitMLXExamples     …    #  194 — the Swift documented snippets
    xcodebuild test -scheme InferKitMLXObjCExamples …    #   79 — the Objective-C ones
    ```
@@ -377,6 +377,11 @@ The selected tests run under the Full Check's own harness: heavy tests one per p
 end-to-end test under its wider swap watchdog, and every `NFKMLXReferenceParityTests` and
 `NFKMLXBFloat16ParityTests` test in its own process. The remaining selected tests run one process per
 class. A selected test that the build does not list fails the check.
+
+Two tests run short by default and at full length in a Full Check, which sets their keys:
+`IK_WAN21_E2E_STEPS=20` (`NFKMLXGeneratorStagingTests.testWanReleaseRunsEndToEnd`, 4 steps without it) and
+`IK_BENCH_LOOP_REPLY_TOKENS=160` (`NFKMLXLoopBridgeTests.testThePublishedQwen3_8_27BBridge`, 16 tokens
+without it). A Commit Check leaves both unset.
 
 The log names its selection: each changed file, each symbol and hop, and each selected test with the
 reason it was selected. The green criteria are the Full Check's: `HEAD` and a clean status at both ends,
