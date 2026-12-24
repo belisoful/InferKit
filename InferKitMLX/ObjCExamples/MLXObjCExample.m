@@ -399,6 +399,21 @@
 	XCTAssertEqual(staged.residency, NFKMLXResidencyStaged);
 }
 
+- (void)testObjectiveCReachesGroundedSegmentationAndMIDI3DPrompts
+{
+	// Grounded SAM takes the detector's and the segmenter's release directories; MIDI-3D holds one to read
+	// phrases where a request carries no label map. A missing directory fails the build with an error.
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/grounding-dino-tiny"];
+	NSError *error = nil;
+	id<NFKInferenceBackend> grounded = [NFKMLXGroundedSegmentation backendWithDetectorDirectoryURL:absent
+	                                                                         segmenterDirectoryURL:absent error:&error];
+	XCTAssertNil(grounded);
+	XCTAssertNotNil(error);
+	XCTAssertEqualObjects(NFKMLXGroundedSegmentation.modelName, @"grounded-sam");
+	XCTAssertEqualObjects([NFKMLXGroundedSegmentation modelNameWithVariant:NFKMLXGroundingDINOVariantBase], @"grounded-sam-base");
+	XCTAssertTrue([NFKMLXMIDI3DFactory respondsToSelector:@selector(backendWithDirectoryURL:residency:segmentation:error:)]);
+}
+
 - (void)testObjectiveCBuildsShippedModelsViaDirectFactories
 {
 	// The primary path for shipped models: build directly, no register-then-lookup. Building a net

@@ -158,7 +158,7 @@ until another shipped model covers the three.
 | RT-DETR v1 configurations (`NFKMLXRTDetr`) | RT-DETRv2 in the same class, RF-DETR | 3 | v1 and v2 share the class, so v2's tests cover the code |
 | Depth Anything V2 (`NFKMLXDepthAnything`) | Depth Anything 3 | 2 | V2's ConvTranspose gating fix is shared with DA3; confirm before level 3 |
 | BiSeNet V1 (`NFKMLXBiSeNet`) | BiSeNet V2 | 3 | |
-| SAM, the original (`NFKMLXSAM`) | SAM 2 / 2.1, SAM 3 / 3.1 | 2 | confirm no newer model reuses its image encoder |
+| SAM, the original (`NFKMLXSAM`) | SAM 2 / 2.1, SAM 3 / 3.1 | 2 | grounded segmentation (`NFKMLXGroundedSegmentation`, MIDI-3D's segmenter) reads ViT-B whole from its transformers release, which its parity tests run on released weights |
 | U²-Net (`NFKMLXU2Net`) | IS-Net (DIS), BiRefNet | 3 | |
 | Colorizer ECCV-16 (`NFKMLXColorizer`) | DDColor | 3 | |
 | Colorizer SIGGRAPH-17 (`NFKMLXSiggraphColorizer`) | DDColor | 3 | |
@@ -190,6 +190,8 @@ These are older but stay at level 0 or 1, because newer models or subsystems dep
 
 - **CLIP** (`NFKMLXCLIP`): the Stable Diffusion text encoder and the CLIP probe's backbone.
 - **SAM 2 / 2.1**: Sa2VA reuses `NFKMLXSAM2TrackerNet` whole.
+- **SAM ViT-B** (`NFKMLXSAM`, through its transformers release `facebook/sam-vit-base`): grounded segmentation's
+  segmenter, which MIDI-3D's prompt path runs. The original checkpoints stay at level 3.
 - **Gemma 3**: the base of TranslateGemma and EmbeddingGemma.
 - **T5 v1.1 / umT5** (`NFKMLXT5Encoder`): the text encoder of LTX-Video, Wan, and SD3.
 - **Codestral-Mamba** (`NFKMLXMamba`): the pure state-space exemplar; its mixer serves Granite 4.0-H and

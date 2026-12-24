@@ -12342,7 +12342,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let (height, width) = (inputTensor.shape[0], inputTensor.shape[1])
         let mean = MLXArray([Float(123.675), 116.28, 103.53])
         let standardDeviation = MLXArray([Float(58.395), 57.12, 57.375])
-        let prepared = (inputTensor.reshaped([1, height, width, 3]) * 255 - mean) / standardDeviation
+        // The reference predictor reads the plate as `(image * 255).astype(np.uint8)`, which rounds down.
+        let prepared = (floor(inputTensor.reshaped([1, height, width, 3]) * 255) - mean) / standardDeviation
         let features = net.imageEncoder(prepared)               // [1, 64, 64, 256]
         eval(features)
 
@@ -12350,7 +12351,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let reference = referenceOutput.reshaped([64 * 64 * 256]).asArray(Float.self).map(Double.init)
         let similarity = cosine(ours, reference)
         print("VALIDATION PARITY sam-encoder: cosine \(similarity) over \(ours.count) values")
-        XCTAssertGreaterThan(similarity, 0.99, "the ViT image encoder matches the reference")
+        XCTAssertGreaterThan(similarity, 0.99999999999, "the ViT image encoder matches the reference")
     }
 
     // The full pipeline: encoder → prompt encoder → mask decoder, against the official predictor's mask
@@ -12365,26 +12366,25 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let (height, width) = (inputTensor.shape[0], inputTensor.shape[1])
         let mean = MLXArray([Float(123.675), 116.28, 103.53])
         let standardDeviation = MLXArray([Float(58.395), 57.12, 57.375])
-        let prepared = (inputTensor.reshaped([1, height, width, 3]) * 255 - mean) / standardDeviation
-        let mask = net.segment(prepared, pointX: 0.5, pointY: 1.0 / 3.0)   // [1, m, m, 1] probabilities
-        eval(mask)
-
-        // The reference mask is full resolution; ours is the decoder's native grid. Compare at ours.
-        let side = mask.shape[1]
-        let reference = NFKMLXResample.resizeBilinear(
-            referenceOutput.reshaped([1, height, width, 1]), height: side, width: side)
-        let ours = mask.reshaped([side * side]).asArray(Float.self).map(Double.init)
-        let referenceValues = reference.reshaped([side * side]).asArray(Float.self).map(Double.init)
+        // The reference predictor reads the plate as `(image * 255).astype(np.uint8)`, which rounds down.
+        let prepared = (floor(inputTensor.reshaped([1, height, width, 3]) * 255) - mean) / standardDeviation
+        // The predictor's prompt encoder moves the click (w/2, h/3) to its pixel's center before dividing by the
+        // input size.
+        let inputSide = Float(net.configuration.imageSize)
+        let logits = net.maskLogits(prepared, pointX: (Float(Double(width) / 2) + 0.5) / inputSide,
+                                    pointY: (Float(Double(height) / 3) + 0.5) / inputSide)
+        let ours = samPredictorProbabilities(logits, height: height, width: width)
+        let referenceValues = referenceOutput.reshaped([-1]).asArray(Float.self).map(Double.init)
         let similarity = cosine(ours, referenceValues)
         let agreement = zip(ours, referenceValues).filter { ($0 > 0.5) == ($1 > 0.5) }.count
         let agreementFraction = Double(agreement) / Double(ours.count)
         print("VALIDATION PARITY sam-mask: cosine \(similarity), binary agreement \(agreementFraction)")
-        XCTAssertGreaterThan(agreementFraction, 0.95, "the predicted mask matches the reference predictor")
+        XCTAssertGreaterThan(similarity, 0.99999999999, "the predicted mask matches the reference predictor")
+        XCTAssertGreaterThanOrEqual(agreementFraction, 0.99999, "the mask thresholds as the reference predictor's does")
     }
 
-    // Diagnostic, not an assertion: prints the pairwise cosine matrix between our four raw mask-token
-    // logits and the reference's, plus both IoU vectors. A permutation shows up off-diagonal, an
-    // inversion as a negative cosine, a genuine decoder divergence as small values everywhere.
+    // Holds each mask token's logits and the IoU scores to the reference's, and prints the pairwise cosine matrix:
+    // a permutation shows up off-diagonal, an inversion as a negative cosine.
     func testSAMDecoderTokenMatrixAgainstTheReference() throws {
         try NFKMLXSupportLevels.skipIfRetired("sam-vit-b")
         try requireMLXRuntime()
@@ -12402,12 +12402,16 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let (height, width) = (inputTensor.shape[0], inputTensor.shape[1])
         let mean = MLXArray([Float(123.675), 116.28, 103.53])
         let standardDeviation = MLXArray([Float(58.395), 57.12, 57.375])
-        let prepared = (inputTensor.reshaped([1, height, width, 3]) * 255 - mean) / standardDeviation
+        // The reference predictor reads the plate as `(image * 255).astype(np.uint8)`, which rounds down.
+        let prepared = (floor(inputTensor.reshaped([1, height, width, 3]) * 255) - mean) / standardDeviation
 
         let embedding = net.imageEncoder(prepared)
         let grid = embedding.shape[1]
         let imagePE = net.promptEncoder.positionEncoding.grid(grid, grid)
-        let sparse = net.promptEncoder.sparse(pointX: 0.5, pointY: 1.0 / 3.0, positive: true)
+        // `run_sam_decoder` passes (w/2 + 0.5, h/3 + 0.5) to the prompt encoder, which adds its own half pixel.
+        let inputSide = Float(net.configuration.imageSize)
+        let sparse = net.promptEncoder.sparse(pointX: (Float(Double(width) / 2 + 0.5) + 0.5) / inputSide,
+                                              pointY: (Float(Double(height) / 3 + 0.5) + 0.5) / inputSide, positive: true)
         let dense = net.promptEncoder.dense(grid: grid)
         let (masks, iou) = net.maskDecoder(embedding + dense, imagePE: imagePE, sparse: sparse)
         eval(masks, iou)
@@ -12418,16 +12422,26 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let referenceSized = referenceMasks.shape[1] == side ? referenceMasks
             : NFKMLXResample.resizeBilinear(referenceMasks.reshaped([4, referenceMasks.shape[1], referenceMasks.shape[2], 1]),
                                             height: side, width: side).reshaped([4, side, side])
+        var matched = [Double]()
         for ourToken in 0 ..< 4 {
             var row = [String]()
             let a = masks[0..., 0..., 0..., ourToken ..< (ourToken + 1)]
                 .reshaped([side * side]).asArray(Float.self).map(Double.init)
             for referenceToken in 0 ..< 4 {
                 let b = referenceSized[referenceToken].reshaped([side * side]).asArray(Float.self).map(Double.init)
-                row.append(String(format: "%+.3f", cosine(a, b)))
+                let similarity = cosine(a, b)
+                row.append(String(format: "%+.3f", similarity))
+                if referenceToken == ourToken {
+                    matched.append(similarity)
+                }
             }
             print("PARITY sam-decoder token \(ourToken) vs reference: [\(row.joined(separator: ", "))]")
         }
+        let largestScoreDifference = zip(iou.asArray(Float.self), referenceScores.asArray(Float.self))
+            .map { abs(Double($0) - Double($1)) }.max() ?? 0
+        print("PARITY sam-decoder matched tokens: cosines \(matched); IoU largest difference \(largestScoreDifference)")
+        XCTAssertGreaterThan(matched.min() ?? 0, 0.999999999, "each mask token's logits match the reference's")
+        XCTAssertLessThan(largestScoreDifference, 1e-4, "the IoU scores match the reference's")
     }
 
     // MARK: - Zero-DCE training losses
@@ -15398,4 +15412,15 @@ final class NFKMLXReferenceParityTests: XCTestCase {
 final class NFKMLXArrayBox: @unchecked Sendable {
     let array: MLXArray
     init(_ array: MLXArray) { self.array = array }
+}
+
+/// The probabilities `SamPredictor.predict(return_logits=True)` and a sigmoid give for the decoder's chosen logits
+/// `[1, m, m, 1]` on a square plate the size of the input: torch's bilinear resize to the input square, the crop
+/// and the resize to the plate both identities, then the sigmoid.
+func samPredictorProbabilities(_ logits: MLXArray, height: Int, width: Int) -> [Double] {
+    let side = logits.dim(1)
+    XCTAssertEqual([height, width], [4 * side, 4 * side], "the record's plate is the input square")
+    let resized = NFKMLXTorchBilinear.reference.resized(logits.reshaped([-1]).asArray(Float.self), planes: 1, height: side,
+                                                        width: side, toHeight: height, toWidth: width)
+    return sigmoid(MLXArray(resized)).asArray(Float.self).map(Double.init)
 }

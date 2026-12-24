@@ -361,6 +361,7 @@ let crop = try NFKMLXFaceAlignment.alignedCrop(from: image, face: face)
 | ViTPose | ``NFKMLXVitPose`` | `NFKMLXVitPoseNet` | ``NFKMLXVitPoseVariant`` `.baseSimple` / `.base` (ViT-B 256×192; ``NFKMLXVitPoseDecoder`` `.simple` / `.classic`) | `vitpose-base-simple` · `vitpose-base` | ``NFKMLXVitPoseBackend`` (`jointNames:`); `backend(directoryURL:jointNames:)` reads a release's own `config.json` |
 | Table Transformer | ``NFKMLXTableTransformer`` | `NFKMLXTableTransformerNet` | read from the release's `config.json` (geometry + `id2label`) | `backend(directoryURL:)`; retargeted: `network(directoryURL:labels:)`, `fineTune`, `save(_:toDirectoryURL:release:)` | ``NFKMLXTableTransformerBackend``; table-structure recognition (Table Transformer, Microsoft), no NMS; per request: `NFKMLXDetectionParameterKey.confidenceThreshold` |
 | Grounding DINO | ``NFKMLXGroundingDINO`` | ``NFKMLXGroundingDINONet`` | read from the release's `config.json`; ``NFKMLXGroundingDINOVariant`` `.tiny` / `.base` for a download | `grounding-dino-tiny` · `grounding-dino-base`; `backend(directoryURL:)`; fine-tuned: `model(directoryURL:weightsURL:)`, `fineTune`, `save(to:)`, `backend(directoryURL:weightsURL:)` | its own; open-vocabulary detection of `NFKInputPrompt`'s phrases; per request: ``NFKMLXGroundingDINOParameterKey/boxThreshold`` |
+| Grounded segmentation | ``NFKMLXGroundedSegmentation`` | ``NFKMLXGroundingDINONet`` and ``NFKMLXSAM``'s ViT-B | the detector's release `config.json`; SAM ViT-B from `facebook/sam-vit-base` | `grounded-sam` · `grounded-sam-base`; `backend(detectorDirectoryURL:segmenterDirectoryURL:)`; MIDI-3D: ``NFKMLXMIDI3DBackend/segmentation`` | its own; phrases of `NFKInputPrompt` → a palette label map under `NFKOutputMask` and `NFKOutputDetections`; per request: ``NFKMLXGroundingDINOParameterKey/boxThreshold`` |
 
 ```swift
 // YOLOv8
@@ -387,6 +388,8 @@ let backend = try NFKMLXVitPose.backend(variant: .base, weightsURL: url, jointNa
 let backend = try NFKMLXTableTransformer.backend(directoryURL: dir)
 // Grounding DINO · reads the release's config.json
 let backend = try NFKMLXGroundingDINO.backend(directoryURL: dir)
+// Grounded segmentation · the detector's release directory and SAM ViT-B's
+let backend = try NFKMLXGroundedSegmentation.backend(detectorDirectoryURL: dino, segmenterDirectoryURL: sam)
 ```
 
 ```objc
@@ -410,6 +413,8 @@ let backend = try NFKMLXGroundingDINO.backend(directoryURL: dir)
 [NFKMLXTableTransformer backendWithDirectoryURL:dir error:&error]
 // Grounding DINO · reads the release's config.json
 [NFKMLXGroundingDINO backendWithDirectoryURL:dir error:&error]
+// Grounded segmentation · the detector's release directory and SAM ViT-B's
+[NFKMLXGroundedSegmentation backendWithDetectorDirectoryURL:dino segmenterDirectoryURL:sam error:&error]
 ```
 
 

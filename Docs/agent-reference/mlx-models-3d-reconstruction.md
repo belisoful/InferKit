@@ -723,7 +723,9 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
   factories: `backendWithDirectoryURL:residency:error:` and its `precision:quantizationBits:` and
   `adapterURLs:strengths:` forms, and the download `backendWithRepo:revision:cacheDirectoryURL:residency:error:`
   with its `completionHandler:` peer. Inputs `NFKInputImage` and `NFKInputMask` (a label map; each nonzero label
-  is one object, in ascending order); outputs `NFKOutputMeshes` (one `NFKMesh` per object, in the scene's frame)
+  is one object, in ascending order), or phrases under `NFKInputPrompt` when `segmentation` holds an
+  `NFKMLXGroundedSegmentation` (`backendWithDirectoryURL:residency:segmentation:error:`), whose palette label
+  map stands in for the mask as MIDI-3D's `grounding_sam.py` builds it; outputs `NFKOutputMeshes` (one `NFKMesh` per object, in the scene's frame)
   and `NFKOutputMesh` (their merge); parameters `NFKMLXMIDI3DParameterKey` (steps 50, guidance 7, octree depth 8,
   the script's `--do-image-padding`) and `NFKParameterSeed` (42). `NFKMLXMIDI3D.swift` holds the release reader,
   the preparation, the CLIP encoder, and the extraction; `NFKMLXMIDI3DPipeline.swift` the stages,

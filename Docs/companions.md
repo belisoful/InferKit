@@ -491,7 +491,9 @@ models.
   `NFKMLXTripoSGTraining` fine-tunes the transformer with LoRA, and a backend holds the trained adapters beside
   the released weights.
 - **`NFKMLXMIDI3DFactory`** — MIDI-3D (`midi-3d`), a generator of a scene's objects from one photograph and its
-  segmentation. The segmentation is a label map under `NFKInputMask`; each nonzero label is one object. TripoSG's
+  segmentation. The segmentation is a label map under `NFKInputMask`; each nonzero label is one object. With
+  `segmentation` set to an `NFKMLXGroundedSegmentation`, phrases under `NFKInputPrompt` build the label map as
+  MIDI-3D's own script does. TripoSG's
   transformer samples one latent set per object, conditioned on CLIP's embedding of the object and on DINOv2's
   tokens of the object, the whole scene, and the object's mask; five of its blocks let every object attend to
   every object of the scene, which places them in one frame. The autoencoder's decoder reads each object's
@@ -770,6 +772,12 @@ models.
   against transformers' `GroundingDinoForObjectDetection`. Fine-tunes on the device against transformers'
   current objective: `model(directoryURL:weightsURL:)`, `fineTune`, then `save(to:)`, which
   `backend(directoryURL:weightsURL:)` loads.
+- **`NFKMLXGroundedSegmentation`** — grounded segmentation under Apache-2.0 (Grounding DINO and SAM ViT-B,
+  as MIDI-3D's `grounding_sam.py` runs them): Grounding DINO boxes each phrase of `NFKInputPrompt`, SAM
+  segments each box, and the masks paint a palette label map under `NFKOutputMask`, with the detections
+  under `NFKOutputDetections`. `grounded-sam` uses the tiny detector and `grounded-sam-base` the base one.
+  `NFKMLXMIDI3DBackend.segmentation` lets MIDI-3D take phrases in place of a label map. The label map matches
+  the reference pipeline's in every pixel.
 - **`NFKMLXRetinaFace`** — real face detection with five-point landmarks (mobile0.25, the detector the
   CodeFormer reference pipeline uses); `retinaface-mobile025`. `NFKMLXPhotoFaceBackend` restores every
   face in a photograph through `NFKMLXFaceAlignment` (RetinaFace or a weight-free Vision detector) and

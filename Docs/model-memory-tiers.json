@@ -637,6 +637,18 @@
       "24" : "resident 7821073024 fits",
       "32" : "resident 7821073024 fits"
     },
+    "grounded-sam-base/default" : {
+      "8" : "resident 1308177088 fits",
+      "16" : "resident 1308177088 fits",
+      "24" : "resident 1308177088 fits",
+      "32" : "resident 1308177088 fits"
+    },
+    "grounded-sam/default" : {
+      "8" : "resident 1064169768 fits",
+      "16" : "resident 1064169768 fits",
+      "24" : "resident 1064169768 fits",
+      "32" : "resident 1064169768 fits"
+    },
     "grounding-dino-base/default" : {
       "8" : "resident 933234176 fits",
       "16" : "resident 933234176 fits",

@@ -78,13 +78,13 @@ round trip keep running. A training test that loads a retired release's weights 
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
-| Shared infrastructure, no objective of its own | 1 |
-| Total rows | 186 |
+| Shared infrastructure, no objective of its own | 2 |
+| Total rows | 187 |
 
 A row that rules on two parts or sizes of one model, such as `trainable (T3) / offline (HiFT)` or
 `ships at 2B and 4B, offline at 27B`, counts under its first outcome.
 
-The model entries become 186 rows because a few entries take one ruling for several symbols: the
+The model entries become 187 rows because a few entries take one ruling for several symbols: the
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
@@ -133,6 +133,7 @@ Demucs, and HT Demucs ship.
 | Model | Outcome | Level | Reach | What decides it |
 | --- | --- | --- | --- | --- |
 | `NFKMLXTableTransformer` | ships | full | public | The vendored DETR `SetCriterion` behind a Hungarian matcher, measured term by term. The default trains what the reference trains; `.heads` retargets the class and box heads alone. Structure v1.0 is at support level 3: its seam test skips by default, and v1.1-all carries the backend tests and the loss. |
+| `NFKMLXGroundedSegmentation` | n/a | — | public | A composition with no objective of its own: MIDI-3D's `scripts/grounding_sam.py` runs the released Grounding DINO and SAM ViT-B and trains neither. The detector customizes through its own recipe, and `segmentationWithDetectorDirectoryURL:detectorWeightsURL:segmenterDirectoryURL:error:` holds the weights that recipe saved. SAM ViT-B is untrainable (`NFKMLXSAM`'s row). |
 | `NFKMLXGroundingDINO` | ships | full | public | transformers' current `GroundingDinoForObjectDetectionLoss` (after PR #31828: label maps, the text mask, the selected proposals' terms, `loss_ce` weighted 2), matched term by term with the matches and gradients; the paper's Table 8 AdamW groups and clipping. Inference parity stays on transformers 4.45.2. Dropout and the fusion drop-path are not applied. |
 | `NFKMLXYOLO` | ships | full | public | ultralytics' `v8DetectionLoss`, `optimizer=auto`, schedule, and `ModelEMA`, each matched; the class retarget transfers shapes alike. |
 | `NFKMLXYOLOGenerations` | ships | full | public | YOLOv8's recipe, with `E2ELoss` for the v10 and YOLO26 end-to-end heads, matched on both. |

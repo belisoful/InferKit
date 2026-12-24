@@ -195,6 +195,16 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(midi.backendIdentifier, "midi-3d")
         XCTAssertEqual(midi.supportedInputKeys, [NFKInputImage, NFKInputMask])
         XCTAssertEqual(midi.supportedOutputKeys, [NFKOutputMeshes, NFKOutputMesh])
+
+        // Holding a grounded segmentation, MIDI-3D reads phrases where a request carries no segmentation.
+        guard let detector = validationPath("IK_VAL_GROUNDING_DINO_TINY"), let segmenter = validationPath("IK_VAL_SAM_VIT_BASE_HF") else {
+            throw XCTSkip("set IK_VAL_GROUNDING_DINO_TINY and IK_VAL_SAM_VIT_BASE_HF")
+        }
+        let segmentation = try NFKMLXGroundedSegmentation.segmentation(detectorDirectoryURL: URL(fileURLWithPath: detector),
+                                                                       segmenterDirectoryURL: URL(fileURLWithPath: segmenter))
+        let prompted = try NFKMLXMIDI3DFactory.backend(directoryURL: URL(fileURLWithPath: release), residency: .staged,
+                                                       segmentation: segmentation)
+        XCTAssertEqual(prompted.supportedInputKeys, [NFKInputImage, NFKInputMask, NFKInputPrompt])
     }
 
     // MARK: Depth (image → grayscale depth)
@@ -366,6 +376,23 @@ final class MLXModelGalleryExamples: XCTestCase {
         XCTAssertEqual(detector.backendIdentifier, NFKMLXGroundingDINO.tinyModelName)
         let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(64), NFKInputPrompt: ["chair", "dog"]])
         XCTAssertNotNil(try detector.runInference(for: request).detections, "detections (possibly empty)")
+    }
+
+    // Grounded SAM: Grounding DINO boxes each phrase's objects, SAM segments each box, and the masks paint
+    // MIDI-3D's label map.
+    func testGroundedSegmentation() throws {
+        try requireMLXRuntime()
+        guard let detector = validationPath("IK_VAL_GROUNDING_DINO_TINY"), let segmenter = validationPath("IK_VAL_SAM_VIT_BASE_HF") else {
+            throw XCTSkip("set IK_VAL_GROUNDING_DINO_TINY and IK_VAL_SAM_VIT_BASE_HF")
+        }
+        let backend = try NFKMLXGroundedSegmentation.backend(detectorDirectoryURL: URL(fileURLWithPath: detector),
+                                                             segmenterDirectoryURL: URL(fileURLWithPath: segmenter))
+        XCTAssertEqual(backend.backendIdentifier, NFKMLXGroundedSegmentation.modelName)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: Self.solid(64),
+                                                                                NFKInputPrompt: "chair, dog"]))
+        let map = try XCTUnwrap(result.output(forKey: NFKOutputMask) as! CGImage?)
+        XCTAssertEqual([map.width, map.height], [64, 64])
+        XCTAssertNotNil(result.detections, "detections (possibly empty)")
     }
 
     // MARK: Embeddings (image+text → shared space)

@@ -190,15 +190,25 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `.mlp.lin` rule to the encoder, or it eats the decoder's. `NFKMLXSAMVariant`
   (`.compact`/`.vitB`/`.vitL`/`.vitH`) selects the geometry on both the local and the download
   factories; a released checkpoint fits only its own size. Reference parity against the official
-  `segment-anything` predictor on ViT-B (encoder cosine 0.9999986, selected-mask cosine 0.99993, binary
-  agreement 99.7%); the decisive fix was `skip_first_layer_pe` in the two-way transformer's first layer.
+  `segment-anything` predictor on ViT-B: encoder cosine 0.999999999999, selected mask 0.999999999999 with
+  binary agreement 1.0, each mask token's logits 0.9999999999 or closer, and IoU scores within 1.3e-5. The
+  decisive fix was `skip_first_layer_pe` in the two-way transformer's first layer. The tests feed the plate as
+  the predictor reads it (`(image * 255).astype(np.uint8)`, rounded down), the click where the predictor's
+  prompt encoder places it (half a pixel on, and `run_sam_decoder` adds a second half pixel), and compare the
+  mask at the plate's size after torch's bilinear resize, before the sigmoid.
+  The encoder's blocks and neck normalize with ε = 1e-6, as `segment-anything` (`build_sam`'s `norm_layer`,
+  `LayerNorm2d`) and transformers both do. The two-way transformer's four block norms take 1e-5 in
+  `segment-anything` and `mask_decoder_config.layer_norm_eps` (1e-6) in transformers, so
+  `decoderNormEpsilon` follows the release the reader loads. The random-Fourier positional encoding runs in
+  float64 on the CPU and rounds once.
   The backend runs `SamPredictor`'s preparation: `ResizeLongestSide` (the longer side to the input size,
   the other rounded half up, Pillow's bilinear filter), normalization on the 0...255 scale, a zero pad at
   the bottom and right to the square, the click scaled with the image, and `postprocess_masks` (the
   logits bilinear to the square, cropped, bilinear to the plate).
   ViT-L and ViT-H are also at parity (`NFKMLXSAMConfiguration.vitL`: 1024 wide, 24 blocks, 16 heads,
   global attention at 5/11/17/23; `.vitH`: 1280 wide, 32 blocks, global at 7/15/23/31): encoder
-  0.99999799 / 0.99999669, binary mask agreement 1.0 on both. SAM 2 is `NFKMLXSAM2` below.
+  0.999999999998 on both, selected mask 0.9999999999998 / 0.9999999999994, binary mask agreement 1.0 on
+  both. SAM 2 is `NFKMLXSAM2` below.
   Segment + round-trip tested under xcodebuild.
   **Untrainable here** (ruled 2026-12-23): facebookresearch/segment-anything at dca509f carries inference and
   export code only, with no loss and no training script. SAM 2's recipe trains the same two-way decoder at a

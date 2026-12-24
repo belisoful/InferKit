@@ -534,6 +534,58 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     closer, at most 8.27 (tiny, label 3's boxes) and 6.79 (base, label 0's logits) times torch's own distance
     from float64. The pipeline's detections match the record's labels and pixel boxes exactly
     (`testThe{Tiny,Base}DetectionsMatchThePipeline`, run in the default arithmetic).
+- `NFKMLXGroundedSegmentation` (`@objc`) — grounded segmentation, MIDI-3D's automatic label map
+  (`grounding_sam.py`): Grounding DINO boxes each phrase, SAM ViT-B segments each box, and the detections
+  paint a palette label map. Both models are Apache-2.0. `grounded-sam` uses the tiny detector and
+  `grounded-sam-base` the base one; each registers the detector's release directory and fetches
+  `facebook/sam-vit-base` at a pinned revision. The stages follow the reference:
+  - Detection: `NFKMLXGroundingDINO` at the box threshold 0.3, each box scaled to the photograph's pixels
+    and truncated.
+  - The segmenter's input: transformers' `SamProcessor`. Pillow's bilinear filter fits the longer side to
+    1024, the rescale runs in float64 and rounds to float32, ImageNet normalization follows, and a zero pad
+    fills the square. Each box scales in float64 and rounds to float32.
+  - The segmenter: `NFKMLXSAM.net(transformersDirectoryURL:)` reads the transformers release, whose 314
+    tensors equal `sam_vit_b_01ec64.pth`'s byte for byte. Each box yields three masks.
+  - Post-processing: `post_process_masks` resizes the logits bilinearly to 1024, crops the fitted region, and
+    resizes to the photograph. `NFKMLXTorchBilinear` models torch's CPU `upsample_bilinear2d`: width-first
+    nested sums, the pair `t0 · w0 + t1 · w1` contracted to one multiply-add that fuses the first product,
+    the source position as one multiply-add, and the four-corner kernel for outputs of at most 128 pixels in
+    height plus width.
+  - Refinement: the union of the three masks above 0 becomes its largest external polygon, filled.
+    `NFKMLXMaskPolygon` implements OpenCV's `findContours` (external borders, simple chain approximation),
+    `contourArea`, and `fillPoly` from the published algorithms.
+  - The label map: detection k paints palette color k + 1 in detection order, so a later detection covers an
+    earlier one. `NFKMLXMIDI3DBackend` reads it by Pillow's luminance.
+  The backend (`backendWithDetectorDirectoryURL:segmenterDirectoryURL:error:`, the variant and download
+  factories, and `register()`) reads `NFKInputImage` and phrases under `NFKInputPrompt`, takes
+  `NFKMLXGroundingDINOParameterKey.boxThreshold`, and returns the palette map under `NFKOutputMask` and the
+  detections under `NFKOutputDetections`. `segmentationWithDetectorDirectoryURL:detectorWeightsURL:segmenterDirectoryURL:error:`
+  loads a fine-tuned detector. `NFKMLXMIDI3DBackend.segmentation` lets MIDI-3D read phrases in place of a
+  label map (`backendWithDirectoryURL:residency:segmentation:error:`).
+  - **Customization: none of its own.** It composes two models and adds no parameters. Grounding DINO's
+    recipe fine-tunes the detector, and the detector-weights factory loads the result. SAM is untrainable
+    here (its entry gives the reason).
+  - **Runtime capabilities.** Both models run at float32 for the reasons their entries give, and SAM ViT-B's
+    375 MB fit every tier. It takes no residency. It has no decoder loop, so streamed generation, the
+    key-value cache options, and a draft model do not apply.
+  - **Parity** (`NFKMLXGroundedSegmentationParityTests`, MIDI-3D's example scene and phrases chair, dog,
+    potted plant, and table, six detections). The reference is transformers 4.45.2, the version the
+    releases' configurations record, under torch 2.14.1, float32 on the CPU, with a float64 rerun as the
+    truth. The same scene under transformers 4.49.0, the version MIDI-3D's requirements pin, counts as a
+    summation-order rerun at each seam it computes differently (developer decision 2026-12-23). Under 4.49.0
+    Grounding DINO's BERT tower attends through `scaled_dot_product_attention`; SAM attends eagerly under
+    both versions, so its seams keep twice the reference's distance from float64 as the bar.
+    - The segmenter's pixels and boxes equal the processor's bit for bit.
+    - SAM's seams sit at these multiples of torch's own distance from float64: patch embedding 0.34, block
+      0 0.45, block 5 1.14, block 11 1.08, neck 1.44 (cosine 0.999999999996), box tokens 0.29, masks 0.14
+      (0.9999999998), and IoU scores 0.09.
+    - From the record's logits, the resize differs in 0 of 3,145,728 values for each detection, and the
+      refined masks and the label map differ in 0 pixels.
+    - End to end, the label map differs from the pipeline's in 0 of 1,048,576 pixels.
+    - The resize matches torch 2.14 in every value of twelve resizes, the largest 9,437,184 values
+      (`IK_PARITY_GROUNDED_SAM_BILINEAR`); the same arithmetic with the second product fused differs.
+    - The polygon refinement matches OpenCV 5.1.0 on 414 masks: borders, largest component, and fill differ
+      in none (`IK_PARITY_GROUNDED_SAM_POLYGONS`).
 - `NFKMLXPose` (`@objc`) — real top-down pose estimation (SimpleBaseline): `NFKMLXResNetBackbone` as
   ResNet-50 and a transposed-convolution head produce one heatmap per joint in `MLXNN`; the argmax of
   each heatmap is a joint location, refined a quarter cell toward its larger neighbor as the reference

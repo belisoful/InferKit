@@ -252,6 +252,7 @@ The figures have three limits:
 - ``NFKMLXGroundingDINO``
 - ``NFKMLXGroundingDINOVariant``
 - ``NFKMLXGroundingDINOParameterKey``
+- ``NFKMLXGroundedSegmentation``
 - ``NFKMLXPose``
 - ``NFKMLXVitPose``
 - ``NFKMLXVitPoseBackend``

@@ -7025,6 +7025,25 @@
         "IK_PARITY_GROUNDING_DINO_BASE_ORDERS": "records/grounding-dino-base-orders.safetensors"
       },
       "note": "Grounding DINO Base (IDEA-Research/grounding-dino-base, Apache-2.0): the Swin-B backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-base.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-base-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order."
+    },
+    {
+      "key": "SAM_VIT_BASE_HF",
+      "repo": "facebook/sam-vit-base",
+      "revision": "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+      "directory": "sam-vit-base-hf",
+      "files": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json"
+      ],
+      "config": {
+        "IK_VAL_SAM_VIT_BASE_HF": "",
+        "IK_PARITY_GROUNDED_SAM": "records/grounded-sam.safetensors",
+        "IK_PARITY_GROUNDED_SAM_POLYGONS": "records/grounded-sam-polygons.safetensors",
+        "IK_PARITY_GROUNDED_SAM_BILINEAR": "records/grounded-sam-bilinear.safetensors",
+        "IK_PARITY_GROUNDED_SAM_TRANSFORMERS449": "records/grounded-sam-transformers449.safetensors"
+      },
+      "note": "SAM ViT-B in transformers' layout (facebook/sam-vit-base, Apache-2.0), the segmenter MIDI-3D's `scripts/grounding_sam.py` loads; NFKMLXSAM.net(transformersDirectoryURL:) reads it, and NFKMLXGroundedSegmentationParityTests holds it equal to the converted sam_vit_b_01ec64.pth (IK_VAL_SAM). Records, each under the grounding_dino environment with IK_MIDI3D_SRC set: `run_reference.py grounded_sam records/grounded-sam.safetensors --checkpoint $IK_VAL_GROUNDING_DINO_TINY` (the script's grounded segmentation of MIDI-3D's example scene: the detections, SAM's processor output, its seams, the resized logits, the masks, the polygons, the palette map, and a float64 rerun's seams as the floor); `grounded_sam_polygons records/grounded-sam-polygons.safetensors` (OpenCV's external contours and the script's polygon refinement on 400 drawn masks); `grounded_sam_bilinear records/grounded-sam-bilinear.safetensors` (torch's CPU bilinear resize on the shapes SAM's mask post-processing runs); and `grounded_sam records/grounded-sam-transformers449.safetensors --checkpoint $IK_VAL_GROUNDING_DINO_TINY` under the grounding_dino_449 environment, the same scene under transformers 4.49.0, which the parity test reads as summation-order reruns."
     }
   ],
   "oracle_environments": {
@@ -7635,7 +7654,7 @@
     },
     "midi3d": {
       "interpreter": "~/.inferkit-validation/midi3dvenv/bin/python",
-      "why": "MIDI-3D (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at b6ec9f6) runs on the versions its release pins: diffusers 0.32.2 and transformers 4.45.2, whose DINOv2 position-embedding interpolation the seven-channel encoder depends on, with torch 2.14.1, torchvision 0.29.2, torch_cluster 1.6.3, numpy 2.5.4, scipy 1.18.1, scikit-image 0.26.0 (Lewiner marching cubes), trimesh 5.2.0, pillow 13.0.0, safetensors 0.8.0, einops, omegaconf, jaxtyping, and peft 0.22.0. Tools/reference-parity/midi3d_shims stands in for gradio, which the script imports and never calls.",
+      "why": "MIDI-3D (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at b6ec9f6) runs on the versions its release's configurations record: diffusers 0.32.2 and transformers 4.45.2, whose DINOv2 position-embedding interpolation the seven-channel encoder depends on. The repository's requirements.txt pins transformers 4.49.0, whose CLIP and DINOv2 compute the same values; with torch 2.14.1, torchvision 0.29.2, torch_cluster 1.6.3, numpy 2.5.4, scipy 1.18.1, scikit-image 0.26.0 (Lewiner marching cubes), trimesh 5.2.0, pillow 13.0.0, safetensors 0.8.0, einops, omegaconf, jaxtyping, and peft 0.22.0. Tools/reference-parity/midi3d_shims stands in for gradio, which the script imports and never calls.",
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/midi3dvenv, then pip install the packages above at their versions (torch_cluster with FORCE_CUDA=0 and --no-build-isolation).",
       "modes": [
         "midi3d",
@@ -7728,11 +7747,22 @@
     },
     "grounding_dino": {
       "interpreter": "~/.inferkit-validation/midi3dvenv/bin/python",
-      "why": "Grounding DINO's inference reference: transformers 4.45.2, the version MIDI-3D's segmentation script pins, with torch 2.14.1, pillow 13.0.0, numpy 2.5.4, scipy 1.18.1, and safetensors 0.8.0. The example scene comes from MIDI-3D's repository (IK_MIDI3D_SRC).",
+      "why": "Grounding DINO's and grounded segmentation's inference reference: transformers 4.45.2, the version MIDI-3D's release configurations record, with torch 2.14.1, pillow 13.0.0, numpy 2.5.4, scipy 1.18.1, opencv 5.1.0, and safetensors 0.8.0. Under it every attention in the scene runs eagerly. The example scene comes from MIDI-3D's repository (IK_MIDI3D_SRC).",
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/midi3dvenv, then pip install the packages above at their versions.",
       "modes": [
         "grounding_dino",
-        "grounding_dino_floor_orders"
+        "grounding_dino_floor_orders",
+        "grounded_sam",
+        "grounded_sam_polygons",
+        "grounded_sam_bilinear"
+      ]
+    },
+    "grounding_dino_449": {
+      "interpreter": "~/.inferkit-validation/midi3d449venv/bin/python",
+      "why": "The grounded segmentation scene under transformers 4.49.0, the version MIDI-3D's requirements.txt pins, with tokenizers 0.21.0 and every other package at midi3dvenv's version. 4.49.0 builds Grounding DINO's BERT tower with scaled_dot_product_attention, where 4.45.2 builds it eagerly; SAM stays eager under both, because 4.49.0 sets the attention only on SamConfig and SAM's encoder and mask decoder read it from their own sub-configurations. The values differ only in summation order, so its record is a summation-order rerun of the 4.45.2 record (IK_PARITY_GROUNDED_SAM_TRANSFORMERS449). midi3dvenv fails pip check (kernels 0.19.1 asks for a newer huggingface-hub), so the environment installs without the resolver.",
+      "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/midi3d449venv; pip install --no-deps -r <midi3dvenv's freeze without transformers, tokenizers, and torch_cluster> transformers==4.49.0 tokenizers==0.21.0; FORCE_CUDA=0 pip install --no-deps --no-build-isolation torch_cluster==1.6.3.",
+      "modes": [
+        "grounded_sam"
       ]
     },
     "gdino": {

@@ -35,6 +35,8 @@ public final class NFKMLXMIDI3DParameterKey: NSObject {
 /// @discussion The backend reads the photograph under `NFKInputImage` and its segmentation under
 /// `NFKInputMask`: a label map of the photograph's size whose luminance (Pillow's `L` of its color) names
 /// each pixel's object, 0 for none. Every distinct nonzero label is one object, in ascending label order.
+/// A backend holding a ``segmentation`` reads phrases under `NFKInputPrompt` in place of a mask and builds the
+/// label map from them, as the release's demo does.
 /// The objects come back under `NFKOutputMeshes` in that order, each in the scene's frame, and merged under
 /// `NFKOutputMesh`. Parameters: `NFKParameterSeed` (42 when absent), the ``NFKMLXMIDI3DParameterKey`` keys,
 /// and, where the pipeline holds adapters, `NFKParameterAdapterStrengths`.
@@ -55,7 +57,18 @@ public final class NFKMLXMIDI3DBackend: NSObject, NFKInferenceBackend {
     /// How many transformer blocks each pass reads from the release; 0 where every block is held.
     @objc public var streamedBlockCount: Int { pipeline.streamedBlockCount }
 
-    @objc public var supportedInputKeys: Set<String> { [NFKInputImage, NFKInputMask] }
+    /// The grounded segmentation that labels a photograph from phrases when a request carries no mask; nil
+    /// requires a mask. Introduced in InferKit 0.4.0.
+    @objc public var segmentation: NFKMLXGroundedSegmentation? {
+        get { segmentationLock.withLock { heldSegmentation } }
+        set { segmentationLock.withLock { heldSegmentation = newValue } }
+    }
+    private var heldSegmentation: NFKMLXGroundedSegmentation?
+    private let segmentationLock = NSLock()
+
+    @objc public var supportedInputKeys: Set<String> {
+        segmentation == nil ? [NFKInputImage, NFKInputMask] : [NFKInputImage, NFKInputMask, NFKInputPrompt]
+    }
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputMeshes, NFKOutputMesh] }
     @objc public var supportedParameterKeys: Set<String> {
         NFKMLXDiTAdapters.parameterKeys([NFKParameterSeed, NFKMLXMIDI3DParameterKey.steps, NFKMLXMIDI3DParameterKey.guidance,
@@ -66,11 +79,11 @@ public final class NFKMLXMIDI3DBackend: NSObject, NFKInferenceBackend {
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
         try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
-        guard let imageValue = request.input(forKey: NFKInputImage), let maskValue = request.input(forKey: NFKInputMask) else {
+        guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
         let image = try NFKMLXImageBridge.rgbBytes(from: imageValue, colorSpace: CGColorSpaceCreateDeviceRGB())
-        let labels = try NFKMLXMIDI3DFactory.labels(from: maskValue)
+        let labels = try self.labels(request, image: image)
         guard labels.width == image.width, labels.height == image.height else {
             throw NFKMLXError.unsupportedConfiguration(
                 "MIDI-3D's segmentation is \(labels.width) × \(labels.height) and its photograph \(image.width) × \(image.height)")
@@ -94,6 +107,20 @@ public final class NFKMLXMIDI3DBackend: NSObject, NFKInferenceBackend {
             return try pipeline.meshes(latents: latents, octreeDepth: depth)
         }
         return NFKInferenceResult(outputs: [NFKOutputMeshes: meshes, NFKOutputMesh: try NFKMLXMIDI3DPipeline.merged(meshes)])
+    }
+
+    /// The request's label map, or the one ``segmentation`` builds from its phrases.
+    private func labels(_ request: NFKInferenceRequest, image: (bytes: [UInt8], width: Int, height: Int)) throws
+        -> (bytes: [UInt8], width: Int, height: Int) {
+        if let maskValue = request.input(forKey: NFKInputMask) {
+            return try NFKMLXMIDI3DFactory.labels(from: maskValue)
+        }
+        guard let segmentation, let prompt = request.input(forKey: NFKInputPrompt) else {
+            throw NFKMLXError.unsupportedInput
+        }
+        let phrases = try NFKMLXGroundedSegmentation.phrases(prompt)
+        return (try segmentation.luminanceLabels(rgb: image.bytes, width: image.width, height: image.height, phrases: phrases),
+                image.width, image.height)
     }
 
     @objc(submitInferenceJobForRequest:)
@@ -151,6 +178,16 @@ public final class NFKMLXMIDI3DFactory: NSObject {
             NFKMLXTripoSGAdapter(url: $0.url, strength: $0.strength)
         }
         return try backend(directoryURL: directoryURL, options: NFKMLXTripoSGLoadOptions(residency: residency, adapters: adapters))
+    }
+
+    /// The release from its directory at float32, holding `segmentation`, so a request may carry phrases under
+    /// `NFKInputPrompt` in place of a segmentation under `NFKInputMask`. Introduced in InferKit 0.4.0.
+    @objc(backendWithDirectoryURL:residency:segmentation:error:)
+    public static func backend(directoryURL: URL, residency: NFKMLXResidency,
+                               segmentation: NFKMLXGroundedSegmentation) throws -> any NFKInferenceBackend {
+        let backend = try backend(directoryURL: directoryURL, options: NFKMLXTripoSGLoadOptions(residency: residency))
+        backend.segmentation = segmentation
+        return backend
     }
 
     static func backend(directoryURL: URL, options: NFKMLXTripoSGLoadOptions) throws -> NFKMLXMIDI3DBackend {

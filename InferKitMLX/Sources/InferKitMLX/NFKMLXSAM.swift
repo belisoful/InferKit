@@ -15,7 +15,7 @@ import MLXNN
 // Tensors flow NHWC.
 //
 // Faithful to the reference pipeline end to end — verified at reference parity against the official
-// `segment-anything` predictor (encoder seam cosine 0.999999; selected-mask binary agreement 99.7% on
+// `segment-anything` predictor (encoder seam cosine 0.999999999999; selected mask 0.999999999999 on
 // `sam_vit_b`) by `NFKMLXReferenceParityTests`. SAM 2's Hiera encoder / video memory are future variants.
 
 /// SAM dimensions. Defaults are a compact configuration; real SAM uses image 1024, embed 256.
@@ -33,6 +33,10 @@ public struct NFKMLXSAMConfiguration: Sendable {
     public var windowSize: Int = 14
     /// The encoder blocks that use global attention (all others are windowed).
     public var globalAttnIndexes: [Int] = [2, 5, 8, 11]
+    /// The epsilon of the two-way transformer's four per-block layer norms. `segment-anything` builds them with
+    /// PyTorch's default, 1e-5; transformers builds them with `mask_decoder_config.layer_norm_eps`, 1e-6 in every
+    /// release, and its reader sets that value. Introduced in InferKit 0.4.0.
+    public var decoderNormEpsilon: Float = 1e-5
     public init() {}
     var grid: Int { imageSize / patchSize }
 
@@ -77,13 +81,19 @@ final class NFKSAMPositionEncoding: Module {
         _gaussian.wrappedValue = MLXArray.zeros([2, dim / 2])
     }
 
-    /// `coords` `[..., 2]` in `0...1` → `[..., dim]`. With a half-precision table the coordinates round
-    /// to its type first, as Sa2VA's SAM 2 casts them, and the product, the `2π` scaling, and each sine
-    /// and cosine round in turn.
+    /// `coords` `[..., 2]` in `0...1` → `[..., dim]`. With a float32 table the projection, the `2π` scaling, and
+    /// the sine and cosine run in float64 on the CPU and round once, which holds them closer to the exact values
+    /// than the reference's float32 arithmetic and the GPU's sine. With a half-precision table the coordinates
+    /// round to its type first, as Sa2VA's SAM 2 casts them, and the product, the `2π` scaling, and each sine and
+    /// cosine round in turn.
     func callAsFunction(_ coords: MLXArray) -> MLXArray {
         guard NFKReferenceRounding.isReduced(gaussian) else {
-            let scaled = (2 * coords - 1).matmul(gaussian) * (2 * Float.pi)
-            return concatenated([sin(scaled), cos(scaled)], axis: -1)
+            let wide = MLX.subtract(MLX.multiply(coords.asType(.float64, stream: .cpu), MLXArray(float64: 2), stream: .cpu),
+                                    MLXArray(float64: 1), stream: .cpu)
+            let projected = MLX.matmul(wide, gaussian.asType(.float64, stream: .cpu), stream: .cpu)
+            let scaled = MLX.multiply(projected, MLXArray(float64: 2 * Double.pi), stream: .cpu)
+            return concatenated([MLX.sin(scaled, stream: .cpu), MLX.cos(scaled, stream: .cpu)], axis: -1, stream: .cpu)
+                .asType(coords.dtype, stream: .cpu)
         }
         let projected = (2 * coords.asType(.float32) - 1).asType(gaussian.dtype).matmul(gaussian)
         let scaled = NFKReferenceRounding.scaled(projected, by: 2 * Float.pi)
@@ -184,9 +194,9 @@ final class NFKSAMViTBlock: Module {
 
     init(dim: Int, heads: Int, windowSize: Int, gridSize: Int) {
         self.windowSize = windowSize
-        _norm1.wrappedValue = LayerNorm(dimensions: dim)
+        _norm1.wrappedValue = LayerNorm(dimensions: dim, eps: 1e-6)
         _attn.wrappedValue = NFKSAMImageAttention(dim: dim, heads: heads, inputSize: windowSize > 0 ? windowSize : gridSize)
-        _norm2.wrappedValue = LayerNorm(dimensions: dim)
+        _norm2.wrappedValue = LayerNorm(dimensions: dim, eps: 1e-6)
         _lin1.wrappedValue = NFKTrainingLinear(dim, dim * 4)
         _lin2.wrappedValue = NFKTrainingLinear(dim * 4, dim)
     }
@@ -250,10 +260,10 @@ final class NFKSAMImageEncoder: Module {
         // The reference's neck convolutions carry no bias (`nn.Conv2d(..., bias=False)`).
         _neckConv1.wrappedValue = Conv2d(inputChannels: c.encoderEmbed, outputChannels: c.embedDim,
                                          kernelSize: 1, bias: false)
-        _neckLN1.wrappedValue = LayerNorm(dimensions: c.embedDim)
+        _neckLN1.wrappedValue = LayerNorm(dimensions: c.embedDim, eps: 1e-6)
         _neckConv2.wrappedValue = Conv2d(inputChannels: c.embedDim, outputChannels: c.embedDim,
                                          kernelSize: 3, padding: 1, bias: false)
-        _neckLN2.wrappedValue = LayerNorm(dimensions: c.embedDim)
+        _neckLN2.wrappedValue = LayerNorm(dimensions: c.embedDim, eps: 1e-6)
     }
 
     /// `[1, imageSize, imageSize, 3]` → `[1, grid, grid, embedDim]`.
@@ -406,16 +416,16 @@ final class NFKSAMTwoWayBlock: Module {
 
     let skipFirstLayerPE: Bool
 
-    init(dim: Int, heads: Int, skipFirstLayerPE: Bool = false) {
+    init(dim: Int, heads: Int, skipFirstLayerPE: Bool = false, normEpsilon: Float = 1e-5) {
         self.skipFirstLayerPE = skipFirstLayerPE
         _selfAttn.wrappedValue = NFKSAMAttention(dim: dim, heads: heads)
-        _norm1.wrappedValue = NFKLayerNorm(dimensions: dim)
+        _norm1.wrappedValue = NFKLayerNorm(dimensions: dim, eps: normEpsilon)
         _crossTokenImage.wrappedValue = NFKSAMAttention(dim: dim, heads: heads, downsample: 2)
-        _norm2.wrappedValue = NFKLayerNorm(dimensions: dim)
+        _norm2.wrappedValue = NFKLayerNorm(dimensions: dim, eps: normEpsilon)
         // The reference block's MLP widens to 2048 (`mlp_dim`), eight times the embedding.
         _mlp.wrappedValue = NFKSAMMLP(dim: dim, hidden: dim * 8, out: dim, layers: 2)
-        _norm3.wrappedValue = NFKLayerNorm(dimensions: dim)
-        _norm4.wrappedValue = NFKLayerNorm(dimensions: dim)
+        _norm3.wrappedValue = NFKLayerNorm(dimensions: dim, eps: normEpsilon)
+        _norm4.wrappedValue = NFKLayerNorm(dimensions: dim, eps: normEpsilon)
         _crossImageToken.wrappedValue = NFKSAMAttention(dim: dim, heads: heads, downsample: 2)
     }
 
@@ -487,7 +497,8 @@ final class NFKSAMMaskDecoder: Module {
         _iouToken.wrappedValue = MLXArray.zeros([1, c.embedDim])
         _maskTokens.wrappedValue = MLXArray.zeros([c.numMaskTokens, c.embedDim])
         _layers.wrappedValue = (0 ..< c.decoderDepth).map { index in
-            NFKSAMTwoWayBlock(dim: c.embedDim, heads: c.decoderHeads, skipFirstLayerPE: index == 0)
+            NFKSAMTwoWayBlock(dim: c.embedDim, heads: c.decoderHeads, skipFirstLayerPE: index == 0,
+                              normEpsilon: c.decoderNormEpsilon)
         }
         _finalAttn.wrappedValue = NFKSAMAttention(dim: c.embedDim, heads: c.decoderHeads, downsample: 2)
         _normFinal.wrappedValue = LayerNorm(dimensions: c.embedDim)
@@ -805,5 +816,104 @@ final class NFKMLXSAMHolder: @unchecked Sendable {
         let cropped = padded[0..., 0 ..< fitted.height, 0 ..< fitted.width, 0...]
         let alpha = sigmoid(NFKMLXResample.resizeBilinear(cropped, height: h, width: w)).reshaped([h, w, 1])
         return concatenated([plate, alpha], axis: 2)
+    }
+}
+
+// MARK: - The transformers release
+
+extension NFKMLXSAM {
+    /// The transformers releases' `model_type`.
+    static let transformersModelTypes = ["sam"]
+
+    /// The geometry of a transformers SAM release (`facebook/sam-vit-base`, `-large`, `-huge`), by its vision
+    /// encoder's width in `config.json`.
+    static func variant(transformersConfigURL url: URL) throws -> NFKMLXSAMVariant {
+        guard let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
+              let type = json["model_type"] as? String, transformersModelTypes.contains(type),
+              let vision = json["vision_config"] as? [String: Any], let width = vision["hidden_size"] as? Int else {
+            throw NFKMLXError.unsupportedConfiguration("\(url.lastPathComponent) is not a transformers SAM configuration")
+        }
+        switch width {
+        case 768: return .vitB
+        case 1024: return .vitL
+        case 1280: return .vitH
+        default: throw NFKMLXError.unsupportedConfiguration("SAM reads a ViT-B, ViT-L, or ViT-H encoder, not a width of \(width)")
+        }
+    }
+
+    /// The two-way transformer's layer-norm epsilon a transformers SAM configuration names, or transformers'
+    /// default, 1e-6.
+    static func decoderNormEpsilon(transformersConfigURL url: URL) throws -> Float {
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let decoder = json?["mask_decoder_config"] as? [String: Any]
+        return (decoder?["layer_norm_eps"] as? NSNumber)?.floatValue ?? 1e-6
+    }
+
+    /// The network of a transformers SAM release directory: `config.json` and `model.safetensors`.
+    static func net(transformersDirectoryURL directory: URL) throws -> NFKMLXSAMNet {
+        let url = directory.appendingPathComponent("config.json")
+        var geometry = configuration(for: try variant(transformersConfigURL: url))
+        geometry.decoderNormEpsilon = try decoderNormEpsilon(transformersConfigURL: url)
+        let net = NFKMLXSAMNet(geometry)
+        try loadWeights(into: net, from: directory.appendingPathComponent("model.safetensors")) {
+            remapReferenceKey(referenceKey(transformers: $0))
+        }
+        return net
+    }
+
+    /// A transformers SAM release's name as `segment_anything` names the same tensor. The two hold the same
+    /// layouts. transformers names the encoder's blocks `layers`, its neck's and the mask prompt's layers by
+    /// role, the heads' first and last layers `proj_in` and `proj_out`, and keeps the position table outside the
+    /// prompt encoder.
+    static func referenceKey(transformers key: String) -> String {
+        if key == "shared_image_embedding.positional_embedding" {
+            return "prompt_encoder.pe_layer.positional_encoding_gaussian_matrix"
+        }
+        var name = key
+        func swap(_ pairs: [(String, String)]) {
+            for (from, to) in pairs {
+                name = name.replacingOccurrences(of: from, with: to)
+            }
+        }
+        if name.hasPrefix("vision_encoder.") {
+            swap([("vision_encoder.", "image_encoder."), (".patch_embed.projection.", ".patch_embed.proj."),
+                  ("neck.conv1.", "neck.0."), ("neck.layer_norm1.", "neck.1."), ("neck.conv2.", "neck.2."),
+                  ("neck.layer_norm2.", "neck.3."), (".layers.", ".blocks."), (".layer_norm1.", ".norm1."),
+                  (".layer_norm2.", ".norm2.")])
+        } else if name.hasPrefix("prompt_encoder.") {
+            swap([(".point_embed.", ".point_embeddings."), (".mask_embed.conv1.", ".mask_downscaling.0."),
+                  (".mask_embed.layer_norm1.", ".mask_downscaling.1."), (".mask_embed.conv2.", ".mask_downscaling.3."),
+                  (".mask_embed.layer_norm2.", ".mask_downscaling.4."), (".mask_embed.conv3.", ".mask_downscaling.6.")])
+        } else if name.hasPrefix("mask_decoder.") {
+            swap([(".layer_norm_final_attn.", ".norm_final_attn."), (".layer_norm1.", ".norm1."), (".layer_norm2.", ".norm2."),
+                  (".layer_norm3.", ".norm3."), (".layer_norm4.", ".norm4."), ("upscale_conv1.", "output_upscaling.0."),
+                  ("upscale_layer_norm.", "output_upscaling.1."), ("upscale_conv2.", "output_upscaling.3.")])
+            if name.hasPrefix("mask_decoder.iou_prediction_head.") || name.hasPrefix("mask_decoder.output_hypernetworks_mlps.") {
+                swap([(".layers.0.", ".layers.1."), (".proj_in.", ".layers.0."), (".proj_out.", ".layers.2.")])
+            }
+        }
+        return name
+    }
+}
+
+extension NFKMLXSAMNet {
+    /// What every box prompt on one image shares: the image's embedding with the no-mask embedding added, and
+    /// the position encoding of its grid.
+    func boxContext(_ image: MLXArray) -> (image: MLXArray, position: MLXArray) {
+        let embedding = imageEncoder(image)
+        let grid = embedding.dim(1)
+        let context = (embedding + promptEncoder.dense(grid: grid), promptEncoder.positionEncoding.grid(grid, grid))
+        eval(context.0, context.1)
+        return context
+    }
+
+    /// The three multimask logits `[1, 4·grid, 4·grid, 3]` for a box `(x1, y1, x2, y2)` in the input square's
+    /// pixels, its corners moved to their pixels' centers and divided by the input size, as transformers'
+    /// `SamPromptEncoder` places them.
+    func multimaskLogits(_ context: (image: MLXArray, position: MLXArray), box: (Float, Float, Float, Float)) -> MLXArray {
+        let side = Float(configuration.imageSize)
+        let sparse = promptEncoder.sparse(box: ((box.0 + 0.5) / side, (box.1 + 0.5) / side, (box.2 + 0.5) / side, (box.3 + 0.5) / side))
+        let (masks, _) = maskDecoder(context.image, imagePE: context.position, sparse: sparse)
+        return masks[0..., 0..., 0..., 1...]
     }
 }

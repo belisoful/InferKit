@@ -1194,7 +1194,7 @@ enum NFKMLXCatalogImage {
 
     static var detectors: [NFKMLXCatalogEntry] {
         yoloV8Entries + yoloGenerationEntries + rtDetrEntries + rfDetrEntries + rfDetrSegmentationEntries
-            + tableTransformerEntries + groundingDINOEntries
+            + tableTransformerEntries + groundingDINOEntries + groundedSegmentationEntries
     }
 
     static func detectionEntry(_ name: String, _ displayName: String, family: String, summary: String,
@@ -1326,6 +1326,40 @@ enum NFKMLXCatalogImage {
                                                  components: NFKMLXGroundingDINO.releaseComponents))
             entry.modelTypes = ["grounding-dino"]
             return entry
+        }
+    }
+
+    /// MIDI-3D's grounded segmentation: a Grounding DINO release with SAM ViT-B's transformers release.
+    static var groundedSegmentationEntries: [NFKMLXCatalogEntry] {
+        [(NFKMLXGroundingDINOVariant.tiny, "Grounded SAM"), (.base, "Grounded SAM Base")].map { variant, displayName in
+            let repo = NFKMLXGroundingDINO.releaseRepo(variant: variant)
+            func segmenterFile(_ path: String, role: String, optional: Bool = false) -> NFKModelFile {
+                NFKModelFile.file(path, role: role, optional: optional, repository: NFKMLXGroundedSegmentation.segmenterRepo,
+                                  revision: NFKMLXGroundedSegmentation.segmenterRevision)
+            }
+            var segmenter = [NFKModelFile]()
+            for component in NFKMLXGroundedSegmentation.segmenterComponents {
+                segmenter += component.required.map { segmenterFile($0, role: NFKModelFileRoleConfig) }
+                segmenter += component.optional.map { segmenterFile($0, role: NFKModelFileRoleConfig, optional: true) }
+                segmenter += component.weights.map { segmenterFile($0, role: NFKModelFileRoleWeights) }
+            }
+            return model(NFKMLXGroundedSegmentation.modelName(variant: variant), displayName, family: "grounded-sam",
+                         summary: "An open-vocabulary segmenter: Grounding DINO boxes each object a phrase names and SAM segments each box, painted as MIDI-3D's label map.",
+                         tasks: [NFKModelTaskSegmentation, NFKModelTaskObjectDetection],
+                         inputs: [imageInput("The image to segment, read as RGB."),
+                                  .input(NFKInputPrompt, required: true, title: "Phrases",
+                                         help: "The objects to find, as a list or one string separated by commas.")],
+                         outputs: [.output(NFKOutputMask, required: true, title: "Label map",
+                                           help: "An RGB image of the input's size. Detection k paints its mask in palette color k + 1, most confident first, later detections over earlier ones; only the first 23 colors are distinct from black."),
+                                   .output(NFKOutputDetections, required: true, title: "Objects",
+                                           help: "A box, the phrase, and a score for each object found, most confident first.")],
+                         parameters: [.option(NFKMLXGroundingDINOParameterKey.boxThreshold, kind: NFKModelOptionKindNumber,
+                                              title: "Box threshold", help: "The score a box must exceed to be segmented.",
+                                              defaultValue: 0.3, minimum: 0, maximum: 1, step: 0.05)],
+                         license: .license("Apache-2.0", name: "Apache License 2.0", url: "https://huggingface.co/\(repo)",
+                                           note: "SAM ViT-B (facebook/sam-vit-base) is Meta's, under Apache-2.0."),
+                         source: .hub(repo, revision: nil, layout: NFKModelSourceLayoutDirectory,
+                                      files: componentFiles(NFKMLXGroundingDINO.releaseComponents) + segmenter))
         }
     }
 

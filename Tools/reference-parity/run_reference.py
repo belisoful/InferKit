@@ -42818,5 +42818,295 @@ def run_grounding_dino_loss(image, checkpoint):
 CHECKPOINT_MODELS["grounding_dino_loss"] = run_grounding_dino_loss
 
 
+
+GROUNDED_SAM_LAYERS = (0, 5, 11)
+GROUNDED_SAM_POLYGON_CASES = 400
+GROUNDED_SAM_POLYGON_SEED = 20261223
+
+
+def _grounded_sam_reference():
+    """MIDI-3D's `scripts/grounding_sam.py` (IK_MIDI3D_SRC, VAST-AI-Research/MIDI-3D at b6ec9f6) as a module, with
+    `midi3d_shims/` on the path."""
+    import importlib
+    here = os.path.dirname(os.path.abspath(__file__))
+    source = _trellis_setting("IK_MIDI3D_SRC")
+    for path in (source, os.path.join(here, "midi3d_shims")):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    return importlib.import_module("scripts.grounding_sam")
+
+
+def _grounded_sam_hooks(model, store):
+    """Forward hooks on a transformers `SamModel` that copy its seams into `store`: `sam.patch` (the patch
+    embedding, [1, 64, 64, 768]), `sam.layerK` for K in GROUNDED_SAM_LAYERS, `sam.embeddings` (the neck's output,
+    [1, 256, 64, 64]), `sam.sparse` (the prompt encoder's box tokens, [1, N, 2, 256]), `sam.pred_masks`
+    ([1, N, 3, 256, 256]), and `sam.iou_scores` ([1, N, 3])."""
+    def keep(name):
+        def hook(module, inputs, output):
+            value = output[0] if isinstance(output, tuple) else output
+            store[name] = value.detach().clone()
+        return hook
+
+    def keep_outputs(module, inputs, output):
+        store["sam.pred_masks"] = output.pred_masks.detach().clone()
+        store["sam.iou_scores"] = output.iou_scores.detach().clone()
+
+    vision = model.vision_encoder
+    handles = [vision.patch_embed.register_forward_hook(keep("sam.patch")),
+               vision.neck.register_forward_hook(keep("sam.embeddings")),
+               model.prompt_encoder.register_forward_hook(keep("sam.sparse")),
+               model.register_forward_hook(keep_outputs)]
+    for index in GROUNDED_SAM_LAYERS:
+        handles.append(vision.layers[index].register_forward_hook(keep(f"sam.layer{index}")))
+    return handles
+
+
+def run_grounded_sam(image, checkpoint):
+    """MIDI-3D's grounded segmentation through the reference's entry point, `scripts/grounding_sam.py`'s
+    `grounded_segmentation` (threshold 0.3, polygon refinement on, as `gradio_demo.py`'s `run_segmentation` runs it),
+    on the CPU at float32. `checkpoint` is the Grounding DINO release directory (the demo loads
+    IDEA-Research/grounding-dino-tiny); the segmenter is facebook/sam-vit-base (IK_VAL_SAM_VIT_BASE_HF), loaded by the
+    script's `prepare_model`. The scene is GROUNDING_DINO_SCENE with GROUNDING_DINO_LABELS; `image` is unused.
+
+    The record holds:
+      - `rgb` (the scene's bytes, int32 [H, W, 3]);
+      - the detections: `det.scores`, `det.labels` (label indices, int32), `det.boxes` (pixel corners, int32);
+      - SAM's processor output: `sam.pixel_values` ([1, 3, 1024, 1024]), `sam.input_boxes` ([1, N, 4], scaled in float64
+        and cast to float32 as the script casts them), `sam.original_sizes`, `sam.reshaped_input_sizes`;
+      - SAM's seams (`_grounded_sam_hooks`);
+      - the post-processing: `post.logits` (the mask logits resized to the image, [N, 3, H, W]) and `post.masks` (their
+        threshold at 0, uint8);
+      - the refinement per detection k: `refine.rawK` (the three masks' union, uint8), `refine.polygonK` (the
+        largest external contour, int32 [P, 2]), and `refine.maskK` (the filled polygon, 0 or 255);
+      - the label map: `seg.indices` (the palette indices `plot_segmentation` writes), `seg.luminance` (the map
+        converted to `L`, as MIDI-3D reads it), `seg.palette_luminance` (every palette index converted to `L`, [256]),
+        and `split.labels` (the nonzero luminances in ascending order, MIDI-3D's objects);
+      - every float SAM seam rerun in float64 on the recorded inputs, as its float32 rounding under `f64.<seam>` and
+        the float32 residual under `f64.<seam>.residual`."""
+    import gc
+    from PIL import Image
+    script = _grounded_sam_reference()
+    source = _trellis_setting("IK_MIDI3D_SRC")
+    segmenter = _trellis_setting("IK_VAL_SAM_VIT_BASE_HF")
+    photo = Image.open(os.path.join(source, "assets", "example_data", GROUNDING_DINO_SCENE + "_rgb.png")).convert("RGB")
+    labels = list(GROUNDING_DINO_LABELS)
+    queries = [label + "." for label in labels]
+    extra = {}
+    put = _triposg_put(extra)
+    put("rgb", np.asarray(photo).astype(np.int32))
+
+    detector, processor, model = script.prepare_model(device="cpu", detector_id=checkpoint, segmenter_id=segmenter)
+    model = model.eval().requires_grad_(False)
+
+    class RecordedProcessor:
+        """The SAM processor, recording what it hands the model and what its post-processing returns."""
+        def __call__(self, *args, **kwargs):
+            inputs = processor(*args, **kwargs)
+            for name in ("pixel_values", "original_sizes", "reshaped_input_sizes"):
+                put(f"sam.{name}", inputs[name])
+            put("sam.input_boxes", inputs["input_boxes"].float())
+            return inputs
+
+        def post_process_masks(self, **kwargs):
+            put("post.logits", processor.post_process_masks(**kwargs, binarize=False)[0])
+            masks = processor.post_process_masks(**kwargs)
+            put("post.masks", masks[0].to(torch.uint8))
+            return masks
+
+    polygons = []
+    to_polygon = script.mask_to_polygon
+
+    def recorded_polygon(mask):
+        index = len(polygons)
+        put(f"refine.raw{index}", mask)
+        polygon = to_polygon(mask)
+        polygons.append(polygon)
+        put(f"refine.polygon{index}", np.asarray(polygon, dtype=np.int32).reshape(-1, 2))
+        return polygon
+
+    script.mask_to_polygon = recorded_polygon
+    seams = {}
+    handles = _grounded_sam_hooks(model, seams)
+    try:
+        _, detections, seg_map = script.grounded_segmentation(detector, RecordedProcessor(), model, image=photo,
+                                                              labels=labels, threshold=0.3, polygon_refinement=True)
+    finally:
+        script.mask_to_polygon = to_polygon
+        for handle in handles:
+            handle.remove()
+    extra.update(seams)
+    put("det.scores", torch.tensor([entry.score for entry in detections], dtype=torch.float32).reshape(-1))
+    put("det.labels", torch.tensor([queries.index(entry.label) for entry in detections], dtype=torch.int32).reshape(-1))
+    put("det.boxes", torch.tensor([entry.box.xyxy for entry in detections], dtype=torch.int32).reshape(-1, 4))
+    for index, entry in enumerate(detections):
+        put(f"refine.mask{index}", entry.mask)
+    indices = np.array(seg_map)
+    luminance = np.array(seg_map.convert("L"))
+    put("seg.indices", indices)
+    put("seg.luminance", luminance)
+    every = Image.fromarray(np.arange(256, dtype=np.uint8).reshape(16, 16), mode="P")
+    every.putpalette(script.create_palette())
+    put("seg.palette_luminance", np.array(every.convert("L")).reshape(-1))
+    split = np.unique(luminance)
+    put("split.labels", split[split > 0].astype(np.int32))
+    print(f"grounded sam: {len(detections)} detections, "
+          + ", ".join(f"{entry.label} {entry.score:.4f} {entry.box.xyxy}" for entry in detections)
+          + f"; objects at luminances {split[split > 0].tolist()}")
+    del detector
+    gc.collect()
+
+    widened = _trellis_widen(model)
+    exact = {}
+    handles = _grounded_sam_hooks(widened, exact)
+    try:
+        with torch.no_grad():
+            widened(pixel_values=extra["sam.pixel_values"].double(), input_boxes=extra["sam.input_boxes"].double(),
+                    multimask_output=True)
+    finally:
+        for handle in handles:
+            handle.remove()
+    for name, value in exact.items():
+        value = value.double()
+        extra["f64." + name] = value.float()
+        extra["f64." + name + ".residual"] = (value - value.float().double()).float()
+        print(f"grounded sam floor {name}: {_trellis_separation(seams[name].double(), value):.4e}")
+    _triposg_finish(extra)
+    return seams["sam.pred_masks"].clone()
+
+
+CHECKPOINT_MODELS["grounded_sam"] = run_grounded_sam
+
+
+def _grounded_sam_polygon_masks(count, seed):
+    """Binary masks (uint8, 0 or 1) for the polygon refinement: fixed edge cases, then `count` drawn from `seed`.
+    The drawn masks overlay one to five filled ellipses, rectangles, polygons, and noise patches on a 1 to 96
+    pixel side (one in eight up to 320), then cut holes, so the cases cover several components, holes, borders,
+    one-pixel strokes, and diagonal steps."""
+    import cv2
+    cases = [np.ones((1, 1), np.uint8), np.ones((3, 5), np.uint8), np.zeros((4, 4), np.uint8)]
+    corner = np.zeros((6, 6), np.uint8)
+    corner[0, 0] = corner[5, 5] = corner[0, 5] = 1
+    cases.append(corner)
+    row = np.zeros((7, 9), np.uint8)
+    row[3, 1:8] = 1
+    cases += [row, np.ascontiguousarray(row.T)]
+    diagonal = np.eye(9, dtype=np.uint8)
+    cases += [diagonal, np.ascontiguousarray(diagonal[::-1])]
+    cases.append((np.indices((8, 8)).sum(axis=0) % 2).astype(np.uint8))
+    twins = np.zeros((10, 20), np.uint8)
+    twins[2:6, 2:6] = 1
+    twins[2:6, 12:16] = 1
+    cases.append(twins)
+    ring = np.zeros((15, 15), np.uint8)
+    cv2.circle(ring, (7, 7), 6, 1, -1)
+    cv2.circle(ring, (7, 7), 3, 0, -1)
+    cases.append(ring)
+    staircase = np.tril(np.ones((12, 12), np.uint8))
+    cases += [staircase, np.ascontiguousarray(staircase[:, ::-1]), np.ascontiguousarray(staircase[::-1])]
+    rng = np.random.default_rng(seed)
+    for _ in range(count):
+        limit = 320 if rng.random() < 0.125 else 96
+        height, width = int(rng.integers(1, limit + 1)), int(rng.integers(1, limit + 1))
+        mask = np.zeros((height, width), np.uint8)
+
+        def point():
+            return int(rng.integers(-2, width + 2)), int(rng.integers(-2, height + 2))
+
+        for _ in range(int(rng.integers(1, 6))):
+            kind = int(rng.integers(0, 4))
+            if kind == 0:
+                axes = (int(rng.integers(0, max(width // 2, 1) + 1)), int(rng.integers(0, max(height // 2, 1) + 1)))
+                cv2.ellipse(mask, point(), axes, float(rng.uniform(0, 180)), 0, 360, 1, -1)
+            elif kind == 1:
+                cv2.rectangle(mask, point(), point(), 1, -1)
+            elif kind == 2:
+                cv2.fillPoly(mask, [np.array([point() for _ in range(int(rng.integers(3, 9)))], np.int32)], 1)
+            else:
+                (x0, y0), (x1, y1) = point(), point()
+                x0, x1 = sorted((max(x0, 0), max(x1, 0)))
+                y0, y1 = sorted((max(y0, 0), max(y1, 0)))
+                patch = mask[y0:y1 + 1, x0:x1 + 1]
+                patch |= (rng.random(patch.shape) < rng.uniform(0.2, 0.8)).astype(np.uint8)
+        for _ in range(int(rng.integers(0, 3))):
+            cv2.circle(mask, point(), int(rng.integers(0, max(min(width, height) // 4, 1) + 1)), 0, -1)
+        cases.append(mask)
+    return cases
+
+
+def run_grounded_sam_polygons(image):
+    """The polygon refinement of MIDI-3D's `scripts/grounding_sam.py` (IK_MIDI3D_SRC) on the masks
+    `_grounded_sam_polygon_masks` draws (GROUNDED_SAM_POLYGON_CASES from GROUNDED_SAM_POLYGON_SEED): per case K,
+    `caseK.mask` (uint8, 0 or 1); OpenCV's external contours as `findContours` returns them, concatenated in
+    `caseK.contours` (int32 [P, 2]) with their lengths in `caseK.lengths` and `contourArea` in `caseK.areas`
+    (float64); and the script's `mask_to_polygon` and `polygon_to_mask` as `caseK.polygon` (int32 [P, 2]) and
+    `caseK.filled` (0 or 255). A mask with no contour, where the script raises, records `caseK.empty`. Weight-free;
+    `image` is unused."""
+    import cv2
+    script = _grounded_sam_reference()
+    cases = _grounded_sam_polygon_masks(GROUNDED_SAM_POLYGON_CASES, GROUNDED_SAM_POLYGON_SEED)
+    extra = {}
+    put = _triposg_put(extra)
+    put("cases", torch.tensor([len(cases)]))
+    empty = 0
+    for index, mask in enumerate(cases):
+        put(f"case{index}.mask", mask)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        lengths = [len(contour) for contour in contours]
+        put(f"case{index}.lengths", np.asarray(lengths, dtype=np.int32).reshape(-1))
+        put(f"case{index}.contours", (np.concatenate([contour.reshape(-1, 2) for contour in contours]) if contours
+                                      else np.zeros((0, 2))).astype(np.int32))
+        put(f"case{index}.areas", np.asarray([cv2.contourArea(contour) for contour in contours],
+                                             dtype=np.float64).reshape(-1))
+        if not contours:
+            put(f"case{index}.empty", torch.tensor([1]))
+            empty += 1
+            continue
+        polygon = script.mask_to_polygon(mask)
+        put(f"case{index}.polygon", np.asarray(polygon, dtype=np.int32).reshape(-1, 2))
+        put(f"case{index}.filled", script.polygon_to_mask(polygon, mask.shape))
+    print(f"grounded sam polygons: {len(cases)} cases, {empty} empty, opencv {cv2.__version__}")
+    _triposg_finish(extra)
+    return torch.zeros(1)
+
+
+MODELS["grounded_sam_polygons"] = run_grounded_sam_polygons
+
+
+GROUNDED_SAM_BILINEAR_CASES = (((1024, 1024), (1024, 1024), 3), ((768, 1024), (1536, 2048), 3),
+                               ((1024, 683), (900, 600), 3), ((1024, 1024), (333, 333), 2),
+                               ((577, 1024), (1000, 1774), 2), ((1024, 1), (5, 3), 1))
+
+
+def run_grounded_sam_bilinear(image):
+    """torch's CPU float32 `F.interpolate(mode="bilinear", align_corners=False)` on the shapes SAM's mask
+    post-processing (transformers `SamImageProcessor.post_process_masks`) runs: [1, C, 256, 256] logits up to the
+    1024 square, cropped to the resized image, then resized to the original size. Per case K of
+    GROUNDED_SAM_BILINEAR_CASES: `caseK.input`, `caseK.padded` (the 1024 square), `caseK.cropped`, `caseK.output`,
+    and `caseK.sizes` (crop height and width, output height and width). The logits are normal draws times 8 with a
+    tenth set to exact zero, so the threshold at zero meets ties and near-ties. Weight-free; `image` is unused."""
+    import torch.nn.functional as F
+    torch.manual_seed(20261223)
+    extra = {}
+    put = _triposg_put(extra)
+    for index, (crop, size, channels) in enumerate(GROUNDED_SAM_BILINEAR_CASES):
+        logits = torch.randn(1, channels, 256, 256) * 8
+        logits[torch.rand_like(logits) < 0.1] = 0
+        padded = F.interpolate(logits, (1024, 1024), mode="bilinear", align_corners=False)
+        cropped = padded[..., : crop[0], : crop[1]]
+        output = F.interpolate(cropped, size, mode="bilinear", align_corners=False)
+        put(f"case{index}.input", logits.contiguous())
+        put(f"case{index}.padded", padded.contiguous())
+        put(f"case{index}.cropped", cropped.contiguous())
+        put(f"case{index}.output", output.contiguous())
+        put(f"case{index}.sizes", torch.tensor([*crop, *size], dtype=torch.int32))
+    put("cases", torch.tensor([len(GROUNDED_SAM_BILINEAR_CASES)]))
+    print(f"grounded sam bilinear: {len(GROUNDED_SAM_BILINEAR_CASES)} cases, torch {torch.__version__}")
+    _triposg_finish(extra)
+    return torch.zeros(1)
+
+
+MODELS["grounded_sam_bilinear"] = run_grounded_sam_bilinear
+
+
 if __name__ == "__main__":
     sys.exit(main())

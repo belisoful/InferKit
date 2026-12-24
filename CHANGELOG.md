@@ -1225,6 +1225,23 @@ Runtime:
   `backendWithDirectoryURL:weightsURL:error:` loads. `NFKMLXGroundingDINONet` and
   `NFKMLXGroundingDINOObjective` are public for a training loop of one's own.
 
+#### Grounded segmentation turns phrases into MIDI-3D's label map
+
+- `NFKMLXGroundedSegmentation` (`@objc`; `grounded-sam`, `grounded-sam-base`) runs MIDI-3D's
+  `grounding_sam.py`: Grounding DINO boxes each phrase, SAM ViT-B segments each box, each mask is refined to
+  its largest polygon, and the detections paint a palette label map. The backend reads `NFKInputImage` and
+  phrases under `NFKInputPrompt` and returns the map under `NFKOutputMask` and the detections under
+  `NFKOutputDetections`. On MIDI-3D's example scene the label map matches the reference pipeline's in every
+  pixel.
+- `NFKMLXMIDI3DBackend.segmentation` and `backendWithDirectoryURL:residency:segmentation:error:` let MIDI-3D
+  take phrases under `NFKInputPrompt` in place of a label map.
+- SAM reads the transformers releases (`facebook/sam-vit-base`, `-large`, `-huge`).
+- SAM's image encoder and neck normalize with ε = 1e-6, as both references do; they used MLXNN's 1e-5.
+  `NFKMLXSAMConfiguration.decoderNormEpsilon` gives the two-way transformer its reference's value: 1e-5 for
+  `segment-anything`, 1e-6 for transformers. The encoder now matches `segment-anything` at cosine
+  0.999999999999 (ViT-B), where it stood at 0.9999986, and the selected mask at 0.999999999999, where it stood
+  at 0.99995. ViT-L and ViT-H reach 0.999999999998 at the encoder.
+
 #### MedGemma 2 runs through the Gemma 4 backends, and a clip follows its turn's text
 
 - MedGemma 2 E4B and 26B-A4B (`medgemma-2-e4b-it`, `medgemma-2-26b-a4b-it`, and a `medgemma-2-e4b-it` variant of

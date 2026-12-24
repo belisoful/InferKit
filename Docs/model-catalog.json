@@ -29670,6 +29670,378 @@
       ]
     },
     {
+      "displayName" : "Grounded SAM",
+      "engine" : "mlx",
+      "family" : "grounded-sam",
+      "id" : "grounded-sam",
+      "inputModalities" : [
+        "image",
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "The image to segment, read as RGB.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        },
+        {
+          "help" : "The objects to find, as a list or one string separated by commas.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Phrases",
+          "valueType" : "text"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "note" : "SAM ViT-B (facebook/sam-vit-base) is Meta's, under Apache-2.0.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/IDEA-Research/grounding-dino-tiny"
+      },
+      "options" : [
+        {
+          "default" : 0.29999999999999999,
+          "help" : "The score a box must exceed to be segmented.",
+          "key" : "NFKMLXParameterGroundingDINOBoxThreshold",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Box threshold"
+        }
+      ],
+      "outputModalities" : [
+        "mask",
+        "detections"
+      ],
+      "outputs" : [
+        {
+          "help" : "An RGB image of the input's size. Detection k paints its mask in palette color k + 1, most confident first, later detections over earlier ones; only the first 23 colors are distinct from black.",
+          "key" : "mask",
+          "required" : true,
+          "title" : "Label map",
+          "valueType" : "mask"
+        },
+        {
+          "help" : "A box, the phrase, and a score for each object found, most confident first.",
+          "key" : "detections",
+          "required" : true,
+          "title" : "Objects",
+          "valueType" : "detections"
+        }
+      ],
+      "registryName" : "grounded-sam",
+      "requirements" : {
+        "minimumMemoryBytes" : 2503928866,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "An open-vocabulary segmenter: Grounding DINO boxes each object a phrase names and SAM segments each box, painted as MIDI-3D's label map.",
+      "tasks" : [
+        "segmentation",
+        "object-detection"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Grounded SAM",
+          "downloadBytes" : 1064580579,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 532200132,
+                  "checkpoint" : 1064169768,
+                  "float32" : 1064169768
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 2503928866,
+          "parameterCount" : 266013630,
+          "peakBytes" : 1064169768,
+          "precision" : "float32",
+          "registryName" : "grounded-sam",
+          "residentBytes" : 1064169768,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 1644,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 231508,
+                "optional" : false,
+                "path" : "vocab.txt",
+                "role" : "other"
+              },
+              {
+                "bytes" : 1237,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 125,
+                "optional" : true,
+                "path" : "special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 457,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 689359096,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "1a2412ef99bd74bcd3c2a246fa1e48581f8889a1300c9051974741314fc042f3"
+              },
+              {
+                "bytes" : 6566,
+                "optional" : false,
+                "path" : "config.json",
+                "repository" : "facebook/sam-vit-base",
+                "revision" : "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+                "role" : "config"
+              },
+              {
+                "bytes" : 466,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "repository" : "facebook/sam-vit-base",
+                "revision" : "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+                "role" : "config"
+              },
+              {
+                "bytes" : 374979480,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "repository" : "facebook/sam-vit-base",
+                "revision" : "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+                "role" : "weights",
+                "sha256" : "892c410e496344e527255ccdcb2cb7244a609acb5389c7c4fdba1288f861c579"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+            "repository" : "IDEA-Research/grounding-dino-tiny",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
+      "displayName" : "Grounded SAM Base",
+      "engine" : "mlx",
+      "family" : "grounded-sam",
+      "id" : "grounded-sam-base",
+      "inputModalities" : [
+        "image",
+        "text"
+      ],
+      "inputs" : [
+        {
+          "help" : "The image to segment, read as RGB.",
+          "key" : "image",
+          "required" : true,
+          "title" : "Image",
+          "valueType" : "image"
+        },
+        {
+          "help" : "The objects to find, as a list or one string separated by commas.",
+          "key" : "prompt",
+          "required" : true,
+          "title" : "Phrases",
+          "valueType" : "text"
+        }
+      ],
+      "introducedVersion" : "0.4.0",
+      "license" : {
+        "gated" : false,
+        "id" : "Apache-2.0",
+        "name" : "Apache License 2.0",
+        "note" : "SAM ViT-B (facebook/sam-vit-base) is Meta's, under Apache-2.0.",
+        "restrictsCommercialUse" : false,
+        "url" : "https://huggingface.co/IDEA-Research/grounding-dino-base"
+      },
+      "options" : [
+        {
+          "default" : 0.29999999999999999,
+          "help" : "The score a box must exceed to be segmented.",
+          "key" : "NFKMLXParameterGroundingDINOBoxThreshold",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Box threshold"
+        }
+      ],
+      "outputModalities" : [
+        "mask",
+        "detections"
+      ],
+      "outputs" : [
+        {
+          "help" : "An RGB image of the input's size. Detection k paints its mask in palette color k + 1, most confident first, later detections over earlier ones; only the first 23 colors are distinct from black.",
+          "key" : "mask",
+          "required" : true,
+          "title" : "Label map",
+          "valueType" : "mask"
+        },
+        {
+          "help" : "A box, the phrase, and a score for each object found, most confident first.",
+          "key" : "detections",
+          "required" : true,
+          "title" : "Objects",
+          "valueType" : "detections"
+        }
+      ],
+      "registryName" : "grounded-sam-base",
+      "requirements" : {
+        "minimumMemoryBytes" : 3078063737,
+        "minimumOS" : {
+          "iOS" : "17.0",
+          "macOS" : "14.0"
+        },
+        "requiresAppleSilicon" : true
+      },
+      "residencies" : [
+        "resident"
+      ],
+      "standIn" : false,
+      "summary" : "An open-vocabulary segmenter: Grounding DINO boxes each object a phrase names and SAM segments each box, painted as MIDI-3D's label map.",
+      "tasks" : [
+        "segmentation",
+        "object-detection"
+      ],
+      "variants" : [
+        {
+          "displayName" : "Grounded SAM Base",
+          "downloadBytes" : 1308622448,
+          "id" : "default",
+          "isDefault" : true,
+          "memoryFacts" : {
+            "basis" : "measured",
+            "loadOverheadBytes" : 0,
+            "stages" : [
+              {
+                "bytesByPrecision" : {
+                  "bfloat16" : 656079200,
+                  "checkpoint" : 1308177088,
+                  "float32" : 1308177088
+                },
+                "id" : "model",
+                "title" : "model"
+              }
+            ]
+          },
+          "minimumMemoryBytes" : 3078063737,
+          "parameterCount" : 326546608,
+          "peakBytes" : 1308177088,
+          "precision" : "float32",
+          "registryName" : "grounded-sam-base",
+          "residentBytes" : 1308177088,
+          "source" : {
+            "files" : [
+              {
+                "bytes" : 1737,
+                "optional" : false,
+                "path" : "config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 231508,
+                "optional" : false,
+                "path" : "vocab.txt",
+                "role" : "other"
+              },
+              {
+                "bytes" : 1237,
+                "optional" : true,
+                "path" : "tokenizer_config.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 125,
+                "optional" : true,
+                "path" : "special_tokens_map.json",
+                "role" : "tokenizer"
+              },
+              {
+                "bytes" : 457,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "role" : "config"
+              },
+              {
+                "bytes" : 933400872,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "role" : "weights",
+                "sha256" : "5548f844c928c4b6f411fa8cbcc2bfa8dbbba437cb1d513975519f93c2a9ed21"
+              },
+              {
+                "bytes" : 6566,
+                "optional" : false,
+                "path" : "config.json",
+                "repository" : "facebook/sam-vit-base",
+                "revision" : "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+                "role" : "config"
+              },
+              {
+                "bytes" : 466,
+                "optional" : true,
+                "path" : "preprocessor_config.json",
+                "repository" : "facebook/sam-vit-base",
+                "revision" : "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+                "role" : "config"
+              },
+              {
+                "bytes" : 374979480,
+                "optional" : false,
+                "path" : "model.safetensors",
+                "repository" : "facebook/sam-vit-base",
+                "revision" : "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
+                "role" : "weights",
+                "sha256" : "892c410e496344e527255ccdcb2cb7244a609acb5389c7c4fdba1288f861c579"
+              }
+            ],
+            "kind" : "huggingface",
+            "layout" : "directory",
+            "measuredRevision" : "12bdfa3120f3e7ec7b434d90674b3396eccf88eb",
+            "repository" : "IDEA-Research/grounding-dino-base",
+            "requiresConversion" : false
+          }
+        }
+      ]
+    },
+    {
       "displayName" : "Grounding DINO Base",
       "engine" : "mlx",
       "family" : "grounding-dino",

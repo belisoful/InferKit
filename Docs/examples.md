@@ -1374,6 +1374,27 @@ NSArray<NFKDetection *> *objects = [result outputForKey:NFKOutputDetections];   
 Both releases are at reference parity against transformers' `GroundingDinoForObjectDetection`, and the
 backend returns the zero-shot pipeline's detections on the released weights.
 
+### Grounded segmentation (`NFKMLXGroundedSegmentation`)
+
+Grounded SAM segments whatever a list of phrases names, as MIDI-3D's segmentation script runs it. Grounding DINO
+boxes each phrase's objects, SAM ViT-B segments each box, and each mask is refined to its largest outer polygon. The
+label map under `NFKOutputMask` paints detection k in palette color k + 1, most confident first, and is the
+segmentation MIDI-3D reads. The detections are under `NFKOutputDetections`.
+
+<!-- objc-check: given NSURL *groundingDINODirectoryURL; NSURL *samDirectoryURL; -->
+```objc
+id<NFKInferenceBackend> grounded = [NFKMLXGroundedSegmentation backendWithDetectorDirectoryURL:groundingDINODirectoryURL
+                                                                         segmenterDirectoryURL:samDirectoryURL error:&error];
+NFKInferenceRequest *phrases = [NFKInferenceRequest requestWithInputs:@{ NFKInputImage: (__bridge id)cgImage,
+                                                                         NFKInputPrompt: @"chair, potted plant" }];
+NFKInferenceResult *segmented = [grounded runInferenceForRequest:phrases error:&error];
+CGImageRef labels = (__bridge CGImageRef)[segmented outputForKey:NFKOutputMask];
+```
+
+The segmenter directory is the transformers release `facebook/sam-vit-base`. The registered names
+`grounded-sam` (the tiny detector) and `grounded-sam-base` take the detector's release directory and fetch the
+segmenter into the cache.
+
 ### Vision-language (`NFKMLXGemma3`, the 4B)
 
 Gemma 3 4B answers a question about an image. The SigLIP so400m tower reads the picture at 896×896, the
@@ -2706,6 +2727,18 @@ NFKInferenceResult *objects = [scene runInferenceForRequest:segmented error:&err
 The sampler runs 50 steps at guidance 7, and each object's extraction reads a grid of 2^8 + 1 points a side, twice.
 `NFKMLXMIDI3DParameterKey` overrides them (`.steps`, `.guidance`, `.octreeDepth`), `.padsImage` grows the image about
 objects near its border first, and `NFKParameterSeed` sets the noise (42).
+
+A backend built with a grounded segmentation reads phrases under `NFKInputPrompt` where a request carries no label
+map, and segments the photograph as the release's demo does.
+
+<!-- objc-check: given NSURL *midi3DDirectoryURL; NFKMLXGroundedSegmentation *segmentation; -->
+```objc
+id<NFKInferenceBackend> prompted = [NFKMLXMIDI3DFactory backendWithDirectoryURL:midi3DDirectoryURL
+                                                                      residency:NFKMLXResidencyAutomatic
+                                                                   segmentation:segmentation error:&error];
+NFKInferenceResult *named = [prompted runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{
+    NFKInputImage: (__bridge id)photo, NFKInputPrompt: @"chair, table, potted plant" }] error:&error];
+```
 
 ### Simplifying a mesh (`NFKMeshSimplifier`)
 
@@ -5568,6 +5601,8 @@ let hi3dgen = try NFKMLXHi3DGenFactory.backend(directoryURL: hi3dgenDir, normalD
 let tripoSG = try NFKMLXTripoSGFactory.backend(directoryURL: tripoSGDir, birefnetWeightsURL: birefnetURL,
                                                residency: .staged)  // "triposg"; .backend(variant: .scribble, …) is "triposg-scribble"
 let midi3D = try NFKMLXMIDI3DFactory.backend(directoryURL: midi3DDir, residency: .staged)  // "midi-3d"; a photo and its label map under NFKInputMask, one mesh an object under NFKOutputMeshes
+let groundedSAM = try NFKMLXGroundedSegmentation.backend(detectorDirectoryURL: groundingDINODir,
+                                                         segmenterDirectoryURL: samDir)  // "grounded-sam"; phrases under NFKInputPrompt, MIDI-3D's label map under NFKOutputMask
 
 // Matting (plate → foreground image + alpha under NFKOutputMask)
 let cutout   = try NFKMLXU2Net.backend(variant: .full, weightsURL: nil)        // "u2net"

@@ -551,24 +551,25 @@ final class NFKMLXReleasedSizesTests: XCTestCase {
             try NFKMLXSAM.loadWeights(into: net, from: weights(weightsKey))
 
             let (height, width) = (inputTensor.shape[0], inputTensor.shape[1])
-            let prepared = (inputTensor.reshaped([1, height, width, 3]) * 255 - mean) / deviation
+            // The reference predictor reads the plate as `(image * 255).astype(np.uint8)`, which rounds down.
+            let prepared = (floor(inputTensor.reshaped([1, height, width, 3]) * 255) - mean) / deviation
             let features = net.imageEncoder(prepared)
             let similarity = cosine(features, referenceFeatures)
             print("VALIDATION PARITY sam-\(name) encoder: cosine \(similarity)")
-            XCTAssertGreaterThan(similarity, 0.999, "\(name): the ViT image encoder matches the reference")
+            XCTAssertGreaterThan(similarity, 0.99999999999, "\(name): the ViT image encoder matches the reference")
 
             guard let maskRecord = try? record(maskKey) else { continue }
             let referenceMask = try XCTUnwrap(maskRecord["output"])
-            let mask = net.segment(prepared, pointX: 0.5, pointY: 1.0 / 3.0)
-            eval(mask)
-            let side = mask.shape[1]
-            let reference = NFKMLXResample.resizeBilinear(referenceMask.reshaped([1, height, width, 1]),
-                                                          height: side, width: side)
-            let ours = mask.reshaped([side * side]).asArray(Float.self).map(Double.init)
-            let theirs = reference.reshaped([side * side]).asArray(Float.self).map(Double.init)
+            // The predictor's prompt encoder moves the click (w/2, h/3) to its pixel's center.
+            let inputSide = Float(configuration.imageSize)
+            let logits = net.maskLogits(prepared, pointX: (Float(Double(width) / 2) + 0.5) / inputSide,
+                                        pointY: (Float(Double(height) / 3) + 0.5) / inputSide)
+            let ours = samPredictorProbabilities(logits, height: height, width: width)
+            let theirs = referenceMask.reshaped([-1]).asArray(Float.self).map(Double.init)
             let agreement = Double(zip(ours, theirs).filter { ($0 > 0.5) == ($1 > 0.5) }.count) / Double(ours.count)
             print("VALIDATION PARITY sam-\(name) mask: cosine \(cosine(ours, theirs)), binary agreement \(agreement)")
-            XCTAssertGreaterThan(agreement, 0.95, "\(name): the predicted mask matches the reference predictor")
+            XCTAssertGreaterThan(cosine(ours, theirs), 0.99999999999, "\(name): the predicted mask matches the reference predictor")
+            XCTAssertGreaterThanOrEqual(agreement, 0.99999, "\(name): the mask thresholds as the reference predictor's does")
         }
     }
 

@@ -130,6 +130,7 @@ alpha matte under `NFKOutputMask`; `NFKMLXSAM` segments from a point prompt; `NF
 | ``NFKMLXRFDetrSegmentation`` | `rf-detr-seg` | instance segmentation, Apache-2.0 (RF-DETR segmentation nano / small / preview / medium / large / xlarge / xxlarge, Roboflow; boxes plus a mask per instance; no NMS) |
 | ``NFKMLXTableTransformer`` | `backend(directoryURL:)` | table detection and table-structure recognition, MIT (Table Transformer, Microsoft; vanilla DETR + ResNet-18; no NMS; all five releases) |
 | ``NFKMLXGroundingDINO`` | `grounding-dino-tiny`, `grounding-dino-base` | open-vocabulary detection, Apache-2.0 (Grounding DINO, IDEA Research; boxes each phrase of `NFKInputPrompt`) |
+| ``NFKMLXGroundedSegmentation`` | `grounded-sam`, `grounded-sam-base` | grounded segmentation, Apache-2.0 (Grounding DINO + SAM ViT-B, MIDI-3D's label map; a palette mask and the detections) |
 | ``NFKMLXPose`` | `pose-simplebaseline` | top-down pose |
 | ``NFKMLXVitPose`` | `vitpose-base-simple` | top-down pose, Apache-2.0 (ViTPose base with the simple decoder, or the classic decoder as `vitpose-base`; DARK-refined keypoints) |
 
