@@ -395,7 +395,23 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
-    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the reply as it generates.
+    ///
+    /// @discussion Each partial result holds the answer so far under `NFKOutputText` and the thinking so far
+    /// under `NFKOutputReasoning`, split as the finished result is split, and the progress is the share of the
+    /// token limit produced. Cancelling the job ends generation at the next token and drops the conversation
+    /// the run continued. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try compute(request, job: job)
+        }
+    }
+
+    private func compute(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         var (options, promptTokens, spans, toolCallFormat) = try preparedPrompt(for: request)
         options.maxTokens = try NFKMLXContextRoom.bounded(options.chosenMaxTokens, promptTokens: promptTokens.count,
                                                           contextLength: modelInfo[NFKModelInfoContextLength] as? Int,
@@ -419,7 +435,9 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         let (produced, cached) = generate(promptTokens, key: key, embeddings: embeddings, images: spanMask, options: options,
                                           conversation: NFKMLXConversation.name(of: request),
                                           reuses: NFKMLXConversation.reuses(request),
-                                          onToken: NFKMLXStopSequences.watching(stops, decode: decode))
+                                          onToken: NFKMLXLanguageBackend.tokenObserver(
+                                              job, prompt: promptTokens, limit: options.maxTokens, format: reasoningFormat,
+                                              callMarkers: callMarkers, stops: stops, decode: decode))
         let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
         let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat,
                                                                      opensChain: opensChain, produced: produced,
@@ -540,6 +558,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
                           options: NFKMLXGenerationOptions, conversation: String?,
                           reuses: Bool, onToken: ((Int) -> Bool)?) -> (produced: [Int], cached: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
+        guard !NFKMLXRunScope.isCancelled else { return ([], 0) }
         var resolved = options
         resolved.constraint = constraint(for: options)
         // A constrained run stays plain: a proposal the grammar forbids would be verified against
@@ -557,8 +576,8 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
             read: { url, record in try NFKMLXDeepSeekPromptCache.load(from: url, tokens: record.tokens, configuration: configuration) })
         let promptCache = name == nil ? nil : kept
         defer {
-            // A failed evaluation left a prefill no later prompt may extend.
-            conversations.finish(name, failed: NFKMLXErrorScope.hasFailed, afforded: NFKMLXConversationBudget.afforded(
+            // A failed evaluation left a prefill no later prompt may extend, and a cancelled run is dropped as one.
+            conversations.finish(name, failed: NFKMLXRunScope.wasInterrupted, afforded: NFKMLXConversationBudget.afforded(
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: options.contextWindow)), spills: true)
         }
         let produced = holder.net.generate(prompt: tokens, key: key, embeddings: embeddings, images: images,

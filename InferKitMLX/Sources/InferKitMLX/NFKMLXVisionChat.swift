@@ -219,7 +219,7 @@ enum NFKMLXVisionChat {
     /// images with a position past that point run through the vision tower, the rest of the prompt prefills in
     /// passes with their features spliced in (and, for a decoder whose rotary reads the images, its positions
     /// and deepstack), and each new token then runs alone, until one of `stops` (the model's end ids where it is
-    /// nil). A run that fails discards the conversation. Runs under the backend's generation lock. Answers the
+    /// nil). A run that fails or is cancelled discards the conversation. Runs under the backend's generation lock. Answers the
     /// tokens produced and how many prompt positions the cache already held.
     static func run(model: NFKMLXVisionChatModel, inputIds: [Int], images: [NFKMLXVisionImage],
                     conversations: NFKMLXConversationKeeper<NFKMLXPromptCache>, request: NFKInferenceRequest,
@@ -276,7 +276,7 @@ enum NFKMLXVisionChat {
         }
         eval(hidden)
         try check(decoder)
-        failed = false
+        failed = NFKMLXRunScope.isCancelled
         return (produced, start)
     }
 

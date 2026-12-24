@@ -1086,6 +1086,7 @@ public final class NFKMLXQwen3VL: NSObject {
             if endTokens.contains(next) { return (produced, next) }
             if decoder.streamFailed { return (produced, nil) }
             produced.append(next)
+            guard NFKMLXRunScope.continues(after: produced.count, of: maxTokens) else { return (produced, nil) }
             let rope = mropeCosSin(positionIds: [[nextPosition], [nextPosition], [nextPosition]],
                                    headDimensions: headDimensions, theta: theta, layout: layout)
             nextPosition += 1

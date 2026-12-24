@@ -171,6 +171,42 @@ final class NFKMLXSa2VATests: XCTestCase {
         XCTAssertEqual(NFKSa2VADropPath.apply(branch, rate: 0.5, active: false).asArray(Float.self), branch.asArray(Float.self))
     }
 
+    // No token ends either loop, so the whole runs write their limit, and a cancelled one writes the tokens reported.
+    func testACancelledJobEndsTheDecodeAndSkipsTheSecondPass() throws {
+        try requireMLXRuntime()
+        NFKMLXRandom.seed(20_260_930)
+        let net = NFKMLXSa2VANet(Self.tinyConfiguration(visionLayers: 1))
+        let features = MLXRandom.normal([1, 1, 32])
+        let decoder = NFKMLXLanguage.makeNet(NFKMLXQwen3VLBackendTests.decoder)
+        let width = decoder.configuration.hiddenSize
+        // Each prompt holds the token a second pass reads its states at.
+        let loops: [(name: String, run: () -> (tokens: Int, segments: Int?))] = [
+            ("internvl", {
+                let result = net.generate(inputIds: [1, 2, 3], imageFeatures: features, maximumTokens: 6, endToken: -1)
+                return (result.tokens.count, result.segmentationHiddenStates.count)
+            }),
+            ("qwen", {
+                let result = NFKMLXQwen3VL.generateToEnd(
+                    decoder: decoder, inputIds: [3, 4, 5], visionFeatures: MLXArray.zeros([1, width]), deepstack: [],
+                    gridT: 1, gridH: 2, gridW: 2, maxTokens: 6, endTokens: [], layout: .interleaved)
+                return (result.tokens.count, nil)
+            }),
+        ]
+        for (name, run) in loops {
+            let whole = run()
+            XCTAssertEqual(whole.tokens, 6, name)
+            XCTAssertGreaterThan(whole.segments ?? 1, 0, name)
+            let job = NFKInferenceJob()
+            let reports = NFKMLXReportCounter()
+            job.progressHandler = { job in
+                if reports.increment() == 2 { job.cancel() }
+            }
+            let cancelled = NFKMLXRunScope.running(job, run)
+            XCTAssertEqual(cancelled.tokens, 2, name)
+            XCTAssertEqual(cancelled.segments ?? 0, 0, "\(name) runs no second pass")
+        }
+    }
+
     func testTheRecipesLoRADropoutReachesEveryAdapter() throws {
         try requireMLXRuntime()
         let net = NFKMLXSa2VANet(Self.tinyConfiguration(visionLayers: 1))

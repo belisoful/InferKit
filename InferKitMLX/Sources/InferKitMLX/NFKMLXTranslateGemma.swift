@@ -92,7 +92,7 @@ public final class NFKMLXTranslateGemmaTranslator: NFKMLXTranslator {
         var options = NFKMLXGenerationOptions()
         options.temperature = 0
         options.maxTokens = maxTokens
-        return try model.generate(tokens: ids, options: options)
+        return try model.generate(tokens: ids, options: options, onToken: NFKMLXRunScope.tokenCounter(of: maxTokens))
     }
 
     public func translate(_ text: String, from source: String?, to target: String,

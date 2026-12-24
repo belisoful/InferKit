@@ -54,6 +54,10 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
 
     /// A Gemma tokenizer over the lowercase letters (ids 5 … 30), the newline byte (31), and `markers`.
     private func tokenizer(_ markers: [String: Int]) throws -> NFKMLXGemmaTokenizer {
+        try Self.tokenizer(markers, in: temporaryDirectory())
+    }
+
+    static func tokenizer(_ markers: [String: Int], in directory: URL) throws -> NFKMLXGemmaTokenizer {
         var vocabulary = markers
         vocabulary["<unk>"] = 3
         vocabulary["\u{2581}"] = 4
@@ -65,7 +69,7 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
             "model": ["type": "BPE", "vocab": vocabulary, "merges": [] as [Any], "unk_token": "<unk>"],
             "added_tokens": markers.map { ["content": $0.key, "id": $0.value, "special": true] as [String: Any] },
         ]
-        let url = try temporaryDirectory().appendingPathComponent("tokenizer.json")
+        let url = directory.appendingPathComponent("tokenizer.json")
         try JSONSerialization.data(withJSONObject: json).write(to: url)
         return try XCTUnwrap(NFKMLXGemmaTokenizer(tokenizerJSON: url))
     }
@@ -131,6 +135,26 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
             let inputs: [String: Any] = [NFKInputPrompt: "hi"]
             try NFKMLXReplyControlTestSupport.checkStopSequences(name, backend, inputs, length: 48)
             try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues(name, backend, inputs)
+        }
+    }
+
+    func testAGemmaJobReportsTheReplyAndDropsAConversationACancelledRunWrote() throws {
+        try requireMLXRuntime()
+        for (name, markers) in [("gemma 4", Self.gemma4Markers), ("gemma 3", Self.gemma3Markers)] {
+            let net = decoder()
+            let backend = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: try tokenizer(markers), identifier: name,
+                                             cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+            let turn: [[String: Any]] = [["role": "user", "content": "hi"]]
+            let next = turn + [["role": "assistant", "content": "yo"], ["role": "user", "content": "what"]]
+            let shapes: [(opening: [String: Any], inputs: [String: Any])] = [
+                ([NFKInputPrompt: "hi"], [NFKInputPrompt: "hi there"]),
+                ([NFKInputMessages: turn], [NFKInputMessages: next]),
+            ]
+            for (opening, inputs) in shapes {
+                let parameters = try NFKMLXReplyControlTestSupport.steadyRun(name, backend, inputs, length: 48)
+                try NFKMLXReplyControlTestSupport.checkJob(name, backend, inputs, parameters)
+                try NFKMLXReplyControlTestSupport.checkCancellation(name, backend, opening: opening, inputs, parameters)
+            }
         }
     }
 

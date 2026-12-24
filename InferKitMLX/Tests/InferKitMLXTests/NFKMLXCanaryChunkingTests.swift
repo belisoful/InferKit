@@ -127,4 +127,30 @@ final class NFKMLXCanaryChunkingTests: XCTestCase {
         let short = Array(recording.prefix(5 * rate))
         XCTAssertEqual(net.recognizeRecording(short, prompt: prompt), [net.recognize(short, prompt: prompt)])
     }
+
+    // No id ends a hypothesis, so each of the recording's two chunks writes its limit of four tokens.
+    func testACancelledJobEndsARecordingAtItsToken() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(11)
+        var configuration = NFKMLXCanaryConfiguration.tiny
+        configuration.sampleRate = 400
+        configuration.maxDecodeTokens = 4
+        configuration.encoderLayers = 1
+        configuration.decoderLayers = 1
+        configuration.eos = -1
+        let net = NFKMLXCanaryNet(configuration)
+        eval(net.parameters())
+        let recording = (0 ..< 45 * 400).map { (index: Int) -> Float in sinf(Float(index) * 0.031) * 0.3 }
+        for (limit, expected) in [(Int.max, 8), (2, 2), (5, 5)] {
+            let job = NFKInferenceJob()
+            let reports = NFKMLXReportCounter()
+            job.progressHandler = { job in
+                if reports.increment() == limit { job.cancel() }
+            }
+            let ids = NFKMLXRunScope.running(job) { net.recognizeRecording(recording, prompt: [7, 4, 9, 10]) }
+            XCTAssertEqual(reports.value, expected)
+            XCTAssertEqual(job.progress, 0.99 * Double(expected) / 8, accuracy: 1e-9)
+            XCTAssertEqual(ids == [[]], limit != Int.max, "a cancelled recording merges no partial chunk")
+        }
+    }
 }

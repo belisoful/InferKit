@@ -145,14 +145,29 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
-    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        // The held adapters read the run's strengths as each pass builds its graph.
-        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
-            try run(request)
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the reply as it generates.
+    ///
+    /// @discussion Each partial result holds the reply so far under `NFKOutputText`, and the progress is the
+    /// share of the token limit produced. Cancelling the job ends generation at the next token and drops the
+    /// conversation the run continued. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try compute(request, job: job)
         }
     }
 
-    private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+    private func compute(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
+        // The held adapters read the run's strengths as each pass builds its graph.
+        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
+            try run(request, job: job)
+        }
+    }
+
+    private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: nil)
         try sampling.read(request)
         let maximumTokens = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
@@ -160,8 +175,8 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         let seed = (request.parameter(forKey: NFKParameterSeed) as? NSNumber)?.uint64Value
         let (inputIds, images, format, stops) = try prompt(for: request)
         try sampling.readRepetitionPenalty(request, prompt: inputIds)
-        let stopSequences = try NFKMLXStopSequences(
-            request: request, callMarkers: NFKMLXToolCalling.callMarkers(for: request, format: format))
+        let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: format)
+        let stopSequences = try NFKMLXStopSequences(request: request, callMarkers: callMarkers)
         let decode: ([Int]) -> String = { [model] in model.chatTokenizer.decode($0.map { NSNumber(value: $0) }) }
         let limit = try NFKMLXContextRoom.bounded(maximumTokens, promptTokens: inputIds.count,
                                                   contextLength: model.chatDecoder.configuration.contextLength,
@@ -170,13 +185,15 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         var cached = 0
         if limit > 0 {
             generationLock.lock(); defer { generationLock.unlock() }
+            try NFKMLXRunScope.verify()
             conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
             (produced, cached) = try NFKMLXVisionChat.run(
                 model: model, inputIds: inputIds, images: images, conversations: conversations, request: request,
                 sampling: sampling, limit: limit, seed: seed,
                 afforded: { NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes) },
                 spills: adapterStrengths.isEmpty, stops: stops,
-                onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+                onToken: NFKMLXLanguageBackend.tokenObserver(job, prompt: inputIds, limit: limit, callMarkers: callMarkers,
+                                                             stops: stopSequences, decode: decode))
         }
         let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
         var outputs: [String: Any] = callsTools

@@ -365,7 +365,7 @@ public final class NFKMLXHYMTTranslator: NFKMLXTranslationRefiner {
         options.temperature = 0
         options.maxTokens = maxTokens
         options.stopTokens = Set([defaultDecoding.endToken] + defaultDecoding.additionalEndTokens)
-        let produced = net.generate(prompt: ids, options: options)
+        let produced = net.generate(prompt: ids, options: options, onToken: NFKMLXRunScope.tokenCounter(of: maxTokens))
         do {
             try net.verifyStream()
         } catch {

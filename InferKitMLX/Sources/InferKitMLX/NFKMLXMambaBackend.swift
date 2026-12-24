@@ -126,14 +126,29 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
-    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        // The held adapters read the run's strengths as each pass builds its graph.
-        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
-            try run(request)
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the reply as it generates.
+    ///
+    /// @discussion Each partial result holds the reply so far under `NFKOutputText`, and the progress is the
+    /// share of the token limit produced. Cancelling the job ends generation at the next token and drops the
+    /// conversation the run continued. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try compute(request, job: job)
         }
     }
 
-    private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+    private func compute(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
+        // The held adapters read the run's strengths as each pass builds its graph.
+        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
+            try run(request, job: job)
+        }
+    }
+
+    private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: releaseSampling)
         try sampling.read(request)
         var maximumTokens: Int?
@@ -150,8 +165,9 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
         let stopSequences = try NFKMLXStopSequences(request: request)
         let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0) }
         let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
-                                                           seed: seed, request: request,
-                                                           onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+                                                           seed: seed, request: request) { limit in
+            NFKMLXLanguageBackend.tokenObserver(job, prompt: promptTokens, limit: limit, stops: stopSequences, decode: decode)
+        }
         let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
         return NFKInferenceResult(outputs: [
             NFKOutputText: reply,
@@ -249,14 +265,18 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
     /// growing sequence each step. Answers the tokens produced, the limit, and how many of the prompt's tokens a
     /// kept cache already held.
     private func generate(_ promptTokens: [Int], sampling: NFKMLXStepSampling, maxTokens: Int?, seed: UInt64?,
-                          request: NFKInferenceRequest, onToken: ((Int) -> Bool)?) throws -> (tokens: [Int], limit: Int, cached: Int) {
+                          request: NFKInferenceRequest,
+                          onToken makeOnToken: (Int) -> ((Int) -> Bool)?) throws -> (tokens: [Int], limit: Int, cached: Int) {
         var tokens = promptTokens
         var produced = [Int]()
         let limit = try NFKMLXContextRoom.bounded(maxTokens, promptTokens: promptTokens.count,
                                                   contextLength: contextLength, source: identifier)
+        let onToken = makeOnToken(limit)
+        try NFKMLXRunScope.verify()
         if let cached = holder.cached {
             guard limit > 0 else { return ([], limit, 0) }
             generationLock.lock(); defer { generationLock.unlock() }
+            try NFKMLXRunScope.verify()
             conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
             let (produced, start) = try NFKMLXRecurrentGeneration.run(
                 promptTokens, turnStart: nil, cached: cached, conversations: conversations, request: request,

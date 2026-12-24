@@ -275,7 +275,7 @@ enum NFKMLXRecurrentGeneration {
     /// kept for no later request where it turns reuse off: the prompt resumes from the furthest position the
     /// conversation can, the rest prefills with snapshots at `turnStart`, the prompt's end, and every 4096
     /// positions, and each new token then runs alone. `onToken` sees each token, and answering false ends the
-    /// run. A run that fails discards the conversation. Runs under
+    /// run. A run that fails or is cancelled discards the conversation. Runs under
     /// the backend's generation lock. Answers the tokens produced and the position the prefill started at.
     static func run(_ promptTokens: [Int], turnStart: Int?, cached: NFKRecurrentCachedGeneration,
                     conversations: NFKMLXConversationKeeper<NFKMLXRecurrentConversation>, request: NFKInferenceRequest,
@@ -327,7 +327,7 @@ enum NFKMLXRecurrentGeneration {
             guard let following else { break }
             token = following
         }
-        guard !NFKMLXErrorScope.hasFailed else { return (produced, start) }
+        guard !NFKMLXRunScope.wasInterrupted else { return (produced, start) }
         state.record(fresh + fed)
         failed = false
         return (produced, start)

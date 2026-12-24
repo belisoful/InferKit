@@ -628,6 +628,19 @@ attention and feed-forward.
   Weight-free: `NFKMLXStopSequenceTests` holds the matcher and the arithmetic, and `NFKMLXLanguageRequestTests`
   the backends.
 
+  **Jobs (2026-12-23):** a text backend's `submitInferenceJobForRequest:` reports the reply as it generates and
+  ends at the next token once cancelled. The language, decoder, Granite, Nemotron, Mamba, DeepSeek, Gemma 3, 3n,
+  and 4, T5Gemma 2, Phi-4-multimodal, vision chat, Voxtral, and Granite Speech backends report partial text through
+  `NFKMLXGenerationJob` (`NFKMLXLanguageBackend.tokenObserver`). The translators, Florence-2, TrOCR, Sa2VA, and
+  Canary report progress alone through `NFKMLXRunScope.submit`, and their loops read the cancel in
+  `NFKMLXRunScope.continues(after:of:)`.
+  - Every partial begins the next one and the finished reply, and the job's result is the synchronous run's.
+  - A run cancelled while it waits for the generation lock neither prefills nor opens a conversation.
+  - A conversation a cancelled run wrote into is dropped as a failed run's is (`NFKMLXRunScope.wasInterrupted`), so
+    the next turn prefills its whole prompt. The language, decoder, Gemma 3, Gemma 3n, and Phi-4 backends keep the
+    positions the run computed, which their caches hold consistently.
+  - Weight-free: `NFKMLXReplyControlTestSupport` holds the job checks each backend's tests call.
+
   **Message content (2026-12-23):** every backend reads a request's messages through
   `NFKMLXMessageContent.messages(of:)`. A list of text parts becomes the turn's text, joined by newlines in the
   order written, as the server joins it. A part of another type is refused, since media go under the request's

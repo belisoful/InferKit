@@ -501,6 +501,41 @@ final class NFKMLXLifecycleTests: XCTestCase {
         XCTAssertTrue(backend.isLoaded, "an unload that found nothing loaded does not wait for the next load")
     }
 
+    // MARK: Jobs
+
+    func testAHeldBackendsJobReportsItsRepliesAndEndsWhenTheWrappersIsCancelled() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil, "no Metal library for MLX; run Tools/mlx-metallib.sh")
+        NFKMLXRandom.seed(71)
+        let net = NFKMLXLanguage.makeNet(.tiny)
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer(size: 512)
+        let backend = try NFKMLXReloadableBackend {
+            let held = NFKMLXGraniteBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "granite")
+            held.partialResultInterval = 0
+            return held
+        }
+        let inputs: [String: Any] = [NFKInputPrompt: "Hi"]
+        let parameters = try NFKMLXReplyControlTestSupport.steadyRun("wrapped", backend, inputs)
+        let expected = try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: parameters)).text ?? ""
+        let whole = try NFKMLXReplyControlTestSupport.submitted("wrapped", backend, inputs, parameters) { _ in }
+        XCTAssertEqual(whole.result?.text, expected)
+        let partial = try XCTUnwrap(whole.partialResult?.text, "the held backend's partial replies reach the wrapper's job")
+        XCTAssertTrue(expected.hasPrefix(partial), "\(partial) does not begin \(expected)")
+
+        // A cancel before the held backend's job exists reaches it once it does.
+        let cancelled = try NFKMLXReplyControlTestSupport.submitted("wrapped", backend, inputs, parameters, cancelled: true) { _ in
+            XCTFail("a cancelled job reports")
+        }
+        XCTAssertEqual(cancelled.status, .cancelled)
+        var long = parameters
+        long[NFKParameterMaxTokens] = 200
+        let stopped = try NFKMLXReplyControlTestSupport.submitted("wrapped", backend, inputs, long) { $0.cancel() }
+        XCTAssertEqual(stopped.status, .cancelled)
+        XCTAssertNil(stopped.result)
+        XCTAssertEqual(try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: parameters)).text, expected)
+        backend.unload()
+        XCTAssertFalse(backend.isLoaded, "no cancelled run still holds the model")
+    }
+
     // MARK: Forwarded messages
 
     func testAnUnloadDuringAForwardedMessageFreesTheModelAfterItReturns() throws {

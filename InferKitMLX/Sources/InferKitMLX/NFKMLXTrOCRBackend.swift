@@ -185,6 +185,16 @@ public final class NFKMLXTrOCRBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
+    /// Runs the request as a job that reports its progress and can be cancelled.
+    ///
+    /// @discussion The job reports no partial text: the decode runs through the search that
+    /// ``NFKMLXTrOCR/beams`` widens, which settles on a line only when it ends. The progress is the share of the
+    /// token limit decoded. Cancelling the job ends the decode at the next step. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
+    }
+
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedConfiguration("TrOCR needs an NFKInputImage")

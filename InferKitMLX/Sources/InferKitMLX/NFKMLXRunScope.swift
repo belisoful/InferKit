@@ -13,8 +13,8 @@ import InferKit
 
 /// The job the current run belongs to, as its denoising loops and its stages read it.
 ///
-/// @discussion ``NFKMLXGenerationBackend`` runs each request inside ``running(_:_:)``, and the 3D backends through
-/// ``submit(_:)``. A loop calls
+/// @discussion ``NFKMLXGenerationBackend`` runs each request inside ``running(_:_:)``, as ``NFKMLXGenerationJob`` runs
+/// a text generation, and the 3D backends through ``submit(_:)``. A loop calls
 /// ``continues(after:of:)`` once it has evaluated a step and stops where that answers false, and
 /// ``NFKMLXStagedModel`` checks before a stage loads and after its body returns, so a cancelled run ends at
 /// its next step or stage. A step under way is one evaluation and runs to its end. A generator called
@@ -61,6 +61,10 @@ enum NFKMLXRunScope {
     /// Whether the current run's job was cancelled.
     static var isCancelled: Bool { current?.job.status == .cancelled }
 
+    /// Whether the run ends before its reply does: an MLX evaluation failed (``NFKMLXErrorScope/hasFailed``) or its
+    /// job was cancelled. A conversation such a run wrote into is dropped.
+    static var wasInterrupted: Bool { NFKMLXErrorScope.hasFailed || isCancelled }
+
     /// Throws `CancellationError` once the current run's job was cancelled. The job is already in its final
     /// state, so the error reaches no caller.
     static func verify() throws {
@@ -74,6 +78,16 @@ enum NFKMLXRunScope {
         let fraction = min(Double(done) / Double(max(total, 1)), 1)
         job.reportProgress(0.99 * min(share.start + share.length * fraction, 1))
         return job.status != .cancelled
+    }
+
+    /// The token callback of a decode that reports no text: it counts each token of `limit` toward the run's
+    /// progress, and answers false once the run's job is cancelled.
+    static func tokenCounter(of limit: Int) -> (Int) -> Bool {
+        var produced = 0
+        return { _ in
+            produced += 1
+            return continues(after: produced, of: limit)
+        }
     }
 
     /// ``continues(after:of:)`` for a loop that throws: a cancelled run ends with `CancellationError`.

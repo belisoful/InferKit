@@ -15,6 +15,20 @@ import MLXFast
 import MLXNN
 @testable import InferKitMLX
 
+/// An encoder-decoder that counts its steps and scores its tokens in order, the end token far below them.
+private final class NFKMLXCountingSeq2Seq: NFKMLXSeq2SeqDecodable {
+    private(set) var steps = 0
+
+    func encodeSource(_ tokens: MLXArray) -> MLXArray { MLXArray.zeros([1, 1, 4]) }
+    func makeDecodingCache() -> NSObject { NSObject() }
+    func decodeStep(_ tokens: MLXArray, memory: MLXArray, cache: NSObject) -> MLXArray {
+        steps += 1
+        let row: [Float] = [-1000, 1, 2, 3, 4, 5, 6, 7]
+        return broadcast(MLXArray(row).reshaped([1, 1, 8]), to: [tokens.dim(0), 1, 8])
+    }
+    func reorderCache(_ cache: NSObject, rows: MLXArray) {}
+}
+
 final class NFKMLXTranslationTests: XCTestCase {
 
     private func requireMLXRuntime() throws {
@@ -373,6 +387,45 @@ final class NFKMLXTranslationTests: XCTestCase {
         return NFKMLXMarianTranslator(net: NFKMLXSeq2SeqNet(configuration), sourceTokenizer: tokenizer(),
                                       targetTokenizer: tokenizer(), sourceLanguage: source, targetLanguage: target,
                                       targetCodes: codes, beams: 4)
+    }
+
+    func testATranslationJobReportsProgressWithoutTextAndEndsWhenCancelled() throws {
+        try requireMLXRuntime()
+        NFKMLXRandom.seed(5)
+        let translators: [(String, any NFKMLXTranslator)] = [
+            ("marian", try tinyMarian(source: "vie", target: "eng")), ("hy-mt", try tinyHYMT(.large)),
+        ]
+        for (name, translator) in translators {
+            let target = name == "marian" ? "en" : "de"
+            var parameters: [String: Any] = [NFKParameterTargetLanguage: target, NFKParameterMaxTokens: 6,
+                                             NFKMLXTranslationParameterKey.beamCount: 3]
+            if name == "hy-mt" { parameters[NFKParameterSourceLanguage] = "en" }
+            try NFKMLXReplyControlTestSupport.checkProgressJob(name, NFKMLXTranslationBackend(translator: translator),
+                                                               [NFKInputPrompt: "a b\nb a"], parameters)
+        }
+    }
+
+    // The scripted model never scores its end token above another, so a decode runs to its limit, one step a token.
+    func testACancelledJobEndsAnEncoderDecoderDecodeAtItsStep() throws {
+        try requireMLXRuntime()
+        for beams in [1, 3] {
+            let decoding = NFKMLXSeq2SeqDecoding(beams: beams, maxTokens: 6, startToken: 1, endToken: 0)
+            let whole = NFKMLXCountingSeq2Seq()
+            XCTAssertEqual(NFKMLXSeq2SeqDecoder.generate(whole, source: [1], decoding: decoding).count, 6)
+            XCTAssertEqual(whole.steps, 6, "\(beams) beams")
+
+            let cancelled = NFKMLXCountingSeq2Seq()
+            let job = NFKInferenceJob()
+            let reports = NFKMLXReportCounter()
+            job.progressHandler = { job in
+                if reports.increment() == 3 { job.cancel() }
+            }
+            NFKMLXRunScope.running(job) {
+                _ = NFKMLXSeq2SeqDecoder.generate(cancelled, source: [1], decoding: decoding)
+            }
+            XCTAssertEqual(cancelled.steps, 3, "\(beams) beams")
+            XCTAssertEqual(job.progress, 0.99 * 0.5, accuracy: 1e-9)
+        }
     }
 
     func testOPUSMTCodesBecomeLanguageTagsThatSelectTheirMarkers() {

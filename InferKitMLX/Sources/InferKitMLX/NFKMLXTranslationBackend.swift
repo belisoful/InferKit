@@ -154,6 +154,16 @@ public final class NFKMLXTranslationBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
+    /// Runs the request as a job that reports its progress and can be cancelled.
+    ///
+    /// @discussion The job reports no partial text, since a beam search settles on a translation only when it
+    /// ends. The progress is the share of the token limit decoded, over the segments the input splits into.
+    /// Cancelling the job ends the decode at the next step. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
+    }
+
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
         try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
@@ -210,13 +220,20 @@ public final class NFKMLXTranslationBackend: NSObject, NFKInferenceBackend {
                           decoding: NFKMLXSeq2SeqDecoding? = nil, splitsSentences: Bool = false) throws -> String {
         let (resolvedSource, resolvedTarget) = try resolveLanguages(text: text, source: source, target: target)
         let decoding = decoding ?? translator.defaultDecoding
+        let segments = Self.segments(of: text, splitsSentences: splitsSentences)
+        let pieces = segments.filter { if case .text = $0 { return true } else { return false } }.count
+        var translated = 0
         var output = ""
-        for segment in Self.segments(of: text, splitsSentences: splitsSentences) {
+        for segment in segments {
             switch segment {
             case .separator(let literal):
                 output += literal
             case .text(let piece):
-                output += try translator.translate(piece, from: resolvedSource, to: resolvedTarget, decoding: decoding)
+                output += try NFKMLXRunScope.part(translated, of: pieces) {
+                    try translator.translate(piece, from: resolvedSource, to: resolvedTarget, decoding: decoding)
+                }
+                try NFKMLXRunScope.verify()
+                translated += 1
             }
         }
         return output

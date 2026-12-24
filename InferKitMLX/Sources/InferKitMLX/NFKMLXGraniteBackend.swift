@@ -219,14 +219,29 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
-    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        // The held adapters read the run's strengths as each pass builds its graph.
-        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
-            try run(request)
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the reply as it generates.
+    ///
+    /// @discussion Each partial result holds the reply so far under `NFKOutputText`, and the progress is the
+    /// share of the token limit produced. Cancelling the job ends generation at the next token and drops the
+    /// conversation the run continued. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try compute(request, job: job)
         }
     }
 
-    private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+    private func compute(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
+        // The held adapters read the run's strengths as each pass builds its graph.
+        try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
+            try run(request, job: job)
+        }
+    }
+
+    private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: releaseSampling)
         try sampling.read(request)
         var maximumTokens: Int?
@@ -242,11 +257,15 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
         let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0.map { NSNumber(value: $0) }) }
         if let (promptTokens, format) = try templatePrompt(for: request) {
             try sampling.readRepetitionPenalty(request, prompt: promptTokens)
-            let stopSequences = try NFKMLXStopSequences(request: request, callMarkers: NFKMLXToolCalling.callMarkers(for: request, format: format))
+            let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: format)
+            let stopSequences = try NFKMLXStopSequences(request: request, callMarkers: callMarkers)
             let (produced, limit, cached) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                          seed: seed, stops: templateStopTokens,
-                                                         conversation: conversation, reuses: NFKMLXConversation.reuses(request),
-                                                         onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+                                                         conversation: conversation,
+                                                         reuses: NFKMLXConversation.reuses(request)) { limit in
+                NFKMLXLanguageBackend.tokenObserver(job, prompt: promptTokens, limit: limit, callMarkers: callMarkers,
+                                                    stops: stopSequences, decode: decode)
+            }
             let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
             var outputs = NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request, format: format, source: identifier)
             outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs,
@@ -259,8 +278,10 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
         try sampling.readRepetitionPenalty(request, prompt: promptTokens)
         let stopSequences = try NFKMLXStopSequences(request: request)
         let (produced, limit, cached) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
-                                                     seed: seed, stops: stopTokens, conversation: conversation, reuses: NFKMLXConversation.reuses(request),
-                                                     onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+                                                     seed: seed, stops: stopTokens, conversation: conversation,
+                                                     reuses: NFKMLXConversation.reuses(request)) { limit in
+            NFKMLXLanguageBackend.tokenObserver(job, prompt: promptTokens, limit: limit, stops: stopSequences, decode: decode)
+        }
         let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
         return NFKInferenceResult(outputs: [
             NFKOutputText: reply,
@@ -317,10 +338,12 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
     /// step runs the whole growing sequence each step.
     private func generate(_ promptTokens: [Int], sampling: NFKMLXStepSampling, maxTokens: Int?, seed: UInt64?,
                           stops: Set<Int>, conversation: String?, reuses: Bool,
-                          onToken: ((Int) -> Bool)?) throws -> (tokens: [Int], limit: Int, cached: Int) {
+                          onToken makeOnToken: (Int) -> ((Int) -> Bool)?) throws -> (tokens: [Int], limit: Int, cached: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
+        try NFKMLXRunScope.verify()
         let limit = try NFKMLXContextRoom.bounded(maxTokens, promptTokens: promptTokens.count,
                                                   contextLength: contextLength, source: identifier)
+        let onToken = makeOnToken(limit)
         var produced = [Int]()
         guard let cached = holder.cached else {
             var sequence = promptTokens
@@ -349,8 +372,8 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
             read: { url, record in try NFKMLXGranitePromptCache.load(from: url, tokens: record.tokens, layerTypes: layerTypes) })
         let kept = name == nil ? nil : state
         defer {
-            // A failed evaluation left a prefill no later prompt may extend.
-            conversations.finish(name, failed: NFKMLXErrorScope.hasFailed, afforded: NFKMLXConversationBudget.afforded(
+            // A failed evaluation left a prefill no later prompt may extend, and a cancelled run is dropped as one.
+            conversations.finish(name, failed: NFKMLXRunScope.wasInterrupted, afforded: NFKMLXConversationBudget.afforded(
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: nil)), spills: adapterStrengths.isEmpty)
         }
         let (cache, start) = kept?.begin(promptTokens, layerTypes: cached.layerTypes)

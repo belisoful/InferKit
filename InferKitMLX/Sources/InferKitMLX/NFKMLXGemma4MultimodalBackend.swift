@@ -510,11 +510,27 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
-    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the reply as it generates.
+    ///
+    /// @discussion Each partial result holds the answer so far under `NFKOutputText` and the thinking so far
+    /// under `NFKOutputReasoning`, split as the finished result is split, and the progress is the share of the
+    /// token limit produced. Cancelling the job ends generation at the next token and drops the conversation
+    /// the run continued. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try compute(request, job: job)
+        }
+    }
+
+    private func compute(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         let depth = try model.decoder.cachedGeneration.loopedDepth(for: request)
         // The decoder reads the run's depth as each pass builds its graph.
         return try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
-            try respond(to: request, clip: try Self.clip(of: request))
+            try respond(to: request, clip: try Self.clip(of: request), job: job)
         }
     }
 
@@ -535,7 +551,8 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     }
 
     /// The reply to `request` with the video's frames, `clip`, in its first user turn.
-    func respond(to request: NFKInferenceRequest, clip: NFKGemma4Clip?) throws -> NFKInferenceResult {
+    func respond(to request: NFKInferenceRequest, clip: NFKGemma4Clip?,
+                 job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         let thinking = try NFKMLXGemmaLanguage.thinking(for: request)
         var sampling = NFKMLXStepSampling(release: model.releaseSampling)
         try sampling.read(request)
@@ -563,22 +580,33 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             .union(NFKMLXToolCalling.generationConfigStops(directoryURL: releaseDirectoryURL))
         let limit = try NFKMLXContextRoom.bounded(maximumTokens, promptTokens: promptTokens.count,
                                                   contextLength: model.contextLength, source: identifier)
+        let answerStops = NFKMLXStopSequences(stopSequences?.strings ?? [], callMarkers: callMarkers)
         var produced = [Int]()
         var cached = 0
         if limit > 0 {
+            var reported = [Int]()
+            let report: ((Int) -> Bool)? = job.map { job in
+                { [model] token in
+                    reported.append(token)
+                    return job.proceed(produced: reported.count, limit: limit) {
+                        Self.partialReply(reported, tokenizer: model.tokenizer, keepsSpecialTokens: tools != nil,
+                                          callMarkers: callMarkers, stops: stopSequences, answerStops: answerStops)
+                    }
+                }
+            }
             generationLock.lock(); defer { generationLock.unlock() }
+            try NFKMLXRunScope.verify()
             (produced, cached) = try generate(promptTokens, key: key, images: images, audio: audio?.soft,
                                               frames: video?.frames ?? [], request: request,
                                               sampling: sampling, limit: limit, seed: seed, stops: stops,
-                                              onToken: NFKMLXStopSequences.watching(stopSequences) { [model] in
-                                                  model.tokenizer.decode($0)
-                                              })
+                                              onToken: Self.watching(stopSequences, answerStops: answerStops,
+                                                                     tokenizer: model.tokenizer,
+                                                                     keepsSpecialTokens: tools != nil, onToken: report))
         }
-        let (reasoning, whole, reasoningTokens) = Self.reply(produced, tokenizer: model.tokenizer,
-                                                             keepsSpecialTokens: tools != nil)
-        let answerStops = NFKMLXStopSequences(stopSequences?.strings ?? [], callMarkers: callMarkers)
+        let (reasoning, whole, reasoningTokens) = Self.openReply(produced, tokenizer: model.tokenizer,
+                                                                 keepsSpecialTokens: tools != nil)
         let (cut, stopped) = NFKMLXStopSequences.cut(whole, at: answerStops)
-        let answer = stopped && reasoningTokens > 0 ? cut.trimmingCharacters(in: .whitespacesAndNewlines) : cut
+        let answer = reasoningTokens > 0 ? cut.trimmingCharacters(in: .whitespacesAndNewlines) : cut
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
                                                 format: tools?.format, source: identifier)
         if !reasoning.isEmpty {
@@ -600,11 +628,57 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     /// markers are special tokens the call reader needs.
     static func reply(_ produced: [Int], tokenizer: NFKMLXGemmaTokenizer,
                       keepsSpecialTokens: Bool = false) -> (reasoning: String, answer: String, reasoningTokens: Int) {
+        let (reasoning, answer, thought) = openReply(produced, tokenizer: tokenizer, keepsSpecialTokens: keepsSpecialTokens)
+        return (reasoning, thought > 0 ? answer.trimmingCharacters(in: .whitespacesAndNewlines) : answer, thought)
+    }
+
+    /// ``reply(_:tokenizer:keepsSpecialTokens:)`` with the answer's trailing whitespace, which a stop sequence may
+    /// end in.
+    private static func openReply(_ produced: [Int], tokenizer: NFKMLXGemmaTokenizer, keepsSpecialTokens: Bool)
+        -> (reasoning: String, answer: String, reasoningTokens: Int) {
         let decode: ([Int]) -> String = { tokenizer.decode($0) }
         let split = NFKMLXUsage.split(decode(produced), format: .gemmaChannels, produced: produced, decode: decode)
         let thought = split.reasoningTokens ?? 0
         let answer = tokenizer.decode(Array(produced[thought...]), skipSpecial: !keepsSpecialTokens)
-        return (split.reasoning, thought > 0 ? answer.trimmingCharacters(in: .whitespacesAndNewlines) : answer, thought)
+        return (split.reasoning, thought > 0 ? String(answer.drop { $0.isWhitespace }) : answer, thought)
+    }
+
+    /// `onToken` for a run that also ends where its answer reaches one of `stops`, as ``NFKMLXStopSequences``
+    /// watches a run.
+    ///
+    /// @discussion The stop sequences are looked for in the answer the reply returns. Without
+    /// `keepsSpecialTokens` that answer leaves its special tokens out, so a match spans one that stands inside
+    /// it, and a special token's own text holds no match.
+    static func watching(_ stops: NFKMLXStopSequences?, answerStops: NFKMLXStopSequences?, tokenizer: NFKMLXGemmaTokenizer,
+                         keepsSpecialTokens: Bool, onToken: ((Int) -> Bool)? = nil) -> ((Int) -> Bool)? {
+        guard !keepsSpecialTokens, let stops, let answerStops else {
+            return NFKMLXStopSequences.watching(stops, decode: { tokenizer.decode($0) }, onToken: onToken)
+        }
+        let reached: ([Int]) -> Bool = { produced in
+            guard stops.standsInAnswer(tokenizer.decode(produced)) else { return false }
+            return answerStops.reached(in: openReply(produced, tokenizer: tokenizer, keepsSpecialTokens: false).answer)
+        }
+        return NFKMLXStopSequences.watching(stops, decode: { tokenizer.decode($0, skipSpecial: true) }, onToken: onToken,
+                                            reached: reached)
+    }
+
+    /// The partial outputs of a growing reply, as ``reply(_:tokenizer:keepsSpecialTokens:)`` splits the finished one.
+    ///
+    /// @discussion ``NFKMLXPartialReply`` splits and holds back the text with its special tokens, which the
+    /// channel's markers are. An answer it lets through is then read again without them.
+    static func partialReply(_ produced: [Int], tokenizer: NFKMLXGemmaTokenizer, keepsSpecialTokens: Bool,
+                             callMarkers: [String], stops: NFKMLXStopSequences?,
+                             answerStops: NFKMLXStopSequences?) -> [String: Any] {
+        let text = tokenizer.decode(produced)
+        let shown = keepsSpecialTokens ? stops?.settled(text) ?? text : text
+        var outputs = NFKMLXPartialReply.outputs(shown, format: .gemmaChannels, opensChain: false, callMarkers: callMarkers)
+        guard !keepsSpecialTokens, (outputs[NFKOutputText] as? String)?.isEmpty == false else { return outputs }
+        let (_, whole, thought) = reply(produced, tokenizer: tokenizer)
+        let channel = NFKMLXReasoningFormat.gemmaChannels
+        let settled = NFKMLXPartialReply.withoutPendingMarker(answerStops?.settled(whole) ?? whole,
+                                                              markers: [channel.opening, channel.closing])
+        outputs[NFKOutputText] = thought > 0 ? settled.trimmingCharacters(in: .whitespacesAndNewlines) : settled
+        return outputs
     }
 
     /// Generation through the conversation `request` names or `key` continues: the cache resumes as far as the
@@ -674,7 +748,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             logits = cached.step(MLXArray(Int32(next)), cache: state.cache)
             fed.append(next)
         }
-        guard !NFKMLXErrorScope.hasFailed else { return (produced, start) }
+        guard !NFKMLXRunScope.wasInterrupted else { return (produced, start) }
         state.record(Array(key[start...]) + fed)
         failed = false
         return (produced, start)

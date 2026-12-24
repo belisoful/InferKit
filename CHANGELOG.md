@@ -601,6 +601,19 @@ Runtime:
   admits no further token. It wrote on to the token limit before. `NFKMLXConstraintCursor.isExhausted` is new,
   and defaults to false.
 
+#### Every MLX text backend runs as a job
+
+- `submitInferenceJobForRequest:` on the Gemma, Gemma 4 multimodal, Mamba, Granite, Nemotron, DeepSeek,
+  vision chat, T5Gemma 2, Voxtral, and Granite Speech backends reports the reply as it generates and ends at
+  the next token once cancelled. Each partial reply begins the next one and the final one, and obeys the stop
+  sequences. Before, the whole reply ran on a queue with no partial text, and a cancelled run kept the GPU to
+  the token limit.
+- The translators, Florence-2, TrOCR, Sa2VA, and Canary report progress without partial text and end at the
+  next decode step once cancelled.
+- These backends drop the conversation a cancelled run continued. The next turn prefills its whole prompt.
+- A cancel sent to `NFKMLXReloadableBackend` as its job starts reaches the held backend, and a finished job
+  is released.
+
 #### A request an MLX backend cannot take is refused by name
 
 Each of these ended the process, ran with a silently changed value, or failed late with a shape error.

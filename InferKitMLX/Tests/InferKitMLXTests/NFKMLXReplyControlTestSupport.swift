@@ -3,8 +3,9 @@
 //  InferKitMLXTests
 //
 //  The checks every backend that writes text answers alike: where a stop sequence ends its reply, and what it
-//  does with a repetition penalty. Each takes the backend, the inputs of one request, and the parameters that
-//  request needs.
+//  does with a repetition penalty; and what each answers alike as a job: the reply it reports as it generates,
+//  and the backend a cancelled run leaves. Each takes the backend, the inputs of one request, and the parameters
+//  that request needs.
 //
 
 import Foundation
@@ -22,6 +23,7 @@ enum NFKMLXReplyControlTestSupport {
         /// Nil for a backend that reports no usage.
         var tokens: Int?
         var finish: String?
+        var reasoning: String?
     }
 
     static func reply(_ backend: NFKInferenceBackend, _ inputs: [String: Any], _ parameters: [String: Any]) throws -> Reply {
@@ -33,7 +35,8 @@ enum NFKMLXReplyControlTestSupport {
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: all))
         let usage = result.output(forKey: NFKOutputUsage) as? [String: Int]
         return Reply(text: result.output(forKey: NFKOutputText) as? String ?? "", tokens: usage?[NFKUsageOutputTokens],
-                     finish: result.output(forKey: NFKOutputFinishReason) as? String)
+                     finish: result.output(forKey: NFKOutputFinishReason) as? String,
+                     reasoning: result.output(forKey: NFKOutputReasoning) as? String)
     }
 
     /// Two adjacent characters inside `text`, past its first and before its last.
@@ -53,7 +56,7 @@ enum NFKMLXReplyControlTestSupport {
         return nil
     }
 
-    /// A seeded sampled run whose reply holds an inner pair of characters: random weights sample varied tokens,
+    /// A seeded sampled run whose reply is all answer and holds an inner pair of characters: random weights sample varied tokens,
     /// where greedy decoding settles on one, and a temperature of 4 flattens a peaked row. `length` is the token limit.
     static func variedRun(_ name: String, _ backend: NFKInferenceBackend, _ inputs: [String: Any],
                           _ parameters: [String: Any], length: Int) throws
@@ -64,7 +67,7 @@ enum NFKMLXReplyControlTestSupport {
             all[NFKParameterSeed] = seed
             all[NFKParameterMaxTokens] = length
             let whole = try reply(backend, inputs, all)
-            if let stop = innerPair(whole.text) {
+            if whole.reasoning == nil, let stop = innerPair(whole.text) {
                 return (all, whole, stop)
             }
         }
@@ -145,6 +148,152 @@ enum NFKMLXReplyControlTestSupport {
         }
     }
 
+    // MARK: Jobs
+
+    /// The parameters of a seeded sampled run whose reply is at least four tokens and four characters of answer,
+    /// so a job over them reports text and can be cancelled at its third token under any longer limit.
+    static func steadyRun(_ name: String, _ backend: NFKInferenceBackend, _ inputs: [String: Any],
+                          _ parameters: [String: Any] = [:], length: Int = 12) throws -> [String: Any] {
+        for seed in 1 ... 40 {
+            var all = parameters
+            all[NFKParameterTemperature] = 4
+            all[NFKParameterSeed] = seed
+            all[NFKParameterMaxTokens] = length
+            let outputs = try uncached(backend, inputs, all).outputs
+            let tokens = (outputs[NFKOutputUsage] as? [String: Int])?[NFKUsageOutputTokens] ?? 0
+            let characters = (outputs[NFKOutputText] as? String)?.count ?? 0
+            if tokens >= 4, characters >= 4, outputs[NFKOutputReasoning] == nil {
+                return all
+            }
+        }
+        return try XCTUnwrap(nil, "\(name): no seed from 1 to 40 writes four tokens")
+    }
+
+    /// The result of a run that continues no conversation and keeps none.
+    private static func uncached(_ backend: NFKInferenceBackend, _ inputs: [String: Any],
+                                 _ parameters: [String: Any]) throws -> NFKInferenceResult {
+        try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: withoutReuse(backend, parameters)))
+    }
+
+    private static func withoutReuse(_ backend: NFKInferenceBackend, _ parameters: [String: Any]) -> [String: Any] {
+        var all = parameters
+        if backend.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.reusesPromptCache) == true {
+            all[NFKMLXGenerationParameterKey.reusesPromptCache] = false
+        }
+        return all
+    }
+
+    /// Submits a request and waits until its run has ended, which for a cancelled job is after the job finished.
+    /// The run cannot read the request before `report` is the job's progress handler, so `report` sees every
+    /// report. `cancelled` cancels the job before the run can read the request.
+    @discardableResult
+    static func submitted(_ name: String, _ backend: NFKInferenceBackend, _ inputs: [String: Any], _ parameters: [String: Any],
+                          cancelled: Bool = false, report: @escaping (NFKInferenceJob) -> Void) throws -> NFKInferenceJob {
+        let ended = XCTestExpectation(description: "\(name) ended")
+        let job = try autoreleasepool { () -> NFKInferenceJob in
+            let request = NFKMLXHeldRequest(inputs: inputs, parameters: parameters)
+            request.onRelease = { ended.fulfill() }
+            let job = try XCTUnwrap(backend.submitInferenceJob?(for: request), name)
+            job.progressHandler = report
+            if cancelled { job.cancel() }
+            request.open()
+            return job
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [ended], timeout: 60), .completed, "\(name): the run ends")
+        return job
+    }
+
+    /// A job's partial replies each begin the next and the final one, and its result is the synchronous run's,
+    /// with and without a stop sequence where the backend takes one.
+    static func checkJob(_ name: String, _ backend: NFKInferenceBackend, _ inputs: [String: Any],
+                         _ parameters: [String: Any]) throws {
+        (backend as? NFKMLXPartialReporting)?.partialResultInterval = 0
+        let first = try uncached(backend, inputs, parameters)
+        let whole = first.text ?? ""
+        var requests: [(parameters: [String: Any], expected: NFKInferenceResult)] = [(parameters, first)]
+        if backend.supportedParameterKeys?.contains(NFKParameterStopSequences) == true, !whole.isEmpty {
+            var stopping = parameters
+            stopping[NFKParameterStopSequences] = [String(whole.suffix(3))]
+            requests.append((stopping, try uncached(backend, inputs, stopping)))
+        }
+        for (request, expected) in requests {
+            let partials = NFKMLXPartialTexts()
+            let job = try submitted(name, backend, inputs, withoutReuse(backend, request)) {
+                partials.add($0.partialResult?.text)
+            }
+            XCTAssertEqual(job.status, .succeeded, "\(name): \(String(describing: job.error))")
+            let result = try XCTUnwrap(job.result, name)
+            XCTAssertEqual(NSDictionary(dictionary: result.outputs), NSDictionary(dictionary: expected.outputs), name)
+            let texts = partials.all
+            XCTAssertFalse(texts.isEmpty, "\(name) reports the reply as it generates")
+            // Compared as bytes: a character may still take a combining mark from the next token.
+            let following = texts.dropFirst() + [expected.text ?? ""]
+            for (partial, next) in zip(texts, following) {
+                XCTAssertTrue(next.utf8.starts(with: partial.utf8), "\(name): \(partial.debugDescription) does not begin \(next.debugDescription)")
+            }
+        }
+    }
+
+    /// A job cancelled at its third token ends there, reports nothing after it, and leaves the backend answering
+    /// as one that never ran it: the conversation it continued is gone, and the same turn asked again computes
+    /// the reply a run that keeps nothing computes. `opening` is a turn of that conversation run to its end first.
+    /// `keepsConversation` names a backend that holds on to the positions a cancelled run wrote.
+    static func checkCancellation(_ name: String, _ backend: NFKInferenceBackend, opening: [String: Any]? = nil,
+                                  _ inputs: [String: Any], _ parameters: [String: Any],
+                                  keepsConversation: Bool = false) throws {
+        let expected = try reply(backend, inputs, parameters)
+        var kept = parameters
+        if let opening {
+            kept[NFKParameterConversationKey] = "cancelled"
+            _ = try backend.runInference(for: NFKInferenceRequest(inputs: opening, parameters: kept))
+        }
+        var long = kept
+        long[NFKParameterMaxTokens] = 200
+        let reports = NFKMLXReportCounter()
+        let job = try submitted(name, backend, inputs, long) { job in
+            if reports.increment() == 3 { job.cancel() }
+        }
+        XCTAssertEqual(job.status, .cancelled, name)
+        XCTAssertNil(job.result, name)
+        XCTAssertEqual(reports.value, 3, "\(name) reports no token past the cancel")
+        XCTAssertLessThan(job.progress, 0.99, name)
+        let count = NSSelectorFromString("conversationCacheCount")
+        if !keepsConversation, backend.responds(to: count) {
+            XCTAssertEqual((backend as? NSObject)?.value(forKey: "conversationCacheCount") as? Int, 0,
+                           "\(name) keeps no conversation a cancelled run wrote")
+        }
+        let next = try backend.runInference(for: NFKInferenceRequest(inputs: inputs, parameters: kept))
+        XCTAssertEqual(next.text, expected.text, "\(name) answers the turn asked again")
+        XCTAssertEqual((next.output(forKey: NFKOutputUsage) as? [String: Int])?[NFKUsageOutputTokens], expected.tokens, name)
+    }
+
+    /// A job that reports progress and no text: its result is the synchronous run's, and cancelling it at its first
+    /// report ends it there and leaves the backend answering as before.
+    static func checkProgressJob(_ name: String, _ backend: NFKInferenceBackend, _ inputs: [String: Any],
+                                 _ parameters: [String: Any] = [:]) throws {
+        let request = NFKInferenceRequest(inputs: inputs, parameters: parameters)
+        let expected = try backend.runInference(for: request).text
+        let partials = NFKMLXPartialTexts()
+        let reports = NFKMLXReportCounter()
+        let whole = try submitted(name, backend, inputs, parameters) {
+            reports.increment()
+            partials.add($0.partialResult?.text)
+        }
+        XCTAssertEqual(whole.status, .succeeded, "\(name): \(String(describing: whole.error))")
+        XCTAssertEqual(whole.result?.text, expected, name)
+        XCTAssertGreaterThan(reports.value, 0, "\(name) reports its progress")
+        XCTAssertEqual(partials.all, [], "\(name) reports no text")
+
+        let ended = NFKMLXReportCounter()
+        let job = try submitted(name, backend, inputs, parameters) { job in
+            if ended.increment() == 1 { job.cancel() }
+        }
+        XCTAssertEqual(job.status, .cancelled, name)
+        XCTAssertNil(job.result, name)
+        XCTAssertEqual(ended.value, 1, name)
+        XCTAssertEqual(try backend.runInference(for: request).text, expected, "\(name) answers after a cancelled run")
+    }
+
     // MARK: Tokenizers and scripts
 
     /// A byte-level tokenizer whose ids 0 … 3 are the letters of "hello" and every other id its own bracketed
@@ -181,3 +330,68 @@ enum NFKMLXReplyControlTestSupport {
         return open.isEmpty ? pieces : pieces + [open]
     }
 }
+
+/// A request a background run cannot read until ``open()``, which tells when the last run holding it has ended.
+final class NFKMLXHeldRequest: NFKInferenceRequest, @unchecked Sendable {
+    private let gate = NSCondition()
+    private var isOpen = false
+    private let owner = Thread.current
+    /// Runs as the request is released.
+    var onRelease: (() -> Void)?
+
+    func open() {
+        gate.withLock {
+            isOpen = true
+            gate.broadcast()
+        }
+    }
+
+    private func awaitOpen() {
+        guard Thread.current !== owner else { return }
+        let deadline = Date(timeIntervalSinceNow: 60)
+        gate.withLock {
+            while !isOpen, gate.wait(until: deadline) {}
+        }
+    }
+
+    override var inputs: [String: Any] { awaitOpen(); return super.inputs }
+    override var parameters: [String: Any] { awaitOpen(); return super.parameters }
+    override var prompt: String? { awaitOpen(); return super.prompt }
+    override var messages: [[String: Any]]? { awaitOpen(); return super.messages }
+    override func input(forKey key: String) -> Any? { awaitOpen(); return super.input(forKey: key) }
+    override func parameter(forKey key: String) -> Any? { awaitOpen(); return super.parameter(forKey: key) }
+
+    deinit { onRelease?() }
+}
+
+final class NFKMLXReportCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+
+    @discardableResult
+    func increment() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
+}
+
+/// A backend whose job reports partial replies, with the shortest time between two.
+protocol NFKMLXPartialReporting: AnyObject {
+    var partialResultInterval: TimeInterval { get set }
+}
+
+extension NFKMLXLanguageBackend: NFKMLXPartialReporting {}
+extension NFKMLXDecoderBackend: NFKMLXPartialReporting {}
+extension NFKMLXGemmaBackend: NFKMLXPartialReporting {}
+extension NFKMLXGemma4MultimodalBackend: NFKMLXPartialReporting {}
+extension NFKMLXMambaBackend: NFKMLXPartialReporting {}
+extension NFKMLXNemotronBackend: NFKMLXPartialReporting {}
+extension NFKMLXGraniteBackend: NFKMLXPartialReporting {}
+extension NFKMLXDeepSeekBackend: NFKMLXPartialReporting {}
+extension NFKMLXVisionChatBackend: NFKMLXPartialReporting {}
+extension NFKMLXT5Gemma2Backend: NFKMLXPartialReporting {}
+extension NFKMLXVoxtralBackend: NFKMLXPartialReporting {}
+extension NFKMLXGraniteSpeechBackend: NFKMLXPartialReporting {}

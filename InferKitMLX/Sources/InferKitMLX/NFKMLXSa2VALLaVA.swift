@@ -334,6 +334,9 @@ public final class NFKMLXSa2VALLaVANet: Module {
             if language.streamFailed {
                 break
             }
+            guard NFKMLXRunScope.continues(after: tokens.count, of: maximumTokens) else {
+                return (tokens, nil, [])
+            }
             hidden = language.hiddenStates(fromEmbeddings: language.embed(MLXArray([Int32(next)]).reshaped([1, 1])),
                                            cache: cache)
         }

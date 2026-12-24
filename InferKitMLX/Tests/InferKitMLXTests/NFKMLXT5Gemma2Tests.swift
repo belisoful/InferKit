@@ -254,6 +254,16 @@ final class NFKMLXT5Gemma2Tests: XCTestCase {
         try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues("t5gemma 2", backend, inputs)
     }
 
+    func testTheBackendsJobReportsTheReplyAndEndsWhenCancelled() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(19)
+        let backend = try backend(NFKMLXT5Gemma2Net(.tiny))
+        let inputs: [String: Any] = [NFKInputPrompt: "ab"]
+        let parameters = try NFKMLXReplyControlTestSupport.steadyRun("t5gemma 2", backend, inputs, length: 96)
+        try NFKMLXReplyControlTestSupport.checkJob("t5gemma 2", backend, inputs, parameters)
+        try NFKMLXReplyControlTestSupport.checkCancellation("t5gemma 2", backend, inputs, parameters)
+    }
+
     func testAReleaseLayoutRoundTripsThroughTheFactory() throws {
         try requireMLXRuntime()
         MLXRandom.seed(17)

@@ -15,11 +15,15 @@ import MLXRandom
 /// A tokenizer that maps each Unicode scalar to an id below `vocabularySize`.
 final class NFKMLXScalarTestTokenizer: NFKTokenizer {
     private let vocabularySize: Int
+    private let end: Int
 
-    init(vocabularySize: Int) {
+    init(vocabularySize: Int, eosTokenId: Int = 0) {
         self.vocabularySize = vocabularySize
+        end = eosTokenId
         super.init()
     }
+
+    override var eosTokenId: Int { end }
 
     override func encode(_ text: String) -> [NSNumber] {
         text.unicodeScalars.map { NSNumber(value: Int($0.value) % vocabularySize) }

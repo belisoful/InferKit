@@ -93,9 +93,9 @@ final class NFKMLXGraniteSpeechTests: XCTestCase {
     }
 
     /// The tiny geometry `run_reference.py granite_speech` records.
-    private func tinyNet() -> NFKMLXGraniteSpeechNet {
+    private func tinyNet(inputWidth: Int = 16, vocabularySize: Int = 40, audioTokenId: Int = 39) -> NFKMLXGraniteSpeechNet {
         let encoder = NFKMLXGraniteSpeechEncoderConfiguration(
-            inputDim: 16, hiddenDim: 32, outputDim: 24, layerCount: 4, headCount: 2, headDimensions: 16,
+            inputDim: inputWidth, hiddenDim: 32, outputDim: 24, layerCount: 4, headCount: 2, headDimensions: 16,
             feedForwardMultiplier: 2, convolutionExpansionFactor: 2, convolutionKernel: 5,
             contextSize: 8, maxPositionEmbeddings: 16)
         let projector = NFKMLXGraniteSpeechProjectorConfiguration(
@@ -103,18 +103,20 @@ final class NFKMLXGraniteSpeechTests: XCTestCase {
             layerNormEpsilon: 1e-12, windowSize: 4, downsampleRate: 2)
         let text = NFKMLXGraniteTextConfiguration(
             hiddenSize: 32, layerCount: 2, headCount: 4, keyValueHeadCount: 2, headDimensions: 8,
-            intermediateSize: 64, vocabularySize: 40, ropeTheta: 1_000_000, rmsEpsilon: 1e-5,
+            intermediateSize: 64, vocabularySize: vocabularySize, ropeTheta: 1_000_000, rmsEpsilon: 1e-5,
             embeddingMultiplier: 2.0, residualMultiplier: 0.5, attentionMultiplier: 0.25,
             logitsScaling: 3.0, tiesWordEmbeddings: false)
-        return NFKMLXGraniteSpeechNet(encoder: encoder, projector: projector, text: text, audioTokenId: 39)
+        return NFKMLXGraniteSpeechNet(encoder: encoder, projector: projector, text: text, audioTokenId: audioTokenId)
     }
 
     // MARK: Cached decoding and conversations
 
     /// The tiny net with random weights, its norms varied.
-    private func randomNet() -> NFKMLXGraniteSpeechNet {
+    private func randomNet() -> NFKMLXGraniteSpeechNet { varied { tinyNet() } }
+
+    private func varied(_ build: () -> NFKMLXGraniteSpeechNet) -> NFKMLXGraniteSpeechNet {
         MLXRandom.seed(29)
-        let net = tinyNet()
+        let net = build()
         let varied = net.parameters().flattened().map { key, value in
             (key, key.hasSuffix("norm.weight") || key.hasSuffix("layernorm.weight") ? 1 + MLXRandom.normal(value.shape) * 0.1 : value)
         }
@@ -178,6 +180,22 @@ final class NFKMLXGraniteSpeechTests: XCTestCase {
         let parted = try run(next, otherAudio, digest: 8, key: "a")
         XCTAssertEqual(parted.cached, 3, "another clip parts at its first position")
         XCTAssertEqual(parted.produced, try run(next, otherAudio, digest: 8, key: nil).produced)
+    }
+
+    // The vocabulary reaches Granite's role markers and the audio token past them, the encoder reads the feature
+    // extractor's 160 values, and the tokenizer names no end token, so every run writes its limit.
+    func testAJobReportsTheTextAndDropsAConversationACancelledRunWrote() throws {
+        try requireMLXRuntime()
+        let net = varied { tinyNet(inputWidth: 160, vocabularySize: 49155, audioTokenId: 49154) }
+        let backend = NFKMLXGraniteSpeechBackend(
+            net: net, tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 49152, eosTokenId: -1), identifier: "granite-speech-test")
+        let samples = (0 ..< 8000).map { (index: Int) -> Float in sinf(Float(index) * 0.05) * 0.3 }
+        let clip = NFKMLXWaveFile.data(samples: samples, sampleRate: 16000)
+        let opening: [String: Any] = [NFKInputAudio: clip, NFKInputPrompt: "transcribe"]
+        let inputs: [String: Any] = [NFKInputAudio: clip, NFKInputPrompt: "translate"]
+        let parameters: [String: Any] = [NFKParameterMaxTokens: 8]
+        try NFKMLXReplyControlTestSupport.checkJob("granite speech", backend, inputs, parameters)
+        try NFKMLXReplyControlTestSupport.checkCancellation("granite speech", backend, opening: opening, inputs, parameters)
     }
 
     private func loadRecordWeights(into net: NFKMLXGraniteSpeechNet, from record: [String: MLXArray]) throws {

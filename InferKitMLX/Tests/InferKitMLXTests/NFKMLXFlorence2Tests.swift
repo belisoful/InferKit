@@ -40,6 +40,23 @@ final class NFKMLXFlorence2Tests: XCTestCase {
                                         maxPositionEmbeddings: c.maxPositionEmbeddings)
     }
 
+    func testAJobReportsProgressWithoutTextAndEndsWhenCancelled() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(29)
+        let vision = NFKMLXFlorence2VisionConfiguration(depths: [1, 1, 1, 1], embedDim: [8, 8, 16, 16], numHeads: [2, 2, 2, 2],
+                                                        numGroups: [2, 2, 2, 2], projectionDim: 16)
+        let text = NFKMLXSeq2SeqConfiguration(
+            vocabularySize: 128, dModel: 16, encoderLayers: 1, decoderLayers: 1, heads: 2, encoderFFDim: 32, decoderFFDim: 32,
+            maxPositions: 1024, activation: .gelu, positions: .learned, normalizeBefore: false, finalLayerNorm: false,
+            layerNormEmbedding: true, scaleEmbedding: false, finalLogitsBias: true, padTokenId: 1, eosTokenId: 2,
+            decoderStartTokenId: 2)
+        let decoding = NFKMLXSeq2SeqDecoding(beams: 3, maxTokens: 6, startToken: 2, endToken: 2, noRepeatNgramSize: 3)
+        let backend = NFKMLXFlorence2Backend(net: NFKMLXFlorence2Net(vision: vision, text: text),
+                                             tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 128), decoding: decoding)
+        let image = NFKMLXFluxControlNetBackendTests.plate(width: 32, height: 32)
+        try NFKMLXReplyControlTestSupport.checkProgressJob("florence-2", backend, [NFKInputImage: image], [NFKParameterMaxTokens: 6])
+    }
+
     /// The module keys the loader targets, including the nested `blocks.N.M` layout and the depthwise
     /// convolution's `.conv` wrapper.
     func testParameterNamesFollowTheModuleLayout() throws {

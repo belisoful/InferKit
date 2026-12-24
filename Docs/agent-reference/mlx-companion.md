@@ -168,15 +168,23 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   - A chat backend reads its messages through `NFKMLXMessageContent.messages(of:)`, which joins text
     parts and refuses any other part. `NFKMLXContextRoom.bounded` refuses a negative token limit and a
     prompt of no tokens, and `NFKMLXStepSampling.topP(from:)` refuses a top-p outside (0, 1].
-  - `NFKMLXLanguageBackend` and `NFKMLXDecoderBackend` stream a submitted job through
-    `NFKMLXGenerationJob`: the generation loop's `onToken` reports each token, and answering false
-    ends the run at the next token once the job is cancelled. `NFKMLXPartialReply` splits the reply
+  - `NFKMLXLanguageBackend`, `NFKMLXDecoderBackend`, and the Gemma, Gemma 4 multimodal, Mamba, Granite,
+    Nemotron, DeepSeek, vision chat, T5Gemma 2, Voxtral, and Granite Speech backends stream a submitted
+    job through `NFKMLXGenerationJob`: the generation loop's `onToken`
+    (`NFKMLXLanguageBackend.tokenObserver`) reports each token, and answering false ends the run at the
+    next token once the job is cancelled. `NFKMLXPartialReply` splits the reply
     so far at the run's reasoning markers, holds back a trailing piece of a marker or a trailing
     replacement character so each partial extends the last (`NFKInferenceServer` sends the difference
     and skips a partial that does not), and stops the answer at a call marker when the request offers
     tools. A partial decodes the whole reply, so one is built at most every 50 ms
     (`partialResultInterval`, 0 in the tests). A prompt that ends by opening the chain makes the
-    first tokens reasoning before any marker arrives.
+    first tokens reasoning before any marker arrives. The run is inside `NFKMLXRunScope.running`, so a
+    loop reads the cancel anywhere. A backend calls `NFKMLXRunScope.verify()` once it holds its
+    generation lock, and passes `NFKMLXRunScope.wasInterrupted` as a conversation's `failed`, so a
+    cancelled run drops the conversation it continued and the next turn prefills its whole prompt. A
+    decode without partial text (the translators, Florence-2, TrOCR, Sa2VA, Canary) submits through
+    `NFKMLXRunScope.submit` and calls `continues(after:of:)` each step, or passes `tokenCounter(of:)`
+    as its `onToken`.
 - `NFKStableDiffusionProvider` (`@objc`) — the bridge that lets the core activate the bundled
   `NFKMLXBackend` (Stable Diffusion) without depending on InferKitMLX. It conforms to the core's
   `NFKDynamicBackendProvider` and is named exactly the default the core tries for its `stable-diffusion`

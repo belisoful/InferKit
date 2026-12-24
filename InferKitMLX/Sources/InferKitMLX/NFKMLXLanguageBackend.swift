@@ -1221,6 +1221,18 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         }
     }
 
+    /// The token callback of a run that reports to `job`, where it has one, and ends at `stops`, where it has
+    /// them (``partialReporter(_:prompt:limit:format:callMarkers:stops:decode:)`` and
+    /// ``NFKMLXStopSequences/watching(_:decode:onToken:)``). Nil for a run with neither.
+    static func tokenObserver(_ job: NFKMLXGenerationJob?, prompt: [Int], limit: Int, format: NFKMLXReasoningFormat? = nil,
+                              callMarkers: [String] = [], stops: NFKMLXStopSequences?,
+                              decode: @escaping ([Int]) -> String) -> ((Int) -> Bool)? {
+        NFKMLXStopSequences.watching(stops, decode: decode, onToken: job.map { job in
+            partialReporter(job, prompt: prompt, limit: limit, format: format, callMarkers: callMarkers, stops: stops,
+                            decode: decode)
+        })
+    }
+
     /// The reasoning markers a run's output carries: the ones the request named, or the ones the
     /// release's own chat template shows. A run with no template and no stated format splits
     /// nothing, since there is no way to know what the model wraps a chain in.

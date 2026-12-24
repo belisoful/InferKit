@@ -102,8 +102,10 @@ whatever keys a caller sets and a backend ignores the ones it does not implement
 
 Inference is multi-second, so run it off the render thread. `runInferenceForRequest:error:` blocks;
 `submitInferenceJobForRequest:` returns an [`NFKInferenceJob`](../Sources/InferKit/include/InferKit/NFKInferenceJob.h)
-that reports progress, streams partial results (`partialResult`), and cancels. The asynchronous path
-runs at user-initiated quality of service, so a decode loop is not scheduled onto the efficiency cores.
+that reports progress, streams partial results (`partialResult`), and cancels. A backend whose decode
+settles only at its end (a beam-search translator, Sa2VA) reports progress without a partial result. The
+asynchronous path runs at user-initiated quality of service, so a decode loop is not scheduled onto the
+efficiency cores.
 
 ```objc
 NFKInferenceRequest *request =

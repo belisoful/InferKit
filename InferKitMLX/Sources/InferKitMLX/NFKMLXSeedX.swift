@@ -82,7 +82,7 @@ public final class NFKMLXSeedXTranslator: NFKMLXTranslator {
         options.temperature = 0
         options.maxTokens = maxTokens
         options.stopTokens = [tokenizer.eosTokenId]
-        let produced = net.generate(prompt: ids, options: options)
+        let produced = net.generate(prompt: ids, options: options, onToken: NFKMLXRunScope.tokenCounter(of: maxTokens))
         do {
             try net.verifyStream()
         } catch {

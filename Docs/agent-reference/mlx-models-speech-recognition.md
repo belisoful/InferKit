@@ -438,6 +438,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   or language about the same clip prefills only what it adds. The towers run on every request, since the clip's
   token count comes from them. On the tiny Granite Speech net, a prefill split inside the audio and three steps
   give the whole sequence's logits within 1e-4, and a conversation answers as a run that keeps nothing.
+  A submitted job reports the text through `partialResult` and ends at the next token once cancelled; the tower
+  runs to its end first, and a cancelled run's conversation is dropped.
   **Reply length and the prompt (2026-12-08).** A request without `NFKParameterMaxTokens` runs to the
   release card's limit: 500 tokens for Voxtral (its transcription example's `max_new_tokens`, up from 200)
   and 200 for Granite Speech. Both write `NFKOutputFinishReason` through `NFKMLXContextRoom.finishReason`:
@@ -490,7 +492,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   side, and a request outside these is refused. The backend transcribes the validation clip to "The
   quick brown fox jumps over the lazy dog."
   **Long recordings (2026-12-08)** follow NeMo's `EncDecMultiTaskModel.transcribe` with its default dynamic
-  chunking (`NFKMLXCanaryNet.recognizeRecording`, `NFKMLXCanaryChunking`). Under 40 s is one pass. From
+  chunking (`NFKMLXCanaryNet.recognizeRecording`, `NFKMLXCanaryChunking`). A submitted job reports the share of the
+  recording decoded and ends at the next token once cancelled. Under 40 s is one pass. From
   40 s, `_find_optimal_chunk_size` picks the whole number of seconds from 30 to 40 that leaves the last
   chunk longest (the shortest such), `_chunk_waveform` cuts chunks one second apart in overlap, each chunk
   decodes under the same prompt, and `merge_parallel_chunks` joins the ids through

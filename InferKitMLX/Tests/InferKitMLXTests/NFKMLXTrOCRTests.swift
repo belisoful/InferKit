@@ -345,6 +345,20 @@ final class NFKMLXTrOCRTrainingTests: XCTestCase {
         return NFKMLXTrOCRNet(vision: vision, language: language)
     }
 
+    // Three beams: a search keeps an open hypothesis past its first step whatever the random weights score, so the
+    // first report always arrives.
+    func testAJobReportsProgressWithoutTextAndEndsWhenCancelled() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(23)
+        let beams = NFKMLXTrOCR.beams
+        NFKMLXTrOCR.beams = 3
+        defer { NFKMLXTrOCR.beams = beams }
+        let backend = NFKMLXTrOCRBackend(net: Self.tinyNet(), tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 40),
+                                         bicubic: false)
+        let image = NFKMLXFluxControlNetBackendTests.plate(width: 32, height: 32)
+        try NFKMLXReplyControlTestSupport.checkProgressJob("trocr", backend, [NFKInputImage: image], [NFKParameterMaxTokens: 6])
+    }
+
     /// A tiny network's run: the loss falls, and the decoder-only policy leaves the encoder unchanged.
     func testAFineTuneLowersTheLossAndHonorsTheFreeze() throws {
         try requireMLXRuntime()

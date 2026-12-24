@@ -572,7 +572,22 @@ public final class NFKMLXT5Gemma2Net: Module {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
-    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the reply as it generates.
+    ///
+    /// @discussion Each partial result holds the reply so far under `NFKOutputText`, and the progress is the
+    /// share of the token limit produced. Cancelling the job ends generation at the next token. Introduced in
+    /// InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try compute(request, job: job)
+        }
+    }
+
+    private func compute(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         guard let prompt = request.input(forKey: NFKInputPrompt) as? String else {
             throw NFKMLXError.unsupportedConfiguration("T5Gemma 2 reads its input under NFKInputPrompt")
         }
@@ -583,11 +598,13 @@ public final class NFKMLXT5Gemma2Net: Module {
         try options.cacheQuantization?.validate(headDimensions: net.configuration.decoder.headDimensions)
         lock.lock()
         defer { lock.unlock() }
+        try NFKMLXRunScope.verify()
         let size = net.configuration.vision?.imageSize ?? 896
         let pixels = try images.map { try NFKMLXGemma3ImageProcessor.pixelValues(from: $0, imageSize: size) }
         let ids = promptTokens(prompt, imageCount: images.count)
         let decode: ([Int]) -> String = { [tokenizer] in tokenizer.decode($0) }
-        let proceeds = NFKMLXStopSequences.watching(stops, decode: decode)
+        let proceeds = NFKMLXLanguageBackend.tokenObserver(job, prompt: ids, limit: options.maxTokens, stops: stops,
+                                                           decode: decode)
         let produced = try net.generate(prompt: ids, pixels: pixels, options: options) { proceeds?($0) ?? true }
         let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
         return NFKInferenceResult(outputs: [

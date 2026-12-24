@@ -105,7 +105,9 @@ and the contract they answer. The contract itself lives in the core (`NFKParamet
   `NFKMLXGemma3Cache.reorder`), and step the beams as one batch. The prompt is the prefix, which the
   n-gram ban reads as transformers' processors read the prompt, and which the length a score is divided
   by leaves out.
-- `NFKMLXTranslationBackend` (`@objc`) — the `NFKInferenceBackend` face over an `NFKMLXTranslator`.
+- `NFKMLXTranslationBackend` (`@objc`) — the `NFKInferenceBackend` face over an `NFKMLXTranslator`. A submitted
+  job reports its progress over the input's segments and ends at the next decode step once cancelled. It reports no
+  partial text, since a beam search settles on a translation only when it ends.
 
 ## Models
 

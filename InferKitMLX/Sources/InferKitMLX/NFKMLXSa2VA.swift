@@ -494,6 +494,7 @@ public final class NFKMLXSa2VANet: Module {
             }
             tokens.append(next)
             if let stopsAfter, stopsAfter(tokens) { break }
+            guard NFKMLXRunScope.continues(after: tokens.count, of: maximumTokens) else { return (tokens, nil, []) }
             let embedding = language.embed(MLXArray([Int32(next)]).reshaped([1, 1]))
             hidden = language.hiddenStates(fromEmbeddings: embedding, cache: cache)
             logits = language.logits(fromHidden: hidden)

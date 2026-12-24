@@ -280,7 +280,9 @@ final class NFKMLXRecurrentConversationTests: XCTestCase {
     // MARK: The backends
 
     /// A byte-fallback vocabulary as large as the decoder's, so every id it produces decodes.
-    private func mistralTokenizer() throws -> NFKMLXMistralTokenizer {
+    private func mistralTokenizer() throws -> NFKMLXMistralTokenizer { try Self.mistralTokenizer() }
+
+    static func mistralTokenizer() throws -> NFKMLXMistralTokenizer {
         var vocabulary: [String: Int] = ["<unk>": 0, "<s>": 1, "</s>": 2, "\u{2581}": 3]
         for (index, letter) in "abcdefghijklmnopqrstuvwxyz".enumerated() {
             vocabulary[String(letter)] = 4 + index
@@ -340,6 +342,25 @@ final class NFKMLXRecurrentConversationTests: XCTestCase {
         for (name, backend) in backends {
             try NFKMLXReplyControlTestSupport.checkStopSequences(name, backend, inputs)
             try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues(name, backend, inputs)
+        }
+    }
+
+    func testTheCachedBackendsReportJobsAndDropAConversationACancelledRunWrote() throws {
+        try requireMLXRuntime()
+        let mamba = mambaNet(seed: 53)
+        let nemotron = nemotronNet(seed: 59)
+        let backends: [(String, NFKInferenceBackend)] = [
+            ("mamba", NFKMLXMambaBackend(logits: { mamba($0) }, tokenizer: try mistralTokenizer(), identifier: "mamba",
+                                         cached: NFKMLXMamba.cachedGeneration(mamba))),
+            ("nemotron", NFKMLXNemotronBackend(logits: { nemotron($0) }, tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 128),
+                                               identifier: "nemotron", cached: NFKMLXNemotronH.cachedGeneration(nemotron))),
+        ]
+        let opening: [String: Any] = [NFKInputPrompt: "the quiet harbour"]
+        let inputs: [String: Any] = [NFKInputPrompt: "the quiet harbour town sleeps"]
+        for (name, backend) in backends {
+            let parameters = try NFKMLXReplyControlTestSupport.steadyRun(name, backend, inputs)
+            try NFKMLXReplyControlTestSupport.checkJob(name, backend, inputs, parameters)
+            try NFKMLXReplyControlTestSupport.checkCancellation(name, backend, opening: opening, inputs, parameters)
         }
     }
 

@@ -135,6 +135,73 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues("gemma 4", backend, inputs)
     }
 
+    func testAJobAboutAnImageReportsTheReplyAndDropsAConversationACancelledRunWrote() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
+        let image = NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)
+        let opening: [String: Any] = [NFKInputPrompt: "what is it", NFKInputImage: image]
+        let inputs: [String: Any] = [NFKInputPrompt: "what is it now", NFKInputImage: image]
+        let parameters = try NFKMLXReplyControlTestSupport.steadyRun("gemma 4", backend, inputs, length: 48)
+        try NFKMLXReplyControlTestSupport.checkJob("gemma 4", backend, inputs, parameters)
+        try NFKMLXReplyControlTestSupport.checkCancellation("gemma 4", backend, opening: opening, inputs, parameters)
+    }
+
+    // The partial reply after every token of a scripted one: the channel's thinking first, then the answer, which
+    // leaves out the special token inside it and ends before a stop sequence.
+    func testEveryPartialReplySplitsTheChannelAndStopsAsTheFinishedOneDoes() throws {
+        let tokenizer = try tokenizer()
+        let produced = tokenizer.encode("<|channel>thought hmm<channel|>yes<pad>it is")
+        XCTAssertTrue([154, 155, 0].allSatisfy(produced.contains))
+        let stops = try XCTUnwrap(NFKMLXStopSequences(["it"], callMarkers: []))
+        for stopping in [nil, stops] {
+            var last: [String: Any] = [:]
+            for count in 1 ... produced.count {
+                let partial = NFKMLXGemma4MultimodalBackend.partialReply(
+                    Array(produced[..<count]), tokenizer: tokenizer, keepsSpecialTokens: false, callMarkers: [],
+                    stops: stopping, answerStops: stopping)
+                for key in [NFKOutputText, NFKOutputReasoning] {
+                    let text = partial[key] as? String ?? "", before = last[key] as? String ?? ""
+                    XCTAssertTrue(text.hasPrefix(before), "\(key) after \(count) tokens: \(before) does not begin \(text)")
+                }
+                last = partial
+            }
+            let (_, whole, _) = NFKMLXGemma4MultimodalBackend.reply(produced, tokenizer: tokenizer)
+            let answer = try XCTUnwrap(last[NFKOutputText] as? String)
+            XCTAssertFalse(answer.contains("<"), answer)
+            if stopping == nil {
+                XCTAssertEqual(answer, whole)
+            } else {
+                XCTAssertTrue(whole.hasPrefix(answer) && !answer.contains("it"), answer)
+            }
+        }
+    }
+
+    // The answer leaves its special tokens out, so a match spans the one between its two halves, and the letters of
+    // a special token's name match nothing. A chain is not searched, and a reply that keeps its special tokens is
+    // read with them.
+    func testARunEndsWhereTheAnswerWithoutItsSpecialTokensReachesAStop() throws {
+        let tokenizer = try tokenizer()
+        func tokensRun(_ text: String, _ stop: String, keepsSpecialTokens: Bool = false) throws -> Int? {
+            let stops = NFKMLXStopSequences([stop], format: .gemmaChannels)
+            let proceeds = try XCTUnwrap(NFKMLXGemma4MultimodalBackend.watching(
+                stops, answerStops: NFKMLXStopSequences([stop]), tokenizer: tokenizer, keepsSpecialTokens: keepsSpecialTokens))
+            let end = tokenizer.encode(text).firstIndex { !proceeds($0) }
+            return end.map { $0 + 1 }
+        }
+        XCTAssertEqual(tokenizer.encode("yes<pad>it is").count, 9)
+        XCTAssertEqual(try tokensRun("yes<pad>it is", "si"), 5, "the match spans the special token")
+        XCTAssertEqual(try tokensRun("yes<pad>it is", "it"), 6)
+        XCTAssertNil(try tokensRun("yes<pad>it is", "ad"), "the name of a special token is no part of the answer")
+        XCTAssertNil(try tokensRun("yes<pad>it is", "si", keepsSpecialTokens: true))
+
+        let chain = "<|channel>thought it<channel|>"
+        let length = tokenizer.encode(chain).count
+        XCTAssertNil(try tokensRun(chain + "yes", "it"), "a chain is not searched")
+        XCTAssertNil(try tokensRun(chain + "yes", "th"), "nor is the marker that opens it")
+        XCTAssertEqual(try tokensRun(chain + "yes it", "it"), length + 6)
+        XCTAssertEqual(try tokensRun(chain + "yes<pad>it", "si"), length + 5)
+    }
+
     // The effort opens the system turn with the thinking marker and leaves the generation prompt at the model's
     // turn, and a reply's thinking channel comes back apart from its answer.
     func testAReasoningEffortTurnsThinkingOnAndTheChannelComesBackApart() throws {

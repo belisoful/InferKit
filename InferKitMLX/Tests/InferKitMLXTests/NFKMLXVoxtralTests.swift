@@ -66,6 +66,32 @@ final class NFKMLXVoxtralTests: XCTestCase {
         }
     }
 
+    // The vocabulary holds no end token, so every run writes its limit.
+    func testAJobReportsTheTextAndDropsAConversationACancelledRunWrote() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(41)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tekken-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let characters = Array("abcdefghijklmnopqrstuvwxyz: .,")
+        let vocabulary: [[String: Any]] = characters.enumerated().map { rank, character in
+            ["rank": rank, "token_bytes": Data(String(character).utf8).base64EncodedString()]
+        }
+        let markers = ["<s>", "[INST]", "[BEGIN_AUDIO]", "[/INST]", "[TRANSCRIBE]"]
+        let special: [[String: Any]] = markers.enumerated().map { ["rank": $0 + 1, "token_str": $1] }
+        let json: [String: Any] = ["config": ["pattern": ".", "default_vocab_size": 40, "default_num_special_tokens": 10],
+                                   "vocab": vocabulary, "special_tokens": special]
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let backend = NFKMLXVoxtralBackend(net: tinyNet, tokenizer: try XCTUnwrap(NFKMLXTekkenTokenizer(tekkenURL: url)),
+                                           identifier: "voxtral-test")
+        let samples = (0 ..< 8000).map { (index: Int) -> Float in sinf(Float(index) * 0.05) * 0.3 }
+        let clip = NFKMLXWaveFile.data(samples: samples, sampleRate: 16000)
+        let opening: [String: Any] = [NFKInputAudio: clip, NFKInputPrompt: "en"]
+        let inputs: [String: Any] = [NFKInputAudio: clip, NFKInputPrompt: "fr"]
+        let parameters: [String: Any] = [NFKParameterMaxTokens: 8]
+        try NFKMLXReplyControlTestSupport.checkJob("voxtral", backend, inputs, parameters)
+        try NFKMLXReplyControlTestSupport.checkCancellation("voxtral", backend, opening: opening, inputs, parameters)
+    }
+
     func testAReplyReportsWhetherItEndedItsTurnOrReachedItsLimit() {
         let stopped = NFKMLXVoxtralBackend.outputs(text: "hi", promptTokens: 40, cached: 0, produced: 9, limit: 500)
         XCTAssertEqual(stopped[NFKOutputFinishReason] as? String, NFKFinishReasonStop)

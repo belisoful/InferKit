@@ -241,7 +241,7 @@ public final class NFKMLXSa2VAQwenNet: Module {
             gridT: grid.t, gridH: grid.h, gridW: grid.w, maxTokens: maximumTokens, endTokens: endTokens,
             layout: layout)
         let full = inputIds + tokens
-        guard full.contains(segmentationTokenId) else { return (tokens, ending, []) }
+        guard full.contains(segmentationTokenId), !NFKMLXRunScope.isCancelled else { return (tokens, ending, []) }
         let hidden = segmentationStates(inputIds: full, features: features, grid: grid)
         let segments = full.enumerated().filter { $0.element == segmentationTokenId }.map { hidden[0, $0.offset] }
         return (tokens, ending, segments)

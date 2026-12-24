@@ -105,55 +105,65 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        let job = submitInferenceJob(for: request)
-        let semaphore = DispatchSemaphore(value: 0)
-        job.completionHandler = { _ in semaphore.signal() }
-        semaphore.wait()
-        if let result = job.result { return result }
-        if let error = job.error { throw error }
-        throw NFKMLXError.noOutput
+        try NFKMLXErrorScope.run { try run(request) }
     }
 
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the text as it generates.
+    ///
+    /// @discussion Each partial result holds the text so far under `NFKOutputText`, and the progress is the
+    /// share of the token limit produced. The clip runs through the audio tower before the first token.
+    /// Cancelling the job ends generation at the next token and drops the conversation the run continued.
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try run(request, job: job)
+        }
+    }
+
+    private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         let holder = self.holder
         let stopToken = self.stopToken, windowSamples = self.windowSamples
         let language = (request.prompt?.isEmpty == false) ? request.prompt! : "en"
         let limit = Self.tokenLimit(for: request)
-        return NFKMLXRunScope.submit { [self] in
-            try NFKMLXContextRoom.requireLimit(limit, source: identifier)
-            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-            var matched = NFKMLXAudioRate.matched(samples, from: rate, to: 16000)
-            if matched.count < windowSamples { matched += [Float](repeating: 0, count: windowSamples - matched.count) }
-            else if matched.count > windowSamples { matched = Array(matched[0 ..< windowSamples]) }
-            let mel = NFKMLXMel.logMel(matched, sampleRate: 16000, nMels: holder.net.config.audioMels)
-            let audio = holder.net.audioEmbeddings(mel)
-            let audioCount = audio.dim(0)
+        try NFKMLXContextRoom.requireLimit(limit, source: identifier)
+        guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        var matched = NFKMLXAudioRate.matched(samples, from: rate, to: 16000)
+        if matched.count < windowSamples { matched += [Float](repeating: 0, count: windowSamples - matched.count) }
+        else if matched.count > windowSamples { matched = Array(matched[0 ..< windowSamples]) }
+        let mel = NFKMLXMel.logMel(matched, sampleRate: 16000, nMels: holder.net.config.audioMels)
+        let audio = holder.net.audioEmbeddings(mel)
+        let audioCount = audio.dim(0)
 
-            let tokenizer = holder.tokenizer
-            func special(_ name: String) -> Int { tokenizer.specialTokenId(name) ?? -1 }
-            var tokens = [tokenizer.bosTokenId, special("[INST]"), special("[BEGIN_AUDIO]")]
-            tokens += Array(repeating: holder.net.config.audioTokenId, count: audioCount)
-            tokens += [special("[/INST]")]
-            tokens += tokenizer.encode("lang:\(language)").map(\.intValue)
-            tokens += [special("[TRANSCRIBE]")]
+        let tokenizer = holder.tokenizer
+        func special(_ name: String) -> Int { tokenizer.specialTokenId(name) ?? -1 }
+        var tokens = [tokenizer.bosTokenId, special("[INST]"), special("[BEGIN_AUDIO]")]
+        tokens += Array(repeating: holder.net.config.audioTokenId, count: audioCount)
+        tokens += [special("[/INST]")]
+        tokens += tokenizer.encode("lang:\(language)").map(\.intValue)
+        tokens += [special("[TRANSCRIBE]")]
 
-            let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                                       request: request, limit: limit, stop: stopToken)
-            let text = tokenizer.decode(produced.map { NSNumber(value: $0) })
-            return NFKInferenceResult(outputs: Self.outputs(
-                text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
-        }
+        let decode: ([Int]) -> String = { ids in tokenizer.decode(ids.map { NSNumber(value: $0) }) }
+        let (produced, cached) = try generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
+                                              request: request, limit: limit, stop: stopToken,
+                                              onToken: NFKMLXLanguageBackend.tokenObserver(
+                                                  job, prompt: tokens, limit: limit, stops: nil, decode: decode))
+        let text = decode(produced)
+        return NFKInferenceResult(outputs: Self.outputs(
+            text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
     }
 
     /// Generation through the conversation the request names or its prompt continues, under the generation lock.
     private func generate(_ tokens: [Int], audio: MLXArray, digest: UInt64, request: NFKInferenceRequest, limit: Int,
-                          stop: Int) throws -> (produced: [Int], cached: Int) {
+                          stop: Int, onToken: ((Int) -> Bool)?) throws -> (produced: [Int], cached: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
+        try NFKMLXRunScope.verify()
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
         return try NFKMLXAudioConversation.run(decoder: decoder, tokens: tokens, audio: audio, audioToken: holder.net.config.audioTokenId,
                                                digest: digest, conversations: conversations, request: request,
-                                               limit: limit, stop: stop) {
+                                               limit: limit, stop: stop, onToken: onToken) {
             NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes)
         }
     }

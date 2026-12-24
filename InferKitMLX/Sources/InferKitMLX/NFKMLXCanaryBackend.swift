@@ -62,6 +62,11 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
         throw NFKMLXError.noOutput
     }
 
+    /// Runs the request as a job that reports its progress and can be cancelled.
+    ///
+    /// @discussion The progress is the share of the recording decoded. The job reports no partial text, since a
+    /// chunk's text is joined with the next one's where the two overlap. Cancelling the job ends the decode at
+    /// the next token.
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let holder = self.holder

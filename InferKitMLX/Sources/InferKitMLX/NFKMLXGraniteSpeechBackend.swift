@@ -228,54 +228,64 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        let job = submitInferenceJob(for: request)
-        let semaphore = DispatchSemaphore(value: 0)
-        job.completionHandler = { _ in semaphore.signal() }
-        semaphore.wait()
-        if let result = job.result { return result }
-        if let error = job.error { throw error }
-        throw NFKMLXError.noOutput
+        try NFKMLXErrorScope.run { try run(request) }
     }
 
+    /// The shortest time between two partial results a job reports.
+    var partialResultInterval: TimeInterval = 0.05
+
+    /// Runs the request as a job that reports the text as it generates.
+    ///
+    /// @discussion Each partial result holds the text so far under `NFKOutputText`, and the progress is the
+    /// share of the token limit produced. The clip runs through the audio tower before the first token.
+    /// Cancelling the job ends generation at the next token and drops the conversation the run continued.
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXGenerationJob.submit(partialResultInterval: partialResultInterval) { [self] job in
+            try run(request, job: job)
+        }
+    }
+
+    private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         let holder = self.holder
         let audioToken = self.audioToken, stopToken = self.stopToken
         let startOfRole = self.startOfRole, endOfRole = self.endOfRole
         let systemPrompt = Self.systemPrompt(on: Date())
         let instruction = Self.instruction(of: request)
         let limit = Self.tokenLimit(for: request)
-        return NFKMLXRunScope.submit { [self] in
-            try NFKMLXContextRoom.requireLimit(limit, source: identifier)
-            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-            let matched = NFKMLXAudioRate.matched(samples, from: rate, to: holder.features.sampleRate)
-            try NFKMLXAudioRate.require(matched, atLeast: holder.features.hop, sampleRate: holder.features.sampleRate)
-            let mel = holder.features(matched)
-            let features = mel.reshaped([1, mel.dim(0), mel.dim(1)])
-            let audio = holder.net.audioEmbeddings(features)
-            let audioCount = audio.dim(1)
+        try NFKMLXContextRoom.requireLimit(limit, source: identifier)
+        guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let matched = NFKMLXAudioRate.matched(samples, from: rate, to: holder.features.sampleRate)
+        try NFKMLXAudioRate.require(matched, atLeast: holder.features.hop, sampleRate: holder.features.sampleRate)
+        let mel = holder.features(matched)
+        let features = mel.reshaped([1, mel.dim(0), mel.dim(1)])
+        let audio = holder.net.audioEmbeddings(features)
+        let audioCount = audio.dim(1)
 
-            let tokens = Self.promptTokens(
-                system: systemPrompt, instruction: instruction, audioCount: audioCount, audioToken: audioToken,
-                startOfRole: startOfRole, endOfRole: endOfRole, endOfText: stopToken,
-                encode: { holder.tokenizer.encode($0).map(\.intValue) })
+        let tokens = Self.promptTokens(
+            system: systemPrompt, instruction: instruction, audioCount: audioCount, audioToken: audioToken,
+            startOfRole: startOfRole, endOfRole: endOfRole, endOfText: stopToken,
+            encode: { holder.tokenizer.encode($0).map(\.intValue) })
 
-            let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                                       request: request, limit: limit, stop: stopToken)
-            let text = holder.tokenizer.decode(produced.map { NSNumber(value: $0) })
-            return NFKInferenceResult(outputs: Self.outputs(
-                text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
-        }
+        let decode: ([Int]) -> String = { ids in holder.tokenizer.decode(ids.map { NSNumber(value: $0) }) }
+        let (produced, cached) = try generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
+                                              request: request, limit: limit, stop: stopToken,
+                                              onToken: NFKMLXLanguageBackend.tokenObserver(
+                                                  job, prompt: tokens, limit: limit, stops: nil, decode: decode))
+        let text = decode(produced)
+        return NFKInferenceResult(outputs: Self.outputs(
+            text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
     }
 
     /// Generation through the conversation the request names or its prompt continues, under the generation lock.
     private func generate(_ tokens: [Int], audio: MLXArray, digest: UInt64, request: NFKInferenceRequest, limit: Int,
-                          stop: Int) throws -> (produced: [Int], cached: Int) {
+                          stop: Int, onToken: ((Int) -> Bool)?) throws -> (produced: [Int], cached: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
+        try NFKMLXRunScope.verify()
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
         return try NFKMLXAudioConversation.run(decoder: decoder, tokens: tokens, audio: audio, audioToken: audioToken,
                                                digest: digest, conversations: conversations, request: request,
-                                               limit: limit, stop: stop) {
+                                               limit: limit, stop: stop, onToken: onToken) {
             NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes)
         }
     }

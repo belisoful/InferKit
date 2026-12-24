@@ -317,6 +317,7 @@ public final class NFKMLXCanaryNet: Module {
             if best == configuration.eos { break }
             generated.append(best)
             ids.append(Int32(best))
+            guard NFKMLXRunScope.continues(after: generated.count, of: bound) else { break }
         }
         return generated
     }
@@ -339,12 +340,18 @@ public final class NFKMLXCanaryNet: Module {
         let rate = configuration.sampleRate
         let windows = NFKMLXCanaryChunking.windows(totalSamples: samples.count, sampleRate: rate,
                                                    minimumSamples: configuration.encoderConfiguration.hopSamples)
-        return windows.map { window in
+        return windows.enumerated().map { hour, window in
             let chunks = NFKMLXCanaryChunking.chunks(totalSamples: window.count, sampleRate: rate)
-            let hypotheses = chunks.map { chunk -> [Int] in
+            let hypotheses = chunks.enumerated().map { index, chunk -> [Int] in
+                guard !NFKMLXRunScope.isCancelled else { return [] }
                 let start = window.lowerBound + chunk.lowerBound
-                return recognize(Array(samples[start ..< start + chunk.count]), prompt: prompt)
+                return NFKMLXRunScope.part(hour, of: windows.count) {
+                    NFKMLXRunScope.part(index, of: chunks.count) {
+                        recognize(Array(samples[start ..< start + chunk.count]), prompt: prompt)
+                    }
+                }
             }
+            guard !NFKMLXRunScope.isCancelled else { return [] }
             return NFKMLXCanaryChunking.merged(hypotheses, subsamplingFactor: configuration.subsamplingFactor)
         }
     }

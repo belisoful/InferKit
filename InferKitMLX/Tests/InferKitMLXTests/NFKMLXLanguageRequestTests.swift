@@ -219,6 +219,65 @@ final class NFKMLXLanguageRequestTests: XCTestCase {
         }
     }
 
+    // MARK: Jobs
+
+    // The language, decoder, and Phi-4 backends hold on to the positions a cancelled run wrote, and the others drop them.
+    func testAJobReportsTheReplyAndACancelledOneLeavesTheConversationAnswering() throws {
+        try requireMLXRuntime()
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer(size: 512)
+        let keeping: Set<String> = ["language", "decoder", "phi"]
+        let opening: [String: Any] = [NFKInputPrompt: "Hi"]
+        let inputs: [String: Any] = [NFKInputPrompt: "Hi there"]
+        for (name, backend) in try backends(tokenizer) {
+            let parameters = try NFKMLXReplyControlTestSupport.steadyRun(name, backend, inputs)
+            try NFKMLXReplyControlTestSupport.checkJob(name, backend, inputs, parameters)
+            let continues = backend.supportedParameterKeys?.contains(NFKParameterConversationKey) == true
+            try NFKMLXReplyControlTestSupport.checkCancellation(name, backend, opening: continues ? opening : nil, inputs,
+                                                                parameters, keepsConversation: keeping.contains(name))
+        }
+    }
+
+    // The scripted decoder writes one token a forward and never ends its reply, so the forwards are the tokens a
+    // run took.
+    func testACancelledJobRunsNoFurtherForwardAndOneCancelledBeforeItStartsRunsNone() throws {
+        try requireMLXRuntime()
+        let size = 16
+        let tokenizer = try NFKMLXReplyControlTestSupport.numberedTokenizer(size: size)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NFKMLXJob-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let gemma = try NFKMLXGemmaConversationTests.tokenizer(["<pad>": 0, "<eos>": 1, "<bos>": 2], in: directory)
+        let forwards = NFKMLXReportCounter()
+        let logits: (MLXArray) -> MLXArray = { input in
+            forwards.increment()
+            let row = (0 ..< 32).map { (id: Int) -> Float in id == 7 ? 1 : 0 }
+            return broadcast(MLXArray(row).reshaped([1, 1, 32]), to: [1, input.dim(1), 32])
+        }
+        let scripted: [(name: String, backend: NFKInferenceBackend)] = [
+            ("granite", NFKMLXGraniteBackend(logits: logits, tokenizer: tokenizer, identifier: "granite")),
+            ("nemotron", NFKMLXNemotronBackend(logits: logits, tokenizer: tokenizer, identifier: "nemotron")),
+            ("mamba", NFKMLXMambaBackend(logits: logits, tokenizer: try NFKMLXRecurrentConversationTests.mistralTokenizer(),
+                                         identifier: "mamba")),
+            ("gemma", NFKMLXGemmaBackend(logits: logits, tokenizer: gemma, identifier: "gemma")),
+        ]
+        let parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 50]
+        for (name, backend) in scripted {
+            let start = forwards.value
+            let reports = NFKMLXReportCounter()
+            let job = try NFKMLXReplyControlTestSupport.submitted(name, backend, [NFKInputPrompt: "hello"], parameters) { job in
+                if reports.increment() == 3 { job.cancel() }
+            }
+            XCTAssertEqual(job.status, .cancelled, name)
+            XCTAssertEqual(forwards.value - start, 3, "\(name) ends at the token that saw the cancel")
+
+            let before = forwards.value
+            let unstarted = try NFKMLXReplyControlTestSupport.submitted(name, backend, [NFKInputPrompt: "hello"], parameters,
+                                                                        cancelled: true) { _ in XCTFail("\(name) reports") }
+            XCTAssertEqual(unstarted.status, .cancelled, name)
+            XCTAssertEqual(forwards.value, before, "\(name) runs nothing")
+        }
+    }
+
     // MARK: The repetition penalty
 
     func testARepetitionPenaltyOfOneSamplesAsNoneAndOthersAreRefusedByName() throws {

@@ -533,6 +533,17 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try compute(request) }
     }
 
+    /// Runs the request as a job that reports its progress and can be cancelled.
+    ///
+    /// @discussion The job reports no partial text: a second pass over the finished answer reads the states its
+    /// mask comes from, so the answer and the mask arrive together in the result. The progress is the share of
+    /// the token limit produced. Cancelling the job ends generation at the next token and runs neither that
+    /// pass nor the mask decoder. Introduced in InferKit 0.4.0.
+    @objc(submitInferenceJobForRequest:)
+    public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
+    }
+
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedConfiguration("Sa2VA needs an NFKInputImage")

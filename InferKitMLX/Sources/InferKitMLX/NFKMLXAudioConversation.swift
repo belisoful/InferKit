@@ -19,11 +19,13 @@ enum NFKMLXAudioConversation {
     /// place in the clip, so a prompt about the same clip continues past it and one about another clip
     /// continues nothing past its first position. The cache rolls back to what it shares with that key; the rest
     /// of the prompt prefills with the clip's frames from the first position it holds, and each new token then
-    /// runs alone. A run that fails discards the conversation. Runs under the backend's generation lock. Answers
-    /// the tokens produced and how many prompt positions the cache already held.
+    /// runs alone. `onToken` sees each token, and answering false ends the run. A run that fails or is
+    /// cancelled discards the conversation. Runs under the backend's generation lock. Answers the
+    /// tokens produced and how many prompt positions the cache already held.
     static func run(decoder: NFKMLXGraniteTextNet, tokens: [Int], audio: MLXArray, audioToken: Int, digest: UInt64,
                     conversations: NFKMLXConversationKeeper<NFKMLXPromptCache>, request: NFKInferenceRequest,
-                    limit: Int, stop: Int, afforded: () -> Int) throws -> (produced: [Int], cached: Int) {
+                    limit: Int, stop: Int, onToken: ((Int) -> Bool)? = nil,
+                    afforded: () -> Int) throws -> (produced: [Int], cached: Int) {
         let key = try NFKMLXVisionChat.mediaKey(inputIds: tokens, isMedia: { $0 == audioToken },
                                                 media: [(digest, tokens.filter { $0 == audioToken }.count)])
         let layerCount = decoder.config.layerCount
@@ -54,13 +56,14 @@ enum NFKMLXAudioConversation {
             if let failure = NFKMLXErrorScope.failure { throw failure }
             if next == stop { break }
             produced.append(next)
+            if let onToken, !onToken(next) { break }
             guard step + 1 < limit else { break }
             hidden = decoder.hiddenStates(
                 fromEmbeddings: decoder.tokenEmbeddings(MLXArray([Int32(next)]).reshaped([1, 1])), cache: state.cache)
             state.record([next])
         }
         if let failure = NFKMLXErrorScope.failure { throw failure }
-        failed = false
+        failed = NFKMLXRunScope.isCancelled
         return (produced, start)
     }
 }

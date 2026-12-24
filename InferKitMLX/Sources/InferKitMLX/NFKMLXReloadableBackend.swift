@@ -256,7 +256,13 @@ public final class NFKMLXReloadableBackend: NSObject, NFKInferenceBackend {
                 } else if inner.status != .cancelled {
                     job.finish(withError: inner.error ?? NFKMLXError.noOutput as NSError)
                 }
+                // The handler holds `inner`, whose own handlers hold `job`.
+                job.cancellationHandler = nil
                 lifecycle.end()
+            }
+            // A cancel that arrives before the handler is set reaches no one.
+            if job.status == .cancelled {
+                inner.cancel()
             }
         }
         return job

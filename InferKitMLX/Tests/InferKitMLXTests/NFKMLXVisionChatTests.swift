@@ -351,6 +351,20 @@ final class NFKMLXVisionChatTests: XCTestCase {
         }
     }
 
+    func testAJobAboutAnImageReportsTheReplyAndDropsAConversationACancelledRunWrote() throws {
+        try requireMLXRuntime()
+        for (label, backend, size) in try pixtralAndSmolVLM() {
+            let picture = image(width: size, height: size, seed: 1)
+            let turn = [user("Describe it.", images: 1)]
+            let next = turn + [["role": "assistant", "content": "A field."], user("More detail.")]
+            let opening: [String: Any] = [NFKInputImage: picture, NFKInputMessages: turn]
+            let inputs: [String: Any] = [NFKInputImage: picture, NFKInputMessages: next]
+            let parameters = try NFKMLXReplyControlTestSupport.steadyRun(label, backend, inputs)
+            try NFKMLXReplyControlTestSupport.checkJob(label, backend, inputs, parameters)
+            try NFKMLXReplyControlTestSupport.checkCancellation(label, backend, opening: opening, inputs, parameters)
+        }
+    }
+
     func testPixtralAndSmolVLMContinueAConversation() throws {
         try requireMLXRuntime()
         for (label, backend, size) in try pixtralAndSmolVLM() {

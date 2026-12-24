@@ -82,6 +82,9 @@ public struct NFKMLXSeq2SeqDecoding: Sendable {
 
 /// Runs greedy or beam-search generation.
 ///
+/// @discussion Inside a backend's job each step reports its share of `maxTokens` as the job's progress, and a
+/// cancelled job ends the decode at the next step.
+///
 /// Introduced in InferKit 0.4.0.
 public enum NFKMLXSeq2SeqDecoder {
 
@@ -151,6 +154,7 @@ public enum NFKMLXSeq2SeqDecoder {
             let next = scores.argMax(axis: -1).item(Int.self)
             if decoding.endTokens.contains(next) { break }
             sequence.append(next)
+            guard NFKMLXRunScope.continues(after: step + 1, of: decoding.maxTokens) else { break }
         }
         return Array(sequence.dropFirst())
     }
@@ -248,6 +252,7 @@ public enum NFKMLXSeq2SeqDecoder {
             if isDone(bestOpenSum: nextScores.max() ?? -Float.infinity, generatedLength: step + 1) {
                 break
             }
+            guard NFKMLXRunScope.continues(after: step + 1, of: decoding.maxTokens) else { break }
             sequences = nextSequences
             beamScores = nextScores
             logits = try next(MLXArray(nextRows), MLXArray(nextTokens).reshaped([beams, 1]))

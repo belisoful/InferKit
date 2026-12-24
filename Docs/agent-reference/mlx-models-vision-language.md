@@ -204,7 +204,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   the request samples (these downloads carry no `generation_config.json`, so the release's sampling would differ
   between a 2B and an 8B directory); the default reply is 128 tokens. `NFKParameterRepetitionPenalty` and
   `NFKParameterStopSequences` apply as on the language backends (`mlx-models-language.md`); the penalty's prompt
-  tokens hold the image placeholders, which the reply never writes.
+  tokens hold the image placeholders, which the reply never writes. A submitted job reports the reply through
+  `partialResult` and ends at the next token once cancelled, and its conversation is dropped.
 - Tools (2026-12-09): a release whose template shows a tool-call syntax (`NFKMLXToolCallFormat.detected`) calls
   tools; of the three, only Qwen3-VL's does (Hermes `<tool_call>` calls, `<tool_response>` answers in a user turn).
   Pixtral calls tools through a built-in template (the next item). SmolVLM2's template writes no tool syntax, so its
@@ -320,7 +321,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   bare `[2048,1024]` matmul parameter; the BART subtree drops its `language_model.model.` prefix and
   routes through `NFKMLXSeq2SeqNet.moduleKey` (which drops the tied embed/head copies). Nested
   `blocks: [[NFKFlorence2VisionBlock]]` gives the `blocks.N.M` keys (the Gemma3nVision pattern).
-- **Consumer surface** (`NFKMLXFlorence2Backend`): `NFKInputImage` + a task token under `NFKInputPrompt`
+- **Consumer surface** (`NFKMLXFlorence2Backend`; a submitted job reports progress without partial text and ends at
+  the next beam-search step once cancelled): `NFKInputImage` + a task token under `NFKInputPrompt`
   → `NFKOutputText`, plus `NFKOutputDetections` for the localization tasks (`<OD>`,
   `<DENSE_REGION_CAPTION>`, `<REGION_PROPOSAL>`, grounding) and for `<OCR_WITH_REGION>`, whose text and
   eight-value quadrilaterals (`parseRegionText`) become labeled `NFKDetection`s with their corners read
@@ -414,7 +416,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   configuration:hasShared:)`, which strips the `decoder.model.` prefix, maps the first
   `embed_tokens.weight` to `shared` (the checkpoint carries no `shared`), and drops the tied output
   projection. The ViT loads into the `vision` child, the decoder into the `language` child.
-- **Consumer surface** (`NFKMLXTrOCRBackend`): `NFKInputImage` → `NFKOutputText`. The processor
+- **Consumer surface** (`NFKMLXTrOCRBackend`): `NFKInputImage` → `NFKOutputText`. A submitted job reports progress
+  without partial text and ends at the next decode step once cancelled. The processor
   resizes with PIL's own filter (`NFKMLXPILResample`, the one `preprocessor_config.json` names:
   bilinear, or bicubic at a = −0.5) and scales to `[-1, 1]` (mean 0.5, std 0.5, the reference
   `ViTImageProcessor`); its pixels equal the reference's exactly (max abs difference 0.0 on every
@@ -534,7 +537,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   release: .sam2)`.
 - **Consumer surface** (`NFKMLXSa2VABackend`): `NFKInputImage` + a referring prompt under `NFKInputPrompt`
   → the answer under `NFKOutputText`, and the first object's mask under `NFKOutputMask` when the decoder
-  emits `[SEG]`. The processor tiles the image the InternVL way (up to 12 448-tiles plus a thumbnail),
+  emits `[SEG]`. A submitted job reports progress without partial text, since a second pass over the finished answer
+  gives the mask, and a cancelled one runs neither that pass nor the mask decoder. The processor tiles the image the InternVL way (up to 12 448-tiles plus a thumbnail),
   builds the 1024-square grounding image, and reads the release's own tokenizer. The instruction
   follows the template `config.json` names (`NFKMLXSa2VATemplate`: `phi3_chat`, `qwen_chat`,
   `internlm2_chat`, `vicuna`). Generation stops at the tokenizer's end token or when the decoded text

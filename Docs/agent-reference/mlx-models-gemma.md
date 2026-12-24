@@ -254,6 +254,7 @@ quarter of the floor.
     cross span.
   - Generation starts the decoder at `<bos>` (the decoder's `bos_token_id`, its `decoder_start_token_id`) and
     stops at `<eos>`; the decoder cache is the Gemma 3 hybrid cache and takes the cache-quantization keys.
+  A submitted job reports the reply through `partialResult` and ends at the next token once cancelled.
   The backend reads `NFKInputPrompt`, and `NFKInputImage` / `NFKInputImages` on a release with a tower (each
   image at a `<start_of_image>`, or before the text, expanded as the processor expands it). The releases ship no
   chat template. Measured at float32 against the reference (`run_reference.py t5gemma2`, the 270M-270M):
@@ -653,7 +654,9 @@ quarter of the floor.
   agrees with it to 0.99999999999959. Bars 0.9999999999, a decade under the decoder's measured 0.9999999999994. The tokenizer is `NFKMLXGemmaTokenizer` (the core
   reader cannot produce Gemma's byte-fallback BPE), which gained `decode` and `id(forToken:)`; a raw
   prompt encodes after `<bos>`, and a message list builds Gemma's `<start_of_turn>role\n…<end_of_turn>`
-  turns from the special-token IDS rather than encoding the markers as text. Generation is greedy at
+  turns from the special-token IDS rather than encoding the markers as text. A submitted job reports the reply
+  through `partialResult` and ends at the next token once cancelled, on the multimodal backend too, whose partial
+  answer leaves out the special tokens as its finished one does (`partialReply`). Generation is greedy at
   temperature 0, else temperature-sampled. A raw prompt and a conversation stop on one set: `<eos>`,
   `<end_of_turn>`, Gemma 4's `<turn|>` and `<|tool_response>`, and every id the generation config lists
   (Gemma 4's lists 1, 106, and 50), as the reference's `generate` stops whatever the prompt. Measured end to end
