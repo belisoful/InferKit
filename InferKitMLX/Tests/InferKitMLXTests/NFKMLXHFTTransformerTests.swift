@@ -163,6 +163,30 @@ final class NFKMLXHFTTransformerTests: XCTestCase {
 
     // MARK: Backend
 
+    // At thresholds of 0 a random network's activations all count, so the clip has notes. The backend
+    // returns the network's own transcription under the request's options.
+    func testTheBackendReturnsTheNetworksNotesUnderTheRequestsOptions() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXHFTTransformerConfiguration(hidden: 16, heads: 2, feedForward: 32, layers: 2, cnnChannels: 1)
+        let net = NFKMLXHFTTransformer.makeNet(configuration)
+        let samples = (0 ..< 8000).map { 0.2 * sinf(2 * .pi * 261.63 * Float($0) / 16000) }
+        let wave = NFKMLXWaveFile.data(samples: samples, sampleRate: 16000)
+        let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave],
+                                          parameters: [NFKMLXTranscriptionParameterKey.onsetThreshold: 0,
+                                                       NFKMLXTranscriptionParameterKey.frameThreshold: 0,
+                                                       NFKMLXTranscriptionParameterKey.tempo: 90,
+                                                       NFKMLXTranscriptionParameterKey.program: 7])
+        let backend = NFKMLXHFTTransformerBackend(net: net, identifier: "hft-test")
+        let sequence = try XCTUnwrap(try backend.runInference(for: request).midi)
+
+        let options = NFKMLXHFTTransformerOptions(onsetThreshold: 0, multiPitchThreshold: 0, tempoBPM: 90, program: 7)
+        let clip = try XCTUnwrap(NFKMLXWaveFile.read(wave))
+        let expected = net.transcribe(clip.samples, sampleRate: 16000, options: options)
+        XCTAssertGreaterThan(sequence.notes.count, 0)
+        XCTAssertEqual(sequence.notes.count, expected.notes.count)
+        XCTAssertEqual(sequence.standardMIDIFileData(), expected.standardMIDIFileData())
+    }
+
     func testTheBackendReturnsAMIDISequence() throws {
         try requireMLXRuntime()
         let backend = try NFKMLXHFTTransformer.backend(weightsURL: nil)

@@ -39,21 +39,50 @@ public final class NFKMLXLTX2ParameterKey: NSObject {
 
 extension NFKMLXLTX2Generator {
 
-    /// The request inputs the backend reads.
-    static let backendInputKeys: Set<String> = [NFKInputPrompt, NFKInputNegativePrompt, NFKInputImage]
+    /// Whether the DFR recipe runs on the loaded release: LTX-2.5's distilled transformer with its spatial
+    /// upsampler.
+    var takesDFR: Bool { variant == .ltx25 && hasSpatialUpsampler }
 
-    /// The request parameters the backend reads.
-    static let backendParameterKeys: Set<String> = Set([
-        NFKParameterFrameCount, NFKParameterWidth, NFKParameterHeight, NFKParameterFramesPerSecond,
-        NFKParameterSeed, NFKParameterSteps, NFKParameterGuidanceScale, NFKMLXLTX2ParameterKey.audioGuidanceScale,
-        NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale, NFKMLXLTX2ParameterKey.modalityGuidanceScale,
-        NFKMLXLTX2ParameterKey.guidanceRescale, NFKMLXLTX2ParameterKey.promptEnhancement,
-        NFKMLXLTX2ParameterKey.sampler,
-    ]).union(decodePathParameterKeys).union(dfrParameterKeys)
+    /// The request inputs the backend reads: the first frame only where the release runs DFR.
+    var backendInputKeys: Set<String> {
+        Set([NFKInputPrompt, NFKInputNegativePrompt]).union(takesDFR ? [NFKInputImage] : [])
+    }
+
+    /// The request parameters the backend reads: the step count only where the generator holds no
+    /// ``sigmas``, and each optional path's keys only where the release holds the path's components.
+    var backendParameterKeys: Set<String> {
+        var keys: Set<String> = [
+            NFKParameterFrameCount, NFKParameterWidth, NFKParameterHeight, NFKParameterFramesPerSecond,
+            NFKParameterSeed, NFKParameterGuidanceScale, NFKMLXLTX2ParameterKey.audioGuidanceScale,
+            NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale, NFKMLXLTX2ParameterKey.modalityGuidanceScale,
+            NFKMLXLTX2ParameterKey.guidanceRescale, NFKMLXLTX2ParameterKey.sampler,
+        ]
+        if sigmas == nil { keys.insert(NFKParameterSteps) }
+        if hasDiffusionDecoder { keys.insert(NFKMLXLTX2ParameterKey.diffusionDecode) }
+        if hasSpatialUpsampler { keys.insert(NFKMLXLTX2ParameterKey.twoStageRefinement) }
+        if hasTemporalUpsampler { keys.insert(NFKMLXLTX2ParameterKey.temporalUpsampling) }
+        if canEnhancePrompts { keys.insert(NFKMLXLTX2ParameterKey.promptEnhancement) }
+        return takesDFR ? keys.union(Self.dfrParameterKeys) : keys
+    }
+
+    /// Refuses a request that asks for DFR, or gives the first frame DFR opens on, where the release does not
+    /// run it. A switch whose component the release lacks is refused by the clip itself.
+    func verifyDFR(_ request: NFKInferenceRequest) throws {
+        guard variant != .ltx25 else { return }
+        if request.input(forKey: NFKInputImage) != nil {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(modelName) takes no \(NFKInputImage); LTX-2.5's DFR recipe is what opens on a first frame")
+        }
+        if NFKMLXGenerationBackend.number(request, NFKMLXLTX2ParameterKey.dfr)?.boolValue == true {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(modelName) takes no \(NFKMLXLTX2ParameterKey.dfr); DFR runs on \(NFKMLXLTX2Variant.ltx25.modelName)")
+        }
+    }
 
     /// The generator behind the InferKit contract.
     ///
-    /// @discussion The backend reads `NFKInputPrompt` (required) and `NFKInputNegativePrompt`, and returns an
+    /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, and, on a release that
+    /// runs DFR, `NFKInputImage` (the still a DFR clip opens on), and returns an
     /// `NFKVideoAsset` (a QuickTime movie in the temporary directory whose audio track is the generated
     /// soundtrack) under `NFKOutputVideo` and the soundtrack alone as an `NFKAudioAsset` (a stereo WAV at
     /// ``audioSampleRate``) under `NFKOutputAudio`. Parameters: `NFKParameterFrameCount` (the duration head's
@@ -61,14 +90,17 @@ extension NFKMLXLTX2Generator {
     /// `NFKParameterWidth` (768), `NFKParameterHeight` (512), `NFKParameterFramesPerSecond` (the generator's
     /// ``frameRate``), `NFKParameterSeed` (0), `NFKParameterSteps` and `NFKParameterGuidanceScale` (the
     /// generator's ``steps`` and ``guidance``), the ``NFKMLXLTX2ParameterKey`` scales, and
-    /// ``NFKMLXLTX2ParameterKey/sampler`` (the generator's ``sampler``). A request's values
-    /// apply to that request only. The job reports progress after each denoising step. Introduced in
+    /// ``NFKMLXLTX2ParameterKey/sampler`` (the generator's ``sampler``). The backend declares what the loaded
+    /// release reads: a switch only where the release holds its component, and `NFKParameterSteps` only where
+    /// the generator holds no ``sigmas`` when the backend is made, which a distilled release does. A request's
+    /// values apply to that request only. The job reports progress after each denoising step. Introduced in
     /// InferKit 0.4.0.
     @objc(inferenceBackend)
     public func inferenceBackend() -> any NFKInferenceBackend {
-        NFKMLXGenerationBackend(identifier: modelName, inputKeys: Self.backendInputKeys,
-                                parameterKeys: Self.backendParameterKeys,
-                                outputKeys: [NFKOutputVideo, NFKOutputAudio]) { [self] request, job in
+        let declared = backendParameterKeys
+        return NFKMLXGenerationBackend(identifier: modelName, inputKeys: backendInputKeys, parameterKeys: declared,
+                                       outputKeys: [NFKOutputVideo, NFKOutputAudio]) { [self] request, job in
+            try verifyDFR(request)
             let prompt = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
             let negative = NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt)
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
@@ -85,7 +117,9 @@ extension NFKMLXLTX2Generator {
                 sampler = chosen
             }
             enhancesPrompts = parameter(NFKMLXLTX2ParameterKey.promptEnhancement)?.boolValue ?? enhancesPrompts
-            steps = parameter(NFKParameterSteps)?.intValue ?? steps
+            if declared.contains(NFKParameterSteps) {
+                steps = parameter(NFKParameterSteps)?.intValue ?? steps
+            }
             guidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? guidance
             audioGuidance = parameter(NFKMLXLTX2ParameterKey.audioGuidanceScale)?.floatValue ?? audioGuidance
             spatioTemporalGuidance = parameter(NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale)?.floatValue
@@ -99,6 +133,7 @@ extension NFKMLXLTX2Generator {
             defer { restoreDFR() }
             let restoreImage = try applyingDFRImage(request)
             defer { restoreImage() }
+            try decodePaths.verifyAvailable()
             job.reportProgress(0)
             let total = reportedSteps
             let (video, audio) = try clip(forPrompt: prompt, negativePrompt: negative,

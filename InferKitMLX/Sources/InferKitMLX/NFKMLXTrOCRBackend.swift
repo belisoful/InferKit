@@ -51,15 +51,11 @@ public enum NFKMLXTrOCRProcessor {
 
     /// The `[1, side, side, 3]` NHWC pixel tensor: the image's 8-bit RGB resampled to `side` exactly as
     /// PIL resamples it (bilinear for the ViT releases, bicubic for the DeiT ones), then scaled to
-    /// `[-1, 1]` (mean 0.5, std 0.5), matching the reference `ViTImageProcessor` / `DeiTImageProcessor`.
+    /// `[-1, 1]` (mean 0.5, std 0.5), matching the reference `ViTImageProcessor` / `DeiTImageProcessor`. A
+    /// transparent pixel keeps its stored color, as `convert("RGB")` keeps it.
     public static func pixelValues(_ image: Any, side: Int = 384, bicubic: Bool = false) throws -> MLXArray {
-        let (rgba, width, height) = try NFKMLXImageBridge.rgbaBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
-        var rgb = [UInt8](repeating: 0, count: width * height * 3)
-        for pixel in 0 ..< width * height {
-            rgb[pixel * 3] = rgba[pixel * 4]
-            rgb[pixel * 3 + 1] = rgba[pixel * 4 + 1]
-            rgb[pixel * 3 + 2] = rgba[pixel * 4 + 2]
-        }
+        let (rgb, width, height) = try NFKMLXImageBridge.rgbBytes(from: image, opaque: .stored,
+                                                                  colorSpace: CGColorSpaceCreateDeviceRGB())
         let resized = NFKMLXPILResample.resampled(rgb, width: width, height: height, toWidth: side, toHeight: side,
                                                   filter: bicubic ? .bicubic : .bilinear)
         let pixels = MLXArray(resized.map { Float($0) / 255 }).reshaped([1, side, side, 3])
@@ -186,6 +182,10 @@ public final class NFKMLXTrOCRBackend: NSObject, NFKInferenceBackend {
     public var backendIdentifier: String { NFKMLXTrOCR.modelName }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedConfiguration("TrOCR needs an NFKInputImage")
         }

@@ -223,9 +223,19 @@ public enum NFKMLXWanDancerMusic {
 
     /// `Σ a[i]·b[i]`, summed left to right in double precision and stored as float32.
     static func dotProduct(_ a: [Double], _ b: [Double]) -> Double {
+        let count = Swift.min(a.count, b.count)
         var sum = 0.0
-        for (x, y) in zip(a, b) {
-            sum += x * y
+        a.withUnsafeBufferPointer { x in
+            b.withUnsafeBufferPointer { y in
+                guard let x = x.baseAddress, let y = y.baseAddress else {
+                    return
+                }
+                var i = 0
+                while i < count {
+                    sum += x[i] * y[i]
+                    i += 1
+                }
+            }
         }
         return Double(Float(sum))
     }
@@ -760,23 +770,37 @@ enum NFKMLXRealFFT {
                 imaginary.swapAt(i, j)
             }
         }
-        var length = 2
         let sign = inverse ? 1.0 : -1.0
-        while length <= n {
-            let angle = sign * 2 * Double.pi / Double(length)
-            for start in stride(from: 0, to: n, by: length) {
-                for k in 0 ..< length / 2 {
-                    let wr = cos(angle * Double(k)), wi = sin(angle * Double(k))
-                    let a = start + k, b = a + length / 2
-                    let tr = real[b] * wr - imaginary[b] * wi
-                    let ti = real[b] * wi + imaginary[b] * wr
-                    real[b] = real[a] - tr
-                    imaginary[b] = imaginary[a] - ti
-                    real[a] += tr
-                    imaginary[a] += ti
+        // Unchecked pointers, and each twiddle computed once for its whole stage: the pairs of a stage are
+        // disjoint, so their order leaves every value as it is.
+        real.withUnsafeMutableBufferPointer { realBuffer in
+            imaginary.withUnsafeMutableBufferPointer { imaginaryBuffer in
+                guard let re = realBuffer.baseAddress, let im = imaginaryBuffer.baseAddress else {
+                    return
+                }
+                var length = 2
+                while length <= n {
+                    let angle = sign * 2 * Double.pi / Double(length)
+                    let half = length / 2
+                    var k = 0
+                    while k < half {
+                        let wr = cos(angle * Double(k)), wi = sin(angle * Double(k))
+                        var a = k
+                        while a < n {
+                            let b = a + half
+                            let tr = re[b] * wr - im[b] * wi
+                            let ti = re[b] * wi + im[b] * wr
+                            re[b] = re[a] - tr
+                            im[b] = im[a] - ti
+                            re[a] += tr
+                            im[a] += ti
+                            a += length
+                        }
+                        k += 1
+                    }
+                    length *= 2
                 }
             }
-            length *= 2
         }
         return (real, imaginary)
     }

@@ -87,9 +87,7 @@ extension NFKMLXSigLIP2 {
         }
         let holder = self.holder
         return NFKMLXEmbeddingProbeBackend(probe: probe, identifier: "siglip2-probe", labels: labels) { value in
-            guard let image = try? NFKMLXImageBridge.cgImage(fromValue: value) else {
-                throw NFKMLXError.unsupportedInput
-            }
+            let image = try NFKMLXImageBridge.cgImage(fromValue: value)
             let pixels = try NFKMLXSigLIP2.pixelValues(from: image,
                                                        imageSize: holder.net.configuration.vision.imageSize)
             return holder.net.imageEmbedding(pixels)

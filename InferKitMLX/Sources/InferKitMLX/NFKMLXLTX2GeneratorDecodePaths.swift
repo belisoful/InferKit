@@ -205,12 +205,6 @@ extension NFKMLXLTX2Generator {
         return upsamplesTemporally ? 2 * frameRate : frameRate
     }
 
-    /// The parameters ``inferenceBackend()`` reads for the decode-side paths.
-    static let decodePathParameterKeys: Set<String> = [
-        NFKMLXLTX2ParameterKey.diffusionDecode, NFKMLXLTX2ParameterKey.twoStageRefinement,
-        NFKMLXLTX2ParameterKey.temporalUpsampling,
-    ]
-
     /// Applies a request's decode-path switches and returns the closure that restores the generator's.
     func applyingDecodePathParameters(_ parameter: (String) -> NSNumber?) -> () -> Void {
         let saved = (decodesWithDiffusionDecoder, refinesUpsampled, upsamplesTemporally)

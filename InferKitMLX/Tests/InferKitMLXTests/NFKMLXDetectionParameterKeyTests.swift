@@ -46,7 +46,8 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
 
     private func detections(_ backend: any NFKInferenceBackend, _ parameters: [String: Any]) throws -> [NFKDetection] {
         let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.plate()], parameters: parameters)
-        return try XCTUnwrap(try backend.runInference(for: request).output(forKey: NFKOutputDetections) as? [NFKDetection])
+        let result = try backend.runInference(for: request)
+        return try XCTUnwrap(result.output(forKey: NFKOutputDetections) as? [NFKDetection])
     }
 
     /// Nothing passes a threshold above 1, and a threshold at the median score of what passes 0 keeps the
@@ -63,6 +64,40 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
                       file: file, line: line)
         XCTAssertEqual(try detections(backend, [Self.confidence: 1.01]).count, 0, backend.backendIdentifier,
                        file: file, line: line)
+    }
+
+    // MARK: What a threshold may be
+
+    func testAThresholdIsAFiniteNumberOrTheDefault() throws {
+        func read(_ parameters: [String: Any]) throws -> Float {
+            try NFKMLXDetectionParameterKey.finiteThreshold(NFKInferenceRequest(inputs: [:], parameters: parameters),
+                                                            Self.confidence, default: 0.3)
+        }
+        XCTAssertEqual(try read([:]), 0.3)
+        XCTAssertEqual(try read([Self.confidence: 0.75]), 0.75)
+        XCTAssertEqual(try read([Self.confidence: 1.5]), 1.5, "a finite number is taken as given")
+        let refused: [Any] = [Double.nan, Double.infinity, -Double.infinity, "0.5"]
+        for value in refused {
+            XCTAssertThrowsError(try read([Self.confidence: value]), "\(value)") { error in
+                XCTAssertTrue(error.localizedDescription.contains(Self.confidence), error.localizedDescription)
+            }
+        }
+    }
+
+    func testTheDetectorsRefuseAThresholdThatIsNoNumber() throws {
+        try requireMLXRuntime()
+        let backends: [any NFKInferenceBackend] = [
+            try NFKMLXYOLO.backend(weightsURL: nil, labels: nil), try NFKMLXRetinaFace.backend(weightsURL: nil),
+            try NFKMLXRTDetr.backend(variant: .r18vd, weightsURL: nil, labels: nil),
+            try NFKMLXRFDetr.backend(variant: .nano, weightsURL: nil, labels: nil),
+            try NFKMLXRFDetrSegmentation.backend(variant: .nano, weightsURL: nil, labels: nil),
+        ]
+        for backend in backends {
+            XCTAssertThrowsError(try detections(backend, [Self.confidence: Double.nan]), backend.backendIdentifier)
+            if backend.supportedParameterKeys?.contains(Self.overlap) == true {
+                XCTAssertThrowsError(try detections(backend, [Self.overlap: Double.nan]), backend.backendIdentifier)
+            }
+        }
     }
 
     // MARK: Detectors

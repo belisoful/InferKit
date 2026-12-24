@@ -439,18 +439,12 @@ public final class NFKMLXCLIPBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
         let tokenizer = self.tokenizer
-        Task.detached(priority: .userInitiated) {
-            do {
-                let embedding = try NFKMLXCLIPBackend.embed(request, net: holder.net, tokenizer: tokenizer)
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputEmbedding: embedding]))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
+        return NFKMLXRunScope.submit {
+            let embedding = try NFKMLXCLIPBackend.embed(request, net: holder.net, tokenizer: tokenizer)
+            return NFKInferenceResult(outputs: [NFKOutputEmbedding: embedding])
         }
-        return job
     }
 
     private static func embed(_ request: NFKInferenceRequest, net: NFKMLXCLIPNet,

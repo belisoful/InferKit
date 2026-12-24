@@ -1131,7 +1131,48 @@ private final class NFKKokoroHolder: @unchecked Sendable {
     }
 }
 
+/// The result keys the Kokoro backend writes beside the core's.
+///
+/// Introduced in InferKit 0.4.0.
+@objc(NFKMLXKokoroOutputKey)
+public final class NFKMLXKokoroOutputKey: NSObject {
+    /// The symbols of the request's text that are not in the release's phoneme vocabulary, which the speech
+    /// leaves out (NSArray of NSString). Each appears once, in the order the text first uses it. Absent when
+    /// every symbol was spoken. Introduced in InferKit 0.4.0.
+    @objc public static let droppedSymbols = "NFKMLXOutputDroppedSymbols"
+}
+
 extension NFKMLXKokoro {
+
+    /// The distinct symbols of `phonemes` that `vocab` has no id for, in order of first appearance.
+    ///
+    /// @discussion The symbols are Unicode scalars, as the synthesis reads them, of the pieces it speaks: a
+    /// piece's surrounding spaces are not among them.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` when no symbol has an id, which would speak
+    ///   nothing of the text.
+    static func droppedSymbols(in phonemes: String, vocab: [String: Int], limit: Int) throws -> [String] {
+        let pieces = phonemeChunks(phonemes, limit: limit)
+        let symbols = (pieces.isEmpty ? [phonemes] : pieces).flatMap { $0.unicodeScalars.map { String($0) } }
+        guard symbols.contains(where: { vocab[$0] != nil }) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "no symbol of the text is a phoneme Kokoro reads; it takes misaki phonemes, such as həlˈO")
+        }
+        var seen = Set<String>()
+        return symbols.filter { vocab[$0] == nil && seen.insert($0).inserted }
+    }
+
+    /// A Kokoro speech backend over `vocab`, which speaks through `speak` the text that has a phoneme in it.
+    static func speechBackend(vocab: [String: Int], limit: Int,
+                              speak: @escaping NFKMLXSpeechBackend.RequestSynthesize) -> NFKMLXSpeechBackend {
+        NFKMLXSpeechBackend(identifier: "kokoro", configuration: speechConfiguration, parameterKeys: [NFKParameterVoice],
+                            outputKeys: [NFKMLXKokoroOutputKey.droppedSymbols]) { phonemes, sampleRate, request in
+            let dropped = try droppedSymbols(in: phonemes, vocab: vocab, limit: limit)
+            return NFKMLXSpeechRender(try speak(phonemes, sampleRate, request),
+                                      outputs: dropped.isEmpty ? [:] : [NFKMLXKokoroOutputKey.droppedSymbols: dropped])
+        }
+    }
+
     /// The voicepacks of the v1.0 release, `voices/<name>.pt`. A name's first letter is its language:
     /// American (`a`) or British (`b`) English, Spanish (`e`), French (`f`), Hindi (`h`), Italian (`i`),
     /// Japanese (`j`), Brazilian Portuguese (`p`), or Mandarin (`z`); its second is `f` or `m`.
@@ -1175,6 +1216,9 @@ extension NFKMLXKokoro {
     /// string under `NFKInputPrompt` (Kokoro's front end, misaki, is separate) and returns a 24 kHz
     /// waveform. `voiceName` names the voicepack under `voices/` it speaks in (e.g. `af_heart`); a request
     /// names another under `NFKParameterVoice`, which is read from the directory on first use and kept.
+    ///
+    /// A symbol outside the release's phoneme vocabulary is not spoken, and the result names it under
+    /// ``NFKMLXKokoroOutputKey/droppedSymbols``. Text without a single phoneme fails.
     public static func speechBackend(directoryURL: URL, voiceName: String) throws -> NFKMLXSpeechBackend {
         guard isVoiceName(voiceName) else {
             throw NFKMLXError.unsupportedConfiguration("\(voiceName) does not name a voicepack")
@@ -1183,8 +1227,8 @@ extension NFKMLXKokoro {
         try loadWeights(into: net, from: directoryURL.appendingPathComponent("kokoro-v1_0.pth"))
         let holder = try NFKKokoroHolder(net, vocab: try loadVocab(directoryURL: directoryURL),
                                          directoryURL: directoryURL, defaultVoice: voiceName)
-        return NFKMLXSpeechBackend(identifier: "kokoro", configuration: speechConfiguration,
-                                   parameterKeys: [NFKParameterVoice]) { phonemes, _, request in
+        return speechBackend(vocab: holder.vocab,
+                             limit: phonemeLimit(positions: net.config.maxPositions)) { phonemes, _, request in
             holder.net.synthesize(phonemes: phonemes, voice: try holder.voice(for: request), vocab: holder.vocab)
         }
     }

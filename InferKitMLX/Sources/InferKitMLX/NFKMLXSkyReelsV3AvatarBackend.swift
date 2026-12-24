@@ -60,7 +60,7 @@ extension NFKMLXSkyReelsV3AvatarGenerator {
             textGuidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? textGuidance
             audioGuidance = parameter(NFKMLXGenerationParameterKey.audioGuidanceScale)?.floatValue ?? audioGuidance
             shift = parameter(NFKMLXGenerationParameterKey.flowShift)?.floatValue ?? shift
-            resolution = request.parameter(forKey: NFKMLXGenerationParameterKey.resolution) as? String ?? resolution
+            resolution = try NFKMLXSkyReelsV3ReferenceGenerator.requestedResolution(request, current: resolution, sizes: sizes)
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, image: image, speech: speech, negativePrompt: negative,
                                  seed: NFKMLXGenerationBackend.seed(request))

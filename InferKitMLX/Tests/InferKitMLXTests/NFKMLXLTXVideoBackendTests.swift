@@ -21,11 +21,7 @@ final class NFKMLXLTXVideoBackendTests: XCTestCase {
     }
 
     private func tinyGenerator() throws -> NFKMLXLTXVideoGenerator {
-        guard let tokenizer = NFKMLXValidationConfig.environment["IK_VAL_T5_TOKENIZER"] else {
-            throw XCTSkip("set IK_VAL_T5_TOKENIZER (a T5 SentencePiece tokenizer directory)")
-        }
-        let segmenter = NFKMLXSentencePieceSegmenter(model: try NFKMLXSentencePieceModel(
-            contentsOf: URL(fileURLWithPath: tokenizer).appendingPathComponent("spiece.model")))
+        let segmenter = try NFKMLXGeneratorBackendTestSupport.t5Segmenter()
         let t5 = NFKMLXT5Configuration(dModel: 32, layers: 2, heads: 2, keyDim: 16, ffDim: 64,
                                        vocabularySize: 32128, relativeBuckets: 16, relativeMaxDistance: 32)
         let transformer = NFKMLXLTXTransformerConfiguration(
@@ -53,7 +49,7 @@ final class NFKMLXLTXVideoBackendTests: XCTestCase {
 
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a red fox"],
                                           parameters: [NFKParameterFrameCount: 9, NFKParameterWidth: 64,
-                                                       NFKParameterHeight: 64, NFKParameterSteps: 1,
+                                                       NFKParameterHeight: 64, NFKParameterSteps: 2,
                                                        NFKParameterFramesPerSecond: 12, NFKParameterSeed: 3])
         let result = try backend.runInference(for: request)
         let asset = try XCTUnwrap(result.output(forKey: NFKOutputVideo) as? NFKVideoAsset)
@@ -64,6 +60,21 @@ final class NFKMLXLTXVideoBackendTests: XCTestCase {
         XCTAssertEqual(try NFKMLXVideoFile.read(url).frames.count, 9)
         XCTAssertEqual(generator.steps, 50, "the request's steps apply to that request only")
         XCTAssertEqual(generator.frameRate, 25)
+
+        generator.steps = 2
+        let clip = try generator.video(forPrompt: "a red fox", frames: 9, width: 64, height: 64, seed: 3)
+        let values = clip.asType(.float32).reshaped([-1]).asArray(Float.self)
+        XCTAssertTrue(values.allSatisfy(\.isFinite))
+        XCTAssertGreaterThan(values.max() ?? 0, values.min() ?? 0, "the clip holds a picture")
+    }
+
+    func testOneStepRunsFromPureNoise() throws {
+        try requireMLXRuntime()
+        let generator = try tinyGenerator()
+        generator.steps = 1
+        let clip: MLXArray = try generator.video(forPrompt: "a red fox", frames: 9, width: 64, height: 64, seed: 3)
+        let values: [Float] = clip.asType(.float32).reshaped([-1]).asArray(Float.self)
+        XCTAssertTrue(values.allSatisfy(\.isFinite))
     }
 
     func testARequestWithoutAPromptIsRefused() throws {

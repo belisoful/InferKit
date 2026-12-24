@@ -40,6 +40,14 @@ In Xcode, drag the `InferKitMLX` folder into your project to add it as a local p
 `InferKitMLX/Package.swift` directly to work on the companion itself — that window is where MLX and
 its dependencies appear.
 
+InferKitMLX needs MLX's Metal library at run time. An app or test target built in Xcode carries it: the
+build compiles it into `mlx-swift_Cmlx.bundle`. For `swift test` on the command line, run
+`Tools/mlx-metallib.sh` after the build. It checks the library SwiftPM built, or builds one where SwiftPM
+has none. `NFKMLXGPU.metalLibraryURL` is nil when no library is found, and
+[The Metal library rule](#the-metal-library-rule) says what happens then. mlx-swift's documentation
+states that MLX does not run in the iOS simulator: a simulator build compiles and links, and inference
+needs a device or a Mac.
+
 Linking a companion is also what activates the core's optional capabilities: the core resolves a
 provider class by name through `NSClassFromString`, so it never references MLX symbols and the feature
 is simply unavailable when the companion is absent. See
@@ -113,7 +121,9 @@ makes fail `isKindOfClass:` against each other.
 ### The Metal library rule
 
 MLX loads `default.metallib` at the first array evaluation, not at link time, so a mistake here builds
-and links cleanly and then throws `Failed to load the default metallib` on first inference.
+and links cleanly and then ends the process with `Failed to load the default metallib` at the first
+evaluation. A weights load checks first and throws `NFKMLXError.metalLibraryNotFound`; a model built
+without a weights file reaches the evaluation unchecked.
 `NFKMLXGPU.metalLibraryURL` reports the library MLX will load, found the way its loader looks, or nil
 when none is there, so a launch can check before the first evaluation.
 

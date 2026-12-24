@@ -670,6 +670,7 @@ public final class NFKMLXBiRefNet: NSObject {
         let holder = NFKMLXBiRefNetHolder(model)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: modelName, isReady: true, configuration: configuration) { plate, _ in
             let alpha = matte(plate, model: holder.model)

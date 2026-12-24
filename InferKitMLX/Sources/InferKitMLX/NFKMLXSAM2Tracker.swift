@@ -538,22 +538,12 @@ extension NFKMLXSAM2 {
         let holder = NFKMLXSAM2Holder(net)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         return NFKMLXMattingBackend(identifier: modelName, configuration: configuration,
                                     forwardParameterKeys: [NFKSAMPointKey]) { plate, _, request in
-            let point = NFKMLXSAM2.point(from: request, width: plate.shape[1], height: plate.shape[0])
+            let point = try NFKMLXSAMParameterKey.normalizedPoint(request, width: plate.shape[1], height: plate.shape[0])
             return holder.segment(plate, point: point)
         }
-    }
-
-    /// The click in `0...1`, read from the request's `NFKSAMPointKey` parameter (`[x, y]` in pixels
-    /// for a `width` × `height` plate). Defaults to the plate's center when absent.
-    static func point(from request: NFKInferenceRequest, width: Int, height: Int) -> (x: Float, y: Float) {
-        guard let value = request.parameter(forKey: NFKSAMPointKey) as? [NSNumber], value.count >= 2,
-              width > 0, height > 0 else {
-            return (0.5, 0.5)
-        }
-        return (min(max(value[0].floatValue / Float(width), 0), 1),
-                min(max(value[1].floatValue / Float(height), 0), 1))
     }
 
     /// Builds a SAM 2 backend from optional local weights — no registry required. A nil `weightsURL`

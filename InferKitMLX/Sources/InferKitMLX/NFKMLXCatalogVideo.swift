@@ -214,9 +214,10 @@ enum NFKMLXCatalogVideo {
             + [selfForcing, kreaRealtime, skyReelsV3Reference, skyReelsV3Extension, skyReelsV3Avatar]
     }
 
-    /// The options a text-to-video generator reads.
-    static func videoOptions(frames: Int, width: Int?, height: Int?, framesPerSecond: Double?, frameRateHelp: String,
-                             steps: Int, guidance: Double, framesHelp: String = "", sizeHelp: String = "") -> [NFKModelOption] {
+    /// The options a text-to-video generator reads. `frames` is nil where the model chooses the length.
+    static func videoOptions(frames: Int?, width: Int?, height: Int?, framesPerSecond: Double?, frameRateHelp: String,
+                             steps: Int, guidance: Double, framesHelp: String = "",
+                             sizeHelp: String = "") -> [NFKModelOption] {
         [.option(NFKParameterFrameCount, title: "Frames", help: "The frames generated." + framesHelp, defaultValue: frames,
                  minimum: 1, step: 1),
          NFKMLXCatalogImage.widthOption(width, help: "The clip width in pixels." + sizeHelp),
@@ -241,8 +242,8 @@ enum NFKMLXCatalogVideo {
                                              outputs: [clipOutput("The generated clip as a QuickTime movie.")],
                                              parameters: videoOptions(frames: 121, width: 704, height: 480, framesPerSecond: 25,
                                                                       frameRateHelp: "The frame rate the clip is conditioned on and written at.",
-                                                                      steps: 50, guidance: 3, framesHelp: ltxFramesHelp,
-                                                                      sizeHelp: ltxSizeHelp),
+                                                                      steps: 50, guidance: 3,
+                                                                      framesHelp: ltxFramesHelp, sizeHelp: ltxSizeHelp),
                                              license: .license(nil, name: "LTX Video 0.9 RAIL-M License",
                                                                url: "https://huggingface.co/Lightricks/LTX-Video/blob/main/ltx-video-2b-v0.9.license.txt",
                                                                note: "Use restrictions apply."),
@@ -349,12 +350,17 @@ enum NFKMLXCatalogVideo {
 
     /// The clip, sampling, and guidance options of an LTX-2 release. A distilled transformer (LTX-2.5 and
     /// LTX-2.3 distilled 1.1) samples the eight fixed sigmas of ``NFKMLXLTX2Generator/distilledSigmas``
-    /// unguided, so its row states guidance 1 and carries no step count, which it does not read.
+    /// unguided, so its row states guidance 1 and carries no step count, which it does not read. LTX-2.5's
+    /// duration head predicts the clip's length, so its rows state no default frame count.
     static func ltx2SamplingOptions(_ variant: NFKMLXLTX2Variant) -> [NFKModelOption] {
         let distilled = variant == .ltx25 || variant == .ltx23Distilled11
-        let options = videoOptions(frames: 121, width: 768, height: 512, framesPerSecond: 24,
+        let predictsLength = variant == .ltx25 || variant == .ltx25Full
+        let options = videoOptions(frames: predictsLength ? nil : 121, width: 768, height: 512, framesPerSecond: 24,
                                    frameRateHelp: "The frame rate the clip is conditioned on and written at.",
-                                   steps: 30, guidance: distilled ? 1 : 3, framesHelp: ltxFramesHelp, sizeHelp: ltxSizeHelp)
+                                   steps: 30, guidance: distilled ? 1 : 3,
+                                   framesHelp: ltxFramesHelp + (predictsLength
+                                       ? " A run without one takes the length the release's duration head reads from the prompt." : ""),
+                                   sizeHelp: ltxSizeHelp)
         return (distilled ? options.filter { $0.key != NFKParameterSteps } : options)
             + ltx2GuidanceOptions(distilled: distilled)
     }
@@ -610,7 +616,7 @@ enum NFKMLXCatalogVideo {
             tasks: [NFKModelTaskVideoGeneration],
             inputs: [NFKMLXCatalogImage.imageInput("The person to animate; the clip takes its aspect.", title: "Reference image"),
                      .input(NFKInputAudio, required: true, title: "Speech",
-                            help: "The speech or song the clip follows, 16 kHz audio; the clip is as long as it."),
+                            help: "The speech or song the clip follows, a WAV file at any rate; the clip is as long as it."),
                      .input(NFKInputPrompt, required: true, title: "Prompt", help: "A description of the clip."),
                      .input(NFKInputNegativePrompt, title: "Negative prompt",
                             help: "What to steer away from, read where the guidance is above 1; the release's own by default."),
@@ -618,7 +624,7 @@ enum NFKMLXCatalogVideo {
                             help: "A pose sequence the body follows, read at 16 frames per second.")],
             outputs: [clipOutput("The clip as a QuickTime movie at 16 frames per second.")],
             parameters: [
-                NFKMLXCatalogImage.widthOption(1280, help: "With the height, the clip's largest area; the reference image sets its shape."),
+                NFKMLXCatalogImage.widthOption(1280, help: "With the height, the clip's largest area, at least 64 × 64; the reference image sets its shape."),
                 NFKMLXCatalogImage.heightOption(720, help: "With the width, the clip's largest area."),
                 NFKMLXCatalogImage.seedOption(0), NFKMLXCatalogImage.stepsOption(40),
                 NFKMLXCatalogImage.guidanceOption(4.5, help: "The classifier-free guidance weight. Above 1 the clip guides against the negative prompt over silence."),
@@ -647,17 +653,18 @@ enum NFKMLXCatalogVideo {
             tasks: [NFKModelTaskVideoGeneration],
             inputs: [NFKMLXCatalogImage.imageInput("The dancer; the clip pads the picture to its size.", title: "Reference image"),
                      .input(NFKInputAudio, required: true, title: "Music",
-                            help: "The music the dance follows, at any rate; the video is as long as it, less 0.2 s."),
+                            help: "The music the dance follows, a WAV file at any rate; the video is as long as it, less 0.2 s."),
                      .input(NFKInputPrompt, required: true, title: "Prompt",
                             help: "The dance's style for the keyframe stage; its frame rate is appended."),
                      .input(NFKMLXVideoInputKey.localPrompt, valueType: NFKModelValueTypeText, title: "Local prompt",
                             help: "The dance's style for the 30-frame-a-second stage; the prompt by default."),
                      .input(NFKInputNegativePrompt, title: "Negative prompt",
                             help: "What to steer away from; the release's own by default.")],
-            outputs: [clipOutput("The dance as a QuickTime movie at 30 frames per second, the music not muxed.")],
+            outputs: [clipOutput("The dance as a QuickTime movie at 30 frames per second, with the music as its audio track.")],
             parameters: [
-                NFKMLXCatalogImage.widthOption(720, help: "The clip's width."),
-                NFKMLXCatalogImage.heightOption(1280, help: "The clip's height."),
+                NFKMLXCatalogImage.widthOption(
+                    720, help: "The clip's width, rounded up to a multiple of 16; (width ÷ 16) × (height ÷ 16) is a multiple of 8."),
+                NFKMLXCatalogImage.heightOption(1280, help: "The clip's height, rounded up to a multiple of 16."),
                 NFKMLXCatalogImage.seedOption(0),
                 NFKMLXCatalogImage.stepsOption(24),
                 .option(NFKMLXGenerationParameterKey.keyframeSteps, title: "Keyframe steps",
@@ -722,7 +729,7 @@ enum NFKMLXCatalogVideo {
                 frameRateOption("The frame rate the clip is written at; 24 when absent."),
                 NFKMLXCatalogImage.seedOption(0),
                 NFKMLXCatalogImage.stepsOption(4),
-                NFKMLXCatalogImage.strengthOption(0.3, help: "How far a source video is regenerated: 0 keeps it, 1 regenerates it from noise."),
+                NFKMLXCatalogImage.strengthOption(0.3, help: "How far a source video is regenerated, above 0: a low value stays near it, 1 regenerates it from noise."),
                 .option(NFKMLXGenerationParameterKey.flowShift, kind: NFKModelOptionKindNumber, title: "Flow shift",
                         help: "The shift of the few-step schedule.", defaultValue: 5.0, minimum: 1),
             ],
@@ -799,8 +806,10 @@ enum NFKMLXCatalogVideo {
             summary: "A Wan 2.1 transformer distilled to eight steps that films a clip of the subjects in up to four reference images, each read as a latent frame after the clip's own.",
             tasks: [NFKModelTaskVideoGeneration],
             inputs: promptInputs + [
-                .input(NFKInputImage, required: true, title: "Reference images",
-                       help: "One to four images of the subjects, letterboxed onto white at the clip's size; the first sets the clip's shape."),
+                .input(NFKInputImage, title: "Reference image",
+                       help: "An image of a subject, letterboxed onto white at the clip's size; the first image sets the clip's shape. A run reads one to four images, here and under Reference images."),
+                .input(NFKInputImages, title: "Reference images",
+                       help: "Several images of the subjects, after the one under Reference image."),
             ],
             outputs: [clipOutput("The generated clip as a QuickTime movie.")],
             parameters: [
@@ -871,11 +880,11 @@ enum NFKMLXCatalogVideo {
             inputs: [NFKMLXCatalogImage.imageInput("The portrait to animate; it is resized and center-cropped to the closest of the release's sizes.",
                                                    title: "Portrait"),
                      .input(NFKInputAudio, required: true, title: "Speech",
-                            help: "The speech the portrait speaks, 16 kHz audio of at least 0.4 s; the video is as long as it."),
+                            help: "The speech the portrait speaks, a WAV file of at least 0.4 s at any rate; the video is as long as it."),
                      .input(NFKInputPrompt, required: true, title: "Prompt", help: "A description of the opening clip."),
                      .input(NFKInputNegativePrompt, title: "Negative prompt",
                             help: "What to steer away from, read where a guidance is above 1; the release's own by default.")],
-            outputs: [clipOutput("The video as a QuickTime movie at 25 frames per second, the speech not muxed.")],
+            outputs: [clipOutput("The video as a QuickTime movie at 25 frames per second, with the speech as its audio track.")],
             parameters: [
                 .option(NFKMLXGenerationParameterKey.resolution, kind: NFKModelOptionKindChoice, title: "Resolution",
                         help: "The size table the video's size is picked from, by the portrait's shape.",

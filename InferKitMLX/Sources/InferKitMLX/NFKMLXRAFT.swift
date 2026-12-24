@@ -494,6 +494,10 @@ public final class NFKMLXRAFT: NSObject {
     @objc public static let frame0Key = "frame0"
     @objc public static let frame1Key = "frame1"
 
+    /// The shortest frame side whose eighth-resolution map halves into every level of the correlation
+    /// pyramid. Frames are padded to a multiple of eight, and four levels need eight cells.
+    static let minimumSide = 8 * ((1 << (kCorrLevels - 1)) - 1) + 1
+
     static func makeNet(iterations: Int = 6) -> NFKMLXRAFTNet {
         let net = NFKMLXRAFTNet(iterations: iterations)
         net.train(false)                                       // the cnet BatchNorm running statistics
@@ -502,8 +506,8 @@ public final class NFKMLXRAFT: NSObject {
 
     /// Builds a RAFT optical-flow backend directly from optional local weights — no registry required.
     /// A nil `weightsURL` builds random weights (`isReady` is true). Two frames under `frame0Key` /
-    /// `frame1Key`, a packed flow map under `NFKOutputImage`. Run
-    /// inference off the render thread.
+    /// `frame1Key`, a packed flow map under `NFKOutputImage`. Each side of a frame is at least 57 pixels.
+    /// Run inference off the render thread.
     @objc(backendWithWeightsURL:error:)
     public static func backend(weightsURL: URL?) throws -> any NFKInferenceBackend {
         let net = makeNet()
@@ -517,7 +521,7 @@ public final class NFKMLXRAFT: NSObject {
             outputs: [NFKMLXTensorPort(key: NFKOutputImage, tensorName: "flow")])
         return NFKMLXFramePairBackend(NFKMLXTensorBackend(identifier: modelName, configuration: configuration) { inputs in
             ["flow": holder.net.flowMap(inputs["frame0"]!, inputs["frame1"]!)]
-        }, keys: (frame0Key, frame1Key))
+        }, keys: (frame0Key, frame1Key), minimumSide: minimumSide)
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required.

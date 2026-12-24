@@ -123,7 +123,9 @@ public struct NFKDiffusionContext {
 ///
 /// A run executes inside `NFKMLXErrorScope`: an MLX error an `encode`, `denoise`, or `decode` closure
 /// raises, such as a shape the network does not take, fails the job with
-/// `NFKMLXError.runtimeFailure` and leaves the process running.
+/// `NFKMLXError.runtimeFailure` and leaves the process running. A request whose number no run can take,
+/// such as a step count of 0, fails with `kNFKError_InferenceUnsupported` before it starts, and a
+/// cancelled run ends at its step, before the decode.
 ///
 /// Because the closures are Swift over `MLXArray`, the backend is constructed from Swift (directly or
 /// through `NFKMLXModelRegistry`); an Objective-C consumer drives it through `NFKInferenceBackend`.
@@ -263,6 +265,12 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let job = NFKInferenceJob()
+        do {
+            try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
+        } catch {
+            job.finish(withError: error as NSError)
+            return job
+        }
         let configuration = self.configuration
         let scheduler = schedulerForRequest?(request) ?? self.scheduler
         let encode = self.encode
@@ -358,6 +366,7 @@ public final class NFKMLXDiffusionBackend: NSObject, NFKInferenceBackend {
                                                                 configuration: configuration))
         }
 
+        if job.status == .cancelled { return [:] }
         let decoded = decode(latent, context)
         eval(decoded)
         if NFKMLXErrorScope.hasFailed { return [:] }

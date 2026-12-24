@@ -369,9 +369,9 @@ public struct NFKMLXBasicPitchOptions: Sendable {
     public var includesPitchBends: Bool
     /// Picks up notes the onset head missed by walking outward from what energy the notes left behind.
     public var melodiaTrick: Bool
-    /// The lowest frequency to transcribe, in hertz, or nil for no floor.
+    /// The lowest frequency to transcribe, in hertz, or nil or 0 for no floor.
     public var minimumFrequency: Double?
-    /// The highest frequency to transcribe, in hertz, or nil for no ceiling.
+    /// The highest frequency to transcribe, in hertz, or nil or 0 for no ceiling.
     public var maximumFrequency: Double?
     /// The tempo the MIDI file is written at.
     public var tempoBPM: Double
@@ -474,6 +474,13 @@ enum NFKBasicPitchNoteCreation {
         }
     }
 
+    /// The note bin a frequency limit falls on, or nil when the limit is absent. A limit that is not a
+    /// positive finite number has no pitch and sets no limit.
+    static func limitBin(_ hertz: Double?, configuration: NFKMLXBasicPitchConfiguration) -> Int? {
+        guard let hertz, hertz.isFinite, hertz > 0 else { return nil }
+        return Int((hzToMIDI(hertz) - Double(configuration.lowestPitch)).rounded())
+    }
+
     /// Decodes the note and onset posteriorgrams into note events.
     static func notes(note: [[Float]], onset: [[Float]], configuration: NFKMLXBasicPitchConfiguration,
                       options: NFKMLXBasicPitchOptions) -> [NFKBasicPitchNoteEvent] {
@@ -486,8 +493,8 @@ enum NFKBasicPitchNoteCreation {
 
         var frames = note
         var onsets = onset
-        let lowestAllowed = options.minimumFrequency.map { Int((hzToMIDI($0) - Double(configuration.lowestPitch)).rounded()) } ?? 0
-        let highestAllowed = options.maximumFrequency.map { Int((hzToMIDI($0) - Double(configuration.lowestPitch)).rounded()) } ?? bins
+        let lowestAllowed = limitBin(options.minimumFrequency, configuration: configuration) ?? 0
+        let highestAllowed = limitBin(options.maximumFrequency, configuration: configuration) ?? bins
         constrain(&frames, lowestBin: lowestAllowed, highestBin: highestAllowed)
         constrain(&onsets, lowestBin: lowestAllowed, highestBin: highestAllowed)
 
@@ -770,9 +777,9 @@ public final class NFKMLXTranscriptionParameterKey: NSObject {
     @objc public static let pitchBends = "NFKMLXParameterPitchBends"
     /// Whether note creation picks up notes the onset head missed (NSNumber boolean).
     @objc public static let melodiaTrick = "NFKMLXParameterMelodiaTrick"
-    /// The lowest frequency to transcribe, in hertz (NSNumber).
+    /// The lowest frequency to transcribe, in hertz (NSNumber). 0 sets no floor.
     @objc public static let minimumFrequency = "NFKMLXParameterMinimumFrequency"
-    /// The highest frequency to transcribe, in hertz (NSNumber).
+    /// The highest frequency to transcribe, in hertz (NSNumber). 0 sets no ceiling.
     @objc public static let maximumFrequency = "NFKMLXParameterMaximumFrequency"
     /// The tempo the MIDI is written at (NSNumber, beats per minute).
     @objc public static let tempo = "NFKMLXParameterTempo"
@@ -822,6 +829,10 @@ public final class NFKMLXBasicPitchBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
@@ -832,15 +843,7 @@ public final class NFKMLXBasicPitchBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     static func options(from request: NFKInferenceRequest) -> NFKMLXBasicPitchOptions {

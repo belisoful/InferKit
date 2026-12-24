@@ -14,7 +14,8 @@ import MLXNN
 
 /// A chat over images: Qwen3-VL, Pixtral, and SmolVLM2 behind the InferKit contract.
 ///
-/// @discussion The backend reads `NFKInputPrompt`, one user turn, or `NFKInputMessages`, a conversation rendered
+/// @discussion A lone `NFKInputPrompt` is one user turn in the release's chat format.
+/// The backend reads that prompt or `NFKInputMessages`, a conversation rendered
 /// through the release's chat template, and the images under `NFKInputImage` and `NFKInputImages`, in order. A
 /// lone prompt reads every image before its text; in a conversation each message takes as many images as its
 /// `NFKMessageMetadataKey` `imageCount` states (the server's chat route records it), or, where no message states
@@ -85,7 +86,8 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
     /// tools and their call format where its release's template renders tools.
     static func parameterKeys(holdsAdapters: Bool, callsTools: Bool) -> Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed, NFKParameterConversationKey]
+                                 NFKParameterSeed, NFKParameterConversationKey,
+                                 NFKMLXGenerationParameterKey.reusesPromptCache]
         if holdsAdapters {
             keys.insert(NFKParameterAdapterStrengths)
         }
@@ -139,6 +141,10 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedOutputKeys: Set<String> { Self.outputKeys(callsTools: callsTools) }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
         try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
             try run(request)
@@ -147,7 +153,7 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
 
     private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: nil)
-        sampling.read(request)
+        try sampling.read(request)
         let maximumTokens = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
             ?? NFKMLXGenerationBackend.defaultAnswerTokens
         let seed = (request.parameter(forKey: NFKParameterSeed) as? NSNumber)?.uint64Value
@@ -192,10 +198,10 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
         try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
         let images = try NFKMLXVisionPrompt.images(of: request).map { model.prepareChatImage($0) }
         let template = NFKMLXToolCalling.carriesTools(request) ? builtInToolTemplate ?? model.chatTemplate : model.chatTemplate
-        let format = callsTools ? NFKMLXToolCalling.format(for: request, template: template?.source) : nil
+        let format = callsTools ? try NFKMLXToolCalling.format(for: request, template: template?.source) : nil
         let tools = callsTools ? NFKMLXToolCalling.templateTools(for: request) : nil
         let text: String
-        if let messages = conversation(of: request, offersTools: tools != nil) {
+        if let messages = try conversation(of: request, offersTools: tools != nil) {
             text = try NFKMLXVisionPrompt.render(messages, images: images, model: model, template: template, tools: tools,
                                                  toolCallFormat: format, source: identifier)
         } else if let question = request.prompt {
@@ -214,8 +220,8 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
     /// The conversation a request renders through the template: its messages, or, for a lone prompt that offers
     /// tools, the prompt as one user turn. Nil for a lone prompt without tools, which the model's own single-turn
     /// prompt answers.
-    private func conversation(of request: NFKInferenceRequest, offersTools: Bool) -> [[String: Any]]? {
-        if let messages = request.messages {
+    private func conversation(of request: NFKInferenceRequest, offersTools: Bool) throws -> [[String: Any]]? {
+        if let messages = try NFKMLXMessageContent.messages(of: request) {
             return messages
         }
         guard offersTools, let question = request.prompt else { return nil }

@@ -40,6 +40,20 @@ public final class NFKMLXDetectionParameterKey: NSObject {
         NFKMLXGenerationBackend.number(request, key)?.floatValue ?? fallback
     }
 
+    /// The request's value under `key` as a `Float`, else `fallback`, for a score or an overlap that a
+    /// comparison reads. A comparison with NaN is always false, which would return every candidate or none.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` naming `key` when the value is not a finite number.
+    static func finiteThreshold(_ request: NFKInferenceRequest, _ key: String, default fallback: Float) throws -> Float {
+        guard let value = request.parameter(forKey: key) else {
+            return fallback
+        }
+        guard let number = value as? NSNumber, number.floatValue.isFinite else {
+            throw NFKMLXError.unsupportedConfiguration("\(key) takes a finite number in 0...1, not \(value)")
+        }
+        return number.floatValue
+    }
+
     /// The request's Boolean under `key`, else `false`.
     static func flag(_ request: NFKInferenceRequest, _ key: String) -> Bool {
         NFKMLXGenerationBackend.number(request, key)?.boolValue ?? false

@@ -600,12 +600,13 @@ public final class NFKMLXSiggraphColorizer: NSObject {
         let holder = NFKSiggraphHolder(net)
         return NFKMLXModuleBackend(identifier: modelName, isReady: true, carriesAlpha: true,
                                    forwardInputKeys: [hintKey, hintMaskKey]) { image, request in
-            func tensor(_ key: String, channels: Int) -> MLXArray? {
-                request.input(forKey: key).flatMap {
-                    try? NFKMLXImageBridge.tensor(from: $0, channels: channels, colorSpace: CGColorSpaceCreateDeviceRGB())
+            func tensor(_ key: String, channels: Int) throws -> MLXArray? {
+                try request.input(forKey: key).map {
+                    try NFKMLXImageBridge.tensor(from: $0, channels: channels, colorSpace: CGColorSpaceCreateDeviceRGB())
                 }
             }
-            return holder.net.colorize(image, hint: tensor(hintKey, channels: 3), mask: tensor(hintMaskKey, channels: 1))
+            return holder.net.colorize(image, hint: try tensor(hintKey, channels: 3),
+                                       mask: try tensor(hintMaskKey, channels: 1))
         }
     }
 

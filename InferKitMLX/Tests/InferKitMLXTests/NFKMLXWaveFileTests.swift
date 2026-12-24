@@ -8,6 +8,7 @@
 //
 
 import AVFoundation
+import InferKit
 import XCTest
 @testable import InferKitMLX
 
@@ -151,6 +152,26 @@ final class NFKMLXWaveFileTests: XCTestCase {
         let left = (0 ..< frames).map { file.samples[2 * $0] }
         let power = left[4096 ..< 16384].reduce(Float(0)) { $0 + $1 * $1 } / 12288
         XCTAssertEqual(power, 0.125, accuracy: 0.02, "a 0.5-amplitude tone carries a mean square of 0.125")
+    }
+
+    // MARK: Samples that are not numbers
+
+    func testASampleThatIsNotANumberHasNoLevel() throws {
+        let data = NFKMLXWaveFile.data(samples: [0.5, .nan, -.infinity, .infinity], sampleRate: 16000)
+        let samples = try XCTUnwrap(NFKMLXWaveFile.read(data)).samples
+        XCTAssertEqual(samples[0], 0.5, accuracy: 1e-4)
+        XCTAssertEqual(samples[1], 0)
+        XCTAssertEqual(samples[2], -1)
+        XCTAssertEqual(samples[3], 1)
+    }
+
+    func testWritingSamplesThatAreNotNumbersFailsAndLeavesNoFile() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("wave-\(UUID().uuidString).wav")
+        XCTAssertThrowsError(try NFKMLXWaveFile.write(samples: [0.5, .nan], sampleRate: 16000, to: url)) { error in
+            XCTAssertEqual((error as NSError).domain, NFKInferenceErrorDomain)
+            XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceBackendFailure.rawValue)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
     // MARK: Refusals

@@ -119,8 +119,10 @@ quarter of the floor.
   or texture through the image bridge, resized as the release's processor resizes it: torchvision's
   antialiased bilinear on the 8-bit pixels, with alpha dropped and the stored color kept as
   `convert_to_rgb` keeps it), honors temperature / top-p / max-tokens / seed, streams each token through a submitted
-  job's `partialResult` and cancels between tokens; `NFKMLXGemmaLanguage.backend(directoryURL:)` routes
-  a Gemma 3 config here. ObjC: `[NFKMLXGemma3 backendWithDirectoryURL:error:]`,
+  job's `partialResult` and cancels between tokens. A partial leaves out a character whose bytes are still
+  arriving and the text from a tool call's opening marker on (`NFKMLXPartialReply`). A chat template that does
+  not render fails the request; the turns `handRenderedChat` builds are for a release without a template.
+  `NFKMLXGemmaLanguage.backend(directoryURL:)` routes a Gemma 3 config here. ObjC: `[NFKMLXGemma3 backendWithDirectoryURL:error:]`,
   `gemma3WithDirectoryURL:error:` + `answerForImage:question:error:` / `answerForQuestion:error:`.
   Four facts were load-bearing. (1) The released 4B is in the transformers **4.x key layout**
   (`language_model.model.*`, `vision_tower.vision_model.*`, `multi_modal_projector.*`, no `model.`
@@ -373,8 +375,9 @@ quarter of the floor.
   480,000 samples (30 seconds), as the release's extractor truncates at `max_length`, and a clip shorter
   than one 513-sample frame yields no frames, which the backend refuses.
   `NFKMLXGemma3nBackend` reads `NFKInputPrompt` / `NFKInputMessages` (+ `NFKInputImage` and
-  `NFKInputAudio`), honors temperature / top-p / max-tokens / seed, and streams through a submitted
-  job's `partialResult`. `NFKInputAudio` that does not decode is refused. The turns follow the release
+  `NFKInputAudio`), honors temperature / top-p / top-k / max-tokens / seed and prompt-cache
+  reuse, and streams through a submitted job's `partialResult`, which leaves out a character whose bytes are still arriving. A token limit of 0
+  answers with no token. `NFKInputAudio` that does not decode is refused. The turns follow the release
   chat template (`NFKMLXGemma3n.chatText`): a system message opens the first turn followed by a blank
   line, the picture and the clip come after it in the first user turn, and each turn's text is trimmed. ObjC: `[NFKMLXGemma3n backendWithDirectoryURL:error:]`,
   `gemma3nWithDirectoryURL:error:` + `answerForImage:question:error:` / `answerForQuestion:error:`.
@@ -679,7 +682,8 @@ quarter of the floor.
   31B drafted by the E2B at 4 bits decodes its reference's 16 tokens in 6 passes, 10 of 23 proposals
   kept.
   **Thinking (2026-12-08).** `NFKParameterReasoningEffort` is the release's thinking switch on both backends:
-  - no key → the template's default, off. Light → `enable_thinking` false. Any other level → true.
+  - no key → the template's default, off. Light or `none` → `enable_thinking` false, as the language backend binds it. Any
+    other level → true.
   - On, the template opens a system turn with `<|think|>` (before the system message, or alone where the
     conversation has none) and ends the generation prompt at `<|turn>model\n`, so the reply writes
     `<|channel>thought\n`, its thinking, `<channel|>`, and the answer.

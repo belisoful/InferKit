@@ -167,14 +167,14 @@ final class NFKMLXTripoSRTests: XCTestCase {
         // which puts a surface inside the grid.
         let image = try solidImage(width: 20, height: 24)
         let rgba = try NFKMLXImageBridge.tensor(from: image, channels: 4, colorSpace: CGColorSpaceCreateDeviceRGB())
-        let conditioning = NFKMLXTripoSR.resizeAntialiased(NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.85),
+        let conditioning = NFKMLXTripoSR.resizeAntialiased(try NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.85),
                                                            side: configuration.imageSize)
         let net = NFKMLXTripoSR.makeNet(configuration)
-        let densities = net.densityGrid(sceneCode: net(conditioning.reshaped([1] + conditioning.shape))[0], resolution: 12).sorted()
+        let densities = net.densityGrid(sceneCode: net(conditioning.reshaped([1] + conditioning.shape))[0], resolution: 16).sorted()
         let threshold = densities[densities.count / 2]
         let backend = NFKMLXTripoSRBackend(net: net, identifier: "tiny")
         let request = NFKInferenceRequest(inputs: [NFKInputImage: image],
-                                          parameters: [NFKMLXTripoSRParameterKey.resolution: 12,
+                                          parameters: [NFKMLXTripoSRParameterKey.resolution: 16,
                                                        NFKMLXTripoSRParameterKey.threshold: threshold])
         XCTAssertEqual(backend.supportedOutputKeys, [NFKOutputMesh])
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputImage])
@@ -189,10 +189,45 @@ final class NFKMLXTripoSRTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(position.z), configuration.radius + 1e-5)
         }
         let plain = NFKInferenceRequest(inputs: [NFKInputImage: image],
-                                        parameters: [NFKMLXTripoSRParameterKey.resolution: 12,
+                                        parameters: [NFKMLXTripoSRParameterKey.resolution: 16,
                                                      NFKMLXTripoSRParameterKey.threshold: threshold,
                                                      NFKMLXTripoSRParameterKey.vertexColors: false])
         XCTAssertNil(try backend.runInference(for: plain).mesh?.colors)
+    }
+
+    private func options(_ parameters: [String: Any]) throws -> NFKMLXTripoSROptions {
+        try NFKMLXTripoSRBackend.options(from: NFKInferenceRequest(inputs: [:], parameters: parameters))
+    }
+
+    func testTheOptionsRefuseWhatTheCatalogsRangesExclude() throws {
+        let read: NFKMLXTripoSROptions = try options([NFKMLXTripoSRParameterKey.resolution: 512, NFKMLXTripoSRParameterKey.foregroundRatio: 0.05])
+        XCTAssertEqual(read.resolution, 512)
+        XCTAssertEqual(read.foregroundRatio, 0.05)
+        let refused: [(String, Any)] = [
+            (NFKMLXTripoSRParameterKey.resolution, 15), (NFKMLXTripoSRParameterKey.resolution, 513),
+            (NFKMLXTripoSRParameterKey.resolution, -1), (NFKMLXTripoSRParameterKey.resolution, "256"),
+            (NFKMLXTripoSRParameterKey.foregroundRatio, 0.0), (NFKMLXTripoSRParameterKey.foregroundRatio, 1.5),
+            (NFKMLXTripoSRParameterKey.foregroundRatio, Double.nan),
+        ]
+        for (key, value) in refused {
+            XCTAssertThrowsError(try options([key: value]), "\(key) at \(value)") { error in
+                XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+            }
+        }
+    }
+
+    func testTheFramedSquareIsBoundedBelowTheDefaultRatio() throws {
+        XCTAssertNoThrow(try NFKObject3DFraming.verify(ratio: 0.05, objectSide: 409))
+        XCTAssertThrowsError(try NFKObject3DFraming.verify(ratio: 0.05, objectSide: 410))
+        XCTAssertNoThrow(try NFKObject3DFraming.verify(ratio: 0.85, objectSide: 12_000), "the default frames any object")
+
+        // An object one row high and 600 columns wide in an otherwise transparent image.
+        let rgba = MLXArray.zeros([4, 600, 4])
+        rgba[1, 0..., 0...] = MLXArray(Float(1))
+        XCTAssertThrowsError(try NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.05)) { error in
+            XCTAssertTrue(error.localizedDescription.contains(NFKMLXTripoSRParameterKey.foregroundRatio), error.localizedDescription)
+        }
+        XCTAssertEqual(try NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.85).shape, [704, 704, 3])
     }
 
     private func solidImage(width: Int, height: Int) throws -> CGImage {
@@ -213,20 +248,20 @@ final class NFKMLXTripoSRTests: XCTestCase {
 
     func testAnOpaqueImageIsSquaredOnGrayAndATransparentOneIsFramedOnGray() throws {
         let square = concatenated([MLXRandom.uniform(0 ..< 1, [6, 6, 3], key: MLXRandom.key(1)), MLXArray.ones([6, 6, 1])], axis: -1)
-        let kept = NFKMLXTripoSR.prepare(rgba: square, foregroundRatio: 0.85)
+        let kept = try NFKMLXTripoSR.prepare(rgba: square, foregroundRatio: 0.85)
         XCTAssertEqual(kept.shape, [6, 6, 3])
         XCTAssertEqual(abs(kept - square[0..., 0..., 0 ..< 3]).max().item(Float.self), 0, "a square opaque image is used as it is")
 
         // A 3 × 6 opaque picture is centered on a 6 × 6 mid-gray square: one gray row above, two below.
         let wide = concatenated([MLXRandom.uniform(0 ..< 1, [3, 6, 3], key: MLXRandom.key(2)), MLXArray.ones([3, 6, 1])], axis: -1)
-        let squared = NFKMLXTripoSR.prepare(rgba: wide, foregroundRatio: 0.85)
+        let squared = try NFKMLXTripoSR.prepare(rgba: wide, foregroundRatio: 0.85)
         XCTAssertEqual(squared.shape, [6, 6, 3])
         XCTAssertEqual(abs(squared[1 ..< 4, 0..., 0...] - wide[0..., 0..., 0 ..< 3]).max().item(Float.self), 0,
                        "the picture is kept whole, unscaled")
         XCTAssertEqual(abs(squared[0, 0..., 0...] - 0.5).max().item(Float.self), 0, "the row above is gray")
         XCTAssertEqual(abs(squared[4 ..< 6, 0..., 0...] - 0.5).max().item(Float.self), 0, "the rows below are gray")
         let tall = concatenated([MLXRandom.uniform(0 ..< 1, [5, 2, 3], key: MLXRandom.key(3)), MLXArray.ones([5, 2, 1])], axis: -1)
-        let squaredTall = NFKMLXTripoSR.prepare(rgba: tall, foregroundRatio: 0.85)
+        let squaredTall = try NFKMLXTripoSR.prepare(rgba: tall, foregroundRatio: 0.85)
         XCTAssertEqual(squaredTall.shape, [5, 5, 3])
         XCTAssertEqual(abs(squaredTall[0..., 1 ..< 3, 0...] - tall[0..., 0..., 0 ..< 3]).max().item(Float.self), 0)
 
@@ -235,7 +270,7 @@ final class NFKMLXTripoSRTests: XCTestCase {
         let rgba = MLXArray.zeros([10, 12, 4])
         rgba[2 ..< 6, 3 ..< 9, 0 ..< 3] = MLXArray(Float(0.2))
         rgba[2 ..< 6, 3 ..< 9, 3] = MLXArray(Float(1))
-        let framed = NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.5)
+        let framed = try NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.5)
         XCTAssertEqual(framed.shape, [10, 10, 3])
         let values = framed.asArray(Float.self)
         XCTAssertEqual(values[0], 0.5, accuracy: 1e-6, "the padding is mid-gray")
@@ -376,7 +411,7 @@ final class NFKMLXTripoSRTests: XCTestCase {
         // 8-bit image, so the plate is truncated to 8 bits the way `astype(np.uint8)` truncates it.
         let plate = floor(try array("input_image") * 255) / 255
         let rgba = concatenated([plate, try array("input_alpha").reshaped([-1, plate.dim(1), 1])], axis: -1)
-        let prepared = NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.85)
+        let prepared = try NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: 0.85)
         let referencePrepared = try array("prepared")
         XCTAssertEqual(prepared.shape, referencePrepared.shape)
         let preparedCosine = cosine(prepared, referencePrepared)

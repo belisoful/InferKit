@@ -448,9 +448,11 @@ public final class NFKMLXMusicBackend: NSObject, NFKInferenceBackend {
         let loadOverhead = self.loadOverhead
         Task.detached(priority: .userInitiated) {
             do {
-                if let result = try NFKMLXResidencyBudget.holdingLoadOverhead(loadOverhead, {
-                    try NFKMLXMusicBackend.run(request, directoryURL: directoryURL, outputDirectory: outputDirectory,
-                                               stages: stages, residency: residency, job: job)
+                if let result = try NFKMLXErrorScope.run({
+                    try NFKMLXResidencyBudget.holdingLoadOverhead(loadOverhead) {
+                        try NFKMLXMusicBackend.run(request, directoryURL: directoryURL, outputDirectory: outputDirectory,
+                                                   stages: stages, residency: residency, job: job)
+                    }
                 }) {
                     job.finish(with: result)
                 }
@@ -502,13 +504,15 @@ public final class NFKMLXMusicBackend: NSObject, NFKInferenceBackend {
               let lyrics = request.input(forKey: NFKInputLyrics) as? String, !lyrics.isEmpty else {
             throw NFKMLXError.unsupportedInput
         }
+        try NFKMLXRunLimits.verify(request, reading: [NFKParameterDurationSeconds, NFKParameterSteps,
+                                                      NFKParameterGuidanceScale])
         func parameter(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
         let duration = parameter(NFKParameterDurationSeconds)?.doubleValue ?? 10
         guard duration > 0 else { throw NFKMLXError.unsupportedInput }
         let seed = parameter(NFKParameterSeed)?.uint64Value ?? 0
-        let steps = max(parameter(NFKParameterSteps)?.intValue ?? 30, 1)
+        let steps = parameter(NFKParameterSteps)?.intValue ?? 30
         let guidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? 1.7
-        let maxFrames = min(Int(duration * NFKMusic3Contract.framesPerSecond),
+        let maxFrames = min(max(Int(duration * NFKMusic3Contract.framesPerSecond), 1),
                             NFKMusic3Contract.maxAudioFrames)
 
         let tokenizer = try NFKMusic3Prompt.tokenizer(

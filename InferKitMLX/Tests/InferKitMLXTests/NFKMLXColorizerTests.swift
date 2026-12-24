@@ -230,6 +230,13 @@ final class NFKMLXColorizerTests: XCTestCase {
                 .asArray(Float.self)
         }
         XCTAssertNotEqual(try pixels(hinted), try pixels(automatic), "the hint inputs reach the network")
+
+        for key in [NFKMLXSiggraphColorizer.hintKey, NFKMLXSiggraphColorizer.hintMaskKey] {
+            var inputs: [String: Any] = [NFKInputImage: gray]
+            inputs[NFKMLXSiggraphColorizer.hintKey] = gray
+            inputs[key] = "hint.png"
+            XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: inputs)), key)
+        }
     }
 
     // MARK: Helpers

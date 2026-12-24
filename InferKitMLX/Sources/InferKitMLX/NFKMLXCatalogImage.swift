@@ -260,11 +260,6 @@ enum NFKMLXCatalogImage {
         .output(NFKOutputImage, required: true, title: title, help: help)
     }
 
-    /// The matting contract's hint, which the model does not read.
-    static var unreadHint: NFKModelPort {
-        .input(NFKInputMask, title: "Hint", help: "The matting contract's hint mask. This model does not read it.")
-    }
-
     /// The straight foreground a matting backend writes.
     static var foregroundOutput: NFKModelPort {
         .output(NFKOutputImage, required: true, title: "Foreground",
@@ -942,7 +937,7 @@ enum NFKMLXCatalogImage {
     static func matteEntry(_ name: String, _ displayName: String, family: String, summary: String,
                            license: NFKModelLicense, source: NFKModelSource) -> NFKMLXCatalogEntry {
         model(name, displayName, family: family, summary: summary, tasks: [NFKModelTaskMatting],
-              inputs: [imageInput("The plate to matte.", title: "Plate"), unreadHint],
+              inputs: [imageInput("The plate to matte.", title: "Plate")],
               outputs: [foregroundOutput, matteOutput], license: license, source: source)
     }
 
@@ -1027,7 +1022,7 @@ enum NFKMLXCatalogImage {
     static func samEntry(_ name: String, _ displayName: String, family: String, summary: String,
                          license: NFKModelLicense, source: NFKModelSource) -> NFKMLXCatalogEntry {
         model(name, displayName, family: family, summary: summary, tasks: [NFKModelTaskSegmentation],
-              inputs: [imageInput("The plate holding the object.", title: "Plate"), unreadHint],
+              inputs: [imageInput("The plate holding the object.", title: "Plate")],
               outputs: [.output(NFKOutputImage, required: true, title: "Cutout",
                                 help: "The plate with the object's mask as its alpha."),
                         .output(NFKOutputMask, required: true, title: "Mask", help: "The object's mask as a gray image.")],
@@ -1868,6 +1863,8 @@ enum NFKMLXCatalogImage {
                    .option(NFKMLXStableFast3DParameterKey.referenceArithmetic, kind: NFKModelOptionKindBoolean, title: "Reference arithmetic",
                            help: "Run the network on the CPU in the release's own float32 arithmetic, which reproduces its mesh exactly and takes longer.",
                            defaultValue: false),
+                   .option(NFKParameterSeed, title: "Seed", help: "The seed of the dither the baked textures are quantized with.",
+                           defaultValue: 0),
                ],
                license: .license(nil, name: "Stability AI Community License", url: "https://stability.ai/community-license-agreement",
                                  gated: true, restrictsCommercialUse: true,
@@ -2001,6 +1998,7 @@ enum NFKMLXCatalogImage {
                                        help: "The object as a marching-cubes mesh, y up, facing +z. Each vertex carries the mesh decoder's color, which the release's own export does not write."),
                                imageOutput("The normal map the 3D stages are conditioned on, 1024 × 1024.", title: "Normals")],
                      parameters: [
+                         seedOption(42),
                          .option(NFKMLXTrellisParameterKey.structureSteps, kind: NFKModelOptionKindInteger, title: "Structure steps",
                                  help: "The sparse-structure stage's sampling steps.", defaultValue: 50, minimum: 1, maximum: 100),
                          .option(NFKMLXTrellisParameterKey.latentSteps, kind: NFKModelOptionKindInteger, title: "Latent steps",
@@ -2048,11 +2046,12 @@ enum NFKMLXCatalogImage {
         return model(spec.name, displayName, family: "trellis", summary: summary,
                      tasks: [spec.isImage ? NFKModelTaskImageTo3D : NFKModelTaskTextTo3D],
                      inputs: [input],
-                     outputs: [.output(NFKOutputMesh, required: true, title: "Mesh",
+                     outputs: [.output(NFKOutputMesh, required: false, title: "Mesh",
                                        help: "The object as a FlexiCubes mesh with a color per vertex, y up, facing +z."),
-                               .output(NFKOutputGaussianSplats, required: true, title: "Gaussians",
+                               .output(NFKOutputGaussianSplats, required: false, title: "Gaussians",
                                        help: "The object as 32 Gaussians per occupied voxel, in the mesh's frame.")],
                      parameters: [
+                         seedOption(42),
                          .option(NFKMLXTrellisParameterKey.structureSteps, kind: NFKModelOptionKindInteger, title: "Structure steps",
                                  help: "The sparse-structure stage's sampling steps.", defaultValue: 25, minimum: 1, maximum: 100),
                          .option(NFKMLXTrellisParameterKey.latentSteps, kind: NFKModelOptionKindInteger, title: "Latent steps",
@@ -2061,6 +2060,8 @@ enum NFKMLXCatalogImage {
                                  help: "The sparse-structure stage's classifier-free guidance strength.", defaultValue: guidance, minimum: 0),
                          .option(NFKMLXTrellisParameterKey.latentGuidance, kind: NFKModelOptionKindNumber, title: "Latent guidance",
                                  help: "The structured-latent stage's classifier-free guidance strength.", defaultValue: guidance, minimum: 0),
+                         .option(NFKMLXTrellisParameterKey.outputs, kind: NFKModelOptionKindTextList, title: "Outputs",
+                                 help: "The outputs to decode, by key: \(NFKOutputMesh), \(NFKOutputGaussianSplats), or both. Without it both are decoded."),
                      ],
                      license: .mit(url: "https://huggingface.co/\(spec.repo)", note: note),
                      source: .hub(spec.repo, revision: spec.revision, layout: NFKModelSourceLayoutDirectory, files: files),

@@ -209,7 +209,7 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try runInference(for: request, restore: restore)
+        try NFKMLXErrorScope.run { try runInference(for: request, restore: restore) }
     }
 
     /// The result of `request` with `restore` as the restoration step, which takes and returns a 24 kHz clip.
@@ -245,12 +245,7 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do { job.finish(with: try self.runInference(for: request)) }
-            catch { job.finish(withError: error as NSError) }
-        }
-        return job
+        return NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

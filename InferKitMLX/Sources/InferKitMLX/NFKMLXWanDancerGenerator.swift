@@ -87,7 +87,8 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     /// The flow shift, 5 by the released scripts.
     @objc public var shift: Float = 5
     /// The clip's width and height, 720 × 1280 by the released scripts. A side off the 16-pixel grid rounds up
-    /// to it, as the reference pipeline's `check_resize_height_width` rounds it (`clipSize()`).
+    /// to it, as the reference pipeline's `check_resize_height_width` rounds it (`clipSize()`). The rounded size
+    /// holds a multiple of 8 cells of 16 × 16 pixels, as 720 × 1280 and any size with a side of 128, 256, 384 … do.
     @objc public var width: Int = 720
     @objc public var height: Int = 1280
     /// Whether the unconditional pass skips block 9, as both released scripts set it.
@@ -348,12 +349,25 @@ public final class NFKMLXWanDancerGenerator: NSObject {
 
     /// `width` and `height` each rounded up to a multiple of 16, as `check_resize_height_width` rounds them.
     ///
-    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a side below 1.
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a side below 1, or a rounded size ``splitsIntoMusicGroups(width:height:)``
+    ///   refuses.
     static func clipSize(width: Int, height: Int) throws -> (width: Int, height: Int) {
         guard width > 0, height > 0 else {
             throw NFKMLXError.unsupportedConfiguration("a Wan Dancer clip needs a positive size, not \(width) × \(height)")
         }
-        return ((width + 15) / 16 * 16, (height + 15) / 16 * 16)
+        let size = (width: (width + 15) / 16 * 16, height: (height + 15) / 16 * 16)
+        guard splitsIntoMusicGroups(width: size.width, height: size.height) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a Wan Dancer clip takes a size whose (width ÷ 16) × (height ÷ 16) is a multiple of 8, such as 720 × 1280, "
+                + "704 × 1280, or any size with a side that is a multiple of 128, not \(size.width) × \(size.height)")
+        }
+        return size
+    }
+
+    /// Whether a clip on the 16-pixel grid gives each of a latent frame's eight music tokens a whole group of tokens
+    /// (`NFKMLXWanDancerNet.injectingMusic`).
+    static func splitsIntoMusicGroups(width: Int, height: Int) -> Bool {
+        (width / 16) * (height / 16) % 8 == 0
     }
 
     /// The shortest music the global stage plans: half a keyframe clip of feature rows, so the whole clips per

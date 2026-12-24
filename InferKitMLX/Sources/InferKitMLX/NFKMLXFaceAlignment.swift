@@ -310,12 +310,14 @@ public final class NFKMLXPhotoFaceBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputImage] }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
-        guard let image = try? NFKMLXImageBridge.cgImage(fromValue: value) else {
-            throw NFKMLXError.unsupportedInput
-        }
+        let image = try NFKMLXImageBridge.cgImage(fromValue: value)
         return NFKInferenceResult(outputs: [NFKOutputImage: try box.transform(image)])
     }
 }

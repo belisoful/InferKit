@@ -35,6 +35,19 @@ private final class NFKMLXLifecycleTestBackend: NSObject, NFKInferenceBackend {
     }
 }
 
+/// A backend outside the lifecycle classes whose run raises an MLX error: an allocation past Metal's largest
+/// buffer. It enters no scope of its own.
+private final class NFKMLXOverflowingTestBackend: NSObject, NFKInferenceBackend {
+    var isReady: Bool { true }
+
+    var backendIdentifier: String { "lifecycle-test-overflowing" }
+
+    func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        let sum = (MLXArray.zeros([1 << 20, 1 << 20]) + 1).sum().item(Float.self)
+        return NFKInferenceResult(outputs: [NFKOutputText: "\(sum)"])
+    }
+}
+
 /// Seeded weights a `@Sendable` forward reads.
 private final class NFKMLXWeightsHolder: @unchecked Sendable {
     let weights: MLXArray
@@ -256,6 +269,54 @@ final class NFKMLXLifecycleTests: XCTestCase {
             XCTAssertTrue(detail.contains("maximum allowed buffer size"), detail)
         }
         XCTAssertEqual(try lifecycle.withState { ($0 * 2).sum().item(Float.self) }, 12)
+    }
+
+    // The job forms take the same scope: an MLX error fails the job, and the process and the next job go on.
+    func testAnMLXErrorInAJobFailsTheJobAndTheNextJobComputes() throws {
+        try requireMLXRuntime()
+        assertRuntimeFailure(of: NFKMLXRunScope.submit {
+            NFKInferenceResult(outputs: [NFKOutputText: "\(Self.overflowingSum())"])
+        }, "a submitted run")
+        assertRuntimeFailure(of: NFKMLXGenerationJob.submit(partialResultInterval: 0) { _ in
+            NFKInferenceResult(outputs: [NFKOutputText: "\(Self.overflowingSum())"])
+        }, "a generation job")
+        let next = NFKMLXRunScope.submit {
+            NFKInferenceResult(outputs: [NFKOutputText: "\((MLXArray([1, 2, 3] as [Float]) * 2).sum().item(Float.self))"])
+        }
+        wait(for: next)
+        XCTAssertEqual(next.result?.outputs[NFKOutputText] as? String, "12.0")
+    }
+
+    func testAnMLXErrorInAWrappedBackendsJobFailsTheJob() throws {
+        try requireMLXRuntime()
+        NFKMLXModelRegistry.register(name: Self.plainName) { _ in NFKMLXOverflowingTestBackend() }
+        let backend = try NFKMLXModelRegistry.backend(named: Self.plainName, weightsURL: sourceURL)
+        XCTAssertTrue(backend is NFKMLXReloadableBackend)
+        assertRuntimeFailure(of: try XCTUnwrap(backend.submitInferenceJob?(for: NFKInferenceRequest(inputs: [:]))),
+                             "the wrapper's job over a backend without a job form")
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:]))) { error in
+            guard case NFKMLXError.runtimeFailure = error else {
+                return XCTFail("expected runtimeFailure, got \(error)")
+            }
+        }
+    }
+
+    private static func overflowingSum() -> Float {
+        (MLXArray.zeros([1 << 20, 1 << 20]) + 1).sum().item(Float.self)
+    }
+
+    private func wait(for job: NFKInferenceJob) {
+        let finished = expectation(description: "the job ends")
+        job.completionHandler = { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 60)
+    }
+
+    private func assertRuntimeFailure(of job: NFKInferenceJob, _ name: String, file: StaticString = #filePath,
+                                      line: UInt = #line) {
+        wait(for: job)
+        XCTAssertEqual(job.status, .failed, name, file: file, line: line)
+        let detail = job.error?.localizedDescription ?? ""
+        XCTAssertTrue(detail.contains("maximum allowed buffer size"), "\(name): \(detail)", file: file, line: line)
     }
 
     func testPrepareLoadsAnUnloadedModel() throws {

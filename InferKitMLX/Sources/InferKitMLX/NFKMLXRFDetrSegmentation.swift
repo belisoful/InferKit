@@ -206,15 +206,14 @@ extension NFKMLXRFDetrSegmentationNet {
         guard !found.detections.isEmpty else {
             return []
         }
-        let resized = NFKMLXResample.resizeBilinear(found.maskLogits.expandedDimensions(axis: 3),
-                                                    height: height, width: width)        // [K, H, W, 1]
-        let binary = (resized .> maskThreshold).asType(.uint8) * UInt8(255)
-        eval(binary)
-        let pixels = binary.asArray(UInt8.self)
-        let area = height * width
         var objects = [NFKMLXMaskedDetection]()
+        // One object at a time, so a large image never holds every lifted mask at once.
         for (index, detection) in found.detections.enumerated() {
-            let gray = Array(pixels[(index * area) ..< ((index + 1) * area)])
+            let resized = NFKMLXResample.resizeBilinear(found.maskLogits[index ..< (index + 1)].expandedDimensions(axis: 3),
+                                                        height: height, width: width)    // [1, H, W, 1]
+            let binary = (resized .> maskThreshold).asType(.uint8) * UInt8(255)
+            eval(binary)
+            let gray = binary.asArray(UInt8.self)
             guard gray.contains(255) else {
                 continue
             }
@@ -399,31 +398,25 @@ public final class NFKMLXRFDetrSegmentationBackend: NSObject, NFKInferenceBacken
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
-                let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
-                                                                     default: holder.net.config.confidenceThreshold)
-                let antialias = NFKMLXDetectionParameterKey.flag(request, NFKMLXDetectionParameterKey.antialiasedResize)
-                let objects = try holder.net.maskedDetections(image, labels: holder.labels,
-                                                              confidenceThreshold: threshold, antialias: antialias)
-                var outputs: [String: Any] = [NFKOutputDetections: objects.map(\.detection)]
-                if !objects.isEmpty {
-                    outputs[NFKMLXRFDetrSegmentationOutputKey.objectMasks] = objects.map(\.mask)
-                    outputs[NFKOutputMask] = try Self.union(of: objects.map(\.mask))
-                }
-                job.finish(with: NFKInferenceResult(outputs: outputs))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
+            let threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXDetectionParameterKey.confidenceThreshold, default: holder.net.config.confidenceThreshold)
+            let antialias = NFKMLXDetectionParameterKey.flag(request, NFKMLXDetectionParameterKey.antialiasedResize)
+            let objects = try holder.net.maskedDetections(image, labels: holder.labels,
+                                                          confidenceThreshold: threshold, antialias: antialias)
+            var outputs: [String: Any] = [NFKOutputDetections: objects.map(\.detection)]
+            if !objects.isEmpty {
+                outputs[NFKMLXRFDetrSegmentationOutputKey.objectMasks] = objects.map(\.mask)
+                outputs[NFKOutputMask] = try Self.union(of: objects.map(\.mask))
+            }
+            return NFKInferenceResult(outputs: outputs)
         }
-        return job
     }
 
     /// The per-pixel maximum of gray masks of one size, as the opaque gray image `NFKOutputMask` holds.

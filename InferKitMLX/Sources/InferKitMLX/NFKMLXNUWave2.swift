@@ -380,10 +380,17 @@ public final class NFKMLXNUWave2Backend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let configuration = holder.net.configuration
         let seed = (request.parameter(forKey: NFKParameterSeed) as? NSNumber)?.uint64Value ?? 0
-        let enhanced = Self.enhance(samples, sampleRate: rate, net: holder.net, seed: seed)
+        let conditioned = Self.prepared(samples, sampleRate: rate, configuration: configuration)
+        try NFKMLXAudioRate.require(conditioned.narrowband, atLeast: Self.minimumSamples(configuration),
+                                    sampleRate: configuration.sampleRate)
+        let enhanced = Self.enhance(conditioned.narrowband, band: conditioned.band, net: holder.net, seed: seed)
         let url = outputDirectory.appendingPathComponent("nuwave2-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: enhanced, sampleRate: configuration.sampleRate, to: url)
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: Double(enhanced.count) / Double(configuration.sampleRate),
@@ -404,8 +411,18 @@ public final class NFKMLXNUWave2Backend: NSObject, NFKInferenceBackend {
 
     /// The whole path from a narrow-band clip at `sampleRate`.
     static func enhance(_ samples: [Float], sampleRate: Int, net: NFKMLXNUWave2Net, seed: UInt64) -> [Float] {
+        let (narrowband, band) = prepared(samples, sampleRate: sampleRate, configuration: net.configuration)
+        return enhance(narrowband, band: band, net: net, seed: seed)
+    }
+
+    /// The shortest conditioned clip: the whole hops that exceed the half window the transform reflects.
+    static func minimumSamples(_ c: NFKMLXNUWave2Configuration) -> Int {
+        (c.fftSize / 2 / c.hopSize + 1) * c.hopSize
+    }
+
+    /// The sampler on a clip ``prepared(_:sampleRate:configuration:)`` conditioned.
+    static func enhance(_ narrowband: [Float], band: [Int32], net: NFKMLXNUWave2Net, seed: UInt64) -> [Float] {
         let c = net.configuration
-        let (narrowband, band) = prepared(samples, sampleRate: sampleRate, configuration: c)
         let low = narrowband.withUnsafeBufferPointer { MLXArray($0, [1, narrowband.count]) }
         let noise = MLXRandom.normal([1, narrowband.count], key: MLXRandom.key(seed))
         let (final, _) = NFKMLXNUWave2Sampler.sample(net, narrowband: low, band: MLXArray(band).reshaped([1, c.bins]), noise: noise)
@@ -415,12 +432,7 @@ public final class NFKMLXNUWave2Backend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do { job.finish(with: try self.runInference(for: request)) }
-            catch { job.finish(withError: error as NSError) }
-        }
-        return job
+        return NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

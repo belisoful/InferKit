@@ -13,6 +13,18 @@ import InferKit
 import MLX
 @testable import InferKitMLX
 
+/// The reply texts a job's progress handler saw, collected on the generation thread.
+final class NFKMLXPartialTexts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var collected = [String]()
+    var all: [String] { lock.withLock { collected } }
+
+    func add(_ text: String?) {
+        guard let text else { return }
+        lock.withLock { collected.append(text) }
+    }
+}
+
 enum NFKMLXBackendTestSupport {
 
     /// A byte-level BPE tokenizer over `size` ids. Ids 0 … 93 are the printable ASCII characters "!" …

@@ -212,7 +212,8 @@ extension NFKMLXGroundingDINO {
     /// An image as the release's processor prepares it, `[1, H, W, 3]`, for an
     /// ``NFKMLXGroundingDINOExample``. Introduced in InferKit 0.4.0.
     public static func pixels(from image: CGImage) throws -> MLXArray {
-        let rgb = try NFKMLXImageBridge.rgbBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let rgb = try NFKMLXGroundingDINOImageProcessing.rgbBytes(from: image)
+        try NFKMLXGroundingDINOImageProcessing.verifyShape(width: rgb.width, height: rgb.height)
         return NFKMLXGroundingDINOImageProcessing.pixels(rgb: rgb.bytes, width: rgb.width, height: rgb.height)
     }
 

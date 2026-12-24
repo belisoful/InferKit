@@ -209,14 +209,20 @@ public final class NFKMLXReloadableBackend: NSObject, NFKInferenceBackend {
         }
     }
 
-    /// Runs the request on a background task: a held backend that submits its own jobs reports progress and
-    /// partial results through the returned job, and one that does not runs synchronously there. The run
-    /// counts as in flight until the held backend's job ends. Introduced in InferKit 0.4.0.
+    // A load blocks, and a held backend's run may wait on a detached task (`NFKMLXVideoFile.blocking`), so a
+    // job stays off Swift's cooperative pool: queued jobs would park the threads those tasks need.
+    private static let jobs = DispatchQueue(label: "NFKMLXReloadableBackend.jobs", qos: .userInitiated,
+                                            attributes: .concurrent, autoreleaseFrequency: .workItem)
+
+    /// Runs the request on a background queue: a held backend that submits its own jobs reports progress and
+    /// partial results through the returned job, and one that does not runs synchronously there, where an MLX
+    /// evaluation error fails the job as ``NFKMLXError/runtimeFailure(_:)``. The run counts as in flight until
+    /// the held backend's job ends. Introduced in InferKit 0.4.0.
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let job = NFKInferenceJob()
         let lifecycle = self.lifecycle
-        Task.detached(priority: .userInitiated) {
+        Self.jobs.async {
             if job.status == .cancelled {
                 return
             }
@@ -233,7 +239,7 @@ public final class NFKMLXReloadableBackend: NSObject, NFKInferenceBackend {
             }
             guard let inner = backend.submitInferenceJob?(for: request) else {
                 do {
-                    job.finish(with: try backend.runInference(for: request))
+                    job.finish(with: try NFKMLXErrorScope.run { try backend.runInference(for: request) })
                 } catch {
                     job.finish(withError: error as NSError)
                 }

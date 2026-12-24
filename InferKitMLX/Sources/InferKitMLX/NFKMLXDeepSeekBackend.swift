@@ -64,7 +64,7 @@ public extension NFKMLXDeepSeekNet {
         var produced = [Int]()
         let cursor = options.constraint?.makeCursor()
 
-        for _ in 0 ..< options.maxTokens {
+        for _ in 0 ..< Swift.max(options.maxTokens, 0) {
             var row = logits[0, -1]
             if let cursor {
                 row = row + cursor.allowedTokenMask().asType(row.dtype)
@@ -159,7 +159,8 @@ final class NFKDeepSeekBackendHolder: @unchecked Sendable {
 
 /// A text-generation backend over the DeepSeek V4 / V4.1 decoder.
 ///
-/// @discussion Generation is incremental: the prompt is prefilled once and each step reads one
+/// @discussion A lone `NFKInputPrompt` is the text as written, with no chat turn around it.
+/// Generation is incremental: the prompt is prefilled once and each step reads one
 /// token through the cache. Inference is synchronous and multi-second, so a caller runs it off the
 /// main thread and prefers `submitInferenceJobForRequest:`.
 ///
@@ -240,6 +241,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
             NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
             NFKParameterJSONSchema, NFKMLXGenerationParameterKey.chatTemplate,
             NFKMLXGenerationParameterKey.prefillChunkSize, NFKParameterConversationKey,
+            NFKMLXGenerationParameterKey.reusesPromptCache,
             NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
             NFKParameterReasoningEffort, NFKMLXGenerationParameterKey.reasoningFormat,
         ]
@@ -386,6 +388,10 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         var (options, promptTokens, spans, toolCallFormat) = try preparedPrompt(for: request)
         options.maxTokens = try NFKMLXContextRoom.bounded(options.chosenMaxTokens, promptTokens: promptTokens.count,
                                                           contextLength: modelInfo[NFKModelInfoContextLength] as? Int,
@@ -404,7 +410,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
                                           conversation: NFKMLXConversation.name(of: request),
                                           reuses: NFKMLXConversation.reuses(request))
         let decode = { [holder] (tokens: [Int]) in holder.tokenizer.decode(tokens.map(NSNumber.init(value:))) }
-        let reasoningFormat = NFKMLXLanguageBackend.reasoningFormat(for: options)
+        let reasoningFormat = NFKMLXLanguageBackend.splitFormat(for: options)
         let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
         let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
                                                                      opensChain: opensChain, produced: produced,
@@ -430,8 +436,8 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber {
             options.temperature = value.floatValue
         }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber {
-            options.topP = value.floatValue
+        if let value = try NFKMLXStepSampling.topP(from: request) {
+            options.topP = value
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
@@ -445,13 +451,11 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         if let template = try NFKMLXLanguageBackend.requestedChatTemplate(in: request) {
             options.chatTemplate = template
         }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
-           let format = NFKMLXToolCallFormat.named(value) {
+        if let format = try NFKMLXToolCallFormat.requested(in: request) {
             options.toolCallFormat = format
             options.toolCallFormatIsStated = true
         }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.reasoningFormat),
-           let format = NFKMLXReasoningFormat.named(value) {
+        if let format = try NFKMLXReasoningFormat.requested(in: request) {
             options.reasoningFormat = format
             options.reasoningFormatIsStated = true
         }

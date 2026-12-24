@@ -331,18 +331,24 @@ public final class NFKMLXSileroVADBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
-        let timing = Self.spanTiming(request, configuration: holder.net.configuration)
+        let timing = try Self.spanTiming(request, configuration: holder.net.configuration)
         let segments = holder.net.detect(samples, sampleRate: sampleRate, timing: timing)
         return NFKInferenceResult(outputs: [NFKOutputSegments: segments])
     }
 
     /// The span timing for `request`: each option the request sets in place of the configuration's value.
     /// A negative duration counts as 0.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a speech threshold that is not a finite number.
     static func spanTiming(_ request: NFKInferenceRequest,
-                           configuration: NFKMLXSileroVADConfiguration) -> NFKMLXSpeechSpans.Timing {
+                           configuration: NFKMLXSileroVADConfiguration) throws -> NFKMLXSpeechSpans.Timing {
         var configuration = configuration
         func seconds(_ key: String, _ fallback: Double) -> Double {
             max(NFKMLXGenerationBackend.number(request, key)?.doubleValue ?? fallback, 0)
@@ -356,22 +362,14 @@ public final class NFKMLXSileroVADBackend: NSObject, NFKInferenceBackend {
                                                       configuration.minimumSilenceSeconds)
         configuration.speechPadSeconds = seconds(NFKMLXVoiceActivityParameterKey.speechPadSeconds,
                                                  configuration.speechPadSeconds)
-        let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXVoiceActivityParameterKey.speechThreshold,
-                                                              default: configuration.threshold)
+        let threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+            request, NFKMLXVoiceActivityParameterKey.speechThreshold, default: configuration.threshold)
         return configuration.spanTiming(threshold: threshold)
     }
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     // MARK: Live streams
@@ -399,8 +397,14 @@ public final class NFKMLXSileroVADBackend: NSObject, NFKInferenceBackend {
                                                                     expectedChannels: 1)
                 return nil
             }
-            let threshold = NFKMLXDetectionParameterKey.threshold(unit, NFKMLXVoiceActivityParameterKey.speechThreshold,
-                                                                  default: configuration.threshold)
+            let threshold: Float
+            do {
+                threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                    unit, NFKMLXVoiceActivityParameterKey.speechThreshold, default: configuration.threshold)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
             let first = state.scoredChunks
             let probabilities = net.streamProbabilities(samples, state: state)
             let segments = probabilities.enumerated().compactMap { offset, probability -> NFKAudioSegment? in

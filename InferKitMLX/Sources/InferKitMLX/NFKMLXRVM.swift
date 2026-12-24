@@ -693,6 +693,7 @@ public final class NFKMLXRVM: NSObject {
         let holder = NFKRVMHolder(net)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         return NFKMLXMattingBackend(identifier: spec.name, configuration: configuration,
                                     requestForward: { plate, _, _ in holder.net.matte(plate) },
                                     streamForward: { streamForward(net: holder.net) })

@@ -810,16 +810,19 @@ public final class NFKMLXRIFEv4: NSObject {
 ///
 /// @discussion The wrapped network concatenates or correlates its two frames, which a missing frame or a
 /// second frame of another size cannot enter. The wrapper refuses such a request with
-/// `NFKMLXError.unsupportedConfiguration` naming the cause before the network runs. Every other request
-/// passes to the wrapped backend unchanged.
+/// `NFKMLXError.unsupportedConfiguration` naming the cause before the network runs, and a pair whose shorter
+/// side is under the network's `minimumSide`. Every other request passes to the wrapped backend unchanged.
 final class NFKMLXFramePairBackend: NSObject, NFKInferenceBackend {
 
     private let base: NFKMLXTensorBackend
     private let keys: (first: String, second: String)
+    private let minimumSide: Int
 
-    init(_ base: NFKMLXTensorBackend, keys: (first: String, second: String) = (NFKMLXRIFE.frame0Key, NFKMLXRIFE.frame1Key)) {
+    init(_ base: NFKMLXTensorBackend, keys: (first: String, second: String) = (NFKMLXRIFE.frame0Key, NFKMLXRIFE.frame1Key),
+         minimumSide: Int = 1) {
         self.base = base
         self.keys = keys
+        self.minimumSide = minimumSide
         super.init()
     }
 
@@ -831,14 +834,18 @@ final class NFKMLXFramePairBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try Self.check(request, keys: keys)
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try Self.check(request, keys: keys, minimumSide: minimumSide)
         return try base.runInference(for: request)
     }
 
     @objc(submitInferenceJobForRequest:)
     func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         do {
-            try Self.check(request, keys: keys)
+            try Self.check(request, keys: keys, minimumSide: minimumSide)
         } catch {
             let job = NFKInferenceJob()
             job.finish(withError: error as NSError)
@@ -847,8 +854,9 @@ final class NFKMLXFramePairBackend: NSObject, NFKInferenceBackend {
         return base.submitInferenceJob(for: request)
     }
 
-    /// Throws where `request` lacks either frame or holds two frames of different sizes.
-    static func check(_ request: NFKInferenceRequest, keys: (first: String, second: String)) throws {
+    /// Throws where `request` lacks either frame, holds two frames of different sizes, or holds frames with a
+    /// side under `minimumSide`.
+    static func check(_ request: NFKInferenceRequest, keys: (first: String, second: String), minimumSide: Int = 1) throws {
         let sizes = try [keys.first, keys.second].map { key -> (width: Int, height: Int) in
             guard let value = request.input(forKey: key) else {
                 throw NFKMLXError.unsupportedConfiguration("the model reads two frames; the request has none under \(key)")
@@ -859,6 +867,10 @@ final class NFKMLXFramePairBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedConfiguration(
                 "the two frames differ in size: \(sizes[0].width) × \(sizes[0].height) under \(keys.first), "
                     + "\(sizes[1].width) × \(sizes[1].height) under \(keys.second)")
+        }
+        guard min(sizes[0].width, sizes[0].height) >= minimumSide else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the model reads frames of at least \(minimumSide) × \(minimumSide) pixels, not \(sizes[0].width) × \(sizes[0].height)")
         }
     }
 

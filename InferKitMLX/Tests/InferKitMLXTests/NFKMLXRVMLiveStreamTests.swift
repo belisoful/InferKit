@@ -47,7 +47,7 @@ final class NFKMLXRVMLiveStreamTests: XCTestCase {
         let stream = NFKMLXRVM.streamForward(net: net)
         let request = NFKInferenceRequest(inputs: [:])
         for (index, frame) in frames.enumerated() {
-            let matted = stream(frame, nil, request)
+            let matted = try stream(frame, nil, request)
             XCTAssertEqual(matted[0..., 0..., 0 ..< 3].asArray(Float.self), foreground[index].asArray(Float.self), "frame \(index)")
             XCTAssertEqual(matted[0..., 0..., 3].asArray(Float.self), alpha[index][0..., 0..., 0].asArray(Float.self), "frame \(index)")
         }

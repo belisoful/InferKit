@@ -53,6 +53,20 @@ final class NFKMLXLTXPipelineTests: XCTestCase {
         XCTAssertEqual(video.shape, [1, 9, 64, 64, 3], "8 frames per latent frame after the first, 32 pixels per cell")
     }
 
+    func testThePipelineRefusesNoStepsAndRunsOneFromPureNoise() throws {
+        try requireMLXRuntime()
+        let pipeline = NFKMLXLTXPipeline(transformer: NFKMLXLTXTransformer.makeNet(transformer),
+                                         vae: NFKMLXLTXVideoVAE.makeNet(vae))
+        let text = MLXRandom.normal([1, 6, 32])
+        XCTAssertThrowsError(try pipeline.denoise(text: text, textMask: nil, negativeText: nil, negativeMask: nil,
+                                                  frames: 2, height: 2, width: 2, steps: 0))
+        for steps in [1, 2] {
+            let latents: MLXArray = try pipeline.denoise(text: text, textMask: nil, negativeText: nil, negativeMask: nil,
+                                                         frames: 2, height: 2, width: 2, steps: steps)
+            XCTAssertTrue(latents.asType(.float32).asArray(Float.self).allSatisfy(\.isFinite), "\(steps) step(s)")
+        }
+    }
+
     // The padding a masked caption carries does not reach the transformer: two captions that differ only
     // past the mask give the same velocity.
     func testTheCaptionMaskHidesThePadding() throws {

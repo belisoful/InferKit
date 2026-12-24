@@ -72,7 +72,7 @@ Both macOS 26 companions also build as dynamic frameworks that link the core fro
 ## InferKitMLX (optional companion)
 
 `InferKitMLX/` is a separate SwiftPM package (Apple Silicon, macOS 14 / iOS 17) that keeps MLX out
-of the core. It ships five bring-your-own-model backends and a gallery of sixty-plus real models —
+of the core. It needs MLX's Metal library at run time; see [Adding a companion](installation.md). It ships five bring-your-own-model backends and a gallery of sixty-plus real models —
 upscaling, depth, matting, segmentation, detection, faces, pose, restoration, interpolation, optical
 flow, colorization, embeddings, reranking, vision-language, on-device language models, text-to-image
 and text-to-video diffusion, speech recognition and synthesis, audio codecs, and music — each
@@ -1019,7 +1019,7 @@ models.
   path, assembled by `NFKMLXSAM2TrackerNet`: one released checkpoint loads whole, and
   `track(image:frameIndex:points:session:)` follows a clicked object across a clip through
   `NFKMLXSAM2TrackerSession`. Registered as `sam2`, which segments a single plate from a click under
-  `NFKSAMPointKey`. `NFKMLXSAM2Release` selects 2.0 or 2.1; 2.1 adds an occlusion embedding and a
+  `NFKSAMPointKey` (`NFKMLXSAMParameterKey.point` from Objective-C). `NFKMLXSAM2Release` selects 2.0 or 2.1; 2.1 adds an occlusion embedding and a
   temporal encoding on the object pointers.
 - **`NFKMLXDemucs`** / **`NFKMLXHTDemucs`** — real four-stem music separation: the Demucs v2 time-domain
   U-Net (`demucs`) and the v4 Hybrid Transformer Demucs (`htdemucs`; the six-stem `htdemucs-6s`; the

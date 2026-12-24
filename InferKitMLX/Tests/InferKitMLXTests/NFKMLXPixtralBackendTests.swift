@@ -47,7 +47,8 @@ final class NFKMLXPixtralBackendTests: XCTestCase {
         XCTAssertEqual(backend.backendIdentifier, NFKMLXPixtral.modelName)
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages])
         XCTAssertEqual(backend.supportedParameterKeys, [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
-                                                        NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey])
+                                                        NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey,
+                                                        NFKMLXGenerationParameterKey.reusesPromptCache])
 
         let image = NFKMLXBackendTestSupport.solidImage(width: 8, height: 8)
         let bounded = try backend.runInference(for: NFKInferenceRequest(

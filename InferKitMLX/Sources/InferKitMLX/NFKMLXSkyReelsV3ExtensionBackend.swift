@@ -77,7 +77,7 @@ extension NFKMLXSkyReelsV3ExtensionGenerator {
             steps = parameter(NFKParameterSteps)?.intValue ?? steps
             guidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? guidance
             flowShift = parameter(NFKMLXGenerationParameterKey.flowShift)?.floatValue ?? flowShift
-            resolution = request.parameter(forKey: NFKMLXGenerationParameterKey.resolution) as? String ?? resolution
+            resolution = try NFKMLXSkyReelsV3ReferenceGenerator.requestedResolution(request, current: resolution, sizes: sizes)
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, extending: NFKMLXSkyReelsV2Generator.clip(source.frames), mode: mode,

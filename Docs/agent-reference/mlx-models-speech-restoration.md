@@ -18,6 +18,11 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `nFFT` uncentered) is extended with zeros to that length, where `torch.stft` raises and the reflection
   read out of range. `inverse(length:)` returns the clip's own samples, and GTCRN and MP-SENet cut their
   output to the clip.
+  Two models refuse a clip too short to run, naming its length and the shortest one
+  (`NFKMLXAudioRate.require(_:atLeast:sampleRate:)`): Apollo below 442 samples at 44.1 kHz and NU-Wave 2 below
+  768 at 48 kHz. MossFormer2 SR refuses one below 16 at 48 kHz, where its bandwidth substitution has nothing to
+  filter. `NFKMLXWaveFile.write` fails on a sample that is not a number. Tests: `NFKMLXAudioClipBackendTests`
+  runs CMGAN, FRCRN, MetricGAN+, MossFormer2 SR, and NU-Wave 2 on stereo 44.1 kHz, silent, and short clips.
 - `NFKMLXMPSENet` / `NFKMLXMPSENetFactory` (`@objc(NFKMLXMPSENet_Factory)`) — MP-SENet
   (`yxlu-0102/MP-SENet`, MIT), the first speech-restoration port: a time-frequency transformer that
   denoises the compressed magnitude and phase in parallel. A DenseEncoder, four **TS-transformer** blocks
@@ -30,7 +35,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   the block body fixed a 0.358 parity to > 0.999. `loadWeights` uses `NFKMLXRecurrentFold.fold` + a
   Sequential-index remap. Config: fftSize 400, hop 100, denseChannel 64, 4 blocks, 4 heads, compress
   0.3. The oracle (`run_reference.py mpsenet`) runs from the cloned source on `/usr/bin/python3` (3.9)
-  via `IK_MPSENET_SRC`.
+  via `IK_MPSENET_SRC`. A silent clip has no level to scale to unit RMS, so `enhanceClip` returns silence.
   Default request (2026-12-05): the backend resamples a clip at another rate to the model's 16 kHz, as
   `inference.py` does. Each transformer's attention runs over pieces of a few sequences, since every
   sequence attends on its own. The frequency transformer's 101 sequences of a 30 s clip asked Metal for one
@@ -439,6 +444,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   sequences. The 30 s request peaks 4.54 GB above the weights; it asked Metal for one 37 GB buffer before.
   A silent clip keeps a scale of 1: the reference's `c = sqrt(len / Σx²)` is infinite on it, and every
   sample becomes not-a-number. A clip shorter than its padding repeats its own samples, then zeros.
+  No segment count above 100 divides 100, so the reference's search does not end for a clip past 26 min 40 s.
+  Such a clip takes the fewest segments of at most 16 s (`segmentCount`), each a whole number of hops
+  (`segmentLength`), and the last one continues with the clip's first samples (`segment(_:of:length:)`). Tests:
+  `NFKMLXCMGANTests.testAClipOfMoreThanAHundredCutsHasASegmentCount` and its neighbors.
 - `NFKMLXFRCRN` / `NFKMLXFRCRNNet` / `NFKMLXFRCRNBackend` (`@objc`) — **FRCRN SE 16K**
   (modelscope/ClearerVoice-Studio, `alibabasglab/FRCRN_SE_16K`, Apache-2.0), a frequency-recurrent
   complex CRN: two complex UNets (`unet`, then `unet2` reading the first's raw output) over a

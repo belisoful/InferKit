@@ -294,7 +294,15 @@ public final class NFKMLXZeroDCEPlus: NSObject {
             try loadWeights(into: net, from: weightsURL)
         }
         let holder = NFKZeroDCEPlusHolder(net)
-        return NFKMLXModuleBackend(identifier: modelName, isReady: true) { image in holder.net.brighten(image) }
+        return NFKMLXModuleBackend(identifier: modelName, isReady: true, requestForward: { image, _ in
+            let (height, width, minimum) = (image.dim(0), image.dim(1), holder.net.scaleFactor)
+            guard min(height, width) >= minimum else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "Zero-DCE++ estimates its curves at 1/\(minimum) of the image's size, so each side must be at least "
+                        + "\(minimum) pixels; the image is \(width) × \(height)")
+            }
+            return holder.net.brighten(image)
+        })
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds. Blocking on the network; run off the

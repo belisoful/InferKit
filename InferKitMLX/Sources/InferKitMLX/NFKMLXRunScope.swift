@@ -34,14 +34,15 @@ enum NFKMLXRunScope {
     }
 
     /// Starts `body` on a background task and answers its job, which finishes with the body's result or error.
-    /// A job cancelled before the task starts does not run it.
+    /// A job cancelled before the task starts does not run it. An MLX error `body` raises fails the job as
+    /// ``NFKMLXError/runtimeFailure(_:)`` (``NFKMLXErrorScope``) and leaves the process running.
     static func submit(_ body: @escaping @Sendable () throws -> NFKInferenceResult) -> NFKInferenceJob {
         let job = NFKInferenceJob()
         Task.detached(priority: .userInitiated) {
             do {
                 job.finish(with: try running(job) {
                     try verify()
-                    return try body()
+                    return try NFKMLXErrorScope.run(body)
                 })
             } catch {
                 job.finish(withError: error as NSError)

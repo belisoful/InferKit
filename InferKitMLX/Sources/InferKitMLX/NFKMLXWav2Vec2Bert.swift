@@ -641,38 +641,32 @@ public final class NFKMLXWav2Vec2BertBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputAudio) else { throw NFKMLXError.unsupportedInput }
-                let data: Data?
-                if let asset = value as? NFKAudioAsset, let url = asset.fileURL {
-                    data = try? Data(contentsOf: url)
-                } else {
-                    data = value as? Data
-                }
-                guard let data, let (samples, rate) = NFKMLXWaveFile.read(data) else { throw NFKMLXError.unsupportedInput }
-                let matched = NFKMLXAudioRate.matched(samples, from: rate, to: NFKMLXWav2Vec2BertProcessor.sampleRate)
-                guard matched.count >= 2 * 400 else { throw NFKMLXError.unsupportedInput }
-                let (features, mask) = NFKMLXWav2Vec2BertProcessor.inputFeatures(matched)
-                let hidden = holder.net(features, mask: mask)
-                let weights = mask[0].asType(.float32).expandedDimensions(axis: -1)
-                let pooled = ((hidden[0].asType(.float32) * weights).sum(axis: 0) / weights.sum())
-                var outputs: [String: Any] = [:]
-                if let tokenizer = holder.tokenizer, let (logits, frames) = holder.net.logits(features, mask: mask) {
-                    let frameTokens = argMax(logits[0, ..<frames[0]], axis: -1).asType(.int32)
-                    eval(frameTokens, pooled)
-                    outputs[NFKOutputText] = tokenizer.text(forFrameTokens: frameTokens.asArray(Int32.self).map(Int.init))
-                } else {
-                    eval(pooled)
-                }
-                outputs[NFKOutputEmbedding] = pooled.asArray(Float.self).map { NSNumber(value: $0) }
-                job.finish(with: NFKInferenceResult(outputs: outputs))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputAudio) else { throw NFKMLXError.unsupportedInput }
+            let data: Data?
+            if let asset = value as? NFKAudioAsset, let url = asset.fileURL {
+                data = try? Data(contentsOf: url)
+            } else {
+                data = value as? Data
             }
+            guard let data, let (samples, rate) = NFKMLXWaveFile.read(data) else { throw NFKMLXError.unsupportedInput }
+            let matched = NFKMLXAudioRate.matched(samples, from: rate, to: NFKMLXWav2Vec2BertProcessor.sampleRate)
+            guard matched.count >= 2 * 400 else { throw NFKMLXError.unsupportedInput }
+            let (features, mask) = NFKMLXWav2Vec2BertProcessor.inputFeatures(matched)
+            let hidden = holder.net(features, mask: mask)
+            let weights = mask[0].asType(.float32).expandedDimensions(axis: -1)
+            let pooled = ((hidden[0].asType(.float32) * weights).sum(axis: 0) / weights.sum())
+            var outputs: [String: Any] = [:]
+            if let tokenizer = holder.tokenizer, let (logits, frames) = holder.net.logits(features, mask: mask) {
+                let frameTokens = argMax(logits[0, ..<frames[0]], axis: -1).asType(.int32)
+                eval(frameTokens, pooled)
+                outputs[NFKOutputText] = tokenizer.text(forFrameTokens: frameTokens.asArray(Int32.self).map(Int.init))
+            } else {
+                eval(pooled)
+            }
+            outputs[NFKOutputEmbedding] = pooled.asArray(Float.self).map { NSNumber(value: $0) }
+            return NFKInferenceResult(outputs: outputs)
         }
-        return job
     }
 }

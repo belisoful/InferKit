@@ -155,8 +155,9 @@ public final class NFKMLXYOLOGenerations: NSObject {
 extension NFKMLXYOLOGenerations {
 
     /// Builds a detection backend for one release directly from optional local weights — no registry
-    /// required. A nil `weightsURL` builds random weights (`isReady` is true). `labels` names classes
-    /// when available. Run inference off the render thread.
+    /// required. A nil `weightsURL` builds random weights (`isReady` is true). `labels` names the
+    /// classes; nil takes the COCO names for an 80-class network and leaves another network's detections
+    /// unnamed. Run inference off the render thread.
     @objc(backendWithRelease:weightsURL:labels:error:)
     public static func backend(release: NFKMLXYOLORelease, weightsURL: URL?,
                                labels: [String]?) throws -> any NFKInferenceBackend {

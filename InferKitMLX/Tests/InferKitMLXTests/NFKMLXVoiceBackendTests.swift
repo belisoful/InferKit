@@ -66,6 +66,8 @@ final class NFKMLXVoiceBackendTests: XCTestCase {
         let backend = NFKMLXFastSpeech2.voiceBackend(smallVoice(), phonemizer: NFKFixedPhonemizer())
         XCTAssertEqual(backend.backendIdentifier, NFKMLXFastSpeech2.voiceModelName)
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages])
+        let entry = try XCTUnwrap(NFKMLXCatalogAudio.entries.first { $0.identifier == NFKMLXFastSpeech2.voiceModelName })
+        XCTAssertEqual(backend.supportedParameterKeys, Set(entry.parameters.map(\.key)), "the catalog lists what the backend reads")
         let asset = try audio(backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"],
                                                                             parameters: [:])))
         XCTAssertEqual(asset.sampleRate, Double(NFKMLXVoice.sampleRate))

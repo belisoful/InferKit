@@ -10,6 +10,7 @@
 import XCTest
 import InferKit
 import MLX
+import MLXNN
 @testable import InferKitMLX
 
 final class NFKMLXChatterboxParameterKeyTests: XCTestCase {
@@ -98,6 +99,36 @@ final class NFKMLXChatterboxParameterKeyTests: XCTestCase {
         XCTAssertEqual(defaults.temperature, reference.temperature)
         XCTAssertEqual(defaults.guidance, reference.guidance)
         XCTAssertEqual(defaults.seed, reference.seed)
+    }
+
+    // With a head of zeros every speech token scores alike, so greedy sampling draws token 0 at each step.
+    func testT3ReportsWhetherItReachedItsTokenLimit() throws {
+        try requireMLXRuntime()
+        func run(stopToken: Int, limit: Int, shouldContinue: () -> Bool = { true }) -> (codes: [Int], reachedLimit: Bool) {
+            var configuration = NFKMLXT3Configuration.tiny
+            configuration.stopSpeechToken = stopToken
+            let net = NFKMLXT3Net(configuration)
+            let head = MLXArray.zeros([configuration.speechVocabulary, configuration.hiddenSize])
+            net.update(parameters: ModuleParameters.unflattened([("speech_head.weight", head)]))
+            let condition = NFKMLXT3Condition(speakerEmbedding: MLXArray.zeros([configuration.speakerEmbeddingSize]),
+                                              promptTokens: [1, 2, 3])
+            var options = NFKMLXT3SamplingOptions()
+            options.temperature = 0
+            options.maximumTokens = limit
+            return net.speechCodes(condition: condition, textTokens: [255, 3, 4, 0], options: options,
+                                   shouldContinue: shouldContinue)
+        }
+        let cut = run(stopToken: 6562, limit: 3)
+        XCTAssertEqual(cut.codes, [0, 0, 0])
+        XCTAssertTrue(cut.reachedLimit)
+
+        let ended = run(stopToken: 0, limit: 3)
+        XCTAssertEqual(ended.codes, [])
+        XCTAssertFalse(ended.reachedLimit)
+        XCTAssertFalse(run(stopToken: 0, limit: 1).reachedLimit, "a stop token on the last step ends the speech")
+
+        XCTAssertFalse(run(stopToken: 6562, limit: 3, shouldContinue: { false }).reachedLimit,
+                       "a caller that stops the run has not reached the limit")
     }
 
     func testTheSpeechBackendHandsItsClosureTheRequest() throws {

@@ -277,6 +277,13 @@ public final class NFKMLXT3Net: Module {
     public func generate(condition: NFKMLXT3Condition, textTokens: [Int],
                          options: NFKMLXT3SamplingOptions = NFKMLXT3SamplingOptions(),
                          shouldContinue: () -> Bool = { true }) -> [Int] {
+        speechCodes(condition: condition, textTokens: textTokens, options: options, shouldContinue: shouldContinue).codes
+    }
+
+    /// ``generate(condition:textTokens:options:shouldContinue:)``, and whether the loop ran its
+    /// `maximumTokens` steps without drawing the stop token.
+    func speechCodes(condition: NFKMLXT3Condition, textTokens: [Int], options: NFKMLXT3SamplingOptions,
+                     shouldContinue: () -> Bool = { true }) -> (codes: [Int], reachedLimit: Bool) {
         let guided = options.guidance > 0
         let prepared = inputEmbeddings(condition: conditionEmbedding(condition), textTokens: textTokens,
                                        guidance: guided)
@@ -286,8 +293,12 @@ public final class NFKMLXT3Net: Module {
         let cache = NFKMLXKeyValueCache(layerCount: configuration.decoder.layerCount)
         var generated = [configuration.startSpeechToken]
         var sampler = NFKMLXT3Sampler(seed: options.seed)
+        var reachedLimit = true
         for step in 0 ..< options.maximumTokens {
-            guard shouldContinue() else { break }
+            guard shouldContinue() else {
+                reachedLimit = false
+                break
+            }
             let logits = speechLogits(embeddings: input, cache: cache)[0..., -1, 0...]
             let scores: MLXArray = guided
                 ? logits[0 ..< 1] + options.guidance * (logits[0 ..< 1] - logits[1 ..< 2])
@@ -296,11 +307,14 @@ public final class NFKMLXT3Net: Module {
                                                       options: options)
             let next = sampler.sample(processed, temperature: options.temperature)
             generated.append(next)
-            if next == configuration.stopSpeechToken { break }
+            if next == configuration.stopSpeechToken {
+                reachedLimit = false
+                break
+            }
             let embedding = speechTokenEmbedding(next, position: step + 1)
             input = broadcast(embedding, to: [rows, 1, embedding.dim(2)])
         }
-        return generated.dropFirst().filter { $0 != configuration.stopSpeechToken }
+        return (generated.dropFirst().filter { $0 != configuration.stopSpeechToken }, reachedLimit)
     }
 }
 

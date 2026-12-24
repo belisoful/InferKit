@@ -86,6 +86,45 @@ final class NFKMLXImageBridgeTests: XCTestCase {
         XCTAssertEqual(rgba, [200, 100, 50, 255], "R and B should be swapped")
     }
 
+    func testATextureTheBridgeCannotReadIsRefusedBeforeItIsCopied() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("no Metal device")
+        }
+        func texture(_ format: MTLPixelFormat, _ storage: MTLStorageMode) throws -> MTLTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: 64, height: 64, mipmapped: false)
+            descriptor.storageMode = storage
+            descriptor.usage = .shaderRead
+            return try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        }
+        let refused: [(MTLPixelFormat, MTLStorageMode, String)] = [
+            (.rgba16Float, .shared, "\(MTLPixelFormat.rgba16Float.rawValue)"),
+            (.rgba32Float, .shared, "\(MTLPixelFormat.rgba32Float.rawValue)"),
+            (.r8Unorm, .shared, "\(MTLPixelFormat.r8Unorm.rawValue)"),
+            (.rgba8Unorm, .private, "private"),
+        ]
+        for (format, storage, name) in refused {
+            let input = try texture(format, storage)
+            XCTAssertThrowsError(try NFKMLXImageBridge.rgbaBytes(from: input), name) { error in
+                XCTAssertTrue(error.localizedDescription.contains(name), error.localizedDescription)
+                XCTAssertTrue(error.localizedDescription.contains("RGBA8 or BGRA8"), error.localizedDescription)
+            }
+        }
+        XCTAssertNoThrow(try NFKMLXImageBridge.rgbaBytes(from: try texture(.bgra8Unorm_srgb, .shared)))
+    }
+
+    func testAnUnreadableValueIsNamedInItsRefusal() throws {
+        let space = CGColorSpaceCreateDeviceRGB()
+        XCTAssertThrowsError(try NFKMLXImageBridge.rgbaBytes(from: "a path" as Any, colorSpace: space)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("String"), error.localizedDescription)
+        }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 8, 8, kCVPixelFormatType_OneComponent16Half, nil, &buffer)
+        let depth = try XCTUnwrap(buffer)
+        XCTAssertThrowsError(try NFKMLXImageBridge.cgImage(fromValue: depth)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("'L00h'"), error.localizedDescription)
+        }
+    }
+
     // MARK: Straight alpha on every read
 
     private static let translucent: [UInt8] = [200, 200, 200, 128, 50, 100, 150, 0]

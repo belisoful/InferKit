@@ -102,6 +102,25 @@ final class NFKMLXAdaINTrainingTests: XCTestCase {
         }
     }
 
+    func testTheBackendReadsTheStyleAndRefusesOneItCannotRead() throws {
+        try requireMLXRuntime()
+        let net = try NFKMLXAdaIN.network(encoderURL: nil, decoderURL: nil)
+        let content = NFKMLXStyleTransferTrainingTests.images(batch: 1, size: 32)
+        let style = NFKMLXStyleTransferTrainingTests.images(batch: 1, size: 32, phase: 2)
+        let full = net.stylize(content: content, style: style, strength: 1).asArray(Float.self)
+        let half = net.stylize(content: content, style: style, strength: 0.5).asArray(Float.self)
+        let none = net.stylize(content: content, style: style, strength: 0).asArray(Float.self)
+        XCTAssertNotEqual(full, half, "the strength blends the style in")
+        XCTAssertNotEqual(half, none)
+
+        let backend = try NFKMLXAdaIN.backend(encoderURL: nil, decoderURL: nil)
+        let image = NFKMLXZeroDCETrainingTests.darkImage(32)
+        let request = NFKInferenceRequest(inputs: [NFKInputImage: image, NFKInputControl: "style.png"])
+        XCTAssertThrowsError(try backend.runInference(for: request), "a style that is no image") { error in
+            XCTAssertTrue(error.localizedDescription.contains("CGImage"), error.localizedDescription)
+        }
+    }
+
     func testAFineTunedDecoderReloadsThroughThePublicFactories() throws {
         try requireMLXRuntime()
         let directory = FileManager.default.temporaryDirectory

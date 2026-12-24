@@ -106,7 +106,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   The packed map is red `0.5 + dx / 64`, green `0.5 + dy / 64`, blue 0, so it clips at ±32 pixels; the
   raw field has no such bound. RAFT, RIFE, and RIFE v4 run behind `NFKMLXFramePairBackend`, which refuses a
   request missing either frame or holding two sizes before the tensor backend reaches MLX (a mismatched
-  pair trapped in the network's broadcast). `estimate` pads both frames to a multiple of 8 with
+  pair trapped in the network's broadcast). RAFT also refuses a side under 57 pixels, whose padded
+  eighth-resolution map is too small for the four pyramid levels. `estimate` pads both frames to a multiple of 8 with
   replicate padding at the bottom and right; the reference's demo `InputPadder` in its default `sintel`
   mode splits that padding between both sides, which a follow-up could align.
   `NFKRAFTCorrelation` carries the package's first custom Metal kernel, written as a source string
@@ -357,7 +358,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     or above timestep 900, the `boundary` of VideoX-Fun's `config/wan2.2/wan_civitai_i2v.yaml`.
   The release defaults are VideoX-Fun's examples' (`examples/wan2.2_fun/predict_*.py`), since the repositories
   state none: Euler at a flow shift of 5 (`NFKMLXFlowMatchConfiguration.wan`), 50 steps, guidance 6, and 121
-  frames of 704 × 1280 at 24 fps (5B) or 81 of 480 × 832 at 16 fps (A14B).
+  frames of 704 × 1280 at 24 fps (5B) or 81 of 480 × 832 at 16 fps (A14B). A start or end image and an inpainting
+  video with its mask fill the same condition, so a backend request gives one or the other, a mask with its video
+  and an end image with a start image; any other combination is refused before a video decodes.
   - **The original layout** (`NFKMLXWanOriginalRelease`). The transformer's `config.json` and safetensors carry
     the original Wan names, the autoencoder is `Wan2.2_VAE.pth` or `Wan2.1_VAE.pth`, and umT5 is
     `models_t5_umt5-xxl-enc-bf16.pth` with its tokenizer under `google/umt5-xxl/`. The family shares these three
@@ -571,8 +574,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     (bfloat16 as stored) or `.float32`, and umT5 widens to float32 where the plan affords it. The model has no
     key-value cache across requests, no draft, and no streamed partial output; the backend reports progress per
     step. Not built: the CosyVoice text-to-speech front end (`--enable_tts`), a separate model, and the
-    sequence-parallel path. The backend reads 16 kHz speech and refuses other rates (the reference resamples with
-    librosa).
+    sequence-parallel path. The backend reads speech from WAV at any rate and resamples it to 16 kHz (the reference
+    resamples with librosa). A request's width and height bound the area, a missing one being `generate.py`'s 1280 or
+    720. An area under 64 × 64, a segment length that is no positive multiple of 4, and a segment count below 1 are
+    refused before a stage loads.
 - Wan 2.2 S2V LoRA fine-tuning (`NFKMLXWanS2VGenerator.fineTune`, `NFKMLXWanS2VTraining.swift`) — DiffSynth-Studio's
   recipe (1e8ae1d, `lora/Wan2.2-S2V-14B.sh`): `NFKMLXWanTrainingPreset.diffSynth` (an index uniform over the shift-5
   table, its Gaussian loss weight, AdamW at 1e-4), rank 32 at alpha 32 on `q,k,v,o,ffn.0,ffn.2`. PEFT's name match
@@ -596,6 +601,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   each at bfloat16) under one `config.json`. The defaults are the released scripts': 720 × 1280 clips of 149 frames,
   48 global and 24 local steps of DiffSynth-Studio's flow match at shift 5 (`sigma_min` 0, `extra_one_step`),
   guidance 5 with the unconditional pass skipping block 9 (`enable_skip_layer`), and the scripts' negative prompt.
+  A size rounds up to the 16-pixel grid. A rounded size whose (width ÷ 16) × (height ÷ 16) is not a multiple of 8
+  (720 × 1264) is refused before a stage loads, since the music injection splits each latent frame into eight groups.
   - **The two stages** follow `gen_video_global.py` and `gen_video_local.py`. The global stage plans one 149-frame
     clip over the whole track at `30 / round(T / 149)` frames a second, the reference image its first keyframe, its
     prompt ending `帧率是<fps:.4f>`, and decodes each latent frame alone (`enable_vae_decode_framewise`). The local
@@ -699,6 +706,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   - **The transformer** is `NFKMLXWanTransformerNet` with per-frame timesteps (`frameTimesteps`), the frame-rate class
     (`fps_embedding`, 16 frames a second one class and every other rate the other) added to the blocks' modulation
     and not the head's, and the block-causal mask. Its sinusoids are float64 (`get_1d_sincos_pos_embed_from_grid`).
+    A backend request's fractional rate is written to the movie as given and reads the 16 class only at exactly 16.
   - **The pipelines' aliased sample.** The pipelines pass each frame's scheduler a view of the latents
     (`latents[:, :, idx]`) and assign the step's result into them, so UniPC's stored `last_sample` becomes the result
     wherever a step ran no corrector (each frame's first). The next corrector reads that result in place of the
@@ -878,7 +886,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     1095 tensors, none missing, unconsumed, or mismatched. No released-weight run yet: the release is 51.8 GB.
   - Runtime: the Wan generator's staged, streamed, and packed residencies, umT5 widened where the plan affords it, the
     transformer at its stored bfloat16 or widened to float32, `quantizationBits` 2 to 8. A 32 GB machine streams the
-    transformer (17.8 GB working set). No draft or cache.
+    transformer (17.8 GB working set). No draft or cache. The backend reads one to four references in all from
+    `NFKInputImage`, then `NFKInputImages`. The three SkyReels V3 backends refuse a `resolution` that is not one of
+    their size tables' names (`requestedResolution(_:current:sizes:)`).
   - Customization: finetrainers' Wan LoRA recipe (`finetrainersPreset`) over the transformer, whose objective
     `wan_lora_finetrainers` holds for diffusers' Wan transformer; the clips train without reference frames, since
     SkyReels publishes no V3 trainer and no recipe defines the loss over them. Train, save, and reload through the

@@ -32,11 +32,12 @@ final class NFKMLXGemma3RuntimeTests: XCTestCase {
 
     // MARK: Fixtures
 
-    private func tokenizer() throws -> NFKMLXGemmaTokenizer {
+    private func tokenizer(extra: [String: Int] = [:]) throws -> NFKMLXGemmaTokenizer {
         var vocabulary: [String: Int] = ["<pad>": 0, "<eos>": 1, "<bos>": 2, "<unk>": 3]
         for (index, piece) in ["\u{2581}", "H", "i", "\n", "u", "s", "e", "r", "m", "o", "d", "l", "\n\n"].enumerated() {
             vocabulary[piece] = 10 + index
         }
+        vocabulary.merge(extra) { $1 }
         let added: [[String: Any]] = [
             ["id": 2, "content": "<bos>", "special": true],
             ["id": 105, "content": "<start_of_turn>", "special": true],
@@ -245,6 +246,59 @@ final class NFKMLXGemma3RuntimeTests: XCTestCase {
                           "seed \(seed): \(String(describing: result.output(forKey: NFKOutputText)))")
         }
         XCTAssertThrowsError(try run(backend, [NFKInputPrompt: "Hi"], [NFKParameterJSONSchema: "not an object"]))
+    }
+
+    // The choice is one character of two byte-fallback tokens, so the first token leaves it unfinished.
+    func testAPartialReplyHoldsBackACharacterWhoseBytesAreStillArriving() throws {
+        try requireMLXRuntime()
+        let model = NFKMLXGemma3Model(decoder: NFKMLXGemma3Net(.tiny), vision: nil, projector: nil,
+                                      tokenizer: try tokenizer(extra: ["<0xC3>": 40, "<0xA9>": 41]),
+                                      tokens: NFKMLXGemma3Tokens(tokensPerImage: 3), chatTemplate: nil)
+        let backend = NFKMLXGemma3Backend(model: model, identifier: "tiny")
+        let finished = expectation(description: "finished")
+        let partials = NFKMLXPartialTexts()
+        let job = backend.submitInferenceJob(for: NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "Hi"],
+            parameters: [NFKParameterChoices: ["\u{E9}"], NFKParameterTemperature: 0, NFKParameterMaxTokens: 4]))
+        job.progressHandler = { partials.add($0.partialResult?.text) }
+        job.completionHandler = { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 60)
+        XCTAssertEqual(job.result?.text, "\u{E9}")
+        XCTAssertFalse(partials.all.contains { $0.contains("\u{FFFD}") }, "\(partials.all)")
+    }
+
+    // MARK: Requests a run cannot take
+
+    func testAReleaseTemplateThatDoesNotRenderFailsTheRequest() throws {
+        try requireMLXRuntime()
+        let model = NFKMLXGemma3Model(decoder: NFKMLXGemma3Net(.tiny), vision: nil, projector: nil, tokenizer: try tokenizer(),
+                                      tokens: NFKMLXGemma3Tokens(tokensPerImage: 3), chatTemplate: "{% for %}")
+        let backend = NFKMLXGemma3Backend(model: model, identifier: "tiny")
+        let messages: [[String: Any]] = [["role": "user", "content": "Hi"]]
+        XCTAssertThrowsError(try run(backend, [NFKInputMessages: messages]),
+                             "a broken template fails the request rather than prompting in turns built by hand")
+        XCTAssertEqual(model.chatTokens(messages: messages), [])
+        XCTAssertNoThrow(try run(backend, [NFKInputPrompt: "Hi"]))
+    }
+
+    func testTheRequestsValuesAreCheckedBeforeTheRun() throws {
+        let backend = NFKMLXGemma3Backend(model: try textModel(), identifier: "tiny")
+        let empty = try run(backend, [NFKInputPrompt: "Hi"], [NFKParameterMaxTokens: 0])
+        XCTAssertEqual((empty.output(forKey: NFKOutputUsage) as? [String: Int])?[NFKUsageOutputTokens], 0)
+        let refused: [(key: String, value: Any)] = [
+            (NFKParameterMaxTokens, -1), (NFKParameterTopP, 0), (NFKParameterOutputFormat, "yaml"),
+            (NFKMLXGenerationParameterKey.toolCallFormat, "gemma-3"),
+        ]
+        for (key, value) in refused {
+            XCTAssertThrowsError(try run(backend, [NFKInputPrompt: "Hi"], [key: value]), key)
+        }
+        func count(_ content: Any) throws -> Int {
+            let messages: [[String: Any]] = [["role": "user", "content": content]]
+            return try backend.tokenCount(for: NFKInferenceRequest(inputs: [NFKInputMessages: messages], parameters: [:])).intValue
+        }
+        let parts: [[String: Any]] = [["type": "text", "text": "Hi"], ["type": "text", "text": "user"]]
+        XCTAssertEqual(try count(parts), try count("Hi\nuser"))
+        XCTAssertThrowsError(try count([["type": "image_url"]]))
     }
 
     // MARK: Tools

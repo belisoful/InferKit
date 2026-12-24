@@ -1047,7 +1047,7 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try run(request, observer: nil)
+        try NFKMLXErrorScope.run { try run(request, observer: nil) }
     }
 
     /// A job over ``runInference(for:)``'s decode. A long-form run reports the share of the recording read,
@@ -1059,10 +1059,10 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
         let backend = NFKMLXWhisperBackendRun(backend: self)
         Task.detached(priority: .userInitiated) {
             do {
-                let result = try backend.backend.run(request) { fraction, partial in
+                let result = try NFKMLXErrorScope.run { try backend.backend.run(request) { fraction, partial in
                     job.reportProgress(fraction, partialResult: partial)
                     return job.status != .cancelled
-                }
+                } }
                 job.finish(with: result)
             } catch {
                 job.finish(withError: error as NSError)

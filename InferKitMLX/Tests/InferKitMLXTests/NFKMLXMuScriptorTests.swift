@@ -405,5 +405,48 @@ final class NFKMLXMuScriptorTests: XCTestCase {
         let asset = NFKAudioAsset(fileURL: url, durationSeconds: 1, sampleRate: 16000, channelCount: 1)
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: asset]))
         XCTAssertNotNil(result.midi)
+
+        let conditioned = NFKInferenceRequest(inputs: [NFKInputAudio: asset],
+                                              parameters: [NFKMLXMuScriptorParameterKey.instrumentGroup: 5,
+                                                           NFKMLXMuScriptorParameterKey.datasetClass: 1])
+        let written = try XCTUnwrap(try backend.runInference(for: conditioned).midi)
+        let clip = try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url)))
+        let expected = net.transcribe(clip.samples, sampleRate: clip.sampleRate, instrument: 5, dataset: 1)
+        XCTAssertEqual(written.standardMIDIFileData(), expected.standardMIDIFileData(),
+                       "the request's classes reach the network")
+    }
+
+    // The checkpoint's tables hold a row past each class count, and class k reads row k + 2.
+    func testAClassPastItsTableIsRefusedByName() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXMuScriptor.makeNet(Self.tiny)
+        let backend = NFKMLXMuScriptorBackend(net: net, identifier: "muscriptor-test")
+        let clip = NFKMLXWaveFile.data(samples: [Float](repeating: 0.1, count: 1600), sampleRate: 16000)
+        let refused: [(key: String, value: Double)] = [
+            (NFKMLXMuScriptorParameterKey.instrumentGroup, 999), (NFKMLXMuScriptorParameterKey.instrumentGroup, -1),
+            (NFKMLXMuScriptorParameterKey.datasetClass, 3), (NFKMLXMuScriptorParameterKey.datasetClass, .nan),
+        ]
+        for (key, value) in refused {
+            let request = NFKInferenceRequest(inputs: [NFKInputAudio: clip], parameters: [key: value])
+            XCTAssertThrowsError(try backend.runInference(for: request), "\(key) \(value)") { error in
+                XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+            }
+        }
+    }
+
+    func testTheCatalogOffersTheClassesTheBackendTakes() throws {
+        for variant in [NFKMLXMuScriptorVariant.small, .medium, .large] {
+            let name = NFKMLXMuScriptor.registeredName(for: variant)
+            let entry = try XCTUnwrap(NFKMLXCatalogAudio.entries.first { $0.identifier == name })
+            for (key, classes) in [(NFKMLXMuScriptorParameterKey.instrumentGroup, variant.configuration.instrumentClasses),
+                                   (NFKMLXMuScriptorParameterKey.datasetClass, variant.configuration.datasetClasses)] {
+                let last = try XCTUnwrap(entry.parameters.first { $0.key == key }?.maximum).intValue
+                XCTAssertEqual(last, classes - 2, key)
+                let taken = NFKInferenceRequest(inputs: [:], parameters: [key: last])
+                XCTAssertEqual(try NFKMLXMuScriptorBackend.classIndex(taken, key, classes: classes), last)
+                let past = NFKInferenceRequest(inputs: [:], parameters: [key: last + 1])
+                XCTAssertThrowsError(try NFKMLXMuScriptorBackend.classIndex(past, key, classes: classes))
+            }
+        }
     }
 }

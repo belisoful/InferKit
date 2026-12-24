@@ -50,6 +50,22 @@ final class NFKMLXVoxtralTests: XCTestCase {
         XCTAssertEqual(NFKMLXVoxtralBackend.tokenLimit(for: named), 12)
     }
 
+    func testANegativeTokenLimitIsRefused() throws {
+        try requireMLXRuntime()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tekken-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let json: [String: Any] = ["config": ["pattern": ".", "default_vocab_size": 40, "default_num_special_tokens": 10],
+                                   "vocab": [[String: Any]](),
+                                   "special_tokens": [["rank": 1, "token_str": "<s>"], ["rank": 2, "token_str": "</s>"]]]
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let tokenizer = try XCTUnwrap(NFKMLXTekkenTokenizer(tekkenURL: url))
+        let backend = NFKMLXVoxtralBackend(net: tinyNet, tokenizer: tokenizer, identifier: "voxtral-test")
+        let request = NFKInferenceRequest(inputs: [:], parameters: [NFKParameterMaxTokens: -1])
+        XCTAssertThrowsError(try backend.runInference(for: request)) { error in
+            XCTAssertTrue(error.localizedDescription.contains(NFKParameterMaxTokens), error.localizedDescription)
+        }
+    }
+
     func testAReplyReportsWhetherItEndedItsTurnOrReachedItsLimit() {
         let stopped = NFKMLXVoxtralBackend.outputs(text: "hi", promptTokens: 40, cached: 0, produced: 9, limit: 500)
         XCTAssertEqual(stopped[NFKOutputFinishReason] as? String, NFKFinishReasonStop)

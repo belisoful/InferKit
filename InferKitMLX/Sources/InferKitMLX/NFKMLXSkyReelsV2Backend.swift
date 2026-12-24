@@ -58,6 +58,13 @@ extension NFKMLXSkyReelsV2Generator {
     /// `--addnoise_condition 20` for video extension.
     static let extensionNoiseCondition = 20
 
+    /// The whole rate ``framesPerSecond`` holds for a clip at `rate`: 16, the rate the 1.3B transformer has a class
+    /// of its own for, only where `rate` is exactly 16.
+    static func conditioningRate(_ rate: Double) -> Int {
+        let whole = Int(rate.rounded())
+        return whole == 16 && rate != 16 ? 17 : max(whole, 1)
+    }
+
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required) and `NFKInputNegativePrompt`. Its mode follows its
@@ -70,8 +77,8 @@ extension NFKMLXSkyReelsV2Generator {
     /// Parameters: `NFKParameterFrameCount` (the ``variant``'s, 97 at 540P and 121 at 720P, or 120 for an extension),
     /// `NFKParameterWidth` and `NFKParameterHeight` (the ``variant``'s, 960 × 544 or 1280 × 720; for image-to-video
     /// with neither side set, swapped for a portrait image, and the image cropped to the clip's shape as ``video(forPrompt:image:lastImage:negativePrompt:frames:width:height:seed:)``
-    /// describes), `NFKParameterFramesPerSecond` (``framesPerSecond``, the movie's rate and the rate
-    /// the 1.3B transformer reads), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
+    /// describes), `NFKParameterFramesPerSecond` (``framesPerSecond``, the movie's rate, kept to the
+    /// fraction, and the rate whose class the 1.3B transformer reads: 16 or any other), `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``guidance``, or ``imageGuidance`` for image-to-video),
     /// ``NFKMLXGenerationParameterKey/flowShift`` (``flowShift`` or ``imageFlowShift``),
     /// ``NFKMLXGenerationParameterKey/autoregressiveStep`` (``arStep``),
@@ -118,7 +125,8 @@ extension NFKMLXSkyReelsV2Generator {
                 ?? (source != nil && overlapHistory == 0 ? Self.extensionOverlapHistory : overlapHistory)
             addNoiseCondition = parameter(NFKMLXGenerationParameterKey.prefixNoiseCondition)?.intValue
                 ?? (source != nil && addNoiseCondition == 0 ? Self.extensionNoiseCondition : addNoiseCondition)
-            framesPerSecond = parameter(NFKParameterFramesPerSecond)?.intValue ?? framesPerSecond
+            let rate = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? Double(framesPerSecond)
+            framesPerSecond = Self.conditioningRate(rate)
             let requestedWidth = parameter(NFKParameterWidth)?.intValue
             let requestedHeight = parameter(NFKParameterHeight)?.intValue
             let (width, height) = (requestedWidth ?? variant.width, requestedHeight ?? variant.height)
@@ -139,7 +147,7 @@ extension NFKMLXSkyReelsV2Generator {
                                  seed: seed)
             }
             if job.status == .cancelled { return nil }
-            let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: Double(framesPerSecond),
+            let result = try NFKMLXGenerationBackend.videoResult(clip, framesPerSecond: rate,
                                                                  identifier: Self.modelName)
             job.reportProgress(1)
             return result

@@ -36,6 +36,8 @@ final class NFKGraniteBackendHolder: @unchecked Sendable {
 }
 
 /// A text-generation backend over a Granite 4.0-H decoder.
+///
+/// @discussion A lone `NFKInputPrompt` is the text as written, with no chat turn around it.
 @objc(NFKMLXGraniteBackend)
 public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKGraniteBackendHolder
@@ -99,7 +101,7 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedParameterKeys: Set<String> {
         let keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
                                  NFKParameterSeed, NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
-                                 NFKParameterConversationKey]
+                                 NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache]
         return adapterStrengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
     }
 
@@ -213,6 +215,10 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
     var adapterStrengths: [Float] = []
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
         try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
             try run(request)
@@ -221,7 +227,7 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
 
     private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: releaseSampling)
-        sampling.read(request)
+        try sampling.read(request)
         var maximumTokens: Int?
         var seed: UInt64?
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
@@ -263,7 +269,7 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
             ids += holder.tokenizer.encode(prompt).map(\.intValue)
             return ids
         }
-        guard let messages = request.messages else { throw NFKMLXError.unsupportedInput }
+        guard let messages = try NFKMLXMessageContent.messages(of: request) else { throw NFKMLXError.unsupportedInput }
         let joined = messages.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
         ids += holder.tokenizer.encode(joined).map(\.intValue)
         return ids
@@ -289,7 +295,7 @@ public final class NFKMLXGraniteBackend: NSObject, NFKInferenceBackend {
         if let (text, format) = try NFKMLXToolCalling.toolPrompt(for: request, template: chatTemplate, source: identifier) {
             return (holder.tokenizer.encode(text).map(\.intValue), format)
         }
-        guard let chatTemplate, let messages = request.messages else { return nil }
+        guard let chatTemplate, let messages = try NFKMLXMessageContent.messages(of: request) else { return nil }
         let text = try NFKMLXChatTemplateRenderer.render(
             chatTemplate, messages: NFKMLXToolCalling.templateMessages(messages, format: nil, source: identifier))
         return (holder.tokenizer.encode(text).map(\.intValue), nil)

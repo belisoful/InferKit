@@ -10,6 +10,7 @@
 
 import XCTest
 import CoreGraphics
+import Metal
 import MLX
 import InferKit
 @testable import InferKitMLX
@@ -132,6 +133,41 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         let result = try backend.runInference(for: request(try Self.image(rgba, width: side), Self.everyQuery))
         let expected = net.detect(Self.stored(rgba, width: side), labels: nil, confidenceThreshold: 0)
         assertSame(try XCTUnwrap(result.detections), expected, "RT-DETR")
+    }
+
+    // MARK: The forms of one image
+
+    func testEveryFormOfOneImageReturnsTheSameDetections() throws {
+        try requireMLXRuntime()
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("no Metal device")
+        }
+        let net = Self.tinyRTDetr
+        let side = net.config.inputResolution
+        let rgba = Self.noise(width: side, height: side, transparent: false)
+        let picture = try Self.image(rgba, width: side)
+        var bgra = rgba
+        for pixel in 0 ..< side * side {
+            bgra.swapAt(pixel * 4, pixel * 4 + 2)
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: side, height: side,
+                                                                  mipmapped: false)
+        let swapped = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+        swapped.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bgra, bytesPerRow: side * 4)
+        let forms: [(String, Any)] = [
+            ("CGImage", picture), ("BGRA pixel buffer", try XCTUnwrap(NFKImageCoding.pixelBuffer(with: picture))),
+            ("BGRA texture", swapped),
+            ("RGBA texture", try NFKMLXImageBridge.texture(rgba: rgba, width: side, height: side, device: device,
+                                                           options: NFKMLXImageOptions())),
+        ]
+
+        let backend = NFKMLXRTDetrBackend(net: net, identifier: "tiny", labels: nil)
+        let expected = net.detect(Self.stored(rgba, width: side), labels: nil, confidenceThreshold: 0)
+        for (name, form) in forms {
+            let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: form],
+                                                                           parameters: Self.everyQuery))
+            assertSame(try XCTUnwrap(result.detections), expected, name)
+        }
     }
 
     func testRFDetrReadsTheStoredColorOfATransparentPixel() throws {
@@ -331,6 +367,72 @@ final class NFKMLXImageRequestPathTests: XCTestCase {
         let expected = net.encodeImage(Self.stored(center, width: side)).asArray(Float.self)
         for (mine, theirs) in zip(embedding, expected) {
             XCTAssertEqual(mine, theirs, accuracy: 1e-5, "the embedding is the central square's")
+        }
+    }
+
+    // MARK: The class names of an 80-class detector
+
+    /// Tiny YOLOv8, YOLO11, and RT-DETR backends over a head of `classCount` classes.
+    private func tinyDetectors(classCount: Int, labels: [String]?) -> [any NFKInferenceBackend] {
+        NFKMLXRandom.seed(51)
+        var yoloConfiguration = NFKMLXYOLOConfiguration.tiny
+        yoloConfiguration.classCount = classCount
+        let yolo = NFKMLXYOLONet(yoloConfiguration)
+        yolo.train(false)
+        let generation = NFKMLXYOLOGenerationNet(generation: .v11, letter: .nano, classCount: classCount)
+        generation.train(false)
+        generation.inputResolution = 64
+        var detrConfiguration = NFKMLXRTDetrConfiguration.tiny
+        detrConfiguration.inputResolution = 64
+        detrConfiguration.decoderLayers = 1
+        detrConfiguration.numLabels = classCount
+        let detr = NFKMLXRTDetrNet(detrConfiguration)
+        detr.train(false)
+        return [NFKMLXYOLOBackend(net: yolo, identifier: "yolov8", labels: labels),
+                NFKMLXYOLOGenerationBackend(net: generation, identifier: "yolo11", labels: labels),
+                NFKMLXRTDetrBackend(net: detr, identifier: "rtdetr", labels: labels)]
+    }
+
+    private func assertNames(classCount: Int, labels: [String]?, expected: [String]?,
+                             file: StaticString = #filePath, line: UInt = #line) throws {
+        let image = try Self.image(Self.noise(width: 64, height: 64, transparent: false), width: 64)
+        for backend in tinyDetectors(classCount: classCount, labels: labels) {
+            let found = try XCTUnwrap(backend.runInference(for: request(image, Self.everyQuery)).detections)
+            XCTAssertFalse(found.isEmpty, "\(backend.backendIdentifier) needs detections", file: file, line: line)
+            for detection in found {
+                XCTAssertEqual(detection.label, expected?[detection.classIndex], backend.backendIdentifier,
+                               file: file, line: line)
+            }
+        }
+    }
+
+    func testAnEightyClassDetectorNamesTheCOCOClasses() throws {
+        try requireMLXRuntime()
+        let names = NFKMLXRFDetr.contiguousCOCOLabels
+        XCTAssertEqual(names.count, 80)
+        XCTAssertEqual([names[0], names[11], names[15], names[57], names[62], names[79]],
+                       ["person", "stop sign", "cat", "couch", "tv", "toothbrush"], "the releases' order")
+        try assertNames(classCount: 80, labels: nil, expected: names)
+    }
+
+    func testACallersLabelsReplaceTheCOCONames() throws {
+        try requireMLXRuntime()
+        let own = (0 ..< 80).map { "class \($0)" }
+        try assertNames(classCount: 80, labels: own, expected: own)
+    }
+
+    func testAnotherClassCountStaysUnnamed() throws {
+        try requireMLXRuntime()
+        try assertNames(classCount: 3, labels: nil, expected: nil)
+    }
+
+    func testTheRegisteredAndTheDirectYOLOBuildsNameTheirClasses() throws {
+        try requireMLXRuntime()
+        NFKMLXYOLO.register()
+        let registered = try NFKMLXModelRegistry.backend(named: NFKMLXYOLO.modelName, weightsURL: nil)
+        let direct = try NFKMLXYOLO.backend(weightsURL: nil, labels: nil)
+        for backend in [registered, direct] {
+            XCTAssertEqual(try XCTUnwrap(backend as? NFKMLXYOLOBackend).classLabels, NFKMLXRFDetr.contiguousCOCOLabels)
         }
     }
 

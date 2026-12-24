@@ -284,10 +284,19 @@ public final class NFKMLXQwen3TTS: NSObject, @unchecked Sendable {
                            voice: NFKMLXQwen3TTSVoice? = nil, nonStreaming: Bool? = nil,
                            options: NFKMLXQwen3TTSGenerationOptions? = nil,
                            onFrame: (([Int32]) -> Bool)? = nil) throws -> MLXArray {
+        try speech(text: text, language: language, speaker: speaker, instruction: instruction, voice: voice,
+                   nonStreaming: nonStreaming, options: options, onFrame: onFrame).waveform
+    }
+
+    /// ``synthesize(text:language:speaker:instruction:voice:nonStreaming:options:onFrame:)``, and whether the
+    /// talker ran to its `maximumTokens` without its end marker.
+    func speech(text: String, language: String, speaker: String?, instruction: String?, voice: NFKMLXQwen3TTSVoice?,
+                nonStreaming: Bool?, options: NFKMLXQwen3TTSGenerationOptions?,
+                onFrame: (([Int32]) -> Bool)? = nil) throws -> (waveform: MLXArray, reachedLimit: Bool) {
         let prompt = try self.prompt(text: text, language: language, speaker: speaker, instruction: instruction,
                                      voice: voice, nonStreaming: nonStreaming ?? (voice == nil))
-        let frames = net.generateCodes(prompt, options: options ?? defaultOptions, onFrame: onFrame)
-        return waveform(frames: frames, voice: voice)
+        let (frames, reachedLimit) = net.frames(prompt, options: options ?? defaultOptions, onFrame: onFrame)
+        return (waveform(frames: frames, voice: voice), reachedLimit)
     }
 }
 
@@ -382,6 +391,13 @@ extension NFKMLXQwen3TTSNet {
     /// `onFrame` receives each frame's codes as it is made and stops the loop by returning false.
     public func generateCodes(_ prompt: NFKMLXQwen3TTSPrompt, options: NFKMLXQwen3TTSGenerationOptions,
                               onFrame: (([Int32]) -> Bool)? = nil) -> [[Int32]] {
+        frames(prompt, options: options, onFrame: onFrame).frames
+    }
+
+    /// ``generateCodes(_:options:onFrame:)``, and whether the talker drew its `maximumTokens` first codes
+    /// without the end marker among them.
+    func frames(_ prompt: NFKMLXQwen3TTSPrompt, options: NFKMLXQwen3TTSGenerationOptions,
+                onFrame: (([Int32]) -> Bool)? = nil) -> (frames: [[Int32]], reachedLimit: Bool) {
         let c = configuration
         let talker = talker
         var sampler = NFKMLXQwen3TTSSampler(seed: options.seed ?? UInt64.random(in: 0 ... UInt64.max))
@@ -391,6 +407,7 @@ extension NFKMLXQwen3TTSNet {
         let suppressed = Set((c.talker.vocabularySize - 1024 ..< c.talker.vocabularySize).filter { $0 != Int(c.codecEos) })
         var history = [Int32]()
         var frames = [[Int32]]()
+        var reachedLimit = false
         while true {
             let logits = talker.codecHead(hidden).asType(.float32).reshaped([-1]).asArray(Float.self)
             var blocked = suppressed
@@ -400,7 +417,11 @@ extension NFKMLXQwen3TTSNet {
                 temperature: options.sampling ? options.temperature : nil, topK: options.topK, topP: options.topP)
             let first = sampler.draw(values, sampling: options.sampling)
             history.append(first)
-            if first == c.codecEos || history.count >= options.maximumTokens { break }
+            if first == c.codecEos { break }
+            if history.count >= options.maximumTokens {
+                reachedLimit = true
+                break
+            }
             let frame = [first] + predictedCodes(hidden: hidden, first: first, options: options, sampler: &sampler)
             frames.append(frame)
             if let onFrame, !onFrame(frame) { break }
@@ -408,7 +429,7 @@ extension NFKMLXQwen3TTSNet {
             let text = step < prompt.trailing.dim(1) ? prompt.trailing[0..., step ..< (step + 1)] : prompt.pad
             hidden = talker.hidden(talker.frame(frame) + text, cache: cache)
         }
-        return frames
+        return (frames, reachedLimit)
     }
 
     /// The fifteen codes the code predictor draws after `first` from the talker's hidden state `[1, 1, hidden]`.

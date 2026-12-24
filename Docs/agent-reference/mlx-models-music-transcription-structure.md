@@ -92,7 +92,8 @@ already carries under `NFKOutputSegments`.
     note after eleven frames below the threshold, the melodia pass that picks up what the onset head
     missed, and a pitch-bend curve read from the contour under a Gaussian window. It is sequential
     array work, so it ports as plain arrays rather than as tensors. The onsets are walked backwards in
-    time, which is how an earlier note claims the energy a later one would otherwise take.
+    time, which is how an earlier note claims the energy a later one would otherwise take. A frequency
+    limit that is absent, 0, negative, or not finite sets no limit (`limitBin(_:configuration:)`).
   - At reference parity against the released graph through onnxruntime, on the first numeric run:
     CQT 1.0, normalized log 1.0, harmonic stack 1.0, contour 0.9999999, note 0.9999998, onset 1.0,
     the stitched posteriorgram 0.9999999, all ten notes of the reference clip at the same pitch,
@@ -263,7 +264,9 @@ already carries under `NFKOutputSegments`.
   - **The conditioning order is the reverse of the declaration order.** Three conditioners run — the
     mel, an instrument class, a dataset class — and the reference PREPENDS each in turn, so the last
     one processed lands first. The sequence is mel, dataset, instrument, then the generated tokens.
-    Declaring them in the obvious order puts every position in the wrong place.
+    Declaring them in the obvious order puts every position in the wrong place. A class reads the table row
+    two past it, so the backend takes instrument groups 0 to 998 and dataset classes 0 to 2 and refuses
+    others (`NFKMLXMuScriptorBackend.classIndex`).
   - **The last mel frame of every chunk is masked away.** Centered framing yields one frame more than
     the clip fills, and the conditioner's length mask counts `samples / hop`, so that final frame is
     zeroed before the transformer sees it. Keeping it measured 0.9955 at the conditioner while the

@@ -20,7 +20,7 @@ import MLX
 public final class NFKMLXSAM2ParameterKey: NSObject {
     /// A box around the object on the first frame, as an `NSArray` of four numbers `[x0, y0, x1, y1]`
     /// in pixels of the source frame. With `NFKSAMPointKey` the click joins the box; without it the box
-    /// is the whole prompt. Introduced in InferKit 0.4.0.
+    /// is the whole prompt. A value of another form is refused. Introduced in InferKit 0.4.0.
     @objc public static let box = "NFKMLXParameterSAM2Box"
 }
 
@@ -59,8 +59,8 @@ extension NFKMLXSAM2 {
             }
             let clip = try NFKMLXVideoFile.read(sourceURL)
             guard let first = clip.frames.first else { throw NFKMLXError.unsupportedInput }
-            let prompt = videoPrompt(from: request, width: first.width, height: first.height,
-                                     size: holder.net.configuration.imageSize)
+            let prompt = try videoPrompt(from: request, width: first.width, height: first.height,
+                                         size: holder.net.configuration.imageSize)
             job.reportProgress(0)
             let session = NFKMLXSAM2TrackerSession(frameCount: clip.frames.count)
             var masks = [CGImage]()
@@ -113,19 +113,20 @@ extension NFKMLXSAM2 {
     /// The first frame's prompt in pixels of the model's input: the box's corners (labels 2 and 3) where
     /// the request gives a box, then the click (label 1) where it gives one or gives no box.
     static func videoPrompt(from request: NFKInferenceRequest, width: Int, height: Int,
-                            size: Int) -> [(x: Float, y: Float, label: Int)] {
+                            size: Int) throws -> [(x: Float, y: Float, label: Int)] {
         let scale = Float(size)
         var prompt = [(x: Float, y: Float, label: Int)]()
-        if let box = request.parameter(forKey: NFKMLXSAM2ParameterKey.box) as? [NSNumber], box.count >= 4,
-           width > 0, height > 0 {
-            func clamped(_ value: NSNumber, _ extent: Int) -> Float {
-                min(max(value.floatValue / Float(extent), 0), 1) * scale
+        let box = try NFKMLXSAMParameterKey.coordinates(request, NFKMLXSAM2ParameterKey.box, count: 4,
+                                                        form: "[x0, y0, x1, y1]")
+        if let box, width > 0, height > 0 {
+            func clamped(_ value: Float, _ extent: Int) -> Float {
+                min(max(value / Float(extent), 0), 1) * scale
             }
             prompt.append((clamped(box[0], width), clamped(box[1], height), 2))
             prompt.append((clamped(box[2], width), clamped(box[3], height), 3))
         }
         if prompt.isEmpty || request.parameter(forKey: NFKSAMPointKey) != nil {
-            let point = NFKMLXSAM2.point(from: request, width: width, height: height)
+            let point = try NFKMLXSAMParameterKey.normalizedPoint(request, width: width, height: height)
             prompt.append((point.x * scale, point.y * scale, 1))
         }
         return prompt

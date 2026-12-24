@@ -795,6 +795,10 @@ public final class NFKMLXLayaBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let state = Self.state(in: request) else {
             throw NSError(domain: NFKInferenceErrorDomain, code: NFKInferenceError.error_InferenceMissingInput.rawValue,
                           userInfo: [NSLocalizedDescriptionKey: "the request carries no state under NFKInputState, NFKInputPrompt, or NFKInputMessages"])

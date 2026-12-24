@@ -63,10 +63,10 @@ public final class NFKMLXGenerationParameterKey: NSObject {
     @objc public static let reusesPromptCache = "NFKMLXParameterReusesPromptCache"
     /// The output's required shape, as an `NSString`: `"json"` constrains sampling to well-formed
     /// JSON with an object or array root, `"json-object"` to an object, `"json-array"` to an array.
-    /// Anything else leaves the output free. See ``NFKMLXGenerationOptions/jsonOutput`` and
+    /// Another value is refused. See ``NFKMLXGenerationOptions/jsonOutput`` and
     /// ``NFKMLXJSONConstraint``.
     @objc public static let outputFormat = "NFKMLXParameterOutputFormat"
-    /// The strings the output must be one of, as an `NSArray<NSString *>`. See
+    /// The strings the output must be one of, as an `NSArray<NSString *>` of at least one. See
     /// ``NFKMLXGenerationOptions/choices`` and ``NFKMLXChoiceConstraint``.
     @objc public static let choices = "NFKMLXParameterChoices"
     /// Which markers the model wraps its reasoning in, as an `NSString` naming one of `"think"`,
@@ -420,7 +420,7 @@ public extension NFKMLXLanguageNet {
         guard !streamFailed, !NFKMLXErrorScope.hasFailed else { return produced }
         let cursor = options.constraint?.makeCursor()
 
-        for _ in 0 ..< options.maxTokens {
+        for _ in 0 ..< Swift.max(options.maxTokens, 0) {
             var row = logits[0, -1]
             if let cursor {
                 row = row + cursor.allowedTokenMask().asType(row.dtype)
@@ -589,7 +589,8 @@ public extension NFKMLXLanguageNet {
 
 /// On-device text generation as an InferKit backend.
 ///
-/// Reads `NFKInputPrompt` or `NFKInputMessages` and returns `NFKOutputText`. `NFKParameterTemperature`,
+/// Reads `NFKInputPrompt` or `NFKInputMessages` and returns `NFKOutputText`.
+/// A lone `NFKInputPrompt` is the text as written, with no chat turn around it. `NFKParameterTemperature`,
 /// `NFKParameterTopP`, `NFKParameterTopK`, `NFKParameterMaxTokens`, and `NFKParameterSeed` override the
 /// defaults. A release whose `generation_config.json` samples defaults to its temperature, top-p, and top-k.
 /// A request that sets no `NFKParameterMaxTokens`, over options that set no `maxTokens`, runs to an end token
@@ -1073,7 +1074,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         options.maxTokens = try NFKMLXContextRoom.bounded(options.chosenMaxTokens, promptTokens: tokens.count,
                                                           contextLength: holder.net.configuration.contextLength,
                                                           window: options.contextWindow, source: identifier)
-        let reasoningFormat = Self.reasoningFormat(for: options)
+        let reasoningFormat = Self.splitFormat(for: options)
         let markers = (reasoningFormat.map { [$0.opening, $0.closing, $0.answerPrefix] } ?? []) + (toolCallFormat?.markers ?? [])
         let decode = NFKMLXLanguage.replyDecoder(tokenizer,
                                                  skipping: NFKMLXLanguage.skippedSpecialTokens(releaseSpecialTokens,
@@ -1122,8 +1123,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber {
             options.temperature = value.floatValue
         }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber {
-            options.topP = value.floatValue
+        if let value = try NFKMLXStepSampling.topP(from: request) {
+            options.topP = value
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
@@ -1134,8 +1135,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             options.seed = value.uint64Value
         }
-        _ = try Self.requestedChatTemplate(in: request)
-        Self.applyMLXParameters(from: request, to: &options)
+        try Self.applyMLXParameters(from: request, to: &options)
         if let schema = request.parameter(forKey: NFKParameterJSONSchema) {
             guard let dictionary = schema as? [String: Any] else {
                 throw NFKMLXError.unsupportedConfiguration("NFKParameterJSONSchema is a JSON Schema object")
@@ -1205,6 +1205,14 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
             return nil
         }
         return NFKMLXReasoningFormat.detected(inChatTemplate: template)
+    }
+
+    /// The reasoning markers a run's reply is split at: ``reasoningFormat(for:)``, or none for a run the
+    /// options hold to JSON or to a choice. That grammar holds from the first token, so the whole reply is
+    /// the constrained text, also where the prompt ends by opening a chain.
+    static func splitFormat(for options: NFKMLXGenerationOptions) -> NFKMLXReasoningFormat? {
+        let constrains = options.jsonSchema != nil || options.jsonOutput || options.choices != nil
+        return options.constraint == nil && constrains ? nil : reasoningFormat(for: options)
     }
 
     /// The syntax a run's calls are read in: the one the request named, or the one the release's own
@@ -1406,7 +1414,37 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
 
     /// Overrides `options` with the MLX generation parameters a request carries, so an Objective-C
     /// caller reaches every option the Swift `NFKMLXGenerationOptions` struct exposes.
-    static func applyMLXParameters(from request: NFKInferenceRequest, to options: inout NFKMLXGenerationOptions) {
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a chat template, output format, choice list,
+    ///   reasoning format, or tool-call format that names none of the values its key accepts.
+    static func applyMLXParameters(from request: NFKInferenceRequest, to options: inout NFKMLXGenerationOptions) throws {
+        applyCacheParameters(from: request, to: &options)
+        if let template = try requestedChatTemplate(in: request) {
+            options.chatTemplate = template
+        }
+        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
+            options.draftTokens = value.intValue
+        }
+        if let root = try requestedJSONRoot(in: request) {
+            options.jsonOutput = true
+            options.jsonRoot = root
+        }
+        if let choices = try requestedChoices(in: request) {
+            options.choices = choices
+        }
+        if let format = try NFKMLXReasoningFormat.requested(in: request) {
+            options.reasoningFormat = format
+            options.reasoningFormatIsStated = true
+        }
+        if let format = try NFKMLXToolCallFormat.requested(in: request) {
+            options.toolCallFormat = format
+            options.toolCallFormatIsStated = true
+        }
+    }
+
+    /// Overrides `options` with the request's window, prefill, and key-value cache parameters, which every
+    /// backend over a decoder's cache reads.
+    static func applyCacheParameters(from request: NFKInferenceRequest, to options: inout NFKMLXGenerationOptions) {
         applyLoadDefaults(from: request, to: &options)
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.contextWindow) as? NSNumber {
             options.contextWindow = value.intValue
@@ -1420,38 +1458,39 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
             options.cacheQuantization = .init(bits: bits.intValue, groupSize: groupSize,
                                               keyAxis: perChannel ? .sequence : .headDimension)
         }
-        if let template = try? requestedChatTemplate(in: request) {
-            options.chatTemplate = template
-        }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.draftTokens) as? NSNumber {
-            options.draftTokens = value.intValue
-        }
         if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.reusesPromptCache) as? NSNumber {
             options.reusesPromptCache = value.boolValue
         }
-        if let value = (request.parameter(forKey: NFKMLXGenerationParameterKey.outputFormat)
-                        ?? request.parameter(forKey: NFKParameterOutputFormat)) as? String {
-            switch value.lowercased() {
-            case "json": options.jsonOutput = true; options.jsonRoot = .container
-            case "json-object": options.jsonOutput = true; options.jsonRoot = .object
-            case "json-array": options.jsonOutput = true; options.jsonRoot = .array
-            default: options.jsonOutput = false
-            }
+    }
+
+    /// The JSON root a request's output format names, or nil for a request that states no format.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for any other value, which would otherwise leave
+    ///   the reply unconstrained.
+    static func requestedJSONRoot(in request: NFKInferenceRequest) throws -> NFKMLXJSONConstraint.Root? {
+        guard let value = request.parameter(forKey: NFKMLXGenerationParameterKey.outputFormat)
+                ?? request.parameter(forKey: NFKParameterOutputFormat) else { return nil }
+        switch (value as? String)?.lowercased() {
+        case "json": return .container
+        case "json-object": return .object
+        case "json-array": return .array
+        default:
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKParameterOutputFormat) is \"json\", \"json-object\", or \"json-array\"; \"\(value)\" names no format")
         }
-        if let value = (request.parameter(forKey: NFKMLXGenerationParameterKey.choices)
-                        ?? request.parameter(forKey: NFKParameterChoices)) as? [String], !value.isEmpty {
-            options.choices = value
+    }
+
+    /// The strings a request limits its reply to, or nil for a request that states none.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a value that is not a list of at least one
+    ///   string.
+    static func requestedChoices(in request: NFKInferenceRequest) throws -> [String]? {
+        guard let value = request.parameter(forKey: NFKMLXGenerationParameterKey.choices)
+                ?? request.parameter(forKey: NFKParameterChoices) else { return nil }
+        guard let choices = value as? [String], !choices.isEmpty else {
+            throw NFKMLXError.unsupportedConfiguration("\(NFKParameterChoices) is a list of at least one string")
         }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.reasoningFormat),
-           let format = NFKMLXReasoningFormat.named(value) {
-            options.reasoningFormat = format
-            options.reasoningFormatIsStated = true
-        }
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
-           let format = NFKMLXToolCallFormat.named(value) {
-            options.toolCallFormat = format
-            options.toolCallFormatIsStated = true
-        }
+        return choices
     }
 
     /// The template a request names under ``NFKMLXGenerationParameterKey/chatTemplate``: a string
@@ -1505,7 +1544,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
                        source: String = "",
                        toolCallFormat: NFKMLXToolCallFormat? = nil,
                        masking: (any NFKMLXPromptTextMasking)? = nil) throws -> String? {
-        guard let original = request.messages else { return request.prompt }
+        guard let original = try NFKMLXMessageContent.messages(of: request) else { return request.prompt }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: source)
         switch template {
         case .none:

@@ -41,9 +41,8 @@ extension NFKMLXWanS2VGenerator {
     /// channels averaged and the rate resampled to 16 kHz, as `librosa.load(path, sr=16000)` loads them. `model`
     /// names the model in the error a request without speech raises.
     static func speechSamples(_ value: Any?, model: String = "Wan 2.2 S2V") throws -> [Float] {
-        guard let (samples, rate, channels) = NFKMLXLiveAudio.samples(from: value) else {
-            throw NFKMLXError.unsupportedConfiguration("a \(model) request needs speech under NFKInputAudio")
-        }
+        let (samples, rate, channels) = try NFKMLXGenerationBackend.audio(
+            value, missing: "a \(model) request needs speech under NFKInputAudio")
         let mono = channels > 1
             ? (0 ..< samples.count / channels).map { frame in
                 (0 ..< channels).reduce(Float(0)) { $0 + samples[frame * channels + $1] } / Float(channels)
@@ -79,6 +78,42 @@ extension NFKMLXWanS2VGenerator {
         speechSamples * 16 / NFKMLXWav2Vec2Processor.sampleRate / max(framesPerSegment, 1) + 2
     }
 
+    /// The clip size of a `width` × `height` reference image within `maximumArea`, and the segment settings of a
+    /// run, refused where no clip can be made of them.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for an area under 64 × 64, a picture whose shape leaves a
+    ///   side under 64 within the area, a segment length that is no positive multiple of 4, or a segment count
+    ///   below 1.
+    static func verifiedClipSize(imageWidth width: Int, imageHeight height: Int, maximumArea: Int) throws
+        -> (width: Int, height: Int) {
+        guard width > 0, height > 0, maximumArea >= 64 * 64 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "an S2V clip's area (\(NFKParameterWidth) × \(NFKParameterHeight)) is at least 64 × 64 pixels, not \(maximumArea)")
+        }
+        let size = clipSize(imageWidth: width, imageHeight: height, maximumArea: maximumArea)
+        guard size.width >= 64, size.height >= 64 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a \(width) × \(height) reference image has no clip of 64-pixel sides within \(maximumArea) pixels")
+        }
+        return size
+    }
+
+    static func verify(framesPerSegment: Int, segments: Int?) throws {
+        guard framesPerSegment > 0, framesPerSegment % 4 == 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "an S2V segment generates a positive multiple of 4 frames, not \(framesPerSegment)")
+        }
+        guard segments.map({ $0 >= 1 }) ?? true else {
+            throw NFKMLXError.unsupportedConfiguration("an S2V clip is at least one segment, not \(segments ?? 0)")
+        }
+    }
+
+    /// The area a request's sides bound the clip to: a side the request leaves out is `generate.py`'s 1280 or
+    /// 720, and nil where it gives neither.
+    static func requestedArea(width: Int?, height: Int?) -> Int? {
+        width == nil && height == nil ? nil : (width ?? 1280) * (height ?? 720)
+    }
+
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, the reference image
@@ -87,7 +122,7 @@ extension NFKMLXWanS2VGenerator {
     /// and a pose video under `NFKInputVideo` (an `NFKVideoAsset` with a file URL, `poseFrames(_:count:)`). It
     /// returns an `NFKVideoAsset` (a QuickTime movie at 16 frames per second in the temporary directory whose audio
     /// track is the speech, cut to the clip, as the reference's `merge_video_audio` muxes it) under `NFKOutputVideo`. Parameters: `NFKParameterWidth` × `NFKParameterHeight` bound the clip's area
-    /// (``maximumArea``), `NFKParameterSeed` (0), `NFKParameterSteps` and `NFKParameterGuidanceScale` (``steps``
+    /// (``maximumArea``; with one of the two, the other is 1280 or 720), `NFKParameterSeed` (0), `NFKParameterSteps` and `NFKParameterGuidanceScale` (``steps``
     /// and ``guidance``), ``NFKMLXGenerationParameterKey/segmentLength`` (``framesPerSegment``),
     /// ``NFKMLXGenerationParameterKey/segmentCount``, ``NFKMLXGenerationParameterKey/startsFromReference``, and
     /// ``NFKMLXGenerationParameterKey/flowShift`` (``shift``). A request's values apply to that request only.
@@ -111,11 +146,11 @@ extension NFKMLXWanS2VGenerator {
             guidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? guidance
             shift = parameter(NFKMLXGenerationParameterKey.flowShift)?.doubleValue ?? shift
             framesPerSegment = parameter(NFKMLXGenerationParameterKey.segmentLength)?.intValue ?? framesPerSegment
-            if let width = parameter(NFKParameterWidth)?.intValue, let height = parameter(NFKParameterHeight)?.intValue {
-                maximumArea = width * height
-            }
+            maximumArea = Self.requestedArea(width: parameter(NFKParameterWidth)?.intValue,
+                                             height: parameter(NFKParameterHeight)?.intValue) ?? maximumArea
             let segments = parameter(NFKMLXGenerationParameterKey.segmentCount)?.intValue
-            let size = Self.clipSize(imageWidth: image.width, imageHeight: image.height, maximumArea: maximumArea)
+            try Self.verify(framesPerSegment: framesPerSegment, segments: segments)
+            let size = try Self.verifiedClipSize(imageWidth: image.width, imageHeight: image.height, maximumArea: maximumArea)
             let reference = try Self.preparedPicture(image, width: size.width, height: size.height)
             var pose: MLXArray?
             if let value = request.input(forKey: NFKInputVideo) {
@@ -161,7 +196,7 @@ extension NFKMLXWanS2VGenerator {
         let poses = try poseFrames?.map { try NFKMLXGenerationBackend.cgImage(fromInput: $0) }
         let clip = try video(forPrompt: prompt, negativePrompt: negativePrompt, referenceImage: referenceImage,
                              audio: samples, poseFrames: poses, startsFromReference: startsFromReference,
-                             segments: segments > 0 ? segments : nil, seed: seed)
+                             segments: segments == 0 ? nil : segments, seed: seed)
         return try (0 ..< clip.dim(0)).map { try NFKMLXImageBridge.cgImage(from: clip[$0], options: NFKMLXImageOptions()) }
     }
 
@@ -221,6 +256,19 @@ extension NFKMLXWanS2VGenerator {
 }
 
 extension NFKMLXGenerationBackend {
+
+    /// The samples of an audio input: a WAV file's (an `NFKAudioAsset`), WAV `Data`'s, or an `AVAudioPCMBuffer`'s.
+    ///
+    /// - Throws: `missing` for an absent input, and an error naming the accepted forms for one that cannot be read.
+    static func audio(_ value: Any?, missing: String) throws -> (samples: [Float], sampleRate: Int, channels: Int) {
+        guard let value else { throw NFKMLXError.unsupportedConfiguration(missing) }
+        guard let audio = NFKMLXLiveAudio.samples(from: value), !audio.samples.isEmpty, audio.sampleRate > 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "the audio under \(NFKInputAudio) is unreadable; it is a WAV file (an NFKAudioAsset with a file URL), "
+                + "WAV data, or a float32 or int16 AVAudioPCMBuffer, and holds at least one sample")
+        }
+        return audio
+    }
 
     /// ``videoResult(_:framesPerSecond:identifier:)`` with `soundtrack` muxed as the movie's audio track, cut to
     /// the clip's duration where it runs longer: the shorter of the two, as the Wan and SkyReels references mux a

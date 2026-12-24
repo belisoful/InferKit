@@ -36,17 +36,32 @@ struct NFKMLXStepSampling {
         }
     }
 
-    /// Takes the request's NFKParameterTemperature, NFKParameterTopP, and NFKParameterTopK over these values.
-    mutating func read(_ request: NFKInferenceRequest) {
+    /// Takes the request's NFKParameterTemperature, NFKParameterTopP, and NFKParameterTopK over these values,
+    /// and throws for a top-p outside (0, 1].
+    mutating func read(_ request: NFKInferenceRequest) throws {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber {
             temperature = value.floatValue
         }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber {
-            topP = value.floatValue
+        if let value = try Self.topP(from: request) {
+            topP = value
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             topK = value.intValue
         }
+    }
+
+    /// The request's `NFKParameterTopP`, or nil where it sets none.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a value outside (0, 1], which leaves the
+    ///   nucleus filter no token to draw from or states more than the whole distribution.
+    static func topP(from request: NFKInferenceRequest) throws -> Float? {
+        guard let number = request.parameter(forKey: NFKParameterTopP) as? NSNumber else { return nil }
+        let value = number.floatValue
+        guard value > 0, value <= 1 else {
+            throw NFKMLXError.unsupportedConfiguration("\(NFKParameterTopP) is \(number); it takes a value above 0 and at "
+                                                       + "most 1")
+        }
+        return value
     }
 
     /// Takes the request's `NFKMLXGenerationParameterKey.presencePenalty`. Only a backend that applies the

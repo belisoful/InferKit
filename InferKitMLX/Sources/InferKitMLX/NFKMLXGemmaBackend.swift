@@ -50,15 +50,17 @@ struct NFKGemmaToolRendering {
     let source: String
 
     /// The rendering a request asks for, or nil for a request that neither offers tools nor carries an exchange.
-    init?(request: NFKInferenceRequest, template: String?, source: String) {
+    init?(request: NFKInferenceRequest, template: String?, source: String) throws {
         guard NFKMLXToolCalling.carriesTools(request) else { return nil }
         declarations = NFKMLXToolCalling.templateTools(for: request)
-        format = NFKMLXToolCalling.format(for: request, template: template)
+        format = try NFKMLXToolCalling.format(for: request, template: template)
         self.source = source
     }
 }
 
 /// A text-generation backend over a Gemma 4 decoder.
+///
+/// @discussion A lone `NFKInputPrompt` is the text as written, with no chat turn around it.
 @objc(NFKMLXGemmaBackend)
 public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKGemmaBackendHolder
@@ -300,6 +302,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         }
         if holder.cached != nil {
             keys.insert(NFKParameterConversationKey)
+            keys.insert(NFKMLXGenerationParameterKey.reusesPromptCache)
             keys.formUnion(NFKMLXLoopedDepth.parameterKeys)
         }
         return keys
@@ -323,6 +326,10 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         let depth = try loopedDepth(for: request)
         // The held adapters read the run's strengths, and the decoder its depth, as each pass builds its graph.
         return try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
@@ -363,7 +370,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
 
     private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: releaseSampling)
-        sampling.read(request)
+        try sampling.read(request)
         var maximumTokens: Int?
         var seed: UInt64?
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
@@ -472,7 +479,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             ids += holder.tokenizer.encode(prompt)
             return ids
         }
-        guard let messages = request.messages, let startOfTurn, let endOfTurn else {
+        guard let messages = try NFKMLXMessageContent.messages(of: request), let startOfTurn, let endOfTurn else {
             throw NFKMLXError.unsupportedInput
         }
         for message in messages {
@@ -988,14 +995,15 @@ public extension NFKMLXGemmaLanguage {
     /// Whether a request's reasoning effort turns Gemma 4's thinking on, or nil where it names none.
     ///
     /// @discussion The release has one switch, the `<|think|>` marker that opens the system turn.
-    /// `NFKReasoningEffortLight` leaves it off and every other level turns it on.
+    /// `NFKReasoningEffortLight` and `none` leave it off, as the language backend reads them, and every other
+    /// level turns it on.
     static func thinking(for request: NFKInferenceRequest) throws -> Bool? {
         guard let effort = request.parameter(forKey: NFKParameterReasoningEffort) else { return nil }
         guard let level = effort as? String, !level.isEmpty else {
             throw NFKMLXError.unsupportedConfiguration(
                 "NFKParameterReasoningEffort is a level name: light, moderate, or deep")
         }
-        return level != NFKReasoningEffortLight
+        return level != NFKReasoningEffortLight && level != "none"
     }
 
     /// The bindings `template` reads for `thinking`. A template without the switch refuses thinking on,
@@ -1020,7 +1028,7 @@ public extension NFKMLXGemmaLanguage {
                                           mediaPrefixes: [Int: String],
                                           mediaSuffixes: [Int: String] = [:], thinking: Bool? = nil,
                                           tools: NFKGemmaToolRendering? = nil) throws -> String {
-        var messages = messages
+        var messages = try NFKMLXMessageContent.flattened(messages)
         for index in Set(mediaPrefixes.keys).union(mediaSuffixes.keys) {
             let prefix = mediaPrefixes[index] ?? "", suffix = mediaSuffixes[index] ?? ""
             if prefix.isEmpty && suffix.isEmpty {

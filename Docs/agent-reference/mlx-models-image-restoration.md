@@ -147,7 +147,8 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   truncated prefix. The encoder and the decoder ship as separate files, so the factory takes both URLs,
   and a decoder trained through a wrapper module carries a `net.` prefix the loader strips. Run through
   `NFKMLXModuleBackend`: the content image is `NFKInputImage`, the style image is `NFKInputControl`, and
-  the core's `NFKParameterStrength` blends the normalized features against the content's own. Both images
+  the core's `NFKParameterStrength` blends the normalized features against the content's own. A request
+  with no style returns the reconstruction, and a style that is no image is refused. Both images
   are resized as `test.py`'s `transforms.Resize(512)` resizes them (the shorter side to 512, Pillow's
   bilinear filter), so the output's shorter side is 512. The registry hands over the decoder's URL alone;
   `encoderURL(forDecoderAt:)` finds `vgg_normalised.pth` beside it, then in the cache that holds the
@@ -252,7 +253,8 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   The seven convolutions become depthwise-separable pairs (`CSDN_Tem`: a grouped 3×3 followed by a 1×1),
   the 24 curve channels collapse to ONE shared three-channel curve reused across all eight iterations,
   and the estimator runs at a reduced resolution (`scaleFactor` 12) with the curve map lifted back by an
-  align-corners bilinear upsample. Reference parity against the authors' `Zero-DCE++` on their released
+  align-corners bilinear upsample. The backend refuses an image with a side under `scaleFactor`, whose
+  reduced map would hold no pixel. Reference parity against the authors' `Zero-DCE++` on their released
   weights (curve map 0.9999999999998159, enhanced image 0.9999999999999741).
   **Customization is zero-reference and it ships** (`NFKMLXZeroDCEPlusTraining.swift`): `fineTune` trains
   on unlabeled photos against `NFKMLXZeroDCEPlusObjective`, Zero-DCE's four losses weighted as
@@ -368,7 +370,8 @@ Upscaling, denoising, inpainting, stylization, low-light, colorization, face res
   `colorizers.s3.us-east-2.amazonaws.com/siggraph17-df00044c.pth`, converted with
   `Tools/colorizer-to-safetensors --passthrough` (the eccv16 rename does not apply). With an empty
   hint it colorizes automatically. The backend reads a hint image under `hintKey` (its CIELAB ab is
-  the hint) and a grayscale mask under `hintMaskKey`; a hint with no mask applies everywhere. The network
+  the hint) and a grayscale mask under `hintMaskKey`; a hint with no mask applies everywhere, and a hint
+  or a mask that is no image is refused. The network
   runs on the 256 × 256 Pillow-bicubic resize, as the eccv16 path does. The hint and the mask reduce to
   that grid by area: a cell is hinted where any of its pixels is, and its ab is the mask-weighted mean,
   so a single hinted pixel keeps its color. The predicted ab resizes back to the photograph bilinear. Forward, Lab math, bin softmax, hint gating, and round-trip tested.

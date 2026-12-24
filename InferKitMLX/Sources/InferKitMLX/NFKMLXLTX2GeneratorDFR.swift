@@ -79,9 +79,16 @@ extension NFKMLXLTX2Generator {
     }
 
     /// The still the DFR recipe opens on, at its first frame and full strength, for Objective-C; nil for
-    /// text-to-video. Setting it replaces ``imageConditions``. Introduced in InferKit 0.4.0.
+    /// text-to-video. Setting it replaces ``imageConditions``, and reading it gives the first of them at latent frame
+    /// 0 and strength 1, as an opaque 8-bit sRGB image. Introduced in InferKit 0.4.0.
     @objc public var firstFrameImage: CGImage? {
-        get { nil }
+        get {
+            guard let condition = imageConditions.first(where: { $0.latentIndex == 0 && $0.strength == 1 }) else {
+                return nil
+            }
+            let options = NFKMLXImageOptions(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            return try? NFKMLXImageBridge.cgImage(from: condition.pixels / 255, options: options)
+        }
         set { imageConditions = newValue.map { [NFKMLXLTX2ImageCondition(image: $0)] } ?? [] }
     }
 

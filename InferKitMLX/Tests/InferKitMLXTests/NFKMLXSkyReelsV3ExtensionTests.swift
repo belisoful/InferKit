@@ -211,8 +211,10 @@ final class NFKMLXSkyReelsV3ExtensionTests: XCTestCase {
             parameters: [NFKMLXGenerationParameterKey.extensionMode: 2])), "the modes are 0 and 1")
         XCTAssertThrowsError(try generator.inferenceBackend().runInference(for: NFKInferenceRequest(
             inputs: [NFKInputPrompt: "x", NFKMLXVideoInputKey.sourceVideo: source],
-            parameters: [NFKMLXGenerationParameterKey.extensionMode: 1, NFKMLXGenerationParameterKey.resolution: "480P",
-                         NFKParameterDurationSeconds: 6])), "a cut runs 2 to 5 seconds")
+            parameters: [NFKMLXGenerationParameterKey.extensionMode: 1, NFKMLXGenerationParameterKey.resolution: "TEST",
+                         NFKParameterDurationSeconds: 6])), "a cut runs 2 to 5 seconds") { error in
+            XCTAssertTrue(error.localizedDescription.contains("2 to 5 seconds"), error.localizedDescription)
+        }
     }
 
     // MARK: Customization

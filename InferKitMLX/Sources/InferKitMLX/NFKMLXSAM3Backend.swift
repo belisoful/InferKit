@@ -67,6 +67,10 @@ extension NFKMLXSAM3 {
                                 parameterKeys: backendParameterKeys,
                                 outputKeys: [NFKOutputDetections, NFKOutputMask]) { request, job in
             let concept = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
+            let scoreThreshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXSAM3ParameterKey.scoreThreshold, default: 0.5)
+            let maskThreshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXSAM3ParameterKey.maskThreshold, default: 0.5)
             guard let value = request.input(forKey: NFKInputImage) else { throw NFKMLXError.unsupportedInput }
             let plate = try Self.plate(from: value)
             let (height, width) = (plate.dim(0), plate.dim(1))
@@ -83,10 +87,8 @@ extension NFKMLXSAM3 {
                                      valid: valid)
             if job.status == .cancelled { return nil }
 
-            func threshold(_ key: String) -> Float { NFKMLXGenerationBackend.number(request, key)?.floatValue ?? 0.5 }
             let result = try detectionResult(found, label: concept, width: width, height: height,
-                                             scoreThreshold: threshold(NFKMLXSAM3ParameterKey.scoreThreshold),
-                                             maskThreshold: threshold(NFKMLXSAM3ParameterKey.maskThreshold))
+                                             scoreThreshold: scoreThreshold, maskThreshold: maskThreshold)
             job.reportProgress(1)
             return result
         }

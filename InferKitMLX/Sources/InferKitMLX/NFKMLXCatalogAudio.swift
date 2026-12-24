@@ -317,6 +317,12 @@ extension NFKMLXCatalogAudio {
                 help: "A name for the conversation, whose prompt cache a later request of the same name continues from.")
     }
 
+    static var audioTextReusesPromptCache: NFKModelOption {
+        .option(NFKMLXGenerationParameterKey.reusesPromptCache, kind: NFKModelOptionKindBoolean, title: "Reuse prompt cache",
+                help: "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+                defaultValue: true, group: "Cache")
+    }
+
     static var voxtral: NFKMLXCatalogEntry {
         model(NFKMLXVoxtral.voxtralModelName, displayName: "Voxtral Mini 3B", family: "voxtral",
               summary: "Mistral's speech language model: a Whisper large-v3 audio encoder feeding a Ministral 3B decoder.",
@@ -326,7 +332,7 @@ extension NFKMLXCatalogAudio {
                               help: "The language code of the speech, such as en. English when absent.")],
               outputs: [.output(NFKOutputText, required: true, title: "Transcript", help: "The transcript."), audioTextUsage,
                         audioTextFinishReason],
-              parameters: [maximumTokens(NFKMLXVoxtralBackend.defaultMaximumTokens), audioTextConversationKey],
+              parameters: [maximumTokens(NFKMLXVoxtralBackend.defaultMaximumTokens), audioTextConversationKey, audioTextReusesPromptCache],
               license: .apache2(),
               release: "2507",
               source: .hub("mistralai/Voxtral-Mini-3B-2507",
@@ -343,7 +349,7 @@ extension NFKMLXCatalogAudio {
                               help: "The instruction the model follows. A request to transcribe the speech when absent.")],
               outputs: [.output(NFKOutputText, required: true, title: "Text", help: "The model's answer, a transcript by default."),
                         audioTextUsage, audioTextFinishReason],
-              parameters: [maximumTokens(NFKMLXGraniteSpeechBackend.defaultMaximumTokens), audioTextConversationKey],
+              parameters: [maximumTokens(NFKMLXGraniteSpeechBackend.defaultMaximumTokens), audioTextConversationKey, audioTextReusesPromptCache],
               license: .apache2(),
               release: "3.3-2b",
               source: .hub("ibm-granite/granite-speech-3.3-2b",
@@ -847,10 +853,10 @@ extension NFKMLXCatalogAudio {
                                 defaultValue: defaults.melodiaTrick),
                         .option(NFKMLXTranscriptionParameterKey.minimumFrequency, kind: NFKModelOptionKindNumber,
                                 title: "Minimum frequency",
-                                help: "The lowest frequency to transcribe, in hertz. No floor when absent.", minimum: 0),
+                                help: "The lowest frequency to transcribe, in hertz. No floor when absent or 0.", minimum: 0),
                         .option(NFKMLXTranscriptionParameterKey.maximumFrequency, kind: NFKModelOptionKindNumber,
                                 title: "Maximum frequency",
-                                help: "The highest frequency to transcribe, in hertz. No ceiling when absent.", minimum: 0),
+                                help: "The highest frequency to transcribe, in hertz. No ceiling when absent or 0.", minimum: 0),
                         tempo(defaults.tempoBPM),
                         program(defaults.program),
                      ],
@@ -899,11 +905,11 @@ extension NFKMLXCatalogAudio {
                             .option(NFKMLXMuScriptorParameterKey.instrumentGroup, kind: NFKModelOptionKindInteger,
                                     title: "Instrument group",
                                     help: "The instrument group the model expects to hear. The model decides when absent.",
-                                    minimum: 0, maximum: NSNumber(value: configuration.instrumentClasses - 1), step: 1),
+                                    minimum: 0, maximum: NSNumber(value: configuration.instrumentClasses - 2), step: 1),
                             .option(NFKMLXMuScriptorParameterKey.datasetClass, kind: NFKModelOptionKindInteger,
                                     title: "Dataset class",
-                                    help: "The dataset class the release was conditioned on in training. The backend does not pass it to the model.",
-                                    minimum: 0, maximum: NSNumber(value: configuration.datasetClasses - 1), step: 1),
+                                    help: "The dataset class the release was conditioned on in training. Unspecified when absent.",
+                                    minimum: 0, maximum: NSNumber(value: configuration.datasetClasses - 2), step: 1),
                          ],
                          license: .license("CC-BY-NC-4.0", name: "Creative Commons Attribution-NonCommercial 4.0 International",
                                            url: "https://huggingface.co/\(variant.repository)", gated: true,
@@ -1042,7 +1048,10 @@ extension NFKMLXCatalogAudio {
                      summary: "A small StyleTTS 2 and iSTFTNet voice that speaks a phoneme string at 24 kHz.",
                      tasks: [NFKModelTaskSpeechSynthesis],
                      inputs: speechInputs(prompt: "The phonemes to speak, in the misaki phoneme alphabet Kokoro reads. The model reads 510 phonemes at once; a longer string is spoken in pieces cut after its last sentence, clause, or phrase mark within the limit."),
-                     outputs: [synthesizedSpeech("A mono WAV file in the chosen voice.")],
+                     outputs: [synthesizedSpeech("A mono WAV file in the chosen voice."),
+                               .output(NFKMLXKokoroOutputKey.droppedSymbols, valueType: NFKModelValueTypeTextList,
+                                       title: "Dropped symbols",
+                                       help: "The text's symbols that are not phonemes Kokoro reads, which the speech leaves out. Absent when every symbol was spoken.")],
                      parameters: [
                         .option(NFKParameterVoice, kind: NFKModelOptionKindChoice, title: "Voice",
                                 help: "The voicepack to speak in. Each speaks the phonemes it is given; the misaki phonemes of its own language read most naturally.",
@@ -1076,7 +1085,8 @@ extension NFKMLXCatalogAudio {
                      inputs: speechInputs(prompt: "The text to speak.")
                         + [.input(NFKInputVoiceReference, title: "Voice to clone",
                                   help: "A WAV recording of the voice to speak in. The first six seconds prompt the speech tokens, the first ten the decoder, and the whole clip the speaker embedding. Without one, the release's built-in voice.")],
-                     outputs: [synthesizedSpeech("A mono WAV file in the cloned voice, or the release's built-in voice.")],
+                     outputs: [synthesizedSpeech("A mono WAV file in the cloned voice, or the release's built-in voice."),
+                               speechFinishReason],
                      parameters: [
                         .option(NFKMLXChatterboxParameterKey.exaggeration, kind: NFKModelOptionKindNumber,
                                 title: "Exaggeration", help: "How strongly the voice's emotion is exaggerated.",
@@ -1142,7 +1152,7 @@ extension NFKMLXCatalogAudio {
             summary = "Qwen's 12 Hz multilingual speech synthesizer speaking as one of nine named speakers at 24 kHz."
             parameters.append(.option(NFKParameterVoice, kind: NFKModelOptionKindChoice, title: "Speaker",
                                       help: "The speaker to speak as. Each speaks every language, its native one most naturally.",
-                                      defaultValue: "vivian", choices: qwen3TTSSpeakers.map { ($0.name, $0.title) }))
+                                      defaultValue: NFKMLXQwen3TTS.defaultSpeakerName, choices: qwen3TTSSpeakers.map { ($0.name, $0.title) }))
         } else {
             summary = "Qwen's 12 Hz multilingual speech synthesizer speaking in a voice a description designs, at 24 kHz."
         }
@@ -1159,9 +1169,23 @@ extension NFKMLXCatalogAudio {
             .option(NFKParameterTopK, kind: NFKModelOptionKindInteger, title: "Top-k",
                     help: "How many of the most likely first codes the sampler draws from.",
                     defaultValue: NSNumber(value: defaults.topK), minimum: 0, step: 1),
+            .option(NFKParameterTopP, kind: NFKModelOptionKindNumber, title: "Top-p",
+                    help: "The probability mass of the most likely first codes the sampler draws from. 1 keeps them all.",
+                    defaultValue: decimal(defaults.topP), minimum: 0.05, maximum: 1, step: 0.05),
             .option(NFKParameterRepetitionPenalty, kind: NFKModelOptionKindNumber, title: "Repetition penalty",
                     help: "Discourages first codes the utterance has already used.",
                     defaultValue: decimal(defaults.repetitionPenalty), minimum: 1, step: 0.01),
+            .option(NFKMLXQwen3TTSParameterKey.predictorTemperature, kind: NFKModelOptionKindNumber,
+                    title: "Predictor temperature",
+                    help: "The sampling temperature of each frame's remaining codes. 0 picks the most likely code at every step.",
+                    defaultValue: decimal(defaults.predictorTemperature), minimum: 0, step: 0.05),
+            .option(NFKMLXQwen3TTSParameterKey.predictorTopK, kind: NFKModelOptionKindInteger, title: "Predictor top-k",
+                    help: "How many of the most likely remaining codes the sampler draws from.",
+                    defaultValue: NSNumber(value: defaults.predictorTopK), minimum: 0, step: 1),
+            .option(NFKMLXQwen3TTSParameterKey.nonStreamingText, kind: NFKModelOptionKindBoolean,
+                    title: "Whole text first",
+                    help: "Whether the whole text enters the model before the first frame. Otherwise it reads one text token per frame.",
+                    defaultValue: NSNumber(value: !base)),
             .option(NFKParameterMaxTokens, kind: NFKModelOptionKindInteger, title: "Maximum frames",
                     help: "The most 12.5 Hz frames to generate, which bounds the speech at 80 ms a frame. The prompt and the frames share the talker's 32768 trained positions.",
                     defaultValue: NSNumber(value: defaults.maximumTokens), minimum: 1, maximum: 32_768, step: 1),
@@ -1171,7 +1195,7 @@ extension NFKMLXCatalogAudio {
         ]
         var entry = model(release.modelName, displayName: "Qwen3-TTS \(size) \(task)", family: "qwen3-tts",
                      summary: summary, tasks: [NFKModelTaskSpeechSynthesis], inputs: inputs,
-                     outputs: [synthesizedSpeech("A mono WAV file at 24 kHz.")], parameters: parameters,
+                     outputs: [synthesizedSpeech("A mono WAV file at 24 kHz."), speechFinishReason], parameters: parameters,
                      license: .apache2(), release: "12hz-\(size.lowercased())-\(task.lowercased())",
                      source: .hub(release.repository, revision: release.revision,
                                   files: files(required: NFKMLXQwen3TTS.requiredFiles, optional: NFKMLXQwen3TTS.optionalFiles,
@@ -1289,12 +1313,20 @@ extension NFKMLXCatalogAudio {
         .output(NFKOutputAudio, required: true, title: "Audio", help: help)
     }
 
+    /// Why a speech model that writes its speech token by token stopped.
+    fileprivate static var speechFinishReason: NFKModelPort {
+        .output(NFKOutputFinishReason, title: "Finish reason",
+                help: "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.")
+    }
+
     /// The sample rate of a speech backend's WAV file. The model generates at its own rate, and the backend
     /// resamples to another.
     fileprivate static var generatedSampleRate: NFKModelOption {
         .option(NFKParameterSampleRate, kind: NFKModelOptionKindInteger, title: "Sample rate",
                 help: "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
-                defaultValue: NFKMLXSpeechConfiguration().sampleRate, minimum: 1, step: 1)
+                defaultValue: NFKMLXSpeechConfiguration().sampleRate,
+                minimum: NSNumber(value: NFKMLXSpeechBackend.sampleRates.lowerBound),
+                maximum: NSNumber(value: NFKMLXSpeechBackend.sampleRates.upperBound), step: 1)
     }
 
     /// `value` as the shortest decimal that reads back as it, so a manifest writes 0.3 rather than the

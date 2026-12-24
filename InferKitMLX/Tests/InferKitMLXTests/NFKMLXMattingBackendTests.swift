@@ -35,6 +35,28 @@ final class NFKMLXMattingBackendTests: XCTestCase {
         XCTAssertThrowsError(try backend.runInference(for: request))
     }
 
+    func testABackendWithoutAHintLeavesTheMaskKeyUnread() throws {
+        try requireMLXRuntime()
+        let plate = Self.solidImage(width: 2, height: 2, red: 255, green: 0, blue: 0)
+        let request = NFKInferenceRequest(inputs: [NFKInputImage: plate, NFKInputMask: "no image"])
+        let forward: NFKMLXMattingBackend.Forward = { plateTensor, _ in Self.appendConstantAlpha(1, to: plateTensor) }
+        let hintless = NFKMLXMattingBackend(configuration: NFKMattingConfiguration(readsHint: false), forward: forward)
+        XCTAssertNoThrow(try hintless.runInference(for: request))
+        XCTAssertThrowsError(try NFKMLXMattingBackend(forward: forward).runInference(for: request),
+                             "a declared hint that is no image is refused")
+    }
+
+    func testAnErrorTheForwardThrowsFailsTheRun() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXMattingBackend(identifier: "refusing", requestForward: { _, _, _ in
+            throw NFKMLXError.unsupportedConfiguration("the click is malformed")
+        })
+        let plate = Self.solidImage(width: 2, height: 2, red: 255, green: 0, blue: 0)
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputImage: plate]))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("the click is malformed"), error.localizedDescription)
+        }
+    }
+
     // MARK: Byte-level tiling and matte (no MLX)
 
     func testSubImageAndPlaceRoundTripARectangle() {

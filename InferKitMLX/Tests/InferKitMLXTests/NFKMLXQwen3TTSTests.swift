@@ -79,6 +79,95 @@ final class NFKMLXQwen3TTSTests: XCTestCase {
         XCTAssertThrowsError(try NFKMLXQwen3TTSConfiguration.configuration(data: JSONSerialization.data(withJSONObject: scaled)))
     }
 
+    /// The configuration of a published release: its variant and size tag.
+    private static func releaseConfiguration(_ release: NFKMLXQwen3TTSRelease) -> NFKMLXQwen3TTSConfiguration {
+        var configuration = NFKMLXQwen3TTSConfiguration()
+        switch release {
+        case .base0_6B, .base1_7B: configuration.variant = .base
+        case .customVoice0_6B, .customVoice1_7B: configuration.variant = .customVoice
+        case .voiceDesign1_7B: configuration.variant = .voiceDesign
+        }
+        configuration.modelSize = release == .base0_6B || release == .customVoice0_6B ? "0b6" : "1b7"
+        return configuration
+    }
+
+    // Each release's catalog entry lists the parameters and inputs its backend declares.
+    func testEachReleaseDeclaresWhatItReadsAndItsCatalogEntryListsIt() throws {
+        for release in NFKMLXQwen3TTSRelease.allCases {
+            let configuration = Self.releaseConfiguration(release)
+            let parameters = NFKMLXQwen3TTS.requestParameterKeys(for: configuration).union([NFKParameterSampleRate])
+            let inputs = NFKMLXQwen3TTS.requestInputKeys(for: configuration).union([NFKInputPrompt, NFKInputMessages])
+            let entry = try XCTUnwrap(NFKMLXCatalogAudio.entries.first { $0.identifier == release.modelName })
+            XCTAssertEqual(Set(entry.parameters.map(\.key)), parameters, release.modelName)
+            XCTAssertEqual(Set(entry.inputs.map(\.key)), inputs, release.modelName)
+            XCTAssertEqual(Set(entry.outputs.map(\.key)), [NFKOutputAudio, NFKOutputFinishReason], release.modelName)
+        }
+        let base = NFKMLXQwen3TTS.requestParameterKeys(for: Self.releaseConfiguration(.base0_6B))
+        XCTAssertFalse(base.contains(NFKParameterVoice))
+        XCTAssertFalse(base.contains(NFKMLXQwen3TTSParameterKey.instruction))
+        let small = NFKMLXQwen3TTS.requestParameterKeys(for: Self.releaseConfiguration(.customVoice0_6B))
+        XCTAssertTrue(small.contains(NFKParameterVoice))
+        XCTAssertFalse(small.contains(NFKMLXQwen3TTSParameterKey.instruction), "the 0.6B release drops an instruction")
+        XCTAssertFalse(small.contains(NFKMLXQwen3TTSParameterKey.referenceTranscript))
+    }
+
+    func testACustomVoiceRequestWithoutASpeakerTakesTheCatalogsDefault() throws {
+        let names = NFKMLXCatalogAudio.qwen3TTSSpeakers.map(\.name).sorted()
+        let entry = try XCTUnwrap(NFKMLXCatalogAudio.entries.first {
+            $0.identifier == NFKMLXQwen3TTSRelease.customVoice0_6B.modelName
+        })
+        let voice = try XCTUnwrap(entry.parameters.first { $0.key == NFKParameterVoice })
+        XCTAssertEqual(NFKMLXQwen3TTS.speakerName(requested: nil, among: names), voice.defaultValue as? String)
+        XCTAssertEqual(NFKMLXQwen3TTS.speakerName(requested: "ryan", among: names), "ryan")
+        XCTAssertEqual(NFKMLXQwen3TTS.speakerName(requested: nil, among: ["tester"]), "tester",
+                       "a fine-tuned release has its own speaker")
+        XCTAssertNil(NFKMLXQwen3TTS.speakerName(requested: nil, among: []))
+    }
+
+    func testATopPOutsideItsRangeIsRefused() throws {
+        func options(_ topP: Double) throws -> NFKMLXQwen3TTSGenerationOptions {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"], parameters: [NFKParameterTopP: topP])
+            return try NFKMLXQwen3TTS.options(for: request, over: NFKMLXQwen3TTSGenerationOptions())
+        }
+        for value in [0, -0.5, 1.5, Double.nan] {
+            XCTAssertThrowsError(try options(value), "\(value)") { error in
+                XCTAssertTrue(error.localizedDescription.contains(NFKParameterTopP), error.localizedDescription)
+            }
+        }
+        XCTAssertEqual(try options(0.8).topP, 0.8, accuracy: 1e-6)
+        XCTAssertEqual(try options(1).topP, 1)
+    }
+
+    // With a head of zeros every first code scores alike, so greedy sampling draws the lowest code it may.
+    // The end marker is held back for two frames.
+    func testTheTalkerReportsWhetherItReachedItsTokenLimit() throws {
+        try requireMLXRuntime()
+        let data = try JSONSerialization.data(withJSONObject: tinyConfigJSON)
+        func run(endMarker: Int32, limit: Int) throws -> (frames: [[Int32]], reachedLimit: Bool) {
+            var configuration = try NFKMLXQwen3TTSConfiguration.configuration(data: data)
+            configuration.codecEos = endMarker
+            let net = NFKMLXQwen3TTSNet(configuration)
+            let head = MLXArray.zeros([configuration.talker.vocabularySize, configuration.talker.hiddenSize])
+            net.talker.update(parameters: ModuleParameters.unflattened([("codec_head.weight", head)]))
+            let voice = NFKMLXQwen3TTSVoice(embedding: MLXArray.zeros([configuration.talker.hiddenSize]))
+            let prompt = try net.prompt(role: [151644, 77091, 198], tokens: [9707, 1879], language: "auto", speaker: nil,
+                                        instruction: nil, voice: voice, reference: nil, nonStreaming: false)
+            var options = NFKMLXQwen3TTSGenerationOptions()
+            options.sampling = false
+            options.predictorSampling = false
+            options.maximumTokens = limit
+            return net.frames(prompt, options: options)
+        }
+        let cut = try run(endMarker: 2150, limit: 3)
+        XCTAssertEqual(cut.frames.count, 2)
+        XCTAssertTrue(cut.reachedLimit)
+
+        let ended = try run(endMarker: 0, limit: 8)
+        XCTAssertEqual(ended.frames.count, 2)
+        XCTAssertFalse(ended.reachedLimit)
+        XCTAssertFalse(try run(endMarker: 0, limit: 3).reachedLimit, "an end marker on the last step ends the speech")
+    }
+
     func testSamplerFollowsTheTransformersProcessorOrder() {
         var logits = [Float](repeating: 0, count: 8)
         logits[1] = 2; logits[2] = -1; logits[5] = 3; logits[7] = 4

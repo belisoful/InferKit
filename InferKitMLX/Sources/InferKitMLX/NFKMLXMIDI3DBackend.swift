@@ -78,6 +78,10 @@ public final class NFKMLXMIDI3DBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
         guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
@@ -88,13 +92,13 @@ public final class NFKMLXMIDI3DBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedConfiguration(
                 "MIDI-3D's segmentation is \(labels.width) × \(labels.height) and its photograph \(image.width) × \(image.height)")
         }
-        func number(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
+        func number(_ key: String) throws -> NSNumber? { try NFKObject3DParameters.number(key, of: request) }
         var sampling = pipeline.sampling
-        if let steps = number(NFKMLXMIDI3DParameterKey.steps) { sampling.steps = max(1, steps.intValue) }
-        if let guidance = number(NFKMLXMIDI3DParameterKey.guidance) { sampling.guidance = guidance.floatValue }
-        let depth = number(NFKMLXMIDI3DParameterKey.octreeDepth)?.intValue ?? NFKMIDI3DSurface.defaultOctreeDepth
-        let pads = number(NFKMLXMIDI3DParameterKey.padsImage)?.boolValue ?? false
-        let seed = number(NFKParameterSeed)?.uint64Value ?? 42
+        if let steps = try number(NFKMLXMIDI3DParameterKey.steps) { sampling.steps = max(1, steps.intValue) }
+        if let guidance = try number(NFKMLXMIDI3DParameterKey.guidance) { sampling.guidance = guidance.floatValue }
+        let depth = try number(NFKMLXMIDI3DParameterKey.octreeDepth)?.intValue ?? NFKMIDI3DSurface.defaultOctreeDepth
+        let pads = try number(NFKMLXMIDI3DParameterKey.padsImage)?.boolValue ?? false
+        let seed = try number(NFKParameterSeed)?.uint64Value ?? 42
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: pipeline.adapterStrengths)
         let meshes = try lock.withLock { () -> [NFKMesh] in
             try NFKMLXRunScope.verify()

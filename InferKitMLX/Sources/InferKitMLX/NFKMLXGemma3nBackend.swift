@@ -171,7 +171,7 @@ extension NFKMLXGemma3n {
                                               audioMel: fresh.contains(model.tokens.audioToken) ? mel : nil,
                                               cache: cache)[0]
             promptCache?.record(Array(key[start...]))
-            for _ in 0 ..< max(options.maxTokens, 1) {
+            for _ in 0 ..< max(options.maxTokens, 0) {
                 let next = NFKMLXLanguageNet.sample(logits, options: options)
                 if stops.contains(next) { break }
                 if !onToken(next) { break }
@@ -189,7 +189,8 @@ extension NFKMLXGemma3n {
 
 /// Text generation from Gemma 3n through the InferKit contract.
 ///
-/// @discussion `NFKInputImage` adds a picture and `NFKInputAudio` a clip; either needs a release that
+/// @discussion A lone `NFKInputPrompt` is one user turn in the release's chat format.
+/// `NFKInputImage` adds a picture and `NFKInputAudio` a clip; either needs a release that
 /// carries the matching tower. A request continues the conversation its `NFKParameterConversationKey` names,
 /// or, naming none, the kept conversation its prompt continues furthest, so a follow-up turn prefills only what
 /// it adds (``conversationCacheByteBudget``). A picture's and a clip's positions are kept under digests of
@@ -229,7 +230,8 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         let keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed, NFKParameterConversationKey]
+                                 NFKParameterSeed, NFKParameterConversationKey,
+                                 NFKMLXGenerationParameterKey.reusesPromptCache]
         return adapterStrengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
     }
 
@@ -255,7 +257,7 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
     @objc public var acceptsAudio: Bool { holder.model.model.audio != nil }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try run(request, onToken: nil)
+        try NFKMLXErrorScope.run { try run(request, onToken: nil) }
     }
 
     private func run(_ request: NFKInferenceRequest, onToken: ((Int, [Int]) -> Bool)?) throws
@@ -269,8 +271,8 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber {
             options.temperature = value.floatValue
         }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber {
-            options.topP = value.floatValue
+        if let value = try NFKMLXStepSampling.topP(from: request) {
+            options.topP = value
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
@@ -324,7 +326,7 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
             NFKOutputText: gemma.decode(produced),
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: ids.count, cachedTokens: promptCache?.sharedPrefixLength ?? 0,
                                                 outputTokens: produced.count, reasoningTokens: nil),
-            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: max(options.maxTokens, 1)),
+            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens),
         ])
     }
 
@@ -462,7 +464,7 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
             // preserves its duration.
             waveform = MLXArray(NFKMLXAudioRate.matched(clip.samples, from: clip.sampleRate, to: 16_000))
         }
-        if let messages = request.messages {
+        if let messages = try NFKMLXMessageContent.messages(of: request) {
             return (gemma.chatTokens(messages: messages, withImage: image != nil, withAudio: waveform != nil), image, waveform)
         }
         if let prompt = request.prompt {
@@ -491,13 +493,13 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
         let maximum = max((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue ?? 256, 1)
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let result = try run(request) { _, produced in
-                    let partial = NFKInferenceResult(
-                        outputs: [NFKOutputText: self.holder.model.decode(produced)])
+                let result = try NFKMLXErrorScope.run { try run(request) { _, produced in
+                    let partial = NFKInferenceResult(outputs: NFKMLXPartialReply.outputs(
+                        self.holder.model.decode(produced), format: nil, opensChain: false, callMarkers: []))
                     job.reportProgress(min(Double(produced.count) / Double(maximum), 0.99),
                                        partialResult: partial)
                     return !flag.isCancelled
-                }
+                } }
                 if !flag.isCancelled { job.finish(with: result) }
             } catch {
                 job.finish(withError: error as NSError)

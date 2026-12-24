@@ -39,9 +39,8 @@ extension NFKMLXWanDancerGenerator {
     /// Mono samples and their rate from an audio input (an `NFKAudioAsset`, WAV `Data`, or an `AVAudioPCMBuffer`),
     /// the channels averaged as `librosa.load` averages them.
     static func music(_ value: Any?) throws -> (samples: [Float], sampleRate: Int) {
-        guard let (samples, rate, channels) = NFKMLXLiveAudio.samples(from: value) else {
-            throw NFKMLXError.unsupportedConfiguration("a Wan-Dancer request needs music under NFKInputAudio")
-        }
+        let (samples, rate, channels) = try NFKMLXGenerationBackend.audio(
+            value, missing: "a Wan-Dancer request needs music under NFKInputAudio")
         guard channels > 1 else { return (samples, rate) }
         let mono = (0 ..< samples.count / channels).map { frame in
             (0 ..< channels).reduce(Float(0)) { $0 + samples[frame * channels + $1] } / Float(channels)
@@ -61,7 +60,8 @@ extension NFKMLXWanDancerGenerator {
     /// `NFKInputNegativePrompt`, the dancer's image under `NFKInputImage` (required), and the music under
     /// `NFKInputAudio` (required, at any rate, at least 2.5 seconds). It returns an `NFKVideoAsset` (a QuickTime movie
     /// at 30 frames per second in the temporary directory whose audio track is the music, cut to the clip, as the local
-    /// stage muxes it) under `NFKOutputVideo`. A width or height off the 16-pixel grid rounds up to it. Parameters:
+    /// stage muxes it) under `NFKOutputVideo`. A width or height off the 16-pixel grid rounds up to it, and a size whose
+    /// (width ÷ 16) × (height ÷ 16) is not a multiple of 8 is refused before a stage loads. Parameters:
     /// `NFKParameterWidth` × `NFKParameterHeight` (``width`` × ``height``), `NFKParameterSeed` (0), `NFKParameterSteps`
     /// (``localSteps``), ``NFKMLXGenerationParameterKey/keyframeSteps`` (``globalSteps``), `NFKParameterGuidanceScale`
     /// (``guidance``), and ``NFKMLXGenerationParameterKey/flowShift`` (``shift``). A request's values apply to that

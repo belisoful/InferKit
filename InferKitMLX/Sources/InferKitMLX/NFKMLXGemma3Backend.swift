@@ -34,7 +34,8 @@ final class NFKGemma3CancelFlag: @unchecked Sendable {
 
 /// Text generation, and image understanding, over a Gemma 3 release.
 ///
-/// Reads `NFKInputPrompt` (a raw prompt, encoded after `<bos>`) or `NFKInputMessages` (rendered through
+/// A lone `NFKInputPrompt` is the text as written, with no chat turn around it.
+/// The backend encodes that text after `<bos>`, or reads `NFKInputMessages` (rendered through
 /// the release's own chat template), plus, in a multimodal release, images under `NFKInputImage` and
 /// `NFKInputImages` (each a `CGImage`, `CVPixelBuffer`, or `MTLTexture`). Each image's 256 soft tokens go where
 /// the text spells `<start_of_image>`, or before the text of the turn it belongs to: the turn a message's
@@ -253,10 +254,12 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
     @objc public var acceptsImages: Bool { holder.model.acceptsImages }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try run(request, onToken: nil)
+        try NFKMLXErrorScope.run { try run(request, onToken: nil) }
     }
 
-    private func run(_ request: NFKInferenceRequest, onToken: ((Int, [Int]) -> Bool)?) throws -> NFKInferenceResult {
+    /// Runs a request, handing `onToken` the tokens produced so far and the markers the reply's tool calls open
+    /// with. Answering false ends the run.
+    private func run(_ request: NFKInferenceRequest, onToken: (([Int], [String]) -> Bool)?) throws -> NFKInferenceResult {
         var options = try generationOptions(for: request)
         let depth = try loopedDepth(for: request)
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
@@ -302,13 +305,14 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: options.contextWindow)),
                 spills: adapterStrengths.isEmpty && quantization == nil)
         }
+        let callMarkers = NFKMLXToolCalling.templateTools(for: request) != nil ? prompt.toolCallFormat?.markers ?? [] : []
         var produced = [Int]()
         // The held adapters read the run's strengths, and the decoder the run's depth, as each pass builds its graph.
         try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
             try NFKMLXAdapterRun.$strengths.withValue(strengths) {
                 try model.generate(tokens: ids, images: prepared.images, options: options, promptCache: promptCache) { token in
                     produced.append(token)
-                    return onToken?(token, produced) ?? true
+                    return onToken?(produced, callMarkers) ?? true
                 }
             }
         }
@@ -316,7 +320,8 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
                                                 format: prompt.toolCallFormat, source: identifier)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: ids.count, cachedTokens: promptCache?.sharedPrefixLength ?? 0,
                                                       outputTokens: produced.count, reasoningTokens: nil)
-        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
+                                                                        outputs: outputs)
         return NFKInferenceResult(outputs: outputs)
     }
 
@@ -332,8 +337,8 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber {
             options.temperature = value.floatValue
         }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber {
-            options.topP = value.floatValue
+        if let value = try NFKMLXStepSampling.topP(from: request) {
+            options.topP = value
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
@@ -344,10 +349,7 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber {
             options.seed = value.uint64Value
         }
-        NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &options)
-        if let template = try NFKMLXLanguageBackend.requestedChatTemplate(in: request) {
-            options.chatTemplate = template
-        }
+        try NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &options)
         if let schema = request.parameter(forKey: NFKParameterJSONSchema) {
             guard let dictionary = schema as? [String: Any] else {
                 throw NFKMLXError.unsupportedConfiguration("NFKParameterJSONSchema is a JSON Schema object")
@@ -426,7 +428,7 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
 
         var format: NFKMLXToolCallFormat?
         let ids: [Int]
-        if let messages = request.messages {
+        if let messages = try NFKMLXMessageContent.messages(of: request) {
             var template: String?
             switch options.chatTemplate {
             case .jinja(let source, _, _):
@@ -487,11 +489,12 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
         let maximum = max((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue ?? 256, 1)
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let result = try run(request) { _, produced in
-                    let partial = NFKInferenceResult(outputs: [NFKOutputText: self.holder.model.decode(produced)])
+                let result = try NFKMLXErrorScope.run { try run(request) { produced, callMarkers in
+                    let partial = NFKInferenceResult(outputs: NFKMLXPartialReply.outputs(
+                        self.holder.model.decode(produced), format: nil, opensChain: false, callMarkers: callMarkers))
                     job.reportProgress(min(Double(produced.count) / Double(maximum), 0.99), partialResult: partial)
                     return !flag.isCancelled
-                }
+                } }
                 if !flag.isCancelled { job.finish(with: result) }
             } catch {
                 job.finish(withError: error as NSError)

@@ -137,7 +137,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
     func promptText(_ request: NFKInferenceRequest, imageTokens: [Int], audioTokens: Int?,
                     video: NFKGemma4PreparedVideo? = nil, thinking: Bool? = nil) throws -> String {
         let messages: [[String: Any]]
-        if let conversation = request.messages {
+        if let conversation = try NFKMLXMessageContent.messages(of: request) {
             messages = conversation
         } else if let prompt = request.prompt {
             messages = [["role": "user", "content": prompt]]
@@ -166,7 +166,7 @@ final class NFKGemma4MultimodalModel: @unchecked Sendable {
         }
         return try NFKMLXGemmaLanguage.conversationText(
             messages, template: chatTemplate, mediaPrefixes: prefixes, mediaSuffixes: suffixes, thinking: thinking,
-            tools: NFKGemmaToolRendering(request: request, template: chatTemplate,
+            tools: try NFKGemmaToolRendering(request: request, template: chatTemplate,
                                          source: NFKMLXGemmaLanguage.gemmaMultimodalModelName))
     }
 }
@@ -184,6 +184,7 @@ extension NFKMLXGemmaLanguage {
     static let multimodalParameterKeys: Set<String> = Set([NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
                                                            NFKParameterMaxTokens, NFKParameterSeed,
                                                            NFKParameterConversationKey, NFKParameterReasoningEffort,
+                                                           NFKMLXGenerationParameterKey.reusesPromptCache,
                                                            NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
                                                            NFKMLXGenerationParameterKey.imageTokenBudget,
                                                            NFKParameterVideoFrameCount])
@@ -443,12 +444,12 @@ extension NFKMLXGemmaLanguage {
 /// Text generation from a Gemma 4 release with a picture, a video, or a recording in the prompt.
 ///
 /// @discussion The backend reads `NFKInputPrompt` or `NFKInputMessages`, a `CGImage` or texture under
-/// `NFKInputImage`, more
-/// under `NFKInputImages`, and a recording under `NFKInputAudio`. The images open the user turns that carry them,
+/// `NFKInputImage`, more under `NFKInputImages`, and a recording under `NFKInputAudio`.
+/// A lone `NFKInputPrompt` is one user turn in the release's chat format. The images open the user turns that carry them,
 /// as each message's `NFKMessageMetadataKey` `imageCount` states, or the first user turn where none states one;
 /// the clip follows the first user turn's text, where the model cards place audio. Each image takes up to the soft tokens
 /// `NFKMLXGenerationParameterKey.imageTokenBudget` sets, or the release's budget without it.
-/// `NFKParameterReasoningEffort` above light turns the release's thinking on, and the reply's thinking channel
+/// An `NFKParameterReasoningEffort` other than light and `none` turns the release's thinking on, and the reply's thinking channel
 /// comes back under `NFKOutputReasoning`, apart from the answer. `NFKParameterTools` offers functions through the
 /// release's template, and a call comes back under `NFKOutputToolCalls` with the turn under
 /// `NFKOutputAssistantMessage`.
@@ -505,6 +506,10 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         let depth = try model.decoder.cachedGeneration.loopedDepth(for: request)
         // The decoder reads the run's depth as each pass builds its graph.
         return try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
@@ -532,7 +537,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     func respond(to request: NFKInferenceRequest, clip: NFKGemma4Clip?) throws -> NFKInferenceResult {
         let thinking = try NFKMLXGemmaLanguage.thinking(for: request)
         var sampling = NFKMLXStepSampling(release: model.releaseSampling)
-        sampling.read(request)
+        try sampling.read(request)
         let maximumTokens = NFKMLXGenerationBackend.number(request, NFKParameterMaxTokens)?.intValue
         let seed = NFKMLXGenerationBackend.number(request, NFKParameterSeed)?.uint64Value
 
@@ -561,7 +566,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
                                               frames: video?.frames ?? [], request: request,
                                               sampling: sampling, limit: limit, seed: seed, stops: stops)
         }
-        let tools = NFKGemmaToolRendering(request: request, template: model.chatTemplate, source: identifier)
+        let tools = try NFKGemmaToolRendering(request: request, template: model.chatTemplate, source: identifier)
         let (reasoning, answer, reasoningTokens) = Self.reply(produced, tokenizer: model.tokenizer,
                                                               keepsSpecialTokens: tools != nil)
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,

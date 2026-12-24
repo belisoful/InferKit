@@ -64,7 +64,8 @@ extension NFKMLXWanDancerGenerator {
     /// reads in one span.
     ///
     /// - Parameters:
-    ///   - video: the frames `[4k + 1, H, W, 3]` in `[0, 1]`, sides multiples of 16.
+    ///   - video: the frames `[4k + 1, H, W, 3]` in `[0, 1]`, sides multiples of 16 whose (H ÷ 16) × (W ÷ 16) is a
+    ///     multiple of 8.
     ///   - prompt: the clip's caption, its frame-rate suffix included.
     ///   - clip: the keyframes, mask, reference image, music features, and frame rate.
     ///
@@ -73,6 +74,11 @@ extension NFKMLXWanDancerGenerator {
         guard video.dim(0) % 4 == 1, video.dim(1) % 16 == 0, video.dim(2) % 16 == 0 else {
             throw NFKMLXError.unsupportedConfiguration(
                 "a training clip is 4k + 1 frames at sides that are multiples of 16, not \(video.shape)")
+        }
+        guard Self.splitsIntoMusicGroups(width: video.dim(2), height: video.dim(1)) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a Wan Dancer training clip takes a size whose (width ÷ 16) × (height ÷ 16) is a multiple of 8, "
+                + "not \(video.dim(2)) × \(video.dim(1))")
         }
         let text = try features(prompt)
         return try withPipeline(global: clip.fps != Self.framesPerSecond) { pipeline in

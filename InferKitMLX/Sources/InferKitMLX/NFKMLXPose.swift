@@ -188,22 +188,16 @@ public final class NFKMLXPoseBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
-                let pose = holder.net.estimate(image, jointNames: holder.jointNames)
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputPose: pose]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
+            let pose = holder.net.estimate(image, jointNames: holder.jointNames)
+            return NFKInferenceResult(outputs: [NFKOutputPose: pose])
         }
-        return job
     }
 }
 

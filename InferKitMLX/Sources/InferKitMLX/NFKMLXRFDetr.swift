@@ -1233,26 +1233,20 @@ public final class NFKMLXRFDetrBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
-                let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
-                                                                     default: holder.net.config.confidenceThreshold)
-                let antialias = NFKMLXDetectionParameterKey.flag(request, NFKMLXDetectionParameterKey.antialiasedResize)
-                let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold,
-                                                   antialias: antialias)
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputDetections: detections]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
+            let threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXDetectionParameterKey.confidenceThreshold, default: holder.net.config.confidenceThreshold)
+            let antialias = NFKMLXDetectionParameterKey.flag(request, NFKMLXDetectionParameterKey.antialiasedResize)
+            let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold,
+                                               antialias: antialias)
+            return NFKInferenceResult(outputs: [NFKOutputDetections: detections])
         }
-        return job
     }
 }
 
@@ -1306,6 +1300,16 @@ public final class NFKMLXRFDetr: NSObject {
         "cell phone", "microwave", "oven", "toaster", "sink", "refrigerator", "N/A", "book", "clock", "vase",
         "scissors", "teddy bear", "hair drier", "toothbrush",
     ]
+
+    /// The 80 COCO class names in category-id order without the unused ids: how the YOLO and RT-DETR
+    /// releases number their classes.
+    static let contiguousCOCOLabels: [String] = cocoLabels.filter { $0 != "N/A" }
+
+    /// The names a detector that numbers COCO's classes `0...79` reports: `labels` where given, the 80 COCO
+    /// names for a network of 80 classes, and nil for any other count.
+    static func contiguousLabels(_ labels: [String]?, classCount: Int) -> [String]? {
+        labels ?? (classCount == contiguousCOCOLabels.count ? contiguousCOCOLabels : nil)
+    }
 
     /// The class names a backend reports, indexed by class id.
     ///

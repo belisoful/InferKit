@@ -137,18 +137,18 @@ final class NFKMLXSileroVADTests: XCTestCase {
     // Each span option a request sets replaces the configuration's value, and the rest keep it. The
     // durations reach the timing in samples at 16 kHz, and the exit threshold follows a requested speech
     // threshold unless the request sets it too.
-    func testARequestSetsTheSpanTiming() {
-        func timing(_ parameters: [String: Any]) -> NFKMLXSpeechSpans.Timing {
-            NFKMLXSileroVADBackend.spanTiming(NFKInferenceRequest(inputs: [:], parameters: parameters), configuration: .v6)
+    func testARequestSetsTheSpanTiming() throws {
+        func timing(_ parameters: [String: Any]) throws -> NFKMLXSpeechSpans.Timing {
+            try NFKMLXSileroVADBackend.spanTiming(NFKInferenceRequest(inputs: [:], parameters: parameters), configuration: .v6)
         }
-        let defaults = timing([:])
+        let defaults = try timing([:])
         XCTAssertEqual(defaults.threshold, 0.5)
         XCTAssertEqual(defaults.exitThreshold, 0.35, accuracy: 1e-6)
         XCTAssertEqual(defaults.minimumSpeechSamples, 4000, accuracy: 1e-6)
         XCTAssertEqual(defaults.minimumSilenceSamples, 1600, accuracy: 1e-6)
         XCTAssertEqual(defaults.padSamples, 480, accuracy: 1e-6)
 
-        let set = timing([NFKMLXVoiceActivityParameterKey.speechThreshold: 0.6,
+        let set = try timing([NFKMLXVoiceActivityParameterKey.speechThreshold: 0.6,
                           NFKMLXVoiceActivityParameterKey.exitThreshold: 0.2,
                           NFKMLXVoiceActivityParameterKey.minimumSpeechSeconds: 0.5,
                           NFKMLXVoiceActivityParameterKey.minimumSilenceSeconds: 0.25,
@@ -159,8 +159,8 @@ final class NFKMLXSileroVADTests: XCTestCase {
         XCTAssertEqual(set.minimumSilenceSamples, 4000, accuracy: 1e-6)
         XCTAssertEqual(set.padSamples, 1600, accuracy: 1e-6)
 
-        XCTAssertEqual(timing([NFKMLXVoiceActivityParameterKey.speechThreshold: 0.6]).exitThreshold, 0.45, accuracy: 1e-6)
-        XCTAssertEqual(timing([NFKMLXVoiceActivityParameterKey.speechPadSeconds: -1]).padSamples, 0)
+        XCTAssertEqual(try timing([NFKMLXVoiceActivityParameterKey.speechThreshold: 0.6]).exitThreshold, 0.45, accuracy: 1e-6)
+        XCTAssertEqual(try timing([NFKMLXVoiceActivityParameterKey.speechPadSeconds: -1]).padSamples, 0)
     }
 
     // A span's confidence is the mean probability of its own chunks, before padding.
@@ -200,6 +200,20 @@ final class NFKMLXSileroVADTests: XCTestCase {
         let wave = NFKMLXWaveFile.data(samples: Self.floats(samples: 16000), sampleRate: 16000)
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
         XCTAssertNotNil(result.segments, "segments output present (possibly empty)")
+
+        // Every chunk reaches a threshold of 0 and none reaches one above 1.
+        func segments(_ threshold: Double) throws -> [NFKAudioSegment] {
+            let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave],
+                                              parameters: [NFKMLXVoiceActivityParameterKey.speechThreshold: threshold,
+                                                           NFKMLXVoiceActivityParameterKey.exitThreshold: 0])
+            let result = try backend.runInference(for: request)
+            return try XCTUnwrap(result.segments)
+        }
+        let whole = try segments(0)
+        XCTAssertEqual(whole.count, 1)
+        XCTAssertEqual(try XCTUnwrap(whole.first).startSeconds, 0)
+        XCTAssertEqual(try XCTUnwrap(whole.first).endSeconds, 1, accuracy: 1e-3)
+        XCTAssertEqual(try segments(1.1).count, 0)
     }
 
     func testAClipAtAnotherRateIsResampledRatherThanMisread() throws {

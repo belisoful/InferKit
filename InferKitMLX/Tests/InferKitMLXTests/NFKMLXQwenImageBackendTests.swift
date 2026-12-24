@@ -63,6 +63,11 @@ final class NFKMLXQwenImageBackendTests: XCTestCase {
         XCTAssertEqual(cgImage.height, direct.dim(0))
         XCTAssertEqual(generator.steps, 40, "the request's steps apply to that request only")
         XCTAssertEqual(generator.guidance, 1)
+
+        generator.steps = 1
+        let oneStep: MLXArray = try generator.image(forPrompt: "a red fox", width: 64, height: 32, seed: 5)
+        XCTAssertTrue(oneStep.asType(.float32).reshaped([-1]).asArray(Float.self).allSatisfy(\.isFinite),
+                      "one step runs from pure noise")
     }
 
     func testARequestWithoutAPromptIsRefused() throws {

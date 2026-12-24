@@ -36,7 +36,7 @@ public final class NFKMLXTrellisParameterKey: NSObject {
     /// NSNumber (float): the structured-latent stage's guidance strength.
     @objc public static let latentGuidance = "trellisLatentGuidance"
     /// NSArray of output keys: which of NFKOutputMesh and NFKOutputGaussianSplats to decode (both when
-    /// absent).
+    /// absent). Any other value is refused.
     @objc public static let outputs = "trellisOutputs"
 }
 
@@ -67,13 +67,26 @@ public final class NFKMLXTrellisBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
+        func number(_ key: String) throws -> NSNumber? { try NFKObject3DParameters.number(key, of: request) }
+        var structure = pipeline.structureSampling, latent = pipeline.latentSampling
+        if let steps = try number(NFKMLXTrellisParameterKey.structureSteps) { structure.steps = max(1, steps.intValue) }
+        if let steps = try number(NFKMLXTrellisParameterKey.latentSteps) { latent.steps = max(1, steps.intValue) }
+        if let guidance = try number(NFKMLXTrellisParameterKey.structureGuidance) { structure.guidance = guidance.floatValue }
+        if let guidance = try number(NFKMLXTrellisParameterKey.latentGuidance) { latent.guidance = guidance.floatValue }
+        let outputs = try Self.outputs(of: request)
+        let seed = try number(NFKParameterSeed)?.uint64Value ?? 42
         let condition: (condition: MLXArray, unconditional: MLXArray)
         if pipeline.isImageConditioned {
             guard let value = request.input(forKey: NFKInputImage) else {
                 throw NFKMLXError.unsupportedInput
             }
             let image = try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: CGColorSpaceCreateDeviceRGB())
+            try NFKTrellisImagePreparation.cropBox(rgba: image.bytes, width: image.width, height: image.height).verify()
             condition = try pipeline.condition(prepared: pipeline.preparedImage(rgba: image.bytes, width: image.width, height: image.height))
         } else {
             guard let prompt = request.input(forKey: NFKInputPrompt) as? String else {
@@ -81,22 +94,6 @@ public final class NFKMLXTrellisBackend: NSObject, NFKInferenceBackend {
             }
             condition = try pipeline.condition(prompt: prompt)
         }
-        func number(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
-        var structure = pipeline.structureSampling, latent = pipeline.latentSampling
-        if let steps = number(NFKMLXTrellisParameterKey.structureSteps) { structure.steps = max(1, steps.intValue) }
-        if let steps = number(NFKMLXTrellisParameterKey.latentSteps) { latent.steps = max(1, steps.intValue) }
-        if let guidance = number(NFKMLXTrellisParameterKey.structureGuidance) { structure.guidance = guidance.floatValue }
-        if let guidance = number(NFKMLXTrellisParameterKey.latentGuidance) { latent.guidance = guidance.floatValue }
-        var outputs = NFKMLXTrellisOutputs.all
-        if let keys = request.parameter(forKey: NFKMLXTrellisParameterKey.outputs) as? [String] {
-            outputs = []
-            if keys.contains(NFKOutputMesh) { outputs.insert(.mesh) }
-            if keys.contains(NFKOutputGaussianSplats) { outputs.insert(.gaussians) }
-            guard !outputs.isEmpty else {
-                throw NFKMLXError.unsupportedConfiguration("TRELLIS decodes \(NFKOutputMesh) and \(NFKOutputGaussianSplats), not \(keys)")
-            }
-        }
-        let seed = number(NFKParameterSeed)?.uint64Value ?? 42
         let result = try lock.withLock {
             try pipeline.generate(condition: condition.condition, unconditional: condition.unconditional, seed: seed, outputs: outputs,
                                   structureSampling: structure, latentSampling: latent)
@@ -105,6 +102,18 @@ public final class NFKMLXTrellisBackend: NSObject, NFKInferenceBackend {
         values[NFKOutputMesh] = result.mesh
         values[NFKOutputGaussianSplats] = result.gaussians
         return NFKInferenceResult(outputs: values)
+    }
+
+    /// The representations a request asks for: both when it names none.
+    static func outputs(of request: NFKInferenceRequest) throws -> NFKMLXTrellisOutputs {
+        guard let value = request.parameter(forKey: NFKMLXTrellisParameterKey.outputs) else { return .all }
+        let decoded: [String: NFKMLXTrellisOutputs] = [NFKOutputMesh: .mesh, NFKOutputGaussianSplats: .gaussians]
+        let named = (value as? [String])?.map { decoded[$0] } ?? []
+        guard !named.isEmpty, !named.contains(nil) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKMLXTrellisParameterKey.outputs) takes an array of \(NFKOutputMesh) and \(NFKOutputGaussianSplats), not \(value)")
+        }
+        return named.reduce(into: []) { $0.formUnion($1 ?? []) }
     }
 
     @objc(submitInferenceJobForRequest:)
@@ -256,15 +265,27 @@ public final class NFKMLXTrellisFactory: NSObject {
         let spec = specification(variant)
         let release = try NFKMLXReleaseDownload.directory(repo: spec.repo, revision: revision ?? spec.revision,
                                                           cacheDirectoryURL: cacheDirectoryURL, components: components(spec.checkpoints))
-        if spec.isImage {
-            return Files(release: release, imageRelease: release, encoder: try downloadedEncoder(cacheDirectoryURL: cacheDirectoryURL),
-                         textEncoder: nil)
+        return try files(variant: variant, release: release, cacheDirectoryURL: cacheDirectoryURL)
+    }
+
+    /// The release at `release` with what it reads beside it, each from the cache and downloaded when missing.
+    /// The image release's DINOv2 checkpoint is read from the release directory where that holds it.
+    static func files(variant: NFKMLXTrellisVariant, release: URL, cacheDirectoryURL: URL?) throws -> Files {
+        if specification(variant).isImage {
+            return Files(release: release, imageRelease: release,
+                         encoder: try encoder(beside: release, cacheDirectoryURL: cacheDirectoryURL), textEncoder: nil)
         }
         let imageRelease = try NFKMLXReleaseDownload.directory(repo: imageRepo, revision: imageRevision, cacheDirectoryURL: cacheDirectoryURL,
                                                                components: components(decoderCheckpoints))
         let clip = try NFKMLXReleaseDownload.directory(repo: clipRepo, revision: clipRevision, cacheDirectoryURL: cacheDirectoryURL,
                                                        components: [NFKMLXReleaseComponent(required: clipFiles)])
         return Files(release: release, imageRelease: imageRelease, encoder: nil, textEncoder: clip)
+    }
+
+    /// The DINOv2 checkpoint in a release directory that holds it, and the cache's otherwise.
+    static func encoder(beside release: URL, cacheDirectoryURL: URL?) throws -> URL {
+        let beside = release.appendingPathComponent(encoderFileName)
+        return FileManager.default.fileExists(atPath: beside.path) ? beside : try downloadedEncoder(cacheDirectoryURL: cacheDirectoryURL)
     }
 
     /// The DINOv2 checkpoint in the cache's URL downloads, fetched first when it is not there.
@@ -298,7 +319,8 @@ public final class NFKMLXTrellisFactory: NSObject {
 
     /// Registers the four releases with `NFKMLXModelRegistry` under `trellis-image-large`,
     /// `trellis-text-base`, `trellis-text-large`, and `trellis-text-xlarge`. The location is the release
-    /// directory a catalog download fills; what the release reads beside it (the DINOv2 checkpoint, or the
+    /// directory a catalog download fills, and the release itself is downloaded only without one; what the
+    /// release reads beside it (the DINOv2 checkpoint, or the
     /// image release and CLIP ViT-L/14) comes from the cache, downloaded when missing.
     /// `NFKModelLoadOptionResidency` holds the stages resident or loads each for its stage, and
     /// `NFKModelLoadOptionQuantizationBits` packs the two flows' linear layers.
@@ -306,14 +328,8 @@ public final class NFKMLXTrellisFactory: NSObject {
         for variant in NFKMLXTrellisVariant.allCases {
             NFKMLXModelRegistry.register(name: specification(variant).name,
                                          consumes: [NFKModelLoadOptionResidency, NFKModelLoadOptionQuantizationBits]) { location, options in
-                let spec = specification(variant)
-                var files = try download(variant: variant, revision: nil, cacheDirectoryURL: nil)
-                if let location {
-                    let beside = location.appendingPathComponent(encoderFileName)
-                    let encoder = spec.isImage && FileManager.default.fileExists(atPath: beside.path) ? beside : files.encoder
-                    files = Files(release: location, imageRelease: spec.isImage ? location : files.imageRelease, encoder: encoder,
-                                  textEncoder: files.textEncoder)
-                }
+                let files = try location.map { try Self.files(variant: variant, release: $0, cacheDirectoryURL: nil) }
+                    ?? download(variant: variant, revision: nil, cacheDirectoryURL: nil)
                 return try backend(files: files, variant: variant, residency: options.residency, quantizationBits: options.quantizationBits)
             }
         }

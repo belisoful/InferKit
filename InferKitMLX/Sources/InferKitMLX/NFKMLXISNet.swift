@@ -107,6 +107,7 @@ public final class NFKMLXISNet: NSObject {
         let holder = NFKMLXISNetHolder(net)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: modelName, isReady: true, configuration: configuration) { plate, _ in
             // The reference resizes to 1024x1024 with `F.upsample`'s bilinear interpolation, scales to

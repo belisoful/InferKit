@@ -107,7 +107,7 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
     // MARK: Backend
 
     /// The request inputs the backend reads.
-    static let backendInputKeys: Set<String> = [NFKInputPrompt, NFKInputNegativePrompt, NFKInputImage]
+    static let backendInputKeys: Set<String> = [NFKInputPrompt, NFKInputNegativePrompt, NFKInputImage, NFKInputImages]
 
     /// The request parameters the backend reads.
     static let backendParameterKeys: Set<String> = [
@@ -116,10 +116,37 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
         NFKMLXGenerationParameterKey.resolution,
     ]
 
+    /// A request's reference images in order: `NFKInputImage`'s, then `NFKInputImages`'.
+    static func references(_ request: NFKInferenceRequest) throws -> [CGImage] {
+        let images = try [NFKInputImage, NFKInputImages].flatMap { try NFKMLXGenerationBackend.images(request, $0) }
+        guard (1 ... maximumReferences).contains(images.count) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a SkyReels V3 reference clip reads 1 to \(maximumReferences) images under NFKInputImage and "
+                + "NFKInputImages, not \(images.count)")
+        }
+        return images
+    }
+
+    /// The size table a request names under ``NFKMLXGenerationParameterKey/resolution``, or `current` where it names
+    /// none. The three SkyReels V3 backends read it here.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a value that is not one of the names of `sizes`.
+    static func requestedResolution<Table>(_ request: NFKInferenceRequest, current: String,
+                                           sizes: [String: Table]) throws -> String {
+        guard let value = request.parameter(forKey: NFKMLXGenerationParameterKey.resolution) else { return current }
+        guard let name = value as? String, sizes[name] != nil else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKMLXGenerationParameterKey.resolution) is one of the strings "
+                + "\(sizes.keys.sorted().joined(separator: ", ")), not \(value)")
+        }
+        return name
+    }
+
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, and the reference images under
-    /// `NFKInputImage` (one image or an array of 1 to 4, each a `CGImage`, `CVPixelBuffer`, or texture), and returns an
+    /// `NFKInputImage` and `NFKInputImages` (1 to 4 in all, `NFKInputImage`'s first, each a `CGImage`, `CVPixelBuffer`,
+    /// or texture; either key takes one image or an array), and returns an
     /// `NFKVideoAsset` (a QuickTime movie in the temporary directory) under `NFKOutputVideo`. Parameters:
     /// `NFKParameterDurationSeconds` (5, whole seconds), `NFKParameterFramesPerSecond` (``framesPerSecond``), `NFKParameterSeed`
     /// (0), `NFKParameterSteps` (``steps``), `NFKParameterGuidanceScale` (``guidance``),
@@ -133,7 +160,7 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
                                 outputKeys: [NFKOutputVideo]) { [self] request, job in
             let prompt = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
             let negative = NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt)
-            let references = try NFKMLXGenerationBackend.images(request, NFKInputImage)
+            let references = try Self.references(request)
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
             let saved = (steps, guidance, imageGuidance, flowShift, resolution, framesPerSecond)
             defer { (steps, guidance, imageGuidance, flowShift, resolution, framesPerSecond) = saved }
@@ -141,7 +168,7 @@ extension NFKMLXSkyReelsV3ReferenceGenerator {
             guidance = parameter(NFKParameterGuidanceScale)?.floatValue ?? guidance
             imageGuidance = parameter(NFKMLXGenerationParameterKey.referenceGuidanceScale)?.floatValue ?? imageGuidance
             flowShift = parameter(NFKMLXGenerationParameterKey.flowShift)?.floatValue ?? flowShift
-            resolution = request.parameter(forKey: NFKMLXGenerationParameterKey.resolution) as? String ?? resolution
+            resolution = try Self.requestedResolution(request, current: resolution, sizes: Self.sizes)
             framesPerSecond = parameter(NFKParameterFramesPerSecond)?.doubleValue ?? framesPerSecond
             job.reportProgress(0)
             let clip = try video(forPrompt: prompt, references: references, negativePrompt: negative,

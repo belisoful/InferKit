@@ -65,6 +65,10 @@ final class NFKMLXDeclaredKeysTests: XCTestCase {
         let pointed = NFKMLXMattingBackend(identifier: "pointed",
                                            forwardParameterKeys: [NFKSAMPointKey]) { plate, _, _ in plate }
         XCTAssertEqual(pointed.supportedParameterKeys, [NFKSAMPointKey])
+
+        let hintless = NFKMLXMattingBackend(identifier: "hintless",
+                                            configuration: NFKMattingConfiguration(readsHint: false)) { plate, _ in plate }
+        XCTAssertEqual(hintless.supportedInputKeys, [NFKInputImage])
     }
 
     func testTheTensorBackendDeclaresItsPorts() {
@@ -102,6 +106,19 @@ final class NFKMLXDeclaredKeysTests: XCTestCase {
         let backend = try NFKMLXSAM.backend(weightsURL: nil)
         XCTAssertEqual(backend.supportedParameterKeys, [NFKSAMPointKey])
         XCTAssertEqual(backend.supportedInputKeys?.contains(NFKInputImage), true)
+    }
+
+    func testAMattingModelDeclaresTheHintOnlyWhereItReadsOne() throws {
+        try requireMLXRuntime()
+        let plateOnly: [any NFKInferenceBackend] = [
+            try NFKMLXU2Net.backend(variant: .light, weightsURL: nil), try NFKMLXMODNet.backend(weightsURL: nil),
+            try NFKMLXSAM.backend(weightsURL: nil),
+        ]
+        for backend in plateOnly {
+            XCTAssertEqual(backend.supportedInputKeys, [NFKInputImage], backend.backendIdentifier)
+        }
+        XCTAssertEqual(try NFKMLXLaMa.backend(weightsURL: nil).supportedInputKeys, [NFKInputImage, NFKInputMask],
+                       "the inpainter reads the hole")
     }
 
     // A backend that reads one input and its span options declares exactly those.

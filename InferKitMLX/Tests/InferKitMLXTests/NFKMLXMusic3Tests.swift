@@ -539,6 +539,25 @@ final class NFKMLXMusic3Tests: XCTestCase {
         XCTAssertEqual(plain.residency, .automatic, "the plain factory decides from the weights")
     }
 
+    // The numbers are read before the tokenizer or a weight, so no release is needed.
+    func testANumberTheRunCannotTakeIsRefusedByName() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("music3-\(UUID().uuidString)")
+        let backend = try NFKMLXMusic3.backend(directoryURL: directory)
+        let refused: [(key: String, value: Double)] = [
+            (NFKParameterDurationSeconds, .infinity), (NFKParameterDurationSeconds, .nan),
+            (NFKParameterDurationSeconds, 1e30), (NFKParameterSteps, 1e30), (NFKParameterSteps, 0),
+            (NFKParameterGuidanceScale, .nan),
+        ]
+        for (key, value) in refused {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "a song", NFKInputLyrics: "la la"],
+                                              parameters: [key: value])
+            XCTAssertThrowsError(try backend.runInference(for: request), "\(key) \(value)") { error in
+                XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceUnsupported.rawValue)
+                XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+            }
+        }
+    }
+
     func testTheResidencyPolicyIsDecidedFromTheWeights() throws {
         let budget = Int(25.0 * 0.85 * Double(1 << 30))          // an M1 Max's working-set budget
         XCTAssertTrue(NFKMLXMusicBackend.keepsStagesResident(weightBytes: 9 << 30,

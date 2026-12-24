@@ -595,7 +595,7 @@ extension NFKMLXLTX2StageTests {
         let expected = NFKMLXLTX2DurationHeadNet.frames(forSeconds: seconds, frameRate: 24, minimumSeconds: 0.3,
                                                         maximumSeconds: 2)
         XCTAssertEqual(try generator.predictedFrameCount(forPrompt: "a red fox").intValue, expected)
-        generator.steps = 1
+        generator.steps = 2
         XCTAssertEqual(try generator.clip(forPrompt: "a red fox", width: 96, height: 64, seed: 4).video.dim(0), expected)
         XCTAssertEqual(try generator.clip(forPrompt: "a red fox", frames: 9, width: 96, height: 64, seed: 4).video.dim(0),
                        9, "a given frame count wins")
@@ -807,7 +807,7 @@ extension NFKMLXLTX2StageTests {
         XCTAssertEqual(backend.backendIdentifier, "ltx-2.3")
         let result = try backend.runInference(for: NFKInferenceRequest(
             inputs: [NFKInputPrompt: "a red fox"],
-            parameters: [NFKParameterFrameCount: 9, NFKParameterWidth: 96, NFKParameterHeight: 64, NFKParameterSteps: 1,
+            parameters: [NFKParameterFrameCount: 9, NFKParameterWidth: 96, NFKParameterHeight: 64, NFKParameterSteps: 3,
                          NFKMLXLTX2ParameterKey.spatioTemporalGuidanceScale: 0]))
         let movie = try XCTUnwrap(result.output(forKey: NFKOutputVideo) as? NFKVideoAsset)
         let wave = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)

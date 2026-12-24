@@ -503,9 +503,10 @@ public final class NFKMLXMuScriptorNet: Module {
 @objc(NFKMLXMuScriptorParameterKey)
 public final class NFKMLXMuScriptorParameterKey: NSObject {
     /// Which instrument group the model should expect to hear (NSNumber). Conditioning on it narrows
-    /// what the model transcribes; leaving it out lets the model decide.
+    /// what the model transcribes; leaving it out lets the model decide. The released models take 0 to 998.
     @objc public static let instrumentGroup = "NFKMLXParameterInstrumentGroup"
-    /// The dataset class the released model was conditioned with during training (NSNumber).
+    /// The dataset class the released model was conditioned with during training (NSNumber, 0 to 2). Leaving
+    /// it out transcribes with the class unspecified.
     @objc public static let datasetClass = "NFKMLXParameterDatasetClass"
 }
 
@@ -542,6 +543,10 @@ public final class NFKMLXMuScriptorBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let value = request.input(forKey: NFKInputAudio) else { throw NFKMLXError.unsupportedInput }
         var clip: (samples: [Float], sampleRate: Int)?
         if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
@@ -551,22 +556,29 @@ public final class NFKMLXMuScriptorBackend: NSObject, NFKInferenceBackend {
         }
         guard let clip else { throw NFKMLXError.unsupportedInput }
 
-        let instrument = (request.parameter(forKey: NFKMLXMuScriptorParameterKey.instrumentGroup) as? NSNumber)?.intValue
-        let sequence = holder.net.transcribe(clip.samples, sampleRate: clip.sampleRate, instrument: instrument)
+        let configuration = holder.net.configuration
+        let instrument = try Self.classIndex(request, NFKMLXMuScriptorParameterKey.instrumentGroup,
+                                             classes: configuration.instrumentClasses)
+        let dataset = try Self.classIndex(request, NFKMLXMuScriptorParameterKey.datasetClass,
+                                          classes: configuration.datasetClasses)
+        let sequence = holder.net.transcribe(clip.samples, sampleRate: clip.sampleRate, instrument: instrument,
+                                             dataset: dataset)
         return NFKInferenceResult(outputs: [NFKOutputMIDI: sequence])
+    }
+
+    /// A conditioning class of the request, or nil where it names none. The table holds `classes + 1` rows and
+    /// a class reads the row two past it, so the last class is `classes - 2`.
+    static func classIndex(_ request: NFKInferenceRequest, _ key: String, classes: Int) throws -> Int? {
+        guard let value = (request.parameter(forKey: key) as? NSNumber)?.doubleValue else { return nil }
+        guard value >= 0, value <= Double(classes - 2) else {
+            throw NFKMLXError.unsupportedConfiguration("\(key) takes a class from 0 to \(classes - 2), not \(value)")
+        }
+        return Int(value)
     }
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 }
 

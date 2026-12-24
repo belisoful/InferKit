@@ -337,7 +337,9 @@ public final class NFKMLXCanaryNet: Module {
     /// where the reference pads it to the chunk's and masks the padding. Introduced in InferKit 0.4.0.
     public func recognizeRecording(_ samples: [Float], prompt: [Int]) -> [[Int]] {
         let rate = configuration.sampleRate
-        return NFKMLXCanaryChunking.windows(totalSamples: samples.count, sampleRate: rate).map { window in
+        let windows = NFKMLXCanaryChunking.windows(totalSamples: samples.count, sampleRate: rate,
+                                                   minimumSamples: configuration.encoderConfiguration.hopSamples)
+        return windows.map { window in
             let chunks = NFKMLXCanaryChunking.chunks(totalSamples: window.count, sampleRate: rate)
             let hypotheses = chunks.map { chunk -> [Int] in
                 let start = window.lowerBound + chunk.lowerBound
@@ -360,6 +362,12 @@ enum NFKMLXCanaryChunking {
     static let maximumChunkSeconds = 40
     static let overlapSeconds = 1
     static let windowSeconds = 3600
+
+    /// The hours a recording is read in that hold at least `minimumSamples`, the shortest clip with a feature
+    /// frame. An hour that starts closer than that to the recording's end is left out.
+    static func windows(totalSamples: Int, sampleRate: Int, minimumSamples: Int) -> [Range<Int>] {
+        windows(totalSamples: totalSamples, sampleRate: sampleRate).filter { $0.count >= minimumSamples }
+    }
 
     /// The hours a recording is read in, without overlap.
     static func windows(totalSamples: Int, sampleRate: Int) -> [Range<Int>] {

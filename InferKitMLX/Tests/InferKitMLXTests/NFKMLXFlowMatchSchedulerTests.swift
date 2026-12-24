@@ -5,6 +5,7 @@
 //  The rectified-flow schedule is pure Float math, so these run under `swift test`.
 //
 
+import InferKit
 import XCTest
 @testable import InferKitMLX
 
@@ -163,5 +164,26 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
         // The last non-zero sigma lands on shift_terminal.
         XCTAssertEqual(scheduler.sigmas[scheduler.sigmas.count - 2], 0.1, accuracy: 1e-5)
         XCTAssertEqual(scheduler.sigmas.last, 0)
+    }
+
+    func testTwoStepsEndOnTheTerminalSigmaAndOneStepRunsFromPureNoise() throws {
+        for configuration in [NFKMLXFlowMatchConfiguration.ltxVideo, .ltxVideoPipeline, .qwenImage21] {
+            let terminal = try XCTUnwrap(configuration.shiftTerminal)
+            var scheduler = NFKMLXFlowMatchScheduler(configuration)
+            try scheduler.setTimesteps(2, sequenceLength: 1024)
+            XCTAssertEqual(scheduler.sigmas.count, 3)
+            XCTAssertEqual(scheduler.sigmas[0], 1, accuracy: 1e-6)
+            XCTAssertEqual(scheduler.sigmas[1], terminal, accuracy: 1e-5)
+            try scheduler.setTimesteps(1, sequenceLength: 1024)
+            XCTAssertEqual(scheduler.sigmas.count, 2)
+            XCTAssertEqual(scheduler.sigmas[0], 1, accuracy: 1e-6)
+            XCTAssertEqual(scheduler.sigmas[1], 0)
+            XCTAssertThrowsError(try scheduler.setTimesteps(sigmas: [], sequenceLength: 1024))
+        }
+        for configuration in [NFKMLXFlowMatchConfiguration.sd3, .flux2, .fluxSchnell] {
+            var scheduler = NFKMLXFlowMatchScheduler(configuration)
+            try scheduler.setTimesteps(1, sequenceLength: 1024)
+            XCTAssertEqual(scheduler.sigmas, [1, 0])
+        }
     }
 }

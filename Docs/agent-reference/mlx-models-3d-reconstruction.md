@@ -119,7 +119,10 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     own resize is `F.interpolate(bilinear, align_corners=False, antialias=True)` to 512, a triangle filter
     whose support widens with the scale (`antialiasBilinearMatrix`).
   - Request keys (`NFKMLXTripoSRParameterKey`): `resolution` (256), `threshold` (25), `foregroundRatio`
-    (0.85), `vertexColors` (true). The backend declares them, `NFKInputImage`, and `NFKOutputMesh`.
+    (0.85), `vertexColors` (true). The backend declares them, `NFKInputImage`, and `NFKOutputMesh`. A
+    resolution outside 16 to 512, a ratio outside 0.05 to 1, or a value that is not a number is refused
+    before the run, and so is a ratio below 0.85 that frames the object in a square past 8,192 pixels a
+    side (`NFKObject3DFraming`, which Stable Fast 3D shares).
   - Parity: measured against the repository at 107cefd (`run_reference.py triposr --plate subject --size 320`,
     the `triposr` oracle environment), on the released weights: preparation 1.0 (exact), conditioning 0.99999999999996, position embeddings 0.99999999999989, image tokens 0.9999999999940, scene codes 0.99999999999941 (3 × 64 × 64 × 40), density on the 32³ grid 0.99999999997716, color 0.99999999999965; the 64³ mesh has 10,328 faces on both sides and its vertices lie 1.03e-5 of a cell from the reference's in either direction (`NFKMLXTripoSRTests`, 2026-10-28). The reference's own float32 run is the record, so these are float32 rounding.
   - **Customization: untrainable here.** The repository publishes inference code only; the paper's
@@ -233,7 +236,7 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
   - Request keys (`NFKMLXStableFast3DParameterKey`): `textureResolution` (1024), `threshold` (10),
     `foregroundRatio` (0.85), `textureFormat` (PNG; the release writes JPEG), `estimateIllumination`
     (off), `referenceArithmetic` (off), and `NFKParameterSeed`. The result holds `NFKOutputMesh` and, when asked,
-    `NFKMLXStableFast3DOutputKey.illuminationAmplitudes`.
+    `NFKMLXStableFast3DOutputKey.illuminationAmplitudes`. The ratio is held as TripoSR's is.
   - The reference's two C++ extensions are built for the CPU with `-ffp-contract=off` in the `sf3d` oracle
     environment: Apple silicon's default build fuses multiply-adds (536 fused instructions in
     `uv_unwrapper`), which an x86 build and Swift's float arithmetic do not.
@@ -468,7 +471,14 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     resident (`NFKMLXResidency`; the image release holds 6.86 GB at float32); the two flows quantize to 2–8 bits
     (`NFKModelLoadOptionQuantizationBits`). The release is published at float16 and runs it on CUDA; float16 and
     bfloat16 are not offered until a measured floor holds them. Streaming and paging do not apply: no stage
-    exceeds a tier that holds the next.
+    exceeds a tier that holds the next. A build that stages verifies that each stage loads alone and names the
+    one that does not; a packed flow counts at its packed size. A staged network is dropped before MLX's buffer
+    cache is returned, and the return waits for the GPU, so another backend's run in flight keeps its buffers.
+  - Requests: `NFKMLXTrellisParameterKey.outputs` takes an array of `NFKOutputMesh` and
+    `NFKOutputGaussianSplats`, both when absent, and any other value is refused. An object whose longer side is
+    below 3 pixels is refused: the reference's truncating crop gives it an empty box.
+  - Files: a registration given a location reads the release there and asks the hub only for the parts that are
+    not beside it (DINOv2's checkpoint for the image release; the decoders and CLIP for a text release).
 - `NFKMLXHi3DGenFactory` (`@objc`) — Hi3DGen (Stable-X, MIT), a generator of a 3D object from one image through
   its normal map, returned as a vertex-colored mesh. The release is `Stable-X/trellis-normal-v0-1` at `fdfac1d0`:
   TRELLIS's structure decoder and mesh decoder, and two flows conditioned on a normal map
@@ -479,7 +489,8 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
   BiRefNet (`ZhengPeng7/BiRefNet`, MIT). `+register` under `hi3dgen`. The factories:
   `backendWithDirectoryURL:normalDirectoryURL:encoderWeightsURL:birefnetWeightsURL:residency:error:` and the
   download `backendWithRevision:cacheDirectoryURL:residency:error:` with its `completionHandler:` peer, which fetch
-  all four. Input `NFKInputImage`; outputs `NFKOutputMesh` and the 1024² normal map under `NFKOutputImage`;
+  all four. A registration given a location reads the release there, and DINOv2's checkpoint beside it when it
+  is present. Input `NFKInputImage`; outputs `NFKOutputMesh` and the 1024² normal map under `NFKOutputImage`;
   parameters `NFKMLXTrellisParameterKey`'s steps and guidance and `NFKParameterSeed` (42). The sources:
   `NFKMLXHi3DGen.swift` (preparation, pipeline, backend, factory), `NFKMLXHi3DGenMesh.swift` (surface extraction),
   and TRELLIS's networks through `NFKMLXTrellisPipeline` with `NFKTrellisSurfaceExtraction.marchingCubes`.
@@ -490,7 +501,12 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
     `int`), clamps to the image, and pads to a square with transparent black. Pillow's Lanczos over premultiplied
     RGBA resizes it to 1024², and each channel is multiplied by the alpha in float32 and truncated
     (`NFKHi3DGenImagePreparation`). `NFKMLXPillowLanczos` gains the bilinear and bicubic filters for the mask, and
-    takes Pillow's pass order ("`NFKMLXPillowLanczos` and `NFKMLXPILResample`" in `mlx-companion.md`).
+    takes Pillow's pass order ("`NFKMLXPillowLanczos` and `NFKMLXPILResample`" in `mlx-companion.md`). An object
+    whose longer side is below 3 pixels is refused, as for TRELLIS.
+  - An image BiRefNet finds no foreground in runs whole at its own size, at most 1024 on its longer side, as the
+    reference returns it. Its normal map has that size and goes to the condition's 518² resize unchanged. The
+    returned map is that map resized to 1024² with Pillow's Lanczos, so `NFKOutputImage` is square for every
+    input (`NFKMLXHi3DGenInputTests`).
   - Normals: StableNormal-turbo's predictor at `resolution=768, match_input_resolution=True`, its map resized
     back to 1024² with Pillow's Lanczos. The condition is that map resized to 518 with Pillow's Lanczos through
     TRELLIS's DINOv2 encoder.
@@ -572,7 +588,10 @@ vcglib's source was read; pymeshlab is a black-box oracle only (`triposg_decimat
   - Runtime: seven stages (BiRefNet, StableNormal-turbo, the conditioner, two flows, two decoders) staged or held
     resident (`NFKMLXResidency`). The networks run at float32; the release is published at float16 for CUDA,
     and float16 and bfloat16 are not offered until a measured floor holds them. The factory takes no weight
-    quantization. Streaming and paging are not offered, as for TRELLIS.
+    quantization. Streaming and paging are not offered, as for TRELLIS. The plan counts StableNormal-turbo
+    (4.89 GiB at float32) and BiRefNet (0.83 GiB) with TRELLIS's stages (6.07 GiB), 11.79 GiB together, so
+    `.automatic` holds them resident from a budget of about 15.8 GiB. Staged, StableNormal-turbo is the largest
+    stage and needs a budget of about 8.9 GiB.
 
 - `NFKMLXTripoSGFactory` (`@objc`) — TripoSG (VAST-AI, MIT) and TripoSG-scribble, generators of a 3D object from
   one image (or a scribble and a prompt) through a rectified flow over an unordered set of latent tokens, decoded

@@ -78,7 +78,8 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     `NFKMLXModuleBackend` and `NFKMLXMattingBackend` take `forwardInputKeys` / `forwardParameterKeys`
     on the request-aware initializer, and `NFKMLXDiffusionBackend` takes `encodedInputKeys` /
     `encodedParameterKeys`. Each unions them with the keys the class itself reads. AdaIN passes
-    `NFKInputControl` and `NFKParameterStrength`, SAM passes `NFKSAMPointKey`, and
+    `NFKInputControl` and `NFKParameterStrength`, SAM passes `NFKSAMPointKey`
+    (`NFKMLXSAMParameterKey.point` from Objective-C), and
     `NFKMLXTextToImage` passes the prompt pair and `NFKParameterWidth` / `NFKParameterHeight`. Those
     two sets are `NFKMLXTextToImage.encodedInputKeys` / `.encodedParameterKeys`, and the lazy
     `NFKMLXBackend` reads the same two: asking the backend it builds would download the release.
@@ -227,9 +228,13 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     decodes video to `rgb24`; its video processor sets no RGB conversion and fails on four channels.
   - `NFKMLXTrainingData.tensor` and `batch` → the training scripts' `convert("RGB")`. `matte` and
     `labels` keep the plain read, so an unpainted pixel of a painted mask reads 0.
+  - Matting with a three-channel plate, TrOCR, Grounding DINO (inference and training), Sa2VA, a
+    three-channel `NFKMLXTensorBackend` port, and `NFKMLXVideoBackend` frames → switched on 2026-12-23 so
+    every picture read agrees with the detectors. A four-channel plate or port keeps its alpha.
   Left on the plain read, with no reference loader: `NFKMLXMatteRefiner` (its operations are this
-  package's own; the plate follows the matting backend's read), the SIGGRAPH 17 colorizer's hint image
-  (the reference builds hints from clicks), and `NFKMLXTensorBackend` (consumer-defined ports).
+  package's own), the SIGGRAPH 17 colorizer's hint image (the reference builds hints from clicks), the
+  matting hint, and a one-channel `NFKMLXTensorBackend` port (a mask, whose transparent pixels are
+  unpainted).
   `NFKMLXTransparentImage` (tests) makes a transparent picture beside the opaque one of its stored
   color; each switched read answers the two alike. A model whose forward is slow (Depth Anything 3,
   SAM 2, SAM 3, Cosmos, TAESD) routes its sites through one read helper, and the test reads that
@@ -605,7 +610,7 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
 ## Objective-C reachability gaps
 
 `CLAUDE.md` requires every model to run from Objective-C as an `NFKInferenceBackend`. The 2026-10-13 inventory
-found 35 gaps; 33 are closed. A model object wraps itself through `-inferenceBackend`, and its class carries
+found 35 gaps; all 35 are closed. A model object wraps itself through `-inferenceBackend`, and its class carries
 `backendWith…` factories beside its object factories. The shared closure backend is `NFKMLXGenerationBackend`
 (`NFKMLXGenerationBackend.swift`): one request at a time, so a request's settings apply to that request only.
 `MLXObjCExample.testEveryModelReachesObjectiveCAsABackend` asserts every factory selector and registered name.
@@ -625,10 +630,8 @@ New request and result keys from the closure:
 - `NFKMLXPhonemizing`: the Objective-C phonemizer protocol. `NFKMLXNeuralG2P` adopts it; a caller's own object
   can supply phonemes to the FastSpeech2 voice and the hand-chained TTS.
 
-**Open (1).**
-
-| Model | Blocker |
-| --- | --- |
+**Open: none.** Wan 2.2 Animate and LTX-2, the last two, run through `NFKMLXWanAnimateBackend` and
+`NFKMLXLTX2Backend`.
 
 **Limits of closed bridges.**
 

@@ -67,6 +67,49 @@ final class NFKMLXDiffusionBackendTests: XCTestCase {
 
     // MARK: Contract (no MLX)
 
+    func testANumberNoRunCanTakeIsRefusedBeforeTheEncode() {
+        let backend = NFKMLXDiffusionBackend(encode: { _, _, _ in
+            XCTFail("the run started")
+            return NFKDiffusionContext(width: 8, height: 8)
+        }, denoise: { latent, _, _, _ in latent })
+        let refused: [(key: String, value: NSNumber)] = [
+            (NFKParameterSteps, 0), (NFKParameterSteps, -3), (NFKParameterSteps, 1001),
+            (NFKParameterStrength, NSNumber(value: Double.nan)),
+        ]
+        for (key, value) in refused {
+            let request = NFKInferenceRequest(inputs: [:], parameters: [key: value])
+            XCTAssertThrowsError(try backend.runInference(for: request), "\(key) \(value)") { error in
+                XCTAssertEqual((error as NSError).domain, NFKInferenceErrorDomain)
+                XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+            }
+        }
+    }
+
+    func testARunCancelledDuringItsLastStepDoesNotDecode() throws {
+        try requireMLXRuntime()
+        final class Box: @unchecked Sendable { var job: NFKInferenceJob? }
+        let box = Box()
+        let submitted = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
+        let backend = NFKMLXDiffusionBackend(encode: { _, _, _ in
+            submitted.wait()
+            return NFKDiffusionContext(width: 8, height: 8)
+        }, denoise: { latent, _, _, _ in
+            box.job?.cancel()
+            ended.signal()
+            return latent
+        }, decode: { latent in
+            XCTFail("a cancelled run decoded")
+            return latent
+        })
+        let job = backend.submitInferenceJob(for: NFKInferenceRequest(inputs: [:], parameters: [NFKParameterSteps: 1]))
+        box.job = job
+        submitted.signal()
+        XCTAssertEqual(ended.wait(timeout: .now() + 30), .success)
+        // The run's own task has nothing left to signal, so the decode it must not reach is given time to start.
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertEqual(job.status, .cancelled)
+    }
+
     func testBackendReportsTheSuppliedIdentityAndReadiness() {
         let backend = NFKMLXDiffusionBackend(identifier: "upscaler", isReady: false,
                                              encode: { _, _, _ in NFKDiffusionContext(width: 1, height: 1) },

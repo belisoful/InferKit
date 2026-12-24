@@ -383,7 +383,8 @@ public final class NFKMLXWanS2VGenerator: NSObject {
     public func video(forPrompt prompt: String, negativePrompt: String? = nil, referenceImage: CGImage, audio: [Float],
                       poseFrames: [CGImage]? = nil, startsFromReference: Bool = false, segments: Int? = nil,
                       seed: UInt64 = 0) throws -> MLXArray {
-        let size = Self.clipSize(imageWidth: referenceImage.width, imageHeight: referenceImage.height, maximumArea: maximumArea)
+        try Self.verify(framesPerSegment: framesPerSegment, segments: segments)
+        let size = try Self.verifiedClipSize(imageWidth: referenceImage.width, imageHeight: referenceImage.height, maximumArea: maximumArea)
         let reference = try Self.preparedPicture(referenceImage, width: size.width, height: size.height)
         let pose = try poseFrames.map { frames in
             stacked(try frames.map { try Self.preparedPicture($0, width: size.width, height: size.height) })
@@ -403,6 +404,7 @@ public final class NFKMLXWanS2VGenerator: NSObject {
                   startsFromReference: Bool, segments: Int?, seed: UInt64, noise: ((Int) -> MLXArray)? = nil,
                   progress: ((Double) -> Void)? = nil) throws -> MLXArray {
         try NFKMLXRunLimits.verify(steps: steps)
+        try Self.verify(framesPerSegment: framesPerSegment, segments: segments)
         guard reference.dim(0) % 16 == 0, reference.dim(1) % 16 == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an S2V clip's sides are multiples of 16, not \(reference.shape)")
         }

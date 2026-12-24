@@ -21,8 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 				Prompts are inputs because they are conditioning content; scalar controls are
 				parameters. Values are the natural types: prompts are NSString, counts and scales
-				are NSNumber, an image or video input is a CVPixelBuffer, a texture, or an
-				NFKVideoAsset, and an audio input is an NFKAudioAsset.
+				are NSNumber, an image or video input is a CGImage, a CVPixelBuffer, a texture, or
+				an NFKVideoAsset, and an audio input is an NFKAudioAsset.
 */
 
 #pragma mark Input keys (conditioning and media)
@@ -31,9 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSString * const NFKInputPrompt;
 /*! The negative prompt, describing what to avoid (NSString). */
 extern NSString * const NFKInputNegativePrompt;
-/*! The source or reference image (CVPixelBuffer or texture). */
+/*! The source or reference image (CGImage, CVPixelBuffer, or texture). */
 extern NSString * const NFKInputImage;
-/*! The inpaint or region mask (CVPixelBuffer or texture). */
+/*! The inpaint or region mask (CGImage, CVPixelBuffer, or texture). */
 extern NSString * const NFKInputMask;
 /*! Further images beside NFKInputImage (NSArray of CGImage, CVPixelBuffer, or texture), for a question
 	over several frames. A vision backend attaches them in order after NFKInputImage. Introduced in
@@ -47,7 +47,7 @@ extern NSString * const NFKInputDocument;
 /*! Further documents beside NFKInputDocument (NSArray of NSURL or NSData). Introduced in InferKit 0.3.0. */
 extern NSString * const NFKInputDocuments;
 /*! A control map that conditions generation (a ControlNet input: edges, depth, pose, a scribble),
-	CVPixelBuffer or texture. Distinct from NFKInputImage (the base/source) and NFKInputMask. */
+	CGImage, CVPixelBuffer, or texture. Distinct from NFKInputImage (the base/source) and NFKInputMask. */
 extern NSString * const NFKInputControl;
 /*! The source clip (NFKVideoAsset). */
 extern NSString * const NFKInputVideo;
@@ -64,7 +64,8 @@ extern NSString * const NFKInputVoiceReference;
 /*! The text after the gap a fill-in-the-middle model writes into (NSString); NFKInputPrompt is the
 	text before it. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKInputSuffix;
-/*! The source audio (NFKAudioAsset, or NSData PCM / AVAudioPCMBuffer for in-memory samples). */
+/*! The source audio (NFKAudioAsset, or NSData holding an encoded audio file such as a WAV). A live
+	stream's unit also takes an AVAudioPCMBuffer. */
 extern NSString * const NFKInputAudio;
 /*! Further clips beside NFKInputAudio (NSArray of NFKAudioAsset or NSData), for a question over several
 	recordings. An audio backend attaches them in order after NFKInputAudio. Introduced in InferKit 0.4.0. */
@@ -294,9 +295,9 @@ extern NSString * const NFKReasoningEffortDeep;
 
 #pragma mark Output keys
 
-/*! The generated image (CVPixelBuffer or texture). */
+/*! The generated image (CGImage, CVPixelBuffer, or texture, as the backend produces it). */
 extern NSString * const NFKOutputImage;
-/*! Every image a request generated (NSArray of CVPixelBuffer or texture), present when there is more
+/*! Every image a request generated (NSArray of CGImage, CVPixelBuffer, or texture), present when there is more
 	than one; NFKOutputImage holds the first. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKOutputImages;
 /*! The generated clip (NFKVideoAsset). */
@@ -318,7 +319,8 @@ extern NSString * const NFKOutputServerToolResults;
 /*! The service's identifier for the reply (NSString), which a later request names under
 	NFKParameterPreviousResponseIdentifier to continue from it. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKOutputResponseIdentifier;
-/*! The generated audio (NFKAudioAsset, or NSData PCM / AVAudioPCMBuffer for in-memory samples). */
+/*! The generated audio (NFKAudioAsset). A streamed synthesis reports the NSData received so far in its
+	partial results, and a live stream's unit may hold an AVAudioPCMBuffer. */
 extern NSString * const NFKOutputAudio;
 /*! A generated alpha matte or mask (CVPixelBuffer, texture, or CGImage), separate from the image. */
 extern NSString * const NFKOutputMask;

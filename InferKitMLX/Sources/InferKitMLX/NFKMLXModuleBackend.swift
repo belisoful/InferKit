@@ -34,8 +34,8 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
     public typealias Forward = @Sendable (MLXArray) -> MLXArray
 
     /// A forward that also reads the request, for a model conditioned on more than the input image
-    /// (a style image under `NFKInputControl`, a per-request strength).
-    public typealias RequestForward = @Sendable (_ image: MLXArray, _ request: NFKInferenceRequest) -> MLXArray
+    /// (a style image under `NFKInputControl`, a per-request strength). An error it throws fails the run.
+    public typealias RequestForward = @Sendable (_ image: MLXArray, _ request: NFKInferenceRequest) throws -> MLXArray
 
     private let lifecycle: NFKMLXLifecycle<RequestForward>
     private let identifier: String
@@ -186,7 +186,7 @@ public final class NFKMLXModuleBackend: NSObject, NFKInferenceBackend {
         let source = try storedColor(of: value)
         let input = NFKMLXImageBridge.tensor(rgba: source.color, width: source.width, height: source.height,
                                              channels: 3)
-        let output = forward(input, request)
+        let output = try forward(input, request)
         eval(output)
         var result = try NFKMLXImageBridge.rgbaBytes(from: output)
         if carriesAlpha, let alpha = source.alpha, output.dim(-1) == 3 {

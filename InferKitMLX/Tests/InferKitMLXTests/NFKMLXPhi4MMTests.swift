@@ -578,13 +578,13 @@ final class NFKMLXPhi4MMTests: XCTestCase {
             NFKInferenceRequest(inputs: [NFKInputPrompt: "Weather in Paris?"],
                                 parameters: parameters.merging([NFKParameterTools: Self.weather]) { $1 })
         }
-        XCTAssertEqual(NFKMLXPhi4MMBackend.toolCallFormat(for: request([:])), .phi)
-        XCTAssertEqual(NFKMLXPhi4MMBackend.toolCallFormat(for: request([NFKMLXGenerationParameterKey.toolCallFormat: "hermes"])), .hermes)
-        XCTAssertNil(NFKMLXPhi4MMBackend.toolCallFormat(for: request([NFKMLXGenerationParameterKey.toolCallFormat: "none"])))
+        XCTAssertEqual(try NFKMLXPhi4MMBackend.toolCallFormat(for: request([:])), .phi)
+        XCTAssertEqual(try NFKMLXPhi4MMBackend.toolCallFormat(for: request([NFKMLXGenerationParameterKey.toolCallFormat: "hermes"])), .hermes)
+        XCTAssertNil(try NFKMLXPhi4MMBackend.toolCallFormat(for: request([NFKMLXGenerationParameterKey.toolCallFormat: "none"])))
 
         let reply = #"<|tool_call|>[{"name": "get_weather", "arguments": {"city": "Paris"}}]<|/tool_call|>"#
         var outputs = NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request([:]),
-                                                format: NFKMLXPhi4MMBackend.toolCallFormat(for: request([:])),
+                                                format: try NFKMLXPhi4MMBackend.toolCallFormat(for: request([:])),
                                                 source: NFKMLXPhi4MM.modelName)
         outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: 20, limit: 256, outputs: outputs)
         let calls = try XCTUnwrap(outputs[NFKOutputToolCalls] as? [[String: Any]])

@@ -245,6 +245,50 @@ final class NFKMLXCatalogImageVideoTests: XCTestCase {
         }
     }
 
+    func testTheConditionedVideoModelsDeclareTheirBackendsKeys() {
+        for variant in NFKMLXWanFunVariant.allCases {
+            assertPorts(variant.modelName, inputs: NFKMLXWanFunGenerator.backendInputKeys(variant),
+                        parameters: NFKMLXWanFunGenerator.backendParameterKeys, outputs: [NFKOutputVideo])
+        }
+        for name in [NFKMLXWanAnimateGenerator.modelName, NFKMLXWanAnimateGenerator.distilledModelName] {
+            assertPorts(name, inputs: NFKMLXWanAnimateGenerator.backendInputKeys,
+                        parameters: NFKMLXWanAnimateGenerator.backendParameterKeys, outputs: [NFKOutputVideo])
+        }
+        for name in NFKMLXSkyReelsV2Generator.releases.map(\.name) {
+            assertPorts(name, inputs: NFKMLXSkyReelsV2Generator.backendInputKeys,
+                        parameters: NFKMLXSkyReelsV2Generator.backendParameterKeys, outputs: [NFKOutputVideo])
+        }
+        let models: [(name: String, inputs: Set<String>, parameters: Set<String>)] = [
+            (NFKMLXWanS2VGenerator.modelName, NFKMLXWanS2VGenerator.backendInputKeys,
+             NFKMLXWanS2VGenerator.backendParameterKeys),
+            (NFKMLXWanDancerGenerator.modelName, NFKMLXWanDancerGenerator.backendInputKeys,
+             NFKMLXWanDancerGenerator.backendParameterKeys),
+            (NFKMLXSelfForcingGenerator.modelName, NFKMLXSelfForcingGenerator.backendInputKeys,
+             NFKMLXSelfForcingGenerator.backendParameterKeys),
+            (NFKMLXKreaRealtimeGenerator.modelName, NFKMLXKreaRealtimeGenerator.backendInputKeys,
+             NFKMLXKreaRealtimeGenerator.backendParameterKeys),
+            (NFKMLXSkyReelsV3ReferenceGenerator.modelName, NFKMLXSkyReelsV3ReferenceGenerator.backendInputKeys,
+             NFKMLXSkyReelsV3ReferenceGenerator.backendParameterKeys),
+            (NFKMLXSkyReelsV3ExtensionGenerator.modelName, NFKMLXSkyReelsV3ExtensionGenerator.backendInputKeys,
+             NFKMLXSkyReelsV3ExtensionGenerator.backendParameterKeys),
+            (NFKMLXSkyReelsV3AvatarGenerator.modelName, NFKMLXSkyReelsV3AvatarGenerator.backendInputKeys,
+             NFKMLXSkyReelsV3AvatarGenerator.backendParameterKeys),
+        ]
+        for model in models {
+            assertPorts(model.name, inputs: model.inputs, parameters: model.parameters, outputs: [NFKOutputVideo])
+        }
+    }
+
+    func testTheUnifiedImageModelsDeclareTheirBackendsKeys() {
+        for name in [NFKMLXFlux3.modelName, NFKMLXFlux3.baseModelName] {
+            assertPorts(name, inputs: NFKMLXFlux3.backendInputKeys,
+                        parameters: NFKMLXFlux3.backendParameterKeys.union([NFKParameterAdapterStrengths]),
+                        outputs: [NFKOutputImage])
+        }
+        assertPorts(NFKMLXBagel.modelName, inputs: NFKMLXBagel.backendInputKeys,
+                    parameters: NFKMLXBagel.backendParameterKeys, outputs: [NFKOutputText, NFKOutputImage])
+    }
+
     func testEachControlNetNamesTheBaseReleaseItSteers() throws {
         let controlNets: [(name: String, repository: String, base: String, components: [NFKMLXReleaseComponent])] = [
             (NFKMLXFluxControlNetGenerator.modelName, NFKMLXFluxControlNetGenerator.controlNetReleaseRepo,

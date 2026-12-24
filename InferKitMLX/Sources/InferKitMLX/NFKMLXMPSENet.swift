@@ -423,6 +423,10 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let config = holder.config
         let enhanced = Self.enhanceClip(samples, sampleRate: sampleRate, net: holder.net, config: config)
@@ -438,11 +442,15 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
 
     /// `inference.py`'s path for one clip: resample to the model's rate, scale to unit RMS, ``enhance(_:net:config:)``,
     /// and undo the scale.
+    ///
+    /// @discussion The scale of a clip with no energy is infinite, and an infinite scale turns every sample
+    /// into not-a-number. Such a clip is silence and returns as silence.
     static func enhanceClip(_ samples: [Float], sampleRate: Int, net: NFKMLXMPSENet,
                             config: NFKMLXMPSENetConfiguration) -> MLXArray {
         let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: config.sampleRate)
         let energy = matched.reduce(Float(0)) { $0 + $1 * $1 }
         let scale = (Float(matched.count) / max(energy, .leastNormalMagnitude)).squareRoot()
+        guard scale.isFinite else { return MLXArray.zeros([1, matched.count]) }
         let enhanced = enhance(matched.map { $0 * scale }, net: net, config: config) / scale
         // The transform extends a clip shorter than half a window with zeros; the clip's own samples return.
         return enhanced[0..., 0 ..< min(enhanced.dim(1), matched.count)]
@@ -462,12 +470,7 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do { job.finish(with: try self.runInference(for: request)) }
-            catch { job.finish(withError: error as NSError) }
-        }
-        return job
+        return NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

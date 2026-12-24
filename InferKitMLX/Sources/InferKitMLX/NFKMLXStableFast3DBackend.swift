@@ -21,7 +21,8 @@ public final class NFKMLXStableFast3DParameterKey: NSObject {
     /// The density the surface is drawn at (NSNumber, default 10).
     @objc public static let threshold = NFKMLXTripoSRParameterKey.threshold
     /// The share of the image's side the object is scaled to fill when the image carries alpha (NSNumber in
-    /// 0...1, default 0.85). An image without alpha is used as it is.
+    /// 0.05...1, default 0.85). An image without alpha is used as it is. A value outside the range is refused,
+    /// and so is one below the default that frames the object in a square past 8192 pixels a side.
     @objc public static let foregroundRatio = NFKMLXTripoSRParameterKey.foregroundRatio
     /// The texture files' image type, `NFKMeshTextureMIMETypePNG` (default) or `NFKMeshTextureMIMETypeJPEG`
     /// (NSString), which the release writes.
@@ -123,11 +124,20 @@ public final class NFKMLXStableFast3DBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
         let options = try Self.options(from: request)
         let image = try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: CGColorSpaceCreateDeviceRGB())
+        if options.referenceArithmetic {
+            try NFKMLXStableFast3D.verifyFraming(rgba: image.bytes, width: image.width, height: image.height,
+                                                 foregroundRatio: options.foregroundRatio)
+        }
         let reconstruction = options.referenceArithmetic
             ? try holder.referenceNetwork().reconstruct(rgba: image.bytes, width: image.width, height: image.height, grid: holder.grid,
                                                         net: holder.net, options: options)
@@ -146,23 +156,25 @@ public final class NFKMLXStableFast3DBackend: NSObject, NFKInferenceBackend {
 
     static func options(from request: NFKInferenceRequest) throws -> NFKMLXStableFast3DOptions {
         var options = NFKMLXStableFast3DOptions.default
-        func number(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
-        if let value = number(NFKMLXStableFast3DParameterKey.textureResolution) {
+        func number(_ key: String, in range: ClosedRange<Double>? = nil) throws -> NSNumber? {
+            try NFKObject3DParameters.number(key, of: request, in: range)
+        }
+        if let value = try number(NFKMLXStableFast3DParameterKey.textureResolution) {
             options.textureResolution = min(8192, max(16, value.intValue))
         }
-        if let value = number(NFKMLXStableFast3DParameterKey.threshold) { options.threshold = value.floatValue }
-        if let value = number(NFKMLXStableFast3DParameterKey.foregroundRatio) {
-            options.foregroundRatio = min(1, max(0.05, value.doubleValue))
+        if let value = try number(NFKMLXStableFast3DParameterKey.threshold) { options.threshold = value.floatValue }
+        if let value = try number(NFKMLXStableFast3DParameterKey.foregroundRatio, in: NFKObject3DFraming.ratios) {
+            options.foregroundRatio = value.doubleValue
         }
-        if let value = request.parameter(forKey: NFKMLXStableFast3DParameterKey.textureFormat) as? String {
-            guard value == NFKMeshTextureMIMETypePNG || value == NFKMeshTextureMIMETypeJPEG else {
+        if let value = request.parameter(forKey: NFKMLXStableFast3DParameterKey.textureFormat) {
+            guard let format = value as? String, format == NFKMeshTextureMIMETypePNG || format == NFKMeshTextureMIMETypeJPEG else {
                 throw NFKMLXError.unsupportedConfiguration("a texture is written as \(NFKMeshTextureMIMETypePNG) or \(NFKMeshTextureMIMETypeJPEG), not \(value)")
             }
-            options.textureFormat = value
+            options.textureFormat = format
         }
-        if let value = number(NFKMLXStableFast3DParameterKey.estimateIllumination) { options.estimateIllumination = value.boolValue }
-        if let value = number(NFKMLXStableFast3DParameterKey.referenceArithmetic) { options.referenceArithmetic = value.boolValue }
-        if let value = number(NFKParameterSeed) { options.seed = value.uint64Value }
+        if let value = try number(NFKMLXStableFast3DParameterKey.estimateIllumination) { options.estimateIllumination = value.boolValue }
+        if let value = try number(NFKMLXStableFast3DParameterKey.referenceArithmetic) { options.referenceArithmetic = value.boolValue }
+        if let value = try number(NFKParameterSeed) { options.seed = value.uint64Value }
         return options
     }
 }
@@ -174,6 +186,7 @@ extension NFKMLXStableFast3DNet {
     /// the material estimate, and the mesh (`NFKMLXStableFast3DGeometry.mesh(sceneCode:net:grid:roughness:metallic:options:)`).
     public func reconstruct(rgba: [UInt8], width: Int, height: Int, grid: NFKMLXTetrahedralGrid,
                             options: NFKMLXStableFast3DOptions) throws -> NFKMLXStableFast3DReconstruction {
+        try NFKMLXStableFast3D.verifyFraming(rgba: rgba, width: width, height: height, foregroundRatio: options.foregroundRatio)
         let (color, mask) = NFKMLXStableFast3D.conditioning(rgba: rgba, width: width, height: height, side: configuration.imageSize,
                                                              foregroundRatio: options.foregroundRatio,
                                                              background: configuration.background)
@@ -465,22 +478,11 @@ public final class NFKMLXStableFast3D: NSObject {
     /// are the float64 values truncated toward zero. An image whose alpha is everywhere opaque is returned
     /// as it is, and `prepare_image` stretches it to the square.
     static func frame(rgba: [UInt8], width: Int, height: Int, foregroundRatio: Double) -> (pixels: [UInt8], width: Int, height: Int) {
-        var minY = height, maxY = -1, minX = width, maxX = -1
-        var opaque = true
-        for y in 0 ..< height {
-            for x in 0 ..< width {
-                let alpha = rgba[(y * width + x) * 4 + 3]
-                if alpha < 255 { opaque = false }
-                if alpha > 0 {
-                    minY = min(minY, y); maxY = max(maxY, y); minX = min(minX, x); maxX = max(maxX, x)
-                }
-            }
-        }
-        if opaque || maxY < minY {
+        guard let box = alphaBox(rgba: rgba, width: width, height: height) else {
             return (rgba, width, height)
         }
-        let boxHeight = Double(maxY - minY), boxWidth = Double(maxX - minX)
-        let centerY = Double(minY + maxY) / 2, centerX = Double(minX + maxX) / 2
+        let boxHeight = Double(box.maxY - box.minY), boxWidth = Double(box.maxX - box.minX)
+        let centerY = Double(box.minY + box.maxY) / 2, centerX = Double(box.minX + box.maxX) / 2
         let scale = max(boxHeight, boxWidth) / foregroundRatio
         let top = Int(centerY - scale / 2), left = Int(centerX - scale / 2)
         let side = max(1, Int(scale))
@@ -496,6 +498,30 @@ public final class NFKMLXStableFast3D: NSObject {
             }
         }
         return (out, side, side)
+    }
+
+    /// The first and last row and column of the pixels with alpha, or nil for an image ``frame(rgba:width:height:foregroundRatio:)``
+    /// returns as it is: one whose alpha is everywhere opaque, or everywhere zero.
+    private static func alphaBox(rgba: [UInt8], width: Int, height: Int) -> (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
+        var minY = height, maxY = -1, minX = width, maxX = -1
+        var opaque = true
+        for y in 0 ..< height {
+            for x in 0 ..< width {
+                let alpha = rgba[(y * width + x) * 4 + 3]
+                if alpha < 255 { opaque = false }
+                if alpha > 0 {
+                    minY = min(minY, y); maxY = max(maxY, y); minX = min(minX, x); maxX = max(maxX, x)
+                }
+            }
+        }
+        return opaque || maxY < minY ? nil : (minX, minY, maxX, maxY)
+    }
+
+    /// Refuses a ratio ``NFKObject3DFraming`` does not take for the image's object.
+    static func verifyFraming(rgba: [UInt8], width: Int, height: Int, foregroundRatio: Double) throws {
+        let box = alphaBox(rgba: rgba, width: width, height: height)
+        let objectSide = box.map { max($0.maxY - $0.minY, $0.maxX - $0.minX) } ?? 0
+        try NFKObject3DFraming.verify(ratio: foregroundRatio, objectSide: objectSide)
     }
 
     /// Pillow's `Image.resize` of an RGBA image with its default filter, bicubic: the image converted to

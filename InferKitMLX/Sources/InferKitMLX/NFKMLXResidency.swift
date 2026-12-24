@@ -356,7 +356,7 @@ final class NFKMLXStagedModel: @unchecked Sendable {
         exclusively {
             if isResident && !resident {
                 stages.forEach { $0() }
-                NFKMLXGPU.clearCache()
+                NFKMLXGPU.releaseCachedMemory()
             }
             isResident = resident
         }
@@ -371,7 +371,7 @@ final class NFKMLXStagedModel: @unchecked Sendable {
             let keep = isResident
             let result = try { try body(stage.acquire(keep: keep)) }()
             if !keep {
-                NFKMLXGPU.clearCache()
+                NFKMLXGPU.releaseCachedMemory()
             }
             try NFKMLXRunScope.verify()
             return result

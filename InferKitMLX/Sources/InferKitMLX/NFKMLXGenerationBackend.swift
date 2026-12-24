@@ -19,10 +19,10 @@ import MLX
 /// @discussion The closure reads the request, runs the model, and returns the result, or nil when the job
 /// was cancelled. A cancelled run ends at the denoising step or the stage it is in, and frees the backend for
 /// the next. A request whose number no run can take, such as a step count of 0, fails with
-/// `kNFKError_InferenceUnsupported` before it starts. Runs are serialized, so a closure may adjust its model's
-/// settings for one request and restore them afterward. ``runInference(for:)`` waits for the job
-/// ``submitInferenceJob(for:)`` starts. Objective-C reaches every instance through the model factories that
-/// return one.
+/// `kNFKError_InferenceUnsupported` before it starts. Runs are serialized in the order they are submitted, so
+/// a closure may adjust its model's settings for one request and restore them afterward.
+/// ``runInference(for:)`` waits for the job ``submitInferenceJob(for:)`` starts. Objective-C reaches every
+/// instance through the model factories that return one.
 ///
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXGenerationBackend)
@@ -39,7 +39,9 @@ public final class NFKMLXGenerationBackend: NSObject, NFKInferenceBackend {
     private let ready: () -> Bool
     private let lifecycle: NFKMLXLifecycle<Run>
     private let information: [String: Any]?
-    private let runLock = NSLock()
+    // A run waits on tasks AVFoundation's asynchronous reads start (`NFKMLXVideoFile.blocking`), so it stays off
+    // Swift's cooperative pool: queued runs would park the threads those tasks need, and none would finish.
+    private let runs = DispatchQueue(label: "NFKMLXGenerationBackend", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     /// Builds a backend that runs `run` for each request.
     ///
@@ -139,17 +141,14 @@ public final class NFKMLXGenerationBackend: NSObject, NFKInferenceBackend {
             return job
         }
         let lifecycle = self.lifecycle
-        let runLock = self.runLock
-        Task.detached(priority: .userInitiated) {
-            runLock.withLock {
-                if job.status == .cancelled { return }
-                do {
-                    if let result = try NFKMLXRunScope.running(job, { try lifecycle.withState { try $0(request, job) } }) {
-                        job.finish(with: result)
-                    }
-                } catch {
-                    job.finish(withError: error as NSError)
+        runs.async {
+            if job.status == .cancelled { return }
+            do {
+                if let result = try NFKMLXRunScope.running(job, { try lifecycle.withState { try $0(request, job) } }) {
+                    job.finish(with: result)
                 }
+            } catch {
+                job.finish(withError: error as NSError)
             }
         }
         return job

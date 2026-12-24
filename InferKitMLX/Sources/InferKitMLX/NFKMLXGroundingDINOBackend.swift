@@ -175,6 +175,22 @@ enum NFKMLXGroundingDINOImageProcessing {
         return (Int((raw ?? Double(size)) * Double(width) / Double(height)), size)
     }
 
+    /// The image's 8-bit RGB bytes. A transparent pixel keeps its stored color, as `convert("RGB")` keeps it.
+    static func rgbBytes(from value: Any) throws -> (bytes: [UInt8], width: Int, height: Int) {
+        try NFKMLXImageBridge.rgbBytes(from: value, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }
+
+    /// Refuses an image so narrow that its shorter side rounds to nothing once its longer side is `longest`.
+    static func verifyShape(width: Int, height: Int, longest: Int = 1333) throws {
+        let target = resizedSize(width: width, height: height, longest: longest)
+        guard target.width > 0, target.height > 0 else {
+            let minimum = max(width, height) / (2 * longest) + 1
+            throw NFKMLXError.unsupportedConfiguration(
+                "Grounding DINO fits an image's longer side to \(longest) pixels, so the shorter side of a \(width) × "
+                    + "\(height) image must be at least \(minimum) pixels")
+        }
+    }
+
     /// The normalized pixels `[1, H, W, 3]` of an RGB byte image.
     static func pixels(rgb: [UInt8], width: Int, height: Int) -> MLXArray {
         let target = resizedSize(width: width, height: height)
@@ -348,9 +364,10 @@ public final class NFKMLXGroundingDINO: NSObject {
                                 outputKeys: [NFKOutputDetections]) { [self] request, job in
             let phrases = try Self.phrases(request)
             guard let value = request.input(forKey: NFKInputImage) else { throw NFKMLXError.unsupportedInput }
-            let rgb = try NFKMLXImageBridge.rgbBytes(from: value, colorSpace: CGColorSpaceCreateDeviceRGB())
-            let threshold = NFKMLXGenerationBackend.number(request, NFKMLXGroundingDINOParameterKey.boxThreshold)?
-                .floatValue ?? 0.3
+            let rgb = try NFKMLXGroundingDINOImageProcessing.rgbBytes(from: value)
+            try NFKMLXGroundingDINOImageProcessing.verifyShape(width: rgb.width, height: rgb.height)
+            let threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXGroundingDINOParameterKey.boxThreshold, default: 0.3)
             job.reportProgress(0)
             let found = detect(pixels: NFKMLXGroundingDINOImageProcessing.pixels(rgb: rgb.bytes, width: rgb.width,
                                                                                   height: rgb.height),

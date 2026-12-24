@@ -416,7 +416,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   resizes with PIL's own filter (`NFKMLXPILResample`, the one `preprocessor_config.json` names:
   bilinear, or bicubic at a = −0.5) and scales to `[-1, 1]` (mean 0.5, std 0.5, the reference
   `ViTImageProcessor`); its pixels equal the reference's exactly (max abs difference 0.0 on every
-  release). The tokenizer is the release's: RoBERTa byte-level BPE from `vocab.json` + `merges.txt`
+  release). A transparent pixel keeps its stored color, as `convert("RGB")` keeps it; Sa2VA's image read
+  does the same. The tokenizer is the release's: RoBERTa byte-level BPE from `vocab.json` + `merges.txt`
   (the five specials declared so they decode to their literals), or, for the small releases, XLM-R's
   SentencePiece model with fairseq's id offset. Generation is greedy through a
   `NFKMLXSeq2SeqDecodable` wrapper whose `encodeSource` returns the ViT memory. Start and end tokens
@@ -1000,9 +1001,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   first. And the role and end markers are `rstrip` in the tokenizer, so whitespace after one is absorbed
   (the renderer strips it before encoding). Pictures embed one by one (the reference's padded crops are
   discarded, so batching them changes nothing); clips encode as one batch. `NFKParameterTemperature`,
-  `NFKParameterTopP`, and `NFKParameterSeed` sample through `NFKMLXLanguageNet.sample`; the default is
+  `NFKParameterTopP`, `NFKParameterTopK`, and `NFKParameterSeed` sample through `NFKMLXLanguageNet.sample`; the default is
   greedy, as the release's `generation_config.json` sets no sampling. The job form reports the partial
-  answer and stops at cancellation. The adapter choice is state on the shared decoder, so the model
+  answer, without a character whose bytes are still arriving and without the text of a tool call, and stops at
+  cancellation. The adapter choice is state on the shared decoder, so the model
   serializes requests. Measured on a multi-turn chat with a system turn, two pictures, and the 45 s and
   3.5 s clips: prompt ids exact, logits 0.9999999999964129, the clips' vision-head projections 0.9999999999966644 and 0.9999999999968732, the
   answer exact through the model and through the backend's message, image, and audio keys

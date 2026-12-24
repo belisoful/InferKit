@@ -57,6 +57,45 @@ final class NFKMLXCMGANTests: XCTestCase {
         XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 70 * 16_000, cutLength: cut), 5)
     }
 
+    // No count above 100 divides 100, so a clip past 26 min 40 s takes the fewest segments within the cut.
+    // They cover the clip, and each holds whole hops.
+    func testAClipOfMoreThanAHundredCutsHasASegmentCount() {
+        let cut = NFKMLXCMGANBackend.referenceCutLength
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 100 * cut, cutLength: cut), 100)
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 100 * cut + 100, cutLength: cut), 101)
+        for minutes in [27, 30, 60, 600] {
+            let padded = minutes * 60 * 16_000
+            let count = NFKMLXCMGANBackend.segmentCount(paddedLength: padded, cutLength: cut)
+            let length = NFKMLXCMGANBackend.segmentLength(paddedLength: padded, count: count, hopSize: 100)
+            XCTAssertEqual(count, (padded + cut - 1) / cut, "\(minutes) minutes")
+            XCTAssertGreaterThanOrEqual(count * length, padded, "\(minutes) minutes")
+            XCTAssertLessThanOrEqual(length, cut, "\(minutes) minutes")
+            XCTAssertEqual(length % 100, 0, "\(minutes) minutes")
+        }
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentLength(paddedLength: 480_000, count: 2, hopSize: 100), 240_000)
+    }
+
+    func testASegmentPastTheClipsEndContinuesWithItsFirstSamples() {
+        let clip: [Float] = [1, 2, 3, 4, 5]
+        XCTAssertEqual(NFKMLXCMGANBackend.segment(0, of: clip, length: 3), [1, 2, 3])
+        XCTAssertEqual(NFKMLXCMGANBackend.segment(1, of: clip, length: 3), [4, 5, 1])
+    }
+
+    func testAClipOfMoreThanAHundredCutsComesBackAtItsOwnLength() throws {
+        try requireMLXRuntime()
+        var configuration = NFKMLXCMGANConfiguration()
+        configuration.channels = 4
+        configuration.heads = 2
+        configuration.blockCount = 1
+        let net = NFKMLXCMGAN.makeNet(configuration)
+        let clip = (0 ..< 20_250).map { 0.3 * sinf(Float($0) * 0.05) }
+        XCTAssertEqual(NFKMLXCMGANBackend.segmentCount(paddedLength: 20_300, cutLength: 200), 102)
+        let enhanced = NFKMLXCMGANBackend.enhance(clip, net: net, cutLength: 200)
+        eval(enhanced)
+        XCTAssertEqual(enhanced.shape, [1, 20_250])
+        XCTAssertTrue(enhanced.asArray(Float.self).allSatisfy(\.isFinite))
+    }
+
     // A silent clip has no energy to scale to unit RMS; it keeps a scale of 1 and stays finite.
     func testASilentClipPreparesFinite() {
         let prepared = NFKMLXCMGANBackend.prepared([Float](repeating: 0, count: 1000), configuration: NFKMLXCMGANConfiguration())

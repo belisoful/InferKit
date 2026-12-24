@@ -332,7 +332,7 @@ public final class NFKMLXPhi4MMModel: @unchecked Sendable {
         var hidden = NFKMLXPhi4MM.fusedHidden(decoder: decoder, inputIds: fresh, features: features, cache: promptCache.cache)
         promptCache.record(Array(key[start...]))
         var produced = [Int]()
-        for step in 0 ..< bounded.maxTokens {
+        for step in 0 ..< max(bounded.maxTokens, 0) {
             let logits = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
             let next = NFKMLXLanguageNet.sample(logits, options: bounded)
             if stops.contains(next) || NFKMLXErrorScope.hasFailed { break }
@@ -437,7 +437,7 @@ final class NFKPhi4MMCancelFlag: @unchecked Sendable {
 /// @discussion Inputs:
 /// - `NFKInputMessages` → a conversation through the release's chat template (`system`, `user`, and
 ///   `assistant` turns; a system message's `tools` string rides in the template's tool block);
-///   otherwise `NFKInputPrompt` → one user turn.
+///   a lone `NFKInputPrompt` → one user turn in the release's chat format.
 /// - `NFKInputImage`, then each of `NFKInputImages` → the pictures, in order.
 /// - `NFKInputAudio`, then each of `NFKInputAudios` → the clips (an `NFKAudioAsset` or WAV bytes), in
 ///   order, each at its own sample rate.
@@ -454,7 +454,7 @@ final class NFKPhi4MMCancelFlag: @unchecked Sendable {
 /// - The calls are read in ``NFKMLXToolCallFormat/phi``, or in the format
 ///   `NFKMLXGenerationParameterKey.toolCallFormat` names; `"none"` reads none.
 ///
-/// `NFKParameterTemperature`, `NFKParameterTopP`, `NFKParameterMaxTokens`, and `NFKParameterSeed` set
+/// `NFKParameterTemperature`, `NFKParameterTopP`, `NFKParameterTopK`, `NFKParameterMaxTokens`, and `NFKParameterSeed` set
 /// the sampling; the default is greedy, as the release's generation config is. A run stops at the turn
 /// end and at the ids the release's generation config lists. The job form reports the partial answer as
 /// it grows and stops at cancellation.
@@ -504,7 +504,8 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         }
     }
     @objc public var supportedParameterKeys: Set<String> {
-        [NFKParameterTemperature, NFKParameterTopP, NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey,
+        [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
+         NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache,
          NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
     }
 
@@ -517,7 +518,7 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try run(request, onToken: nil)
+        try NFKMLXErrorScope.run { try run(request, onToken: nil) }
     }
 
     @objc(submitInferenceJobForRequest:)
@@ -525,14 +526,17 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         let job = NFKInferenceJob()
         let flag = NFKPhi4MMCancelFlag()
         job.cancellationHandler = { flag.cancel() }
-        let maximum = max(Self.options(from: request).maxTokens, 1)
+        let callMarkers = NFKMLXToolCalling.templateTools(for: request) != nil
+            ? (try? Self.toolCallFormat(for: request))?.markers ?? [] : []
+        let maximum = max((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue ?? 256, 1)
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let result = try run(request) { produced in
-                    let partial = NFKInferenceResult(outputs: [NFKOutputText: self.model.decode(produced)])
+                let result = try NFKMLXErrorScope.run { try run(request) { produced in
+                    let partial = NFKInferenceResult(outputs: NFKMLXPartialReply.outputs(
+                        self.model.decode(produced), format: nil, opensChain: false, callMarkers: callMarkers))
                     job.reportProgress(min(Double(produced.count) / Double(maximum), 0.99), partialResult: partial)
                     return !flag.isCancelled
-                }
+                } }
                 if !flag.isCancelled { job.finish(with: result) }
             } catch {
                 job.finish(withError: error as NSError)
@@ -566,7 +570,7 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
 
     private static func conversation(of request: NFKInferenceRequest, images: [NFKMLXPhi4MMImageInput],
                                      audios: [NFKMLXPhi4MMAudioInput]) throws -> [[String: Any]] {
-        if let conversation = request.messages, !conversation.isEmpty {
+        if let conversation = try NFKMLXMessageContent.messages(of: request), !conversation.isEmpty {
             return conversation
         }
         if let prompt = request.prompt, !prompt.isEmpty {
@@ -584,16 +588,17 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
     /// The syntax a request's calls are read in: the one `NFKMLXGenerationParameterKey.toolCallFormat`
     /// names, none for `"none"`, and otherwise ``NFKMLXToolCallFormat/phi``, since the release's template
     /// renders no call to detect one from.
-    static func toolCallFormat(for request: NFKInferenceRequest) -> NFKMLXToolCallFormat? {
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
-           let named = NFKMLXToolCallFormat.named(value) {
+    static func toolCallFormat(for request: NFKInferenceRequest) throws -> NFKMLXToolCallFormat? {
+        if let named = try NFKMLXToolCallFormat.requested(in: request) {
             return named
         }
         return .phi
     }
 
     private func run(_ request: NFKInferenceRequest, onToken: (([Int]) -> Bool)?) throws -> NFKInferenceResult {
-        let options = Self.options(from: request)
+        let options = try Self.options(from: request)
+        try NFKMLXContextRoom.requireLimit(options.maxTokens, source: identifier)
+        let format = try Self.toolCallFormat(for: request)
         let (messages, images, audios) = try inputs(for: request)
 
         var produced = [Int]()
@@ -624,7 +629,7 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         }
         failed = false
         var outputs = NFKMLXToolCalling.outputs(answer: model.decode(answer.ids), reasoning: "", request: request,
-                                                format: Self.toolCallFormat(for: request), source: identifier)
+                                                format: format, source: identifier)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: answer.promptTokens, cachedTokens: answer.cached,
                                                       outputTokens: answer.ids.count, reasoningTokens: nil)
         outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: answer.ids.count, limit: answer.limit,
@@ -632,10 +637,11 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         return NFKInferenceResult(outputs: outputs)
     }
 
-    private static func options(from request: NFKInferenceRequest) -> NFKMLXGenerationOptions {
+    private static func options(from request: NFKInferenceRequest) throws -> NFKMLXGenerationOptions {
         var options = NFKMLXGenerationOptions()
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber { options.temperature = value.floatValue }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber { options.topP = value.floatValue }
+        if let value = try NFKMLXStepSampling.topP(from: request) { options.topP = value }
+        if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber { options.topK = value.intValue }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber { options.maxTokens = value.intValue }
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber { options.seed = value.uint64Value }
         return options

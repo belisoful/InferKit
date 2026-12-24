@@ -90,7 +90,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   module first shipped with — a ratified behavior change, so do not "restore" the older value.
   `NFKMLXYOLOBackend` reads `NFKInputImage` → `NSArray<NFKDetection *>` under `NFKOutputDetections`;
   boxes are normalized 0…1, origin top-left.
-  The `+backendWith…labels:` factory attaches class names. `+register` under `yolo`.
+  The `+backendWith…labels:` factory attaches class names, and nil labels take the COCO names ("The request
+  image", class names). `+register` under `yolo`.
   `remapReferenceKey` maps the reference's `model.N` module list onto named stages and the head
   branches' positional Sequential (`cv2.i.0/1/2` → `conv1`/`conv2`/`out`). Reference parity
   against ultralytics' own YOLOv8n on the released `yolov8n.pt` over the full pre-suppression tensor
@@ -654,8 +655,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
 ## Thresholds a request sets
 
 `NFKMLXDetectionParameterKey` (2026-10-27) carries the two detection thresholds, read per request through
-`NFKMLXDetectionParameterKey.threshold(_:_:default:)` in the form `NFKMLXSAM3ParameterKey` set: a number or
-the model's own default, with no range check.
+`NFKMLXDetectionParameterKey.finiteThreshold(_:_:default:)`: a finite number or the model's own default, with
+no range check. A NaN, an infinity, or a value that is no number is refused with the key's name, since a
+comparison with NaN would return every candidate or none. SAM 3's thresholds and Grounding DINO's
+`boxThreshold` read through it too.
 - `confidenceThreshold`: YOLOv8 (its configuration's 0.25), the YOLO generations (0.25), RT-DETR and
   RT-DETRv2 (0.3), RF-DETR and its segmentation (0.3), the Table Transformer
   (`NFKMLXTableTransformer.confidenceThreshold`, 0.6), and RetinaFace (0.8).
@@ -691,7 +694,9 @@ What each backend here makes of a request's image, read against its reference on
   - RT-DETR → `NFKMLXRTDetrNet.pixelValues`: bilinear, antialiased, to the square input, not normalized
     (`RTDetrImageProcessor`, `resample` 2, `do_normalize` false, `do_pad` false).
   - Table Transformer → `NFKMLXTableTransformerProcessor.pixelValues`: bilinear, antialiased, to the
-    release's aspect-preserving size, then ImageNet statistics (`DetrImageProcessor`).
+    release's aspect-preserving size, then ImageNet statistics (`DetrImageProcessor`). An image so narrow
+    that its shorter side resizes to no pixel is refused with the fewest pixels it takes, and so is
+    Grounding DINO's (`verifyShape`, past 2666:1).
   - Both use `NFKMLXResample.resizeAntialiased`, which equals the processor's 8-bit resize within its
     rounding (one level a pass). The 2-tap `resizeBilinear` they used before reads two source pixels an
     axis at any scale and aliases a reduction.
@@ -709,6 +714,13 @@ What each backend here makes of a request's image, read against its reference on
   (`box_to_center_and_scale`, `padding_factor` 1.25, in transformers' ViTPose processor; mmpose's
   `GetBBoxCenterScale` for SimpleBaseline), warped to 192 × 256. The backends resize the whole image, so
   the caller supplies that crop. The catalog's image port states the shape.
+- **Class names of an 80-class head.** YOLOv8, the YOLO generations, and RT-DETR and RT-DETRv2 number COCO's
+  classes `0...79`. A backend given nil labels names them from `NFKMLXRFDetr.contiguousCOCOLabels`, which is
+  `cocoLabels` without its `"N/A"` entries, and any other class count stays unnamed
+  (`contiguousLabels(_:classCount:)`). The order was read from the releases on 2026-12-23: the `names` of the
+  YOLOv8, v9, v10, 11, 12, and 26 checkpoints equal the table, and the `id2label` of the four RT-DETRv2
+  releases has its order with six older spellings (`motorbike`, `aeroplane`, `sofa`, `pottedplant`,
+  `diningtable`, `tvmonitor`). A network fine-tuned to 80 classes of its own needs its labels passed.
 - **RF-DETR class ids.** `classIndex` is the class id the release's `id2label` defines. Every COCO
   release has 91 ids: the 80 classes at their COCO category ids, 1 to 90, and `"N/A"` at 0 and the ten
   unused ids. `NFKMLXRFDetr.cocoLabels` is that table, read from the `Roboflow/rf-detr-nano` and
@@ -720,7 +732,8 @@ What each backend here makes of a request's image, read against its reference on
   `return_binary_maps`, which is the `rfdetr` package's output:
   - Each object's mask logits (a quarter of the input a side) resize to the image's size by
     `F.interpolate(mode="bilinear", align_corners=False)`, which is `resizeBilinear`.
-  - A pixel belongs to the object where the resized logit exceeds 0.
+  - A pixel belongs to the object where the resized logit exceeds 0. The masks are lifted one object at
+    a time, so a large image never holds every lifted mask at once.
   - An object whose mask holds no pixel is not returned, so `NFKOutputDetections` can be shorter than
     the detector's own list.
   - `NFKMLXRFDetrSegmentationOutputKey.objectMasks` holds one 8-bit gray `CGImage` per detection, in

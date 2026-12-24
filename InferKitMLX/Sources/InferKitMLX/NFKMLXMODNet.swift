@@ -403,6 +403,7 @@ public final class NFKMLXMODNet: NSObject {
         let holder = NFKMODNetHolder(net)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         return NFKMLXMattingBackend(identifier: modelName, configuration: configuration) { plate, _ in
             holder.net.matte(plate)
         }

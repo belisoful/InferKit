@@ -207,16 +207,10 @@ public enum NFKMLXSa2VAProcessor {
         return (source.width, source.height)
     }
 
-    /// The image's 8-bit RGB bytes, row-major, with its width and height.
+    /// The image's 8-bit RGB bytes, row-major, with its width and height. A transparent pixel keeps its
+    /// stored color, as `convert("RGB")` keeps it.
     static func rgbBytes(_ image: Any) throws -> (bytes: [UInt8], width: Int, height: Int) {
-        let (rgba, width, height) = try NFKMLXImageBridge.rgbaBytes(from: image, colorSpace: CGColorSpaceCreateDeviceRGB())
-        var rgb = [UInt8](repeating: 0, count: width * height * 3)
-        for pixel in 0 ..< width * height {
-            rgb[pixel * 3] = rgba[pixel * 4]
-            rgb[pixel * 3 + 1] = rgba[pixel * 4 + 1]
-            rgb[pixel * 3 + 2] = rgba[pixel * 4 + 2]
-        }
-        return (rgb, width, height)
+        try NFKMLXImageBridge.rgbBytes(from: image, opaque: .stored, colorSpace: CGColorSpaceCreateDeviceRGB())
     }
 
     /// InternVL dynamic tiling, the reference's `dynamic_preprocess`: the image is resized to the best
@@ -459,6 +453,8 @@ public final class NFKMLXSa2VA: NSObject {
 
 /// The Sa2VA inference backend: an image plus a referring prompt in, the decoder's text under
 /// `NFKOutputText` and, when it emits `[SEG]`, the first object's mask under `NFKOutputMask`.
+///
+/// @discussion A lone `NFKInputPrompt` is one user turn in the release's chat format.
 @objc(NFKMLXSa2VABackend)
 public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
     private let holder: Holder
@@ -534,8 +530,15 @@ public final class NFKMLXSa2VABackend: NSObject, NFKInferenceBackend {
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedConfiguration("Sa2VA needs an NFKInputImage")
+        }
+        if let limit = NFKMLXGenerationBackend.number(request, NFKParameterMaxTokens) {
+            try NFKMLXContextRoom.requireLimit(limit.intValue, source: backendIdentifier)
         }
         let prompt = (request.input(forKey: NFKInputPrompt) as? String)
             ?? "<image>Please segment the main object."

@@ -229,7 +229,8 @@ final class NFKMLXGemma3nConversationTests: XCTestCase {
     // MARK: The backend
 
     /// A Gemma tokenizer over the lowercase letters (ids 5 … 30), the newline byte (31), and Gemma's markers.
-    private func tokenizer() throws -> NFKMLXGemmaTokenizer {
+    /// `bytes` adds a byte-fallback piece for each byte from 0x80, at the ids no other piece takes from 32 on.
+    private func tokenizer(bytes: Bool = false) throws -> NFKMLXGemmaTokenizer {
         let markers = ["<eos>": 1, "<bos>": 2, "<start_of_turn>": 100, "<end_of_turn>": 101]
         var vocabulary = markers
         vocabulary["<unk>"] = 3
@@ -238,6 +239,11 @@ final class NFKMLXGemma3nConversationTests: XCTestCase {
             vocabulary[String(letter)] = 5 + index
         }
         vocabulary["<0x0A>"] = 31
+        if bytes {
+            for id in 32 ..< 140 where id != 100 && id != 101 {
+                vocabulary[String(format: "<0x%02X>", 0x80 + id - 32)] = id
+            }
+        }
         let json: [String: Any] = [
             "model": ["type": "BPE", "vocab": vocabulary, "merges": [] as [Any], "unk_token": "<unk>"],
             "added_tokens": markers.map { ["content": $0.key, "id": $0.value, "special": true] as [String: Any] },
@@ -251,9 +257,9 @@ final class NFKMLXGemma3nConversationTests: XCTestCase {
         return try XCTUnwrap(NFKMLXGemmaTokenizer(tokenizerJSON: url))
     }
 
-    private func backend() throws -> NFKMLXGemma3nBackend {
+    private func backend(bytes: Bool = false) throws -> NFKMLXGemma3nBackend {
         let model = NFKMLXGemma3nModel(decoder: net(), vision: nil, audio: nil, visionEmbedder: nil, audioEmbedder: nil)
-        return NFKMLXGemma3nBackend(model: NFKMLXGemma3n(model: model, tokenizer: try tokenizer()), identifier: "gemma3n")
+        return NFKMLXGemma3nBackend(model: NFKMLXGemma3n(model: model, tokenizer: try tokenizer(bytes: bytes)), identifier: "gemma3n")
     }
 
     private func run(_ backend: NFKMLXGemma3nBackend, _ messages: [[String: Any]],
@@ -309,6 +315,38 @@ final class NFKMLXGemma3nConversationTests: XCTestCase {
         XCTAssertEqual(gemma.chatTokens(messages: messages, withAudio: true), gemma.tokenizer.encode(expected))
         XCTAssertEqual(gemma.promptTokens(" cd\n"),
                        gemma.tokenizer.encode("<bos><start_of_turn>user\ncd<end_of_turn>\n<start_of_turn>model\n"))
+    }
+
+    func testALimitOfZeroAnswersWithNoTokenAndOneBelowIsRefused() throws {
+        try requireMLXRuntime()
+        let backend = try backend()
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKMLXGenerationParameterKey.reusesPromptCache))
+        func result(_ parameters: [String: Any], content: Any = "hi") throws -> NFKInferenceResult {
+            try backend.runInference(for: NFKInferenceRequest(
+                inputs: [NFKInputMessages: [["role": "user", "content": content]]], parameters: parameters))
+        }
+        let empty = try result([NFKParameterMaxTokens: 0])
+        XCTAssertEqual(empty.output(forKey: NFKOutputText) as? String, "")
+        XCTAssertEqual((empty.output(forKey: NFKOutputUsage) as? [String: Int])?[NFKUsageOutputTokens], 0)
+        XCTAssertThrowsError(try result([NFKParameterMaxTokens: -1]))
+        XCTAssertThrowsError(try result([NFKParameterTopP: 0]))
+        XCTAssertThrowsError(try result([NFKParameterMaxTokens: 1], content: [["type": "image_url"]]))
+    }
+
+    func testAPartialReplyHoldsBackACharacterWhoseBytesAreStillArriving() throws {
+        try requireMLXRuntime()
+        let backend = try backend(bytes: true)
+        let finished = expectation(description: "finished")
+        let partials = NFKMLXPartialTexts()
+        let job = backend.submitInferenceJob(for: NFKInferenceRequest(
+            inputs: [NFKInputPrompt: "hi"],
+            parameters: [NFKParameterTemperature: 100, NFKParameterSeed: 3, NFKParameterMaxTokens: 24]))
+        job.progressHandler = { partials.add($0.partialResult?.text) }
+        job.completionHandler = { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 60)
+        XCTAssertEqual(job.status, .succeeded)
+        XCTAssertFalse(partials.all.isEmpty)
+        XCTAssertFalse(partials.all.contains { $0.hasSuffix("\u{FFFD}") }, "\(partials.all)")
     }
 
     func testARequestWhoseAudioDoesNotDecodeIsRefused() throws {

@@ -496,6 +496,16 @@ public struct NFKMLXParakeetVocabulary: Sendable {
         let spaced = joined.replacingOccurrences(of: "\u{2581}", with: " ")
         return spaced.hasPrefix(" ") ? String(spaced.dropFirst()) : spaced
     }
+
+    /// Each token's own text, which joined is ``text(for:)``: a piece that starts a word keeps its space, and
+    /// the transcript's leading space is dropped.
+    func texts(for ids: [Int]) -> [String] {
+        var texts = ids.map { $0 < pieces.count ? pieces[$0].replacingOccurrences(of: "\u{2581}", with: " ") : "" }
+        if let first = texts.firstIndex(where: { !$0.isEmpty }), texts[first].hasPrefix(" ") {
+            texts[first].removeFirst()
+        }
+        return texts
+    }
 }
 
 @objc(NFKMLXParakeet)
@@ -606,28 +616,24 @@ public final class NFKMLXParakeetBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-                let configuration = holder.net.configuration
-                let matched = NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
-                let tokens = holder.net.recognize(matched)
-                let ids = tokens.map(\.id)
-                let text = holder.vocabulary?.text(for: ids) ?? ids.map(String.init).joined(separator: " ")
-                let frameSeconds = Double(configuration.hopSamples * configuration.subsamplingFactor) / Double(configuration.sampleRate)
-                let segments = tokens.map { token in
-                    NFKAudioSegment(startSeconds: Double(token.frame) * frameSeconds,
-                                    endSeconds: Double(token.frame + 1) * frameSeconds,
-                                    label: holder.vocabulary?.text(for: [token.id]) ?? String(token.id), confidence: 1)
-                }
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputText: text, NFKOutputSegments: segments]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+            let configuration = holder.net.configuration
+            let matched = NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
+            try NFKMLXAudioRate.require(matched, atLeast: configuration.hopSamples, sampleRate: configuration.sampleRate)
+            let tokens = holder.net.recognize(matched)
+            let ids = tokens.map(\.id)
+            let text = holder.vocabulary?.text(for: ids) ?? ids.map(String.init).joined(separator: " ")
+            let frameSeconds = Double(configuration.hopSamples * configuration.subsamplingFactor) / Double(configuration.sampleRate)
+            let labels = holder.vocabulary?.texts(for: ids) ?? ids.map(String.init)
+            let segments = zip(tokens, labels).map { token, label in
+                NFKAudioSegment(startSeconds: Double(token.frame) * frameSeconds,
+                                endSeconds: Double(token.frame + 1) * frameSeconds,
+                                label: label, confidence: 1)
             }
+            return NFKInferenceResult(outputs: [NFKOutputText: text, NFKOutputSegments: segments])
         }
-        return job
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

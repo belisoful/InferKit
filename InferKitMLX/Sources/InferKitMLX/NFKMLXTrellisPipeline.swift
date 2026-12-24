@@ -69,9 +69,28 @@ public struct NFKMLXTrellisSampling: Sendable, Equatable {
 /// cropped (outside the image reads transparent black), resized to 518 × 518 with Pillow's Lanczos over
 /// premultiplied RGBA, then the color multiplied by the alpha and truncated to 8 bits.
 enum NFKTrellisImagePreparation {
-    /// The prepared 8-bit RGB image `side × side × 3` (the release's 518) from straight RGBA8 pixels. An
-    /// image with no alpha below 255 is used whole.
-    static func prepare(rgba: [UInt8], width: Int, height: Int, side: Int = 518) -> [UInt8] {
+    /// The tight box of an object, by its first and last pixel on each axis.
+    struct ObjectBox: Equatable {
+        let minX: Int, minY: Int, maxX: Int, maxY: Int
+
+        /// The crop's side: the box's longer extent widened by a fifth.
+        var cropSide: Int { Int(Double(max(maxX - minX, maxY - minY)) * 1.2) }
+
+        /// Refuses an object whose crop is empty.
+        func verify() throws {
+            guard cropSide / 2 > 0 else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "the object covers \(maxX - minX + 1) × \(maxY - minY + 1) pixels, and its longer side takes at least \(NFKTrellisImagePreparation.minimumObjectSide)")
+            }
+        }
+    }
+
+    /// The least pixels an object's longer side takes. The crop is the box's extent (its last pixel less its
+    /// first) widened by a fifth, and half of it truncates to zero below this.
+    static let minimumObjectSide = 3
+
+    /// The box of the pixels whose alpha is above 0.8 of full, or nil where no pixel's is.
+    static func objectBox(rgba: [UInt8], width: Int, height: Int) -> ObjectBox? {
         var minX = width, minY = height, maxX = -1, maxY = -1
         for y in 0 ..< height {
             for x in 0 ..< width where Float(rgba[(y * width + x) * 4 + 3]) > 0.8 * 255 {
@@ -81,12 +100,23 @@ enum NFKTrellisImagePreparation {
                 maxY = max(maxY, y)
             }
         }
-        if maxX < 0 {
-            (minX, minY, maxX, maxY) = (0, 0, width - 1, height - 1)
-        }
-        let centerX = Double(minX + maxX) / 2, centerY = Double(minY + maxY) / 2
-        let size = Int(Double(max(maxX - minX, maxY - minY)) * 1.2)
-        let half = Double(size / 2)
+        return maxX < 0 ? nil : ObjectBox(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+    }
+
+    /// The box `prepare(rgba:width:height:side:)` crops to: the object's, or the whole image's where no pixel
+    /// has an alpha above 0.8 of full.
+    static func cropBox(rgba: [UInt8], width: Int, height: Int) -> ObjectBox {
+        objectBox(rgba: rgba, width: width, height: height)
+            ?? ObjectBox(minX: 0, minY: 0, maxX: width - 1, maxY: height - 1)
+    }
+
+    /// The prepared 8-bit RGB image `side × side × 3` (the release's 518) from straight RGBA8 pixels. An
+    /// image with no alpha below 255 is used whole. The object's longer side takes at least
+    /// ``minimumObjectSide`` pixels, which `ObjectBox.verify()` checks.
+    static func prepare(rgba: [UInt8], width: Int, height: Int, side: Int = 518) -> [UInt8] {
+        let object = cropBox(rgba: rgba, width: width, height: height)
+        let centerX = Double(object.minX + object.maxX) / 2, centerY = Double(object.minY + object.maxY) / 2
+        let half = Double(object.cropSide / 2)
         // PIL's crop rounds a fractional box half to even.
         let box = [centerX - half, centerY - half, centerX + half, centerY + half].map { Int($0.rounded(.toNearestOrEven)) }
         let cropWidth = box[2] - box[0], cropHeight = box[3] - box[1]
@@ -148,7 +178,8 @@ public struct NFKMLXTrellisResult {
 }
 
 /// One network of a staged pipeline: built from its checkpoint on first use, then kept while the pipeline
-/// holds its stages resident, or released when its stage ends.
+/// holds its stages resident, or released when its stage ends. Releasing waits for the GPU stream before
+/// MLX's buffer cache is returned, since another model's run in flight may read a cached buffer.
 final class NFKTrellisStage<Network>: @unchecked Sendable {
     private let build: () throws -> Network
     private var network: Network?
@@ -164,7 +195,16 @@ final class NFKTrellisStage<Network>: @unchecked Sendable {
     /// cancelled (``NFKMLXRunScope``).
     func use<T>(_ body: (Network) throws -> T) throws -> T {
         try NFKMLXRunScope.verify()
-        let built: Network = try lock.withLock {
+        let result = try { try body(held()) }()
+        if !keepsResident {
+            NFKMLXGPU.releaseCachedMemory()
+        }
+        try NFKMLXRunScope.verify()
+        return result
+    }
+
+    private func held() throws -> Network {
+        try lock.withLock {
             if let network {
                 return network
             }
@@ -174,13 +214,13 @@ final class NFKTrellisStage<Network>: @unchecked Sendable {
             }
             return fresh
         }
-        let result = try body(built)
-        if !keepsResident {
-            NFKMLXGPU.clearCache()
-        }
-        try NFKMLXRunScope.verify()
-        return result
     }
+}
+
+/// The stages a model runs beside TRELLIS's own, planned with them.
+struct NFKTrellisCompanionStages {
+    var names = [String]()
+    var footprints = [NFKMLXStageFootprint]()
 }
 
 /// A TRELLIS pipeline: the conditioner (DINOv2 for the image release, CLIP's text tower for the text
@@ -236,17 +276,30 @@ public final class NFKMLXTrellisPipeline: @unchecked Sendable {
         surfaceExtraction = .flexiCubes
     }
 
+    /// `companions` are the stages the caller runs beside these: they join the plan, so the pipeline holds its
+    /// stages resident only where every network fits together.
     init(release: NFKMLXTrellisRelease, encoderWeightsURL: URL?, textEncoderDirectoryURL: URL?, quantizationBits: Int?,
          residency: NFKMLXResidency, overrides: NFKMLXTrellisFlowWeights = NFKMLXTrellisFlowWeights(),
-         surfaceExtraction: NFKTrellisSurfaceExtraction = .flexiCubes) throws {
+         surfaceExtraction: NFKTrellisSurfaceExtraction = .flexiCubes,
+         companions: NFKTrellisCompanionStages = NFKTrellisCompanionStages(),
+         budget: Int = NFKMLXResidencyBudget.current()) throws {
         let configuration = release.configuration
         self.configuration = configuration
         self.surfaceExtraction = surfaceExtraction
         structureSampling = release.structureSampling
         latentSampling = release.latentSampling
-        let resident = try NFKMLXResidencyBudget.holdsResident(release.residentBytes(textEncoderDirectoryURL: textEncoderDirectoryURL,
-                                                                                     encoderWeightsURL: encoderWeightsURL),
-                                                               residency: residency, budget: NFKMLXResidencyBudget.current())
+        let stages = release.stageBytes(textEncoderDirectoryURL: textEncoderDirectoryURL, encoderWeightsURL: encoderWeightsURL)
+        let plan = try NFKMLXResidencyBudget.plan(stages.map { NFKMLXStageFootprint(bytes: $0.bytes) } + companions.footprints,
+                                                  residency: residency, budget: budget)
+        if !plan.holdsStagesResident {
+            // A staged flow is packed as it loads, so it holds its packed size for its turn.
+            let held = stages.map { stage in
+                NFKMLXStageFootprint(bytes: stage.isFlow ? Self.packed(stage.bytes, bits: quantizationBits) : stage.bytes)
+            }
+            try NFKMLXResidencyBudget.verifyEachStageLoads(held + companions.footprints, plan: plan, budget: budget,
+                                                           names: stages.map(\.name) + companions.names)
+        }
+        let resident = plan.holdsStagesResident
         holdsStagesResident = resident
         func quantized<Network: Module>(_ network: Network) throws -> Network {
             if let bits = quantizationBits {
@@ -294,6 +347,14 @@ public final class NFKMLXTrellisPipeline: @unchecked Sendable {
         latentDeviation = MLXArray(release.latentDeviation).reshaped([1, -1])
     }
 
+    /// What `bytes` of float32 weights hold packed to `bits`, with a float32 scale and bias for each group of
+    /// the default size; `bytes` where nothing is packed.
+    static func packed(_ bytes: Int, bits: Int?) -> Int {
+        guard let bits else { return bytes }
+        let groupSize = NFKMLXLoadOptions.defaultQuantizationGroupSize
+        return bytes * (bits * groupSize + 64) / (32 * groupSize)
+    }
+
     /// The image release (`microsoft/TRELLIS-image-large`) from its directory and DINOv2 ViT-L/14 with
     /// registers (`dinov2_vitl14_reg4_pretrain.pth`, which the release loads through `torch.hub`).
     /// `quantizationBits` packs the two flows' linear layers; `residency` holds the stages resident or
@@ -327,7 +388,8 @@ public final class NFKMLXTrellisPipeline: @unchecked Sendable {
     public var isImageConditioned: Bool { imageEncoder != nil }
 
     /// The prepared RGB image the encoder reads (`imageSize` square, the release's 518), from straight RGBA8
-    /// pixels.
+    /// pixels. The object (the pixels whose alpha is above 0.8 of full, or the whole image where none is)
+    /// covers at least 3 pixels on its longer side.
     public func preparedImage(rgba: [UInt8], width: Int, height: Int) -> [UInt8] {
         NFKTrellisImagePreparation.prepare(rgba: rgba, width: width, height: height, side: configuration.imageSize)
     }
@@ -588,15 +650,33 @@ struct NFKMLXTrellisRelease {
         self.configuration = configuration
     }
 
-    /// The bytes the networks hold at float32: twice the half-precision checkpoints, plus the conditioner.
-    func residentBytes(textEncoderDirectoryURL: URL?, encoderWeightsURL: URL?) -> Int {
+    /// One network's name and the bytes it holds at float32, and whether it is a flow, which a packed load
+    /// quantizes.
+    struct StageBytes {
+        let name: String
+        let bytes: Int
+        var isFlow = false
+    }
+
+    /// The bytes each network holds at float32: twice its half-precision checkpoint, and the conditioner's.
+    func stageBytes(textEncoderDirectoryURL: URL?, encoderWeightsURL: URL?) -> [StageBytes] {
         func size(_ url: URL?) -> Int {
             guard let url, let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return 0 }
             return (attributes[.size] as? NSNumber)?.intValue ?? 0
         }
-        let networks = ["sparse_structure_flow_model", "sparse_structure_decoder", "slat_flow_model", "slat_decoder_mesh", "slat_decoder_gs"]
-        return networks.reduce(0) { $0 + 2 * size(try? checkpoint($1)) } + size(encoderWeightsURL)
-            + size(textEncoderDirectoryURL?.appendingPathComponent("model.safetensors")) / 4
+        func network(_ name: String, _ model: String, isFlow: Bool = false) -> StageBytes {
+            StageBytes(name: name, bytes: 2 * size(try? checkpoint(model)), isFlow: isFlow)
+        }
+        return [
+            StageBytes(name: "DINOv2", bytes: size(encoderWeightsURL)),
+            // The text tower is a quarter of the whole CLIP checkpoint.
+            StageBytes(name: "CLIP", bytes: size(textEncoderDirectoryURL?.appendingPathComponent("model.safetensors")) / 4),
+            network("the structure flow", "sparse_structure_flow_model", isFlow: true),
+            network("the structure decoder", "sparse_structure_decoder"),
+            network("the latent flow", "slat_flow_model", isFlow: true),
+            network("the mesh decoder", "slat_decoder_mesh"),
+            network("the Gaussian decoder", "slat_decoder_gs"),
+        ]
     }
 
     func hasCheckpoint(_ name: String) -> Bool { checkpoints[name] != nil }

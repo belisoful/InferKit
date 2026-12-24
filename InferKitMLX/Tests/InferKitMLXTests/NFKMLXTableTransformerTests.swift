@@ -166,6 +166,23 @@ final class NFKMLXTableTransformerTests: XCTestCase {
         }
     }
 
+    func testAnImageTooNarrowForTheResizeIsRefusedWithItsMinimum() throws {
+        try requireMLXRuntime()
+        func prepared(_ width: Int, _ height: Int, _ sizing: NFKMLXTableTransformerSizing) throws -> [Int] {
+            let gray = [UInt8](repeating: 120, count: width * height * 4)
+            let image = try NFKMLXImageBridge.cgImage(rgba: gray, width: width, height: height, options: NFKMLXImageOptions())
+            return try NFKMLXTableTransformerProcessor.pixelValues(image, sizing: sizing).shape
+        }
+        XCTAssertThrowsError(try prepared(4, 4000, .longestEdge(800))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("at least 5 pixels"), error.localizedDescription)
+        }
+        XCTAssertEqual(try prepared(5, 4000, .longestEdge(800)), [1, 800, 1, 3])
+        XCTAssertThrowsError(try prepared(1, 2001, .structureRecognition)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("at least 2 pixels"), error.localizedDescription)
+        }
+        XCTAssertEqual(try prepared(2, 2001, .structureRecognition)[2], 1)
+    }
+
     func testTheTransformersResNetNamesMapToTheTimmLayout() {
         let prefix = "model.backbone.conv_encoder.model."
         let cases = ["embedder.embedder.convolution.weight": "conv1.weight",

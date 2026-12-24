@@ -177,10 +177,12 @@ final class NFKMLXCatalogAudioTests: XCTestCase {
         assertPorts(try entry(NFKMLXFastSpeech2.voiceModelName), inputs: NFKMLXFastSpeech2.voiceInputKeys,
                     outputs: [NFKOutputAudio], parameters: [])
         assertPorts(try entry(NFKMLXCatalogAudio.chatterboxName),
-                    inputs: [NFKInputPrompt, NFKInputMessages, NFKInputVoiceReference], outputs: [NFKOutputAudio],
+                    inputs: [NFKInputPrompt, NFKInputMessages, NFKInputVoiceReference],
+                    outputs: [NFKOutputAudio, NFKOutputFinishReason],
                     parameters: NFKMLXChatterbox.requestParameterKeys.union([NFKParameterSampleRate]))
         assertPorts(try entry(NFKMLXCatalogAudio.kokoroName), inputs: [NFKInputPrompt, NFKInputMessages],
-                    outputs: [NFKOutputAudio], parameters: [NFKParameterSampleRate, NFKParameterVoice])
+                    outputs: [NFKOutputAudio, NFKMLXKokoroOutputKey.droppedSymbols],
+                    parameters: [NFKParameterSampleRate, NFKParameterVoice])
         assertPorts(try entry(NFKMLXConvTasNet.modelName),
                     outputs: Set(NFKMLXConvTasNetConfiguration.libri2Mix16k.speakerNames))
         let demucs = NFKMLXDemucsConfiguration()

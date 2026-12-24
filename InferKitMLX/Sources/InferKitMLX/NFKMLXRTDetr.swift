@@ -1114,7 +1114,7 @@ public final class NFKMLXRTDetrBackend: NSObject, NFKInferenceBackend {
     private let identifier: String
 
     init(net: NFKMLXRTDetrNet, identifier: String, labels: [String]?) {
-        holder = NFKRTDetrHolder(net, labels: labels)
+        holder = NFKRTDetrHolder(net, labels: NFKMLXRFDetr.contiguousLabels(labels, classCount: net.config.numLabels))
         self.identifier = identifier
         super.init()
     }
@@ -1144,24 +1144,18 @@ public final class NFKMLXRTDetrBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
-                let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
-                                                                     default: holder.net.config.confidenceThreshold)
-                let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold)
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputDetections: detections]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
+            let threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXDetectionParameterKey.confidenceThreshold, default: holder.net.config.confidenceThreshold)
+            let detections = holder.net.detect(image, labels: holder.labels, confidenceThreshold: threshold)
+            return NFKInferenceResult(outputs: [NFKOutputDetections: detections])
         }
-        return job
     }
 }
 
@@ -1209,8 +1203,9 @@ public final class NFKMLXRTDetr: NSObject {
     }
 
     /// Builds a detection backend directly from optional local weights — no registry required. A nil
-    /// `weightsURL` builds random weights (`isReady` is true). `labels` names classes when available.
-    /// Run inference off the render thread.
+    /// `weightsURL` builds random weights (`isReady` is true). `labels` names the classes; nil takes the
+    /// COCO names for an 80-class network and leaves another network's detections unnamed. Run inference
+    /// off the render thread.
     @objc(backendWithWeightsURL:labels:error:)
     public static func backend(weightsURL: URL?, labels: [String]?) throws -> any NFKInferenceBackend {
         try backend(variant: .r50vd, weightsURL: weightsURL, labels: labels)

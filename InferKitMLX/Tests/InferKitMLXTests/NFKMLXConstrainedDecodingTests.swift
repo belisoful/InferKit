@@ -143,28 +143,40 @@ final class NFKMLXConstrainedDecodingTests: XCTestCase {
         XCTAssertFalse(prefixed.accepts("mayx"))
     }
 
-    func testTheRequestKeysSelectTheConstraint() {
+    func testTheRequestKeysSelectTheConstraint() throws {
         var options = NFKMLXGenerationOptions()
-        NFKMLXLanguageBackend.applyMLXParameters(
+        try NFKMLXLanguageBackend.applyMLXParameters(
             from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                       parameters: [NFKMLXGenerationParameterKey.outputFormat: "json"]),
             to: &options)
         XCTAssertTrue(options.jsonOutput)
         XCTAssertEqual(options.jsonRoot, .container)
         XCTAssertNil(options.choices)
-        NFKMLXLanguageBackend.applyMLXParameters(
+        try NFKMLXLanguageBackend.applyMLXParameters(
             from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                       parameters: [NFKMLXGenerationParameterKey.outputFormat: "json-object"]),
             to: &options)
         XCTAssertEqual(options.jsonRoot, .object)
 
         var picking = NFKMLXGenerationOptions()
-        NFKMLXLanguageBackend.applyMLXParameters(
+        try NFKMLXLanguageBackend.applyMLXParameters(
             from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                       parameters: [NFKMLXGenerationParameterKey.choices: ["yes", "no"]]),
             to: &picking)
         XCTAssertEqual(picking.choices, ["yes", "no"])
         XCTAssertFalse(picking.jsonOutput)
+
+        let refused: [(key: String, value: Any)] = [
+            (NFKMLXGenerationParameterKey.outputFormat, "yaml"), (NFKParameterOutputFormat, "jsn"),
+            (NFKMLXGenerationParameterKey.outputFormat, 1), (NFKMLXGenerationParameterKey.choices, [String]()),
+            (NFKParameterChoices, "yes"), (NFKMLXGenerationParameterKey.reasoningFormat, "thinking"),
+            (NFKMLXGenerationParameterKey.toolCallFormat, "hermess"),
+        ]
+        for (key, value) in refused {
+            var untouched = NFKMLXGenerationOptions()
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"], parameters: [key: value])
+            XCTAssertThrowsError(try NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &untouched), "\(key) \(value)")
+        }
     }
 
     // MARK: The schema grammar

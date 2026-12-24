@@ -116,6 +116,27 @@ extension NFKMLXWanFunGenerator {
         return url
     }
 
+    /// Refuses a request whose pictures exclude one another: the inpainting video and its mask come together,
+    /// and they stand where a start or an end image would, so a request gives one pair or the other.
+    static func verifyPictures(_ request: NFKInferenceRequest) throws {
+        func has(_ key: String) -> Bool { request.input(forKey: key) != nil }
+        let inpaints = has(NFKMLXVideoInputKey.inpaintVideo)
+        guard inpaints == has(NFKMLXVideoInputKey.inpaintMask) else {
+            throw NFKMLXError.unsupportedConfiguration(inpaints
+                ? "an inpainting video needs its mask video under \(NFKMLXVideoInputKey.inpaintMask)"
+                : "an inpainting mask needs the video it keeps from under \(NFKMLXVideoInputKey.inpaintVideo)")
+        }
+        let images = [NFKInputImage, NFKMLXVideoInputKey.lastImage].filter(has)
+        guard !inpaints || images.isEmpty else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a clip takes a start and an end image or an inpainting video and its mask, not both: "
+                + "\(images.joined(separator: " and ")) came with \(NFKMLXVideoInputKey.inpaintVideo)")
+        }
+        guard !has(NFKMLXVideoInputKey.lastImage) || has(NFKInputImage) else {
+            throw NFKMLXError.unsupportedConfiguration("an end image needs a start image under \(NFKInputImage)")
+        }
+    }
+
     static func trajectory(_ value: Any?) throws -> NFKMLXWanCameraTrajectory? {
         switch value {
         case let trajectory as NFKMLXWanCameraTrajectory: return trajectory
@@ -171,7 +192,8 @@ extension NFKMLXWanFunGenerator {
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required) and `NFKInputNegativePrompt`; a start image
     /// under `NFKInputImage` and an end image under ``NFKMLXVideoInputKey/lastImage``, or a video and its mask
-    /// under ``NFKMLXVideoInputKey/inpaintVideo`` and ``NFKMLXVideoInputKey/inpaintMask``; for a Control release
+    /// under ``NFKMLXVideoInputKey/inpaintVideo`` and ``NFKMLXVideoInputKey/inpaintMask`` (a request that mixes the
+    /// two, or gives one half of the second, is refused); for a Control release
     /// the control video under `NFKInputVideo` and a reference image under
     /// ``NFKMLXVideoInputKey/referenceImage``; for a Control-Camera release the trajectory under
     /// ``NFKMLXVideoInputKey/cameraTrajectory`` (required); for VACE-Fun the control video under `NFKInputVideo`,
@@ -192,6 +214,7 @@ extension NFKMLXWanFunGenerator {
                                        outputKeys: [NFKOutputVideo]) { [self] request, job in
             let prompt = try NFKMLXGenerationBackend.requiredText(request, NFKInputPrompt)
             let negative = NFKMLXGenerationBackend.text(request, NFKInputNegativePrompt)
+            try Self.verifyPictures(request)
             func parameter(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
             let defaults = defaultClip
             let size = try clipSize(frames: parameter(NFKParameterFrameCount)?.intValue ?? defaults.frames,
@@ -210,10 +233,8 @@ extension NFKMLXWanFunGenerator {
                 }
             }
             var inpaint: (MLXArray, MLXArray)?
-            if let video = try clip(NFKMLXVideoInputKey.inpaintVideo) {
-                guard let mask = try clip(NFKMLXVideoInputKey.inpaintMask) else {
-                    throw NFKMLXError.unsupportedConfiguration("an inpainting video needs its mask video")
-                }
+            if let video = try clip(NFKMLXVideoInputKey.inpaintVideo),
+               let mask = try clip(NFKMLXVideoInputKey.inpaintMask) {
                 inpaint = (video, mask.mean(axis: -1))
             }
             let control = try clip(NFKInputVideo), start = try image(NFKInputImage)

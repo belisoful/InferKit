@@ -27,6 +27,9 @@ enum NFKHi3DGenImagePreparation {
     /// RGBA8 pixels. `mask` returns BiRefNet's binary mask (`height × width`, 0 or 1) for opaque RGB8
     /// pixels. An image with no foreground above 0.8 alpha comes back as its own RGB with an opaque alpha,
     /// unresized, as the release returns it.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` when the foreground's longer side covers fewer than
+    ///   `NFKTrellisImagePreparation.minimumObjectSide` pixels.
     static func prepare(rgba: [UInt8], width: Int, height: Int, side: Int = 1024,
                         mask: ([UInt8], Int, Int) throws -> [UInt8]) throws -> (pixels: [UInt8], width: Int, height: Int) {
         var image = rgba, w = width, h = height
@@ -35,6 +38,7 @@ enum NFKHi3DGenImagePreparation {
             let scale = min(1, Double(maskingSide) / Double(max(w, h)))
             if scale < 1 {
                 let (scaledWidth, scaledHeight) = (Int(Double(w) * scale), Int(Double(h) * scale))
+                guard scaledWidth > 0, scaledHeight > 0 else { throw NFKMLXError.unsupportedInput }
                 rgb = NFKMLXPillowLanczos.resize(rgb, width: w, height: h, outWidth: scaledWidth, outHeight: scaledHeight)
                 (w, h) = (scaledWidth, scaledHeight)
             }
@@ -47,22 +51,14 @@ enum NFKHi3DGenImagePreparation {
                 image[pixel * 4 + 3] = binary[pixel] * 255
             }
         }
-        var minX = w, minY = h, maxX = -1, maxY = -1
-        for y in 0 ..< h {
-            for x in 0 ..< w where Float(image[(y * w + x) * 4 + 3]) > 0.8 * 255 {
-                minX = min(minX, x)
-                maxX = max(maxX, x)
-                minY = min(minY, y)
-                maxY = max(maxY, y)
-            }
-        }
-        guard maxX >= 0 else {
+        guard let object = NFKTrellisImagePreparation.objectBox(rgba: image, width: w, height: h) else {
             var opaque = image
             for pixel in 0 ..< w * h { opaque[pixel * 4 + 3] = 255 }
             return (opaque, w, h)
         }
-        let centerX = Double(minX + maxX) / 2, centerY = Double(minY + maxY) / 2
-        let size = Int(Double(max(maxX - minX, maxY - minY)) * 1.2)
+        try object.verify()
+        let centerX = Double(object.minX + object.maxX) / 2, centerY = Double(object.minY + object.maxY) / 2
+        let size = object.cropSide
         // Python's int() truncates toward zero, and the box is then clamped to the image.
         let left = max(0, Int(centerX - Double(size / 2))), top = max(0, Int(centerY - Double(size / 2)))
         let right = min(w, Int(centerX + Double(size / 2))), bottom = min(h, Int(centerY + Double(size / 2)))
@@ -118,11 +114,25 @@ extension NFKMLXTrellisSampling {
     }
 }
 
-/// What a Hi3DGen run produces: the normal map it conditions on and the mesh.
+/// What a Hi3DGen run produces: the normal map it conditions on, RGB8 at the prepared image's size, and the
+/// mesh.
 struct NFKMLXHi3DGenResult {
     let normalMap: [UInt8]
-    let normalMapSide: Int
+    let width: Int
+    let height: Int
     let mesh: NFKMesh?
+
+    /// The map as opaque RGBA8 `side × side`. A prepared image is that square already; the map of an image
+    /// with no foreground, which runs unresized, is stretched to it as the stages' encoder reads it.
+    func squareMap(side: Int) -> [UInt8] {
+        let rgb = width == side && height == side ? normalMap
+            : NFKMLXPillowLanczos.resize(normalMap, width: width, height: height, outWidth: side, outHeight: side)
+        var rgba = [UInt8](repeating: 255, count: side * side * 4)
+        for pixel in 0 ..< side * side {
+            for c in 0 ..< 3 { rgba[pixel * 4 + c] = rgb[pixel * 3 + c] }
+        }
+        return rgba
+    }
 }
 
 /// Hi3DGen end to end: preparation with BiRefNet, StableNormal-turbo's normal map, and TRELLIS's stages on
@@ -144,22 +154,33 @@ public final class NFKMLXHi3DGenPipeline: @unchecked Sendable {
 
     /// The side the prepared image and the normal map are formed at.
     static let preparedSide = 1024
-    /// The resolution StableNormal-turbo runs at.
-    static let normalResolution = 768
 
     /// Builds from the Hi3DGen release directory, the StableNormal-turbo release directory, DINOv2 ViT-L/14
     /// with registers (`dinov2_vitl14_reg4_pretrain.pth`), and BiRefNet's `model.safetensors`. `flows`, where
     /// set, replace the release's flow checkpoints with files `NFKMLXWeights.save` writes after
     /// `NFKMLXTrellisTraining`'s recipes.
-    public init(directoryURL: URL, normalDirectoryURL: URL, encoderWeightsURL: URL, birefnetWeightsURL: URL,
-                residency: NFKMLXResidency = .automatic, flows: NFKMLXTrellisFlowWeights = NFKMLXTrellisFlowWeights()) throws {
+    ///
+    /// The stages stay resident where all of them fit the memory budget together, StableNormal-turbo and
+    /// BiRefNet included.
+    public convenience init(directoryURL: URL, normalDirectoryURL: URL, encoderWeightsURL: URL, birefnetWeightsURL: URL,
+                            residency: NFKMLXResidency = .automatic,
+                            flows: NFKMLXTrellisFlowWeights = NFKMLXTrellisFlowWeights()) throws {
+        try self.init(directoryURL: directoryURL, normalDirectoryURL: normalDirectoryURL, encoderWeightsURL: encoderWeightsURL,
+                      birefnetWeightsURL: birefnetWeightsURL, residency: residency, flows: flows, budget: NFKMLXResidencyBudget.current())
+    }
+
+    init(directoryURL: URL, normalDirectoryURL: URL, encoderWeightsURL: URL, birefnetWeightsURL: URL,
+         residency: NFKMLXResidency, flows: NFKMLXTrellisFlowWeights, budget: Int) throws {
         let release = try NFKMLXTrellisRelease(directoryURL: directoryURL, imageReleaseDirectoryURL: directoryURL)
         guard release.isImageConditioned else {
             throw NFKMLXError.unsupportedConfiguration("\(directoryURL.lastPathComponent) is not an image-conditioned release")
         }
         trellis = try NFKMLXTrellisPipeline(release: release, encoderWeightsURL: encoderWeightsURL, textEncoderDirectoryURL: nil,
                                             quantizationBits: nil, residency: residency, overrides: flows,
-                                            surfaceExtraction: .marchingCubes)
+                                            surfaceExtraction: .marchingCubes,
+                                            companions: try Self.companions(normalDirectoryURL: normalDirectoryURL,
+                                                                            birefnetWeightsURL: birefnetWeightsURL),
+                                            budget: budget)
         let resident = trellis.holdsStagesResident
         normals = NFKTrellisStage(keepsResident: resident) { try NFKMLXStableNormalModel.load(directoryURL: normalDirectoryURL) }
         birefnet = NFKTrellisStage(keepsResident: resident) {
@@ -169,6 +190,27 @@ public final class NFKMLXHi3DGenPipeline: @unchecked Sendable {
         }
         structureSampling = .hi3dgen(release.structureSampling, steps: 50)
         latentSampling = .hi3dgen(release.latentSampling, steps: 6)
+    }
+
+    /// A pipeline over stages already built: a test's run of the whole path without a release.
+    init(trellis: NFKMLXTrellisPipeline, normals: NFKTrellisStage<NFKMLXStableNormalModel>,
+         birefnet: NFKTrellisStage<NFKMLXBiRefNetModel>) {
+        self.trellis = trellis
+        self.normals = normals
+        self.birefnet = birefnet
+        structureSampling = .hi3dgen(trellis.structureSampling, steps: 50)
+        latentSampling = .hi3dgen(trellis.latentSampling, steps: 6)
+    }
+
+    /// StableNormal-turbo's and BiRefNet's stages at the float32 they load at.
+    private static func companions(normalDirectoryURL: URL, birefnetWeightsURL: URL) throws -> NFKTrellisCompanionStages {
+        let normals = try ["unet", "controlnet", "vae"].reduce(0) { total, folder in
+            let weights = try NFKMLXSDReleaseFiles.weightsURL(in: normalDirectoryURL, folder: folder, base: "diffusion_pytorch_model")
+            return try total + NFKMLXStageWeights.bytes(inDirectory: weights, holding: .float32)
+        }
+        let birefnet = try NFKMLXStageWeights.bytes(inDirectory: birefnetWeightsURL, holding: .float32)
+        return NFKTrellisCompanionStages(names: ["StableNormal", "BiRefNet"],
+                                         footprints: [NFKMLXStageFootprint(bytes: normals), NFKMLXStageFootprint(bytes: birefnet)])
     }
 
     /// The prepared 1024² RGBA from straight RGBA8 pixels.
@@ -181,7 +223,7 @@ public final class NFKMLXHi3DGenPipeline: @unchecked Sendable {
     /// The normal map (RGB8 at the prepared image's size) of prepared RGBA8 pixels.
     func normalMap(prepared: (pixels: [UInt8], width: Int, height: Int)) throws -> [UInt8] {
         try normals.use { try $0.normalMap(rgba: prepared.pixels, width: prepared.width, height: prepared.height,
-                                           resolution: Self.normalResolution) }
+                                           resolution: $0.processingResolution) }
     }
 
     /// The TRELLIS condition of a normal map: the map resized to the encoder's side with Pillow's Lanczos.
@@ -206,12 +248,12 @@ public final class NFKMLXHi3DGenPipeline: @unchecked Sendable {
         let result = try trellis.generate(condition: condition.condition, unconditional: condition.unconditional, seed: seed,
                                           outputs: .mesh, structureSampling: structureSampling ?? self.structureSampling,
                                           latentSampling: latentSampling ?? self.latentSampling)
-        return NFKMLXHi3DGenResult(normalMap: map, normalMapSide: prepared.width, mesh: result.mesh)
+        return NFKMLXHi3DGenResult(normalMap: map, width: prepared.width, height: prepared.height, mesh: result.mesh)
     }
 }
 
 /// Hi3DGen as a backend: an image under `NFKInputImage`, the mesh under `NFKOutputMesh` and the normal map it
-/// conditions on under `NFKOutputImage`. Parameters: `NFKParameterSeed` (default 42) and the TRELLIS step and
+/// conditions on under `NFKOutputImage`, 1024 × 1024. Parameters: `NFKParameterSeed` (default 42) and the TRELLIS step and
 /// guidance keys (`NFKMLXTrellisParameterKey`). Introduced in InferKit 0.4.0.
 @objc(NFKMLXHi3DGenBackend)
 public final class NFKMLXHi3DGenBackend: NSObject, NFKInferenceBackend {
@@ -236,31 +278,37 @@ public final class NFKMLXHi3DGenBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
         let image = try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: CGColorSpaceCreateDeviceRGB())
-        func number(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
+        func number(_ key: String) throws -> NSNumber? { try NFKObject3DParameters.number(key, of: request) }
         var structure = pipeline.structureSampling, latent = pipeline.latentSampling
-        if let steps = number(NFKMLXTrellisParameterKey.structureSteps) { structure.steps = max(1, steps.intValue) }
-        if let steps = number(NFKMLXTrellisParameterKey.latentSteps) { latent.steps = max(1, steps.intValue) }
-        if let guidance = number(NFKMLXTrellisParameterKey.structureGuidance) { structure.guidance = guidance.floatValue }
-        if let guidance = number(NFKMLXTrellisParameterKey.latentGuidance) { latent.guidance = guidance.floatValue }
-        let seed = number(NFKParameterSeed)?.uint64Value ?? 42
+        if let steps = try number(NFKMLXTrellisParameterKey.structureSteps) { structure.steps = max(1, steps.intValue) }
+        if let steps = try number(NFKMLXTrellisParameterKey.latentSteps) { latent.steps = max(1, steps.intValue) }
+        if let guidance = try number(NFKMLXTrellisParameterKey.structureGuidance) { structure.guidance = guidance.floatValue }
+        if let guidance = try number(NFKMLXTrellisParameterKey.latentGuidance) { latent.guidance = guidance.floatValue }
+        let seed = try number(NFKParameterSeed)?.uint64Value ?? 42
         let result = try lock.withLock {
             try pipeline.generate(rgba: image.bytes, width: image.width, height: image.height, seed: seed,
                                   structureSampling: structure, latentSampling: latent)
         }
-        let side = result.normalMapSide
-        var rgba = [UInt8](repeating: 255, count: side * side * 4)
-        for pixel in 0 ..< side * side {
-            for c in 0 ..< 3 { rgba[pixel * 4 + c] = result.normalMap[pixel * 3 + c] }
-        }
+        return NFKInferenceResult(outputs: try Self.outputs(of: result))
+    }
+
+    /// The mesh and the 1024 × 1024 normal map of a run.
+    static func outputs(of result: NFKMLXHi3DGenResult) throws -> [String: Any] {
+        let side = NFKMLXHi3DGenPipeline.preparedSide
         var values = [String: Any]()
         values[NFKOutputMesh] = result.mesh
-        values[NFKOutputImage] = try NFKMLXImageBridge.cgImage(rgba: rgba, width: side, height: side, options: NFKMLXImageOptions())
-        return NFKInferenceResult(outputs: values)
+        values[NFKOutputImage] = try NFKMLXImageBridge.cgImage(rgba: result.squareMap(side: side), width: side, height: side,
+                                                               options: NFKMLXImageOptions())
+        return values
     }
 
     @objc(submitInferenceJobForRequest:)
@@ -349,23 +397,27 @@ public final class NFKMLXHi3DGenFactory: NSObject {
     static func download(revision: String?, cacheDirectoryURL: URL?) throws -> Files {
         let release = try NFKMLXReleaseDownload.directory(repo: repo, revision: revision ?? self.revision, cacheDirectoryURL: cacheDirectoryURL,
                                                           components: NFKMLXTrellisFactory.components(checkpoints))
+        return try files(release: release, cacheDirectoryURL: cacheDirectoryURL)
+    }
+
+    /// The release at `release` with StableNormal-turbo, DINOv2, and BiRefNet, each from the cache and
+    /// downloaded when missing. DINOv2 is read from the release directory where that holds it.
+    static func files(release: URL, cacheDirectoryURL: URL?) throws -> Files {
         let normals = try NFKMLXReleaseDownload.directory(repo: NFKMLXStableNormal.repo, revision: NFKMLXStableNormal.revision,
                                                           cacheDirectoryURL: cacheDirectoryURL, components: NFKMLXStableNormal.components)
-        let encoder = try NFKMLXTrellisFactory.downloadedEncoder(cacheDirectoryURL: cacheDirectoryURL)
+        let encoder = try NFKMLXTrellisFactory.encoder(beside: release, cacheDirectoryURL: cacheDirectoryURL)
         let birefnet = try NFKMLXDownload.weightsURL(repo: birefnetRepo, weightsPath: "model.safetensors", revision: nil,
                                                      cacheDirectoryURL: cacheDirectoryURL)
         return Files(release: release, normals: normals, encoder: encoder, birefnet: birefnet)
     }
 
     /// Registers Hi3DGen with `NFKMLXModelRegistry` under `hi3dgen`. The location is the release directory a
-    /// catalog download fills; StableNormal-turbo, DINOv2, and BiRefNet come from the cache, downloaded when
+    /// catalog download fills, and the release itself is downloaded only without one; StableNormal-turbo, DINOv2, and BiRefNet come from the cache, downloaded when
     /// missing. `NFKModelLoadOptionResidency` holds the stages resident or loads each for its stage.
     @objc public static func register() {
         NFKMLXModelRegistry.register(name: modelName, consumes: [NFKModelLoadOptionResidency]) { location, options in
-            var files = try download(revision: nil, cacheDirectoryURL: nil)
-            if let location {
-                files = Files(release: location, normals: files.normals, encoder: files.encoder, birefnet: files.birefnet)
-            }
+            let files = try location.map { try Self.files(release: $0, cacheDirectoryURL: nil) }
+                ?? download(revision: nil, cacheDirectoryURL: nil)
             return try backend(directoryURL: files.release, normalDirectoryURL: files.normals, encoderWeightsURL: files.encoder,
                                birefnetWeightsURL: files.birefnet, residency: options.residency)
         }

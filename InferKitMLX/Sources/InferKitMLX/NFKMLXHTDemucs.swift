@@ -1043,6 +1043,10 @@ public final class NFKMLXHTDemucsBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         let channels = configuration.audioChannels
         guard let file = Self.audio(from: request),
               let source = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(file.samples, channels: file.channels),

@@ -427,6 +427,10 @@ public final class NFKMLXCMGANBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let configuration = holder.net.configuration
         let matched = NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
@@ -477,13 +481,34 @@ public final class NFKMLXCMGANBackend: NSObject, NFKInferenceBackend {
 
     /// The equal segments `enhance_one_track` reshapes a prepared clip of `paddedLength` samples into:
     /// one up to `cutLength`, else the fewest past it that divide 100.
+    ///
+    /// @discussion No count above 100 divides 100, so the reference's search has no answer for a clip of
+    /// more than 100 cuts (26 minutes 40 seconds). Such a clip takes the fewest segments that keep within
+    /// the cut, and ``segmentLength(paddedLength:count:hopSize:)`` sizes them.
     static func segmentCount(paddedLength: Int, cutLength: Int) -> Int {
         guard paddedLength > cutLength else { return 1 }
         var count = (paddedLength + cutLength - 1) / cutLength
+        guard count <= 100 else { return count }
         while 100 % count != 0 {
             count += 1
         }
         return count
+    }
+
+    /// The samples in each of `count` segments. Up to 100 segments divide the prepared clip exactly.
+    /// Above 100 the length rounds up to a whole hop, and the last segment runs past the clip's end.
+    static func segmentLength(paddedLength: Int, count: Int, hopSize: Int) -> Int {
+        guard count > 100 else { return paddedLength / count }
+        let blocks = count * hopSize
+        return (paddedLength + blocks - 1) / blocks * hopSize
+    }
+
+    /// Segment `index` of a prepared clip. A segment past the clip's end continues with the clip's first
+    /// samples, as ``prepared(_:configuration:)`` pads.
+    static func segment(_ index: Int, of padded: [Float], length: Int) -> [Float] {
+        let start = index * length
+        guard start + length > padded.count else { return Array(padded[start ..< start + length]) }
+        return (start ..< start + length).map { padded[$0 % padded.count] }
     }
 
     /// The reference path, `evaluation.enhance_one_track`: prepare the whole clip, cut it into
@@ -497,8 +522,8 @@ public final class NFKMLXCMGANBackend: NSObject, NFKInferenceBackend {
         let configuration = net.configuration
         let (padded, scale) = prepared(samples, configuration: configuration)
         let count = segmentCount(paddedLength: padded.count, cutLength: cutLength)
-        let length = padded.count / count
-        let segments = (0 ..< count).map { Array(padded[($0 * length) ..< (($0 + 1) * length)]) }
+        let length = segmentLength(paddedLength: padded.count, count: count, hopSize: configuration.hopSize)
+        let segments = (0 ..< count).map { segment($0, of: padded, length: length) }
         let waveform = NFKMLXOrderedBlocks.concatenating((0 ..< count).map { $0 ..< $0 + 1 }, axis: 1) { range, ordered in
             let spectrum = ordered(compressed(segments[range.lowerBound], configuration: configuration))
             let enhanced = net(spectrum).transposed(0, 2, 1, 3)                 // [1, F, T, 2]
@@ -511,12 +536,7 @@ public final class NFKMLXCMGANBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do { job.finish(with: try self.runInference(for: request)) }
-            catch { job.finish(withError: error as NSError) }
-        }
-        return job
+        return NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

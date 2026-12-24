@@ -63,6 +63,17 @@ and returns an [`NFKInferenceResult`](../Sources/InferKit/include/InferKit/NFKIn
   `NFKUsageOutputTokens`, and `NFKUsageReasoningTokens`). A count the provider leaves out is absent
   rather than zero.
 
+A generated movie, and the WAV file LTX-2 returns beside its movie, is written to the temporary directory
+under a unique name. The caller owns the file: move it to keep it, or delete it once it is used.
+
+A lone `NFKInputPrompt` reaches an MLX language model in one of two forms. `NFKMLXLanguageBackend`,
+`NFKMLXDecoderBackend`, `NFKMLXDeepSeekBackend`, `NFKMLXGraniteBackend`, `NFKMLXNemotronBackend`,
+`NFKMLXMambaBackend`, `NFKMLXGemmaBackend`, `NFKMLXGemma3Backend`, and `NFKMLXT5Gemma2Backend` read the
+text as written, with no chat turn around it. `NFKMLXGemma3nBackend`, `NFKMLXGemma4MultimodalBackend`,
+`NFKMLXPhi4MMBackend`, `NFKMLXVisionChatBackend` (Qwen3-VL, Pixtral, and SmolVLM2), and
+`NFKMLXSa2VABackend` read it as one user turn in the release's chat format. To ask an instruct release a
+question, pass `NFKInputMessages` with one user message to a backend that reads it.
+
 The vocabulary lives in [`NFKInferenceKeys.h`](../Sources/InferKit/include/InferKit/NFKInferenceKeys.h).
 A backend maps the shared keys to its provider's own names and ignores what it does not use. The keys
 with a single natural type have typed accessors (`result.text`, `result.structured`,

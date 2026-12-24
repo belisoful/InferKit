@@ -578,8 +578,42 @@ final class NFKMLXSAMNet: Module {
     }
 }
 
-/// The point-prompt parameter key: `[x, y]` in pixels.
+/// The point-prompt parameter key: `[x, y]` in pixels. Objective-C reads it as ``NFKMLXSAMParameterKey/point``.
 public let NFKSAMPointKey = "samPoint"
+
+/// The request-parameter keys the Segment Anything backends read: SAM, SAM 2, and the SAM 2 video tracker.
+///
+/// Introduced in InferKit 0.4.0.
+@objc(NFKMLXSAMParameterKey)
+public final class NFKMLXSAMParameterKey: NSObject {
+    /// The click on the object, as an `NSArray` of two finite numbers `[x, y]` in pixels of the plate, or of
+    /// a clip's first frame. The center is clicked when the request gives none, and a value of another form
+    /// is refused. The Swift constant `NFKSAMPointKey` names the same key. Introduced in InferKit 0.4.0.
+    @objc public static let point = NFKSAMPointKey
+
+    /// The numbers under `key`, or nil when the request gives none.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` naming `key` when the value is not an array of at
+    ///   least `count` finite numbers.
+    static func coordinates(_ request: NFKInferenceRequest, _ key: String, count: Int, form: String) throws -> [Float]? {
+        guard let value = request.parameter(forKey: key) else {
+            return nil
+        }
+        guard let numbers = value as? [NSNumber], numbers.count >= count,
+              numbers.allSatisfy({ $0.doubleValue.isFinite }) else {
+            throw NFKMLXError.unsupportedConfiguration("\(key) takes an array of \(count) finite numbers, \(form) in pixels")
+        }
+        return numbers.map(\.floatValue)
+    }
+
+    /// The click in `0...1` of a `width` × `height` image, clamped to it: the center when the request gives none.
+    static func normalizedPoint(_ request: NFKInferenceRequest, width: Int, height: Int) throws -> (x: Float, y: Float) {
+        guard let value = try coordinates(request, point, count: 2, form: "[x, y]"), width > 0, height > 0 else {
+            return (0.5, 0.5)
+        }
+        return (min(max(value[0] / Float(width), 0), 1), min(max(value[1] / Float(height), 0), 1))
+    }
+}
 
 /// The SAM geometry to build. `compact` is the small default that runs with random weights; `vitB`,
 /// `vitL`, and `vitH` match the released `sam_vit_b`, `sam_vit_l`, and `sam_vit_h` checkpoints.
@@ -620,12 +654,18 @@ public final class NFKMLXSAM: NSObject {
         if let weightsURL {
             try loadWeights(into: net, from: weightsURL)
         }
+        return backend(net: net)
+    }
+
+    /// `net` behind the InferKit contract.
+    static func backend(net: NFKMLXSAMNet) -> any NFKInferenceBackend {
         let holder = NFKMLXSAMHolder(net)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         return NFKMLXMattingBackend(identifier: modelName, configuration: configuration,
                                     forwardParameterKeys: [NFKSAMPointKey]) { plate, _, request in
-            let point = NFKMLXSAMHolder.point(from: request, width: plate.shape[1], height: plate.shape[0])
+            let point = try NFKMLXSAMParameterKey.normalizedPoint(request, width: plate.shape[1], height: plate.shape[0])
             return holder.segment(plate, point: point)
         }
     }
@@ -769,17 +809,6 @@ public final class NFKMLXSAM: NSObject {
 final class NFKMLXSAMHolder: @unchecked Sendable {
     let net: NFKMLXSAMNet
     init(_ net: NFKMLXSAMNet) { self.net = net }
-
-    /// The click point in `0...1`, read from the request's `NFKSAMPointKey` parameter (`[x, y]` in
-    /// pixels for a `width` × `height` plate). Defaults to the image center when absent.
-    static func point(from request: NFKInferenceRequest, width: Int, height: Int) -> (x: Float, y: Float) {
-        guard let value = request.parameter(forKey: NFKSAMPointKey) as? [NSNumber], value.count >= 2,
-              width > 0, height > 0 else {
-            return (0.5, 0.5)
-        }
-        return (min(max(value[0].floatValue / Float(width), 0), 1),
-                min(max(value[1].floatValue / Float(height), 0), 1))
-    }
 
     /// The size `ResizeLongestSide` gives a `height` × `width` image: the longer side becomes `longest`
     /// and the other keeps the aspect, rounded half up.

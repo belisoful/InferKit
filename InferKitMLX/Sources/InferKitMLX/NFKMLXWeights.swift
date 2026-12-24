@@ -318,6 +318,9 @@ public enum NFKMLXWeights {
     /// checkpoint (`.pth`, `.pt`, `.ckpt`, `.th`, or an HF `.bin`, which shares its extension with
     /// nothing that identifies it) routes through `NFKMLXTorchFormat` and reports PyTorch layout,
     /// so every model accepts one wherever it accepts a converted safetensors.
+    ///
+    /// - Throws: ``NFKMLXError/metalLibraryNotFound`` for a safetensors file in a process without MLX's Metal
+    ///   library.
     public static func loadCheckpoint(url: URL) throws -> Checkpoint {
         NFKMLXFileReads.note(url)
         if NFKMLXTorchFormat.isTorchCheckpoint(try leadingBytes(of: url)) {
@@ -325,6 +328,8 @@ public enum NFKMLXWeights {
             return Checkpoint(arrays: try NFKMLXTorchFormat.arrays(from: contents),
                               needsConvTranspose: true, quantization: nil, isNativeTorch: true)
         }
+        // MLX's reader opens a stream, which ends a process that has no Metal library.
+        try NFKMLXGPU.requireMetalLibrary()
         let (arrays, metadata) = try loadArraysAndMetadata(url: url)
         var quantization: Quantization?
         if let recorded = metadata[quantizationKey] {
@@ -449,7 +454,10 @@ public enum NFKMLXWeights {
     ///   for a deliberate partial load.
     ///
     /// Keys the checkpoint carries that the module does not use are harmless (optimizer state, a teacher
-    /// branch, `num_batches_tracked`), so they do not fail the load.
+    /// branch, `num_batches_tracked`), so they do not fail the load. A key under a part the module declares
+    /// and does not have (an optional layer or parameter that is nil), or one whose nesting differs from the
+    /// module's, throws ``NFKMLXError/weightsMismatch(_:)`` naming it, whatever `strict` is, and the module
+    /// keeps the parameters it had.
     /// - Parameter verifyShapes: when true, a parameter the checkpoint supplies at a shape the module
     ///   does not expect throws rather than being adopted silently. This is correct ONLY where every
     ///   built shape already equals the checkpoint's — the dense decoder, whose widths come straight
@@ -463,9 +471,64 @@ public enum NFKMLXWeights {
         if strict {
             try verifyCoverage(of: mapped, for: module, verifyShapes: verifyShapes)
         }
-        module.update(parameters: ModuleParameters.unflattened(mapped))
+        let parameters = ModuleParameters.unflattened(mapped)
+        let unplaceable = unplaceableKeys(of: parameters.asItem(), in: module)
+        guard unplaceable.isEmpty else {
+            throw NFKMLXError.weightsMismatch(describe(unplaceable: unplaceable))
+        }
+        do {
+            try module.update(parameters: parameters, verify: .none)
+        } catch let error as UpdateError {
+            throw NFKMLXError.weightsMismatch(error.localizedDescription)
+        }
         NFKLinear.adopt(in: module)
         eval(module)
+    }
+
+    /// The keys `Module.update(parameters:)` ends the process on: a tensor under a part that is nil, or at a
+    /// nesting the module does not have. A key the module does not declare at all is ignored there, and here.
+    private static func unplaceableKeys(of value: NestedItem<String, MLXArray>, in module: Module,
+                                        at path: [String] = []) -> [String] {
+        guard case .dictionary(let values) = value else { return leafKeys(of: value, at: path) }
+        var keys = [String]()
+        for (name, item) in module.items() {
+            if let nested = values[name] {
+                keys += unplaceableKeys(of: nested, at: item, path: path + [name])
+            }
+        }
+        return keys.sorted()
+    }
+
+    private static func unplaceableKeys(of value: NestedItem<String, MLXArray>, at item: ModuleItem, path: [String]) -> [String] {
+        switch (item, value) {
+        case (_, .none), (.value(.parameters), .value):
+            return []
+        case (.value(.module(let child)), .dictionary):
+            return unplaceableKeys(of: value, in: child, at: path)
+        case (.array(let items), .array(let values)):
+            return zip(items, values).enumerated().flatMap { index, pair in
+                unplaceableKeys(of: pair.1, at: pair.0, path: path + [String(index)])
+            }
+        case (.dictionary(let items), .dictionary(let values)):
+            return items.flatMap { name, item in
+                values[name].map { unplaceableKeys(of: $0, at: item, path: path + [name]) } ?? []
+            }
+        default:
+            return leafKeys(of: value, at: path)
+        }
+    }
+
+    private static func leafKeys(of value: NestedItem<String, MLXArray>, at path: [String]) -> [String] {
+        switch value {
+        case .none:
+            return []
+        case .value:
+            return [path.joined(separator: ".")]
+        case .array(let values):
+            return values.enumerated().flatMap { leafKeys(of: $0.element, at: path + [String($0.offset)]) }
+        case .dictionary(let values):
+            return values.flatMap { leafKeys(of: $0.value, at: path + [$0.key]) }
+        }
     }
 
     private static func verifyCoverage(of mapped: [(String, MLXArray)], for module: Module,
@@ -503,6 +566,16 @@ public enum NFKMLXWeights {
         return """
             the checkpoint's shape does not match the model's for \(mismatched.count) parameter(s), \
             which would load cleanly and compute wrong numbers: \(sample)\(more). \
+            The configuration this model was built with likely does not match this checkpoint.
+            """
+    }
+
+    private static func describe(unplaceable: [String]) -> String {
+        let sample = unplaceable.prefix(5).joined(separator: ", ")
+        let more = unplaceable.count > 5 ? " (and \(unplaceable.count - 5) more)" : ""
+        return """
+            the checkpoint supplies \(unplaceable.count) tensor(s) for a part this model was built without, \
+            or at a nesting the model does not have: \(sample)\(more). \
             The configuration this model was built with likely does not match this checkpoint.
             """
     }

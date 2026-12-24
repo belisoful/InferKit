@@ -60,6 +60,10 @@ public struct NFKMLXAudioTaggerConfiguration: Sendable {
         mels: 16, sampleRate: 16000, fftSize: 128, hopSamples: 40, melMinimumHz: 0, melMaximumHz: 8000,
         baseChannels: 4, blocks: 2, embedding: 8, classCount: 6, topK: 3)
 
+    /// The shortest clip the network reads, in samples: every block but the last halves the frames, and one
+    /// frame has to reach the pooled vector.
+    var minimumSamples: Int { ((1 << (blocks - 1)) - 1) * hopSamples }
+
     /// The width the last block emits.
     var outputChannels: Int { baseChannels * (1 << (blocks - 1)) }
 }
@@ -239,24 +243,23 @@ public final class NFKMLXAudioTaggerBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, sampleRate) = Self.audio(from: request) else {
             throw NFKMLXError.unsupportedInput
         }
-        let tags = holder.net.tag(samples, sampleRate: sampleRate, labels: holder.labels)
+        let configuration = holder.net.configuration
+        let matched = NFKMLXAudioRate.matched(samples, from: sampleRate, to: configuration.sampleRate)
+        try NFKMLXAudioRate.require(matched, atLeast: configuration.minimumSamples, sampleRate: configuration.sampleRate)
+        let tags = holder.net.tag(matched, sampleRate: configuration.sampleRate, labels: holder.labels)
         return NFKInferenceResult(outputs: [NFKOutputClassifications: tags])
     }
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

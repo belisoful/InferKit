@@ -99,6 +99,14 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("<bos><|turn>user\n<|image><|image|><|image|><image|>what is it"
                                      + "<|audio><|audio|><|audio|><|audio|><audio|><turn|>\n"), text)
         XCTAssertTrue(text.contains("<|turn>user\nand<turn|>"), "the later turn carries no media")
+
+        func content(_ parts: Any) -> NFKInferenceRequest {
+            NFKInferenceRequest(inputs: [NFKInputMessages: [["role": "user", "content": parts]]], parameters: [:])
+        }
+        let typed: [[String: Any]] = [["type": "text", "text": "what"], ["type": "text", "text": "is it"]]
+        XCTAssertEqual(try model.promptText(content(typed), imageTokens: [2], audioTokens: nil),
+                       try model.promptText(content("what\nis it"), imageTokens: [2], audioTokens: nil))
+        XCTAssertThrowsError(try model.promptText(content([["type": "image_url"]]), imageTokens: [2], audioTokens: nil))
     }
 
     func testAPromptAndAnImageBecomeAReply() throws {
@@ -108,6 +116,7 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertEqual(backend.supportedInputKeys,
                        [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages, NFKInputAudio, NFKInputVideo])
         XCTAssertTrue(backend.supportedParameterKeys.contains(NFKMLXGenerationParameterKey.imageTokenBudget))
+        XCTAssertTrue(backend.supportedParameterKeys.contains(NFKMLXGenerationParameterKey.reusesPromptCache))
         XCTAssertTrue(backend.supportedParameterKeys.isSuperset(of: NFKMLXLoopedDepth.parameterKeys))
         let request = NFKInferenceRequest(
             inputs: [NFKInputPrompt: "what is it", NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)],

@@ -116,6 +116,14 @@ public final class NFKMLXGPU: NSObject {
         return existing(URL(fileURLWithPath: "default.metallib"))
     }
 
+    /// Throws ``NFKMLXError/metalLibraryNotFound`` when `url` is nil. A weights load calls it with
+    /// ``metalLibraryURL``, so a process without the library gets an error where MLX would end it.
+    static func requireMetalLibrary(at url: URL? = metalLibraryURL) throws {
+        guard url != nil else {
+            throw NFKMLXError.metalLibraryNotFound
+        }
+    }
+
     /// Bytes currently allocated to live arrays.
     @objc public static var activeMemory: Int { MLX.Memory.activeMemory }
 

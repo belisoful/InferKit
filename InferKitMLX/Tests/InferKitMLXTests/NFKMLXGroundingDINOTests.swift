@@ -78,6 +78,48 @@ final class NFKMLXGroundingDINOTests: XCTestCase {
         XCTAssertEqual(sizes.map(\.height), [800, 800, 333, 1333])
     }
 
+    func testAnImageTooNarrowForTheResizeIsRefused() throws {
+        for (width, height) in [(1, 2667), (4000, 1), (2, 5333)] {
+            XCTAssertThrowsError(try NFKMLXGroundingDINOImageProcessing.verifyShape(width: width, height: height)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("shorter side"), error.localizedDescription)
+            }
+        }
+        for (width, height) in [(1, 2665), (4000, 2), (3, 5333), (640, 480)] {
+            XCTAssertNoThrow(try NFKMLXGroundingDINOImageProcessing.verifyShape(width: width, height: height))
+        }
+    }
+
+    /// The release resizes to 800 on the shorter side, so the image is 32:1, which caps the longer at 1333.
+    func testTheBackendReadsItsBoxThreshold() throws {
+        let tokens = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", ".", "cat"]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("gdino-vocab-\(UUID().uuidString).txt")
+        try tokens.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        NFKMLXRandom.seed(43)
+        let model = NFKMLXGroundingDINO(net: NFKMLXGroundingDINONet(Self.small),
+                                        tokenizer: try NFKMLXGroundingDINOTokenizer(vocabularyURL: url))
+        let backend = model.inferenceBackend(identifier: "tiny")
+        let key = NFKMLXGroundingDINOParameterKey.boxThreshold
+        XCTAssertEqual(backend.supportedParameterKeys, [key])
+
+        func boxes(_ threshold: Double, width: Int = 256, height: Int = 8) throws -> [NFKDetection] {
+            let gray = [UInt8](repeating: 120, count: width * height * 4)
+            let image = try NFKMLXImageBridge.cgImage(rgba: gray, width: width, height: height, options: NFKMLXImageOptions())
+            let request = NFKInferenceRequest(inputs: [NFKInputImage: image, NFKInputPrompt: "cat"],
+                                              parameters: [key: threshold])
+            let result = try backend.runInference(for: request)
+            return try XCTUnwrap(result.output(forKey: NFKOutputDetections) as? [NFKDetection])
+        }
+        let every = try boxes(0)
+        XCTAssertEqual(every.count, Self.small.queries, "every query passes 0")
+        XCTAssertTrue(every.allSatisfy { $0.label == "cat" && $0.classIndex == 0 })
+        XCTAssertEqual(try boxes(1).count, 0)
+        XCTAssertThrowsError(try boxes(.nan)) { error in
+            XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+        }
+        XCTAssertThrowsError(try boxes(0, width: 4000, height: 1), "too narrow for the resize")
+    }
+
     func testTheCheckpointKeysReachTheNetwork() {
         let keys = [
             "model.backbone.conv_encoder.model.embeddings.patch_embeddings.projection.weight",

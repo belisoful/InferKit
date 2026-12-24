@@ -253,6 +253,10 @@ enum NFKMossBandwidthSubstitution {
         return y
     }
 
+    /// The shortest clip the fourth-order filters extend: `filtfilt` reflects three times the coefficient
+    /// count and refuses a signal no longer than that.
+    static let minimumSamples = 3 * (4 + 1) + 1
+
     /// `scipy.signal.filtfilt` with its defaults: odd extension by `3 · max(len(a), len(b))`, a forward
     /// pass from the step-scaled initial state, a backward pass from the scaled final sample.
     static func zeroPhaseFiltered(_ x: [Double], b: [Double], a: [Double]) -> [Double] {
@@ -357,9 +361,15 @@ public final class NFKMLXMossFormer2SRBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let configuration = holder.net.configuration
         let matched = rate == configuration.sampleRate ? samples : NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
+        try NFKMLXAudioRate.require(matched, atLeast: NFKMossBandwidthSubstitution.minimumSamples,
+                                    sampleRate: configuration.sampleRate)
         let enhanced = holder.net.enhance(matched)
         let url = outputDirectory.appendingPathComponent("mossformer2-sr-\(UUID().uuidString).wav")
         try NFKMLXWaveFile.write(samples: enhanced, sampleRate: configuration.sampleRate, to: url)
@@ -370,12 +380,7 @@ public final class NFKMLXMossFormer2SRBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do { job.finish(with: try self.runInference(for: request)) }
-            catch { job.finish(withError: error as NSError) }
-        }
-        return job
+        return NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

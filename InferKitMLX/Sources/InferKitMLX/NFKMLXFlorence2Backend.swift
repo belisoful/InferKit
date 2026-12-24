@@ -310,6 +310,10 @@ public final class NFKMLXFlorence2Backend: NSObject, NFKInferenceBackend {
     public var backendIdentifier: String { NFKMLXFlorence2.modelName }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let imageValue = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedConfiguration("Florence-2 needs an NFKInputImage")
         }

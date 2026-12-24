@@ -304,11 +304,19 @@ public final class NFKMLXApolloBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let file = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
         let rate = holder.net.configuration.sampleRate
+        // The transform reflects half a window at each end, so a clip is longer than that.
+        let minimum = holder.net.configuration.window / 2 + 1
         // The network restores each channel on its own, as the reference's forward folds channels into the batch.
-        let restored = NFKMLXWaveFile.planar(file.samples, channels: file.channels).map { channel in
-            Self.restore(NFKMLXAudioRate.matched(channel, from: file.sampleRate, to: rate), net: holder.net)
+        let restored = try NFKMLXWaveFile.planar(file.samples, channels: file.channels).map { channel -> [Float] in
+            let matched = NFKMLXAudioRate.matched(channel, from: file.sampleRate, to: rate)
+            try NFKMLXAudioRate.require(matched, atLeast: minimum, sampleRate: rate)
+            return Self.restore(matched, net: holder.net)
         }
         let samples = NFKMLXWaveFile.interleaved(restored)
         let url = outputDirectory.appendingPathComponent("apollo-\(UUID().uuidString).wav")
@@ -327,12 +335,7 @@ public final class NFKMLXApolloBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do { job.finish(with: try self.runInference(for: request)) }
-            catch { job.finish(withError: error as NSError) }
-        }
-        return job
+        return NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {

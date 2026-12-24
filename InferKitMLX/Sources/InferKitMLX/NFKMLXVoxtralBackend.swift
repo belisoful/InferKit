@@ -78,7 +78,9 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     public var isReady: Bool { true }
     public var backendIdentifier: String { identifier }
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio, NFKInputPrompt] }
-    @objc public var supportedParameterKeys: Set<String> { [NFKParameterMaxTokens, NFKParameterConversationKey] }
+    @objc public var supportedParameterKeys: Set<String> {
+        [NFKParameterMaxTokens, NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache]
+    }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason] }
@@ -87,10 +89,10 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
     /// release card's transcription example generates up to 500.
     static let defaultMaximumTokens = 500
 
-    /// The most tokens `request` lets the decoder write.
+    /// The most tokens `request` lets the decoder write. A run refuses one below 0.
     static func tokenLimit(for request: NFKInferenceRequest) -> Int {
         let requested = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
-        return max(requested ?? defaultMaximumTokens, 0)
+        return requested ?? defaultMaximumTokens
     }
 
     /// A run's outputs: the text, the usage, and whether the reply ended its turn or reached `limit`.
@@ -114,39 +116,34 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
         let stopToken = self.stopToken, windowSamples = self.windowSamples
         let language = (request.prompt?.isEmpty == false) ? request.prompt! : "en"
         let limit = Self.tokenLimit(for: request)
-        Task.detached(priority: .userInitiated) { [self] in
-            do {
-                guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-                var matched = NFKMLXAudioRate.matched(samples, from: rate, to: 16000)
-                if matched.count < windowSamples { matched += [Float](repeating: 0, count: windowSamples - matched.count) }
-                else if matched.count > windowSamples { matched = Array(matched[0 ..< windowSamples]) }
-                let mel = NFKMLXMel.logMel(matched, sampleRate: 16000, nMels: holder.net.config.audioMels)
-                let audio = holder.net.audioEmbeddings(mel)
-                let audioCount = audio.dim(0)
+        return NFKMLXRunScope.submit { [self] in
+            try NFKMLXContextRoom.requireLimit(limit, source: identifier)
+            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+            var matched = NFKMLXAudioRate.matched(samples, from: rate, to: 16000)
+            if matched.count < windowSamples { matched += [Float](repeating: 0, count: windowSamples - matched.count) }
+            else if matched.count > windowSamples { matched = Array(matched[0 ..< windowSamples]) }
+            let mel = NFKMLXMel.logMel(matched, sampleRate: 16000, nMels: holder.net.config.audioMels)
+            let audio = holder.net.audioEmbeddings(mel)
+            let audioCount = audio.dim(0)
 
-                let tokenizer = holder.tokenizer
-                func special(_ name: String) -> Int { tokenizer.specialTokenId(name) ?? -1 }
-                var tokens = [tokenizer.bosTokenId, special("[INST]"), special("[BEGIN_AUDIO]")]
-                tokens += Array(repeating: holder.net.config.audioTokenId, count: audioCount)
-                tokens += [special("[/INST]")]
-                tokens += tokenizer.encode("lang:\(language)").map(\.intValue)
-                tokens += [special("[TRANSCRIBE]")]
+            let tokenizer = holder.tokenizer
+            func special(_ name: String) -> Int { tokenizer.specialTokenId(name) ?? -1 }
+            var tokens = [tokenizer.bosTokenId, special("[INST]"), special("[BEGIN_AUDIO]")]
+            tokens += Array(repeating: holder.net.config.audioTokenId, count: audioCount)
+            tokens += [special("[/INST]")]
+            tokens += tokenizer.encode("lang:\(language)").map(\.intValue)
+            tokens += [special("[TRANSCRIBE]")]
 
-                let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                                           request: request, limit: limit, stop: stopToken)
-                let text = tokenizer.decode(produced.map { NSNumber(value: $0) })
-                job.finish(with: NFKInferenceResult(outputs: Self.outputs(
-                    text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit)))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
+            let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
+                                                       request: request, limit: limit, stop: stopToken)
+            let text = tokenizer.decode(produced.map { NSNumber(value: $0) })
+            return NFKInferenceResult(outputs: Self.outputs(
+                text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
         }
-        return job
     }
 
     /// Generation through the conversation the request names or its prompt continues, under the generation lock.

@@ -324,7 +324,7 @@ public final class NFKMLXTripoSGPipeline: @unchecked Sendable {
             let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, transform: cast(to: dtype),
                                                                      expand: { packing.expand($0, $1) })
             try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
-            NFKMLXGPU.clearCache()
+            NFKMLXGPU.releaseCachedMemory()
             return
         }
         let conversion: DType? = dtype == .float32 ? nil : dtype

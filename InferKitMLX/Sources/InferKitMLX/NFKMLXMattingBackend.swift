@@ -24,13 +24,17 @@ public struct NFKMattingConfiguration: @unchecked Sendable {
     public var outputsTexture: Bool
     /// The device for texture output. Defaults to the system default device.
     public var device: MTLDevice?
+    /// Whether the forward reads the hint under `NFKInputMask`. A model that takes the plate alone sets
+    /// `false`: the backend then neither declares nor decodes a hint. Introduced in InferKit 0.4.0.
+    public var readsHint: Bool
 
     public init(plateChannels: Int = 3,
                 imageOptions: NFKMLXImageOptions = NFKMLXImageOptions(),
                 tileSize: Int = 0,
                 emitsMatte: Bool = false,
                 outputsTexture: Bool = false,
-                device: MTLDevice? = nil) {
+                device: MTLDevice? = nil,
+                readsHint: Bool = true) {
         precondition(plateChannels == 3 || plateChannels == 4, "plateChannels must be 3 or 4")
         self.plateChannels = plateChannels
         self.imageOptions = imageOptions
@@ -38,6 +42,7 @@ public struct NFKMattingConfiguration: @unchecked Sendable {
         self.emitsMatte = emitsMatte
         self.outputsTexture = outputsTexture
         self.device = device
+        self.readsHint = readsHint
     }
 }
 
@@ -49,8 +54,8 @@ public struct NFKMattingConfiguration: @unchecked Sendable {
 /// (which preserves alpha and accepts either a `CGImage` or an `MTLTexture`):
 ///
 /// - Input: the plate under `NFKInputImage` and an optional hint (a trimap or coarse alpha) under
-///   `NFKInputMask`. Each is a `CGImage` or an `MTLTexture`. A hint of another size than the plate
-///   resamples to the plate's size.
+///   `NFKInputMask`. Each is a `CGImage` or an `MTLTexture`. A three-channel plate keeps the color stored
+///   under a transparent pixel. A hint of another size than the plate resamples to the plate's size. A configuration whose `readsHint` is false takes no hint.
 /// - Forward: a closure mapping the plate tensor `[H, W, C]` and the optional hint tensor `[H, W, 1]`
 ///   (both `0...1`) to an output tensor `[H, W, 4]` — straight foreground RGB and the alpha matte.
 /// - Output: the composited RGBA image under `NFKOutputImage`, and (when `emitsMatte`) the matte on
@@ -65,9 +70,9 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
     public typealias Forward = @Sendable (_ plate: MLXArray, _ hint: MLXArray?) -> MLXArray
 
     /// The same mapping, with the originating request available — for a model whose behavior depends on a
-    /// parameter the plate cannot carry, such as SAM's click point.
+    /// parameter the plate cannot carry, such as SAM's click point. An error it throws fails the run.
     public typealias RequestForward = @Sendable (_ plate: MLXArray, _ hint: MLXArray?,
-                                                 _ request: NFKInferenceRequest) -> MLXArray
+                                                 _ request: NFKInferenceRequest) throws -> MLXArray
 
     /// Makes the forward of one live stream, which carries the model's state from each frame to the next.
     /// Introduced in InferKit 0.4.0.
@@ -130,10 +135,10 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
     /// forward was built to read. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> { forwardParameterKeys }
 
-    /// The request inputs the backend reads: the plate and the hint, plus whatever the request-aware
-    /// forward was built to read. Introduced in InferKit 0.4.0.
+    /// The request inputs the backend reads: the plate, the hint where the configuration's `readsHint` is
+    /// set, and whatever the request-aware forward was built to read. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> {
-        forwardInputKeys.union([NFKInputImage, NFKInputMask])
+        forwardInputKeys.union(configuration.readsHint ? [NFKInputImage, NFKInputMask] : [NFKInputImage])
     }
 
     /// The result keys the backend writes: the composite, and the matte on its own when the configuration
@@ -242,8 +247,9 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedInput
         }
         let colorSpace = configuration.imageOptions.colorSpace
-        let (plateBytes, width, height) = try NFKMLXImageBridge.rgbaBytes(from: plateValue, colorSpace: colorSpace)
-        let hint = try request.input(forKey: NFKInputMask).map {
+        let (plateBytes, width, height) = try Self.plateBytes(from: plateValue, configuration: configuration)
+        let hintValue = configuration.readsHint ? request.input(forKey: NFKInputMask) : nil
+        let hint = try hintValue.map {
             try hintBytes(from: $0, colorSpace: colorSpace, width: width, height: height)
         }
 
@@ -262,7 +268,7 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
                     let patch = subImage(hintBytes, width: width, x: x, y: y, tileWidth: tileWidth, tileHeight: tileHeight)
                     return NFKMLXImageBridge.tensor(rgba: patch, width: tileWidth, height: tileHeight, channels: 1)
                 }
-                let output = forward(plateTensor, hintTensor, request)
+                let output = try forward(plateTensor, hintTensor, request)
                 eval(output)
                 let (patchBytes, patchWidth, patchHeight) = try NFKMLXImageBridge.rgbaBytes(from: output)
                 guard patchWidth == tileWidth, patchHeight == tileHeight else {
@@ -280,6 +286,17 @@ public final class NFKMLXMattingBackend: NSObject, NFKInferenceBackend {
             outputs[NFKOutputMask] = try makeOutput(rgba: matte(from: result), width: width, height: height, configuration: configuration)
         }
         return outputs
+    }
+
+    /// The plate's straight RGBA8 bytes. A three-channel plate keeps the color stored under a transparent
+    /// pixel, and a four-channel plate keeps its alpha.
+    static func plateBytes(from value: Any, configuration: NFKMattingConfiguration) throws
+        -> (bytes: [UInt8], width: Int, height: Int) {
+        let colorSpace = configuration.imageOptions.colorSpace
+        guard configuration.plateChannels == 3 else {
+            return try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: colorSpace)
+        }
+        return try NFKMLXImageBridge.opaqueBytes(from: value, opaque: .stored, colorSpace: colorSpace)
     }
 
     /// The hint's straight RGBA8 bytes at the plate's size.

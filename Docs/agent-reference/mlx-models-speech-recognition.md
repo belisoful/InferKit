@@ -155,7 +155,10 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   carries its onset). The release is an unpacked `.nemo` tar (`model_weights.ckpt` through the native
   torch reader; the SentencePiece **BPE** `*_tokenizer.vocab` piece table — recognition only decodes,
   so the pieces alone reproduce SentencePiece's `decode`: concatenate, `▁` → space, drop the leading
-  space); `@objc backendWithDirectoryURL:error:`.
+  space); `@objc backendWithDirectoryURL:error:`. A segment's label is its token's own text with the
+  word-starting space kept (`NFKMLXParakeetVocabulary.texts(for:)`), so the joined labels are the transcript.
+  A clip shorter than one 10 ms hop holds no feature frame, and the backend refuses it by length. Canary and
+  Granite Speech do the same (`NFKMLXAudioRate.require(_:atLeast:sampleRate:)`). Tests: `NFKMLXParakeetTests`.
   Reference parity on the released weights, on the real validation clip, seam by seam against
   NeMo's own EncDecRNNTBPEModel (`run_reference.py parakeet --checkpoint <the .nemo>`,
   `IK_PARITY_PARAKEET` + `IK_VAL_PARAKEET`, the new `nemo` oracle env): features 0.9999999996, the
@@ -441,7 +444,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `length` when the reply reached its limit, else `stop`. Granite Speech's prompt is the chat template's
   rendering with no system turn supplied: the system turn carries `Today's Date: <%B %d, %Y>` in local time
   after the knowledge cutoff, and every turn closes with `<|end_of_text|>` and a newline
-  (`NFKMLXGraniteSpeechBackend.systemPrompt(on:)`, `promptTokens(…)`). The old prompt had neither.
+  (`NFKMLXGraniteSpeechBackend.systemPrompt(on:)`, `promptTokens(…)`). The old prompt had neither. An empty
+  prompt takes the default instruction, as an absent one does (`instruction(of:)`).
   The Voxtral backend reads the first 30 s of a clip, one encoder window; the release reads longer audio
   in further 30 s windows, which the port does not yet do. The catalog's audio input states the limit. Tests: `NFKMLXVoxtralTests.testATranscriptionRunsToTheCardsFiveHundredTokensUnlessARequestNamesALimit`,
   `testAReplyReportsWhetherItEndedItsTurnOrReachedItsLimit`, and
@@ -494,7 +498,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   of each chunk aligned against the last `2 · delay` ids before it, `max_steps_per_timestep` 2,
   `min_lcs_length` 1, `parallel_chunking`). `longest_common_subsequence_merge` is ported as written,
   including its unbounded column read in the partial-merge trace back, which the port reads as no run. A
-  recording over 3600 s is read in hours without overlap and the hours' texts are joined with a space. The
+  recording over 3600 s is read in hours without overlap and the hours' texts are joined with a space. An
+  hour that starts within one hop of the end holds no feature frame and is left out. The
   last chunk runs at its own length, where NeMo pads it to the chunk's length and masks the padding. The
   512-token cap per pass stays: NeMo's per-chunk cap is `min(1024, encoder frames + 50)`, at most 551 for
   a 40 s chunk. Measured: the merge matches NeMo's own functions (nemo-toolkit in the `nemo` env) on 400

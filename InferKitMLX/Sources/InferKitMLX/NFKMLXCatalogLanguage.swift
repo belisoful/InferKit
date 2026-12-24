@@ -586,7 +586,7 @@ extension NFKMLXCatalogLanguage {
     fileprivate static func topPOption(_ defaultValue: Float = generationDefaults.topP) -> NFKModelOption {
         .option(NFKParameterTopP, kind: NFKModelOptionKindNumber, title: "Top P",
                 help: "Samples from the smallest set of tokens whose probability passes this. Ignored at temperature 0.",
-                defaultValue: Double(defaultValue), minimum: 0, maximum: 1)
+                defaultValue: Double(defaultValue), minimum: 0.01, maximum: 1)
     }
 
     fileprivate static func topKOption(_ defaultValue: Int = generationDefaults.topK) -> NFKModelOption {
@@ -664,6 +664,12 @@ extension NFKMLXCatalogLanguage {
     fileprivate static func conversationKeyOption() -> NFKModelOption {
         .option(NFKParameterConversationKey, kind: NFKModelOptionKindText, title: "Conversation key",
                 help: "A name for the conversation, whose prompt cache a later request of the same name continues from.")
+    }
+
+    fileprivate static func reusesPromptCacheOption() -> NFKModelOption {
+        .option(NFKMLXGenerationParameterKey.reusesPromptCache, kind: NFKModelOptionKindBoolean, title: "Reuse prompt cache",
+                help: "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+                defaultValue: generationDefaults.reusesPromptCache, group: "Cache")
     }
 
     fileprivate static func draftTokensOption() -> NFKModelOption {
@@ -939,7 +945,7 @@ extension NFKMLXCatalogLanguage {
                 variants: [familyVariant(release.name, release.repository, displayName: release.displayName,
                                          isDefault: true, files: files)],
                 license: .apache2(), readsReasoning: false, outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
-                parameters: toolDecoderOptions() + [conversationKeyOption()],
+                parameters: toolDecoderOptions() + [conversationKeyOption(), reusesPromptCacheOption()],
                 residencies: residencies(routesExperts: release.routesExperts))
             entry.modelTypes = ["granitemoehybrid"]
             entry.takesAdapters(trainedOn: [release.repository])
@@ -959,7 +965,7 @@ extension NFKMLXCatalogLanguage {
                                                          weights: NFKMLXNemotronH.weightFiles))],
             license: license(repository), readsReasoning: false,
             outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
-            parameters: toolDecoderOptions() + [conversationKeyOption()], residencies: streamedResidencies)
+            parameters: toolDecoderOptions() + [conversationKeyOption(), reusesPromptCacheOption()], residencies: streamedResidencies)
         entry.modelTypes = ["nemotron_h"]
         entry.takesAdapters(trainedOn: [repository])
         return entry
@@ -977,7 +983,7 @@ extension NFKMLXCatalogLanguage {
                                                          weights: NFKMLXNemotronH.weightFiles))],
             license: license(repository), readsReasoning: false,
             outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
-            parameters: toolDecoderOptions() + [conversationKeyOption()], residencies: streamedResidencies)
+            parameters: toolDecoderOptions() + [conversationKeyOption(), reusesPromptCacheOption()], residencies: streamedResidencies)
         entry.modelTypes = ["nemotron_h"]
         entry.takesAdapters(trainedOn: [repository])
         return entry
@@ -993,7 +999,7 @@ extension NFKMLXCatalogLanguage {
                                      files: releaseFiles(required: NFKMLXMamba.requiredFiles, optional: NFKMLXMamba.optionalFiles,
                                                          weights: NFKMLXMamba.weightFiles))],
             license: .apache2(), readsReasoning: false, outputs: [textOutput, usageOutput, finishReasonOutput],
-            parameters: samplingOptions(nil) + [maxTokensOption(), seedOption(), conversationKeyOption()],
+            parameters: samplingOptions(nil) + [maxTokensOption(), seedOption(), conversationKeyOption(), reusesPromptCacheOption()],
             residencies: streamedResidencies)
         // A state-space decoder has no position table; Mistral states retrieval tested to 256k tokens.
         entry.outputTokenLimit = 262_144
@@ -1138,7 +1144,7 @@ extension NFKMLXCatalogLanguage {
             inputs: [promptInput, messagesInput, imageInput(help: "An image the reply is about."),
                      .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about. Its first 30 seconds are read.")],
             outputs: [textOutput, usageOutput, finishReasonOutput],
-            parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(), conversationKeyOption()],
+            parameters: samplingOptions(gemmaSampling) + [maxTokensOption(), seedOption(), conversationKeyOption(), reusesPromptCacheOption()],
             variants: [variant(release, files: releaseFiles(required: NFKMLXGemma3n.requiredFiles,
                                                             optional: NFKMLXGemma3n.optionalFiles,
                                                             weights: NFKMLXGemma3n.weightFiles))],
@@ -1154,7 +1160,7 @@ extension NFKMLXCatalogLanguage {
             summary: "\(release.displayName), a \(kind) Gemma 4 decoder that writes text, thinks before it answers when asked to, and calls tools.",
             registryName: release.name, tasks: [NFKModelTaskTextGeneration],
             inputs: [promptInput, messagesInput], outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
-            parameters: toolDecoderOptions(sampling: gemmaSampling) + [conversationKeyOption(), reasoningEffortOption()],
+            parameters: toolDecoderOptions(sampling: gemmaSampling) + [conversationKeyOption(), reusesPromptCacheOption(), reasoningEffortOption()],
             variants: [variant(release, files: releaseFiles(required: NFKMLXGemmaLanguage.requiredFiles,
                                                             optional: NFKMLXGemmaLanguage.optionalFiles,
                                                             weights: NFKMLXGemmaLanguage.weightFiles))],
@@ -1183,7 +1189,7 @@ extension NFKMLXCatalogLanguage {
                      .input(NFKInputAudio, title: "Audio", help: "A recording the reply is about, for a release that reads audio. Its first 30 seconds are read."),
                      .input(NFKInputVideo, title: "Video", help: "A video the reply is about, read as evenly spaced frames.")],
             outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
-            parameters: toolDecoderOptions(sampling: gemmaSampling) + [conversationKeyOption(), reasoningEffortOption(),
+            parameters: toolDecoderOptions(sampling: gemmaSampling) + [conversationKeyOption(), reusesPromptCacheOption(), reasoningEffortOption(),
                                                                        imageTokenBudgetOption(),
                                                                        .option(NFKParameterVideoFrameCount, kind: NFKModelOptionKindInteger,
                                                                                title: "Video frames",
@@ -1347,7 +1353,7 @@ extension NFKMLXCatalogLanguage {
             inputs: [promptInput, messagesInput] + (release.readsImages ? [imageInput()] : []),
             outputs: toolCallingOutputs + [reasoningOutput, usageOutput, finishReasonOutput],
             parameters: samplingOptions(release.sampling) + [maxTokensOption(), seedOption(), jsonSchemaOption(),
-                         chatTemplateOption(), prefillChunkOption(), conversationKeyOption(), toolsOption(),
+                         chatTemplateOption(), prefillChunkOption(), conversationKeyOption(), reusesPromptCacheOption(), toolsOption(),
                          toolCallFormatOption(), reasoningFormatOption(), reasoningEffortOption()],
             variants: [variant(release, files: releaseFiles(required: NFKMLXDeepSeek.deepSeekRequiredFiles,
                                                             optional: NFKMLXDeepSeek.deepSeekOptionalFiles,
@@ -1386,7 +1392,7 @@ extension NFKMLXCatalogLanguage {
     /// length, the seed, and the conversation a request continues.
     private static var visionChatOptions: [NFKModelOption] {
         samplingOptions(nil) + [maxTokensOption(NFKMLXGenerationBackend.defaultAnswerTokens, help: "The most tokens the reply runs to."),
-                                seedOption(), conversationKeyOption()]
+                                seedOption(), conversationKeyOption(), reusesPromptCacheOption()]
     }
 
     fileprivate static func smolVLMEntry(_ size: SmolVLMSize) -> NFKMLXCatalogEntry {
@@ -1456,7 +1462,7 @@ extension NFKMLXCatalogLanguage {
                      .input(NFKInputAudio, title: "Audio", help: phi4MMAudioHelp),
                      .input(NFKInputAudios, title: "Recordings", help: "Several recordings the reply is about, each at a rate the Audio input reads.")],
             outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
-            parameters: [temperatureOption(), topPOption(), maxTokensOption(), seedOption(), conversationKeyOption(),
+            parameters: [temperatureOption(), topPOption(), topKOption(), maxTokensOption(), seedOption(), conversationKeyOption(), reusesPromptCacheOption(),
                          toolsOption(), toolCallFormatOption(help: phi4MMToolCallFormatHelp)],
             variants: [variant(release, files: releaseFiles(required: NFKMLXPhi4MM.requiredFiles,
                                                             optional: NFKMLXPhi4MM.optionalFiles,

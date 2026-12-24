@@ -157,7 +157,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     `NFKMLXQwen3TTSParameterKey.referenceTranscript` (with it, in-context cloning; without, the x-vector
     alone), caches the last cloned voice, and resamples the clip with the torchaudio sinc resampler where
     the reference uses librosa's soxr. CustomVoice reads `NFKParameterVoice`; VoiceDesign and 1.7B
-    CustomVoice read `NFKMLXQwen3TTSParameterKey.instruction`. Factories: `backendWithDirectoryURL:error:`,
+    CustomVoice read `NFKMLXQwen3TTSParameterKey.instruction`. A backend declares the keys its own release
+    reads (`requestParameterKeys(for:)`, `requestInputKeys(for:)`), and its catalog entry lists the same ones. A
+    CustomVoice request without a speaker takes `vivian`, or a fine-tuned release's first speaker. Factories: `backendWithDirectoryURL:error:`,
     `…precision:error:`, `backendWithRelease:revision:cacheDirectoryURL:precision:error:` and its
     `completionHandler:` peer (a nil revision fetches the measured commit), `register()` for the five names.
   - **Parity** (`NFKMLXQwen3TTSTests`), worst over each seam's cases, floored:
@@ -332,11 +334,21 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   truncates other languages to 510 (kokoro 0.7.16); chunking every language is this port's choice, since the
   backend reads phonemes and knows no language. Strings within 510 run as before, so the parity records are
   unchanged. Tests: `NFKMLXKokoroChunkingTests`.
+- **Kokoro symbols outside the vocabulary.** `KModel.forward` drops a symbol its vocabulary has no id for, and
+  so does the port. The backend names the distinct dropped symbols, in order of first appearance, under
+  `NFKMLXKokoroOutputKey.droppedSymbols`, and refuses text of which no symbol has an id
+  (`NFKMLXKokoro.droppedSymbols(in:vocab:limit:)`). Tests: `NFKMLXKokoroChunkingTests`.
+- **Speech cut at a token limit.** T3 writes at most 1000 speech tokens (`NFKMLXT3SamplingOptions.maximumTokens`),
+  and the Qwen3-TTS talker its `NFKParameterMaxTokens`. Both backends write `NFKOutputFinishReason`: `length`
+  when the loop ran to the limit without the stop token, `stop` otherwise. Tests:
+  `NFKMLXChatterboxParameterKeyTests.testT3ReportsWhetherItReachedItsTokenLimit`,
+  `NFKMLXQwen3TTSTests.testTheTalkerReportsWhetherItReachedItsTokenLimit`.
 - **The requested sample rate is a resample (2026-12-08).** `NFKMLXSpeechConfiguration.hasFixedRate` marks a
   model that generates at its own rate: Kokoro and Chatterbox at 24 kHz, the FastSpeech2 voice and
   `NFKMLXTTS` at their vocoder's rate. A request's `NFKParameterSampleRate` used to relabel the WAV
   header over the same samples, which changed the speed and pitch; the backend now generates at the
   model's rate and resamples with `NFKMLXAudioRate.matched` (the polyphase resampler). A closure backend
-  without the flag still generates at the requested rate. Tests:
+  without the flag still generates at the requested rate. A rate outside 8000 to 192000 hertz is refused before
+  the model runs, and a synthesis with no samples fails with `noOutput`. Tests:
   `NFKMLXSpeechBackendTests.testAFixedRateModelIsResampledToTheRequestedRate`,
   `testTheShippedVoicesDeclareTheirNativeRate`, `NFKMLXTTSTests.testTheSpeechBackendResamplesItsSpeechToARequestedRate`.

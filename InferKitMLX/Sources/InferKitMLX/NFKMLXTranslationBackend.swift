@@ -151,6 +151,10 @@ public final class NFKMLXTranslationBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
         try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
             try run(request)
@@ -167,6 +171,7 @@ public final class NFKMLXTranslationBackend: NSObject, NFKInferenceBackend {
         let source = request.parameter(forKey: NFKParameterSourceLanguage) as? String
         var decoding = translator.defaultDecoding
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
+            try NFKMLXContextRoom.requireLimit(value.intValue, source: translator.identifier)
             decoding.maxTokens = max(1, value.intValue)
         }
         if let value = request.parameter(forKey: NFKMLXTranslationParameterKey.beamCount) as? NSNumber {

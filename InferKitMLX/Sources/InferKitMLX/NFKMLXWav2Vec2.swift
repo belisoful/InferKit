@@ -127,6 +127,11 @@ public struct NFKMLXWav2Vec2Configuration: Sendable, Equatable {
         zip(convKernels, convStrides).reduce(samples) { length, layer in (length - layer.0) / layer.1 + 1 }
     }
 
+    /// The fewest samples that give one feature frame: the feature encoder's receptive field.
+    var minimumSamples: Int {
+        zip(convKernels, convStrides).reversed().reduce(1) { frames, layer in (frames - 1) * layer.1 + layer.0 }
+    }
+
     /// The seconds between two output frames: the feature encoder's total stride over the 16 kHz input,
     /// transformers' `inputs_to_logits_ratio / sampling_rate`.
     var secondsPerFrame: Double {

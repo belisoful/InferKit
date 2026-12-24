@@ -90,6 +90,20 @@ public final class NFKMLXReasoningFormat: NSObject, @unchecked Sendable {
                                            answerPrefix: markers.count == 3 ? markers[2] : ""))
     }
 
+    /// The format a request states under ``NFKMLXGenerationParameterKey/reasoningFormat``, `.some(nil)` for
+    /// `"none"`, or nil for a request that states none.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a value ``named(_:)`` does not read.
+    static func requested(in request: NFKInferenceRequest) throws -> NFKMLXReasoningFormat?? {
+        guard let value = request.parameter(forKey: NFKMLXGenerationParameterKey.reasoningFormat) else { return nil }
+        guard let format = named(value) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKMLXGenerationParameterKey.reasoningFormat) is \"think\", \"harmony\", \"none\", or a list of two "
+                + "or three marker strings; \"\(value)\" names no format")
+        }
+        return .some(format)
+    }
+
     public override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? NFKMLXReasoningFormat else { return false }
         return opening == other.opening && closing == other.closing && answerPrefix == other.answerPrefix

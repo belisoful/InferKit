@@ -125,6 +125,10 @@ import MLX
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let image = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedConfiguration("ShieldGemma 2 judges an image under NFKInputImage")
         }

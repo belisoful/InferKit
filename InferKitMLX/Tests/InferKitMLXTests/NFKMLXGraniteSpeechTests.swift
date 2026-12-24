@@ -54,6 +54,35 @@ final class NFKMLXGraniteSpeechTests: XCTestCase {
         XCTAssertEqual(cut[NFKOutputFinishReason] as? String, NFKFinishReasonLength)
     }
 
+    func testAnEmptyPromptTakesTheDefaultInstruction() {
+        let fallback = NFKMLXGraniteSpeechBackend.defaultInstruction
+        XCTAssertEqual(NFKMLXGraniteSpeechBackend.instruction(of: NFKInferenceRequest(inputs: [:])), fallback)
+        XCTAssertEqual(NFKMLXGraniteSpeechBackend.instruction(of: NFKInferenceRequest(inputs: [NFKInputPrompt: ""])), fallback)
+        XCTAssertEqual(NFKMLXGraniteSpeechBackend.instruction(of: NFKInferenceRequest(inputs: [NFKInputPrompt: "translate"])),
+                       "translate")
+    }
+
+    func testANegativeTokenLimitIsRefused() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGraniteSpeechBackend(net: tinyNet(), tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 40),
+                                                 identifier: "granite-speech-test")
+        let request = NFKInferenceRequest(inputs: [:], parameters: [NFKParameterMaxTokens: -1])
+        XCTAssertThrowsError(try backend.runInference(for: request)) { error in
+            XCTAssertTrue(error.localizedDescription.contains(NFKParameterMaxTokens), error.localizedDescription)
+        }
+    }
+
+    func testAClipShorterThanOneFrameIsRefusedByLength() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGraniteSpeechBackend(net: tinyNet(), tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 40),
+                                                 identifier: "granite-speech-test")
+        let clip = NFKMLXWaveFile.data(samples: [Float](repeating: 0.1, count: 159), sampleRate: 16000)
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: clip]))) { error in
+            XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceUnsupported.rawValue)
+            XCTAssertTrue(error.localizedDescription.contains("at least 160 "), error.localizedDescription)
+        }
+    }
+
     private func cosine(_ mine: MLXArray, _ reference: MLXArray) -> Float {
         eval(mine)
         let a = mine.reshaped([-1]).asArray(Float.self), b = reference.reshaped([-1]).asArray(Float.self)

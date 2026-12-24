@@ -585,10 +585,10 @@ extension NFKMLXRetinaFace {
         return NFKMLXDetectionBackend(identifier: modelName,
                                       parameterKeys: [NFKMLXDetectionParameterKey.confidenceThreshold,
                                                       NFKMLXDetectionParameterKey.overlapThreshold]) { image, request in
-            let confidence = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
-                                                                   default: 0.8)
-            let overlap = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.overlapThreshold,
-                                                                default: 0.4)
+            let confidence = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXDetectionParameterKey.confidenceThreshold, default: 0.8)
+            let overlap = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXDetectionParameterKey.overlapThreshold, default: 0.4)
             return detect(image, using: holder.net, confidenceThreshold: confidence, suppressionThreshold: overlap).map { face in
                 let box = CGRect(x: face.boundingBox.minX / CGFloat(image.width),
                                  y: face.boundingBox.minY / CGFloat(image.height),
@@ -636,7 +636,8 @@ final class NFKMLXDetectionBackend: NSObject, NFKInferenceBackend {
     private let box: NFKMLXDetectionBox
 
     /// A backend whose `detect` reads the request's parameters, which it declares as `parameterKeys`.
-    init(identifier: String, parameterKeys: Set<String>, detect: @escaping (CGImage, NFKInferenceRequest) -> [NFKDetection]) {
+    init(identifier: String, parameterKeys: Set<String>,
+         detect: @escaping (CGImage, NFKInferenceRequest) throws -> [NFKDetection]) {
         self.identifier = identifier
         self.parameterKeys = parameterKeys
         self.box = NFKMLXDetectionBox(detect)
@@ -656,15 +657,19 @@ final class NFKMLXDetectionBackend: NSObject, NFKInferenceBackend {
     @objc var supportedOutputKeys: Set<String> { [NFKOutputDetections] }
 
     func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let value = request.input(forKey: NFKInputImage),
-              let image = try? NFKMLXImageBridge.cgImage(fromValue: value) else {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
-        return NFKInferenceResult(outputs: [NFKOutputDetections: box.detect(image, request)])
+        let image = try NFKMLXImageBridge.cgImage(fromValue: value)
+        return NFKInferenceResult(outputs: [NFKOutputDetections: try box.detect(image, request)])
     }
 }
 
 private final class NFKMLXDetectionBox: @unchecked Sendable {
-    let detect: (CGImage, NFKInferenceRequest) -> [NFKDetection]
-    init(_ detect: @escaping (CGImage, NFKInferenceRequest) -> [NFKDetection]) { self.detect = detect }
+    let detect: (CGImage, NFKInferenceRequest) throws -> [NFKDetection]
+    init(_ detect: @escaping (CGImage, NFKInferenceRequest) throws -> [NFKDetection]) { self.detect = detect }
 }

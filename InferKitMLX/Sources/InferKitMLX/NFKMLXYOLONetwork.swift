@@ -515,7 +515,8 @@ public final class NFKMLXYOLOGenerationBackend: NSObject, NFKInferenceBackend {
     private let identifier: String
 
     init(net: NFKMLXYOLOGenerationNet, identifier: String, labels: [String]?) {
-        holder = NFKYOLOGenerationBackendHolder(net, labels: labels)
+        holder = NFKYOLOGenerationBackendHolder(net, labels: NFKMLXRFDetr.contiguousLabels(
+            labels, classCount: net.classCount))
         self.identifier = identifier
         super.init()
     }
@@ -554,27 +555,21 @@ public final class NFKMLXYOLOGenerationBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
-                let detections = holder.net.detect(
-                    image, labels: holder.labels,
-                    confidenceThreshold: NFKMLXDetectionParameterKey.threshold(
-                        request, NFKMLXDetectionParameterKey.confidenceThreshold, default: 0.25),
-                    iouThreshold: NFKMLXDetectionParameterKey.threshold(
-                        request, NFKMLXDetectionParameterKey.overlapThreshold, default: 0.7))
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputDetections: detections]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
+            let detections = holder.net.detect(
+                image, labels: holder.labels,
+                confidenceThreshold: try NFKMLXDetectionParameterKey.finiteThreshold(
+                    request, NFKMLXDetectionParameterKey.confidenceThreshold, default: 0.25),
+                iouThreshold: try NFKMLXDetectionParameterKey.finiteThreshold(
+                    request, NFKMLXDetectionParameterKey.overlapThreshold, default: 0.7))
+            return NFKInferenceResult(outputs: [NFKOutputDetections: detections])
         }
-        return job
     }
 }
 

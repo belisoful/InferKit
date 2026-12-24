@@ -190,6 +190,7 @@ public final class NFKMLXU2Net: NSObject {
         let holder = NFKMLXU2NetHolder(net)
         var configuration = NFKMattingConfiguration()
         configuration.emitsMatte = true
+        configuration.readsHint = false
         configuration.plateChannels = 3
         return NFKMLXMattingBackend(identifier: spec.name, isReady: true, configuration: configuration) { plate, _ in
             let saliency = matte(plate, net: holder.net)

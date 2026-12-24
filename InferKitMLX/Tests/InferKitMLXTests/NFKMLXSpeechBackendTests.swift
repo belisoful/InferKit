@@ -129,6 +129,52 @@ final class NFKMLXSpeechBackendTests: XCTestCase {
         XCTAssertLessThanOrEqual(worst, 1.0 / 32767 + 1e-6, "the generated waveform, resampled")
     }
 
+    func testASampleRateOutsideTheRangeIsRefusedByName() {
+        nonisolated(unsafe) var runs = 0
+        let backend = NFKMLXSpeechBackend { _, _ in
+            runs += 1
+            return MLXArray([Float(0)])
+        }
+        for rate in [0, -1, 7999, 192_001, 1e9, Double.nan, .infinity] {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"], parameters: [NFKParameterSampleRate: rate])
+            XCTAssertThrowsError(try backend.runInference(for: request), "\(rate)") { error in
+                XCTAssertTrue(error.localizedDescription.contains(NFKParameterSampleRate), error.localizedDescription)
+            }
+        }
+        XCTAssertEqual(runs, 0, "the rate is checked before the model runs")
+        for rate in [8000, 192_000] {
+            let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"], parameters: [NFKParameterSampleRate: rate])
+            XCTAssertEqual(try NFKMLXSpeechBackend.requestedSampleRate(of: request), rate)
+        }
+    }
+
+    func testASpeechModelsFinishReasonReachesTheResult() throws {
+        try requireMLXRuntime()
+        for (reachedLimit, reason) in [(true, NFKFinishReasonLength), (false, NFKFinishReasonStop)] {
+            let backend = NFKMLXSpeechBackend(identifier: "token-speech", configuration: NFKMLXSpeechConfiguration(),
+                                              parameterKeys: [], outputKeys: [NFKOutputFinishReason]) { _, _, _ in
+                NFKMLXSpeechRender(MLXArray([Float(0), 0.5]), reachedLimit: reachedLimit)
+            }
+            XCTAssertEqual(backend.supportedOutputKeys, [NFKOutputAudio, NFKOutputFinishReason])
+            let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"]))
+            XCTAssertEqual(result.output(forKey: NFKOutputFinishReason) as? String, reason)
+            let url = try XCTUnwrap((result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)?.fileURL)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let plain = NFKMLXSpeechBackend { _, _ in MLXArray([Float(0)]) }
+        XCTAssertEqual(plain.supportedOutputKeys, [NFKOutputAudio])
+    }
+
+    func testASynthesisWithNoSamplesFails() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXSpeechBackend { _, _ in MLXArray([Float]()) }
+        XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"]))) { error in
+            guard case .noOutput? = error as? NFKMLXError else {
+                return XCTFail("\(error)")
+            }
+        }
+    }
+
     func testTheShippedVoicesDeclareTheirNativeRate() {
         XCTAssertTrue(NFKMLXKokoro.speechConfiguration.hasFixedRate)
         XCTAssertEqual(NFKMLXKokoro.speechConfiguration.sampleRate, 24000)

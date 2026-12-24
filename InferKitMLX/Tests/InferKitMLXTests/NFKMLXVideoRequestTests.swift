@@ -253,6 +253,19 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         }
     }
 
+    func testRAFTRefusesAFrameTooSmallForItsCorrelationPyramid() throws {
+        try requireMLXRuntime()
+        XCTAssertEqual(NFKMLXRAFT.minimumSide, 57)
+        let backend = try NFKMLXRAFT.backend(weightsURL: nil)
+        func run(_ width: Int, _ height: Int) throws -> NFKInferenceResult {
+            let frame = grayImage(width: width, height: height)
+            return try backend.runInference(for: NFKInferenceRequest(
+                inputs: [NFKMLXRAFT.frame0Key: frame, NFKMLXRAFT.frame1Key: frame]))
+        }
+        assertRefuses(try run(64, 56), mentioning: "at least 57 × 57")
+        XCTAssertNotNil(try run(57, 57).output(forKey: NFKOutputImage))
+    }
+
     func testTheRAFTRowStatesTheFlowMapsEncoding() throws {
         let entry = try XCTUnwrap(NFKMLXCatalogVideo.entries.first { $0.identifier == NFKMLXRAFT.modelName })
         let help = try XCTUnwrap(entry.outputs.first?.help)
@@ -313,6 +326,160 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         let even = NFKMLXVideoFile.Clip(frames: frames, framesPerSecond: 10, presentationTimes: [0, 0.1, 0.2], duration: 0.3)
         XCTAssertFalse(NFKMLXVideoBackend.keepsSourceTimes(even, produced: 3, requestedRate: nil,
                                                            configuration: NFKMLXVideoConfiguration()))
+    }
+
+    // MARK: Requests refused before a run
+
+    func testWanS2VRefusesASizeOrSegmentNoClipCanTake() throws {
+        typealias Generator = NFKMLXWanS2VGenerator
+        assertRefuses(try Generator.verifiedClipSize(imageWidth: 640, imageHeight: 480, maximumArea: 32 * 32),
+                      mentioning: "at least 64 × 64")
+        assertRefuses(try Generator.verifiedClipSize(imageWidth: 4096, imageHeight: 16, maximumArea: 64 * 64),
+                      mentioning: "4096 × 16")
+        let size = try Generator.verifiedClipSize(imageWidth: 1280, imageHeight: 720, maximumArea: 1280 * 720)
+        XCTAssertTrue(size == Generator.clipSize(imageWidth: 1280, imageHeight: 720, maximumArea: 1280 * 720))
+        for frames in [-4, 0, 6] {
+            assertRefuses(try Generator.verify(framesPerSegment: frames, segments: nil), mentioning: "multiple of 4")
+        }
+        for segments in [-1, 0] {
+            assertRefuses(try Generator.verify(framesPerSegment: 80, segments: segments), mentioning: "at least one segment")
+        }
+        XCTAssertNoThrow(try Generator.verify(framesPerSegment: 80, segments: nil))
+    }
+
+    func testWanS2VBoundsItsAreaByOneSideAlone() {
+        XCTAssertEqual(NFKMLXWanS2VGenerator.requestedArea(width: 640, height: nil), 640 * 720)
+        XCTAssertEqual(NFKMLXWanS2VGenerator.requestedArea(width: nil, height: 480), 1280 * 480)
+        XCTAssertEqual(NFKMLXWanS2VGenerator.requestedArea(width: 640, height: 480), 640 * 480)
+        XCTAssertNil(NFKMLXWanS2VGenerator.requestedArea(width: nil, height: nil))
+    }
+
+    func testWanFunRefusesPicturesThatExcludeOneAnother() {
+        let image = grayImage(width: 16, height: 16)
+        let start = NFKInputImage, end = NFKMLXVideoInputKey.lastImage
+        let video = NFKMLXVideoInputKey.inpaintVideo, mask = NFKMLXVideoInputKey.inpaintMask
+        func check(_ keys: [String]) throws {
+            let inputs: [String: Any] = Dictionary(uniqueKeysWithValues: keys.map { ($0, image as Any) })
+            try NFKMLXWanFunGenerator.verifyPictures(NFKInferenceRequest(inputs: inputs))
+        }
+        assertRefuses(try check([mask]), mentioning: video)
+        assertRefuses(try check([video]), mentioning: mask)
+        assertRefuses(try check([start, video, mask]), mentioning: "not both")
+        assertRefuses(try check([end]), mentioning: "needs a start image")
+        for accepted in [[], [start], [start, end], [video, mask]] {
+            XCTAssertNoThrow(try check(accepted), "\(accepted)")
+        }
+    }
+
+    func testSkyReelsV3ReadsItsReferencesUnderEitherImageKey() throws {
+        typealias Generator = NFKMLXSkyReelsV3ReferenceGenerator
+        func widths(_ inputs: [String: Any]) throws -> [Int] {
+            try Generator.references(NFKInferenceRequest(inputs: inputs)).map(\.width)
+        }
+        let images = [16, 32, 48, 64, 80].map { grayImage(width: $0, height: 16) }
+        XCTAssertEqual(try widths([NFKInputImages: [images[0], images[1]]]), [16, 32])
+        XCTAssertEqual(try widths([NFKInputImages: [images[1]], NFKInputImage: images[0]]), [16, 32])
+        assertRefuses(try widths([:]), mentioning: "not 0")
+        assertRefuses(try widths([NFKInputImages: images]), mentioning: "not 5")
+    }
+
+    func testSkyReelsV3RefusesAResolutionThatIsNotOneOfItsNames() throws {
+        func resolution<Table>(_ value: Any?, _ sizes: [String: Table]) throws -> String {
+            let parameters: [String: Any] = value.map { [NFKMLXGenerationParameterKey.resolution: $0] } ?? [:]
+            return try NFKMLXSkyReelsV3ReferenceGenerator.requestedResolution(
+                NFKInferenceRequest(inputs: [:], parameters: parameters), current: "720P", sizes: sizes)
+        }
+        let clips = NFKMLXSkyReelsV3ReferenceGenerator.sizes, avatars = NFKMLXSkyReelsV3AvatarGenerator.releasedSizes
+        XCTAssertEqual(try resolution(nil, clips), "720P")
+        XCTAssertEqual(try resolution("540P", clips), "540P")
+        XCTAssertEqual(try resolution("480P", avatars), "480P")
+        for refused in [NSNumber(value: 480) as Any, NSNull(), "1080P"] {
+            assertRefuses(try resolution(refused, clips), mentioning: "480P, 540P, 720P")
+            assertRefuses(try resolution(refused, avatars), mentioning: "480P, 720P")
+        }
+        assertRefuses(try resolution("540P", avatars), mentioning: "480P, 720P")
+    }
+
+    func testTheSkyReelsV3BackendsRefuseANumberForTheResolutionBeforeAStageLoads() throws {
+        try requireMLXRuntime()
+        struct StageLoaded: Error {}
+        let segmenter = try NFKMLXGeneratorBackendTestSupport.t5Segmenter()
+        let base = NFKMLXWanVideoGenerator(resident: false, segmenter: segmenter, compression: (spatial: 8, temporal: 4),
+                                           loadTextEncoder: { throw StageLoaded() }, loadPipeline: { throw StageLoaded() })
+        let reference = NFKMLXSkyReelsV3ReferenceGenerator(base: base)
+        let avatar = NFKMLXSkyReelsV3AvatarGenerator(
+            resident: false, segmenter: segmenter, adapters: NFKWanAdapterList(), mergesOnLoad: false,
+            loadTextEncoder: { throw StageLoaded() }, loadAudioEncoder: { throw StageLoaded() },
+            loadPipeline: { throw StageLoaded() })
+        let extending = NFKMLXSkyReelsV3ExtensionGenerator(
+            resident: false, segmenter: segmenter, adapters: [], mergesOnLoad: false,
+            loadTextEncoder: { throw StageLoaded() }, loadPipelines: [{ throw StageLoaded() }, { throw StageLoaded() }])
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        let image = grayImage(width: 32, height: 32)
+        try NFKMLXVideoFile.write([CGImage](repeating: image, count: 40), framesPerSecond: 24, to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let speech = NFKMLXWaveFile.data(samples: [Float](repeating: 0.1, count: 16000), sampleRate: 16000)
+        let runs: [(backend: any NFKInferenceBackend, inputs: [String: Any])] = [
+            (reference.inferenceBackend(), [NFKInputPrompt: "a", NFKInputImage: image]),
+            (avatar.inferenceBackend(), [NFKInputPrompt: "a", NFKInputImage: image, NFKInputAudio: speech]),
+            (extending.inferenceBackend(), [NFKInputPrompt: "a",
+                                            NFKMLXVideoInputKey.sourceVideo: NFKVideoAsset(fileURL: source)]),
+        ]
+        for (backend, inputs) in runs {
+            let request = NFKInferenceRequest(inputs: inputs, parameters: [NFKMLXGenerationParameterKey.resolution: 480])
+            assertRefuses(try backend.runInference(for: request), mentioning: "720P")
+        }
+    }
+
+    func testSkyReelsV2ReadsTheSixteenFrameClassOnlyAtSixteen() {
+        XCTAssertEqual(NFKMLXSkyReelsV2Generator.conditioningRate(16), 16)
+        XCTAssertNotEqual(NFKMLXSkyReelsV2Generator.conditioningRate(15.98), 16)
+        XCTAssertNotEqual(NFKMLXSkyReelsV2Generator.conditioningRate(16.4), 16)
+        XCTAssertEqual(NFKMLXSkyReelsV2Generator.conditioningRate(23.976), 24)
+    }
+
+    func testAudioThatCannotBeReadIsToldFromAudioThatIsMissing() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp3")
+        try Data("ID3 not a wave file".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        for unreadable in [NFKAudioAsset(fileURL: url) as Any, Data([1, 2, 3])] {
+            assertRefuses(try NFKMLXWanS2VGenerator.speechSamples(unreadable), mentioning: "unreadable")
+            assertRefuses(try NFKMLXWanDancerGenerator.music(unreadable), mentioning: "WAV")
+        }
+        assertRefuses(try NFKMLXWanDancerGenerator.music(nil), mentioning: "needs music")
+    }
+
+    func testACatalogRowStatesTheLeastStepsAndTheFramesItsModelTakes() throws {
+        let sampled = [NFKMLXLTXVideoGenerator.modelName, NFKMLXLTX2Variant.ltx23.modelName,
+                       NFKMLXLTX2Variant.ltx25Full.modelName, NFKMLXWanVideoGenerator.modelName]
+        for name in sampled {
+            XCTAssertEqual(try option(name, NFKParameterSteps)?.minimum?.intValue, 1, name)
+        }
+        for variant in [NFKMLXLTX2Variant.ltx25, .ltx25Full] {
+            let frames = try XCTUnwrap(try option(variant.modelName, NFKParameterFrameCount))
+            XCTAssertNil(frames.defaultValue, "the release predicts its length")
+        }
+    }
+
+    // MARK: Concurrent requests
+
+    /// More runs than the cooperative pool has threads, each waiting on an asynchronous reader, as a run that
+    /// decodes a video does.
+    func testManyRunsThatReadVideoAllFinish() {
+        let backend = NFKMLXGenerationBackend(identifier: "video-readers", inputKeys: [], parameterKeys: [],
+                                              outputKeys: []) { _, _ in
+            try NFKMLXVideoFile.blocking { try await Task.sleep(nanoseconds: 1_000_000) }
+            return NFKInferenceResult(outputs: [:])
+        }
+        let count = 2 * ProcessInfo.processInfo.activeProcessorCount
+        let finished = expectation(description: "every run finishes")
+        finished.expectedFulfillmentCount = count
+        for _ in 0 ..< count {
+            backend.submitInferenceJob(for: NFKInferenceRequest(inputs: [:])).completionHandler = { job in
+                if job.result != nil { finished.fulfill() }
+            }
+        }
+        wait(for: [finished], timeout: 30)
     }
 
     // MARK: Long sources

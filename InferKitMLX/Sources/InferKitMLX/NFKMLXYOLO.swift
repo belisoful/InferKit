@@ -491,7 +491,8 @@ public final class NFKMLXYOLOBackend: NSObject, NFKInferenceBackend {
     private let identifier: String
 
     init(net: NFKMLXYOLONet, identifier: String, labels: [String]?) {
-        holder = NFKYOLOHolder(net, labels: labels)
+        holder = NFKYOLOHolder(net, labels: NFKMLXRFDetr.contiguousLabels(
+            labels, classCount: net.configuration.classCount))
         self.identifier = identifier
         super.init()
     }
@@ -503,6 +504,9 @@ public final class NFKMLXYOLOBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedParameterKeys: Set<String> {
         [NFKMLXDetectionParameterKey.confidenceThreshold, NFKMLXDetectionParameterKey.overlapThreshold]
     }
+
+    /// The class names detections carry, indexed by class.
+    var classLabels: [String]? { holder.labels }
 
     /// The request inputs the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedInputKeys: Set<String> { [NFKInputImage] }
@@ -527,28 +531,22 @@ public final class NFKMLXYOLOBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
-                                                            colorSpace: CGColorSpaceCreateDeviceRGB())
-                let configuration = holder.net.configuration
-                let detections = holder.net.detect(
-                    image, labels: holder.labels,
-                    confidenceThreshold: NFKMLXDetectionParameterKey.threshold(
-                        request, NFKMLXDetectionParameterKey.confidenceThreshold, default: configuration.confidenceThreshold),
-                    iouThreshold: NFKMLXDetectionParameterKey.threshold(
-                        request, NFKMLXDetectionParameterKey.overlapThreshold, default: configuration.iouThreshold))
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputDetections: detections]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let image = try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored,
+                                                        colorSpace: CGColorSpaceCreateDeviceRGB())
+            let configuration = holder.net.configuration
+            let detections = holder.net.detect(
+                image, labels: holder.labels,
+                confidenceThreshold: try NFKMLXDetectionParameterKey.finiteThreshold(
+                    request, NFKMLXDetectionParameterKey.confidenceThreshold, default: configuration.confidenceThreshold),
+                iouThreshold: try NFKMLXDetectionParameterKey.finiteThreshold(
+                    request, NFKMLXDetectionParameterKey.overlapThreshold, default: configuration.iouThreshold))
+            return NFKInferenceResult(outputs: [NFKOutputDetections: detections])
         }
-        return job
     }
 }
 
@@ -573,7 +571,8 @@ public final class NFKMLXYOLO: NSObject {
     @objc public static let modelName = "yolo"
 
     /// Builds a detection backend directly from optional local weights — no registry required. A nil
-    /// `weightsURL` builds random weights (`isReady` is true). `labels` names classes when available.
+    /// `weightsURL` builds random weights (`isReady` is true). `labels` names the classes; nil takes the
+    /// COCO names for an 80-class network and leaves another network's detections unnamed.
     /// Run inference off the render thread.
     @objc(backendWithWeightsURL:labels:error:)
     public static func backend(weightsURL: URL?, labels: [String]?) throws -> any NFKInferenceBackend {
@@ -640,7 +639,8 @@ public final class NFKMLXYOLO: NSObject {
     }
 
     /// Registers YOLO (`yolo`) with `NFKMLXModelRegistry`, delegating to `backend(weightsURL:labels:)`.
-    /// The registered backend has no class labels; a caller that wants names builds through the factory.
+    /// The registered backend names the classes of an 80-class network with COCO's; a caller with its own
+    /// names builds through the factory.
     @objc public static func register() {
         NFKMLXModelRegistry.register(name: modelName) { weightsURL in
             try backend(weightsURL: weightsURL, labels: nil)

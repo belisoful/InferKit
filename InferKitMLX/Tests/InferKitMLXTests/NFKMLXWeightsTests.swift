@@ -69,6 +69,54 @@ final class NFKMLXWeightsTests: XCTestCase {
         XCTAssertNoThrow(try NFKMLXWeights.apply(partial, to: Linear(4, 4), strict: false))
     }
 
+    // MARK: - Parts a module is built without
+
+    /// A module whose gate and bias a configuration may leave out, as an optional layer and an optional
+    /// parameter.
+    private final class OptionalParts: Module {
+        @ModuleInfo var gate: Linear?
+        @ModuleInfo var body: Linear
+        let bias: MLXArray?
+
+        init(gated: Bool) {
+            _gate.wrappedValue = gated ? Linear(2, 2) : nil
+            _body.wrappedValue = Linear(2, 2)
+            bias = gated ? MLXArray.zeros([2]) : nil
+            super.init()
+        }
+    }
+
+    private func assertRefused(_ mapped: [(String, MLXArray)], into module: Module, strict: Bool, naming keys: [String],
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try NFKMLXWeights.apply(mapped, to: module, strict: strict), file: file, line: line) { error in
+            guard case NFKMLXError.weightsMismatch(let detail) = error else {
+                return XCTFail("expected weightsMismatch, got \(error)", file: file, line: line)
+            }
+            for key in keys {
+                XCTAssertTrue(detail.contains(key), "names \(key): \(detail)", file: file, line: line)
+            }
+        }
+    }
+
+    func testATensorForAPartTheModuleIsBuiltWithoutThrowsAndLoadsNothing() throws {
+        try requireMLXRuntime()
+        let full: [(String, MLXArray)] = OptionalParts(gated: true).parameters().flattened()
+        for strict in [true, false] {
+            let module = OptionalParts(gated: false)
+            let before: [Float] = module.body.weight.asArray(Float.self)
+            assertRefused(full, into: module, strict: strict, naming: ["gate.weight", "gate.bias", "bias"])
+            XCTAssertEqual(module.body.weight.asArray(Float.self), before, "a refused load leaves the module as it was")
+        }
+        XCTAssertNoThrow(try NFKMLXWeights.apply(full, to: OptionalParts(gated: true)))
+        assertRefused(Linear(2, 2).parameters().flattened(), into: Linear(2, 2, bias: false), strict: true, naming: ["bias"])
+    }
+
+    func testATensorAtANestingTheModuleDoesNotHaveThrows() throws {
+        try requireMLXRuntime()
+        let nested: [(String, MLXArray)] = [("weight.scale", MLXArray.zeros([4])), ("bias", MLXArray.zeros([4]))]
+        assertRefused(nested, into: Linear(4, 4), strict: false, naming: ["weight.scale"])
+    }
+
     // MARK: - Saving
 
     private func temporaryURL(_ name: String) -> URL {
@@ -179,5 +227,16 @@ final class NFKMLXWeightsTests: XCTestCase {
         let checkpoint = try NFKMLXWeights.loadCheckpoint(url: url)
         XCTAssertNoThrow(try NFKMLXWeights.apply(Array(checkpoint.arrays), to: BatchNorm(featureCount: 4)),
                          "the saved file covers every parameter the module expects")
+    }
+
+    // Needs no Metal library: the check reads a location and never touches MLX.
+    func testALoadWithoutTheMetalLibraryThrowsAndNamesTheBundle() {
+        XCTAssertThrowsError(try NFKMLXGPU.requireMetalLibrary(at: nil)) { error in
+            guard case NFKMLXError.metalLibraryNotFound = error else {
+                return XCTFail("expected metalLibraryNotFound, got \(error)")
+            }
+            XCTAssertTrue(error.localizedDescription.contains("mlx-swift_Cmlx.bundle"), error.localizedDescription)
+        }
+        XCTAssertNoThrow(try NFKMLXGPU.requireMetalLibrary(at: URL(fileURLWithPath: "/default.metallib")))
     }
 }

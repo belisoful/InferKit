@@ -349,7 +349,7 @@ public final class NFKMLXPhi4MM: NSObject {
             fromEmbeddings: decoder.embed(MLXArray(inputIds.map(Int32.init)).reshaped([1, sequence])),
             cache: cache)
         var produced = [Int]()
-        for _ in 0 ..< maxTokens {
+        for _ in 0 ..< max(maxTokens, 0) {
             let lastHidden = hidden[0..., (hidden.dim(1) - 1)...]
             let next = decoder.logits(fromHidden: lastHidden).reshaped([-1]).argMax().item(Int.self)
             if endTokens.contains(next) { break }
@@ -500,7 +500,7 @@ public final class NFKMLXPhi4MM: NSObject {
         let cache = NFKMLXKeyValueCache(layerCount: decoder.configuration.layerCount)
         var hidden = fusedHidden(decoder: decoder, inputIds: inputIds, features: features, cache: cache)
         var produced = [Int]()
-        for _ in 0 ..< options.maxTokens {
+        for _ in 0 ..< max(options.maxTokens, 0) {
             let logits = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
             let next = NFKMLXLanguageNet.sample(logits, options: options)
             if endTokens.contains(next) { break }

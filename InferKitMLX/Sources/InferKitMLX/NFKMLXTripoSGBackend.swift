@@ -83,6 +83,10 @@ public final class NFKMLXTripoSGBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
@@ -92,13 +96,13 @@ public final class NFKMLXTripoSGBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedInput
         }
         let image = try NFKMLXImageBridge.rgbaBytes(from: value, colorSpace: CGColorSpaceCreateDeviceRGB())
-        func number(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
+        func number(_ key: String) throws -> NSNumber? { try NFKObject3DParameters.number(key, of: request) }
         var sampling = pipeline.sampling
-        if let steps = number(NFKMLXTripoSGParameterKey.steps) { sampling.steps = max(1, steps.intValue) }
-        if let guidance = number(NFKMLXTripoSGParameterKey.guidance) { sampling.guidance = guidance.floatValue }
+        if let steps = try number(NFKMLXTripoSGParameterKey.steps) { sampling.steps = max(1, steps.intValue) }
+        if let guidance = try number(NFKMLXTripoSGParameterKey.guidance) { sampling.guidance = guidance.floatValue }
         var (extraction, depth) = pipeline.defaultExtraction
-        if let name = request.parameter(forKey: NFKMLXTripoSGParameterKey.extraction) as? String {
-            switch name {
+        if let name = request.parameter(forKey: NFKMLXTripoSGParameterKey.extraction) {
+            switch name as? String {
             case NFKMLXTripoSGParameterKey.extractionDualMarchingCubes: extraction = .dualMarchingCubes
             case NFKMLXTripoSGParameterKey.extractionHierarchicalMarchingCubes: extraction = .hierarchicalMarchingCubes
             default:
@@ -106,14 +110,17 @@ public final class NFKMLXTripoSGBackend: NSObject, NFKInferenceBackend {
                                                            + "\(NFKMLXTripoSGParameterKey.extractionHierarchicalMarchingCubes), not \(name)")
             }
         }
-        if let value = number(NFKMLXTripoSGParameterKey.octreeDepth) { depth = value.intValue }
+        if let value = try number(NFKMLXTripoSGParameterKey.octreeDepth) { depth = value.intValue }
         guard (5 ... 10).contains(depth) else {
             throw NFKMLXError.unsupportedConfiguration("TripoSG's octree depth is 5 to 10, not \(depth)")
         }
-        let promptConfidence = number(NFKMLXTripoSGParameterKey.promptConfidence)?.floatValue ?? 1
-        let scribbleConfidence = number(NFKMLXTripoSGParameterKey.scribbleConfidence)?.floatValue ?? 0.4
-        let faces = number(NFKMLXTripoSGParameterKey.faces)?.intValue ?? 0
-        let seed = number(NFKParameterSeed)?.uint64Value ?? 42
+        let promptConfidence = try number(NFKMLXTripoSGParameterKey.promptConfidence)?.floatValue ?? 1
+        let scribbleConfidence = try number(NFKMLXTripoSGParameterKey.scribbleConfidence)?.floatValue ?? 0.4
+        let faces = try number(NFKMLXTripoSGParameterKey.faces)?.intValue ?? 0
+        guard faces >= 0 else {
+            throw NFKMLXError.unsupportedConfiguration("\(NFKMLXTripoSGParameterKey.faces) takes 0 or more, not \(faces)")
+        }
+        let seed = try number(NFKParameterSeed)?.uint64Value ?? 42
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: pipeline.adapterStrengths)
         let mesh = try lock.withLock { () -> NFKMesh in
             try NFKMLXRunScope.verify()

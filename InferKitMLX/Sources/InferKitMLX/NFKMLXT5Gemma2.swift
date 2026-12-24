@@ -497,8 +497,9 @@ public final class NFKMLXT5Gemma2Net: Module {
 ///
 /// @discussion The request reads `NFKInputPrompt`, and on a release with a vision tower `NFKInputImage` and
 /// `NFKInputImages`. Each image goes where the prompt spells `<start_of_image>`, or before the prompt's text for
-/// the images it spells no marker for, expanded as the reference processor expands it. The prompt reaches the
-/// encoder as it is, after `<bos>`: the releases are pretrained text-to-text models with no chat template.
+/// the images it spells no marker for, expanded as the reference processor expands it.
+/// A lone `NFKInputPrompt` is the text as written, with no chat turn around it.
+/// The encoder reads it after `<bos>`: the releases are pretrained text-to-text models with no chat template.
 /// Sampling defaults to the release's generation config. Blocks; run it off the render thread. Introduced in
 /// InferKit 0.4.0.
 @objc public final class NFKMLXT5Gemma2Backend: NSObject, NFKInferenceBackend {
@@ -542,7 +543,7 @@ public final class NFKMLXT5Gemma2Net: Module {
         return [net.configuration.beginOfSequence] + tokenizer.encode(text.replacingOccurrences(of: marker, with: expansion))
     }
 
-    func options(for request: NFKInferenceRequest) -> NFKMLXGenerationOptions {
+    func options(for request: NFKInferenceRequest) throws -> NFKMLXGenerationOptions {
         var options = NFKMLXGenerationOptions()
         if let releaseSampling {
             options.temperature = releaseSampling.temperature
@@ -550,22 +551,29 @@ public final class NFKMLXT5Gemma2Net: Module {
             options.topK = releaseSampling.topK
         }
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber { options.temperature = value.floatValue }
-        if let value = request.parameter(forKey: NFKParameterTopP) as? NSNumber { options.topP = value.floatValue }
+        if let value = try NFKMLXStepSampling.topP(from: request) { options.topP = value }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber { options.topK = value.intValue }
-        if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber { options.maxTokens = value.intValue }
+        if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
+            try NFKMLXContextRoom.requireLimit(value.intValue, source: identifier)
+            options.maxTokens = value.intValue
+        }
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber { options.seed = value.uint64Value }
-        NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &options)
+        NFKMLXLanguageBackend.applyCacheParameters(from: request, to: &options)
         return options
     }
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let prompt = request.input(forKey: NFKInputPrompt) as? String else {
             throw NFKMLXError.unsupportedConfiguration("T5Gemma 2 reads its input under NFKInputPrompt")
         }
         let images = try NFKMLXVisionPrompt.images(of: request)
         guard images.isEmpty || net.readsImages else { throw NFKMLXError.unsupportedInput }
-        let options = options(for: request)
+        let options = try options(for: request)
         try options.cacheQuantization?.validate(headDimensions: net.configuration.decoder.headDimensions)
         lock.lock()
         defer { lock.unlock() }

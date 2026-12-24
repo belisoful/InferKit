@@ -61,7 +61,8 @@ struct NFKDecoderConversationRun {
 /// @discussion Reads a prompt under `NFKInputPrompt` or a message list under `NFKInputMessages`, and
 /// returns the reply under `NFKOutputText` with its token counts under `NFKOutputUsage`. A message
 /// list renders through the release's chat template, which is what an instruct release was trained
-/// on; a release without one has its messages joined as plain text. The chain a reasoning release
+/// on; a release without one has its messages joined as plain text.
+/// A lone `NFKInputPrompt` is the text as written, with no chat turn around it. The chain a reasoning release
 /// shows comes back under `NFKOutputReasoning`, split at the markers its template writes. Tools under
 /// `NFKParameterTools` render into the template, and the calls the model writes come back under
 /// `NFKOutputToolCalls`, read in the syntax the template shows (``NFKMLXToolCallFormat``). Generation stops at the
@@ -228,7 +229,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        try run(request)
+        try NFKMLXErrorScope.run { try run(request) }
     }
 
     /// The shortest time between two partial results a job reports.
@@ -249,7 +250,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
 
     private func run(_ request: NFKInferenceRequest, job: NFKMLXGenerationJob? = nil) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: releaseSampling)
-        sampling.read(request)
+        try sampling.read(request)
         var maximumTokens: Int?
         var seed: UInt64?
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
@@ -270,7 +271,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
 
         var cacheOptions = cacheDefaults
         if let cached = holder.cached {
-            NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &cacheOptions)
+            NFKMLXLanguageBackend.applyCacheParameters(from: request, to: &cacheOptions)
             try cacheOptions.cacheQuantization?.validate(headDimensions: cached.configuration.headDimensions)
         }
 
@@ -345,7 +346,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         } else {
             try NFKMLXUsage.refuseReasoningEffort(in: request, model: identifier)
         }
-        let format = toolCallFormat(for: request)
+        let format = try toolCallFormat(for: request)
         let tokens = try tokens(for: request, toolCallFormat: format, variables: variables)
         guard findsTurnStart, let opening = try openingTokens(for: request, toolCallFormat: format, variables: variables) else {
             return (tokens, format, nil)
@@ -354,15 +355,15 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     }
 
     /// The syntax the model's calls are read in: the request's, or the one the chat template shows.
-    private func toolCallFormat(for request: NFKInferenceRequest) -> NFKMLXToolCallFormat? {
-        NFKMLXToolCalling.format(for: request, template: chatTemplate)
+    private func toolCallFormat(for request: NFKInferenceRequest) throws -> NFKMLXToolCallFormat? {
+        try NFKMLXToolCalling.format(for: request, template: chatTemplate)
     }
 
     /// A message list rendered through the chat template without the generation prompt, as token ids; nil
     /// for a request without one or a release without a template.
     private func openingTokens(for request: NFKInferenceRequest, toolCallFormat: NFKMLXToolCallFormat?,
                                variables: [String: Any]) throws -> [Int]? {
-        guard let chatTemplate, let original = request.messages else { return nil }
+        guard let chatTemplate, let original = try NFKMLXMessageContent.messages(of: request) else { return nil }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: identifier)
         let rendered = try NFKMLXChatTemplateRenderer.render(chatTemplate, messages: messages, addGenerationPrompt: false,
                                                              bosToken: chatMarkers.bosToken, eosToken: chatMarkers.eosToken,
@@ -380,7 +381,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         if request.messages == nil, let prompt = request.prompt {
             return NFKMLXLanguage.plainPromptTokens(prompt, tokenizer: holder.tokenizer)
         }
-        guard let original = request.messages else { throw NFKMLXError.unsupportedInput }
+        guard let original = try NFKMLXMessageContent.messages(of: request) else { throw NFKMLXError.unsupportedInput }
         let messages = NFKMLXToolCalling.templateMessages(original, format: toolCallFormat, source: identifier)
         guard let chatTemplate else {
             let joined = messages.compactMap { $0["content"] as? String }.joined(separator: "\n\n")

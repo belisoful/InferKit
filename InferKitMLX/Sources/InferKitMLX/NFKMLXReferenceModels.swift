@@ -209,6 +209,7 @@ public final class NFKMLXReferenceModels: NSObject {
         NFKMLXModelRegistry.register(name: "green-screen-keyer") { _ in
             var configuration = NFKMattingConfiguration()
             configuration.emitsMatte = true
+            configuration.readsHint = false
             return NFKMLXMattingBackend(identifier: "green-screen-keyer", configuration: configuration) { plate, _ in
                 let channels = split(plate, parts: 3, axis: 2)          // [R, G, B], each [H, W, 1]
                 let greenness = channels[1] - maximum(channels[0], channels[2])

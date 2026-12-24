@@ -572,6 +572,76 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### An MLX error fails the run, on every backend and on the job path
+
+- An MLX error during a run, such as an allocation past Metal's largest buffer, now fails that run with
+  `NFKMLXError.runtimeFailure` on every backend. It ended the process for a job submitted through
+  `submitInferenceJobForRequest:`, and for a backend built by a synchronous `backendWith…error:` factory;
+  only the synchronous run of a registry-built backend reported it.
+- A weights load without MLX's Metal library throws `NFKMLXError.metalLibraryNotFound`, which names the
+  bundle to add. MLX ended the process at the first evaluation.
+- `NFKMLXWeights.apply` throws `weightsMismatch` for a tensor under a part the model was built without, or at
+  a nesting the model does not have. `Module.update(parameters:)` ended the process there.
+- `NFKMLXGenerationBackend` and `NFKMLXReloadableBackend` run their jobs on dispatch queues. On Swift's
+  cooperative pool, enough queued runs that read a video left no thread for the reads they waited on, and
+  none finished.
+
+#### A request an MLX backend cannot take is refused by name
+
+Each of these ended the process, ran with a silently changed value, or failed late with a shape error.
+
+- Images. A Metal texture whose pixel format, storage mode, or sample count the bridge cannot read is refused.
+  An unreadable AdaIN style image or colorizer hint, and a malformed SAM or SAM 2 click or box, is an error.
+  A detection threshold that is not finite is refused. Zero-DCE++, Grounding DINO, Table Transformer, and RAFT
+  refuse a picture below their smallest side. V-JEPA 2 refuses an unreadable video.
+- Audio. A clip shorter than a model's front end takes is refused with the shortest length it takes
+  (Parakeet, Canary, MossFormer2 SR, NU-Wave 2, Apollo, the audio tagger, Granite Speech, wav2vec 2.0). A
+  text-to-speech sample rate outside 8000 to 192000 hertz is refused. MuScriptor refuses a class outside its
+  range. Music 3 refuses numbers no run can take. The WAV writer refuses samples that are not finite.
+- Language. A negative token limit, a top-p outside (0, 1], an empty prompt, a message part that is not
+  text, and an unknown `outputFormat`, `choices`, `reasoningFormat`, or `toolCallFormat` value are refused.
+  Qwen3-TTS, Granite Speech, and Voxtral take the same limit and top-p checks.
+- Generation. Wan Fun refuses input combinations it cannot use. Wan S2V refuses sizes and segment counts it cannot take.
+  Wan-Dancer refuses a size its music conditioning cannot divide, before a stage loads. SkyReels V3 refuses a
+  `resolution` that is not one of its names.
+- 3D. TripoSR takes a resolution of 16 to 512; TripoSR and Stable Fast 3D take a foreground ratio of 0.05 to
+  1 and refuse a framed square past 8,192 pixels. An object under 3 pixels is refused.
+
+#### What the MLX backends answer
+
+- YOLOv8, the later YOLO generations, RT-DETR, and RT-DETRv2 name their detections with the COCO classes
+  when a network has 80 classes and the caller passes no labels. A caller's labels replace them.
+- Matting with a three-channel plate, TrOCR, Grounding DINO, Sa2VA, a three-channel tensor port, and video
+  frames read the color stored under a fully transparent pixel, as the detectors do. They read black there.
+  An opaque image reads as before.
+- Chatterbox and Qwen3-TTS report why the speech ended under `NFKOutputFinishReason`: `length` when the token
+  limit cut it short, `stop` otherwise.
+- Kokoro lists the symbols it cannot speak under `NFKMLXKokoroOutputKey.droppedSymbols`, and refuses text with
+  no symbol it reads.
+- A constrained reply (`outputFormat`, `choices`) is the answer on a template that opens a reasoning chain.
+  Partial replies hold back an incomplete character. Gemma 3 reports `tool_calls` as its finish reason when
+  it calls a tool, and throws when its chat template cannot render in place of falling back to a hand-built
+  prompt. A Gemma 4 reasoning effort of "none" keeps thinking off.
+- Message content given as a list of text parts is the parts joined by a newline, on every chat backend.
+- Basic Pitch reads a note limit of 0, a negative one, or one that is not finite as no limit. CMGAN runs a
+  clip past 100 segments. MP-SENet returns silence for a silent clip. Parakeet's labels keep their leading
+  space. Granite Speech reads an empty prompt as its default instruction. MuScriptor passes the dataset class.
+- RF-DETR Seg lifts one mask at a time, which bounds its memory on a picture with many detections.
+- Hi3DGen returns its 1024 × 1024 normal map for every image, and no longer ends the process on a picture
+  with no foreground. Its residency plan counts StableNormal and BiRefNet. TRELLIS verifies each stage. A
+  build from a local folder does not ask the hub first.
+- `NFKMLXLTX2Generator.firstFrameImage` returns the image that was set. It returned nil.
+- SkyReels V2 writes its movie at the frame rate the request gives, fraction included. It dropped the fraction.
+
+#### Declared keys match what each MLX backend reads
+
+- `NFKMLXSAMParameterKey.point` reaches SAM's click from Objective-C.
+- A matting backend declares the hint only where its model reads one (`NFKMattingConfiguration.readsHint`).
+- Qwen3-TTS declares the keys of the release it loaded. LTX-2 does the same.
+- The decoders, Granite Speech, and Voxtral declare `reusesPromptCache`.
+- The catalog rows for the models above state the options and outputs their backends read; the snapshot is
+  regenerated.
+
 #### A generation run stops when it is cancelled, and refuses numbers it cannot take
 
 - Cancelling a diffusion job, image or video, ends its run at the denoising step or the stage it is in. It ran

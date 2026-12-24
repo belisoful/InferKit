@@ -105,6 +105,19 @@ final class NFKMLXZeroDCEPlusTrainingTests: XCTestCase {
         XCTAssertGreaterThan(net(photos).mean().item(Float.self), before, "training on dark photos alone brightened the model")
     }
 
+    func testAnImageUnderTheScaleFactorIsRefused() throws {
+        try requireMLXRuntime()
+        let backend = try NFKMLXZeroDCEPlus.backend(weightsURL: nil)
+        func enhanced(_ side: Int) throws -> CGImage {
+            let request = NFKInferenceRequest(inputs: [NFKInputImage: NFKMLXZeroDCETrainingTests.darkImage(side)])
+            return try NFKMLXZeroDCETrainingTests.cgImage(try backend.runInference(for: request).output(forKey: NFKOutputImage))
+        }
+        XCTAssertThrowsError(try enhanced(8)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("at least 12 pixels"), error.localizedDescription)
+        }
+        XCTAssertEqual(try enhanced(12).width, 12)
+    }
+
     func testAFineTunedCheckpointReloadsThroughThePublicFactories() throws {
         try requireMLXRuntime()
         let url = FileManager.default.temporaryDirectory

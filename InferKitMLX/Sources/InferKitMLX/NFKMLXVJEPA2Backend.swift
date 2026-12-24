@@ -266,36 +266,33 @@ public final class NFKMLXVJEPA2Backend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
         let frameCount = self.frameCount
         let cropSize = self.cropSize
         let tubeletSize = self.tubeletSize
         let shortestEdge = self.shortestEdge
         let frameLimit = self.frameLimit
-        Task.detached(priority: .userInitiated) {
-            do {
-                let frames = try Self.frames(from: request, frameLimit: max(1, min(frameLimit, frameCount)))
-                let clip = NFKMLXVJEPA2Processor.clip(from: frames, frameCount: frameCount, cropSize: cropSize,
-                                                      tubeletSize: tubeletSize, shortestEdge: shortestEdge)
-                let features = holder.net(clip)
-                var outputs: [String: Any] = [NFKOutputEmbedding: holder.net.embedding(features: features).map { NSNumber(value: $0) }]
-                if holder.net.classifies {
-                    outputs[NFKOutputClassifications] = holder.net.classifications(features: features)
-                }
-                job.finish(with: NFKInferenceResult(outputs: outputs))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            let frames = try Self.frames(from: request, frameLimit: max(1, min(frameLimit, frameCount)))
+            let clip = NFKMLXVJEPA2Processor.clip(from: frames, frameCount: frameCount, cropSize: cropSize,
+                                                  tubeletSize: tubeletSize, shortestEdge: shortestEdge)
+            let features = holder.net(clip)
+            var outputs: [String: Any] = [NFKOutputEmbedding: holder.net.embedding(features: features).map { NSNumber(value: $0) }]
+            if holder.net.classifies {
+                outputs[NFKOutputClassifications] = holder.net.classifications(features: features)
             }
+            return NFKInferenceResult(outputs: outputs)
         }
-        return job
     }
 
     /// Decodes the request's video's first `frameLimit` frames into `[H, W, 3]` frames in `0…1`, or bridges a
     /// single image into a one-frame clip.
     private static func frames(from request: NFKInferenceRequest, frameLimit: Int) throws -> [MLXArray] {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        if let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset, let url = asset.fileURL {
+        if let video = request.input(forKey: NFKInputVideo) {
+            guard let url = (video as? NFKVideoAsset)?.fileURL else {
+                throw NFKMLXError.unsupportedInput
+            }
             let clip = try NFKMLXVideoFile.read(url, frameLimit: frameLimit, truncating: true)
             return try clip.frames.map { try NFKMLXImageBridge.rgbTensor(from: $0, opaque: .stored, colorSpace: colorSpace) }
         }

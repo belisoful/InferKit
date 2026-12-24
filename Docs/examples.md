@@ -2908,7 +2908,7 @@ id alpha = [cut outputForKey:NFKOutputMask];
 
 `NFKMLXSAM` is promptable segmentation: a ViT image encoder, a prompt encoder, and a two-way-transformer
 mask decoder. Run through the matting backend — the plate under `NFKInputImage` and a click point under
-the `NFKSAMPointKey` parameter (pixels, defaults to the center) → the mask as alpha under `NFKOutputImage`
+the `NFKSAMPointKey` parameter (`NFKMLXSAMParameterKey.point` from Objective-C; pixels, defaults to the center) → the mask as alpha under `NFKOutputImage`
 and on its own under `NFKOutputMask`.
 
 ```swift
@@ -5646,9 +5646,9 @@ let bisenet   = try NFKMLXBiSeNet.backend(weightsURL: nil)                     /
 let bisenetV2 = try NFKMLXBiSeNetV2.backend(weightsURL: nil)                   // "bisenet-v2"; detail and semantic branches
 
 // Detection & pose (new core value types)
-let yolo = try NFKMLXYOLO.backend(weightsURL: nil, labels: cocoLabels)         // result.detections : [NFKDetection]
-let yolo26 = try NFKMLXYOLOGenerations.backend(release: .v26Nano, weightsURL: nil, labels: cocoLabels)   // "yolo26n"; every v9/v10/11/12/26 size is a release
-let rtdetr = try NFKMLXRTDetr.backend(weightsURL: nil, labels: cocoLabels)     // "rtdetr" (r50vd), no NMS; .r18vd / .r34vd / .r101vd and the .v2 releases
+let yolo = try NFKMLXYOLO.backend(weightsURL: nil, labels: nil)                // result.detections : [NFKDetection]; an 80-class network names the COCO classes
+let yolo26 = try NFKMLXYOLOGenerations.backend(release: .v26Nano, weightsURL: nil, labels: nil)   // "yolo26n"; every v9/v10/11/12/26 size is a release
+let rtdetr = try NFKMLXRTDetr.backend(weightsURL: nil, labels: nil)            // "rtdetr" (r50vd), no NMS; .r18vd / .r34vd / .r101vd and the .v2 releases
 let rfdetr = try NFKMLXRFDetr.backend(weightsURL: nil, labels: cocoLabels)     // "rf-detr" (base), no NMS; .nano / .small / .medium / .large
 let segmenter = try NFKMLXRFDetrSegmentation.backend(variant: .nano, weightsURL: nil, labels: cocoLabels)  // "rf-detr-seg"; result.detections and their combined mask under NFKOutputMask
 let pose = try NFKMLXPose.backend(weightsURL: nil, jointNames: cocoJoints)     // result.pose : [NFKKeypoint]
@@ -8077,7 +8077,7 @@ A fine-tuned acoustic model or another paired vocoder composes the same voice th
 given sample rate. The backend reads the prompt (`NFKInputPrompt`, or the user content of
 `NFKInputMessages`), runs the closure, writes a 16-bit PCM WAV file, and returns an `NFKAudioAsset`
 under `NFKOutputAudio`. `NFKParameterSampleRate` on the request overrides the configured rate and
-reaches the closure, so the pitch stays correct.
+reaches the closure, so the pitch stays correct. A rate outside 8000 to 192000 hertz is refused.
 
 ```swift
 import InferKit

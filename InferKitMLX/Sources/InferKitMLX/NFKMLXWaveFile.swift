@@ -5,12 +5,15 @@
 
 import AudioToolbox
 import Foundation
+import InferKit
 
 /// Writes float samples as a 16-bit PCM WAV file and reads the samples of an audio file. It holds no
 /// MLX, so it is tested directly. On write, samples outside `-1...1` clamp; interleave channels for
 /// multi-channel audio.
 enum NFKMLXWaveFile {
 
+    /// The samples as a WAV file's bytes. A sample that is not a number has no level and is written as
+    /// silence; ``write(samples:sampleRate:channels:to:)`` refuses one.
     static func data(samples: [Float], sampleRate: Int, channels: Int = 1) -> Data {
         let bitsPerSample = 16
         let blockAlign = channels * bitsPerSample / 8
@@ -34,7 +37,7 @@ enum NFKMLXWaveFile {
         data.append(ascii: "data")
         data.append(littleEndian: UInt32(dataSize))
         for sample in samples {
-            let clamped = max(-1, min(1, sample))
+            let clamped = sample.isNaN ? 0 : max(-1, min(1, sample))
             let value = Int16(clamped * Float(Int16.max))
             data.append(littleEndian: UInt16(bitPattern: value))
         }
@@ -42,7 +45,15 @@ enum NFKMLXWaveFile {
     }
 
     /// Writes the samples to `url` as a WAV file.
+    ///
+    /// - Throws: `kNFKError_InferenceBackendFailure` when a sample is not a number. That is a failed run,
+    ///   and a file of it would play as sound the model did not make.
     static func write(samples: [Float], sampleRate: Int, channels: Int = 1, to url: URL) throws {
+        guard !samples.contains(where: \.isNaN) else {
+            throw NSError(domain: NFKInferenceErrorDomain,
+                          code: NFKInferenceError.error_InferenceBackendFailure.rawValue,
+                          userInfo: [NSLocalizedDescriptionKey: "the audio holds samples that are not numbers"])
+        }
         try data(samples: samples, sampleRate: sampleRate, channels: channels).write(to: url)
     }
 

@@ -37,7 +37,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     (9.7 GB) together exceed a 32 GB machine's working set and the pipeline is strictly sequential.
     There is no random-weights form — the factory takes the release directory, and `isReady`
     reports presence. Cancellation is honored between stages and per flow step; progress reports
-    through the job.
+    through the job. A duration, step count, or guidance scale that is not finite or lies outside its range
+    (`NFKMLXRunLimits`) is refused before the tokenizer loads. A duration under one frame gives one frame.
   - End to end, measured on the real weights
     (`testTheMusicBackendGeneratesAClipEndToEnd`): a 2-second request produces 1.997 s of stereo
     audio at RMS 0.051 in 77 s wall clock, the whole 27 GB stack staged through. A sampled song

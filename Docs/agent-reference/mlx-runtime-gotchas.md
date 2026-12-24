@@ -67,11 +67,21 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   sample, the speculative loop in `emit`, and prefill between passes. The size check runs before any
   allocation, and a later evaluation in the same process computes correctly
   (`testAnMLXErrorInARunThrowsAndTheNextRunComputes`). Loading is outside the scope on purpose, since a
-  load that continued past an error would hold weights without values. Granite, DeepSeek, and Gemma 3
-  keep no lifecycle of their own; the registry and the catalog wrap them in `NFKMLXReloadableBackend`,
-  whose runs take the scope, and the Granite and DeepSeek loops stop at a failure and drop the
-  conversation's kept prefill. One of them built directly, outside any lifecycle, still ends the
-  process.
+  load that continued past an error would hold weights without values. Every run takes the scope, however
+  the backend was built and whichever form runs it:
+  - A backend's `runInference(for:)` enters `NFKMLXErrorScope.run` itself and keeps its work in a private
+    `compute(_:)`, so a backend from a synchronous factory, outside any lifecycle, throws too. A new backend
+    follows that form.
+  - A job goes through `NFKMLXRunScope.submit { … }`, which enters the scope on its background task and
+    finishes the job once the scope has returned. A job body that called `job.finish(with:)` inside the scope
+    would report a result computed from arrays without values. A job that reports progress itself wraps its
+    run in `NFKMLXErrorScope.run` and finishes after it (`NFKMLXGenerationJob.submit`, Whisper, Gemma 3,
+    Gemma 3n, Phi-4-MM, Music 3).
+  - `NFKMLXReloadableBackend`'s job runs a held backend without a job form inside the scope.
+  - The scope is task-local. Work a run starts on another task or a dispatch queue is outside it.
+  The Granite and DeepSeek loops stop at a failure and drop the conversation's kept prefill. The job forms
+  are held by `testAnMLXErrorInAJobFailsTheJobAndTheNextJobComputes` and
+  `testAnMLXErrorInAWrappedBackendsJobFailsTheJob`.
 - Runtime hazards are catalogued publicly in `Docs/mlx-runtime-hazards.md`, with an executable
   probe for each in `NFKMLXRuntimeHazardTests`. Four hazards reported elsewhere against mlx-swift
   0.31.6 — the fused attention dropping the cached tail at query length 1, `MLXFast.RoPE` disagreeing
@@ -461,11 +471,20 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   `NFKModelLoadOptionQuantizationGroupSize` validates it first and throws
   `NFKMLXError.unsupportedConfiguration`, as `NFKMLXTripoSR.network` does. The same bound applies to a tiny
   test configuration: a backbone a group size does not divide is skipped, one narrower than 32 cannot pack at all.
+- **An audio front end ends the process on a clip with no frames.** A backend checks the resampled clip with
+  `NFKMLXAudioRate.require(_:atLeast:sampleRate:)` before the front end runs, and refuses a shorter one
+  with the shortest length it takes.
+- **A run that waits on a detached task stays off Swift's cooperative pool.** `NFKMLXVideoFile.blocking`
+  parks its thread until a detached task finishes. Enough such runs on the cooperative pool leave no
+  thread for the tasks they wait on, and the process hangs. `NFKMLXGenerationBackend` runs on its own
+  serial queue for this reason.
 - **A tensor addressed to an absent optional module kills the process.** `Module.update(parameters:)`
   ignores a key the module does not declare, but a key under an optional `@ModuleInfo` that is nil
   reaches the item `.none`, whose case falls to `default` and throws `incompatibleItems`; the
-  non-throwing `update(parameters:)` runs it under `try!`. `NFKMLXWeights.apply` does not help,
-  because its coverage check reads only the module's own keys. RT-DETR met it when its fine-tune
+  non-throwing `update(parameters:)` runs it under `try!`. `NFKMLXWeights.apply` finds such a key before
+  it touches the module and throws `weightsMismatch` naming it, whatever `strict` is; a direct
+  `update(parameters:)` still traps. `ModuleParameters.unflattened` itself traps on sibling keys that mix
+  integer and named components. RT-DETR met it when its fine-tune
   network gained `denoising_class_embed`, nil at inference: every release carries that tensor, so every
   released load would have trapped. A loader for a module with an optional child drops that child's
   tensors while it is nil.

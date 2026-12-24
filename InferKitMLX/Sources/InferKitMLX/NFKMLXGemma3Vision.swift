@@ -339,20 +339,23 @@ public final class NFKMLXGemma3Model {
     /// The ids of a chat: the release's template rendered over the messages with the assistant turn
     /// opened, the image markers expanded, then tokenized with the markers as ids. An attached image
     /// goes where the LAST user message spells `<start_of_image>`, or at the start of its content
-    /// when it spells none (the reference processor's image-then-text order).
+    /// when it spells none (the reference processor's image-then-text order). Empty for messages the
+    /// template refuses or whose content holds a part that is not text.
     public func chatTokens(messages: [[AnyHashable: Any]], withImage: Bool = false) -> [Int] {
         let lastUser = messages.lastIndex { ($0["role"] as? String ?? "user") == "user" }
         let counts = messages.indices.map { withImage && $0 == lastUser ? 1 : 0 }
         let rendered = messages.map { message -> [String: Any] in
-            ["role": message["role"] as? String ?? "user", "content": (message["content"] as? String) ?? ""]
+            ["role": message["role"] as? String ?? "user", "content": message["content"].flatMap { $0 is NSNull ? nil : $0 } ?? ""]
         }
-        return (try? chatTokens(messages: rendered, imageCounts: counts)) ?? []
+        return (try? chatTokens(messages: NFKMLXMessageContent.flattened(rendered), imageCounts: counts)) ?? []
     }
 
     /// The ids of a chat whose `n`th message carries `imageCounts[n]` images, each placed where the message
     /// spells `<start_of_image>`, or before its text for the images it spells no marker for. `crops` gives each
     /// image's pan-and-scan crop count, in order. `template` replaces the release's chat template, and `tools`
-    /// are the declarations it renders.
+    /// are the declarations it renders. A release without a template takes ``handRenderedChat(_:)``.
+    ///
+    /// - Throws: the renderer's error for a template that does not render over the messages.
     func chatTokens(messages: [[String: Any]], imageCounts: [Int], crops: [Int] = [],
                     template: String? = nil, tools: [[String: Any]]? = nil) throws -> [Int] {
         let marker = "<start_of_image>"
@@ -365,12 +368,8 @@ public final class NFKMLXGemma3Model {
         }
         let text: String
         if let source = template ?? chatTemplate {
-            do {
-                text = try NFKMLXChatTemplateRenderer.render(source, messages: rendered, addGenerationPrompt: true,
-                                                             bosToken: "<bos>", eosToken: "<eos>", tools: tools)
-            } catch where template == nil {
-                text = Self.handRenderedChat(rendered)
-            }
+            text = try NFKMLXChatTemplateRenderer.render(source, messages: rendered, addGenerationPrompt: true,
+                                                         bosToken: "<bos>", eosToken: "<eos>", tools: tools)
         } else {
             text = Self.handRenderedChat(rendered)
         }
@@ -379,7 +378,7 @@ public final class NFKMLXGemma3Model {
         return ids
     }
 
-    /// Gemma's turn format, for a release without a readable template: `<bos>`, then each turn as
+    /// Gemma's turn format, for a release without a template: `<bos>`, then each turn as
     /// `<start_of_turn>role\ncontent<end_of_turn>\n` (assistant spelled `model`), then the model turn opened.
     static func handRenderedChat(_ messages: [[String: Any]]) -> String {
         var text = "<bos>"

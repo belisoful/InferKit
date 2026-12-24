@@ -45,6 +45,10 @@ public enum NFKMLXError: Error {
     /// MLX refused an operation of a run, such as an allocation past the device's largest buffer. The
     /// detail is MLX's own message. Introduced in InferKit 0.4.0.
     case runtimeFailure(String)
+    /// MLX's Metal library is not where MLX looks for it, and MLX ends the process at its first evaluation
+    /// without one. A weights load throws this first. See `NFKMLXGPU.metalLibraryURL`. Introduced in
+    /// InferKit 0.4.0.
+    case metalLibraryNotFound
 }
 
 extension NFKMLXError: LocalizedError {
@@ -63,6 +67,10 @@ extension NFKMLXError: LocalizedError {
         case .unsupportedConfiguration(let detail): return detail
         case .malformedCheckpoint(let detail): return detail
         case .runtimeFailure(let detail): return "MLX failed: \(detail)"
+        case .metalLibraryNotFound:
+            return "MLX's Metal library was not found, and MLX ends the process without it. Add "
+                + "mlx-swift_Cmlx.bundle to the target's Copy Bundle Resources, or put it beside a command-line "
+                + "executable. NFKMLXGPU.metalLibraryURL reports the library MLX will load."
         }
     }
 }

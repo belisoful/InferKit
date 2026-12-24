@@ -81,6 +81,24 @@ public enum NFKMLXTableTransformerSizing: Sendable, Equatable {
     /// The longest edge becomes the value (`longest_edge` alone, the v1.1 releases).
     case longestEdge(Int)
 
+    /// The most pixels the longer side holds after the resize.
+    var longestSide: Int {
+        switch self {
+        case .shortestEdge(_, let longest), .longestEdge(let longest): return longest
+        }
+    }
+
+    /// The fewest pixels the shorter side of an image takes to keep one after the resize: `.shortestEdge` rounds
+    /// that side to the nearest pixel and `.longestEdge` truncates it.
+    func minimumShorterSide(longerSide: Int) -> Int {
+        let divisor: Int
+        switch self {
+        case .shortestEdge(_, let longest): divisor = 2 * longest
+        case .longestEdge(let longest): divisor = longest
+        }
+        return (longerSide + divisor - 1) / divisor
+    }
+
     /// The structure-recognition release's: 800, capped at 1000.
     public static let structureRecognition = NFKMLXTableTransformerSizing.shortestEdge(800, longestEdge: 1000)
 
@@ -154,6 +172,12 @@ public enum NFKMLXTableTransformerProcessor {
                                                      colorSpace: CGColorSpaceCreateDeviceRGB())
         let (height, width) = (native.dim(0), native.dim(1))
         let target = targetSize(height: height, width: width, sizing: sizing)
+        guard target.height > 0, target.width > 0 else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "a \(width) × \(height) image is too narrow for the Table Transformer: its longer side is resized to "
+                    + "\(sizing.longestSide) pixels, so its shorter side must be at least "
+                    + "\(sizing.minimumShorterSide(longerSide: max(width, height))) pixels")
+        }
         let batched = native.reshaped([1, height, width, 3])
         let resized = NFKMLXResample.resizeAntialiased(batched, height: target.height, width: target.width)
         let mean = MLXArray(imageNetMean).reshaped([1, 1, 1, 3])
@@ -317,23 +341,17 @@ public final class NFKMLXTableTransformerBackend: NSObject, NFKInferenceBackend 
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
         let sizing = self.sizing
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let value = request.input(forKey: NFKInputImage) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let pixels = try NFKMLXTableTransformerProcessor.pixelValues(value, sizing: sizing)
-                let threshold = NFKMLXDetectionParameterKey.threshold(request, NFKMLXDetectionParameterKey.confidenceThreshold,
-                                                                      default: NFKMLXTableTransformer.confidenceThreshold)
-                let detections = holder.net.detect(pixels, threshold: threshold)
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputDetections: detections]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let value = request.input(forKey: NFKInputImage) else {
+                throw NFKMLXError.unsupportedInput
             }
+            let pixels = try NFKMLXTableTransformerProcessor.pixelValues(value, sizing: sizing)
+            let threshold = try NFKMLXDetectionParameterKey.finiteThreshold(
+                request, NFKMLXDetectionParameterKey.confidenceThreshold, default: NFKMLXTableTransformer.confidenceThreshold)
+            let detections = holder.net.detect(pixels, threshold: threshold)
+            return NFKInferenceResult(outputs: [NFKOutputDetections: detections])
         }
-        return job
     }
 }

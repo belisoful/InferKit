@@ -31,7 +31,8 @@ final class NFKMLXGenerationJob: @unchecked Sendable {
     var isCancelled: Bool { job.status == .cancelled }
 
     /// Starts `run` on a background task and answers its job. The job finishes with the run's result or
-    /// its error; a cancelled job finishes when it is cancelled, and the run's end is not reported.
+    /// its error; a cancelled job finishes when it is cancelled, and the run's end is not reported. An MLX
+    /// error the run raises fails the job as ``NFKMLXError/runtimeFailure(_:)`` (``NFKMLXErrorScope``).
     static func submit(partialResultInterval: TimeInterval,
                        run: @escaping @Sendable (NFKMLXGenerationJob) throws -> NFKInferenceResult) -> NFKInferenceJob {
         let job = NFKInferenceJob()
@@ -39,7 +40,7 @@ final class NFKMLXGenerationJob: @unchecked Sendable {
         Task.detached(priority: .userInitiated) {
             guard !generation.isCancelled else { return }
             do {
-                let result = try run(generation)
+                let result = try NFKMLXErrorScope.run { try run(generation) }
                 if !generation.isCancelled { job.finish(with: result) }
             } catch {
                 if !generation.isCancelled { job.finish(withError: error as NSError) }

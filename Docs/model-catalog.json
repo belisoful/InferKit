@@ -1198,7 +1198,7 @@
           "title" : "Melodia trick"
         },
         {
-          "help" : "The lowest frequency to transcribe, in hertz. No floor when absent.",
+          "help" : "The lowest frequency to transcribe, in hertz. No floor when absent or 0.",
           "key" : "NFKMLXParameterMinimumFrequency",
           "kind" : "number",
           "minimum" : 0,
@@ -1206,7 +1206,7 @@
           "title" : "Minimum frequency"
         },
         {
-          "help" : "The highest frequency to transcribe, in hertz. No ceiling when absent.",
+          "help" : "The highest frequency to transcribe, in hertz. No ceiling when absent or 0.",
           "key" : "NFKMLXParameterMaximumFrequency",
           "kind" : "number",
           "minimum" : 0,
@@ -1410,8 +1410,7 @@
       "family" : "birefnet",
       "id" : "birefnet",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -1420,13 +1419,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -2200,14 +2192,16 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text"
       ],
       "outputs" : [
         {
@@ -2216,6 +2210,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "registryName" : "chatterbox",
@@ -3329,7 +3330,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -3366,6 +3367,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -5667,7 +5677,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -5727,6 +5737,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -6081,7 +6100,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -6141,6 +6160,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -6504,7 +6532,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -6564,6 +6592,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -6927,7 +6964,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -6987,6 +7024,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -7350,7 +7396,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -7410,6 +7456,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -14428,7 +14483,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -15024,7 +15079,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -15639,7 +15694,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -16242,7 +16297,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -16828,7 +16883,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -17420,7 +17475,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -17999,7 +18054,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -18578,7 +18633,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -19158,7 +19213,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -19738,7 +19793,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -20333,7 +20388,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -20948,7 +21003,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -21551,7 +21606,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -22153,7 +22208,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -22768,7 +22823,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -23371,7 +23426,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -23972,7 +24027,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -24009,6 +24064,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -24277,7 +24341,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -24314,6 +24378,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -24567,7 +24640,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -24676,6 +24749,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -25118,7 +25200,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -25227,6 +25309,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -25535,7 +25626,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -25644,6 +25735,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -26092,7 +26192,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -26201,6 +26301,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -26543,7 +26652,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -26652,6 +26761,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -27102,7 +27220,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -27211,6 +27329,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -27857,7 +27984,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -28678,7 +28805,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -28787,6 +28914,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -29035,7 +29171,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -29144,6 +29280,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -29422,6 +29567,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         }
       ],
       "outputModalities" : [
@@ -29585,8 +29739,7 @@
       "family" : "reference-keyer",
       "id" : "green-screen-keyer",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -29595,13 +29748,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "A hint mask. The stand-in keyer does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -30942,6 +31088,14 @@
         }
       },
       "options" : [
+        {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
         {
           "default" : 50,
           "help" : "The sparse-structure stage's sampling steps.",
@@ -36463,8 +36617,7 @@
       "family" : "isnet",
       "id" : "isnet",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -36473,13 +36626,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -36865,14 +37011,16 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text-list"
       ],
       "outputs" : [
         {
@@ -36881,6 +37029,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "The text's symbols that are not phonemes Kokoro reads, which the speech leaves out. Absent when every symbol was spoken.",
+          "key" : "NFKMLXOutputDroppedSymbols",
+          "required" : false,
+          "title" : "Dropped symbols",
+          "valueType" : "text-list"
         }
       ],
       "qualityScores" : [
@@ -37439,7 +37594,7 @@
         },
         {
           "default" : 0.29999999999999999,
-          "help" : "How far a source video is regenerated: 0 keeps it, 1 regenerates it from noise.",
+          "help" : "How far a source video is regenerated, above 0: a low value stays near it, 1 regenerates it from noise.",
           "key" : "strength",
           "kind" : "number",
           "maximum" : 1,
@@ -40244,8 +40399,7 @@
       },
       "options" : [
         {
-          "default" : 121,
-          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8. A run without one takes the length the release's duration head reads from the prompt.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -40919,8 +41073,7 @@
       },
       "options" : [
         {
-          "default" : 121,
-          "help" : "The frames generated. Rounded down to one more than a multiple of 8.",
+          "help" : "The frames generated. Rounded down to one more than a multiple of 8. A run without one takes the length the release's duration head reads from the prompt.",
           "key" : "frameCount",
           "kind" : "integer",
           "minimum" : 1,
@@ -43070,7 +43223,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -43179,6 +43332,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -43462,7 +43624,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -43571,6 +43733,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "choices" : [
@@ -44920,7 +45091,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -45789,7 +45960,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -46505,8 +46676,7 @@
       "family" : "modnet",
       "id" : "modnet",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -46515,13 +46685,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -46949,17 +47112,17 @@
           "help" : "The instrument group the model expects to hear. The model decides when absent.",
           "key" : "NFKMLXParameterInstrumentGroup",
           "kind" : "integer",
-          "maximum" : 999,
+          "maximum" : 998,
           "minimum" : 0,
           "stage" : "request",
           "step" : 1,
           "title" : "Instrument group"
         },
         {
-          "help" : "The dataset class the release was conditioned on in training. The backend does not pass it to the model.",
+          "help" : "The dataset class the release was conditioned on in training. Unspecified when absent.",
           "key" : "NFKMLXParameterDatasetClass",
           "kind" : "integer",
-          "maximum" : 3,
+          "maximum" : 2,
           "minimum" : 0,
           "stage" : "request",
           "step" : 1,
@@ -47072,17 +47235,17 @@
           "help" : "The instrument group the model expects to hear. The model decides when absent.",
           "key" : "NFKMLXParameterInstrumentGroup",
           "kind" : "integer",
-          "maximum" : 999,
+          "maximum" : 998,
           "minimum" : 0,
           "stage" : "request",
           "step" : 1,
           "title" : "Instrument group"
         },
         {
-          "help" : "The dataset class the release was conditioned on in training. The backend does not pass it to the model.",
+          "help" : "The dataset class the release was conditioned on in training. Unspecified when absent.",
           "key" : "NFKMLXParameterDatasetClass",
           "kind" : "integer",
-          "maximum" : 3,
+          "maximum" : 2,
           "minimum" : 0,
           "stage" : "request",
           "step" : 1,
@@ -47191,17 +47354,17 @@
           "help" : "The instrument group the model expects to hear. The model decides when absent.",
           "key" : "NFKMLXParameterInstrumentGroup",
           "kind" : "integer",
-          "maximum" : 999,
+          "maximum" : 998,
           "minimum" : 0,
           "stage" : "request",
           "step" : 1,
           "title" : "Instrument group"
         },
         {
-          "help" : "The dataset class the release was conditioned on in training. The backend does not pass it to the model.",
+          "help" : "The dataset class the release was conditioned on in training. Unspecified when absent.",
           "key" : "NFKMLXParameterDatasetClass",
           "kind" : "integer",
-          "maximum" : 3,
+          "maximum" : 2,
           "minimum" : 0,
           "stage" : "request",
           "step" : 1,
@@ -47914,7 +48077,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -48023,6 +48186,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -48570,7 +48742,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -48679,6 +48851,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
@@ -52242,9 +52423,19 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
+        },
+        {
+          "default" : 0,
+          "help" : "Samples from this many of the most probable tokens. 0 keeps every token. Ignored at temperature 0.",
+          "key" : "topK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Top K"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -52269,6 +52460,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -52575,7 +52775,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -52613,6 +52813,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -54061,7 +54270,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -54825,7 +55034,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -55700,7 +55909,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -56659,7 +56868,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -57632,7 +57841,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -58511,7 +58720,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -59494,7 +59703,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -60693,6 +60902,17 @@
           "title" : "Top-k"
         },
         {
+          "default" : 1,
+          "help" : "The probability mass of the most likely first codes the sampler draws from. 1 keeps them all.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0.050000000000000003,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Top-p"
+        },
+        {
           "default" : 1.05,
           "help" : "Discourages first codes the utterance has already used.",
           "key" : "repetitionPenalty",
@@ -60701,6 +60921,34 @@
           "stage" : "request",
           "step" : 0.01,
           "title" : "Repetition penalty"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's remaining codes. 0 picks the most likely code at every step.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTemperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Predictor temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely remaining codes the sampler draws from.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTopK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Predictor top-k"
+        },
+        {
+          "default" : false,
+          "help" : "Whether the whole text enters the model before the first frame. Otherwise it reads one text token per frame.",
+          "key" : "NFKMLXQwen3TTSParameterNonStreamingText",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Whole text first"
         },
         {
           "default" : 8192,
@@ -60727,7 +60975,8 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
@@ -60828,7 +61077,8 @@
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text"
       ],
       "outputs" : [
         {
@@ -60837,6 +61087,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "presets" : [
@@ -61131,6 +61388,17 @@
           "title" : "Top-k"
         },
         {
+          "default" : 1,
+          "help" : "The probability mass of the most likely first codes the sampler draws from. 1 keeps them all.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0.050000000000000003,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Top-p"
+        },
+        {
           "default" : 1.05,
           "help" : "Discourages first codes the utterance has already used.",
           "key" : "repetitionPenalty",
@@ -61139,6 +61407,34 @@
           "stage" : "request",
           "step" : 0.01,
           "title" : "Repetition penalty"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's remaining codes. 0 picks the most likely code at every step.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTemperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Predictor temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely remaining codes the sampler draws from.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTopK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Predictor top-k"
+        },
+        {
+          "default" : true,
+          "help" : "Whether the whole text enters the model before the first frame. Otherwise it reads one text token per frame.",
+          "key" : "NFKMLXQwen3TTSParameterNonStreamingText",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Whole text first"
         },
         {
           "default" : 8192,
@@ -61165,7 +61461,8 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
@@ -61266,7 +61563,8 @@
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text"
       ],
       "outputs" : [
         {
@@ -61275,6 +61573,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "presets" : [
@@ -61538,6 +61843,17 @@
           "title" : "Top-k"
         },
         {
+          "default" : 1,
+          "help" : "The probability mass of the most likely first codes the sampler draws from. 1 keeps them all.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0.050000000000000003,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Top-p"
+        },
+        {
           "default" : 1.05,
           "help" : "Discourages first codes the utterance has already used.",
           "key" : "repetitionPenalty",
@@ -61546,6 +61862,34 @@
           "stage" : "request",
           "step" : 0.01,
           "title" : "Repetition penalty"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's remaining codes. 0 picks the most likely code at every step.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTemperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Predictor temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely remaining codes the sampler draws from.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTopK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Predictor top-k"
+        },
+        {
+          "default" : false,
+          "help" : "Whether the whole text enters the model before the first frame. Otherwise it reads one text token per frame.",
+          "key" : "NFKMLXQwen3TTSParameterNonStreamingText",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Whole text first"
         },
         {
           "default" : 8192,
@@ -61572,7 +61916,8 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
@@ -61673,7 +62018,8 @@
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text"
       ],
       "outputs" : [
         {
@@ -61682,6 +62028,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "presets" : [
@@ -61983,6 +62336,17 @@
           "title" : "Top-k"
         },
         {
+          "default" : 1,
+          "help" : "The probability mass of the most likely first codes the sampler draws from. 1 keeps them all.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0.050000000000000003,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Top-p"
+        },
+        {
           "default" : 1.05,
           "help" : "Discourages first codes the utterance has already used.",
           "key" : "repetitionPenalty",
@@ -61991,6 +62355,34 @@
           "stage" : "request",
           "step" : 0.01,
           "title" : "Repetition penalty"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's remaining codes. 0 picks the most likely code at every step.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTemperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Predictor temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely remaining codes the sampler draws from.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTopK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Predictor top-k"
+        },
+        {
+          "default" : true,
+          "help" : "Whether the whole text enters the model before the first frame. Otherwise it reads one text token per frame.",
+          "key" : "NFKMLXQwen3TTSParameterNonStreamingText",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Whole text first"
         },
         {
           "default" : 8192,
@@ -62017,7 +62409,8 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
@@ -62118,7 +62511,8 @@
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text"
       ],
       "outputs" : [
         {
@@ -62127,6 +62521,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "presets" : [
@@ -62382,6 +62783,17 @@
           "title" : "Top-k"
         },
         {
+          "default" : 1,
+          "help" : "The probability mass of the most likely first codes the sampler draws from. 1 keeps them all.",
+          "key" : "topP",
+          "kind" : "number",
+          "maximum" : 1,
+          "minimum" : 0.050000000000000003,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Top-p"
+        },
+        {
           "default" : 1.05,
           "help" : "Discourages first codes the utterance has already used.",
           "key" : "repetitionPenalty",
@@ -62390,6 +62802,34 @@
           "stage" : "request",
           "step" : 0.01,
           "title" : "Repetition penalty"
+        },
+        {
+          "default" : 0.90000000000000002,
+          "help" : "The sampling temperature of each frame's remaining codes. 0 picks the most likely code at every step.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTemperature",
+          "kind" : "number",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Predictor temperature"
+        },
+        {
+          "default" : 50,
+          "help" : "How many of the most likely remaining codes the sampler draws from.",
+          "key" : "NFKMLXQwen3TTSParameterPredictorTopK",
+          "kind" : "integer",
+          "minimum" : 0,
+          "stage" : "request",
+          "step" : 1,
+          "title" : "Predictor top-k"
+        },
+        {
+          "default" : true,
+          "help" : "Whether the whole text enters the model before the first frame. Otherwise it reads one text token per frame.",
+          "key" : "NFKMLXQwen3TTSParameterNonStreamingText",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Whole text first"
         },
         {
           "default" : 8192,
@@ -62416,7 +62856,8 @@
           "help" : "The sample rate of the WAV file, in hertz. The model generates at 24000 Hz, and the backend resamples its speech to another rate.",
           "key" : "sampleRate",
           "kind" : "integer",
-          "minimum" : 1,
+          "maximum" : 192000,
+          "minimum" : 8000,
           "stage" : "request",
           "step" : 1,
           "title" : "Sample rate"
@@ -62517,7 +62958,8 @@
         }
       ],
       "outputModalities" : [
-        "audio"
+        "audio",
+        "text"
       ],
       "outputs" : [
         {
@@ -62526,6 +62968,13 @@
           "required" : true,
           "title" : "Audio",
           "valueType" : "audio"
+        },
+        {
+          "help" : "Why the speech ended: stop where the model finished the text, or length at its token limit, which leaves the end of the text unspoken.",
+          "key" : "finishReason",
+          "required" : false,
+          "title" : "Finish reason",
+          "valueType" : "text"
         }
       ],
       "presets" : [
@@ -62735,7 +63184,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -62773,6 +63222,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -63165,7 +63623,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -63203,6 +63661,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -63560,7 +64027,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -63598,6 +64065,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -63988,7 +64464,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -64026,6 +64502,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         },
         {
           "help" : "The tools the model may call, each a name, a description, and a JSON Schema of its parameters.",
@@ -64764,7 +65249,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -65524,7 +66009,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -66189,7 +66674,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -66959,7 +67444,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -67715,7 +68200,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -71060,8 +71545,7 @@
       "family" : "robust-video-matting",
       "id" : "robust-video-matting",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -71070,13 +71554,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -71306,8 +71783,7 @@
       "family" : "robust-video-matting",
       "id" : "robust-video-matting-resnet50",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -71316,13 +71792,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -74200,8 +74669,7 @@
       "family" : "sam",
       "id" : "sam",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -74210,13 +74678,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -74296,8 +74757,7 @@
       "family" : "sam",
       "id" : "sam-vit-b",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -74306,13 +74766,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -74415,8 +74868,7 @@
       "family" : "sam",
       "id" : "sam-vit-h",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -74425,13 +74877,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -74534,8 +74979,7 @@
       "family" : "sam",
       "id" : "sam-vit-l",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -74544,13 +74988,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -74653,8 +75090,7 @@
       "family" : "sam2",
       "id" : "sam2",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -74663,13 +75099,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -74774,8 +75203,7 @@
       "family" : "sam2",
       "id" : "sam2-hiera-base-plus",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -74784,13 +75212,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -75015,8 +75436,7 @@
       "family" : "sam2",
       "id" : "sam2-hiera-large",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -75025,13 +75445,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -75256,8 +75669,7 @@
       "family" : "sam2",
       "id" : "sam2-hiera-small",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -75266,13 +75678,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -75497,8 +75902,7 @@
       "family" : "sam2",
       "id" : "sam2-hiera-tiny",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -75507,13 +75911,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -75858,8 +76255,7 @@
       "family" : "sam2",
       "id" : "sam2.1-hiera-base-plus",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -75868,13 +76264,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -76099,8 +76488,7 @@
       "family" : "sam2",
       "id" : "sam2.1-hiera-large",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -76109,13 +76497,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -76340,8 +76721,7 @@
       "family" : "sam2",
       "id" : "sam2.1-hiera-small",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -76350,13 +76730,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -85714,7 +86087,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "The speech the portrait speaks, 16 kHz audio of at least 0.4 s; the video is as long as it.",
+          "help" : "The speech the portrait speaks, a WAV file of at least 0.4 s at any rate; the video is as long as it.",
           "key" : "audio",
           "required" : true,
           "title" : "Speech",
@@ -85951,7 +86324,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The video as a QuickTime movie at 25 frames per second, the speech not muxed.",
+          "help" : "The video as a QuickTime movie at 25 frames per second, with the speech as its audio track.",
           "key" : "video",
           "required" : true,
           "title" : "Clip",
@@ -86139,7 +86512,8 @@
       "id" : "skyreels-v3-r2v-14b",
       "inputModalities" : [
         "text",
-        "image"
+        "image",
+        "images"
       ],
       "inputs" : [
         {
@@ -86157,11 +86531,18 @@
           "valueType" : "text"
         },
         {
-          "help" : "One to four images of the subjects, letterboxed onto white at the clip's size; the first sets the clip's shape.",
+          "help" : "An image of a subject, letterboxed onto white at the clip's size; the first image sets the clip's shape. A run reads one to four images, here and under Reference images.",
           "key" : "image",
-          "required" : true,
-          "title" : "Reference images",
+          "required" : false,
+          "title" : "Reference image",
           "valueType" : "image"
+        },
+        {
+          "help" : "Several images of the subjects, after the one under Reference image.",
+          "key" : "images",
+          "required" : false,
+          "title" : "Reference images",
+          "valueType" : "images"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -87293,7 +87674,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -87723,7 +88104,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -87761,6 +88142,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         }
       ],
       "outputModalities" : [
@@ -87955,7 +88345,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -87993,6 +88383,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         }
       ],
       "outputModalities" : [
@@ -88188,7 +88587,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -88226,6 +88625,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         }
       ],
       "outputModalities" : [
@@ -90228,6 +90636,14 @@
           "title" : "Reference arithmetic"
         },
         {
+          "default" : 0,
+          "help" : "The seed of the dither the baked textures are quantized with.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
           "choices" : [
             {
               "memory" : {
@@ -91717,7 +92133,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -92003,7 +92419,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -92289,7 +92705,7 @@
           "key" : "topP",
           "kind" : "number",
           "maximum" : 1,
-          "minimum" : 0,
+          "minimum" : 0.01,
           "stage" : "request",
           "title" : "Top P"
         },
@@ -94116,6 +94532,14 @@
       },
       "options" : [
         {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
           "default" : 25,
           "help" : "The sparse-structure stage's sampling steps.",
           "key" : "trellisStructureSteps",
@@ -94152,6 +94576,13 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Latent guidance"
+        },
+        {
+          "help" : "The outputs to decode, by key: mesh, gaussianSplats, or both. Without it both are decoded.",
+          "key" : "trellisOutputs",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Outputs"
         },
         {
           "choices" : [
@@ -94260,14 +94691,14 @@
         {
           "help" : "The object as a FlexiCubes mesh with a color per vertex, y up, facing +z.",
           "key" : "mesh",
-          "required" : true,
+          "required" : false,
           "title" : "Mesh",
           "valueType" : "mesh"
         },
         {
           "help" : "The object as 32 Gaussians per occupied voxel, in the mesh's frame.",
           "key" : "gaussianSplats",
-          "required" : true,
+          "required" : false,
           "title" : "Gaussians",
           "valueType" : "gaussianSplats"
         }
@@ -94443,6 +94874,14 @@
       },
       "options" : [
         {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
           "default" : 25,
           "help" : "The sparse-structure stage's sampling steps.",
           "key" : "trellisStructureSteps",
@@ -94479,6 +94918,13 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Latent guidance"
+        },
+        {
+          "help" : "The outputs to decode, by key: mesh, gaussianSplats, or both. Without it both are decoded.",
+          "key" : "trellisOutputs",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Outputs"
         },
         {
           "choices" : [
@@ -94587,14 +95033,14 @@
         {
           "help" : "The object as a FlexiCubes mesh with a color per vertex, y up, facing +z.",
           "key" : "mesh",
-          "required" : true,
+          "required" : false,
           "title" : "Mesh",
           "valueType" : "mesh"
         },
         {
           "help" : "The object as 32 Gaussians per occupied voxel, in the mesh's frame.",
           "key" : "gaussianSplats",
-          "required" : true,
+          "required" : false,
           "title" : "Gaussians",
           "valueType" : "gaussianSplats"
         }
@@ -94816,6 +95262,14 @@
       },
       "options" : [
         {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
           "default" : 25,
           "help" : "The sparse-structure stage's sampling steps.",
           "key" : "trellisStructureSteps",
@@ -94852,6 +95306,13 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Latent guidance"
+        },
+        {
+          "help" : "The outputs to decode, by key: mesh, gaussianSplats, or both. Without it both are decoded.",
+          "key" : "trellisOutputs",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Outputs"
         },
         {
           "choices" : [
@@ -94960,14 +95421,14 @@
         {
           "help" : "The object as a FlexiCubes mesh with a color per vertex, y up, facing +z.",
           "key" : "mesh",
-          "required" : true,
+          "required" : false,
           "title" : "Mesh",
           "valueType" : "mesh"
         },
         {
           "help" : "The object as 32 Gaussians per occupied voxel, in the mesh's frame.",
           "key" : "gaussianSplats",
-          "required" : true,
+          "required" : false,
           "title" : "Gaussians",
           "valueType" : "gaussianSplats"
         }
@@ -95189,6 +95650,14 @@
       },
       "options" : [
         {
+          "default" : 42,
+          "help" : "The seed of the initial noise.",
+          "key" : "seed",
+          "kind" : "integer",
+          "stage" : "request",
+          "title" : "Seed"
+        },
+        {
           "default" : 25,
           "help" : "The sparse-structure stage's sampling steps.",
           "key" : "trellisStructureSteps",
@@ -95225,6 +95694,13 @@
           "minimum" : 0,
           "stage" : "request",
           "title" : "Latent guidance"
+        },
+        {
+          "help" : "The outputs to decode, by key: mesh, gaussianSplats, or both. Without it both are decoded.",
+          "key" : "trellisOutputs",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Outputs"
         },
         {
           "choices" : [
@@ -95333,14 +95809,14 @@
         {
           "help" : "The object as a FlexiCubes mesh with a color per vertex, y up, facing +z.",
           "key" : "mesh",
-          "required" : true,
+          "required" : false,
           "title" : "Mesh",
           "valueType" : "mesh"
         },
         {
           "help" : "The object as 32 Gaussians per occupied voxel, in the mesh's frame.",
           "key" : "gaussianSplats",
-          "required" : true,
+          "required" : false,
           "title" : "Gaussians",
           "valueType" : "gaussianSplats"
         }
@@ -98397,8 +98873,7 @@
       "family" : "u2net",
       "id" : "u2net",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -98407,13 +98882,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -98513,8 +98981,7 @@
       "family" : "u2net",
       "id" : "u2netp",
       "inputModalities" : [
-        "image",
-        "mask"
+        "image"
       ],
       "inputs" : [
         {
@@ -98523,13 +98990,6 @@
           "required" : true,
           "title" : "Plate",
           "valueType" : "image"
-        },
-        {
-          "help" : "The matting contract's hint mask. This model does not read it.",
-          "key" : "mask",
-          "required" : false,
-          "title" : "Hint",
-          "valueType" : "mask"
         }
       ],
       "introducedVersion" : "0.4.0",
@@ -102129,6 +102589,15 @@
           "kind" : "text",
           "stage" : "request",
           "title" : "Conversation key"
+        },
+        {
+          "default" : true,
+          "group" : "Cache",
+          "help" : "Keeps the key-value cache between requests, so a prompt that extends the last one prefills only its tail.",
+          "key" : "NFKMLXParameterReusesPromptCache",
+          "kind" : "boolean",
+          "stage" : "request",
+          "title" : "Reuse prompt cache"
         }
       ],
       "outputModalities" : [
@@ -102771,7 +103240,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "The music the dance follows, at any rate; the video is as long as it, less 0.2 s.",
+          "help" : "The music the dance follows, a WAV file at any rate; the video is as long as it, less 0.2 s.",
           "key" : "audio",
           "required" : true,
           "title" : "Music",
@@ -102815,7 +103284,7 @@
       "options" : [
         {
           "default" : 720,
-          "help" : "The clip's width.",
+          "help" : "The clip's width, rounded up to a multiple of 16; (width ÷ 16) × (height ÷ 16) is a multiple of 8.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,
@@ -102825,7 +103294,7 @@
         },
         {
           "default" : 1280,
-          "help" : "The clip's height.",
+          "help" : "The clip's height, rounded up to a multiple of 16.",
           "key" : "height",
           "kind" : "integer",
           "minimum" : 16,
@@ -103018,7 +103487,7 @@
       ],
       "outputs" : [
         {
-          "help" : "The dance as a QuickTime movie at 30 frames per second, the music not muxed.",
+          "help" : "The dance as a QuickTime movie at 30 frames per second, with the music as its audio track.",
           "key" : "video",
           "required" : true,
           "title" : "Clip",
@@ -107776,7 +108245,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "The speech or song the clip follows, 16 kHz audio; the clip is as long as it.",
+          "help" : "The speech or song the clip follows, a WAV file at any rate; the clip is as long as it.",
           "key" : "audio",
           "required" : true,
           "title" : "Speech",
@@ -107820,7 +108289,7 @@
       "options" : [
         {
           "default" : 1280,
-          "help" : "With the height, the clip's largest area; the reference image sets its shape.",
+          "help" : "With the height, the clip's largest area, at least 64 × 64; the reference image sets its shape.",
           "key" : "width",
           "kind" : "integer",
           "minimum" : 16,

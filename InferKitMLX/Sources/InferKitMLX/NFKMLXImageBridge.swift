@@ -31,8 +31,10 @@ public struct NFKMLXImageOptions: @unchecked Sendable {
 enum NFKMLXImageBridge {
 
     enum BridgeError: Error {
-        case unsupportedInput
-        case unsupportedTextureFormat
+        /// A value that is no image, or a pixel buffer in a format the bridge does not read. The detail names it.
+        case unsupportedInput(String)
+        /// A texture whose bytes the bridge does not read. The detail names its format, storage, or sampling.
+        case unsupportedTexture(String)
         case badShape
         case imageCreationFailed
         case noMetalDevice
@@ -177,7 +179,11 @@ enum NFKMLXImageBridge {
 
     // MARK: MTLTexture <-> RGBA8 bytes (no MLX)
 
+    /// - Throws: ``BridgeError/unsupportedTexture(_:)`` for a texture that is not 8-bit RGBA or BGRA, whose
+    ///   storage the CPU cannot read, or that is multisampled.
     static func rgbaBytes(from texture: MTLTexture) throws -> (bytes: [UInt8], width: Int, height: Int) {
+        // The copy below fits four bytes a pixel, so a wider format would write past the buffer.
+        try verifyReadable(texture)
         let width = texture.width
         let height = texture.height
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -185,16 +191,26 @@ enum NFKMLXImageBridge {
             texture.getBytes(raw.baseAddress!, bytesPerRow: width * 4,
                              from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
         }
-        switch texture.pixelFormat {
-        case .rgba8Unorm, .rgba8Unorm_srgb:
-            return (bytes, width, height)
-        case .bgra8Unorm, .bgra8Unorm_srgb:
+        if texture.pixelFormat == .bgra8Unorm || texture.pixelFormat == .bgra8Unorm_srgb {
             for pixel in 0 ..< (width * height) {                    // swap B and R
                 bytes.swapAt(pixel * 4, pixel * 4 + 2)
             }
-            return (bytes, width, height)
+        }
+        return (bytes, width, height)
+    }
+
+    private static func verifyReadable(_ texture: MTLTexture) throws {
+        switch texture.pixelFormat {
+        case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb:
+            break
         default:
-            throw BridgeError.unsupportedTextureFormat
+            throw BridgeError.unsupportedTexture("MTLPixelFormat \(texture.pixelFormat.rawValue)")
+        }
+        guard texture.storageMode != .private, texture.storageMode != .memoryless else {
+            throw BridgeError.unsupportedTexture(texture.storageMode == .private ? "private storage" : "memoryless storage")
+        }
+        guard texture.sampleCount == 1 else {
+            throw BridgeError.unsupportedTexture("\(texture.sampleCount) samples a pixel")
         }
     }
 
@@ -274,7 +290,9 @@ enum NFKMLXImageBridge {
             return cf as! CGImage
         }
         if CFGetTypeID(cf) == CVPixelBufferGetTypeID() {
-            guard let image = NFKImageCoding.cgImage(forImage: value) else { throw BridgeError.unsupportedInput }
+            guard let image = NFKImageCoding.cgImage(forImage: value) else {
+                throw BridgeError.unsupportedInput(pixelFormatName(cf as! CVPixelBuffer))
+            }
             return image
         }
         let (bytes, width, height) = try rgbaBytes(from: value, colorSpace: CGColorSpaceCreateDeviceRGB())
@@ -302,17 +320,29 @@ enum NFKMLXImageBridge {
         if CFGetTypeID(cf) == CVPixelBufferGetTypeID() {
             return rgbaBytes(from: try cgImage(fromValue: value), colorSpace: colorSpace)
         }
-        throw BridgeError.unsupportedInput
+        throw BridgeError.unsupportedInput("a value of type \(type(of: value))")
+    }
+
+    /// A pixel buffer named by its format, as its four-character code where it is one.
+    private static func pixelFormatName(_ buffer: CVPixelBuffer) -> String {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let characters = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: format >> UInt32($0)) }
+        guard characters.allSatisfy({ (0x20 ..< 0x7F).contains($0) }) else {
+            return "a pixel buffer of format \(format)"
+        }
+        return "a pixel buffer of format '\(String(decoding: characters, as: UTF8.self))'"
     }
 
     /// The picture's own pixels as RGB bytes, at its own size.
     ///
     /// @discussion A preprocessor whose reference is PIL works in 8 bits and rounds between its
     /// resampling passes, so it needs the bytes rather than the floats `tensor(from:…)` produces:
-    /// converting to float first and back would round twice.
-    static func rgbBytes(from value: Any, colorSpace: CGColorSpace) throws
+    /// converting to float first and back would round twice. `opaque` chooses the color under
+    /// transparency; nil reads black under zero alpha.
+    static func rgbBytes(from value: Any, opaque: OpaqueColor? = nil, colorSpace: CGColorSpace) throws
         -> (bytes: [UInt8], width: Int, height: Int) {
-        let rgba = try rgbaBytes(from: value, colorSpace: colorSpace)
+        let rgba = try opaque.map { try opaqueBytes(from: value, opaque: $0, colorSpace: colorSpace) }
+            ?? rgbaBytes(from: value, colorSpace: colorSpace)
         var rgb = [UInt8](repeating: 0, count: rgba.width * rgba.height * 3)
         for pixel in 0 ..< (rgba.width * rgba.height) {
             rgb[pixel * 3] = rgba.bytes[pixel * 4]
@@ -341,8 +371,8 @@ enum NFKMLXImageBridge {
     /// @discussion `tensor(from:channels:colorSpace:)` with three channels reads a pixel of zero alpha as
     /// black, which no reference image loader does. Each representation reads as follows:
     /// - `MTLTexture` → its stored bytes, which hold straight color.
-    /// - `CGImage` → ``droppingAlpha(_:)`` or ``compositedOnWhite(_:)``. A premultiplied image has
-    ///   already lost the color under zero alpha, and reads black there under `.stored`.
+    /// - `CGImage` → its own color with the alpha ignored, or ``compositedOnWhite(_:)``. A premultiplied
+    ///   image has already lost the color under zero alpha, and reads black there under `.stored`.
     /// - `CVPixelBuffer` → the premultiplied `CGImage` `NFKImageCoding` makes of it, read the same way.
     static func opaqueBytes(from value: Any, opaque: OpaqueColor,
                             colorSpace: CGColorSpace) throws -> (bytes: [UInt8], width: Int, height: Int) {
@@ -351,8 +381,12 @@ enum NFKMLXImageBridge {
             return (opaqueBytes(rgba: read.bytes, opaque: opaque), read.width, read.height)
         }
         let image = try cgImage(fromValue: value)
-        let flattened = opaque == .stored ? droppingAlpha(image) : compositedOnWhite(image)
-        return rgbaBytes(from: flattened, colorSpace: colorSpace)
+        guard opaque == .stored else {
+            return rgbaBytes(from: compositedOnWhite(image), colorSpace: colorSpace)
+        }
+        // One draw into `colorSpace`, so an opaque image reads exactly as the plain read reads it.
+        let read = rgbaBytes(from: reinterpretedAsOpaque(image) ?? image, colorSpace: colorSpace)
+        return (opaqueBytes(rgba: read.bytes, opaque: .stored), read.width, read.height)
     }
 
     /// Straight RGBA8 bytes with every alpha 255: the stored color, or the color composited onto white.
@@ -428,5 +462,23 @@ enum NFKMLXImageBridge {
             index += 4
         }
         return out
+    }
+}
+
+extension NFKMLXImageBridge.BridgeError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedInput(let found):
+            return "an image is a CGImage, a CVPixelBuffer (32BGRA, 32RGBA, or 8-bit biplanar 4:2:0), or an MTLTexture, "
+                + "not \(found)"
+        case .unsupportedTexture(let found):
+            return "a texture image is RGBA8 or BGRA8, single-sampled, in storage the CPU reads, not \(found)"
+        case .badShape:
+            return "the model's output is not an image of 1, 3, or 4 channels"
+        case .imageCreationFailed:
+            return "the image could not be created"
+        case .noMetalDevice:
+            return "no Metal device is available for the texture"
+        }
     }
 }

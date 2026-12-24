@@ -125,6 +125,21 @@ public final class NFKMLXToolCallFormat: NSObject, @unchecked Sendable {
         return all.first { $0.name == name }.map { .some($0) }
     }
 
+    /// The format a request states under ``NFKMLXGenerationParameterKey/toolCallFormat``, `.some(nil)` for
+    /// `"none"`, or nil for a request that states none.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a value ``named(_:)`` does not read.
+    static func requested(in request: NFKInferenceRequest) throws -> NFKMLXToolCallFormat?? {
+        guard let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat) else { return nil }
+        guard let format = named(value) else {
+            let names = all.map { "\"\($0.name)\"" }.joined(separator: ", ")
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKMLXGenerationParameterKey.toolCallFormat) is one of \(names), or \"none\"; \"\(value)\" names no "
+                + "format")
+        }
+        return .some(format)
+    }
+
     public override func isEqual(_ object: Any?) -> Bool {
         (object as? NFKMLXToolCallFormat)?.name == name
     }
@@ -1012,9 +1027,8 @@ enum NFKMLXToolCalling {
     }
 
     /// The format a request names, or the one `template` shows.
-    static func format(for request: NFKInferenceRequest, template: String?) -> NFKMLXToolCallFormat? {
-        if let value = request.parameter(forKey: NFKMLXGenerationParameterKey.toolCallFormat),
-           let named = NFKMLXToolCallFormat.named(value) {
+    static func format(for request: NFKInferenceRequest, template: String?) throws -> NFKMLXToolCallFormat? {
+        if let named = try NFKMLXToolCallFormat.requested(in: request) {
             return named
         }
         return template.flatMap(NFKMLXToolCallFormat.detected(inChatTemplate:))
@@ -1027,8 +1041,9 @@ enum NFKMLXToolCalling {
     static func toolPrompt(for request: NFKInferenceRequest, template: String?, source: String,
                            bosToken: String = "", eosToken: String = "",
                            variables: [String: Any] = [:]) throws -> (text: String, format: NFKMLXToolCallFormat?)? {
-        guard carriesTools(request), let template, let messages = request.messages else { return nil }
-        let format = format(for: request, template: template)
+        guard carriesTools(request), let template,
+              let messages = try NFKMLXMessageContent.messages(of: request) else { return nil }
+        let format = try format(for: request, template: template)
         let text = try NFKMLXChatTemplateRenderer.render(template, messages: templateMessages(messages, format: format, source: source),
                                                          bosToken: bosToken, eosToken: eosToken,
                                                          tools: templateTools(for: request), variables: variables)

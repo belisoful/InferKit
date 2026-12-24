@@ -556,7 +556,9 @@ attention and feed-forward.
   model emitted 96 tokens of blank lines — `maximumWhitespaceRun` (8 bytes) caps the detour; and
   a thinking model wants its `<think>` block, which the grammar forbids, and the leftover mass
   gave `{}` — the prompt closes the block (`<think>\n\n</think>\n\n` after the assistant marker),
-  as the release's own no-think template does. **Two latent defects fixed on the way:** the release
+  as the release's own no-think template does. A run held to a schema, to `outputFormat`, or to `choices` splits
+  no reasoning (`NFKMLXLanguageBackend.splitFormat(for:)`): the grammar holds from the first token, so the whole
+  reply is the answer, also where the template ends by opening the chain. **Two latent defects fixed on the way:** the release
   path passed no special tokens to the tokenizer (they live in `tokenizer_config.json`'s
   `added_tokens_decoder`, not `vocab.json`), so a ChatML marker encoded as plain text — now
   `specialTokens(inDirectory:)` supplies them and the `eos_token`; and no end-of-sequence stop was
@@ -586,8 +588,19 @@ attention and feed-forward.
   declares greedy defaults, since one descriptor states one default. **Unset token limits (2026-10-24):** `NFKMLXGenerationOptions.maxTokens` is optional-backed
   (`chosenMaxTokens`), and `NFKMLXContextRoom.bounded` takes `nil` as "run to the room": the window's room where
   `contextWindow` exceeds the prompt, else the trained context's, else `unstatedContextLimit` (256) for a
-  configuration without `maximumPositions`. The developer chose OpenAI's semantics for an unset limit. **Finish reasons (2026-10-23):** every text backend but Phi-4-multimodal and the image-question
-  models answers `NFKOutputFinishReason` through `NFKMLXContextRoom.finishReason(produced:limit:outputs:)`;
+  configuration without `maximumPositions`. The developer chose OpenAI's semantics for an unset limit. **Refused values (2026-12-23):** a request a run
+  cannot keep to is refused before the first pass, with an error naming the key and what it takes:
+  - `NFKParameterMaxTokens` below 0 (`NFKMLXContextRoom.requireLimit(_:source:)`, which `bounded` calls). A
+    limit of 0 answers with no token; Sa2VA and the translators run at least one.
+  - `NFKParameterTopP` outside (0, 1] (`NFKMLXStepSampling.topP(from:)`).
+  - A prompt that encodes to no token (`bounded`). A release whose tokenizer opens a sequence with a begin marker
+    answers an empty prompt from that marker.
+  - An `outputFormat`, `choices`, `reasoningFormat`, or `toolCallFormat` value its key does not list.
+
+  **Message content (2026-12-23):** every backend reads a request's messages through
+  `NFKMLXMessageContent.messages(of:)`. A list of text parts becomes the turn's text, joined by newlines in the
+  order written, as the server joins it. A part of another type is refused, since media go under the request's
+  own input keys. A `tool` message keeps its list for DeepSeek's result blocks. **Finish reasons (2026-10-23):** every text backend answers `NFKOutputFinishReason` through `NFKMLXContextRoom.finishReason(produced:limit:outputs:)`;
   the prefill-only backends' `generate` returns the bounded limit beside the tokens, since a run that stops
   on an end token at the last step produced fewer than the limit. **Release sampling (2026-10-22):** a
   `generation_config.json` with `do_sample` sets the request defaults (`NFKMLXReleaseSampling`), read as
@@ -1297,7 +1310,7 @@ attention and feed-forward.
   same position inside a longer prefill. `NFKMLXDeepSeekNet.generate(prompt:options:onToken:)` runs
   the prompt as one chunk and each token as a chunk of one; `NFKMLXDeepSeekBackend` (`@objc`) reads
   `NFKInputPrompt` / `NFKInputMessages` and honors temperature, top-p, max-tokens, seed, a JSON
-  schema, and the release's own chat template. Three of the dense decoder's keys are deliberately
+  schema, prompt-cache reuse, and the release's own chat template. Three of the dense decoder's keys are deliberately
   absent, because the mechanisms they configure are ones this architecture supplies itself: a
   context window and a quantized key-value cache would be a second policy over state the model
   already bounds, and speculative verification at decode would mean rolling all five buffers back,

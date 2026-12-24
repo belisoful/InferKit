@@ -138,18 +138,12 @@ public final class NFKMLXTensorBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let forward = self.forward
         let configuration = self.configuration
-        Task.detached(priority: .userInitiated) {
-            do {
-                let outputs = try NFKMLXTensorBackend.run(request, configuration: configuration, forward: forward)
-                job.finish(with: NFKInferenceResult(outputs: outputs))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
+        return NFKMLXRunScope.submit {
+            let outputs = try NFKMLXTensorBackend.run(request, configuration: configuration, forward: forward)
+            return NFKInferenceResult(outputs: outputs)
         }
-        return job
     }
 
     private static func run(_ request: NFKInferenceRequest,
@@ -161,7 +155,10 @@ public final class NFKMLXTensorBackend: NSObject, NFKInferenceBackend {
             guard let value = request.input(forKey: port.key) else {
                 continue
             }
-            named[port.tensorName] = try NFKMLXImageBridge.tensor(from: value, channels: port.channels, colorSpace: colorSpace)
+            // One channel is a mask, whose transparent pixels are unpainted, and four channels carry the alpha.
+            named[port.tensorName] = port.channels == 3
+                ? try NFKMLXImageBridge.rgbTensor(from: value, opaque: .stored, colorSpace: colorSpace)
+                : try NFKMLXImageBridge.tensor(from: value, channels: port.channels, colorSpace: colorSpace)
         }
         guard !named.isEmpty else {
             throw NFKMLXError.unsupportedInput

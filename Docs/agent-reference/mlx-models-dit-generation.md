@@ -276,6 +276,12 @@ arithmetic as before.
   (connectors), and 41.6 GB (transformer, decoders, vocoder), and every stage fits a 512 GB Mac resident at
   float32.
 
+  **What the backend declares** follows the loaded release: the step count where the generator holds no fixed
+  sigmas, and the diffusion decoder, the two-stage refinement, the temporal upsampler, and the prompt enhancer
+  where the release directory holds them. DFR, its keyframe image (`NFKInputImage`) included, runs on `ltx-2.5`
+  alone; another variant refuses it before a stage loads. A request without a frame count takes the duration
+  head's length on LTX-2.5.
+
   **The distilled sampler: diffusers and ltx-pipelines disagree** (checked 2026-12-02). The port steps the
   distilled transformer with plain Euler, as diffusers does. The release's scheduler is
   `FlowMatchEulerDiscreteScheduler` with `stochastic_sampling` false, unchanged from 4791a11 through 6c8059af

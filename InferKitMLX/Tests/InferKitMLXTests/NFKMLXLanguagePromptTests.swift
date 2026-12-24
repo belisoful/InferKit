@@ -200,6 +200,22 @@ final class NFKMLXLanguagePromptTests: XCTestCase {
 
     // MARK: Codestral-Mamba
 
+    func testCodestralMambaReadsTextPartsAndRefusesValuesItCannotRun() throws {
+        try requireMLXRuntime()
+        let net = NFKMLXLanguage.makeNet(.tiny)
+        let backend = NFKMLXMambaBackend(logits: { net($0) }, tokenizer: try mistralTokenizer(), identifier: "mamba")
+        func messages(_ content: Any) -> NFKInferenceRequest {
+            NFKInferenceRequest(inputs: [NFKInputMessages: [["role": "user", "content": content]]], parameters: [:])
+        }
+        let parts: [[String: Any]] = [["type": "text", "text": "hello"], ["type": "text", "text": "there"]]
+        XCTAssertEqual(try backend.tokens(for: messages(parts)), try backend.tokens(for: messages("hello\nthere")))
+        XCTAssertThrowsError(try backend.tokens(for: messages([["type": "image_url"]])))
+        for (key, value) in [(NFKParameterMaxTokens, -1), (NFKParameterTopP, 0)] {
+            XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hello"],
+                                                                                   parameters: [key: value])), key)
+        }
+    }
+
     /// A byte-fallback vocabulary with Mistral's control tokens.
     private func mistralTokenizer() throws -> NFKMLXMistralTokenizer {
         var vocabulary: [String: Int] = ["<unk>": 0, "<s>": 1, "</s>": 2, "[INST]": 3, "[/INST]": 4, "\u{2581}": 5]

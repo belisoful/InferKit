@@ -213,6 +213,19 @@ enum NFKMLXAudioRate {
         eval(resampled)
         return resampled.reshaped([-1]).asArray(Float.self)
     }
+
+    /// Refuses a clip shorter than the `minimum` samples a model's front end needs. MLX ends the process
+    /// on an array with no frames, so the backends check before the front end runs. `samples` are at
+    /// `sampleRate`, the model's rate.
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported`, naming the clip's length and the shortest one.
+    static func require(_ samples: [Float], atLeast minimum: Int, sampleRate: Int) throws {
+        guard samples.count < minimum else { return }
+        let milliseconds = String(format: "%.4g", Double(minimum) * 1000 / Double(sampleRate))
+        throw NSError(domain: NFKInferenceErrorDomain, code: NFKInferenceError.error_InferenceUnsupported.rawValue,
+                      userInfo: [NSLocalizedDescriptionKey: "the clip holds \(samples.count) samples at \(sampleRate) Hz; "
+                                 + "the model reads clips of at least \(minimum) (\(milliseconds) ms)"])
+    }
 }
 
 /// `julius.resample_frac`, the polyphase resampler the music model runs around its encoder/decoder
@@ -508,6 +521,10 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         let channels = net.configuration.audioChannels
         guard let file = Self.audio(from: request),
               let mix = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(file.samples, channels: file.channels),

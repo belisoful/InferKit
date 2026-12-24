@@ -97,15 +97,27 @@ final class NFKMLXSAM2VideoBackendTests: XCTestCase {
         XCTAssertEqual(scores.count, 3)
     }
 
-    func testThePromptReadsTheBoxAsItsCornersAndTheClickAfterIt() {
-        func prompt(_ parameters: [String: Any]) -> [[Float]] {
-            NFKMLXSAM2.videoPrompt(from: NFKInferenceRequest(inputs: [:], parameters: parameters),
+    private func prompt(_ parameters: [String: Any]) throws -> [[Float]] {
+        try NFKMLXSAM2.videoPrompt(from: NFKInferenceRequest(inputs: [:], parameters: parameters),
                                    width: 32, height: 32, size: 64).map { [$0.x, $0.y, Float($0.label)] }
-        }
-        XCTAssertEqual(prompt([:]), [[32, 32, 1]], "no prompt clicks the center")
-        XCTAssertEqual(prompt([NFKMLXSAM2ParameterKey.box: [8, 4, 24, 28]]), [[16, 8, 2], [48, 56, 3]])
-        XCTAssertEqual(prompt([NFKMLXSAM2ParameterKey.box: [8, 4, 24, 28], NFKSAMPointKey: [16, 8]]),
+    }
+
+    func testThePromptReadsTheBoxAsItsCornersAndTheClickAfterIt() throws {
+        XCTAssertEqual(try prompt([:]), [[32, 32, 1]], "no prompt clicks the center")
+        XCTAssertEqual(try prompt([NFKMLXSAM2ParameterKey.box: [8, 4, 24, 28]]), [[16, 8, 2], [48, 56, 3]])
+        XCTAssertEqual(try prompt([NFKMLXSAM2ParameterKey.box: [8, 4, 24, 28], NFKSAMPointKey: [16, 8]]),
                        [[16, 8, 2], [48, 56, 3], [32, 16, 1]])
+    }
+
+    func testAPromptOfAnotherFormIsRefusedByItsKey() {
+        let boxes: [Any] = [[8, 4, 24], [8, 4, 24, Double.nan], "8,4,24,28", NSValue(range: NSRange(location: 8, length: 4))]
+        for box in boxes {
+            XCTAssertThrowsError(try prompt([NFKMLXSAM2ParameterKey.box: box, NFKSAMPointKey: [16, 8]]), "\(box)") { error in
+                XCTAssertTrue(error.localizedDescription.contains(NFKMLXSAM2ParameterKey.box), error.localizedDescription)
+            }
+        }
+        XCTAssertThrowsError(try prompt([NFKMLXSAM2ParameterKey.box: [8, 4, 24, 28], NFKSAMPointKey: [16]]),
+                             "a malformed click beside a good box")
     }
 
     func testARequestWithoutAClipIsRefused() throws {

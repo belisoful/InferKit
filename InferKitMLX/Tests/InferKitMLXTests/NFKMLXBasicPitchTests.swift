@@ -185,6 +185,26 @@ final class NFKMLXBasicPitchTests: XCTestCase {
                                                        configuration: configuration, options: options).count, 1)
     }
 
+    // A limit with no pitch, such as the 0 a cleared field sends, sets no limit.
+    func testAFrequencyLimitWithoutAPitchSetsNoLimit() {
+        let configuration = NFKMLXBasicPitchConfiguration.icassp2022
+        var note = [[Float]](repeating: [Float](repeating: 0.0, count: configuration.noteBins), count: 200)
+        var onset = note
+        for frame in 40 ..< 120 { note[frame][10] = 0.9 }
+        onset[40][10] = 0.95
+
+        for hertz in [0, -5, Double.nan, .infinity, -.infinity] {
+            XCTAssertNil(NFKBasicPitchNoteCreation.limitBin(hertz, configuration: configuration), "\(hertz)")
+            var options = NFKMLXBasicPitchOptions.default
+            options.minimumFrequency = hertz
+            options.maximumFrequency = hertz
+            XCTAssertEqual(NFKBasicPitchNoteCreation.notes(note: note, onset: onset, configuration: configuration,
+                                                           options: options).count, 1, "\(hertz)")
+        }
+        XCTAssertEqual(NFKBasicPitchNoteCreation.limitBin(440, configuration: configuration),
+                       69 - configuration.lowestPitch)
+    }
+
     func testOverlappingNotesLoseTheirPitchBends() {
         var first = NFKBasicPitchNoteEvent(startFrame: 0, endFrame: 50, pitch: 60, amplitude: 0.5, bendBins: [0, 1])
         var second = NFKBasicPitchNoteEvent(startFrame: 20, endFrame: 70, pitch: 64, amplitude: 0.5, bendBins: [0, 1])

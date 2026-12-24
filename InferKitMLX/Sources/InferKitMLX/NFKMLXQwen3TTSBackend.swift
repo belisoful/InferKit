@@ -122,14 +122,45 @@ private final class NFKQwen3TTSHolder: @unchecked Sendable {
 
 extension NFKMLXQwen3TTS {
 
-    /// The request parameters the backend reads beside `NFKParameterSampleRate`.
-    static let requestParameterKeys: Set<String> = [
-        NFKParameterVoice, NFKParameterTemperature, NFKParameterTopK, NFKParameterTopP, NFKParameterRepetitionPenalty,
+    /// The request parameters every release reads beside `NFKParameterSampleRate`.
+    private static let sharedParameterKeys: Set<String> = [
+        NFKParameterTemperature, NFKParameterTopK, NFKParameterTopP, NFKParameterRepetitionPenalty,
         NFKParameterMaxTokens, NFKParameterSeed, NFKMLXQwen3TTSParameterKey.language,
-        NFKMLXQwen3TTSParameterKey.instruction, NFKMLXQwen3TTSParameterKey.referenceTranscript,
         NFKMLXQwen3TTSParameterKey.nonStreamingText, NFKMLXQwen3TTSParameterKey.predictorTemperature,
         NFKMLXQwen3TTSParameterKey.predictorTopK,
     ]
+
+    /// The request parameters a release reads beside `NFKParameterSampleRate`: the shared ones, the speaker
+    /// of a CustomVoice release, the clip transcript of a Base release, and the instruction where the
+    /// release reads one.
+    static func requestParameterKeys(for configuration: NFKMLXQwen3TTSConfiguration) -> Set<String> {
+        var keys = sharedParameterKeys
+        if configuration.variant == .customVoice {
+            keys.insert(NFKParameterVoice)
+        }
+        if configuration.variant == .base {
+            keys.insert(NFKMLXQwen3TTSParameterKey.referenceTranscript)
+        }
+        if configuration.readsInstruction {
+            keys.insert(NFKMLXQwen3TTSParameterKey.instruction)
+        }
+        return keys
+    }
+
+    /// The request inputs a release reads beside the text: a Base release's voice clip.
+    static func requestInputKeys(for configuration: NFKMLXQwen3TTSConfiguration) -> Set<String> {
+        configuration.variant == .base ? [NFKInputVoiceReference] : []
+    }
+
+    /// The speaker a CustomVoice release uses when a request names none.
+    static let defaultSpeakerName = "vivian"
+
+    /// The speaker of a request to a CustomVoice release: the one it names, else ``defaultSpeakerName`` where
+    /// the release has it, else the release's first by name. Nil for a release without speakers.
+    static func speakerName(requested: String?, among names: [String]) -> String? {
+        if let requested { return requested }
+        return names.contains(defaultSpeakerName) ? defaultSpeakerName : names.first
+    }
 
     /// `samples` at 24 kHz: `torchaudio.functional.resample`'s windowed sinc where the clip has another rate.
     /// The reference resamples with librosa's default soxr filter, so a clip recorded at 24 kHz is the one
@@ -143,15 +174,21 @@ extension NFKMLXQwen3TTS {
     static let sampleRateHertz = 24_000
 
     /// The release's sampling defaults with the request's settings over them.
-    func options(for request: NFKInferenceRequest) -> NFKMLXQwen3TTSGenerationOptions {
-        var options = defaultOptions
+    func options(for request: NFKInferenceRequest) throws -> NFKMLXQwen3TTSGenerationOptions {
+        try Self.options(for: request, over: defaultOptions)
+    }
+
+    /// `defaults` with the request's settings over them. Throws for a top-p outside (0, 1].
+    static func options(for request: NFKInferenceRequest,
+                        over defaults: NFKMLXQwen3TTSGenerationOptions) throws -> NFKMLXQwen3TTSGenerationOptions {
+        var options = defaults
         func number(_ key: String) -> NSNumber? { NFKMLXGenerationBackend.number(request, key) }
         if let value = number(NFKParameterTemperature) {
             options.temperature = value.floatValue
             options.sampling = value.floatValue > 0
         }
         if let value = number(NFKParameterTopK) { options.topK = value.intValue }
-        if let value = number(NFKParameterTopP) { options.topP = value.floatValue }
+        if let value = try NFKMLXStepSampling.topP(from: request) { options.topP = value }
         if let value = number(NFKParameterRepetitionPenalty) { options.repetitionPenalty = value.floatValue }
         if let value = number(NFKParameterMaxTokens) { options.maximumTokens = value.intValue }
         if let value = number(NFKParameterSeed) { options.seed = value.uint64Value }
@@ -169,13 +206,21 @@ extension NFKMLXQwen3TTS {
     /// - Base: the voice of the WAV clip under `NFKInputVoiceReference`, cloned in context when
     ///   ``NFKMLXQwen3TTSParameterKey/referenceTranscript`` gives its transcript and from its x-vector alone
     ///   otherwise. A Base request without a clip fails.
-    /// - CustomVoice: the speaker `NFKParameterVoice` names, one of ``speakerNames``.
+    /// - CustomVoice: the speaker `NFKParameterVoice` names, one of ``speakerNames``. Without one it is
+    ///   `vivian`, or the first of ``speakerNames`` in a release that has no such speaker.
     /// - VoiceDesign: the voice ``NFKMLXQwen3TTSParameterKey/instruction`` describes.
+    ///
+    /// The backend declares the parameters and inputs its release reads: `NFKParameterVoice` for CustomVoice,
+    /// the clip and its transcript for Base, and the instruction for VoiceDesign and for CustomVoice above
+    /// 0.6B.
     ///
     /// The talker samples at the release's `generation_config.json` defaults, which `NFKParameterTemperature`
     /// (0 is greedy), `NFKParameterTopK`, `NFKParameterTopP`, `NFKParameterRepetitionPenalty`,
     /// `NFKParameterMaxTokens` (frames, 8192 by default), and `NFKParameterSeed` override for one request.
     /// The talker and the speaker encoder load at `precision`; the codec loads at its stored float32.
+    ///
+    /// `NFKOutputFinishReason` is `NFKFinishReasonLength` when the talker ran to its token limit, which leaves
+    /// the end of the text unspoken, and `NFKFinishReasonStop` when it ended the speech itself.
     /// Introduced in InferKit 0.4.0.
     public static func speechBackend(directoryURL: URL, precision: NFKMLXWeightPrecision = .checkpoint,
                                      identifier: String? = nil) throws -> NFKMLXSpeechBackend {
@@ -196,22 +241,25 @@ extension NFKMLXQwen3TTS {
         let holder = NFKQwen3TTSHolder(model)
         return NFKMLXSpeechBackend(identifier: identifier ?? "qwen3-tts",
                                    configuration: NFKMLXSpeechConfiguration(sampleRate: model.sampleRate, hasFixedRate: true),
-                                   parameterKeys: requestParameterKeys,
-                                   inputKeys: [NFKInputVoiceReference]) { text, _, request in
+                                   parameterKeys: requestParameterKeys(for: model.net.configuration),
+                                   inputKeys: requestInputKeys(for: model.net.configuration),
+                                   outputKeys: [NFKOutputFinishReason]) { text, _, request in
             let model = holder.model
-            let speaker = NFKMLXGenerationBackend.parameterText(request, NFKParameterVoice)
+            let speaker = NFKMLXQwen3TTS.speakerName(
+                requested: NFKMLXGenerationBackend.parameterText(request, NFKParameterVoice), among: model.speakerNames)
             if model.variant == .customVoice, speaker == nil {
                 throw NFKMLXError.unsupportedConfiguration(
-                    "a Qwen3-TTS CustomVoice release speaks as the speaker \(NFKParameterVoice) names: \(model.speakerNames)")
+                    "this Qwen3-TTS CustomVoice release names no speakers, so \(NFKParameterVoice) has none to select")
             }
             let voice = try holder.voice(for: request)
             let nonStreaming = NFKMLXGenerationBackend.number(request, NFKMLXQwen3TTSParameterKey.nonStreamingText)?.boolValue
-            return try model.synthesize(
+            let (waveform, reachedLimit) = try model.speech(
                 text: text,
                 language: NFKMLXGenerationBackend.parameterText(request, NFKMLXQwen3TTSParameterKey.language) ?? "auto",
                 speaker: model.variant == .customVoice ? speaker : nil,
                 instruction: NFKMLXGenerationBackend.parameterText(request, NFKMLXQwen3TTSParameterKey.instruction),
-                voice: voice, nonStreaming: nonStreaming, options: model.options(for: request))
+                voice: voice, nonStreaming: nonStreaming, options: try model.options(for: request))
+            return NFKMLXSpeechRender(waveform, reachedLimit: reachedLimit)
         }
     }
 

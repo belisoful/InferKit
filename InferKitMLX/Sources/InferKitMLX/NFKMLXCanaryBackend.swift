@@ -64,22 +64,18 @@ public final class NFKMLXCanaryBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                let (source, target) = try Self.languages(from: request)
-                guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-                let matched = NFKMLXAudioRate.matched(samples, from: rate, to: holder.net.configuration.sampleRate)
-                let prompt = holder.tokenizer.transcriptionPrompt(source: source, target: target, punctuation: true)
-                let hours = holder.net.recognizeRecording(matched, prompt: prompt)
-                let text = hours.map { holder.tokenizer.text(for: $0) }.joined(separator: " ")
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputText: text]))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
+        return NFKMLXRunScope.submit {
+            let (source, target) = try Self.languages(from: request)
+            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+            let configuration = holder.net.configuration.encoderConfiguration
+            let matched = NFKMLXAudioRate.matched(samples, from: rate, to: configuration.sampleRate)
+            try NFKMLXAudioRate.require(matched, atLeast: configuration.hopSamples, sampleRate: configuration.sampleRate)
+            let prompt = holder.tokenizer.transcriptionPrompt(source: source, target: target, punctuation: true)
+            let hours = holder.net.recognizeRecording(matched, prompt: prompt)
+            let text = hours.map { holder.tokenizer.text(for: $0) }.joined(separator: " ")
+            return NFKInferenceResult(outputs: [NFKOutputText: text])
         }
-        return job
     }
 
     /// The request's source language, `en` by default, and its target, the source by default. Throws for

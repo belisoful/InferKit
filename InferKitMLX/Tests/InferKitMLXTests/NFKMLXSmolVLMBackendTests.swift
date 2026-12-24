@@ -48,7 +48,8 @@ final class NFKMLXSmolVLMBackendTests: XCTestCase {
         XCTAssertEqual(backend.backendIdentifier, NFKMLXSmolVLM.modelName)
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages])
         XCTAssertEqual(backend.supportedParameterKeys, [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
-                                                        NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey])
+                                                        NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey,
+                                                        NFKMLXGenerationParameterKey.reusesPromptCache])
 
         let image = NFKMLXBackendTestSupport.solidImage(width: 64, height: 64)
         let bounded = try backend.runInference(for: NFKInferenceRequest(
@@ -71,5 +72,11 @@ final class NFKMLXSmolVLMBackendTests: XCTestCase {
         XCTAssertEqual(text.output(forKey: NFKOutputText) as? String, "!!")
         XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(
             inputs: [NFKInputImage: image], parameters: [:])))
+        for (key, value) in [(NFKParameterMaxTokens, -1), (NFKParameterTopP, 0)] {
+            XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(
+                inputs: [NFKInputPrompt: "What is this?"], parameters: [key: value])), key) { error in
+                XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+            }
+        }
     }
 }

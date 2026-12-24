@@ -218,37 +218,29 @@ public final class NFKMLXWav2Vec2Backend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-                let matched = NFKMLXAudioRate.matched(samples, from: rate, to: NFKMLXWav2Vec2Processor.sampleRate)
-                let minimum = holder.net.configuration.convKernels.first ?? 400
-                guard holder.net.configuration.frameCount(samples: matched.count) > 0, matched.count >= minimum else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                let input = NFKMLXWav2Vec2Processor.inputValues(matched, normalize: holder.net.configuration.normalizesInput)
-                let hidden = holder.net(input)
-                var outputs: [String: Any] = [:]
-                let pooled = hidden.mean(axis: 1)[0].asType(.float32)
-                if let head = holder.net.head, let tokenizer = holder.tokenizer {
-                    let frameTokens = argMax(head(hidden)[0], axis: -1).asType(.int32)
-                    eval(frameTokens, pooled)
-                    let ids = frameTokens.asArray(Int32.self).map(Int.init)
-                    outputs[NFKOutputText] = tokenizer.text(forFrameTokens: ids)
-                    outputs[NFKOutputWords] = Self.timedWords(tokenizer.words(forFrameTokens: ids),
-                                                              secondsPerFrame: holder.net.configuration.secondsPerFrame)
-                } else {
-                    eval(pooled)
-                }
-                outputs[NFKOutputEmbedding] = pooled.asArray(Float.self).map { NSNumber(value: $0) }
-                job.finish(with: NFKInferenceResult(outputs: outputs))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+            let matched = NFKMLXAudioRate.matched(samples, from: rate, to: NFKMLXWav2Vec2Processor.sampleRate)
+            try NFKMLXAudioRate.require(matched, atLeast: holder.net.configuration.minimumSamples,
+                                        sampleRate: NFKMLXWav2Vec2Processor.sampleRate)
+            let input = NFKMLXWav2Vec2Processor.inputValues(matched, normalize: holder.net.configuration.normalizesInput)
+            let hidden = holder.net(input)
+            var outputs: [String: Any] = [:]
+            let pooled = hidden.mean(axis: 1)[0].asType(.float32)
+            if let head = holder.net.head, let tokenizer = holder.tokenizer {
+                let frameTokens = argMax(head(hidden)[0], axis: -1).asType(.int32)
+                eval(frameTokens, pooled)
+                let ids = frameTokens.asArray(Int32.self).map(Int.init)
+                outputs[NFKOutputText] = tokenizer.text(forFrameTokens: ids)
+                outputs[NFKOutputWords] = Self.timedWords(tokenizer.words(forFrameTokens: ids),
+                                                          secondsPerFrame: holder.net.configuration.secondsPerFrame)
+            } else {
+                eval(pooled)
             }
+            outputs[NFKOutputEmbedding] = pooled.asArray(Float.self).map { NSNumber(value: $0) }
+            return NFKInferenceResult(outputs: outputs)
         }
-        return job
     }
 
     private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {

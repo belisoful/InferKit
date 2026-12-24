@@ -107,6 +107,21 @@ final class NFKMLXMPSENetTests: XCTestCase {
         XCTAssertTrue(enhanced.asArray(Float.self).allSatisfy(\.isFinite))
     }
 
+    // A clip with no energy has no level to scale to. It is silence and returns as silence.
+    func testASilentClipComesBackSilent() throws {
+        try requireMLXRuntime()
+        let config = NFKMLXMPSENetConfiguration(fftSize: 64, hopSize: 16, winSize: 64, denseChannel: 8, tsBlocks: 1, heads: 2,
+                                                denseDepth: 1)
+        let backend = NFKMLXMPSENetBackend(net: NFKMLXMPSENetFactory.makeNet(config), config: config, identifier: "mpsenet-test")
+        let silence = [Float](repeating: 0, count: 1600)
+        let clip = NFKMLXWaveFile.data(samples: silence, sampleRate: 16000)
+        let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: clip]))
+        let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+        let url = try XCTUnwrap(asset.fileURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try XCTUnwrap(NFKMLXWaveFile.read(try Data(contentsOf: url))).samples, silence)
+    }
+
     func testA44kHzClipIsResampledAndComesBackAt16kHz() throws {
         try requireMLXRuntime()
         let backend = try NFKMLXMPSENetFactory.backend(weightsURL: nil)

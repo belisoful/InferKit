@@ -338,7 +338,7 @@ final class NFKMLXLanguageModelTests: XCTestCase {
 
     // Every MLX generation option is reachable as a request parameter, which is how an Objective-C
     // caller sets them — parity with the Swift options struct.
-    func testMLXGenerationParametersOverrideTheOptions() {
+    func testMLXGenerationParametersOverrideTheOptions() throws {
         let request = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"], parameters: [
             NFKMLXGenerationParameterKey.contextWindow: 128,
             NFKMLXGenerationParameterKey.prefillChunkSize: 64,
@@ -347,7 +347,7 @@ final class NFKMLXLanguageModelTests: XCTestCase {
             NFKMLXGenerationParameterKey.chatTemplate: "chatml",
         ])
         var options = NFKMLXGenerationOptions()
-        NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &options)
+        try NFKMLXLanguageBackend.applyMLXParameters(from: request, to: &options)
         XCTAssertEqual(options.contextWindow, 128)
         XCTAssertEqual(options.prefillChunkSize, 64)
         XCTAssertEqual(options.cacheQuantization, .init(bits: 8, groupSize: 64))
@@ -358,13 +358,13 @@ final class NFKMLXLanguageModelTests: XCTestCase {
             NFKMLXGenerationParameterKey.reusesPromptCache: true,
         ])
         var runtime = NFKMLXGenerationOptions()
-        NFKMLXLanguageBackend.applyMLXParameters(from: speculative, to: &runtime)
+        try NFKMLXLanguageBackend.applyMLXParameters(from: speculative, to: &runtime)
         XCTAssertEqual(runtime.draftTokens, 6)
         XCTAssertTrue(runtime.reusesPromptCache)
 
         // Absent parameters leave the defaults, so an existing caller is unchanged.
         var untouched = NFKMLXGenerationOptions()
-        NFKMLXLanguageBackend.applyMLXParameters(
+        try NFKMLXLanguageBackend.applyMLXParameters(
             from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"]), to: &untouched)
         XCTAssertNil(untouched.contextWindow)
         XCTAssertNil(untouched.cacheQuantization)
@@ -444,6 +444,12 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         XCTAssertEqual(try NFKMLXContextRoom.bounded(256, promptTokens: 10, contextLength: 16, source: "m"), 6)
         XCTAssertEqual(try NFKMLXContextRoom.bounded(4, promptTokens: 10, contextLength: 16, source: "m"), 4)
         XCTAssertEqual(try NFKMLXContextRoom.bounded(256, promptTokens: 10, contextLength: nil, source: "m"), 256)
+        XCTAssertEqual(try NFKMLXContextRoom.bounded(0, promptTokens: 10, contextLength: 16, source: "m"), 0)
+        XCTAssertThrowsError(try NFKMLXContextRoom.bounded(-1, promptTokens: 10, contextLength: 16, source: "m")) { error in
+            XCTAssertTrue(error.localizedDescription.contains(NFKParameterMaxTokens), error.localizedDescription)
+        }
+        XCTAssertThrowsError(try NFKMLXContextRoom.bounded(4, promptTokens: 0, contextLength: 16, source: "m"),
+                             "a prompt without a token leaves nothing to generate from")
         XCTAssertThrowsError(try NFKMLXContextRoom.bounded(1, promptTokens: 16, contextLength: 16, source: "m")) { error in
             let error = error as NSError
             XCTAssertEqual(error.domain, NFKInferenceErrorDomain)
@@ -726,10 +732,17 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         for step in 0 ..< 8 {
             XCTAssertEqual(sampling.next(logits, seed: 7, step: step), 1, "top-k 1 keeps the most probable token")
         }
-        sampling.read(NFKInferenceRequest(inputs: [NFKInputPrompt: "x"], parameters: [NFKParameterTemperature: 0, NFKParameterTopK: 0]))
+        try sampling.read(NFKInferenceRequest(inputs: [NFKInputPrompt: "x"], parameters: [NFKParameterTemperature: 0, NFKParameterTopK: 0]))
         XCTAssertEqual(sampling.temperature, 0)
         XCTAssertEqual(sampling.topK, 0)
         XCTAssertEqual(sampling.topP, 1, "a value the request leaves out keeps the release's")
+        for refused in [0, -0.5, 1.5, Double.nan] {
+            XCTAssertThrowsError(try sampling.read(NFKInferenceRequest(inputs: [NFKInputPrompt: "x"],
+                                                                       parameters: [NFKParameterTopP: refused])),
+                                 "top-p \(refused)")
+        }
+        try sampling.read(NFKInferenceRequest(inputs: [NFKInputPrompt: "x"], parameters: [NFKParameterTopP: 0.25]))
+        XCTAssertEqual(sampling.topP, 0.25)
     }
 
     /// A presence penalty lowers every token the run has produced, as vLLM's does: greedy decoding leaves the
@@ -1514,16 +1527,16 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         XCTAssertEqual(continued, net.generate(prompt: followUp, options: options))
     }
 
-    func testTheRequestKeySelectsPerChannelKeys() {
+    func testTheRequestKeySelectsPerChannelKeys() throws {
         var options = NFKMLXGenerationOptions()
-        NFKMLXLanguageBackend.applyMLXParameters(
+        try NFKMLXLanguageBackend.applyMLXParameters(
             from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                       parameters: [NFKMLXGenerationParameterKey.cacheQuantizationBits: 4,
                                                    NFKMLXGenerationParameterKey.cacheQuantizationGroupSize: 32,
                                                    NFKMLXGenerationParameterKey.cacheQuantizationPerChannelKeys: false]),
             to: &options)
         XCTAssertEqual(options.cacheQuantization, .init(bits: 4, groupSize: 32, keyAxis: .headDimension))
-        NFKMLXLanguageBackend.applyMLXParameters(
+        try NFKMLXLanguageBackend.applyMLXParameters(
             from: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                       parameters: [NFKMLXGenerationParameterKey.cacheQuantizationBits: 8]),
             to: &options)

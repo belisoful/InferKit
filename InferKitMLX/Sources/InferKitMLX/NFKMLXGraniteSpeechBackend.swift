@@ -150,7 +150,14 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
         tokens += [startOfRole] + encode("assistant") + [endOfRole]
         return tokens
     }
-    private let defaultInstruction = "can you transcribe the speech into a written format?"
+    /// The instruction of a request whose prompt is absent or empty.
+    static let defaultInstruction = "can you transcribe the speech into a written format?"
+
+    /// The instruction `request` carries, or ``defaultInstruction``.
+    static func instruction(of request: NFKInferenceRequest) -> String {
+        guard let prompt = request.prompt, !prompt.isEmpty else { return defaultInstruction }
+        return prompt
+    }
 
     /// One generation at a time: a run moves a conversation's cache through the shared decoder.
     private let generationLock = NSLock()
@@ -194,7 +201,9 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
     public var isReady: Bool { true }
     public var backendIdentifier: String { identifier }
     @objc public var supportedInputKeys: Set<String> { [NFKInputAudio, NFKInputPrompt] }
-    @objc public var supportedParameterKeys: Set<String> { [NFKParameterMaxTokens, NFKParameterConversationKey] }
+    @objc public var supportedParameterKeys: Set<String> {
+        [NFKParameterMaxTokens, NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache]
+    }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputText, NFKOutputUsage, NFKOutputFinishReason] }
@@ -203,10 +212,10 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
     /// example generates up to 200.
     static let defaultMaximumTokens = 200
 
-    /// The most tokens `request` lets the decoder write.
+    /// The most tokens `request` lets the decoder write. A run refuses one below 0.
     static func tokenLimit(for request: NFKInferenceRequest) -> Int {
         let requested = (request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue
-        return max(requested ?? defaultMaximumTokens, 0)
+        return requested ?? defaultMaximumTokens
     }
 
     /// A run's outputs: the text, the usage, and whether the reply ended its turn or reached `limit`.
@@ -230,37 +239,33 @@ public final class NFKMLXGraniteSpeechBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
         let audioToken = self.audioToken, stopToken = self.stopToken
         let startOfRole = self.startOfRole, endOfRole = self.endOfRole
         let systemPrompt = Self.systemPrompt(on: Date())
-        let instruction = request.prompt ?? defaultInstruction
+        let instruction = Self.instruction(of: request)
         let limit = Self.tokenLimit(for: request)
-        Task.detached(priority: .userInitiated) { [self] in
-            do {
-                guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
-                let matched = NFKMLXAudioRate.matched(samples, from: rate, to: holder.features.sampleRate)
-                let mel = holder.features(matched)
-                let features = mel.reshaped([1, mel.dim(0), mel.dim(1)])
-                let audio = holder.net.audioEmbeddings(features)
-                let audioCount = audio.dim(1)
+        return NFKMLXRunScope.submit { [self] in
+            try NFKMLXContextRoom.requireLimit(limit, source: identifier)
+            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+            let matched = NFKMLXAudioRate.matched(samples, from: rate, to: holder.features.sampleRate)
+            try NFKMLXAudioRate.require(matched, atLeast: holder.features.hop, sampleRate: holder.features.sampleRate)
+            let mel = holder.features(matched)
+            let features = mel.reshaped([1, mel.dim(0), mel.dim(1)])
+            let audio = holder.net.audioEmbeddings(features)
+            let audioCount = audio.dim(1)
 
-                let tokens = Self.promptTokens(
-                    system: systemPrompt, instruction: instruction, audioCount: audioCount, audioToken: audioToken,
-                    startOfRole: startOfRole, endOfRole: endOfRole, endOfText: stopToken,
-                    encode: { holder.tokenizer.encode($0).map(\.intValue) })
+            let tokens = Self.promptTokens(
+                system: systemPrompt, instruction: instruction, audioCount: audioCount, audioToken: audioToken,
+                startOfRole: startOfRole, endOfRole: endOfRole, endOfText: stopToken,
+                encode: { holder.tokenizer.encode($0).map(\.intValue) })
 
-                let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
-                                                           request: request, limit: limit, stop: stopToken)
-                let text = holder.tokenizer.decode(produced.map { NSNumber(value: $0) })
-                job.finish(with: NFKInferenceResult(outputs: Self.outputs(
-                    text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit)))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
+            let (produced, cached) = try self.generate(tokens, audio: audio, digest: NFKMLXVisionImage.digest(of: mel),
+                                                       request: request, limit: limit, stop: stopToken)
+            let text = holder.tokenizer.decode(produced.map { NSNumber(value: $0) })
+            return NFKInferenceResult(outputs: Self.outputs(
+                text: text, promptTokens: tokens.count, cached: cached, produced: produced.count, limit: limit))
         }
-        return job
     }
 
     /// Generation through the conversation the request names or its prompt continues, under the generation lock.

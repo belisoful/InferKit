@@ -38,6 +38,8 @@ final class NFKNemotronBackendHolder: @unchecked Sendable {
 }
 
 /// A text-generation backend over a Nemotron-H decoder.
+///
+/// @discussion A lone `NFKInputPrompt` is the text as written, with no chat turn around it.
 @objc(NFKMLXNemotronBackend)
 public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
     private let holder: NFKNemotronBackendHolder
@@ -122,6 +124,7 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
         }
         if holder.cached != nil {
             keys.insert(NFKParameterConversationKey)
+            keys.insert(NFKMLXGenerationParameterKey.reusesPromptCache)
         }
         return keys
     }
@@ -139,6 +142,10 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
     var adapterStrengths: [Float] = []
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         // The held adapters read the run's strengths as each pass builds its graph.
         try NFKMLXAdapterRun.$strengths.withValue(try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)) {
             try run(request)
@@ -147,7 +154,7 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
 
     private func run(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         var sampling = NFKMLXStepSampling(release: releaseSampling)
-        sampling.read(request)
+        try sampling.read(request)
         var maximumTokens: Int?
         var seed: UInt64?
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
@@ -206,12 +213,12 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
         if request.messages == nil, let prompt = request.prompt {
             return (NFKMLXLanguage.plainPromptTokens(prompt, tokenizer: holder.tokenizer), nil, nil)
         }
-        guard let original = request.messages else { throw NFKMLXError.unsupportedInput }
+        guard let original = try NFKMLXMessageContent.messages(of: request) else { throw NFKMLXError.unsupportedInput }
         guard let chatTemplate else {
             let joined = original.compactMap { $0["content"] as? String }.joined(separator: "\n\n")
             return (NFKMLXLanguage.plainPromptTokens(joined, tokenizer: holder.tokenizer), nil, nil)
         }
-        let format = NFKMLXToolCalling.format(for: request, template: chatTemplate)
+        let format = try NFKMLXToolCalling.format(for: request, template: chatTemplate)
         let messages = NFKMLXToolCalling.templateMessages(original, format: format, source: identifier)
         let text = try NFKMLXChatTemplateRenderer.render(chatTemplate, messages: messages,
                                                          bosToken: chatMarkers.bosToken, eosToken: chatMarkers.eosToken,

@@ -336,6 +336,7 @@ final class NFKMLXRecurrentConversationTests: XCTestCase {
         let followUp = opening + " and the boats in it"
         for (label, served) in backends {
             XCTAssertTrue(served.supportedParameterKeys?.contains(NFKParameterConversationKey) == true, label)
+            XCTAssertTrue(served.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.reusesPromptCache) == true, label)
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("recurrent-backend-spill-\(UUID().uuidString)", isDirectory: true)
             addTeardownBlock { try? FileManager.default.removeItem(at: directory) }

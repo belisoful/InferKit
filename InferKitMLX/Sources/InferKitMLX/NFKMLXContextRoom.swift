@@ -22,11 +22,18 @@ enum NFKMLXContextRoom {
     ///
     /// A reply that runs past `window` keeps the latest positions, as the cache's window keeps them.
     ///
-    /// - Throws: a `kNFKError_InferenceContextExceeded` error naming both counts, under
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` for a negative `maxTokens` or a prompt that holds no
+    ///   token, and a `kNFKError_InferenceContextExceeded` error naming both counts, under
     ///   `NFKErrorPromptTokenCountKey` and `NFKErrorContextLimitKey`, when the prompt fills `window` or the context.
     ///   A prompt past the window would otherwise lose its first positions before the model reads them.
     static func bounded(_ maxTokens: Int?, promptTokens: Int, contextLength: Int?, window: Int? = nil,
                         source: String) throws -> Int {
+        if let maxTokens {
+            try requireLimit(maxTokens, source: source)
+        }
+        guard promptTokens > 0 else {
+            throw NFKMLXError.unsupportedConfiguration("\(source)'s prompt holds no token to generate from")
+        }
         if let window, promptTokens >= window {
             throw exceeded(promptTokens, limit: window, "\(source)'s prompt holds \(promptTokens) tokens, which fills its "
                            + "\(window)-token window")
@@ -44,6 +51,16 @@ enum NFKMLXContextRoom {
             return min(window - promptTokens, room)
         }
         return room
+    }
+
+    /// Refuses a token limit below 0, which no run can keep to.
+    ///
+    /// - Throws: ``NFKMLXError/unsupportedConfiguration(_:)`` naming `NFKParameterMaxTokens` and its range.
+    static func requireLimit(_ maxTokens: Int, source: String) throws {
+        guard maxTokens >= 0 else {
+            throw NFKMLXError.unsupportedConfiguration("\(source)'s \(NFKParameterMaxTokens) is \(maxTokens); it takes 0 "
+                                                       + "or more")
+        }
     }
 
     /// A `kNFKError_InferenceContextExceeded` error described by `reason`, with both counts in its user info.

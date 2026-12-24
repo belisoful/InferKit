@@ -106,6 +106,19 @@ final class NFKMLXVADTests: XCTestCase {
         let wave = NFKMLXWaveFile.data(samples: Self.floats(samples: 16000), sampleRate: 16000)
         let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: wave]))
         XCTAssertNotNil(result.segments, "segments output present (possibly empty)")
+
+        // Every frame reaches a threshold of 0 and none reaches one above 1.
+        func segments(_ threshold: Double) throws -> [NFKAudioSegment] {
+            let request = NFKInferenceRequest(inputs: [NFKInputAudio: wave],
+                                              parameters: [NFKMLXVoiceActivityParameterKey.speechThreshold: threshold])
+            let result = try backend.runInference(for: request)
+            return try XCTUnwrap(result.segments)
+        }
+        let whole = try segments(0)
+        XCTAssertEqual(whole.count, 1)
+        XCTAssertEqual(try XCTUnwrap(whole.first).startSeconds, 0)
+        XCTAssertEqual(try XCTUnwrap(whole.first).endSeconds, 1, accuracy: 0.05)
+        XCTAssertEqual(try segments(1.1).count, 0)
     }
 
     func testAClipAtAnotherRateIsResampledRatherThanMisread() throws {

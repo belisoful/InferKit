@@ -207,12 +207,12 @@ public final class NFKMLXAdaIN: NSObject {
                                    forwardParameterKeys: [NFKParameterStrength]) { content, request in
             let prepared = resized(content)
             let batched = prepared.reshaped([1, prepared.shape[0], prepared.shape[1], 3])
-            guard let styleValue = request.input(forKey: NFKInputControl),
-                  let style = try? NFKMLXModuleBackend.storedColor(of: styleValue) else {
+            guard let styleValue = request.input(forKey: NFKInputControl) else {
                 // With no style image the content passes through the pair unchanged, which is the
                 // reconstruction the decoder is trained for.
                 return clip(holder.net.stylize(content: batched, style: batched)[0], min: 0, max: 1)
             }
+            let style = try NFKMLXModuleBackend.storedColor(of: styleValue)
             let styleImage = resized(NFKMLXImageBridge.tensor(rgba: style.color, width: style.width,
                                                               height: style.height, channels: 3))
             let strength = (request.parameter(forKey: NFKParameterStrength) as? NSNumber)?.floatValue ?? 1.0

@@ -133,13 +133,21 @@ public final class NFKMLXChatterboxTTS {
                              options: NFKMLXT3SamplingOptions = NFKMLXT3SamplingOptions(),
                              language: String? = nil,
                              shouldContinue: () -> Bool = { true }) -> [Int] {
+        speechCodes(text: text, conditionals: conditionals, options: options, language: language,
+                    shouldContinue: shouldContinue).codes
+    }
+
+    /// ``speechTokens(text:conditionals:options:language:shouldContinue:)``, and whether T3 ran to its token
+    /// limit without ending the speech.
+    private func speechCodes(text: String, conditionals: NFKMLXChatterboxConditionals, options: NFKMLXT3SamplingOptions,
+                             language: String?, shouldContinue: () -> Bool = { true }) -> (codes: [Int], reachedLimit: Bool) {
         let normalized = NFKMLXChatterboxTextTokenizer.normalizedPunctuation(text)
         let textTokens = language == nil
             ? textTokenizer.encodeForSynthesis(normalized)
             : textTokenizer.encodeForSynthesis(normalized, language: language)
-        return t3.generate(condition: conditionals.t3, textTokens: textTokens, options: options,
-                           shouldContinue: shouldContinue)
-            .filter { $0 < t3.configuration.startSpeechToken }
+        let (codes, reachedLimit) = t3.speechCodes(condition: conditionals.t3, textTokens: textTokens, options: options,
+                                                   shouldContinue: shouldContinue)
+        return (codes.filter { $0 < t3.configuration.startSpeechToken }, reachedLimit)
     }
 
     /// Text → 24 kHz samples in the prompt's voice.
@@ -147,10 +155,19 @@ public final class NFKMLXChatterboxTTS {
                            t3Options: NFKMLXT3SamplingOptions = NFKMLXT3SamplingOptions(),
                            flowOptions: NFKS3FlowOptions = NFKS3FlowOptions(),
                            language: String? = nil) -> [Float] {
-        let codes = speechTokens(text: text, conditionals: conditionals, options: t3Options,
-                                 language: language)
-        guard !codes.isEmpty else { return [] }
-        return s3gen.synthesize(tokens: codes, prompt: conditionals.s3gen, options: flowOptions)
+        speech(text: text, conditionals: conditionals, t3Options: t3Options, flowOptions: flowOptions,
+               language: language).samples
+    }
+
+    /// ``synthesize(text:conditionals:t3Options:flowOptions:language:)``, and whether T3 ran to its token limit
+    /// without ending the speech.
+    func speech(text: String, conditionals: NFKMLXChatterboxConditionals, t3Options: NFKMLXT3SamplingOptions,
+                flowOptions: NFKS3FlowOptions = NFKS3FlowOptions(),
+                language: String?) -> (samples: [Float], reachedLimit: Bool) {
+        let (codes, reachedLimit) = speechCodes(text: text, conditionals: conditionals, options: t3Options,
+                                                language: language)
+        guard !codes.isEmpty else { return ([], reachedLimit) }
+        return (s3gen.synthesize(tokens: codes, prompt: conditionals.s3gen, options: flowOptions), reachedLimit)
     }
 }
 
@@ -198,6 +215,10 @@ extension NFKMLXChatterbox {
     /// request only. A request that carries a WAV clip under `NFKInputVoiceReference`, an `NFKAudioAsset`
     /// or its data, speaks in the clip's voice instead.
     ///
+    /// T3 writes at most 1000 speech tokens, 40 seconds of speech. `NFKOutputFinishReason` is
+    /// `NFKFinishReasonLength` when a text ran to that limit, which leaves its end unspoken, and
+    /// `NFKFinishReasonStop` when T3 ended the speech itself.
+    ///
     /// A directory that holds the multilingual release builds the multilingual model. Its requests name
     /// the text's language under ``NFKMLXChatterboxParameterKey/language``, English when absent, and the
     /// text takes the reference's multilingual path: lowercased, NFKD-normalized, rewritten for its
@@ -221,12 +242,14 @@ extension NFKMLXChatterbox {
         return NFKMLXSpeechBackend(identifier: "chatterbox",
                                    configuration: NFKMLXSpeechConfiguration(sampleRate: tts.sampleRate, hasFixedRate: true),
                                    parameterKeys: requestParameterKeys(multilingual: multilingual),
-                                   inputKeys: [NFKInputVoiceReference]) { text, _, request in
+                                   inputKeys: [NFKInputVoiceReference],
+                                   outputKeys: [NFKOutputFinishReason]) { text, _, request in
             let language = try NFKMLXChatterbox.language(for: request, multilingual: multilingual)
             let voice = NFKMLXChatterbox.conditionals(try holder.conditionals(for: request), for: request)
-            return MLXArray(holder.tts.synthesize(text: text, conditionals: voice,
-                                                  t3Options: NFKMLXChatterbox.samplingOptions(for: request),
-                                                  language: language))
+            let (samples, reachedLimit) = holder.tts.speech(text: text, conditionals: voice,
+                                                            t3Options: NFKMLXChatterbox.samplingOptions(for: request),
+                                                            language: language)
+            return NFKMLXSpeechRender(MLXArray(samples), reachedLimit: reachedLimit)
         }
     }
 

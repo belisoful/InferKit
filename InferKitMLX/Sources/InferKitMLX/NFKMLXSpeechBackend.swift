@@ -27,6 +27,23 @@ public struct NFKMLXSpeechConfiguration: @unchecked Sendable {
     }
 }
 
+/// A synthesis: the waveform and what the model reports beside it, keyed as the result carries it.
+struct NFKMLXSpeechRender {
+    var waveform: MLXArray
+    var outputs: [String: Any] = [:]
+
+    init(_ waveform: MLXArray, outputs: [String: Any] = [:]) {
+        self.waveform = waveform
+        self.outputs = outputs
+    }
+
+    /// A model that writes its speech token by token: `reachedLimit` when the loop ended at its token limit
+    /// without the model's stop token, which leaves the speech short of the text.
+    init(_ waveform: MLXArray, reachedLimit: Bool) {
+        self.init(waveform, outputs: [NFKOutputFinishReason: reachedLimit ? NFKFinishReasonLength : NFKFinishReasonStop])
+    }
+}
+
 /// An InferKit backend for a bring-your-own MLX text-to-speech model.
 ///
 /// Where the image backends map an `MLXArray` to an `MLXArray`, a speech model maps text to a mono
@@ -49,12 +66,16 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
     public typealias RequestSynthesize = @Sendable (_ text: String, _ sampleRate: Int,
                                                     _ request: NFKInferenceRequest) throws -> MLXArray
 
-    private let lifecycle: NFKMLXLifecycle<RequestSynthesize>
+    /// ``RequestSynthesize`` for a model that reports outputs beside its waveform.
+    typealias Render = @Sendable (_ text: String, _ sampleRate: Int, _ request: NFKInferenceRequest) throws -> NFKMLXSpeechRender
+
+    private let lifecycle: NFKMLXLifecycle<Render>
     private let identifier: String
     private let ready: Bool
     private let configuration: NFKMLXSpeechConfiguration
     private let requestParameterKeys: Set<String>
     private let requestInputKeys: Set<String>
+    private let renderOutputKeys: Set<String>
 
     public convenience init(identifier: String = "mlx-speech",
                             isReady: Bool = true,
@@ -77,18 +98,30 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
     ///   - requestSynthesize: maps the text, the sample rate, and the request to a mono waveform.
     ///
     /// Introduced in InferKit 0.4.0.
-    public init(identifier: String = "mlx-speech",
-                isReady: Bool = true,
-                configuration: NFKMLXSpeechConfiguration = NFKMLXSpeechConfiguration(),
-                parameterKeys: Set<String>,
-                inputKeys: Set<String> = [],
-                requestSynthesize: @escaping RequestSynthesize) {
+    public convenience init(identifier: String = "mlx-speech",
+                            isReady: Bool = true,
+                            configuration: NFKMLXSpeechConfiguration = NFKMLXSpeechConfiguration(),
+                            parameterKeys: Set<String>,
+                            inputKeys: Set<String> = [],
+                            requestSynthesize: @escaping RequestSynthesize) {
+        self.init(identifier: identifier, isReady: isReady, configuration: configuration, parameterKeys: parameterKeys,
+                  inputKeys: inputKeys, outputKeys: [],
+                  render: { text, sampleRate, request in
+                      NFKMLXSpeechRender(try requestSynthesize(text, sampleRate, request))
+                  })
+    }
+
+    /// A backend whose closure returns outputs beside the waveform: `outputKeys`, which the backend declares
+    /// beside `NFKOutputAudio`.
+    init(identifier: String, isReady: Bool = true, configuration: NFKMLXSpeechConfiguration, parameterKeys: Set<String>,
+         inputKeys: Set<String> = [], outputKeys: Set<String>, render: @escaping Render) {
         self.identifier = identifier
         self.ready = isReady
         self.configuration = configuration
         self.requestParameterKeys = parameterKeys
         self.requestInputKeys = inputKeys
-        self.lifecycle = NFKMLXLifecycle(requestSynthesize)
+        self.renderOutputKeys = outputKeys
+        self.lifecycle = NFKMLXLifecycle(render)
         super.init()
     }
 
@@ -105,7 +138,7 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedInputKeys: Set<String> { requestInputKeys.union([NFKInputPrompt, NFKInputMessages]) }
 
     /// The result keys the backend writes. Introduced in InferKit 0.4.0.
-    @objc public var supportedOutputKeys: Set<String> { [NFKOutputAudio] }
+    @objc public var supportedOutputKeys: Set<String> { renderOutputKeys.union([NFKOutputAudio]) }
 
     /// `NFKModelInfoResidentBytes` and `NFKModelInfoPeakBytes` from the last measured load, and
     /// `NFKModelInfoResidency` from a build with load options; empty before either. Introduced in
@@ -166,7 +199,7 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
         Task.detached(priority: .userInitiated) {
             do {
                 let result = try lifecycle.withState {
-                    try NFKMLXSpeechBackend.run(request, configuration: configuration, synthesize: $0)
+                    try NFKMLXSpeechBackend.run(request, configuration: configuration, render: $0)
                 }
                 job.finish(with: result)
             } catch {
@@ -178,16 +211,17 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
 
     private static func run(_ request: NFKInferenceRequest,
                             configuration: NFKMLXSpeechConfiguration,
-                            synthesize: RequestSynthesize) throws -> NFKInferenceResult {
+                            render: Render) throws -> NFKInferenceResult {
         let text = self.text(from: request)
         guard !text.isEmpty else { throw NFKMLXError.unsupportedInput }
 
-        let requested = (request.parameter(forKey: NFKParameterSampleRate) as? NSNumber)?.intValue
-        let sampleRate = max(requested ?? configuration.sampleRate, 1)
+        let sampleRate = max(try requestedSampleRate(of: request) ?? configuration.sampleRate, 1)
         let generatedRate = configuration.hasFixedRate ? configuration.sampleRate : sampleRate
 
-        let waveform = try synthesize(text, generatedRate, request)
+        let rendered = try render(text, generatedRate, request)
+        let waveform = rendered.waveform
         eval(waveform)
+        guard waveform.size > 0 else { throw NFKMLXError.noOutput }
         let generated = waveform.asType(Float.self).asArray(Float.self)
         let samples = NFKMLXAudioRate.matched(generated, from: generatedRate, to: sampleRate)
 
@@ -198,7 +232,22 @@ public final class NFKMLXSpeechBackend: NSObject, NFKInferenceBackend {
                                   durationSeconds: Double(samples.count) / Double(sampleRate),
                                   sampleRate: Double(sampleRate),
                                   channelCount: 1)
-        return NFKInferenceResult(outputs: [NFKOutputAudio: asset])
+        return NFKInferenceResult(outputs: rendered.outputs.merging([NFKOutputAudio: asset]) { _, audio in audio })
+    }
+
+    /// The sample rates a request can ask for, in hertz. The resampler's filter grows with the rate, so a
+    /// rate far past audio's own takes gigabytes.
+    static let sampleRates = 8000 ... 192_000
+
+    /// The sample rate the request names, or nil where it names none. Throws for a rate outside
+    /// ``sampleRates``.
+    static func requestedSampleRate(of request: NFKInferenceRequest) throws -> Int? {
+        guard let value = (request.parameter(forKey: NFKParameterSampleRate) as? NSNumber)?.doubleValue else { return nil }
+        guard value >= Double(sampleRates.lowerBound), value <= Double(sampleRates.upperBound) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKParameterSampleRate) takes \(sampleRates.lowerBound) to \(sampleRates.upperBound) hertz, not \(value)")
+        }
+        return Int(value)
     }
 
     /// The prompt string: `NFKInputPrompt`, or the joined user content of `NFKInputMessages`.

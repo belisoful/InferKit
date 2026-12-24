@@ -431,16 +431,63 @@ final class NFKTripoTriplaneTokens: Module {
 
 // MARK: - Request options
 
+/// How the 3D backends read a request's parameters: a value of another type or outside its range is refused
+/// before the run, naming the parameter.
+enum NFKObject3DParameters {
+    /// The number under `key`, or nil where the request gives none.
+    static func number(_ key: String, of request: NFKInferenceRequest, in range: ClosedRange<Double>? = nil) throws -> NSNumber? {
+        guard let value = request.parameter(forKey: key) else { return nil }
+        guard let number = value as? NSNumber else {
+            throw NFKMLXError.unsupportedConfiguration("\(key) takes a number, not \(value)")
+        }
+        if let range { try verify(number.doubleValue, in: range, named: key) }
+        return number
+    }
+
+    /// Refuses a value outside `range`, which a value that is not a number is.
+    static func verify(_ value: Double, in range: ClosedRange<Double>, named name: String) throws {
+        guard range.contains(value) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                String(format: "%@ takes %g to %g, not %g", name, range.lowerBound, range.upperBound, value))
+        }
+    }
+}
+
+/// The square an object with alpha is framed in before the conditioning resize.
+enum NFKObject3DFraming {
+    static let ratios = 0.05 ... 1.0
+    /// The share both reference demos frame at.
+    static let defaultRatio = 0.85
+    /// The largest side a ratio below the default may ask for: 268 MB of RGBA8. At the default and above, the
+    /// square stays within a fifth of the object's own side.
+    static let maximumSide = 8192.0
+
+    /// Refuses a ratio outside its range, and one that frames an object of `objectSide` pixels in a square
+    /// past ``maximumSide``.
+    static func verify(ratio: Double, objectSide: Int) throws {
+        try NFKObject3DParameters.verify(ratio, in: ratios, named: NFKMLXTripoSRParameterKey.foregroundRatio)
+        let side = Double(objectSide) / ratio
+        guard side <= maximumSide || ratio >= defaultRatio else {
+            throw NFKMLXError.unsupportedConfiguration(
+                String(format: "%@ at %g frames an object of %ld pixels in a square of %.0f, past the %.0f it takes; use a smaller image or a ratio of at least %g",
+                       NFKMLXTripoSRParameterKey.foregroundRatio, ratio, objectSide, side, maximumSide,
+                       min(defaultRatio, Double(objectSide) / maximumSide)))
+        }
+    }
+}
+
 /// The request-parameter keys the TripoSR backend reads. Introduced in InferKit 0.4.0.
 @objc(NFKMLXTripoSRParameterKey)
 public final class NFKMLXTripoSRParameterKey: NSObject {
-    /// The side of the marching-cubes grid (NSNumber, default 256). Memory and time grow with its cube.
+    /// The side of the marching-cubes grid (NSNumber in 16...512, default 256). Memory and time grow with its
+    /// cube. A value outside the range is refused.
     @objc public static let resolution = "NFKMLXParameterMeshResolution"
     /// The density the surface is drawn at (NSNumber, default 25).
     @objc public static let threshold = "NFKMLXParameterDensityThreshold"
     /// The share of the image's side the object is scaled to fill when the image carries alpha (NSNumber in
-    /// 0...1, default 0.85). An opaque image is centered on a mid-gray square of its longer side and not
-    /// scaled.
+    /// 0.05...1, default 0.85). An opaque image is centered on a mid-gray square of its longer side and not
+    /// scaled. A value outside the range is refused, and so is one below the default that frames the object in
+    /// a square past 8192 pixels a side.
     @objc public static let foregroundRatio = "NFKMLXParameterForegroundRatio"
     /// Whether each vertex is colored by the decoder (NSNumber boolean, default YES).
     @objc public static let vertexColors = "NFKMLXParameterVertexColors"
@@ -488,10 +535,15 @@ public final class NFKMLXTripoSRBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
-        let options = Self.options(from: request)
+        let options = try Self.options(from: request)
         let rgba = try NFKMLXImageBridge.tensor(from: value, channels: 4, colorSpace: CGColorSpaceCreateDeviceRGB())
         let mesh = try holder.net.reconstruct(rgba: rgba, options: options)
         return NFKInferenceResult(outputs: [NFKOutputMesh: mesh])
@@ -502,13 +554,20 @@ public final class NFKMLXTripoSRBackend: NSObject, NFKInferenceBackend {
         NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
-    static func options(from request: NFKInferenceRequest) -> NFKMLXTripoSROptions {
+    /// The grid sides a run takes: MLX decodes the density of `resolution³` points.
+    static let resolutions = 16.0 ... 512.0
+
+    static func options(from request: NFKInferenceRequest) throws -> NFKMLXTripoSROptions {
         var options = NFKMLXTripoSROptions.default
-        func number(_ key: String) -> NSNumber? { request.parameter(forKey: key) as? NSNumber }
-        if let value = number(NFKMLXTripoSRParameterKey.resolution) { options.resolution = max(2, value.intValue) }
-        if let value = number(NFKMLXTripoSRParameterKey.threshold) { options.threshold = value.floatValue }
-        if let value = number(NFKMLXTripoSRParameterKey.foregroundRatio) { options.foregroundRatio = min(1, max(0.05, value.floatValue)) }
-        if let value = number(NFKMLXTripoSRParameterKey.vertexColors) { options.vertexColors = value.boolValue }
+        func number(_ key: String, in range: ClosedRange<Double>? = nil) throws -> NSNumber? {
+            try NFKObject3DParameters.number(key, of: request, in: range)
+        }
+        if let value = try number(NFKMLXTripoSRParameterKey.resolution, in: resolutions) { options.resolution = value.intValue }
+        if let value = try number(NFKMLXTripoSRParameterKey.threshold) { options.threshold = value.floatValue }
+        if let value = try number(NFKMLXTripoSRParameterKey.foregroundRatio, in: NFKObject3DFraming.ratios) {
+            options.foregroundRatio = value.floatValue
+        }
+        if let value = try number(NFKMLXTripoSRParameterKey.vertexColors) { options.vertexColors = value.boolValue }
         return options
     }
 }
@@ -520,7 +579,7 @@ extension NFKMLXTripoSRNet {
     /// mid-gray; an opaque one is centered on a mid-gray square), the antialiased bilinear resize to the
     /// conditioning size, the forward, the density grid, marching cubes, and the vertex colors.
     func reconstruct(rgba: MLXArray, options: NFKMLXTripoSROptions) throws -> NFKMesh {
-        let prepared = NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: options.foregroundRatio)
+        let prepared = try NFKMLXTripoSR.prepare(rgba: rgba, foregroundRatio: options.foregroundRatio)
         let conditioning = NFKMLXTripoSR.resizeAntialiased(prepared, side: configuration.imageSize)
         let sceneCode = self(conditioning.reshaped([1] + conditioning.shape))[0]
         eval(sceneCode)
@@ -758,7 +817,9 @@ public final class NFKMLXTripoSR: NSObject {
     /// image straight to the square, stretching it, and asks for one already framed on gray. Otherwise the
     /// foreground (alpha above zero) is cropped to its box, padded to a square, padded again so the object
     /// fills `foregroundRatio` of the side, and composited on mid-gray.
-    static func prepare(rgba: MLXArray, foregroundRatio: Float) -> MLXArray {
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` where ``NFKObject3DFraming`` refuses the ratio.
+    static func prepare(rgba: MLXArray, foregroundRatio: Float) throws -> MLXArray {
         let (height, width) = (rgba.dim(0), rgba.dim(1))
         let alpha = rgba[0..., 0..., 3]
         eval(alpha)
@@ -781,6 +842,7 @@ public final class NFKMLXTripoSR: NSObject {
         let cropHeight = max(1, maxY - minY), cropWidth = max(1, maxX - minX)
         let foreground = rgba[minY ..< (minY + cropHeight), minX ..< (minX + cropWidth), 0...]
         let square = max(cropHeight, cropWidth)
+        try NFKObject3DFraming.verify(ratio: Double(foregroundRatio), objectSide: square)
         let padTop = (square - cropHeight) / 2, padLeft = (square - cropWidth) / 2
         let newSize = Int(Float(square) / foregroundRatio)
         let outerTop = (newSize - square) / 2, outerLeft = (newSize - square) / 2

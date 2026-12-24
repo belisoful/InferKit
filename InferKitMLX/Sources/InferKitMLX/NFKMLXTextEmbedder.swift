@@ -289,24 +289,18 @@ public final class NFKMLXTextEmbeddingBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
         let holder = self.holder
-        Task.detached(priority: .userInitiated) {
-            do {
-                guard let text = Self.text(from: request) else {
-                    throw NFKMLXError.unsupportedInput
-                }
-                guard let tokenize = holder.tokenize else {
-                    throw NFKMLXError.unsupportedConfiguration(
-                        "text embedding needs a tokenizer; build the backend with one")
-                }
-                let embedding = Self.numbers(try Self.embedding(holder.embed(tokens: tokenize(text)), for: request))
-                job.finish(with: NFKInferenceResult(outputs: [NFKOutputEmbedding: embedding]))
-            } catch {
-                job.finish(withError: error as NSError)
+        return NFKMLXRunScope.submit {
+            guard let text = Self.text(from: request) else {
+                throw NFKMLXError.unsupportedInput
             }
+            guard let tokenize = holder.tokenize else {
+                throw NFKMLXError.unsupportedConfiguration(
+                    "text embedding needs a tokenizer; build the backend with one")
+            }
+            let embedding = Self.numbers(try Self.embedding(holder.embed(tokens: tokenize(text)), for: request))
+            return NFKInferenceResult(outputs: [NFKOutputEmbedding: embedding])
         }
-        return job
     }
 
     /// The text to embed: the prompt, or a message sequence joined by newlines. Shares the language

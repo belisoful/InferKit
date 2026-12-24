@@ -103,6 +103,10 @@ public final class NFKMLXVideoBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedOutputKeys: Set<String> { [NFKOutputVideo] }
 
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXErrorScope.run { try compute(request) }
+    }
+
+    private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         guard let asset = request.input(forKey: NFKInputVideo) as? NFKVideoAsset,
               let sourceURL = asset.fileURL else {
             throw NFKMLXError.unsupportedInput
@@ -110,10 +114,7 @@ public final class NFKMLXVideoBackend: NSObject, NFKInferenceBackend {
         let requestedRate = try Self.requestedFramesPerSecond(request)
         let clip = try NFKMLXVideoFile.read(sourceURL, frameLimit: configuration.frameLimit)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let frames = clip.frames.map { frame -> MLXArray in
-            let (bytes, width, height) = NFKMLXImageBridge.rgbaBytes(from: frame, colorSpace: colorSpace)
-            return NFKMLXImageBridge.tensor(rgba: bytes, width: width, height: height, channels: 3)
-        }
+        let frames = try clip.frames.map { try Self.frameTensor($0, colorSpace: colorSpace) }
 
         let produced = box.transform(frames)
         guard !produced.isEmpty else { throw NFKMLXError.noOutput }
@@ -142,6 +143,11 @@ public final class NFKMLXVideoBackend: NSObject, NFKInferenceBackend {
                                    framesPerSecond: rate,
                                    dimensions: CGSize(width: first.width, height: first.height))
         return NFKInferenceResult(outputs: [NFKOutputVideo: result])
+    }
+
+    /// A decoded frame as `[H, W, 3]` in `0...1`, a transparent pixel at its stored color.
+    static func frameTensor(_ frame: CGImage, colorSpace: CGColorSpace) throws -> MLXArray {
+        try NFKMLXImageBridge.rgbTensor(from: frame, opaque: .stored, colorSpace: colorSpace)
     }
 
     /// Whether the result is written at the source frames' own presentation times: the source is unevenly

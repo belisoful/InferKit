@@ -183,7 +183,14 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
 - `NFKMLXSAM` (`@objc`) — real promptable segmentation (Segment Anything): a ViT image encoder, a prompt
   encoder (point → sparse tokens via a random-Fourier positional encoding), and a two-way-transformer
   mask decoder with a hypernetwork mask head, in `MLXNN`. Run through `NFKMLXMattingBackend` (plate +
-  point under `NFKSAMPointKey` → mask alpha + matte). `+register` under `sam`. The ViT encoder uses real
+  point under `NFKSAMPointKey` → mask alpha + matte). Objective-C names the point key
+  `NFKMLXSAMParameterKey.point`. The point is an array of two finite numbers in pixels, clamped to the
+  plate; any other value under the key, or under SAM 2's `box`, is refused with the key's name. SAM, SAM 2,
+  and the plate-only mattes (U²-Net, IS-Net, BiRefNet, MODNet, RVM) set
+  `NFKMattingConfiguration.readsHint` to `false`, so they neither declare nor decode `NFKInputMask`. The
+  matting backend reads a three-channel plate's stored color under a transparent pixel (`plateBytes`), and
+  a four-channel plate keeps its alpha.
+  `+register` under `sam`. The ViT encoder uses real
   windowed attention (`windowSize`, `globalAttnIndexes`) with decomposed relative-position embeddings
   (`rel_pos_h`/`rel_pos_w`, added via `take` gather + batched matmul). `remapReferenceKey` maps the
   reference's nested MLP, positional neck/upscaling Sequentials, and `transformer` submodule; scope the

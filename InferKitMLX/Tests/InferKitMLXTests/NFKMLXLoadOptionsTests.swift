@@ -165,12 +165,12 @@ final class NFKMLXLoadOptionsTests: XCTestCase {
                        "options without cache keys keep the base's cache")
     }
 
-    func testTheLanguageBackendReadsTheLoadDefaultsARequestCarries() {
+    func testTheLanguageBackendReadsTheLoadDefaultsARequestCarries() throws {
         var options = NFKMLXGenerationOptions()
         let defaulted = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                             parameters: [NFKModelLoadOptionContextLength: 2048,
                                                          NFKModelLoadOptionCacheBits: 8])
-        NFKMLXLanguageBackend.applyMLXParameters(from: defaulted, to: &options)
+        try NFKMLXLanguageBackend.applyMLXParameters(from: defaulted, to: &options)
         XCTAssertEqual(options.contextWindow, 2048)
         XCTAssertEqual(options.cacheQuantization?.bits, 8)
 
@@ -178,7 +178,7 @@ final class NFKMLXLoadOptionsTests: XCTestCase {
         let both = NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
                                        parameters: [NFKModelLoadOptionContextLength: 2048,
                                                     NFKMLXGenerationParameterKey.contextWindow: 512])
-        NFKMLXLanguageBackend.applyMLXParameters(from: both, to: &overridden)
+        try NFKMLXLanguageBackend.applyMLXParameters(from: both, to: &overridden)
         XCTAssertEqual(overridden.contextWindow, 512, "the MLX key wins over the load default")
     }
 

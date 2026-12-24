@@ -105,6 +105,23 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
         return file
     }
 
+    func testAGemmaBackendReadsTextPartsAndRefusesValuesItCannotRun() throws {
+        try requireMLXRuntime()
+        for markers in [Self.gemma4Markers, Self.gemma3Markers] {
+            let backend = try backend(markers)
+            func messages(_ content: Any) -> NFKInferenceRequest {
+                NFKInferenceRequest(inputs: [NFKInputMessages: [["role": "user", "content": content]]], parameters: [:])
+            }
+            let parts: [[String: Any]] = [["type": "text", "text": "hi"], ["type": "text", "text": "what"]]
+            XCTAssertEqual(try backend.tokens(for: messages(parts)), try backend.tokens(for: messages("hi\nwhat")))
+            XCTAssertThrowsError(try backend.tokens(for: messages([["type": "image_url"]])))
+            for (key, value) in [(NFKParameterMaxTokens, -1), (NFKParameterTopP, 0)] {
+                XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputPrompt: "hi"],
+                                                                                       parameters: [key: value])), key)
+            }
+        }
+    }
+
     func testAGemma4BackendRunsHeldAdaptersAtEachRequestsStrength() throws {
         try requireMLXRuntime()
         let plain = decoder()
@@ -183,6 +200,17 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
         let request = messagesRequest()
         XCTAssertEqual(try backend.tokens(for: request), try tokenizer(Self.gemma4Markers).encode(Self.rendered))
         XCTAssertNotNil(try backend.runInference(for: request).output(forKey: NFKOutputText) as? String)
+    }
+
+    func testEachReasoningEffortSwitchesThinkingAsTheLanguageBackendDoes() throws {
+        for effort in ["none", NFKReasoningEffortLight, NFKReasoningEffortModerate, NFKReasoningEffortDeep, "max"] {
+            let request = NFKInferenceRequest(inputs: [NFKInputMessages: Self.messages],
+                                              parameters: [NFKParameterReasoningEffort: effort])
+            let variables = try NFKMLXLanguageBackend.templateVariables(for: request, template: .jinja(template: "{{ bos_token }}"))
+            let thinking = try NFKMLXGemmaLanguage.thinking(for: request)
+            XCTAssertEqual(thinking, variables["enable_thinking"] as? Bool, effort)
+            XCTAssertEqual(thinking, effort != "none" && effort != NFKReasoningEffortLight, effort)
+        }
     }
 
     func testAReasoningEffortIsTheThinkingSwitchOfAGemma4Conversation() throws {
