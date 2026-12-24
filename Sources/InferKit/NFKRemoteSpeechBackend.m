@@ -444,12 +444,18 @@ static NSString *NFKElevenLabsFieldValue(id value)
 
 - (nullable NSData *)referenceClipForRequest:(NFKInferenceRequest *)request
 {
-	id clip = [request inputForKey:NFKInputVoiceReference];
+	return [self fileDataForClip:[request inputForKey:NFKInputVoiceReference]];
+}
+
+/*! The bytes of a clip's audio file: NSData as given, a file clip's local file, or a clip held in memory
+	as a WAV file. Nil for anything else. */
+- (nullable NSData *)fileDataForClip:(nullable id)clip
+{
 	if ([clip isKindOfClass:NSData.class]) {
 		return clip;
 	}
-	NSURL *url = [clip isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)clip fileURL] : nil;
-	return url.isFileURL ? [NSData dataWithContentsOfURL:url] : nil;
+	NFKAudioAsset *asset = [clip isKindOfClass:NFKAudioAsset.class] ? clip : nil;
+	return asset.PCMData != nil || asset.fileURL.isFileURL ? [asset fileDataWithError:NULL] : nil;
 }
 
 - (NSDictionary<NSString *, id> *)bodyForText:(NSString *)text request:(NFKInferenceRequest *)request streaming:(BOOL)streaming
@@ -716,12 +722,7 @@ static NSString *NFKElevenLabsFieldValue(id value)
 
 - (nullable NSData *)audioInputForRequest:(NFKInferenceRequest *)request
 {
-	id audio = [request inputForKey:NFKInputAudio];
-	if ([audio isKindOfClass:NSData.class]) {
-		return audio;
-	}
-	NSURL *url = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileURL] : nil;
-	return url.isFileURL ? [NSData dataWithContentsOfURL:url] : nil;
+	return [self fileDataForClip:[request inputForKey:NFKInputAudio]];
 }
 
 - (NSString *)audioFilenameForRequest:(NFKInferenceRequest *)request

@@ -41,10 +41,10 @@ NSDictionary<NSString *, id> *NFKMCPCallResult(NFKToolResult *result)
 	}
 	id audio = result.outputs[NFKOutputAudio];
 	NSURL *audioURL = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileURL] : nil;
-	NSData *audioData = audioURL != nil ? [NSData dataWithContentsOfURL:audioURL] : nil;
+	NSData *audioData = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileDataWithError:NULL] : nil;
 	if (audioData != nil) {
 		[content addObject:@{ @"type": @"audio", @"data": [audioData base64EncodedStringWithOptions:0],
-							  @"mimeType": NFKMCPMediaType(audioURL, @"audio/wav") }];
+							  @"mimeType": audioURL != nil ? NFKMCPMediaType(audioURL, @"audio/wav") : @"audio/wav" }];
 	}
 	id video = result.outputs[NFKOutputVideo];
 	NSURL *videoURL = [video isKindOfClass:NFKVideoAsset.class] ? [(NFKVideoAsset *)video fileURL] : nil;

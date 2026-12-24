@@ -41,6 +41,22 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 - `NFKInputAudio` states its forms: an `NFKAudioAsset`, `NSData` holding an encoded audio file, and, for the
   InferKitMLX backends and a live stream's unit, an `AVAudioPCMBuffer`.
 
+#### An audio asset holds samples in memory
+
+- `+[NFKAudioAsset audioAssetWithPCMData:sampleRate:channelCount:]` builds a clip from 32-bit float samples
+  that have no file. `PCMData` holds them, `fileURL` is nil, and `durationSeconds` is the frame count over
+  the rate.
+- `-[NFKAudioAsset fileDataWithError:]` gives any clip as the bytes of an audio file: a file clip's file as
+  stored, and a clip held in memory as a WAV of its float samples.
+- Every backend that reads an audio asset takes the new form. The hosted chat, transcription, and speech
+  backends upload it as a WAV file. `NFKSpeechRecognitionBackend` and `NFKSoundClassificationBackend` read it
+  through a temporary file they remove. The InferKitMLX backends read the samples directly, and the
+  InferKitAppleSwift speech backends read it as they read `NSData`.
+- A clip held in memory crosses to a server, a plugin, and a served model's tool as its samples
+  (`audioSamples` on the wire), and arrives as the same asset.
+- A clip whose samples its rate and channel count do not describe fails the run with
+  `kNFKError_InferenceUnreadableInput`.
+
 #### Point clouds
 
 - `NFKPointCloud` holds points, each with a position and an optional normal and sRGB color, in

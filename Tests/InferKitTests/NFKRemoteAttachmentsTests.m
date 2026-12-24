@@ -126,6 +126,21 @@
 	XCTAssertEqualObjects(parts[1][@"input_audio"][@"data"], [self.wavBytes base64EncodedStringWithOptions:0]);
 }
 
+- (void)testAClipHeldInMemoryRidesAsAWaveOfItsSamples
+{
+	float samples[4] = { 0.25f, -0.5f, 0.75f, -1.0f };
+	NFKAudioAsset *held = [NFKAudioAsset audioAssetWithPCMData:[NSData dataWithBytes:samples length:sizeof(samples)]
+													sampleRate:16000 channelCount:2];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"What did I say?", NFKInputAudio: held }];
+	XCTAssertNotNil([self.backend runInferenceForRequest:request error:NULL]);
+	NSArray *parts = [self userPartsOf:self.backend.lastRequest];
+	XCTAssertEqual(parts.count, 2);
+	XCTAssertEqualObjects(parts[1][@"input_audio"][@"format"], @"wav");
+	NSData *file = [held fileDataWithError:NULL];
+	XCTAssertEqual(file.length, 56 + sizeof(samples));
+	XCTAssertEqualObjects(parts[1][@"input_audio"][@"data"], [file base64EncodedStringWithOptions:0]);
+}
+
 - (void)testEveryClipRidesInItsOwnPartInOrder
 {
 	NSData *second = [@"RIFF second" dataUsingEncoding:NSUTF8StringEncoding];

@@ -307,6 +307,10 @@ A small value travels in the JSON, base64-encoded:
 | `float32Array`, `float64Array` | `base64`, little-endian words |
 | `pixelBuffer` | `format`, `width`, `height`, `planes [{bytesPerRow, rows, base64}]` |
 | `file`, `audio`, `video` | `name`, and `base64`, or `path` to an absolute path in the program's file system |
+| `audioSamples` | `samples`, `sampleRate`, `channelCount` |
+
+`audioSamples` is a clip held in memory, with no file. Its `samples` field is a `data` value, inline or a
+buffer entry, holding 32-bit float samples in little-endian words, interleaved frame by frame.
 
 `audio` adds `durationSeconds`, `sampleRate`, `channelCount`; `video` adds `durationSeconds`,
 `framesPerSecond`, `width`, `height`. A file named by `path` stays where it is; the program keeps it

@@ -704,6 +704,12 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 	if ([audio isKindOfClass:NSData.class]) {
 		return audio;
 	}
+	if ([audio isKindOfClass:NFKAudioAsset.class] && [(NFKAudioAsset *)audio PCMData] != nil) {
+		if (outFormat != NULL) {
+			*outFormat = @"wav";
+		}
+		return [(NFKAudioAsset *)audio fileDataWithError:NULL];
+	}
 	NSURL *file = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileURL] : ([audio isKindOfClass:NSURL.class] ? audio : nil);
 	if (outFormat != NULL) {
 		*outFormat = file.pathExtension.lowercaseString;
@@ -732,7 +738,15 @@ static NSString *NFKServedExtensionForMediaType(NSString * _Nullable mediaType, 
 		return audio;
 	}
 	AVAudioPCMBuffer *samples = [audio isKindOfClass:AVAudioPCMBuffer.class] ? audio : nil;
-	NSURL *source = [audio isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)audio fileURL] : ([audio isKindOfClass:NSURL.class] ? audio : nil);
+	BOOL written = NO;
+	NSURL *source = [audio isKindOfClass:NFKAudioAsset.class] ? NFKAudioAssetReadableFileURL(audio, &written, NULL)
+		: ([audio isKindOfClass:NSURL.class] ? audio : nil);
+	if (written && source != nil) {
+		NSData *encoded = [self audioDataForResult:[NFKInferenceResult resultWithOutputs:@{ NFKOutputAudio: source }]
+											format:format contentType:NULL error:outError];
+		[NSFileManager.defaultManager removeItemAtURL:source error:NULL];
+		return encoded;
+	}
 	if (samples == nil && !source.isFileURL) {
 		[self setError:outError code:kNFKError_InferenceBackendFailure reason:@"the model returned no audio under NFKOutputAudio"];
 		return nil;

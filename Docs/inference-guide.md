@@ -1401,8 +1401,9 @@ tool of another through `NFKBackendTool`.
 ## Speech in, text out
 
 Transcription follows the same contract with `NFKInputAudio` in and `NFKOutputText` out. The audio is
-an `NFKAudioAsset` or `NSData` holding an encoded file; the InferKitMLX backends also take an
-`AVAudioPCMBuffer` of samples that have no file. Two engines serve it: `NFKRemoteTranscriptionBackend` for a hosted Whisper
+an `NFKAudioAsset` or `NSData` holding an encoded file. Samples that have no file go in an
+`NFKAudioAsset` built from them (`audioAssetWithPCMData:sampleRate:channelCount:`), which both engines
+take; the InferKitMLX backends also take an `AVAudioPCMBuffer`. Two engines serve it: `NFKRemoteTranscriptionBackend` for a hosted Whisper
 endpoint, and `NFKMLXWhisperBackend` for Whisper on device, every released size at an exact token
 match against the reference decoder, with `emitsTimestamps` adding per-segment times under
 `NFKOutputSegments`. `NFKMLXVADBackend` (voice activity) and `NFKMLXAudioTaggerBackend` (audio

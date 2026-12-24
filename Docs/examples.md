@@ -73,10 +73,27 @@ the following cells; each links to its example.
 | any | unchanged | `NFKPassthroughBackend` | [Testing](#testing-without-weights) |
 
 Audio uses `NFKModalityAudio` and `NFKAudioAsset` (under `NFKInputAudio` / `NFKOutputAudio`), with the
-`sampleRate` / `channelCount` / `durationSeconds` parameters. `NFKAudioAsset` is a file-based value
-type like the video asset. `NSData` under the audio key is an encoded audio file. Samples held in
-memory go under the key as an `AVAudioPCMBuffer` (float32, float64, int16, or int32, interleaved or
-planar), which every InferKitMLX audio backend reads as it reads the file of the same samples.
+`sampleRate` / `channelCount` / `durationSeconds` parameters. `NFKAudioAsset` is a media file, like
+the video asset, or samples held in memory. `NSData` under the audio key is always an encoded audio
+file. Samples that have no file go under the key in one of two forms:
+
+- An `NFKAudioAsset` built from 32-bit float samples, their rate, and their channel count. Every
+  backend takes it: the on-device backends read the samples, and a hosted backend uploads them as a
+  WAV file.
+- An `AVAudioPCMBuffer` (float32, float64, int16, or int32, interleaved or planar), which the
+  InferKitMLX audio backends and a live stream's unit take.
+
+A backend reads either form as it reads the file of the same samples.
+
+<!-- objc-check: given NSData *floatSamples = nil; -->
+```objc
+// 32-bit float samples in the host's byte order, interleaved frame by frame.
+NFKAudioAsset *clip = [NFKAudioAsset audioAssetWithPCMData:floatSamples sampleRate:16000 channelCount:1];
+NFKInferenceRequest *heard = [NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: clip }];
+
+NSError *error = nil;
+NSData *waveFile = [clip fileDataWithError:&error];    // the same clip as a WAV file's bytes
+```
 
 Video uses `NFKVideoAsset` under `NFKInputVideo` / `NFKOutputVideo`, with the `frameCount` /
 `framesPerSecond` / `durationSeconds` / `motionScale` parameters. InferKitMLX's `NFKMLXVideoBackend`

@@ -22,6 +22,32 @@ that type-checks and returns nil on a mismatch (no crashing cast). Image / mask 
 `outputForKey:` / `inputForKey:` because their representation is chosen by the backend or caller
 (CVPixelBuffer, texture, CGImage) — do not add typed accessors for those.
 
+## Audio clips held in memory
+
+- `NFKAudioAsset` is a file clip (`fileURL`) or a clip held in memory (`PCMData`: 32-bit float samples in
+  the host's byte order, interleaved by frame, with the asset's `sampleRate` and `channelCount`).
+  `audioAssetWithPCMData:sampleRate:channelCount:` builds the second and sets `durationSeconds` from the
+  frame count. The constructor does not fail: a rate or channel count below 1, empty data, and data that
+  is not whole frames are reported when the clip is read, as `kNFKError_InferenceUnreadableInput`.
+- `fileDataWithError:` is the one conversion to a file: a file clip's bytes as stored, and a clip held in
+  memory as a WAV of its float samples (format tag 3, a 16-byte format chunk, a `fact` chunk, 56 bytes
+  before the samples). A float WAV decodes to the same floats, so a backend that reads the file reads the
+  samples exactly.
+- Every reader of an input asset takes both forms:
+  - bytes → `fileDataWithError:` (`NFKRemoteMediaSupport`, `NFKRemoteTranscriptionBackend`,
+    `NFKRemoteSpeechBackend` for the audio and the voice reference, `NFKServedOpenAI`, `NFKServedMCP`);
+  - a file → `NFKAudioAssetReadableFileURL` (`NFKRemoteMediaSupport.h`), which writes the WAV to the
+    InferKit temporary directory and reports that it did, so the caller removes it
+    (`NFKSoundClassificationBackend`, `NFKServedLive`, the served speech route's re-encoding).
+    `NFKSpeechRecognitionBackend` and the InferKitAppleSwift speech backends route the WAV bytes through
+    the temporary file they already write for `NSData`.
+- On the wire a clip held in memory is `{"$nfk": "audioSamples", "samples": <a data value>, "sampleRate",
+  "channelCount"}`. The samples ride as any `NSData` does (base64, an attachment region, or a file in the
+  file form), so the peer rebuilds the same asset and no audio file is written on either side. A served
+  model's tool takes the tagged clip as an argument that carries its own bytes.
+- The shipped backends return file clips. A consumer's own backend may return a clip held in memory; the
+  served routes encode it as they encode a file clip.
+
 ## Tokenizers
 
 `NFKTokenizer` is a class cluster: `tokenizerForManifest:directory:error:` reads the manifest's

@@ -275,6 +275,30 @@
 	}
 }
 
+- (void)testAClipHeldInMemoryRoundTripsWithItsSamples
+{
+	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];
+	float samples[6] = { 0.0f, 0.25f, -0.5f, 0.75f, -1.0f, 1.0f };
+	NFKAudioAsset *held = [NFKAudioAsset audioAssetWithPCMData:[NSData dataWithBytes:samples length:sizeof(samples)]
+													sampleRate:44100 channelCount:2];
+	NSError *error = nil;
+	NSDictionary *encoded = [coder JSONValueForValue:held key:@"value" error:&error];
+	XCTAssertEqualObjects(encoded[@"$nfk"], @"audioSamples", @"%@", error);
+	XCTAssertEqualObjects(encoded[@"channelCount"], @2);
+
+	NFKAudioAsset *decoded = [self roundTrip:held coder:coder];
+	XCTAssertEqualObjects(decoded, held);
+	XCTAssertNil(decoded.fileURL);
+	XCTAssertEqual(decoded.durationSeconds, 3.0 / 44100.0);
+	XCTAssertEqual(coder.temporaryFileURLs.count, 0u, @"samples cross as data and write no file");
+
+	NSDictionary *bare = @{ @"$nfk": @"audioSamples", @"sampleRate": @44100, @"channelCount": @2 };
+	XCTAssertNil([coder valueFromJSONValue:bare key:@"value" error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnsupported);
+	NSDictionary *mistyped = @{ @"$nfk": @"audioSamples", @"samples": @"text", @"sampleRate": @44100, @"channelCount": @2 };
+	XCTAssertNil([coder valueFromJSONValue:mistyped key:@"value" error:&error]);
+}
+
 - (void)testANonFiniteAssetFigureRoundTrips
 {
 	NFKInferenceWireCoding *coder = [[NFKInferenceWireCoding alloc] initWithTemporaryDirectory:nil];

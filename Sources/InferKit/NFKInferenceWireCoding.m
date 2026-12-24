@@ -661,6 +661,14 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 
 - (nullable id)JSONValueForAudioAsset:(NFKAudioAsset *)asset key:(NSString *)key error:(NSError * _Nullable *)outError
 {
+	if (asset.PCMData != nil) {
+		id samples = [self JSONValueForValue:asset.PCMData key:key error:outError];
+		if (samples == nil) {
+			return nil;
+		}
+		return @{ NFKWireTag: @"audioSamples", @"samples": samples,
+				  @"sampleRate": [self JSONValueForFigure:asset.sampleRate], @"channelCount": @(asset.channelCount) };
+	}
 	NSMutableDictionary *entry = [self JSONEntryForFileURL:asset.fileURL key:key error:outError];
 	if (entry == nil) {
 		return nil;
@@ -1417,6 +1425,9 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 	if ([tag isEqualToString:@"number"]) {
 		return NFKWireNonFiniteNumber(entry[@"value"]) ?: [self failForKey:key reason:@"an unknown non-finite number" error:outError];
 	}
+	if ([tag isEqualToString:@"audioSamples"]) {
+		return [self audioAssetFromSamplesEntry:entry key:key error:outError];
+	}
 	if ([tag isEqualToString:@"double"] && [entry[@"value"] isKindOfClass:NSString.class]) {
 		return @(strtod([entry[@"value"] UTF8String], NULL));
 	}
@@ -1622,6 +1633,24 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 		}
 	}
 	return [self fileValueForTag:tag entry:entry fileURL:fileURL key:key error:outError];
+}
+
+/*! A clip held in memory: its samples, carried as a data value, with their rate and channel count. */
+- (nullable id)audioAssetFromSamplesEntry:(NSDictionary *)entry key:(NSString *)key error:(NSError * _Nullable *)outError
+{
+	if (entry[@"samples"] == nil) {
+		return [self failForKey:key reason:@"an audio clip's entry carries no samples" error:outError];
+	}
+	id samples = [self valueFromJSONValue:entry[@"samples"] key:key error:outError];
+	if (samples == nil) {
+		return nil;
+	}
+	if (![samples isKindOfClass:NSData.class]) {
+		return [self failForKey:key reason:@"an audio clip's samples are not data" error:outError];
+	}
+	return [NFKAudioAsset audioAssetWithPCMData:samples
+									 sampleRate:[self figureIn:entry forKey:@"sampleRate"]
+								   channelCount:(NSInteger)[self doubleIn:entry forKey:@"channelCount"]];
 }
 
 /*! A file, audio, or video value over fileURL with the entry's metadata. */

@@ -532,6 +532,10 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 		audio.data = input;
 		return audio;
 	}
+	if ([input isKindOfClass:NFKAudioAsset.class] && [(NFKAudioAsset *)input PCMData] != nil) {
+		audio.data = [(NFKAudioAsset *)input fileDataWithError:NULL];
+		return audio.data != nil ? audio : nil;
+	}
 	NSURL *url = [input isKindOfClass:NFKAudioAsset.class] ? [(NFKAudioAsset *)input fileURL] : nil;
 	if (url == nil) {
 		return nil;

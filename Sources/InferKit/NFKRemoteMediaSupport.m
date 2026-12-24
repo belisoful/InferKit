@@ -194,7 +194,7 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 		return nil;
 	}
 	NSURL *fileURL = [(NFKAudioAsset *)recording fileURL];
-	NSData *data = fileURL != nil ? [NSData dataWithContentsOfURL:fileURL] : nil;
+	NSData *data = [(NFKAudioAsset *)recording fileDataWithError:NULL];
 	if (data == nil) {
 		[self fail:outError reason:@"the audio under NFKInputAudio or NFKInputAudios has no file to read"];
 		return nil;
@@ -218,6 +218,23 @@ static const NSUInteger NFKRemoteDefaultVideoFrameCount = 8;
 }
 
 @end
+
+NSURL * _Nullable NFKAudioAssetReadableFileURL(NFKAudioAsset *asset, BOOL * _Nullable outWritten,
+											   NSError * _Nullable * _Nullable outError)
+{
+	if (outWritten != NULL) {
+		*outWritten = NO;
+	}
+	if (asset.PCMData == nil) {
+		return asset.fileURL;
+	}
+	NSData *file = [asset fileDataWithError:outError];
+	NSURL *url = file != nil ? NFKRemoteWriteMediaFile(file, @"clip", @"wav", nil, outError) : nil;
+	if (url != nil && outWritten != NULL) {
+		*outWritten = YES;
+	}
+	return url;
+}
 
 NSURL * _Nullable NFKRemoteWriteMediaFile(NSData *data, NSString *prefix, NSString *extension,
 										  NSURL * _Nullable directory, NSError * _Nullable * _Nullable outError)

@@ -21,7 +21,7 @@ enum NFKMLXLiveAudio {
         if let buffer = value as? AVAudioPCMBuffer {
             return samples(from: buffer)
         }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
+        if let asset = value as? NFKAudioAsset, let data = try? asset.fileData() {
             return NFKMLXWaveFile.readChannels(data)
         }
         if let data = value as? Data {

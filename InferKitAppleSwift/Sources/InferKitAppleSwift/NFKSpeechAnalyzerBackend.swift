@@ -216,9 +216,12 @@ public final class NFKSpeechAnalyzerBackend: NSObject, NFKInferenceBackend {
     }
 
     private static func audioURL(for request: NFKInferenceRequest) -> URL? {
-        let audio = request.input(forKey: NFKInputAudio)
+        var audio = request.input(forKey: NFKInputAudio)
         if let asset = audio as? NFKAudioAsset {
-            return asset.fileURL
+            guard asset.pcmData != nil else {
+                return asset.fileURL
+            }
+            audio = try? asset.fileData()
         }
         if let url = audio as? URL {
             return url

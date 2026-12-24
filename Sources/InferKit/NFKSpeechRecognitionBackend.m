@@ -153,6 +153,9 @@
 #if NFK_HAS_SPEECH_RECOGNITION
 	id audio = [request inputForKey:NFKInputAudio];
 	NSData *audioData = [audio isKindOfClass:NSData.class] ? audio : nil;
+	if ([audio isKindOfClass:NFKAudioAsset.class] && [(NFKAudioAsset *)audio PCMData] != nil) {
+		audioData = [(NFKAudioAsset *)audio fileDataWithError:NULL];
+	}
 	NSURL *audioURL = [self audioURLForInput:audio];
 	if (audioURL == nil && audioData == nil) {
 		[job finishWithError:[self errorWithCode:kNFKError_InferenceMissingInput

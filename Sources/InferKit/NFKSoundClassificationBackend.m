@@ -11,6 +11,7 @@
 #import "NFKAudioSegment.h"
 #import "NFKClassification.h"
 #import "NFKErrors.h"
+#import "NFKRemoteMediaSupport.h"
 #import <SoundAnalysis/SoundAnalysis.h>
 
 /// Collects the windows the analyzer reports. The analyzer calls back on its own queue and the
@@ -102,14 +103,23 @@
 - (nullable NFKInferenceResult *)runInferenceForRequest:(NFKInferenceRequest *)request
 												  error:(NSError **)outError
 {
-	NSURL *url = [self audioURLForRequest:request];
+	BOOL written = NO;
+	NSURL *url = [self audioURLForRequest:request written:&written];
 	if (url == nil) {
 		[self failWithError:outError
 					   code:kNFKError_InferenceMissingInput
 					 reason:@"no audio file is set under NFKInputAudio"];
 		return nil;
 	}
+	NFKInferenceResult *result = [self resultForAudioAtURL:url error:outError];
+	if (written) {
+		[NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+	}
+	return result;
+}
 
+- (nullable NFKInferenceResult *)resultForAudioAtURL:(NSURL *)url error:(NSError **)outError
+{
 	NSError *analyzerError = nil;
 	SNAudioFileAnalyzer *analyzer = [[SNAudioFileAnalyzer alloc] initWithURL:url error:&analyzerError];
 	if (analyzer == nil) {
@@ -190,11 +200,13 @@
 													NFKOutputClassifications: classifications }];
 }
 
-- (nullable NSURL *)audioURLForRequest:(NFKInferenceRequest *)request
+// The analyzer reads a file, so a clip held in memory is written to one, which *outWritten reports.
+- (nullable NSURL *)audioURLForRequest:(NFKInferenceRequest *)request written:(BOOL *)outWritten
 {
+	*outWritten = NO;
 	id audio = [request inputForKey:NFKInputAudio];
 	if ([audio isKindOfClass:NFKAudioAsset.class]) {
-		return ((NFKAudioAsset *)audio).fileURL;
+		return NFKAudioAssetReadableFileURL(audio, outWritten, NULL);
 	}
 	if ([audio isKindOfClass:NSURL.class]) {
 		return audio;

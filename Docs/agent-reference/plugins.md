@@ -316,6 +316,7 @@ against literal dictionaries, and the existing server tests keep their expectati
 - The decoder checks every geometry against the region's length before it wraps the bytes: plane
   offsets and strides against the format's description, a multi-array's shape against its length, each
   PCM buffer against the frame count.
+- An audio clip held in memory (`audioSamples`) crosses as its samples do: a data value in a region.
 - A file, audio, or video value crosses by reference in this mode: its tag with `"path"` and `"name"` in
   place of `"base64"`, and `"index"` when the writer attaches an open descriptor
   (`passesFilesAsDescriptors`, for a sandboxed peer). The reader copies an indexed file into its

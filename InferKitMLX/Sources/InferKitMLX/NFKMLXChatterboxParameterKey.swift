@@ -77,8 +77,9 @@ extension NFKMLXChatterbox {
         return conditionals
     }
 
-    /// The WAV bytes of the clip a request carries under `NFKInputVoiceReference`: an `NFKAudioAsset`'s
-    /// file, or the data itself. Nil when the request carries none.
+    /// The file bytes of the clip a request carries under `NFKInputVoiceReference`: an `NFKAudioAsset`'s
+    /// file, a WAV file of the samples it holds in memory, or the data itself. Nil when the request
+    /// carries none.
     static func referenceClip(of request: NFKInferenceRequest) throws -> Data? {
         guard let value = request.input(forKey: NFKInputVoiceReference) else {
             return nil
@@ -86,10 +87,11 @@ extension NFKMLXChatterbox {
         if let data = value as? Data {
             return data
         }
-        guard let url = (value as? NFKAudioAsset)?.fileURL else {
-            throw NFKMLXError.unsupportedConfiguration("\(NFKInputVoiceReference) is an NFKAudioAsset with a file, or WAV data")
+        guard let asset = value as? NFKAudioAsset, asset.fileURL != nil || asset.pcmData != nil else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(NFKInputVoiceReference) is an NFKAudioAsset with a file or samples, or WAV data")
         }
-        return try Data(contentsOf: url)
+        return try asset.fileData()
     }
 
     /// T3's sampling settings: the reference defaults, with the request's temperature, guidance weight,

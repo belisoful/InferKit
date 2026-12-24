@@ -166,8 +166,8 @@ The causes and their fixes:
   dictionary literal) the same way, as 25-row dictionaries one `Dictionary(uniqueKeysWithValues:)` joins.
 
 1. `swift build` + `swift test` on the host — **0 warnings**, all tests green. Grep the log for
-   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2556 tests
-   (2026-12-24): the Objective-C `- (void)test` methods under `Tests/` (2417) and in
+   `warning:` without a `tail`; a tail has hidden warnings before. The core suite has 2565 tests
+   (2026-12-24): the Objective-C `- (void)test` methods under `Tests/` (2426) and in
    `Examples/NFKExamples.m` (73, the `InferKitExamples` target), plus the `func test` methods in
    `SwiftExamples/` (66).
 2. `xcodebuild build` for a `generic/platform=iOS` destination (cross-platform compile), and for tvOS
@@ -244,7 +244,7 @@ The causes and their fixes:
    -skipPackagePluginValidation` throughout):
 
    ```
-   xcodebuild test -scheme InferKitMLXTests        …    # 4765 — the model and API suite
+   xcodebuild test -scheme InferKitMLXTests        …    # 4767 — the model and API suite
    xcodebuild test -scheme InferKitMLXExamples     …    #  195 — the Swift documented snippets
    xcodebuild test -scheme InferKitMLXObjCExamples …    #   80 — the Objective-C ones
    ```

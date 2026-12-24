@@ -39,14 +39,15 @@ struct NFKMLXAudioClip: Equatable {
 /// @discussion A value is read by its type:
 ///
 /// - `NFKAudioAsset` → the file at its `fileURL`. The file states the rate and the channel count; the
-///   asset's own figures are not read.
+///   asset's own figures are not read. An asset that holds its samples in `pcmData` gives those samples
+///   at its `sampleRate` and `channelCount`.
 /// - `Data` → an encoded audio file, in any format ``NFKMLXWaveFile/readChannels(_:)`` decodes.
 /// - `AVAudioPCMBuffer` → the samples it holds, at its format's rate and channel count, interleaved or
 ///   planar. Float32 samples are taken as they are, float64 samples are narrowed, and an integer sample is
 ///   divided by its full scale. Any other linear PCM layout is converted by `AVAudioConverter`.
 ///
-/// Samples with no header travel in an `AVAudioPCMBuffer`, which states their format. `Data` is always an
-/// encoded file.
+/// Samples with no header travel in an `AVAudioPCMBuffer` or in an `NFKAudioAsset` built from them, each
+/// of which states their format. `Data` is always an encoded file.
 ///
 /// A 16-bit integer sample is divided by 32767, as the 16-bit WAV reader divides it, so a buffer of a
 /// file's samples reads as the file reads.
@@ -117,8 +118,11 @@ enum NFKMLXAudioInput {
     // MARK: Files
 
     private static func clip(of asset: NFKAudioAsset, key: String) throws -> NFKMLXAudioClip {
+        if let samples = asset.pcmData {
+            return try clip(of: samples, sampleRate: asset.sampleRate, channels: asset.channelCount, key: key)
+        }
         guard let url = asset.fileURL else {
-            throw unreadable("the NFKAudioAsset under \(name(key)) has no file URL")
+            throw unreadable("the NFKAudioAsset under \(name(key)) has neither a file URL nor samples")
         }
         let data: Data
         do {
@@ -134,9 +138,23 @@ enum NFKMLXAudioInput {
     private static func clip(decoding data: Data, from source: String, userInfo: [String: Any] = [:]) throws -> NFKMLXAudioClip {
         guard let file = NFKMLXWaveFile.readChannels(data) else {
             throw unreadable("\(source) is not an audio file that holds samples (\(data.count) bytes); samples with no "
-                + "header travel in an AVAudioPCMBuffer", userInfo: userInfo)
+                + "header travel in an AVAudioPCMBuffer or an NFKAudioAsset built from them", userInfo: userInfo)
         }
         return NFKMLXAudioClip(samples: file.samples, sampleRate: file.sampleRate, channels: file.channels)
+    }
+
+    /// The clip an asset holds in memory: 32-bit float samples, interleaved by frame.
+    private static func clip(of samples: Data, sampleRate: Double, channels: Int, key: String) throws -> NFKMLXAudioClip {
+        let width = MemoryLayout<Float>.size
+        guard sampleRate >= 1, sampleRate.isFinite, channels >= 1, !samples.isEmpty,
+              samples.count % (width * channels) == 0 else {
+            throw unreadable("the NFKAudioAsset under \(name(key)) holds \(samples.count) bytes of samples, which are not "
+                + "whole frames of 32-bit float samples in \(channels) channels at \(sampleRate) Hz")
+        }
+        let values = [Float](unsafeUninitializedCapacity: samples.count / width) { buffer, count in
+            count = samples.copyBytes(to: buffer) / width
+        }
+        return NFKMLXAudioClip(samples: values, sampleRate: Int(sampleRate.rounded()), channels: channels)
     }
 
     // MARK: Buffers

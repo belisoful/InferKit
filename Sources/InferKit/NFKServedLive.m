@@ -14,6 +14,7 @@
 #import "NFKModelLive.h"
 #import "NFKErrors.h"
 #import "NFKAudioAsset.h"
+#import "NFKRemoteMediaSupport.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
 
@@ -144,12 +145,17 @@ static NSDictionary * _Nullable NFKServedLiveOutputBuffer(id value, NSString *ke
 	if ([value isKindOfClass:AVAudioPCMBuffer.class] || [value isKindOfClass:NFKAudioAsset.class]) {
 		AVAudioPCMBuffer *pcm = [value isKindOfClass:AVAudioPCMBuffer.class] ? value : nil;
 		if (pcm == nil) {
-			NSURL *url = [(NFKAudioAsset *)value fileURL];
+			BOOL written = NO;
+			NSURL *url = NFKAudioAssetReadableFileURL(value, &written, NULL);
 			AVAudioFile *file = url != nil ? [[AVAudioFile alloc] initForReading:url commonFormat:AVAudioPCMFormatFloat32
 																	 interleaved:YES error:NULL] : nil;
 			pcm = file != nil ? [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
 															  frameCapacity:(AVAudioFrameCount)MAX(file.length, 1)] : nil;
-			if (pcm == nil || ![file readIntoBuffer:pcm error:NULL]) {
+			BOOL read = pcm != nil && [file readIntoBuffer:pcm error:NULL];
+			if (written && url != nil) {
+				[NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+			}
+			if (!read) {
 				return nil;
 			}
 		}

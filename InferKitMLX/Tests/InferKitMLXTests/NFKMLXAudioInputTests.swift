@@ -195,6 +195,32 @@ final class NFKMLXAudioInputTests: XCTestCase {
         }
     }
 
+    func testAnAssetHeldInMemoryReadsAsTheFloatFileOfItsSamples() throws {
+        let samples = floats(1500)
+        for channels in [1, 2] {
+            let data = wave(format: 3, channels: channels, rate: 44100, bits: 32, payload: samples.flatMap { le($0.bitPattern) })
+            let expected = try NFKMLXAudioInput.clip(of: data)
+            let held = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            let asset = NFKAudioAsset(pcmData: held, sampleRate: 44100, channelCount: channels)
+            XCTAssertEqual(try NFKMLXAudioInput.clip(from: request(asset)), expected, "\(channels) channels")
+            XCTAssertEqual(try NFKMLXAudioInput.clip(of: try asset.fileData()), expected, "the asset's own WAV, \(channels) channels")
+        }
+    }
+
+    func testAnAssetWhoseSamplesItsFormatDoesNotDescribeIsUnreadable() {
+        let held = floats(8).withUnsafeBufferPointer { Data(buffer: $0) }
+        for (asset, reason) in [
+            (NFKAudioAsset(pcmData: held, sampleRate: 16000, channelCount: 3), "a part of a frame"),
+            (NFKAudioAsset(pcmData: held.prefix(30), sampleRate: 16000, channelCount: 1), "a part of a sample"),
+            (NFKAudioAsset(pcmData: Data(), sampleRate: 16000, channelCount: 1), "no samples"),
+            (NFKAudioAsset(pcmData: held, sampleRate: 0, channelCount: 1), "no rate"),
+            (NFKAudioAsset(pcmData: held, sampleRate: 16000, channelCount: 0), "no channels"),
+        ] {
+            assertFails(try NFKMLXAudioInput.clip(from: request(asset)), code: unreadable, naming: "whole frames")
+            XCTAssertThrowsError(try asset.fileData(), reason)
+        }
+    }
+
     func testAFloat64BufferNarrowsToItsFloatSamples() throws {
         let samples = floats(600)
         for interleaved in [false, true] {
@@ -251,7 +277,7 @@ final class NFKMLXAudioInputTests: XCTestCase {
 
     func testAFileThatCannotBeReadNamesItsURL() throws {
         let none = NFKAudioAsset(fileURL: nil, durationSeconds: 0, sampleRate: 16000, channelCount: 1)
-        assertFails(try NFKMLXAudioInput.clip(from: request(none)), code: unreadable, naming: "no file URL")
+        assertFails(try NFKMLXAudioInput.clip(from: request(none)), code: unreadable, naming: "neither a file URL nor samples")
 
         let absent = directory.appendingPathComponent("absent.wav")
         let error = try XCTUnwrap(assertFails(try NFKMLXAudioInput.clip(from: request(NFKAudioAsset(fileURL: absent))),

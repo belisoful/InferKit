@@ -601,7 +601,9 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   the shared one: `mono(from:)` for a mono model, `clip(from:)` where the channels are kept,
   `optionalClip(from:)` where audio is optional, `clips(from:)` for the first key followed by the array.
 - Forms:
-  - `NFKAudioAsset` → the file at its URL. The file states the rate and channel count.
+  - `NFKAudioAsset` → the file at its URL. The file states the rate and channel count. An asset that holds
+    its samples (`pcmData`, 32-bit float, interleaved) gives them at its own rate and channel count, with
+    no file written.
   - `Data` → an encoded file in any format `NFKMLXWaveFile.readChannels` decodes. `Data` is never bare
     samples, which have no rate or channel count to read.
   - `AVAudioPCMBuffer` → its samples: float32, float64, int16, or int32, interleaved or planar. Another
@@ -623,7 +625,9 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   output for a buffer to its output for the file.
 - Outside the reader:
   - `NFKMLXLiveAudio` reads a live stream's unit. It takes a unit with no frames and divides int16 by 32768.
+    It reads an asset through `fileData()`, so an asset that holds its samples reads as their float WAV.
   - Chatterbox and Qwen3-TTS read `NFKInputVoiceReference` as file data, which keys their cloned-voice cache.
+    An asset that holds its samples gives its `fileData()` there.
 
 ## Cancelling a generation run, and the numbers it refuses
 

@@ -130,6 +130,26 @@
 	XCTAssertEqualObjects(result.text, @"Thank you. Goodbye.");
 }
 
+- (void)testAClipHeldInMemoryUploadsAsAWaveOfItsSamples
+{
+	self.backend.stagedData = [@"{\"text\":\"Thank you.\"}" dataUsingEncoding:NSUTF8StringEncoding];
+	float samples[4] = { 0.25f, -0.5f, 0.75f, -1.0f };
+	NFKAudioAsset *held = [NFKAudioAsset audioAssetWithPCMData:[NSData dataWithBytes:samples length:sizeof(samples)]
+													sampleRate:16000 channelCount:1];
+	NSError *error = nil;
+	NFKInferenceResult *result = [self.backend runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputAudio: held }]
+																 error:&error];
+	XCTAssertEqualObjects(result.text, @"Thank you.", @"%@", error);
+
+	NSData *body = self.backend.lastRequest.HTTPBody;
+	NSData *file = [held fileDataWithError:NULL];
+	XCTAssertNotNil(file);
+	XCTAssertNotEqual([body rangeOfData:file options:0 range:NSMakeRange(0, body.length)].location, (NSUInteger)NSNotFound,
+					  @"the upload carries the clip's WAV file");
+	NSString *text = [[NSString alloc] initWithData:body encoding:NSISOLatin1StringEncoding];
+	XCTAssertTrue([text containsString:@"filename=\"audio.wav\""]);
+}
+
 - (void)testACallersOwnResponseFormatWinsOverTheTimestampsDefault
 {
 	self.backend.emitsTimestamps = YES;

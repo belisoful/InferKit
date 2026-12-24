@@ -242,7 +242,9 @@ static id _Nullable NFKServedToolFile(id value, NSString *fileType, NSString *ke
 		[files addObjectsFromArray:decoder.temporaryFileURLs];
 		NSURL *fileURL = decoded != nil ? NFKServedToolFileURL(decoded) : nil;
 		BOOL image = [fileType isEqualToString:NFKModelValueTypeImage] || [fileType isEqualToString:NFKModelValueTypeMask];
-		if (decoded != nil && (image ? fileURL != nil : fileURL == nil || ![decoder.temporaryFileURLs containsObject:fileURL])) {
+		BOOL heldInMemory = [decoded isKindOfClass:NFKAudioAsset.class] && [(NFKAudioAsset *)decoded PCMData] != nil;
+		if (decoded != nil && !heldInMemory
+			&& (image ? fileURL != nil : fileURL == nil || ![decoder.temporaryFileURLs containsObject:fileURL])) {
 			return NFKServedToolFail(error, [NSString stringWithFormat:@"the argument \"%@\" carries no bytes of its own; "
 											 @"a tagged file value carries them in base64", key]);
 		}

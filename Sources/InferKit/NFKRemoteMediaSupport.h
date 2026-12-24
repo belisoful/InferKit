@@ -12,6 +12,7 @@
 #import <Foundation/Foundation.h>
 
 @class NFKInferenceRequest;
+@class NFKAudioAsset;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -63,6 +64,13 @@ NS_ASSUME_NONNULL_BEGIN
 										 error:(NSError * _Nullable *)outError;
 
 @end
+
+/*! The file an audio clip is read from: a file clip's own file, or a WAV file written to the InferKit
+	temporary directory for a clip held in memory. Sets *outWritten when the file was written here; the
+	caller removes that file once it has read it. Nil for a file clip with no file, and nil with an
+	error for a clip held in memory that cannot be read. */
+NSURL * _Nullable NFKAudioAssetReadableFileURL(NFKAudioAsset *asset, BOOL * _Nullable outWritten,
+											   NSError * _Nullable * _Nullable outError);
 
 /*! Writes media bytes to a uniquely named file under the directory (the InferKit temporary
 	directory when nil), creating it as needed, and returns the file URL or nil with an error. */

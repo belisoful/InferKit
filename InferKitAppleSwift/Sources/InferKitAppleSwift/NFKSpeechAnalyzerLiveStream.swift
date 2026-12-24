@@ -205,6 +205,10 @@ final class NFKSpeechAnalyzerLiveSession: @unchecked Sendable {
             return buffer
         }
         var url: URL?
+        var audio = audio
+        if let asset = audio as? NFKAudioAsset, asset.pcmData != nil {
+            audio = try asset.fileData()
+        }
         if let asset = audio as? NFKAudioAsset {
             url = asset.fileURL
         } else if let data = audio as? Data {
