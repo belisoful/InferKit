@@ -349,8 +349,15 @@ public enum NFKMLXVideoFile {
     /// the soundtrack's rate. Introduced in InferKit 0.4.0.
     public static func write(_ frames: [CGImage], framesPerSecond: Double, soundtrack: Soundtrack?,
                              to url: URL) throws {
-        let writer = try Writer(to: url, frames: frames, soundtrack: soundtrack)
+        guard framesPerSecond.isFinite, framesPerSecond > 0 else {
+            throw NFKMLXError.unsupportedConfiguration("a clip is written at a positive frame rate, not \(framesPerSecond)")
+        }
         let scale: Int32 = 600                                  // divides the common frame rates exactly
+        guard Double(frames.count) * Double(scale) / framesPerSecond < Double(CMTimeValue.max) else {
+            throw NFKMLXError.unsupportedConfiguration(
+                "\(frames.count) frames at \(framesPerSecond) per second run past the longest movie time")
+        }
+        let writer = try Writer(to: url, frames: frames, soundtrack: soundtrack)
         for (index, frame) in frames.enumerated() {
             let time = CMTime(value: CMTimeValue(Double(index) * Double(scale) / framesPerSecond),
                               timescale: scale)

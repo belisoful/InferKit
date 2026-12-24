@@ -201,6 +201,7 @@ public final class NFKMLXLTX2Pipeline {
             eval(video, audio)
             try transformer.verifyStream()
             onStep?(index)
+            try NFKMLXRunScope.verify()
         }
         return (video, audio)
     }

@@ -67,6 +67,7 @@ public final class NFKMLXFlux2Pipeline {
                                      timestep: scheduler.timesteps[step], guidanceScale: guidanceScale)
             latents = scheduler.step(velocity: predicted, sample: latents, index: step)
             eval(latents)
+            guard NFKMLXRunScope.continues(after: step + 1, of: steps) else { break }
         }
         return decode(latents: latents, latentHeight: latentHeight, latentWidth: latentWidth)
     }
@@ -129,6 +130,7 @@ public final class NFKMLXFlux2Pipeline {
             }
             latents = scheduler.step(velocity: predicted, sample: latents, index: step)
             eval(latents)
+            guard NFKMLXRunScope.continues(after: step + 1, of: steps) else { break }
         }
         return decode(latents: latents, latentHeight: latentHeight, latentWidth: latentWidth)
     }
@@ -209,6 +211,7 @@ public final class NFKMLXFlux2Pipeline {
             let blend = repaint.asType(latents.dtype)
             latents = (1 - blend) * kept + blend * latents
             eval(latents)
+            guard NFKMLXRunScope.continues(after: step + 1 - start, of: steps - start) else { break }
         }
         return decode(latents: latents, latentHeight: latentHeight, latentWidth: latentWidth)
     }
@@ -711,7 +714,8 @@ public final class NFKMLXFlux2: NSObject {
     public func image(forPrompt prompt: String, negativePrompt: String? = nil,
                       width: Int = 1024, height: Int = 1024, seed: UInt64 = 0,
                       references: [MLXArray] = []) throws -> MLXArray {
-        try staging.exclusively {
+        try NFKMLXRunLimits.verify(steps: steps)
+        return try staging.exclusively {
             let (embeds, negative) = try conditioning(prompt, negativePrompt: negativePrompt)
             return try staging.with(pipelineStage) { pipeline in
                 let referenceLatents = references.map { pipeline.encodedMean($0 * 2 - 1) }
@@ -742,7 +746,8 @@ public final class NFKMLXFlux2: NSObject {
     public func inpaint(prompt: String, negativePrompt: String? = nil, image: MLXArray,
                         mask: MLXArray, strength: Double = 0.8, seed: UInt64 = 0,
                         references: [MLXArray] = []) throws -> MLXArray {
-        try staging.exclusively {
+        try NFKMLXRunLimits.verify(steps: steps)
+        return try staging.exclusively {
             let (embeds, negative) = try conditioning(prompt, negativePrompt: negativePrompt)
             return try staging.with(pipelineStage) { pipeline in
                 let referenceLatents = references.map { pipeline.encodedMean($0 * 2 - 1) }

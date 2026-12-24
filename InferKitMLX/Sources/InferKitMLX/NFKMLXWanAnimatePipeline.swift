@@ -442,6 +442,7 @@ public final class NFKMLXWanAnimatePipeline {
                 eval(latent)
                 try verifyStream()
                 progress(Double(segment * steps + index + 1) / Double(segments.count * steps))
+                try NFKMLXRunScope.verify()
             }
             cache.clear()
 

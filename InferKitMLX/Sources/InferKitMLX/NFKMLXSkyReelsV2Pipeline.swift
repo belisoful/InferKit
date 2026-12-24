@@ -243,6 +243,7 @@ struct NFKSkyReelsSampler {
                 taken[frame] += 1
             }
             eval(frames)
+            try NFKMLXRunScope.finished(iteration * matrix.steps.count + step + 1, of: windows.count * matrix.steps.count)
         }
         return stacked(frames, axis: 1)
     }

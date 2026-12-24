@@ -128,6 +128,7 @@ public final class NFKMLXZImagePipeline {
             }
             latent = scheduler.step(velocity: -prediction, sample: latent, index: index)
             eval(latent)
+            guard NFKMLXRunScope.continues(after: index + 1 - startIndex, of: scheduler.timesteps.count - startIndex) else { break }
             if holder.transformer.layerStream?.readFailure != nil {
                 break
             }

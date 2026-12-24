@@ -821,6 +821,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
     func generate(prompt: String, image: CGImage?, lastImage: CGImage?, negativePrompt: String?, frames: Int,
                   width: Int, height: Int, seed: UInt64, noise: MLXArray? = nil,
                   coversImage: Bool = false) throws -> (clip: MLXArray, latent: MLXArray) {
+        try NFKMLXRunLimits.verify(steps: steps)
         let tile = compression.spatial * 2
         let grid = ((frames - 1) / compression.temporal + 1, height / tile * 2, width / tile * 2)
         guard frames >= 1, grid.1 > 0, grid.2 > 0 else {
@@ -880,6 +881,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
                     for index in run.timesteps.indices {
                         run.step(index, with: transformer)
                         try transformer.verifyStream()
+                        try NFKMLXRunScope.finished(index + 1, of: run.timesteps.count)
                     }
                     return (decoded(pipeline, run.finalLatent), run.finalLatent)
                 }
@@ -896,6 +898,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
                     for index in indices {
                         run.step(index, with: transformer)
                         try transformer.verifyStream()
+                        try NFKMLXRunScope.finished(index + 1, of: run.timesteps.count)
                     }
                 }
             }

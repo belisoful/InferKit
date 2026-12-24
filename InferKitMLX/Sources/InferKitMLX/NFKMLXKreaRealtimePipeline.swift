@@ -85,6 +85,7 @@ struct NFKKreaRealtimeSampler {
                 x = (1 - sigma) * denoised + sigma * stepNoise(block, step, denoised.shape)
             }
             eval(x, denoised)
+            try NFKMLXRunScope.finished(step + 1, of: timesteps.count)
         }
         observer?("block\(block)", denoised)
         let frames = pipeline.decode(denoised.asType(.float32), continuing: stream.decode)[0]

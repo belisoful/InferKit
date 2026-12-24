@@ -519,8 +519,10 @@ public final class NFKMLXWanDancerGenerator: NSObject {
             let keyframes = stacked(plannedKeyframes[index].map { $0?.array ?? MLXArray.zeros([height, width, 3]) })
             let clip = NFKMLXWanDancerClip(keyframes: keyframes, keyframeMask: masks[index], reference: image.array,
                                            music: Self.scriptMusic(samples, sampleRate: sampleRate), fps: Self.framesPerSecond)
-            let frames = try sample(localStage, clip: clip, positive: positive, negative: negative, steps: localSteps,
-                                    height: height, width: width, seed: UInt64(index * 10) &+ seed, framewise: false)
+            let frames = try NFKMLXRunScope.part(index + 1, of: masks.count + 1) {
+                try sample(localStage, clip: clip, positive: positive, negative: negative, steps: localSteps,
+                           height: height, width: width, seed: UInt64(index * 10) &+ seed, framewise: false)
+            }
             clips.append(frames[0..., box.1 ..< box.3, box.0 ..< box.2])
         }
         let kept = Int(((duration - 0.2) * Self.framesPerSecond).rounded(.up))
@@ -531,8 +533,15 @@ public final class NFKMLXWanDancerGenerator: NSObject {
     /// Both stages: the keyframe video, then the dance video it plans.
     public func video(prompt: String, localPrompt: String? = nil, negativePrompt: String? = nil,
                       reference: NFKMLXWanDancerPicture, music: [Float], sampleRate: Int, seed: UInt64) throws -> MLXArray {
-        let keyframes = try keyframeVideo(prompt: prompt, negativePrompt: negativePrompt, reference: reference, music: music,
-                                          sampleRate: sampleRate, seed: seed)
+        try NFKMLXRunLimits.verify(steps: globalSteps)
+        try NFKMLXRunLimits.verify(steps: localSteps)
+        // The keyframe clip and each 149-frame segment take the same share of the reported progress.
+        let duration = sampleRate > 0 ? Self.containerDuration(samples: music.count, sampleRate: sampleRate) : 0
+        let segments = Int((duration * Self.framesPerSecond / Double(Self.framesPerClip)).rounded(.up))
+        let keyframes = try NFKMLXRunScope.part(0, of: segments + 1) {
+            try keyframeVideo(prompt: prompt, negativePrompt: negativePrompt, reference: reference, music: music,
+                              sampleRate: sampleRate, seed: seed)
+        }
         return try danceVideo(prompt: localPrompt ?? prompt, negativePrompt: negativePrompt, reference: reference,
                               keyframes: keyframes, music: music, sampleRate: sampleRate, seed: seed)
     }

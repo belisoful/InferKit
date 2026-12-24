@@ -213,6 +213,7 @@ final class NFKMLXWanDancerPipeline {
             latents = latents + prediction * (next - sigma)
             eval(latents)
             stepObserver?(index, latents)
+            guard NFKMLXRunScope.continues(after: index + 1, of: sigmas.count) else { break }
         }
         return latents
     }

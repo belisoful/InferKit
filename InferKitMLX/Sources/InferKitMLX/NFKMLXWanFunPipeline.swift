@@ -309,6 +309,7 @@ public final class NFKMLXWanFunPipeline {
             }
             eval(latents)
             onStep?(index, latents)
+            try NFKMLXRunScope.verify()
         }
         return latents
     }

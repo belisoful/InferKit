@@ -363,14 +363,17 @@ final class NFKMLXStagedModel: @unchecked Sendable {
     }
 
     /// Runs `body` with `stage` loaded. A staged model releases the stage and clears MLX's buffer cache
-    /// after `body`; the caller has evaluated what `body` returns (the `with` forms do it for arrays).
+    /// after `body`; the caller has evaluated what `body` returns (the `with` forms do it for arrays). It
+    /// throws where the current run was cancelled (``NFKMLXRunScope``).
     func use<Value, T>(_ stage: NFKMLXStage<Value>, _ body: (Value) throws -> T) throws -> T {
         try exclusively {
+            try NFKMLXRunScope.verify()
             let keep = isResident
             let result = try { try body(stage.acquire(keep: keep)) }()
             if !keep {
                 NFKMLXGPU.clearCache()
             }
+            try NFKMLXRunScope.verify()
             return result
         }
     }
@@ -379,6 +382,7 @@ final class NFKMLXStagedModel: @unchecked Sendable {
     func with<Value>(_ stage: NFKMLXStage<Value>, _ body: (Value) throws -> MLXArray) throws -> MLXArray {
         try use(stage) { (value: Value) -> MLXArray in
             let result = try body(value)
+            try NFKMLXRunScope.verify()
             eval(result)
             return result
         }
@@ -388,6 +392,7 @@ final class NFKMLXStagedModel: @unchecked Sendable {
     func with<Value>(_ stage: NFKMLXStage<Value>, _ body: (Value) throws -> [MLXArray]) throws -> [MLXArray] {
         try use(stage) { (value: Value) -> [MLXArray] in
             let result = try body(value)
+            try NFKMLXRunScope.verify()
             eval(result)
             return result
         }

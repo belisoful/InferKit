@@ -91,6 +91,7 @@ public final class NFKMLXSD3Pipeline {
             }
             latent = scheduler.step(velocity: prediction.asType(.float32), sample: latent, index: index)
             eval(latent)
+            guard NFKMLXRunScope.continues(after: index + 1, of: scheduler.timesteps.count) else { break }
             if holder.transformer.layerStream?.readFailure != nil {
                 break
             }

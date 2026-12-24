@@ -94,6 +94,7 @@ public final class NFKMLXFluxPipeline {
                                                 timestep: t, guidance: guidanceValue, imageIds: imageIds)
             packed = scheduler.step(velocity: prediction, sample: packed, index: index)
             eval(packed)
+            guard NFKMLXRunScope.continues(after: index + 1, of: scheduler.timesteps.count) else { break }
             if holder.transformer.layerStream?.readFailure != nil {
                 break
             }

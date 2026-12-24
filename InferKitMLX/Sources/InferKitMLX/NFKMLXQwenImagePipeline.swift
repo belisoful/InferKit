@@ -173,6 +173,7 @@ public final class NFKMLXQwenImagePipeline {
             }
             tokens = scheduler.step(velocity: velocity, sample: tokens, index: index)
             eval(tokens)
+            guard NFKMLXRunScope.continues(after: index + 1, of: scheduler.timesteps.count) else { break }
         }
         return tokens
     }

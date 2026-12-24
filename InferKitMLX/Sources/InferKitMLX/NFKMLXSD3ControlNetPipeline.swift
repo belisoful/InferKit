@@ -108,6 +108,7 @@ public final class NFKMLXSD3ControlNetPipeline {
             }
             latent = scheduler.step(velocity: prediction, sample: latent, index: index)
             eval(latent)
+            guard NFKMLXRunScope.continues(after: index + 1, of: scheduler.timesteps.count) else { break }
         }
 
         let decoded = latent[0]                                            // [C, H, W]

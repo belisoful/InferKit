@@ -110,6 +110,7 @@ public final class NFKMLXWanPipeline {
                                         width: width, seed: seed))
         for index in denoiser.timesteps.indices {
             denoiser.step(index, with: transformer)
+            guard NFKMLXRunScope.continues(after: index + 1, of: denoiser.timesteps.count) else { break }
         }
         return denoiser.latent
     }

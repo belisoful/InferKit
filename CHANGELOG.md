@@ -32,6 +32,11 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### The server refuses a sampling number no backend can run at
+
+- `NFKInferenceServer` answers 400 to a step count, a frame count, a width, or a height below 1, and to a
+  frame rate that is not above 0, before the request reaches the backend.
+
 #### Responses: local video reads, steering, and several clips
 
 - `NFKRemoteResponsesBackend.readsVideoLocally` keeps the clip under `NFKInputVideo` on this machine. The
@@ -504,6 +509,15 @@ Runtime:
   exists. The type needs a build against the macOS 27 SDK; the package floor stays at macOS 26.
 
 ### InferKitMLX (companion)
+
+#### A generation run stops when it is cancelled, and refuses numbers it cannot take
+
+- Cancelling a diffusion job, image or video, ends its run at the denoising step or the stage it is in. It ran
+  every remaining step before, and the next request waited behind it.
+- Every diffusion backend reports progress after each denoising step.
+- A step count below 1 or above 1000, a frame rate outside 1 to 1000, and any number that is not finite fail
+  with `kNFKError_InferenceUnsupported` before the run starts. A negative step count and a frame rate of 0
+  ended the process before, and a step count of 0 returned undenoised noise.
 
 #### A save into its own release saves in place, and every save replaces a file in one rename
 

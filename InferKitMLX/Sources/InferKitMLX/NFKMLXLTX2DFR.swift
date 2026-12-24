@@ -349,6 +349,7 @@ public enum NFKMLXLTX2DFR {
             }
             eval(latents, audio)
             onStep?(index)
+            try NFKMLXRunScope.verify()
         }
         return (latents, audio)
     }

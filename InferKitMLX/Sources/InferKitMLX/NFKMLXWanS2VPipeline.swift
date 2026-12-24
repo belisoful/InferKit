@@ -248,6 +248,7 @@ final class NFKMLXWanS2VPipeline {
                     record.steps.append(latents)
                 }
                 onStep?(segment, index)
+                try NFKMLXRunScope.verify()
             }
             trace?(segment, record)
             let history = drops ? referenceLatent : motion

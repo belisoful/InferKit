@@ -444,6 +444,7 @@ public final class NFKMLXWanFunGenerator: NSObject {
     func generate(prompt: String, negativePrompt: String?, conditions: NFKMLXWanFunConditions,
                   vace: NFKMLXWanVACEConditions? = nil, frames: Int, width: Int, height: Int, seed: UInt64,
                   noise: MLXArray? = nil, progress: ((Double) -> Void)? = nil) throws -> (clip: MLXArray, latent: MLXArray) {
+        try NFKMLXRunLimits.verify(steps: steps)
         let size = try clipSize(frames: frames, width: width, height: height)
         if variant.conditionKind == 2, conditions.cameraEmbedding == nil {
             throw NFKMLXError.unsupportedConfiguration("a Control-Camera release needs a camera trajectory")

@@ -313,6 +313,7 @@ public final class NFKMLXQwenImageGenerator: NSObject {
     /// the text encoder.
     public func image(forPrompt prompt: String, negativePrompt: String? = nil, width: Int = 1024,
                       height: Int = 1024, seed: UInt64 = 0) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         let (width, height) = (width / 32 * 32, height / 32 * 32)
         guard width > 0, height > 0 else {
             throw NFKMLXError.unsupportedConfiguration("an image is at least 32 pixels on a side")

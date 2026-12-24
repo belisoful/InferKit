@@ -393,6 +393,7 @@ public final class NFKMLXSkyReelsV3AvatarGenerator: NSObject {
     func generate(prompt: String, portrait: MLXArray, embedding: MLXArray, negativePrompt: String?,
                   noise: (Int, [Int]) -> MLXArray, motionNoise: (Int, Int, [Int]) -> MLXArray,
                   observer: ((String, MLXArray) -> Void)?) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         let frames = framesPerClip, motion = motionFrames, dropped = droppedFrames
         guard frames > 1, (frames - 1) % 4 == 0, motion >= 1, (motion - 1) % 4 == 0, frames > motion + dropped + 5,
               portrait.dim(0) % 16 == 0, portrait.dim(1) % 16 == 0 else {
@@ -414,6 +415,8 @@ public final class NFKMLXSkyReelsV3AvatarGenerator: NSObject {
         let timesteps = NFKMLXSkyReelsV3AvatarPipeline.timesteps(steps: steps, shift: shift)
         let (h, w) = (portrait.dim(0) / 8, portrait.dim(1) / 8)
         let latentShape = [16, (frames - 1) / 4 + 1, h, w]
+        // The reference clip, then the clips the speech takes.
+        let clips = isClip ? 1 : 2 + (maximumFrames <= frames ? 0 : (length - frames) / (frames - motion - dropped))
         return try withPipeline { pipeline in
             func run(_ clip: Int, leading: MLXArray, trailing: MLXArray?, start: Int, text: MLXArray,
                      injectsMotion: Bool) throws -> MLXArray {
@@ -425,11 +428,13 @@ public final class NFKMLXSkyReelsV3AvatarGenerator: NSObject {
                 let audio = NFKMLXSkyReelsV3AvatarAudio.windows(speech, start: start, count: frames)
                 observer?("clip\(clip)features", features)
                 observer?("clip\(clip)audio", audio)
-                let latent = try pipeline.denoise(
-                    noise(clip, latentShape), condition: condition, features: features, audio: audio, text: text,
-                    negative: texts[1], timesteps: timesteps, textGuidance: textGuidance, audioGuidance: audioGuidance,
-                    motion: motion, motionNoise: { draw in motionNoise(clip, draw, motion?.shape ?? []) },
-                    observer: { observer?("clip\(clip)\($0)", $1) })
+                let latent = try NFKMLXRunScope.part(clip, of: clips) {
+                    try pipeline.denoise(
+                        noise(clip, latentShape), condition: condition, features: features, audio: audio, text: text,
+                        negative: texts[1], timesteps: timesteps, textGuidance: textGuidance, audioGuidance: audioGuidance,
+                        motion: motion, motionNoise: { draw in motionNoise(clip, draw, motion?.shape ?? []) },
+                        observer: { observer?("clip\(clip)\($0)", $1) })
+                }
                 observer?("clip\(clip)latent", latent)
                 return pipeline.decoded(latent)
             }

@@ -1,0 +1,205 @@
+//
+//  NFKMLXRunScopeTests.swift
+//  InferKitMLXTests
+//
+//  What stops a generation run and what it refuses to start: a cancelled job ends at its next step or
+//  stage, each step is reported, and a number no run can take is an error rather than a trap.
+//
+
+import CoreGraphics
+import Foundation
+import InferKit
+import MLX
+import XCTest
+@testable import InferKitMLX
+
+final class NFKMLXRunScopeTests: XCTestCase {
+
+    private func requireMLXRuntime() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil, "no Metal library for MLX")
+    }
+
+    override func tearDown() {
+        if NFKMLXGPU.metalLibraryURL != nil { NFKMLXGPU.clearCache() }
+        super.tearDown()
+    }
+
+    private final class Record<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [Value] = []
+        var values: [Value] { lock.withLock { stored } }
+        func append(_ value: Value) { lock.withLock { stored.append(value) } }
+    }
+
+    private func finish(_ job: NFKInferenceJob) {
+        let ended = expectation(description: "the job ends")
+        job.completionHandler = { _ in ended.fulfill() }
+        wait(for: [ended], timeout: 60)
+    }
+
+    // MARK: Refused numbers
+
+    private static let numericKeys: Set<String> = [
+        NFKParameterSteps, NFKParameterFramesPerSecond, NFKParameterFrameCount, NFKParameterWidth,
+        NFKParameterGuidanceScale, NFKMLXGenerationParameterKey.flowShift, NFKMLXGenerationParameterKey.keyframeSteps,
+    ]
+
+    func testANumberNoRunCanTakeFailsBeforeTheRunStarts() throws {
+        let runs = Record<Bool>()
+        let backend = NFKMLXGenerationBackend(identifier: "limits", inputKeys: [], parameterKeys: Self.numericKeys,
+                                              outputKeys: []) { _, _ in
+            runs.append(true)
+            return NFKInferenceResult(outputs: [:])
+        }
+        let refused: [(String, Any)] = [
+            (NFKParameterSteps, 0), (NFKParameterSteps, -1), (NFKParameterSteps, 1001), (NFKParameterSteps, Int.max),
+            (NFKMLXGenerationParameterKey.keyframeSteps, 0),
+            (NFKParameterFramesPerSecond, 0), (NFKParameterFramesPerSecond, -24),
+            (NFKParameterFramesPerSecond, Double.infinity), (NFKParameterFramesPerSecond, Double.nan),
+            (NFKParameterFrameCount, 0), (NFKParameterWidth, -16), (NFKMLXGenerationParameterKey.flowShift, 0),
+            (NFKParameterGuidanceScale, Double.nan),
+        ]
+        for (key, value) in refused {
+            XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [key: value])),
+                                 "\(key) = \(value)") { error in
+                let error = error as NSError
+                XCTAssertEqual(error.domain, NFKInferenceErrorDomain)
+                XCTAssertEqual(error.code, Int(NFKInferenceError.error_InferenceUnsupported.rawValue))
+                XCTAssertTrue(error.localizedDescription.contains(key), error.localizedDescription)
+            }
+        }
+        XCTAssertTrue(runs.values.isEmpty)
+        let taken: [String: Any] = [NFKParameterSteps: 1, NFKParameterFramesPerSecond: 23.976, NFKParameterGuidanceScale: 0]
+        _ = try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: taken))
+        XCTAssertEqual(runs.values.count, 1)
+    }
+
+    func testANumberTheBackendDoesNotReadIsLeftAlone() throws {
+        let backend = NFKMLXGenerationBackend(identifier: "unread", inputKeys: [], parameterKeys: [], outputKeys: []) { _, _ in
+            NFKInferenceResult(outputs: [:])
+        }
+        XCTAssertNoThrow(try backend.runInference(for: NFKInferenceRequest(inputs: [:], parameters: [NFKParameterSteps: 0])))
+    }
+
+    func testAClipIsNotWrittenAtAFrameRateItsTimingCannotHold() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let frame = try XCTUnwrap(context.makeImage())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
+        for rate in [0, -1, 1e-300, Double.nan, .infinity] {
+            XCTAssertThrowsError(try NFKMLXVideoFile.write([frame, frame], framesPerSecond: rate, to: url))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    // MARK: Cancellation and progress
+
+    func testACancelledRunStopsAtItsNextStepAndFreesTheBackend() {
+        let steps = Record<Int>(), left = expectation(description: "the run leaves its loop")
+        let observed = DispatchSemaphore(value: 0)
+        let backend = NFKMLXGenerationBackend(identifier: "loop", inputKeys: [], parameterKeys: [], outputKeys: []) { _, _ in
+            defer { left.fulfill() }
+            observed.wait()
+            for step in 0 ..< 1000 {
+                steps.append(step)
+                guard NFKMLXRunScope.continues(after: step + 1, of: 1000) else { break }
+            }
+            return NFKInferenceResult(outputs: [:])
+        }
+        let job = backend.submitInferenceJob(for: NFKInferenceRequest(inputs: [:]))
+        job.progressHandler = { $0.cancel() }
+        observed.signal()
+        wait(for: [left], timeout: 10)
+        XCTAssertEqual(job.status, .cancelled)
+        XCTAssertNil(job.result)
+        XCTAssertNil(job.error)
+        XCTAssertEqual(steps.values, [0])
+    }
+
+    func testAStageIsNotLoadedForACancelledRun() throws {
+        let staging = NFKMLXStagedModel(resident: false), loads = Record<Bool>()
+        let stage = NFKMLXStage<Int> { loads.append(true); return 1 }
+        let job = NFKInferenceJob()
+        job.cancel()
+        try NFKMLXRunScope.running(job) {
+            XCTAssertThrowsError(try staging.use(stage) { $0 }) { XCTAssertTrue($0 is CancellationError) }
+        }
+        XCTAssertTrue(loads.values.isEmpty)
+    }
+
+    func testStepsInsidePartsReportOneRisingFraction() {
+        let job = NFKInferenceJob(), reported = Record<Double>()
+        job.progressHandler = { reported.append($0.progress) }
+        NFKMLXRunScope.running(job) {
+            for part in 0 ..< 2 {
+                NFKMLXRunScope.part(part, of: 2) {
+                    for step in 0 ..< 2 { XCTAssertTrue(NFKMLXRunScope.continues(after: step + 1, of: 2)) }
+                }
+            }
+        }
+        XCTAssertEqual(reported.values.count, 4)
+        for (value, expected) in zip(reported.values, [0.2475, 0.495, 0.7425, 0.99]) {
+            XCTAssertEqual(value, expected, accuracy: 1e-9)
+        }
+    }
+
+    func testALoopOutsideARunNeverStops() {
+        XCTAssertFalse(NFKMLXRunScope.isCancelled)
+        XCTAssertNoThrow(try NFKMLXRunScope.verify())
+        XCTAssertTrue(NFKMLXRunScope.continues(after: 1, of: 1))
+    }
+
+    // MARK: A video model
+
+    private func wan() throws -> NFKMLXWanVideoGenerator {
+        try requireMLXRuntime()
+        guard let path = NFKMLXValidationConfig.environment["IK_VAL_WAN22_T2V_A14B_TESTDEV"] else {
+            throw XCTSkip("no tiny Wan release")
+        }
+        return try NFKMLXWanVideoGenerator.generator(directoryURL: URL(fileURLWithPath: path), residency: .resident)
+    }
+
+    private func clip(steps: Int, framesPerSecond: Double = 16) -> NFKInferenceRequest {
+        NFKInferenceRequest(inputs: [NFKInputPrompt: "a cat"], parameters: [
+            NFKParameterSteps: steps, NFKParameterFramesPerSecond: framesPerSecond, NFKParameterFrameCount: 9,
+            NFKParameterWidth: 48, NFKParameterHeight: 32,
+        ], outputModality: .video)
+    }
+
+    func testWanRefusesBadNumbersReportsEachStepAndStopsWhenCancelled() throws {
+        let generator = try wan(), backend = generator.inferenceBackend()
+        for request in [clip(steps: -1), clip(steps: 0), clip(steps: 1, framesPerSecond: 0)] {
+            XCTAssertThrowsError(try backend.runInference(for: request))
+        }
+        let savedSteps = generator.steps
+        generator.steps = -1
+        XCTAssertThrowsError(try generator.video(forPrompt: "a cat", frames: 9, width: 48, height: 32), "set outside a request")
+        generator.steps = savedSteps
+
+        let reported = Record<Double>()
+        let whole = try XCTUnwrap(backend.submitInferenceJob?(for: clip(steps: 5)))
+        whole.progressHandler = { reported.append($0.progress) }
+        finish(whole)
+        let asset = try XCTUnwrap(whole.result?.output(forKey: NFKOutputVideo) as? NFKVideoAsset)
+        try asset.fileURL.map(FileManager.default.removeItem(at:))
+        // The handler is set after the run starts, so an early report can precede it.
+        XCTAssertGreaterThanOrEqual(Set(reported.values).count, 4, "\(reported.values)")
+        XCTAssertEqual(reported.values, reported.values.sorted())
+
+        // Cancelled as its first step ends, the sampler throws at that step, before the decode.
+        let job = NFKInferenceJob(), steps = Record<Double>()
+        job.progressHandler = { job in
+            steps.append(job.progress)
+            job.cancel()
+        }
+        generator.steps = 50
+        defer { generator.steps = savedSteps }
+        try NFKMLXRunScope.running(job) {
+            XCTAssertThrowsError(try generator.video(forPrompt: "a cat", frames: 9, width: 48, height: 32)) {
+                XCTAssertTrue($0 is CancellationError, "\($0)")
+            }
+        }
+        XCTAssertEqual(steps.values.count, 1)
+    }
+}

@@ -483,7 +483,9 @@ public final class NFKMLXKreaRealtimeGenerator: NSObject {
             var latents = [MLXArray](), clips = [MLXArray]()
             for block in 0 ..< blocks {
                 let slice = start[0..., (block * framesPerBlock) ..< ((block + 1) * framesPerBlock)].asType(type)
-                let (latent, decoded) = try sampler.next(slice, text: text.asType(type), stream: stream)
+                let (latent, decoded) = try NFKMLXRunScope.part(block, of: blocks) {
+                    try sampler.next(slice, text: text.asType(type), stream: stream)
+                }
                 latents.append(latent)
                 clips.append(decoded)
             }

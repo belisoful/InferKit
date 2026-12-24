@@ -126,6 +126,24 @@ static NSString * _Nullable NFKServedFieldTypeForValueType(NSString * _Nullable 
 	return valueType != nil ? types[valueType] : nil;
 }
 
+/*! The refusal of a sampling or clip number no backend can run at, or nil: a step count, a frame count, or
+	a side below 1, and a frame rate that is not above 0. A backend's own limits are its own to refuse. */
+static NSError * _Nullable NFKServedContractRangeError(NSString *key, id value, NSString *path)
+{
+	if (![value isKindOfClass:NSNumber.class]) {
+		return nil;
+	}
+	double number = [value doubleValue];
+	if ([key isEqualToString:NFKParameterFramesPerSecond]) {
+		return number > 0.0 ? nil : NFKServedInvalidRequest([NSString stringWithFormat:@"%@ must be above 0", path]);
+	}
+	NSArray<NSString *> *counts = @[ NFKParameterSteps, NFKParameterFrameCount, NFKParameterWidth, NFKParameterHeight ];
+	if ([counts containsObject:key] && number < 1.0) {
+		return NFKServedInvalidRequest([NSString stringWithFormat:@"%@ must be at least 1", path]);
+	}
+	return nil;
+}
+
 /*! The refusal of one contract value named role "key", or nil. */
 static NSError * _Nullable NFKServedContractValueError(NSString *role, NSString *key, id value)
 {
@@ -135,7 +153,7 @@ static NSError * _Nullable NFKServedContractValueError(NSString *role, NSString 
 		return nil;
 	}
 	NSString *path = [NSString stringWithFormat:@"the %@ \"%@\"", role, key];
-	NSError *error = NFKServedValueTypeError(value, fieldType, path);
+	NSError *error = NFKServedValueTypeError(value, fieldType, path) ?: NFKServedContractRangeError(key, value, path);
 	if (error != nil || ![value isKindOfClass:NSArray.class]) {
 		return error;
 	}

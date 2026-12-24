@@ -172,6 +172,7 @@ public final class NFKMLXFlux3Pipeline {
             }
             latents = NFKReferenceRounding.eulerStep(latents, velocity: velocity, dt: sigmas[step + 1] - sigmas[step])
             eval(latents)
+            guard NFKMLXRunScope.continues(after: step + 1, of: steps) else { break }
         }
         return latents
     }

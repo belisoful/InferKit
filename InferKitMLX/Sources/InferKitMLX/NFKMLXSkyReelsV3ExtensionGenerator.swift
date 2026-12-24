@@ -399,6 +399,7 @@ public final class NFKMLXSkyReelsV3ExtensionGenerator: NSObject {
     func generate(prompt: String, video: MLXArray, mode: NFKMLXSkyReelsV3ExtensionMode, seconds: Int,
                   negativePrompt: String?, width: Int, height: Int, noise: (Int, [Int]) -> MLXArray,
                   observer: ((String, MLXArray) -> Void)?) throws -> (clip: MLXArray, latents: [MLXArray]) {
+        try NFKMLXRunLimits.verify(steps: steps)
         guard width % 16 == 0, height % 16 == 0 else {
             throw NFKMLXError.unsupportedConfiguration("a SkyReels V3 clip's sides are multiples of 16, not \(width) × \(height)")
         }
@@ -457,6 +458,7 @@ public final class NFKMLXSkyReelsV3ExtensionGenerator: NSObject {
                     observer?("\(label)step\(index)", velocity)
                     latent = scheduler.step(velocity: velocity.asType(.float32), sample: latent, index: index)
                     eval(latent)
+                    try NFKMLXRunScope.finished(index + 1, of: scheduler.timesteps.count)
                 }
                 try transformer.verifyStream()
                 observer?("\(label)latent", latent)
@@ -468,14 +470,17 @@ public final class NFKMLXSkyReelsV3ExtensionGenerator: NSObject {
                 var prefix = Self.conditionFrames(video, count: Self.conditionFrames, height: height, width: width)
                 var padding = 0
                 var pieces = [MLXArray](), latents = [MLXArray]()
-                for (roll, rollSeconds) in Self.rolls(seconds: seconds).enumerated() {
+                let rolls = Self.rolls(seconds: seconds)
+                for (roll, rollSeconds) in rolls.enumerated() {
                     let condition = pipeline.encoded(prefix)
                     observer?("roll\(roll)condition", condition)
                     let plan = Self.rollLatentFrames(seconds: rollSeconds, conditionLatentFrames: condition.dim(1),
                                                      padding: padding)
                     padding = plan.padding
-                    let latent = try denoised(noise(roll, [pipeline.latentChannels, plan.frames, h, w]), condition: condition,
-                                              label: "roll\(roll)")
+                    let latent = try NFKMLXRunScope.part(roll, of: rolls.count) {
+                        try denoised(noise(roll, [pipeline.latentChannels, plan.frames, h, w]), condition: condition,
+                                     label: "roll\(roll)")
+                    }
                     latents.append(latent)
                     let decoded = Self.quantized(pipeline.decode(concatenated([condition, latent], axis: 1)))
                     pieces.append(decoded[Self.conditionFrames...])

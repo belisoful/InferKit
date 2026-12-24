@@ -82,6 +82,7 @@ public final class NFKMLXSANAPipeline {
             }
             latent = scheduler.step(velocity: velocity, sample: latent, index: index)
             eval(latent)
+            guard NFKMLXRunScope.continues(after: index + 1, of: scheduler.timesteps.count) else { break }
         }
 
         let nhwc = NFKReferenceRounding.divided(latent, by: scaleFactor).transposed(1, 2, 0).expandedDimensions(axis: 0) // [1, h, w, C]

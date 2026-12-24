@@ -149,6 +149,7 @@ public final class NFKMLXSkyReelsV3ReferenceGenerator: NSObject {
     func generate(prompt: String, references: [MLXArray], negativePrompt: String?, frames: Int, width: Int,
                   height: Int, noise: ([Int]) -> MLXArray, referenceNoise: (Int, [Int]) -> MLXArray,
                   observer: ((String, MLXArray) -> Void)?) throws -> (clip: MLXArray, latent: MLXArray) {
+        try NFKMLXRunLimits.verify(steps: steps)
         guard (1 ... Self.maximumReferences).contains(references.count) else {
             throw NFKMLXError.unsupportedConfiguration(
                 "a SkyReels V3 reference clip reads 1 to \(Self.maximumReferences) images, not \(references.count)")
@@ -189,6 +190,7 @@ public final class NFKMLXSkyReelsV3ReferenceGenerator: NSObject {
                 observer?("step\(index)", velocity)
                 latent = scheduler.step(velocity: velocity.asType(.float32), sample: latent, index: index)
                 eval(latent)
+                try NFKMLXRunScope.finished(index + 1, of: scheduler.timesteps.count)
             }
             try transformer.verifyStream()
             observer?("latent", latent)

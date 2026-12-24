@@ -245,6 +245,7 @@ public final class NFKMLXSD3ControlNetGenerator: NSObject {
     /// against an empty prompt where none is given; the ControlNet runs once per guidance branch.
     public func image(forPrompt prompt: String, negativePrompt: String? = nil, controlImage: MLXArray,
                       width: Int, height: Int, seed: UInt64 = 0) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         let multiple = 2 * pixelsPerLatent
         guard width > 0, height > 0, width % multiple == 0, height % multiple == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an image's sides are positive multiples of \(multiple)")

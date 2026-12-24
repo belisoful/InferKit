@@ -46,7 +46,9 @@ FOUNDATION_EXPORT NFKInferenceRequest *NFKServedRequestWithoutNullContractValues
 
 /*! The refusal of the first input or parameter whose value is not of the kind NFKModelValueTypeForKey
 	gives its key: text, a number, an integer, a boolean, a list of text, or messages (dictionaries).
-	A key outside the contract passes, and so does a media key, whose value a route decodes itself. */
+	A sampling or clip number no backend can run at is refused too: a step count, a frame count, a width, or
+	a height below 1, and a frame rate that is not above 0. A key outside the contract passes, and so does a
+	media key, whose value a route decodes itself. */
 FOUNDATION_EXPORT NSError * _Nullable NFKServedContractTypeError(NSDictionary<NSString *, id> *inputs,
 																 NSDictionary<NSString *, id> *parameters);
 

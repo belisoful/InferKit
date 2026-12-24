@@ -402,6 +402,7 @@ public final class NFKMLXWanS2VGenerator: NSObject {
     func generate(prompt: String, negativePrompt: String?, reference: MLXArray, audio samples: [Float], pose: MLXArray?,
                   startsFromReference: Bool, segments: Int?, seed: UInt64, noise: ((Int) -> MLXArray)? = nil,
                   progress: ((Double) -> Void)? = nil) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         guard reference.dim(0) % 16 == 0, reference.dim(1) % 16 == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an S2V clip's sides are multiples of 16, not \(reference.shape)")
         }

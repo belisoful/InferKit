@@ -266,6 +266,7 @@ public final class NFKMLXLTXVideoGenerator: NSObject {
     /// refuses a side off that grid. Both prompts encode from one load of T5.
     public func video(forPrompt prompt: String, negativePrompt: String? = nil, frames: Int = 121,
                       width: Int = 704, height: Int = 480, seed: UInt64 = 0) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps, framesPerSecond: Double(frameRate))
         let spatial = NFKMLXLTXPipeline.spatialCompression, temporal = NFKMLXLTXPipeline.temporalCompression
         let grid = ((frames - 1) / temporal + 1, height / spatial, width / spatial)
         guard frames >= 1, grid.1 > 0, grid.2 > 0 else {

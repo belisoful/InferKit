@@ -118,6 +118,7 @@ public final class NFKMLXLTXPipeline {
             }
             latent = scheduler.step(velocity: velocity, sample: latent, index: index)
             eval(latent)
+            guard NFKMLXRunScope.continues(after: index + 1, of: scheduler.timesteps.count) else { break }
         }
         return latent
     }

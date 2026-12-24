@@ -237,6 +237,7 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
     /// a single-type ControlNet refuses one. Introduced in InferKit 0.4.0.
     public func image(forPrompt prompt: String, controlImage: MLXArray, controlMode: Int?, width: Int,
                       height: Int, seed: UInt64 = 0) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         let multiple = 2 * pixelsPerLatent
         guard width > 0, height > 0, width % multiple == 0, height % multiple == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an image's sides are positive multiples of \(multiple)")

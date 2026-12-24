@@ -447,6 +447,7 @@ public final class NFKMLXFlux: NSObject {
     /// - Throws: `NFKMLXError.unsupportedConfiguration` for a side under 16 pixels.
     public func image(forPrompt prompt: String, width: Int = 1024, height: Int = 1024,
                       seed: UInt64 = 0) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         let latent = try Self.latentSize(width: width, height: height)
         return try staging.exclusively {
             let (embeds, pooled) = try encode(prompt: prompt)

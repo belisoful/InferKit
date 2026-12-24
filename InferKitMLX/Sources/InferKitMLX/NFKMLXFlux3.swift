@@ -960,6 +960,7 @@ public final class NFKMLXFlux3: NSObject {
     public func image(forPrompt prompt: String, negativePrompt: String? = nil, width: Int = 1024,
                       height: Int = 1024, seed: UInt64 = 0, references: [MLXArray] = [],
                       referenceImages: [Any] = [], boxes: [NFKMLXFlux3Box] = []) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         guard references.count <= 10 else {
             throw NFKMLXError.unsupportedConfiguration("FLUX 3 Image Klein takes at most 10 reference images")
         }

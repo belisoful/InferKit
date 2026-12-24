@@ -17,9 +17,12 @@ import MLX
 /// A backend that runs one closure per request, one request at a time.
 ///
 /// @discussion The closure reads the request, runs the model, and returns the result, or nil when the job
-/// was cancelled. Runs are serialized, so a closure may adjust its model's settings for one request and
-/// restore them afterward. ``runInference(for:)`` waits for the job ``submitInferenceJob(for:)`` starts.
-/// Objective-C reaches every instance through the model factories that return one.
+/// was cancelled. A cancelled run ends at the denoising step or the stage it is in, and frees the backend for
+/// the next. A request whose number no run can take, such as a step count of 0, fails with
+/// `kNFKError_InferenceUnsupported` before it starts. Runs are serialized, so a closure may adjust its model's
+/// settings for one request and restore them afterward. ``runInference(for:)`` waits for the job
+/// ``submitInferenceJob(for:)`` starts. Objective-C reaches every instance through the model factories that
+/// return one.
 ///
 /// Introduced in InferKit 0.4.0.
 @objc(NFKMLXGenerationBackend)
@@ -129,13 +132,19 @@ public final class NFKMLXGenerationBackend: NSObject, NFKInferenceBackend {
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let job = NFKInferenceJob()
+        do {
+            try NFKMLXRunLimits.verify(request, reading: parameterKeys)
+        } catch {
+            job.finish(withError: error as NSError)
+            return job
+        }
         let lifecycle = self.lifecycle
         let runLock = self.runLock
         Task.detached(priority: .userInitiated) {
             runLock.withLock {
                 if job.status == .cancelled { return }
                 do {
-                    if let result = try lifecycle.withState({ try $0(request, job) }) {
+                    if let result = try NFKMLXRunScope.running(job, { try lifecycle.withState { try $0(request, job) } }) {
                         job.finish(with: result)
                     }
                 } catch {

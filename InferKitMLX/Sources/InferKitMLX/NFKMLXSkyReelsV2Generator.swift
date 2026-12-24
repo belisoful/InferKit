@@ -420,6 +420,7 @@ public final class NFKMLXSkyReelsV2Generator: NSObject {
                   seed: UInt64, noise: ((Int, [Int]) -> MLXArray)? = nil,
                   prefixNoise: ((Int, Int, [Int]) -> MLXArray)? = nil,
                   observer: ((Int, Int, MLXArray) -> Void)? = nil) throws -> (clip: MLXArray, latent: MLXArray) {
+        try NFKMLXRunLimits.verify(steps: steps)
         let size = try clipSize(frames: frames, width: width, height: height)
         let settings = try run(frames: size.frames, guidance: source.isImage ? imageGuidance : guidance,
                                shift: source.isImage ? imageFlowShift : flowShift, overlapRequired: source.isVideo)

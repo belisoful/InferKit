@@ -271,6 +271,7 @@ public final class NFKMLXSANAGenerator: NSObject {
     /// none is given; both prompts encode from one load of the text encoder.
     public func image(forPrompt prompt: String, negativePrompt: String? = nil, width: Int = 1024,
                       height: Int = 1024, seed: UInt64 = 0) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps)
         guard width > 0, height > 0, width % pixelsPerLatent == 0, height % pixelsPerLatent == 0 else {
             throw NFKMLXError.unsupportedConfiguration("an image's sides are positive multiples of \(pixelsPerLatent)")
         }

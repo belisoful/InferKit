@@ -385,6 +385,7 @@ public final class NFKMLXWanAnimateGenerator: NSObject {
     /// pixels.
     func video(reference: NFKWanAnimateRGB, driving: [NFKWanAnimateRGB], drivingRate: Double?, prompt text: String,
                negativePrompt: String?, seed: UInt64, progress: (Double) -> Void = { _ in }) throws -> MLXArray {
+        try NFKMLXRunLimits.verify(steps: steps, framesPerSecond: framesPerSecond)
         try NFKWanAnimatePreprocess.checkReference(width: reference.width, height: reference.height)
         let frame = NFKWanAnimatePreprocess.frameSize(imageWidth: reference.width, imageHeight: reference.height,
                                                       width: width, height: height)

@@ -832,6 +832,7 @@ public final class NFKMLXLTX2Generator: NSObject {
     public func clip(forPrompt prompt: String, negativePrompt: String? = nil, frames requestedFrames: Int? = nil,
                      width: Int = 768, height: Int = 512, seed: UInt64 = 0,
                      onStep: ((Int) -> Void)? = nil) throws -> (video: MLXArray, audio: MLXArray) {
+        try NFKMLXRunLimits.verify(steps: steps, framesPerSecond: Double(frameRate))
         guard requestedFrames.map({ $0 >= 1 }) ?? true else {
             throw NFKMLXError.unsupportedConfiguration("a clip is at least one frame")
         }

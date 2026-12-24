@@ -125,6 +125,7 @@ final class NFKMLXSkyReelsV3AvatarPipeline {
             let dt = (t - timesteps[index + 1]) / 1000
             latent = injected(latent - velocity * dt, at: timesteps[index + 1], draw: index + 1)
             eval(latent)
+            try NFKMLXRunScope.finished(index + 1, of: timesteps.count - 1)
         }
         try net.verifyStream()
         return latent

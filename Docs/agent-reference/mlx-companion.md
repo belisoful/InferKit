@@ -572,6 +572,26 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   Support/InferKit/models` location, and the `NFKMLXDownload`/`NFKMLXHub` factories substitute it when a
   caller passes `nil`. The core hub stays strict (explicit `nil` cache → fails, asserted by a test).
 
+## Cancelling a generation run, and the numbers it refuses
+
+`NFKMLXRunScope.swift` holds both rules for every backend built on `NFKMLXGenerationBackend`.
+
+- The backend runs each request inside `NFKMLXRunScope.running(job)`, a task-local value. A denoising loop calls
+  `NFKMLXRunScope.finished(_:of:)` after it evaluates a step (`continues(after:of:)` in a loop that does not
+  throw), which reports the step and ends a cancelled run. A loop with its own progress closure calls
+  `NFKMLXRunScope.verify()`. `NFKMLXStagedModel.use` checks before it loads a stage and after the body returns.
+- A step under way is one evaluation and runs to its end, so a cancelled run holds the backend for at most one
+  step, one stage load, or one decode.
+- A clip sampled in several windows wraps each in `NFKMLXRunScope.part(_:of:)`, so its progress rises once.
+- A new denoising loop makes the call. A loop without it runs a cancelled request to its last step while the next
+  request waits.
+- `NFKMLXRunLimits` refuses a number that is not finite or lies outside its key's range before the run starts, with
+  `kNFKError_InferenceUnsupported`. A step count below 1 and a frame rate of 0 trap in the schedules and the clip
+  timing, and a Swift trap ends the process. A new numeric parameter with a hard range is added to its table.
+- A generator verifies its own `steps` and frame rate too, since a caller sets them outside a request.
+- `NFKInferenceServer` refuses the same step, frame, side, and frame-rate values for every backend it hosts, with
+  status 400.
+
 ## Objective-C reachability gaps
 
 `CLAUDE.md` requires every model to run from Objective-C as an `NFKInferenceBackend`. The 2026-10-13 inventory

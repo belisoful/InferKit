@@ -93,7 +93,8 @@ struct NFKSelfForcingSampler {
         }
         let cache = NFKMLXWanKeyValueCache()
         var blocks = [MLXArray]()
-        for block in 0 ..< frames / framesPerBlock {
+        let count = frames / framesPerBlock
+        for block in 0 ..< count {
             let start = block * framesPerBlock
             var x = noise[0..., start ..< start + framesPerBlock]
             var denoised = x
@@ -106,6 +107,7 @@ struct NFKSelfForcingSampler {
                     x = (1 - sigma) * denoised + sigma * stepNoise(block, step, denoised.shape)
                 }
                 eval(x, denoised)
+                try NFKMLXRunScope.finished(block * timesteps.count + step + 1, of: count * timesteps.count)
             }
             blocks.append(denoised)
             cache.recordsContext = true

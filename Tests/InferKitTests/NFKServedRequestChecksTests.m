@@ -444,6 +444,27 @@
 	[self assertStillServes:@"the refused limits"];
 }
 
+- (void)testASamplingNumberNoRunCanTakeIsRefusedBeforeItReachesTheBackend
+{
+	NSArray<NSArray *> *cases = @[ @[ NFKParameterSteps, @0 ], @[ NFKParameterSteps, @-1 ], @[ NFKParameterFrameCount, @0 ],
+								   @[ NFKParameterWidth, @-16 ], @[ NFKParameterHeight, @0 ],
+								   @[ NFKParameterFramesPerSecond, @0 ], @[ NFKParameterFramesPerSecond, @-24 ] ];
+	for (NSArray *each in cases) {
+		NSDictionary *request = @{ @"inputs": @{ NFKInputPrompt: @"hi" }, @"parameters": @{ each[0]: each[1] } };
+		NSInteger status = 0;
+		NSDictionary *reply = [self post:@{ @"model": @"served", @"request": request } path:@"/v1/inferkit/run" status:&status];
+		XCTAssertEqual(status, 400, @"%@ = %@: %@", each[0], each[1], reply);
+		XCTAssertTrue([reply[@"error"][@"message"] containsString:each[0]], @"%@", reply);
+	}
+	XCTAssertEqual(self.backend.runs, 0u);
+	NSDictionary *taken = @{ @"inputs": @{ NFKInputPrompt: @"hi" },
+							 @"parameters": @{ NFKParameterSteps: @1, NFKParameterFramesPerSecond: @0.5 } };
+	NSInteger status = 0;
+	[self post:@{ @"model": @"served", @"request": taken } path:@"/v1/inferkit/run" status:&status];
+	XCTAssertEqual(status, 200);
+	[self assertStillServes:@"the refused numbers"];
+}
+
 #pragma mark Oversize bodies and images
 
 - (void)testAChunkSizeThatOverflowsIsRefusedAndTheServerKeepsServing
