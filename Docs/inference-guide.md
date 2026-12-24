@@ -707,16 +707,16 @@ name the provider does not know, so it is the cheap check before a request carri
 - **`opencode`** (OpenCode Zen) and **`opencode-go`** (OpenCode Go): gateways that serve each model
   on its maker's protocol behind one key. `modelAPIStyles` holds the routes OpenCode publishes, and
   `backendForProvider:apiKey:modelName:` follows the model's route:
-  - GPT, Grok, and Muse models → `NFKRemoteResponsesBackend` (`/responses`)
+  - GPT, Grok, Muse, and SubQ models → `NFKRemoteResponsesBackend` (`/responses`)
   - Claude models, and on Zen most Qwen models → `NFKAnthropicBackend` (`/messages`)
-  - Jev and the GPT and Gemini decision models (Zen) → `NFKTypeSafeBackend` (`/systemone`)
+  - Jev and the GPT and Gemini decision models → `NFKTypeSafeBackend` (`/systemone`)
   - Gemini models → `NFKGeminiGenerateContentBackend` (`/models/{id}:generateContent`)
   - Every request carries the `x-opencode-session` header, which Go requires. Its value is a digest
     of `NFKParameterConversationKey`, or of the messages through the first user message, so set the
     key to keep a conversation on one session.
   - every other model → `NFKRemoteBackend` (`/chat/completions`)
 
-  The two gateways route some names differently (Qwen3.8 Max and the MiniMax models are on
+  The two gateways route some names differently (Qwen3.8 Max and MiniMax M3 are on
   `/messages` on Go and on chat on Zen). `providerWithAPIStyle:forModelName:` routes a model the
   shipped table does not know.
 - **`bfl`** (Black Forest Labs), served by `NFKBlackForestLabsBackend`: FLUX image and video

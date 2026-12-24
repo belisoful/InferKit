@@ -42,6 +42,18 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   reply. The request is valid, so sending it again can succeed.
 - The OpenCode Zen preset routes `claude-opus-5-6` and `claude-sonnet-5-6` to the Messages API.
 
+#### OpenCode's routes for GPT-6.3, Muse Ember 1.1, Jev 1.16, and the decision models on Go
+
+- `NFKRemoteProvider.openCodeZen` routes `gpt-6.3-astra`, `muse-ember-1.1`, and `muse-ember-1.1-free`
+  to Responses, `jev-1.14`, `jev-1.16`, and `gemini-decision-2` to System One, and `gemini-helium` to
+  generateContent, from OpenCode's lists of 2026-12-23. These names went to chat completions before.
+- `NFKRemoteProvider.openCodeGo` routes `muse-ember-1.1`, `subq-savant-1.4`, and `subq-savant-1.5` to
+  Responses, and `jev-1.14`, `jev-1.16`, `gemini-decision-1`, `gemini-decision-2`, and
+  `gpt-6-luna-decision` to System One, so `NFKTypeSafeBackend` now answers for the Go preset.
+- Names OpenCode no longer lists lose their route and fall back to chat completions:
+  `claude-sonnet-4-5` and `gpt-5-nano` on Zen, and `muse-spark-1.2-contributor` and
+  `muse-spark-1.3-contributor` on Go.
+
 #### The server refuses a sampling number no backend can run at
 
 - `NFKInferenceServer` answers 400 to a step count, a frame count, a width, or a height below 1, and to a

@@ -2026,7 +2026,7 @@ type omits. So a `speakers` array parameter goes out as `{speakers}` without `mo
 checked against a live call. The live test (`testALiveListingNamesThePrebuiltVoices`) is
 gated on `INFERKIT_GEMINI_API_KEY`.
 
-**OpenCode gateways (`opencode`, `opencode-go`, 2026-10-13; refreshed 2026-11-20).** OpenCode runs
+**OpenCode gateways (`opencode`, `opencode-go`, 2026-10-13; refreshed 2026-12-23).** OpenCode runs
 two inference gateways behind one console key: Zen (pay-as-you-go) and Go (subscription). The docs now
 live at `opencode.ai/docs/console/models` and `opencode.ai/docs/console/go` (Markdown twins at
 `<page>.md`; `docs/zen` and `docs/go` redirect there), with the base URLs in
@@ -2060,15 +2060,16 @@ live at `opencode.ai/docs/console/models` and `opencode.ai/docs/console/go` (Mar
   `muse-spark-*-contributor-free` names. Go added `qwen4-max` (Messages) and `gemini-4-argon`
   (generateContent) and dropped `grok-4.6` and `minimax-m2.7`. A dropped name falls back to chat
   completions.
-- Zen also lists 12 embedding models, three image models (`gpt-image-2.5-sunburst`,
-  `grok-imagine-image-2.0`, `gemini-nano-banana-2.1`), and the realtime model `gpt-live-1`. The
-  per-capability factories other than `NFKRemoteResponsesBackend` and `NFKGeminiGenerateContentBackend`
-  still return nil for both presets.
-- Go refuses a request without an `x-opencode-session` header: every route answers
+- Zen also lists 12 embedding, seven image, 11 video, seven transcription, six speech, and two realtime
+  models, and Go lists three embedding models (2026-12-23). The per-capability factories other than
+  `NFKRemoteResponsesBackend` and `NFKGeminiGenerateContentBackend` still return nil for both presets.
+- Go refuses a text request without an `x-opencode-session` header: every text route answers
   `{"type":"error","error":{"type":"MissingSessionID",…}}` before it reads the key (probed
   2026-11-20). Any value passes that check (`abc`, `x y`, and `ses_` plus hex were all taken). The
   docs ask for a stable session id per conversation, which Go and Zen use for routing and prompt
-  caching; Zen does not require it.
+  caching; Zen does not require it. The docs say decision and embedding requests need no session id
+  on Go, and a System One request without one answered the missing-key error in place of
+  `MissingSessionID` (2026-12-23). The preset sends the header on System One too.
 - Both presets name the header in `sessionHeaderName`, and every factory copies it to the backend's
   `sessionHeaderName` (chat, Responses, Messages, generateContent, System One; 2026-11-20). The value
   is `ses_` and 32 hex digits of a SHA-256 digest, so neither the caller's key nor its text leaves
@@ -2089,14 +2090,35 @@ live at `opencode.ai/docs/console/models` and `opencode.ai/docs/console/go` (Mar
   made with a key; `testOpenCodeAnswersOnEachRoutedProtocol` (gated on `INFERKIT_OPENCODE_API_KEY`)
   lists both gateways and asks one free model per text protocol on Zen. Free models now answer only
   OpenCode's own client, so that test needs a paid model before it can pass.
-- 2026-12-23: Zen's docs table and `GET /models` list `claude-opus-5-6` and `claude-sonnet-5-6` on
-  Messages, and both joined the preset's table. The docs table now names a base per API
-  (`https://opencode.ai/inference/anthropic/v1/messages`); `/inference/v1/messages` still answers a
-  request without a key with the same `AuthError`. The other names added since 2026-11-20 are not in
-  the presets' tables.
-- Refreshing the tables: read `GET /models` on both gateways (`recommended_api` per id) and the docs
-  table, and update `openCodeZen` / `openCodeGo` in `NFKRemoteProvider.m` with the date. A caller
-  reaches a newer model before a release through `providerWithAPIStyle:forModelName:`.
+- Changes in the 2026-12-23 refresh:
+  - Zen added `gpt-6.3-astra`, `muse-ember-1.1`, `muse-ember-1.1-free` (Responses), `claude-opus-5-6`,
+    `claude-sonnet-5-6` (Messages), `jev-1.14`, `jev-1.16`, `gemini-decision-2` (System One), and
+    `gemini-helium` (generateContent). `gemini-decision-2` has no row in the docs table; the list's
+    `recommended_api` and its only `api` entry are both `systemone`.
+  - Zen dropped `claude-sonnet-4-5` (deprecated 2026-12-07) and `gpt-5-nano`. The docs table still
+    lists `gpt-5-nano`, but the model list leaves it out and the gateway answers "Model is
+    unavailable" for both names.
+  - Go added `muse-ember-1.1`, `subq-savant-1.4`, `subq-savant-1.5` (Responses), and `jev-1.14`,
+    `jev-1.16`, `gemini-decision-1`, `gemini-decision-2`, `gpt-6-luna-decision` (System One). Go
+    dropped the two `muse-spark-*-contributor` names.
+  - Go's `glm-5.4`, `minimax-m4`, `step-5`, `longcat-2.5`, `kimi-k3.2-flash`, and `beam-contributor`
+    are on chat completions and need no entry. `minimax-m4` is also served on Messages; the list
+    recommends chat.
+  - Go's docs page no longer carries a route table. It links to `opencode.ai/console/go#api`, whose
+    served HTML names the models without their paths, so Go's routes come from `GET /models` alone.
+- The presets keep the `…/inference/v1` and `…/inference/go/v1` bases (decided 2026-12-23). The docs
+  name only the per-API paths for inference, and keep `/inference/v1` for the model list and batches.
+  - The five routes the presets use, on both gateways, gave a request without a key the same status
+    and body on the short path as on the documented one. An unknown path gives a 404.
+  - One base covers every route and the model list, and `providerWithBaseURL:` moves them together.
+    The documented paths need a base per protocol, which `NFKRemoteProvider` does not model.
+  - None of the pages read (models, go, harnesses, and the API overview, inference, and model-list
+    pages) announces an end for the short paths. A 404 from one is the signal to move.
+- Refreshing the tables: read `GET /models` on both gateways (`recommended_api` per id) and Zen's docs
+  table, and update `openCodeZen` / `openCodeGo` in `NFKRemoteProvider.m` with the date. Remove a name
+  the list no longer carries, probe the short paths against the documented ones, and update the route
+  tests. A caller reaches a newer model before a release through
+  `providerWithAPIStyle:forModelName:`.
 
 **Meta's Model API (the `meta` preset, 2026-11-18).** Meta serves the Muse models at
 `https://api.meta.ai/v1` with a Bearer key (`LLM_{id}_{secret}`). The facts come from the docs at

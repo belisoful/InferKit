@@ -407,6 +407,10 @@ static const uint16_t NFKDeadPort = 9;
 		@[ @"gpt-6.2-sol", @"https://opencode.ai/inference/v1/responses", NFKRemoteResponsesBackend.class ],
 		@[ @"muse-wonder-1.0", @"https://opencode.ai/inference/v1/responses", NFKRemoteResponsesBackend.class ],
 		@[ @"claude-fable-5-2", @"https://opencode.ai/inference/v1/messages", NFKAnthropicBackend.class ],
+		@[ @"gpt-6.3-astra", @"https://opencode.ai/inference/v1/responses", NFKRemoteResponsesBackend.class ],
+		@[ @"muse-ember-1.1-free", @"https://opencode.ai/inference/v1/responses", NFKRemoteResponsesBackend.class ],
+		@[ @"jev-1.16", @"https://opencode.ai/inference/v1/systemone", NFKTypeSafeBackend.class ],
+		@[ @"gemini-decision-2", @"https://opencode.ai/inference/v1/systemone", NFKTypeSafeBackend.class ],
 		@[ @"glm-5.3", @"https://opencode.ai/inference/v1/chat/completions", NFKRemoteBackend.class ],
 		@[ @"qwen3.8-max", @"https://opencode.ai/inference/v1/chat/completions", NFKRemoteBackend.class ],
 		@[ @"a-model-added-later", @"https://opencode.ai/inference/v1/chat/completions", NFKRemoteBackend.class ],
@@ -431,8 +435,27 @@ static const uint16_t NFKDeadPort = 9;
 	XCTAssertEqual([go apiStyleForModelName:@"gpt-6-luna"], NFKRemoteAPIStyleOpenAIResponses);
 	XCTAssertEqual([go apiStyleForModelName:@"kimi-k3"], NFKRemoteAPIStyleOpenAIChat);
 	XCTAssertEqual([go apiStyleForModelName:@"qwen4-max"], NFKRemoteAPIStyleAnthropicMessages);
+	XCTAssertEqual([go apiStyleForModelName:@"minimax-m4"], NFKRemoteAPIStyleOpenAIChat);
+	XCTAssertEqual([go apiStyleForModelName:@"muse-ember-1.1"], NFKRemoteAPIStyleOpenAIResponses);
+	XCTAssertEqual([go apiStyleForModelName:@"subq-savant-1.5"], NFKRemoteAPIStyleOpenAIResponses);
 	XCTAssertEqualObjects([go endpointURLForModelName:@"claude-haiku-5-5"].absoluteString,
 						  @"https://opencode.ai/inference/go/v1/messages");
+	for (NSString *name in @[ @"jev-1.14", @"jev-1.16", @"gemini-decision-1", @"gemini-decision-2", @"gpt-6-luna-decision" ]) {
+		id<NFKInferenceBackend> backend = [NFKRemoteProvider backendForProvider:go apiKey:@"k" modelName:name];
+		XCTAssertTrue([backend isKindOfClass:NFKTypeSafeBackend.class], @"%@ got %@", name, backend.class);
+		XCTAssertEqualObjects([(id)backend endpointURL].absoluteString,
+							  @"https://opencode.ai/inference/go/v1/systemone", @"%@", name);
+	}
+}
+
+- (void)testANameOpenCodeNoLongerListsHasNoRoute
+{
+	for (NSString *name in @[ @"claude-sonnet-4-5", @"gpt-5-nano" ]) {
+		XCTAssertNil(NFKRemoteProvider.openCodeZen.modelAPIStyles[name], @"%@", name);
+	}
+	for (NSString *name in @[ @"muse-spark-1.2-contributor", @"muse-spark-1.3-contributor" ]) {
+		XCTAssertNil(NFKRemoteProvider.openCodeGo.modelAPIStyles[name], @"%@", name);
+	}
 }
 
 - (void)testAGeminiModelOnOpenCodeGoesToGenerateContent
@@ -443,6 +466,8 @@ static const uint16_t NFKDeadPort = 9;
 						  @"https://opencode.ai/inference/v1/models/gemini-3.5-flash:generateContent");
 	XCTAssertEqualObjects([zen endpointURLForModelName:@"gemini-4-neon"].absoluteString,
 						  @"https://opencode.ai/inference/v1/models/gemini-4-neon:generateContent");
+	XCTAssertEqualObjects([zen endpointURLForModelName:@"gemini-helium"].absoluteString,
+						  @"https://opencode.ai/inference/v1/models/gemini-helium:generateContent");
 	XCTAssertEqualObjects([NFKRemoteProvider.openCodeGo endpointURLForModelName:@"gemini-4-argon"].absoluteString,
 						  @"https://opencode.ai/inference/go/v1/models/gemini-4-argon:generateContent");
 

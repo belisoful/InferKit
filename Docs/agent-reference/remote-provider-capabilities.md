@@ -190,7 +190,7 @@ Chat Completions is marked legacy; new features ship on `/v1/responses` first.
 ### OpenCode Zen (`opencode`)
 
 A gateway that serves each model on its maker's protocol; the route per model is in the preset's
-`modelAPIStyles` (refreshed 2026-11-20). Since then OpenCode also translates every text model onto
+`modelAPIStyles` (refreshed 2026-12-23). OpenCode also translates every text model onto
 every text API. Detail in `remote-providers.md` ("OpenCode gateways").
 
 | Mode | Endpoint | Status |
@@ -198,11 +198,15 @@ every text API. Detail in `remote-providers.md` ("OpenCode gateways").
 | text + image → text, tools (GLM, Kimi, DeepSeek, MiniMax, Mistral, Qwen3.8 Max, the free models) | `/chat/completions` | covered (`NFKRemoteBackend`) |
 | text + image → text, tools, reasoning (GPT, Grok, Muse) | `/responses` | covered (`NFKRemoteResponsesBackend`) |
 | text + image → text, tools, thinking (Claude, most Qwen) | `/messages` | covered (`NFKAnthropicBackend`) |
-| state → typed decisions (Jev, `gpt-6-luna-decision`, `gemini-decision-1`) | `/systemone` | covered (`NFKTypeSafeBackend`) |
+| state → typed decisions (Jev, `gpt-6-luna-decision`, `gemini-decision-1`, `gemini-decision-2`) | `/systemone` | covered (`NFKTypeSafeBackend`) |
 | text + image → text, tools, thinking (Gemini) | `/models/{id}:generateContent` | covered (`NFKGeminiGenerateContentBackend`); OpenCode recommends Interactions |
 | text → embedding (12 models: OpenAI, Gemini, Cohere, Voyage, Mistral, BGE, Qwen3) | `/openai/v1/embeddings` | gap (2026-11-20): `NFKRemoteEmbeddingBackend` returns nil for the preset |
-| text → image (`gpt-image-2.5-sunburst`, `grok-imagine-image-2.0`, `gemini-nano-banana-2.1`) | `/openai/v1/images/generations`, `/xai/v1/images/generations`, generateContent | gap (2026-11-20) |
-| realtime (`gpt-live-1`) | `live` at `/openai/v1` | gap (2026-11-20) |
+| text → image (seven models: GPT Image, Grok Imagine, Nano Banana, Seedream, MiniMax H3, Muse Image) | each maker's own path (`/openai/v1/images/generations`, `/xai/v1/images/generations`, generateContent, …) | gap (2026-12-23) |
+| text + image → video (11 models: Grok Imagine, Veo, Seedance, MiniMax H3, Muse Video, Gemini Omni) | each maker's own path | gap (2026-12-23) |
+| audio → text (seven transcription models) | `/openai/v1/audio/transcriptions` | gap (2026-12-23) |
+| text → speech (six models) | `/openai/v1/audio/speech` | gap (2026-12-23) |
+| state → typed decisions in OpenAI's Decisions format | `/openai/v1/decisions` | gap (2026-12-23): the preset sends decision models to `/systemone` |
+| realtime (`gpt-live-1`, `gpt-live-1.1`) | `live` at `/openai/v1` | gap (2026-11-20) |
 | model list | `/models` | covered (ids; the reply's per-model `api` and `recommended_api` are not read) |
 
 ### OpenCode Go (`opencode-go`)
@@ -211,11 +215,13 @@ The subscription gateway, same key as Zen. Its routes differ from Zen's for some
 
 | Mode | Endpoint | Status |
 |---|---|---|
-| text + image → text, tools (GLM, Kimi, DeepSeek, MiMo, LongCat, Hy, the free models) | `/chat/completions` | covered (`NFKRemoteBackend`) |
-| text + image → text, tools, reasoning (GPT Luna, Grok 4.7, Muse Spark Contributor) | `/responses` | covered (`NFKRemoteResponsesBackend`) |
+| text + image → text, tools (GLM, Kimi, DeepSeek, MiMo, LongCat, Hy, Step, MiniMax M4 and M3.1 Flash, the free models) | `/chat/completions` | covered (`NFKRemoteBackend`) |
+| text + image → text, tools, reasoning (GPT Luna, Grok 4.7, Muse Ember 1.1, SubQ Savant) | `/responses` | covered (`NFKRemoteResponsesBackend`) |
 | text + image → text, tools (Claude Haiku 5.5, MiniMax M3, Qwen3.7 Plus, Qwen3.8, Qwen4 Max) | `/messages` | covered (`NFKAnthropicBackend`) |
 | text + image → text (Gemini 4 Argon) | `/models/{id}:generateContent` | covered (`NFKGeminiGenerateContentBackend`, 2026-11-20) |
-| the `x-opencode-session` header every request must carry | every route | covered (2026-11-20): `sessionHeaderName` on the preset and every routed backend; without it Go answers `MissingSessionID` |
+| state → typed decisions (Jev 1.14 and 1.16, `gpt-6-luna-decision`, `gemini-decision-1`, `gemini-decision-2`) | `/systemone` | covered (`NFKTypeSafeBackend`, 2026-12-23) |
+| text → embedding (`text-embedding-3-small`, `gemini-embedding-2`, `qwen3-embedding-8b`) | `/openai/v1/embeddings` | gap (2026-12-23): `NFKRemoteEmbeddingBackend` returns nil for the preset |
+| the `x-opencode-session` header every text request must carry | every text route | covered (2026-11-20): `sessionHeaderName` on the preset and every routed backend; without it Go answers `MissingSessionID` |
 | model list | `/models` | covered (ids only) |
 
 ### Alibaba Model Studio (`modelstudio`)
