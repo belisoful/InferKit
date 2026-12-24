@@ -425,6 +425,29 @@ final class NFKAppleSwiftBackendTests: XCTestCase {
         #endif
     }
 
+    // `downloadAssets()` returns without an error on a machine where it installs nothing, so
+    // `prepare()` is held to the state the fetch leaves behind. The decision is checked on its own
+    // rather than by calling `prepare()`, which would start a system download.
+    func testPreparingReportsNotReadyUnlessTheAssetsArrived() throws {
+        #if compiler(>=6.4)
+        guard #available(macOS 27, iOS 27, *) else {
+            throw XCTSkip("the iterative segmenter needs macOS 27")
+        }
+        typealias Backend = NFKVisionIterativeSegmentationBackend
+        XCTAssertNoThrow(try Backend.requireReady(.ready))
+        for state: NFKVisionIterativeSegmentationAssetState in [.absent, .downloading, .failed] {
+            XCTAssertThrowsError(try Backend.requireReady(state), "asset state \(state.rawValue)") { error in
+                XCTAssertEqual((error as NSError).code, NFKInferenceError.error_InferenceNotReady.rawValue)
+            }
+        }
+
+        let backend = Backend()
+        XCTAssertEqual(backend.isReady, backend.assetState == .ready)
+        #else
+        throw XCTSkip("built with an SDK before macOS 27")
+        #endif
+    }
+
     func testLinkingThisPackageActivatesTranscription() throws {
         XCTAssertTrue(NFKDynamicBackend.isProviderAvailable("NFKSpeechAnalyzerProvider"))
         XCTAssertTrue(NFKDynamicBackend.isCapabilityAvailable(NFKCapabilityTranscription))

@@ -1715,7 +1715,7 @@ seed and its refinements are normalized 0...1 from the top left, as every point 
 
 ```swift
 let segmenter = NFKVisionIterativeSegmentationBackend()
-try segmenter.prepare()                     // fetches the model it runs, once
+try segmenter.prepare()                     // fetches the model it runs; throws unless it arrived
 let masked = try segmenter.runInference(for: NFKInferenceRequest(
     inputs: [NFKInputImage: photograph],
     parameters: [NFKVisionIterativeSegmentationParameterKey.seedPoint: [0.5, 0.4],

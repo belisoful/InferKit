@@ -276,7 +276,7 @@ The causes and their fixes:
    exactly what a silent skip defeats. The per-target schemes exist to make that impossible; keep one
    testable in each. Only MLX is forced onto xcodebuild — `swift test` runs every test target a
    package declares, so the core (step 1's count), `InferKitFoundationModels` (100), and `InferKitAppleSwift`
-   (30) are covered by steps 1, 5, and 6 whatever Xcode does with their schemes.
+   (54) are covered by steps 1, 5, and 6 whatever Xcode does with their schemes.
 5. `InferKitFoundationModels/` `swift build` + `swift test` when a change touches that companion. That
    covers all 109 tests across its three test targets. Through Xcode it collapses the same way MLX does
    — the generated `InferKitFoundationModels` scheme runs 82 and skips the 20 in the two examples
@@ -285,7 +285,7 @@ The causes and their fixes:
    them, since this package evaluates under `swift test`; they exist so an Xcode run cannot quietly
    cover less than the command line does.
 6. `InferKitAppleSwift/` `swift build` + `swift test` when a change touches that companion. That covers
-   all 46 tests across its three test targets (34 / 7 / 5). One skips without an installed translation
+   all 54 tests across its three test targets (40 / 8 / 6). One skips without an installed translation
    model, and the analyzer's live-stream tests skip without installed English speech assets. The live timing
    tests skip unless `IK_TIME_LIVE`, `IK_TIME_LIVE_APPLE`, or `IK_TIME_LIVE_SPEECH` names a report path. The package carries no per-target shared schemes, so `swift test` is the run that
    covers all three targets.

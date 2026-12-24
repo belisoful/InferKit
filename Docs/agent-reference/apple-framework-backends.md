@@ -261,9 +261,14 @@ the prompted segmenter SAM answers for on chosen weights.
   A second enum of the same name broke the generated Swift header with a redefinition, which is how
   the duplicate was found.
 - The segmenter runs a model the system downloads. `assetStatus` is `get async`, so `assetState`
-  bounds its wait (`assetTimeout`, 5 s) and an unanswered read is `.failed` rather than a guess, and
-  `prepare()` calls `downloadAssets()` and reports `kNFKError_InferenceNotReady` while it runs. The
-  tests never start that download: the live test runs only where the assets are already present.
+  bounds its wait (`assetTimeout`, 5 s) and an unanswered read is `.failed` rather than a guess.
+  `prepare()` fetches with `downloadAssets()` and then reads `assetState` again. The state the fetch
+  leaves behind decides the outcome, because `downloadAssets()` returns without an error on a machine
+  where it installs nothing (measured below). Anything short of `.ready` reports
+  `kNFKError_InferenceNotReady`, so a pending or refused download is a backend that is not ready
+  rather than a request that fails. `requireReady(_:)` carries that decision, which is how the tests
+  cover all four states without starting a download; the live test runs only where the assets are
+  already present.
 - The whole type is inside `#if compiler(>=6.4)` with `@available(macOS 27, iOS 27, *)`, because
   CI's `apple-swift` job builds the package against whatever macOS SDK the runner has and only
   checks that it is 26 or newer. The parameter-key class and the asset-state enum stay outside the
@@ -274,9 +279,16 @@ the prompted segmenter SAM answers for on chosen weights.
   `testEveryDescriptorIsASystemModelOfThisPackage` checks each engine's own floor: 27.0 for this one,
   exactly 26.0 for the rest. The first version of that change left the test pinned at 26.0 for every
   engine, which gate gw-applegap1 caught.
-- **The mask itself has never been produced on this machine.** `assetState` reports `absent` on an
-  M1 Max running macOS 27.3 (gate gw-applegap1, 2026-12-22): Vision's segmenter assets are a system
-  download and no test fetches them, so `testASeededSubjectComesBackAsAMask` skips with that reason.
+- **The mask itself has never been produced on this machine, and the assets do not install.**
+  `assetState` reports `absent` on an M1 Max running macOS 27.3 (gate gw-applegap1, 2026-12-22), so
+  `testASeededSubjectComesBackAsAMask` skips with that reason. A standalone command-line program
+  calling `downloadAssets()` on `GenerateIterativeSegmentationRequest(seedPoint: 0.5, 0.5)` returned
+  without an error in under 10 s on two runs (2026-12-23, 19:59 and 20:00). `assetStatus` read
+  `.notReady` before and after each, free disk space did not drop, and `log show` held nothing for
+  `mobileassetd` or the process. No cause is established. Two accounts are untested: the call may
+  need an app bundle or an entitlement, or the model may not be offered for this build. A minimal
+  signed app bundle making the same call is the next probe. This measurement is why `prepare()`
+  re-reads the state instead of trusting the fetch's return.
   What runs is the contract around it: the declared keys, the seed and refinement parsing, the
   coordinate flip, the quality mapping, and the two refusals. The mask's own shape, the included and
   excluded points' effect, and the asset states other than `absent` are unmeasured. Installing the

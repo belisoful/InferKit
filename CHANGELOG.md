@@ -503,8 +503,10 @@ Runtime:
   SAM takes a prompt. The mask arrives under `NFKOutputMask` as a gray `CGImage`. Every point and box
   is normalized 0...1 from the top left, as the rest of the contract is, and is flipped for Vision.
 - The segmenter runs a model the system downloads. `assetState` reports what the assets are doing
-  within a bounded wait, `prepare()` fetches them, and a fetch still running reports
-  `kNFKError_InferenceNotReady`. The quality levels are the core's `NFKVisionSegmentationQuality`.
+  within a bounded wait, and `prepare()` fetches them and reads the state again afterward: anything
+  short of ready reports `kNFKError_InferenceNotReady`, because `downloadAssets()` returns without an
+  error on a machine where it installs nothing. The quality levels are the core's
+  `NFKVisionSegmentationQuality`.
 - The catalog lists the engine as `vision-iterative-segmentation` on macOS 27, where its request
   exists. The type needs a build against the macOS 27 SDK; the package floor stays at macOS 26.
 

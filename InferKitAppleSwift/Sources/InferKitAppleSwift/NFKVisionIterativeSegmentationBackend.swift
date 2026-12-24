@@ -125,9 +125,10 @@ public final class NFKVisionIterativeSegmentationBackend: NSObject, NFKInference
          NFKVisionIterativeSegmentationParameterKey.regionOfInterest]
     }
 
-    /// Fetches the segmenter's assets, so the first request does not wait for them. A fetch that is
-    /// still running reports `kNFKError_InferenceNotReady`, which makes a pending download a backend
-    /// that is not ready rather than a request that fails.
+    /// Fetches the segmenter's assets, so the first request does not wait for them. The asset state
+    /// after the fetch decides the outcome: anything short of ready reports
+    /// `kNFKError_InferenceNotReady`, which makes a pending or refused download a backend that is
+    /// not ready rather than a request that fails.
     @objc(prepareWithError:)
     public func prepare() throws {
         switch assetState {
@@ -160,6 +161,23 @@ public final class NFKVisionIterativeSegmentationBackend: NSObject, NFKInference
         }
         _ = task
         _ = try outcome.value()
+        try Self.requireReady(assetState)
+    }
+
+    // Vision's `downloadAssets()` returns without an error on a machine where it installs nothing,
+    // so the state a fetch leaves behind decides its outcome, not the call's own return.
+    static func requireReady(_ state: NFKVisionIterativeSegmentationAssetState) throws {
+        switch state {
+        case .ready:
+            return
+        case .downloading:
+            throw NFKAppleImage.error(.error_InferenceNotReady, "the segmenter's assets are still downloading")
+        case .absent:
+            throw NFKAppleImage.error(.error_InferenceNotReady,
+                                      "Vision reported no error and installed no segmenter assets")
+        case .failed:
+            throw NFKAppleImage.error(.error_InferenceNotReady, "the segmenter's asset state is unknown")
+        }
     }
 
     @objc(runInferenceForRequest:error:)

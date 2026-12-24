@@ -39,7 +39,8 @@ final class AppleSwiftExamples: XCTestCase {
         XCTAssertEqual(backend.backendIdentifier, "vision-iterative-segmentation")
 
         // The seed and its refinements are normalized 0...1 from the top left, as every box and point
-        // in the contract is. prepare() fetches the model the segmenter runs, once.
+        // in the contract is. prepare() fetches the model the segmenter runs and throws unless it
+        // arrived.
         typealias Key = NFKVisionIterativeSegmentationParameterKey
         let request = NFKInferenceRequest(inputs: [:],
                                           parameters: [Key.seedPoint: [0.5, 0.4],
