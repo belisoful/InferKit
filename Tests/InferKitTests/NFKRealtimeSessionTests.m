@@ -433,6 +433,24 @@
 	XCTAssertEqual(transcription.scripted.sentEvents.count, sent);
 }
 
+// OpenAI's transcription sessions read a list of languages on the models since gpt-live-transcribe.
+- (void)testATranscriptionSessionNamesItsLanguageInTheFieldTheModelReads
+{
+	NSDictionary<NSString *, NSDictionary *> *expected = @{
+		@"gpt-live-transcribe": @{ @"model": @"gpt-live-transcribe", @"languages": @[ @"en" ] },
+		@"a-model-added-later": @{ @"model": @"a-model-added-later", @"languages": @[ @"en" ] },
+		@"gpt-realtime-whisper": @{ @"model": @"gpt-realtime-whisper", @"language": @"en" },
+		@"gpt-4o-transcribe": @{ @"model": @"gpt-4o-transcribe", @"language": @"en" },
+	};
+	for (NSString *model in expected) {
+		NFKScriptedSession *session = [self sessionFor:NFKRemoteProvider.openAI style:NFKRealtimeAPIStyleOpenAITranscription model:model];
+		session.language = @"en";
+		[session connect];
+		NSDictionary *update = session.scripted.sentEvents.firstObject;
+		XCTAssertEqualObjects(update[@"session"][@"audio"][@"input"][@"transcription"], expected[model], @"%@", model);
+	}
+}
+
 // An ephemeral token connects to the constrained method as access_token; media other than audio goes to
 // mediaHandler.
 - (void)testGeminiLiveTakesAnEphemeralTokenAndHandsOnVideoFrames

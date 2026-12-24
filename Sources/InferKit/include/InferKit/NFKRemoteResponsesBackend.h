@@ -67,6 +67,13 @@ typedef NS_ENUM(NSInteger, NFKRemoteResponsesDialect) {
 				configuration_update, or a video_read_call_output an app that reads its own video
 				sends. Every other parameter goes out under its own name.
 
+				The sampling fields (temperature, top_p, top_logprobs) are left out for an OpenAI
+				reasoning model that reasons, as NFKRemoteBackend leaves them out. Where the service
+				refuses one under a name that hides the model, with HTTP 400, a code of
+				unsupported_parameter or unsupported_value, and the field as its param, the backend sends
+				the request again without it and leaves it out of later requests to that endpoint and
+				model name at that effort. A steerable job and a batch item are not sent again.
+
 				With readsVideoThroughTool, an NFKRemoteFile of a video type is an
 				input_video_reference part the service's video_read tool reads. A video the input
 				names, as that part, a caller-written one, or a replayed video_read_call, adds

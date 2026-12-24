@@ -55,9 +55,12 @@ typedef NS_ENUM(NSInteger, NFKRemoteTranscriptionAPIStyle) {
 				not) or NSData holding the encoded file. The contract keys map onto every style:
 
 				- NFKInputPrompt → the prompt that primes the decoder, where the service takes one
-				- NFKParameterSourceLanguage → the spoken language
+				- NFKParameterSourceLanguage → the spoken language; OpenAI's gpt-transcribe and later
+				  models take a language or an array of them under languages
 				- NFKParameterSpeakerDiarization → the service's diarization; the speaker lands on
-				  each NFKAudioSegment's speaker
+				  each NFKAudioSegment's speaker. On the OpenAI style a model whose name contains
+				  diarize is asked for diarized_json. Under a deployment's own name, set the parameter
+				  response_format to diarized_json to say the model is that one
 				- NFKParameterWordTimestamps → word timing; the words come back under NFKOutputWords
 				- NFKParameterVocabulary → the service's keyword, key-term, or context-bias list
 

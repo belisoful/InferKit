@@ -177,7 +177,31 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 	return [self.modelName hasPrefix:prefix];
 }
 
-// Each family names its image fields its own way.
+- (BOOL)modelHasPrefixAmong:(NSArray<NSString *> *)prefixes
+{
+	for (NSString *prefix in prefixes) {
+		if ([self modelHasPrefix:prefix]) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+/*! The field an earlier image model or a tool reads its one image under, or nil for a model that reads a
+	list. */
+- (nullable NSString *)singleImageField
+{
+	if ([self modelHasPrefix:@"flux-tools/outpainting"]) {
+		return @"input_image";
+	}
+	if ([self modelHasPrefixAmong:@[ @"flux-tools/", @"flux-pro-1.0-fill", @"flux-pro-1.0-expand" ]]) {
+		return @"image";
+	}
+	return [self modelHasPrefixAmong:@[ @"flux-pro-1.1", @"flux-dev" ]] ? @"image_prompt" : nil;
+}
+
+// The models before FLUX.3 name their image fields their own way. That set is closed, so a model of
+// another name takes the images list FLUX.3 and later read.
 - (void)addImagesOf:(NFKInferenceRequest *)request to:(NSMutableDictionary<NSString *, id> *)body
 {
 	NSMutableArray<NSString *> *images = [NSMutableArray array];
@@ -195,6 +219,10 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 	if (images.count == 0) {
 		return;
 	}
+	if ([self modelHasPrefix:@"flux-3-video"]) {
+		body[@"keyframes"] = images;
+		return;
+	}
 	if (self.isVideoModel) {
 		NSMutableArray<NSString *> *references = [images mutableCopy];
 		if (first != nil) {
@@ -206,12 +234,13 @@ static NSSet<NSString *> *NFKBlackForestLabsFailedStatuses(void)
 		}
 		return;
 	}
-	if ([self modelHasPrefix:@"flux-3"]) {
-		body[@"images"] = images;
+	NSString *single = self.singleImageField;
+	if (single != nil) {
+		body[single] = images.firstObject;
 		return;
 	}
-	if ([self modelHasPrefix:@"flux-tools/"] || [self modelHasPrefix:@"flux-pro-1.0-fill"]) {
-		body[[self modelHasPrefix:@"flux-tools/outpainting"] ? @"input_image" : @"image"] = images.firstObject;
+	if (![self modelHasPrefixAmong:@[ @"flux-2", @"flux-kontext" ]]) {
+		body[@"images"] = images;
 		return;
 	}
 	for (NSUInteger index = 0; index < images.count; index++) {

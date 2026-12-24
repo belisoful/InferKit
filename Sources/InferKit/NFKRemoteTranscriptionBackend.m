@@ -16,6 +16,7 @@
 #import "NFKRemoteBatchPrivate.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKJobGuard.h"
+#import "NFKRemoteModelRules.h"
 
 /*! The contract keys this backend translates; every other parameter goes out as a form field. */
 static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
@@ -400,15 +401,27 @@ static NSSet<NSString *> *NFKTranscriptionMappedParameters(void)
 	if (self.modelName.length > 0) {
 		add(elevenLabs ? @"model_id" : @"model", self.modelName);
 	}
-	add(elevenLabs ? @"language_code" : @"language", parameters[NFKParameterSourceLanguage]);
+	id language = parameters[NFKParameterSourceLanguage];
+	if (language != nil && self.apiStyle == NFKRemoteTranscriptionAPIStyleOpenAI
+		&& NFKRemoteTranscriptionReadsLanguages(self.modelName, self.endpointURL)) {
+		for (id expected in [language isKindOfClass:NSArray.class] ? language : @[ language ]) {
+			add(@"languages[]", expected);
+		}
+	} else {
+		add(elevenLabs ? @"language_code" : @"language", language);
+	}
 	switch (self.apiStyle) {
 		case NFKRemoteTranscriptionAPIStyleOpenAI: {
 			add(@"prompt", prompt);
-			BOOL diarizingModel = [self.modelName containsString:@"diarize"];
+			// diarized_json is the diarizing model's own format, so a caller who asks for it names that model
+			// where a deployment's name does not.
+			BOOL diarizingModel = [self.modelName containsString:@"diarize"] || [parameters[@"response_format"] isEqual:@"diarized_json"];
+			if (diarizes && diarizingModel && parameters[@"chunking_strategy"] == nil) {
+				add(@"chunking_strategy", @"auto");
+			}
 			if (parameters[@"response_format"] == nil) {
 				if (diarizes && diarizingModel) {
 					add(@"response_format", @"diarized_json");
-					add(@"chunking_strategy", @"auto");
 				} else if (self.emitsTimestamps || words || diarizes) {
 					add(@"response_format", @"verbose_json");
 				}

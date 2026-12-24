@@ -44,6 +44,27 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   reply. The request is valid, so sending it again can succeed.
 - The OpenCode Zen preset routes `claude-opus-5-6` and `claude-sonnet-5-6` to the Messages API.
 
+#### Remote requests fit a model name the backend does not know
+
+- `NFKRemoteBackend` and `NFKRemoteResponsesBackend` recognize OpenAI's reasoning models by generation, so
+  a release after GPT-6 gets the accepted request shape with no update here.
+- Under a name that hides the model, such as an Azure deployment, a service that refuses `max_tokens`,
+  `stop`, or a sampling field is sent the request again in the accepted shape. The backend reads the
+  refusal from OpenAI's `error.code` and `error.param`, and opens later requests to that endpoint and
+  model name the same way. A batch item is not sent again.
+- GPT-5.1, GPT-5.2, and GPT-5.4 keep `temperature` and `top_p` when the request names no effort. The
+  backends dropped them, although these models do not reason by default.
+- Every chat model on OpenAI's own endpoint reads the limit as `max_completion_tokens`, `chat-latest`
+  included.
+- Stop sequences are applied to the reply for GPT-6 and later, and for every Grok model but Grok 2, Grok 3,
+  and the non-reasoning variants. `grok-code-fast-1` and later Grok releases were sent `stop` before.
+- `NFKBlackForestLabsBackend` sends images as `image_prompt` to FLUX 1.1 and `flux-dev`, as `image` to
+  `flux-pro-1.0-expand`, and as `keyframes` to `flux-3-video`. A model released later takes `images`.
+- OpenAI's `gpt-transcribe`, `gpt-live-transcribe`, and later models take the spoken language under
+  `languages`, on `NFKRemoteTranscriptionBackend` and on a realtime transcription session.
+- A `response_format` of `diarized_json` marks a deployment of the diarizing model, whose name need not
+  contain `diarize`.
+
 #### OpenCode's routes for GPT-6.3, Muse Ember 1.1, Jev 1.16, and the decision models on Go
 
 - `NFKRemoteProvider.openCodeZen` routes `gpt-6.3-astra`, `muse-ember-1.1`, and `muse-ember-1.1-free`

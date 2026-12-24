@@ -192,6 +192,32 @@
 	XCTAssertEqualObjects([NSData dataWithContentsOfURL:asset.fileURL], video.stagedSample);
 }
 
+// The families before FLUX.3 keep their own fields, and a model released later reads the list.
+- (void)testTheEarlierModelsKeepTheirImageFieldsAndALaterModelTakesTheList
+{
+	NSDictionary *inputs = @{ NFKInputImage: (__bridge id)self.square, NFKInputImages: @[ (__bridge id)self.square ] };
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:inputs];
+	NSString *square = [self base64Square];
+	NSDictionary<NSString *, NSDictionary *> *expected = @{
+		@"flux-kontext-pro": @{ @"input_image": square, @"input_image_2": square },
+		@"flux-2-klein-4b": @{ @"input_image": square, @"input_image_2": square },
+		@"flux-pro-1.1": @{ @"image_prompt": square },
+		@"flux-pro-1.1-ultra-finetuned": @{ @"image_prompt": square },
+		@"flux-dev": @{ @"image_prompt": square },
+		@"flux-pro-1.0-fill": @{ @"image": square },
+		@"flux-pro-1.0-expand": @{ @"image": square },
+		@"flux-3-image": @{ @"images": @[ square, square ] },
+		@"flux-4-image": @{ @"images": @[ square, square ] },
+		@"flux-3-video": @{ @"keyframes": @[ square, square ] },
+		@"flux-4-video": @{ @"start_frame": square, @"references": @[ @{ @"type": @"image", @"base64": square } ] },
+	};
+	for (NSString *model in expected) {
+		NFKStubBlackForestLabsBackend *backend = [self stubForModel:model];
+		[backend runInferenceForRequest:request error:NULL];
+		XCTAssertEqualObjects([backend submitBody], expected[model], @"%@", model);
+	}
+}
+
 - (void)testAVideoGoesByURLOrAsBase64UnderEachToolsName
 {
 	NFKVideoAsset *hosted = [NFKVideoAsset videoAssetWithFileURL:[NSURL URLWithString:@"https://example.test/clip.mp4"]];

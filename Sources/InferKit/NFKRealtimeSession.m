@@ -8,6 +8,7 @@
 #import <InferKit/NFKRemoteTransport.h>
 #import <InferKit/NFKErrors.h>
 #import "NFKRemoteTransportPrivate.h"
+#import "NFKRemoteModelRules.h"
 
 #pragma mark - WebSocket
 
@@ -591,7 +592,11 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		case NFKRealtimeAPIStyleOpenAITranscription: {
 			NSMutableDictionary *transcription = [NSMutableDictionary dictionary];
 			transcription[@"model"] = self.modelName;
-			transcription[@"language"] = self.language;
+			if (self.language != nil && NFKRemoteTranscriptionReadsLanguages(self.modelName, self.endpointURL)) {
+				transcription[@"languages"] = @[ self.language ];
+			} else {
+				transcription[@"language"] = self.language;
+			}
 			session[@"type"] = @"transcription";
 			session[@"audio"] = @{ @"input": @{ @"format": pcmIn, @"transcription": transcription } };
 			message = @{ @"type": @"session.update", @"session": session };

@@ -28,13 +28,14 @@ NS_ASSUME_NONNULL_BEGIN
 				flux-2-max, flux-2-flex, flux-2-klein-9b, flux-kontext-pro, flux-pro-1.1-ultra,
 				flux-pro-1.0-fill, flux-3.1-video, flux-3-video, and the tools under flux-tools/
 				(erase-v1, outpainting-v1, deblur-v1, vto-v2, video-edit-v1, video-upscale-v1). The
-				contract keys map onto each family's fields:
+				contract keys map onto each family's fields, and a model the backend does not know takes
+				those of flux-3.1-image, or of flux-3.1-video where its name contains video:
 
 				- NFKInputPrompt → prompt
 				- NFKInputImage, then NFKInputImages → images[] on the FLUX.3 image models;
-				  input_image, input_image_2, … on FLUX.2 and Kontext; image on fill and the image
-				  tools (input_image on outpainting); start_frame, then references[] on the video
-				  models
+				  input_image, input_image_2, … on FLUX.2 and Kontext; image on fill, expand, and the
+				  image tools (input_image on outpainting); image_prompt on FLUX 1.1 and flux-dev;
+				  start_frame, then references[] on the video models; keyframes on flux-3-video
 				- NFKInputMask → mask
 				- NFKInputVideo → references[] on flux-3.1-video, start_video on flux-3-video, video
 				  on video-edit-v1, input_video on video-upscale-v1. A hosted video goes as its URL; a

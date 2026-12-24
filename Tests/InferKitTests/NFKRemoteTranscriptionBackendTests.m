@@ -533,6 +533,48 @@
 	XCTAssertEqualObjects(word.label, @"hi");
 }
 
+// Asking for the diarizing model's own format names it where a deployment's name does not.
+- (void)testADeploymentOfTheDiarizingModelIsReadFromTheFormatTheCallerAsksFor
+{
+	StubTranscriptionBackend *deployment = [self stubFor:NFKRemoteProvider.openAI model:@"my-deployment"];
+	deployment.stagedData = [@"{\"text\":\"A\",\"segments\":[]}" dataUsingEncoding:NSUTF8StringEncoding];
+	NSDictionary *inputs = @{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] };
+	NSMutableDictionary *parameters = [@{ NFKParameterSpeakerDiarization: @YES, @"response_format": @"diarized_json" } mutableCopy];
+	[deployment runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs parameters:parameters] error:NULL];
+	NSString *form = [self formOf:deployment.lastRequest];
+	XCTAssertTrue([form containsString:@"name=\"response_format\"\r\n\r\ndiarized_json"]);
+	XCTAssertTrue([form containsString:@"name=\"chunking_strategy\"\r\n\r\nauto"]);
+	XCTAssertFalse([form containsString:@"name=\"diarize\""]);
+
+	parameters[@"chunking_strategy"] = @"none";
+	[deployment runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs parameters:parameters] error:NULL];
+	form = [self formOf:deployment.lastRequest];
+	XCTAssertEqual([form componentsSeparatedByString:@"name=\"chunking_strategy\""].count, 2u, @"the caller's value goes out alone");
+}
+
+// On OpenAI the models since gpt-transcribe read a list of languages, and the earlier ones read one.
+- (void)testTheSpokenLanguageGoesOutAsAListToOpenAIsLaterModels
+{
+	NSDictionary *inputs = @{ NFKInputAudio: [@"RIFF" dataUsingEncoding:NSUTF8StringEncoding] };
+	NSArray<NSArray *> *cases = @[ @[ NFKRemoteProvider.openAI, @"gpt-transcribe", @YES ],
+								   @[ NFKRemoteProvider.openAI, @"a-model-added-later", @YES ],
+								   @[ NFKRemoteProvider.openAI, @"whisper-1", @NO ],
+								   @[ NFKRemoteProvider.openAI, @"gpt-4o-mini-transcribe", @NO ],
+								   @[ NFKRemoteProvider.groq, @"a-model-added-later", @NO ] ];
+	for (NSArray *entry in cases) {
+		StubTranscriptionBackend *stub = [self stubFor:entry[0] model:entry[1]];
+		stub.stagedData = [@"{\"text\":\"A\"}" dataUsingEncoding:NSUTF8StringEncoding];
+		[stub runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs parameters:@{ NFKParameterSourceLanguage: @"en" }] error:NULL];
+		NSString *form = [self formOf:stub.lastRequest];
+		XCTAssertEqual([form containsString:@"name=\"languages[]\"\r\n\r\nen"], [entry[2] boolValue], @"%@", entry[1]);
+		XCTAssertEqual([form containsString:@"name=\"language\"\r\n\r\nen"], ![entry[2] boolValue], @"%@", entry[1]);
+	}
+	StubTranscriptionBackend *several = [self stubFor:NFKRemoteProvider.openAI model:@"gpt-transcribe"];
+	NSDictionary *languages = @{ NFKParameterSourceLanguage: @[ @"en", @"fr" ] };
+	[several runInferenceForRequest:[NFKInferenceRequest requestWithInputs:inputs parameters:languages] error:NULL];
+	XCTAssertTrue([[self formOf:several.lastRequest] containsString:@"name=\"languages[]\"\r\n\r\nfr"]);
+}
+
 // A hosted clip goes by reference where the service takes one, and is fetched and uploaded where not.
 - (void)testAHostedClipGoesByReferenceOrIsFetched
 {

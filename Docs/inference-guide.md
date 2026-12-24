@@ -734,8 +734,8 @@ id<NFKInferenceBackend> backend = [NFKRemoteProvider backendForProvider:provider
 ```
 
 The contract's sampling keys reach a service under the name it reads: `NFKParameterMaxTokens` goes
-out as `max_tokens` (`max_completion_tokens` for OpenAI's reasoning models, such as `gpt-5.6-sol` and
-`gpt-5.6-luna`), `NFKParameterTopP` as `top_p`, `NFKParameterTopK` as `top_k`, and
+out as `max_tokens` (`max_completion_tokens` for OpenAI's reasoning models and on OpenAI's own
+endpoint), `NFKParameterTopP` as `top_p`, `NFKParameterTopK` as `top_k`, and
 `NFKParameterStopSequences` as `stop` (`stop_sequences` on Anthropic). `NFKParameterRepetitionPenalty`
 goes out as both `repetition_penalty` and `repeat_penalty`, since the servers disagree on the name and
 agree on the meaning. `NFKParameterConversationKey` goes out as `prompt_cache_key`, the name OpenAI

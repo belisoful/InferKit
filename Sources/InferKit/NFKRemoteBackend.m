@@ -18,6 +18,7 @@
 #import "NFKJobGuard.h"
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKRemoteBatchPrivate.h"
+#import "NFKRemoteModelRules.h"
 
 /*! The endpoint's spelling for each core text parameter the contract names. The core keys are
 	camelCase and an OpenAI-compatible service reads underscored names, so the key is renamed and the
@@ -50,30 +51,6 @@ static NSDictionary<NSString *, NSString *> *NFKRemoteReasoningEfforts(void)
 					 NFKReasoningEffortDeep: @"high" };
 	});
 	return efforts;
-}
-
-/*! The model-name prefixes of OpenAI's reasoning families, which refuse max_tokens on Chat
-	Completions and read the limit as max_completion_tokens. A prefix rather than a substring, so a
-	router's namespaced name (openai/gpt-5.6-sol) keeps the spelling the router reads. */
-static NSArray<NSString *> *NFKRemoteCompletionTokenModelPrefixes(void)
-{
-	return @[ @"gpt-5", @"gpt-6", @"o1", @"o3", @"o4" ];
-}
-
-/*! The sampling fields OpenAI's reasoning families refuse unless the reasoning effort is none. */
-static NSArray<NSString *> *NFKRemoteReasoningRefusedSamplingFields(void)
-{
-	return @[ @"temperature", @"top_p", @"logprobs", @"top_logprobs" ];
-}
-
-/*! Whether the model's chat route refuses stop sequences: xAI's reasoning models (Grok 4 onward and
-	Grok 3 mini, except the variants named non-reasoning) and Meta's Muse models. */
-static BOOL NFKRemoteModelRefusesStopSequences(NSString * _Nullable model)
-{
-	if ([model containsString:@"non-reasoning"]) {
-		return NO;
-	}
-	return [model hasPrefix:@"grok-4"] || [model hasPrefix:@"grok-3-mini"] || [model hasPrefix:@"muse-"];
 }
 
 NSString * const NFKRemoteBackendPromptKey	= @"prompt";
@@ -112,6 +89,10 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 }
 @end
 
+@interface NFKRemoteBackend ()
+@property (nonatomic, strong, readonly) NFKRemoteFieldRefusals *fieldRefusals;
+@end
+
 @implementation NFKRemoteBackend
 
 @synthesize endpointURL = _endpointURL;
@@ -131,6 +112,8 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	self = [super init];
 	if (self != nil) {
 		_timeout = 60.0;
+		_fieldRefusals = [[NFKRemoteFieldRefusals alloc] initWithFields:
+			[NFKRemoteSamplingFields() arrayByAddingObjectsFromArray:@[ @"max_tokens", @"stop" ]]];
 	}
 	return self;
 }
@@ -186,35 +169,48 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 - (nullable NFKInferenceResult *)runInferenceForRequest:(NFKInferenceRequest *)request
 													error:(NSError * _Nullable *)outError
 {
-	NSError *error = nil;
-	NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:NO error:&error];
-	if (urlRequest == nil) {
-		[self propagateError:error to:outError];
-		return nil;
-	}
+	while (YES) {
+		NSError *error = nil;
+		NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:NO error:&error];
+		if (urlRequest == nil) {
+			[self propagateError:error to:outError];
+			return nil;
+		}
 
-	NSHTTPURLResponse *response = nil;
-	NSData *responseData = [self sendRequest:urlRequest response:&response error:&error];
-	if (responseData == nil) {
-		[self propagateError:error to:outError];
-		return nil;
+		NSHTTPURLResponse *response = nil;
+		NSData *responseData = [self sendRequest:urlRequest response:&response error:&error];
+		if (responseData == nil) {
+			[self propagateError:error to:outError];
+			return nil;
+		}
+		NSError *statusError = [NFKRemoteTransport errorForResponse:response data:responseData];
+		if (statusError == nil) {
+			return [self resultFromResponseData:responseData request:request error:outError];
+		}
+		if (![self.fieldRefusals recordFailure:statusError ofRequest:urlRequest]) {
+			[self propagateError:statusError to:outError];
+			return nil;
+		}
 	}
-	NSError *statusError = [NFKRemoteTransport errorForResponse:response data:responseData];
-	if (statusError != nil) {
-		[self propagateError:statusError to:outError];
-		return nil;
-	}
-	return [self resultFromResponseData:responseData request:request error:outError];
 }
 
 - (NFKInferenceJob *)submitInferenceJobForRequest:(NFKInferenceRequest *)request
 {
 	NFKInferenceJob *job = [[NFKInferenceJob alloc] init];
+	[self streamRequest:request intoJob:job attempts:[[NFKRemoteStreamAttempts alloc] init]];
+	return job;
+}
+
+/*! Streams request into job. A stream refused for a field the backend can leave out starts again without it,
+	as the next of attempts. */
+- (void)streamRequest:(NFKInferenceRequest *)request intoJob:(NFKInferenceJob *)job attempts:(NFKRemoteStreamAttempts *)attempts
+{
+	NSUInteger attempt = [attempts beginAttempt];
 	NSError *error = nil;
 	NSMutableURLRequest *urlRequest = [self urlRequestForRequest:request streaming:YES error:&error];
 	if (urlRequest == nil) {
 		[job finishWithError:error];
-		return job;
+		return;
 	}
 	[job reportProgress:-1.0];
 
@@ -258,6 +254,10 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 			}
 			state.finished = YES;
 			NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
+			if ([self.fieldRefusals recordFailure:failure ofRequest:urlRequest]) {
+				[self streamRequest:request intoJob:job attempts:attempts];
+				return;
+			}
 			if (failure != nil) {
 				[job finishWithError:failure];
 				return;
@@ -266,8 +266,7 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 			[self finishJob:job fromStreamState:state expectsStructured:expectsStructured audioFormat:audioFormat];
 		});
 	}];
-	job.cancellationHandler = cancel;
-	return job;
+	[attempts setCancellation:cancel ofAttempt:attempt forJob:job];
 }
 
 #pragma mark Request
@@ -305,7 +304,9 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 
 - (NSArray<NSString *> *)wireNamesForKey:(NSString *)key among:(NSDictionary<NSString *, NSArray<NSString *> *> *)wireNames
 {
-	if ([key isEqualToString:NFKParameterMaxTokens] && self.isOpenAIReasoningModel) {
+	// OpenAI deprecates max_tokens for every chat model, and its reasoning models refuse it.
+	if ([key isEqualToString:NFKParameterMaxTokens]
+		&& (NFKRemoteModelIsOpenAIReasoning(self.modelName) || NFKRemoteEndpointIsOpenAI(self.endpointURL))) {
 		return @[ @"max_completion_tokens" ];
 	}
 	return wireNames[key];
@@ -415,33 +416,25 @@ NSString * const NFKRemoteBackendRawKey		= @"raw";
 	return body;
 }
 
-/*! Removes what the named model answers with a 400. OpenAI's reasoning families take no sampling
-	unless the effort is none, and their default effort is not none. xAI's reasoning models take no
-	stop sequences, which the backend applies to the reply itself instead. */
+/*! Removes what the model answers with a 400: by its name, and by what the endpoint already refused under
+	it. The backend applies refused stop sequences to the reply itself. */
 - (void)removeFieldsTheModelRefusesFromBody:(NSMutableDictionary<NSString *, id> *)body
 {
-	if (self.isOpenAIReasoningModel && ![body[@"reasoning_effort"] isEqual:@"none"]) {
-		[body removeObjectsForKeys:NFKRemoteReasoningRefusedSamplingFields()];
+	NSString *effort = [body[@"reasoning_effort"] isKindOfClass:NSString.class] ? body[@"reasoning_effort"] : nil;
+	if (!NFKRemoteModelTakesSampling(self.modelName, effort)) {
+		[body removeObjectsForKeys:NFKRemoteSamplingFields()];
 	}
 	if (NFKRemoteModelRefusesStopSequences(self.modelName)) {
 		[body removeObjectForKey:@"stop"];
 	}
-}
-
-- (BOOL)isOpenAIReasoningModel
-{
-	for (NSString *prefix in NFKRemoteCompletionTokenModelPrefixes()) {
-		if ([self.modelName hasPrefix:prefix]) {
-			return YES;
-		}
-	}
-	return NO;
+	[self.fieldRefusals removeRefusedFieldsFrom:body endpointURL:self.endpointURL];
 }
 
 /*! The stop sequences the backend applies to the reply, for a model that refuses them on the wire. */
 - (nullable NSArray<NSString *> *)clientStopsForRequest:(NFKInferenceRequest *)request
 {
-	if (!NFKRemoteModelRefusesStopSequences(self.modelName)) {
+	if (!NFKRemoteModelRefusesStopSequences(self.modelName)
+		&& ![self.fieldRefusals refusesStopSequencesForModel:self.modelName endpointURL:self.endpointURL]) {
 		return nil;
 	}
 	id stops = request.parameters[NFKParameterStopSequences] ?: request.parameters[@"stop"];

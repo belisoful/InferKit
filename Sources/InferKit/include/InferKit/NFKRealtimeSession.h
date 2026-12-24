@@ -304,7 +304,8 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 /*! The voice a spoken reply uses. */
 @property (nonatomic, copy, nullable) NSString *voice;
 
-/*! The language: the spoken language a transcription expects, or the language a translation speaks. */
+/*! The language: the spoken language a transcription expects, or the language a translation speaks.
+	OpenAI's gpt-live-transcribe and later models read it as the one entry of languages. */
 @property (nonatomic, copy, nullable) NSString *language;
 
 /*! Function tools a conversation may call, in the contract's {name, description, parameters} shape.

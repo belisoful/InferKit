@@ -74,6 +74,25 @@ typedef NS_ENUM(NSInteger, NFKRemoteChatDialect) {
 				written in the endpoint's spelling keeps the value the caller wrote. The result exposes the assistant text under
 				NFKRemoteBackendTextKey and the parsed body under NFKRemoteBackendRawKey.
 
+				Some models refuse fields others take, and the backend shapes the request for the
+				model name:
+
+				- An OpenAI reasoning model (gpt-5 and later, the o-series) and every model on OpenAI's
+				  own endpoint read the limit as max_completion_tokens.
+				- An OpenAI reasoning model takes temperature, top_p, logprobs, and top_logprobs only
+				  without reasoning, so they are left out at any other effort. GPT-5.1, GPT-5.2, and
+				  GPT-5.4 do not reason by default and keep them.
+				- GPT-6 and later, Meta's Muse models, and the Grok models that reason refuse stop
+				  sequences, so the backend applies them to the reply.
+
+				A name that hides the model, such as a deployment's own, takes the plain shape. Where the
+				service answers HTTP 400 with OpenAI's error object, a code of unsupported_parameter (or
+				unsupported_value for a sampling field), and one of these fields as its param, the
+				backend sends the request again without the field, or with max_completion_tokens for
+				max_tokens. This instance then leaves the field out of later requests to that endpoint
+				and model name, a sampling field at that effort only. Any other refusal fails the run, and
+				a batch item is not sent again.
+
 				chatDialect names how the service spells its media parts. A dialect that reads a
 				whole video sends NFKInputVideo as one part unless the request names
 				NFKParameterVideoFrameCount, which asks for sampled frames. A request whose

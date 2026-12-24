@@ -358,16 +358,57 @@ from their release notes, the 5.6 migration guide, and the prefix-check and stru
 - `speed: "fast"` can return an error, the `output-300k-2026-03-24` batch beta has no effect, and
   `computer_20251124` returns 400 on Bedrock too. The backend passes these through as body fields.
 
-**OpenAI
-reasoning families (2026-09-22):** `NFKRemoteBackend` spells the limit `max_completion_tokens` when
-`modelName` has the prefix `gpt-5`, `gpt-6`, `o1`, `o3`, or `o4`, because those refuse `max_tokens` on
-Chat Completions. The match is a prefix, so a router's `openai/gpt-…` keeps `max_tokens`. GPT-5.6 Sol
-(`gpt-5.6-sol`) and Luna (`gpt-5.6-luna`, the low-cost tier; Terra sits between them) serve Chat
-Completions with `reasoning_effort` `none` / `low` / `medium` (default) / `high` / `xhigh` / `max`, which
-pass through. OpenAI's latest-model guide says to remove `temperature`, `top_p`, and `top_logprobs`
-(and `logprobs` on Chat Completions) whenever the effort is not `none`, and the families default to
-`medium`, so `removeFieldsTheModelRefusesFromBody:` drops all four for the same prefixes unless the body's
-`reasoning_effort` is `none`.
+**OpenAI reasoning families (2026-12-24).** The rules live in `NFKRemoteModelRules`, which the chat and
+Responses backends share.
+- `NFKRemoteModelIsOpenAIReasoning` matches `gpt-5` and later and the o-series by pattern, with an optional
+  `ft:`, so a release needs no row. `gpt-oss-*`, `gpt-35-turbo` (the usual Azure name of GPT-3.5), and a
+  router's `openai/gpt-…` do not match. These models refuse `max_tokens` on Chat Completions, which
+  becomes `max_completion_tokens`.
+- OpenAI deprecates `max_tokens` for every chat model, so its own host (`api.openai.com` and the regional
+  hosts) always gets `max_completion_tokens`. That covers `chat-latest` and `gpt-rosalind-research`.
+- `temperature`, `top_p`, `logprobs`, and `top_logprobs` go out only at the effort `none`. The default effort
+  is `none` on `gpt-5.1`, `gpt-5.2`, `gpt-5.4`, `gpt-5.4-mini`, and `gpt-5.4-nano`, a closed set, and `medium`
+  on GPT-5.5 and later. The `-pro` and codex models have no `none`.
+- The Chat Completions reference says to omit `stop` "for models that do not support stop sequences,
+  including `gpt-6.3-astra` and `gpt-6-luna`". The backend applies stops to the reply for GPT-6 and later.
+  Whether GPT-5.x refuses `stop` is unconfirmed, so it is sent there and a refusal is recovered from.
+- GPT-5.6 Sol (`gpt-5.6-sol`) and Luna (`gpt-5.6-luna`, the low-cost tier; Terra sits between them) take
+  `reasoning_effort` `none` / `low` / `medium` / `high` / `xhigh` / `max`, which pass through.
+
+**A name that hides the model (2026-12-24).** An Azure `model` is the deployment's name, and a gateway can
+use any other. `NFKRemoteFieldRefusals` reads the refusal.
+- The error-codes guide says to check `error.code` for the reason and `error.param` for the field on an
+  HTTP 400, and that either can be missing. The class acts on `unsupported_parameter`, and on
+  `unsupported_value` for a sampling field, when the field was in the body and is one the backend can leave
+  out: the four sampling fields, and on chat `max_tokens` and `stop`. It never reads the message text. A 400
+  that names no field stands.
+- The refusal is recorded for the endpoint, the model name, and (for sampling) the effort, for the life of
+  the backend. Each resend drops or renames one field, so the loop ends.
+- The blocking, streamed, background, and local-video paths resend. The steering socket, the token count,
+  and a batch only read the record.
+- Azure's reasoning page also lists `presence_penalty`, `frequency_penalty`, and `logit_bias` as refused.
+  They have no contract key, so a caller who writes one gets the service's error.
+- Not tried against a live service: no key was available. Whether xAI, Azure, or a gateway answers with
+  both `code` and `param` is unconfirmed, and one that does not fails the run as before.
+
+**Audit of name-dependent requests (2026-12-24).** Every backend but `NFKAnthropicBackend`, which has its
+own notes above. Each was checked for a later model, a custom name, and a prefixed or dotted spelling.
+
+| Place | Verdict |
+|---|---|
+| Chat: token limit, sampling, stops | Fixed: pattern, closed older sets, recovery from a refusal |
+| Responses: sampling | Fixed the same way; its limit is `max_output_tokens` for every model |
+| Black Forest Labs image fields | Fixed: closed older sets; a later model takes `images` or `start_frame` |
+| Transcription: diarizing model, `languages` | Fixed: read from `response_format`; closed set for `language` |
+| Realtime: OpenAI transcription `language` | Fixed: the same closed set |
+| Realtime: Gemini `transcribe` / `translate` | Fine: Google's ids are fixed and carry the word, and `extraConfiguration` overrides the setup |
+| Speech: ElevenLabs music and sound routes | Fine: fixed ids whose family prefix is stable |
+| Embeddings: Perplexity contextualized | Fine: both spellings are read |
+| Documented voices | Fine: a listing only; an unknown model answers `kNFKError_InferenceUnsupported` |
+| Gemini generateContent, Interactions, Decisions | Fine: only a `models/` prefix is added; the caller picks a level or a budget |
+| OpenCode and Perplexity routes | Fine: an unknown name goes to chat completions, and `providerWithAPIStyle:forModelName:` states another route |
+| Mistral Conversations, OpenAI Decisions, image, video, OCR, moderation, classifier, reranker, completion | Fine: the style comes from the provider or the caller, never from the name |
+| Token counter, batches, catalog, the server, the companions | Fine: no name rule of their own |
 
 **Model audit (2026-09-22).** The providers' official model pages were checked against the request
 shapes:
@@ -592,9 +633,9 @@ shapes:
       (`session.delegation.created` carries no task text), and the delegation model's default (the
       session names `gpt-6-luna` when it sends tools).
 - **xAI:** "presencePenalty, frequencyPenalty, and stop cannot be used with reasoning models"
-  (grok-4.5 / 4.6 / 4.7, the 4.20 reasoning models). `NFKRemoteModelRefusesStopSequences` covers
-  `grok-4…` and `grok-3-mini…` except names containing `non-reasoning`; the backend drops `stop` and cuts
-  the finished text at the earliest stop (the streamed partials run past it). Chat Completions is
+  (grok-4.5 / 4.6 / 4.7, the 4.20 reasoning models). `NFKRemoteModelRefusesStopSequences` covers every
+  `grok-` name but the closed set that takes stops: Grok 2, Grok 3 without `mini`, the beta and vision
+  models, and names containing `non-reasoning`. The backend drops `stop` and cuts the finished text at the earliest stop (the streamed partials run past it). Chat Completions is
   xAI's legacy endpoint. On the realtime socket `grok-voice-latest` points to `grok-voice-3.0` and
   `grok-voice-2.0` is deprecated (voice agent guide read 2026-11-18). The socket also takes
   `audio/pcmu` and `audio/pcma` at 8 kHz, `audio/opus` at 24 kHz, and a `binary` transport;
@@ -836,7 +877,10 @@ nil for a preset that does not serve the path.
 shape the way the video backend does, and their factories return nil for a preset without the path.
 - **Transcription** (`NFKRemoteTranscriptionAPIStyle`): OpenAI style for openai / groq / together /
   openrouter / vllm (`verbose_json` plus `timestamp_granularities[]`, `diarized_json` +
-  `chunking_strategy: auto` when the model name contains `diarize`, a plain `diarize` field otherwise,
+  `chunking_strategy: auto` when the model name contains `diarize` or the caller asks for
+  `diarized_json`, a plain `diarize` field otherwise; on OpenAI's host `languages[]` in place of
+  `language`, except for `whisper-*`, `gpt-4o-*`, and `gpt-realtime-whisper`, which the guide says keep the
+  one hint, though whether `gpt-transcribe` refuses `language` is unconfirmed;
   `keywords[]` for the vocabulary); Mistral (no `response_format` field at all, repeated
   `timestamp_granularities`, `diarize`, `context_bias`, segments with `speaker_id` and `score`); xAI
   `/v1/stt` (`diarize`, `keyterm`, a reply of `words[]` only, grouped into turns at a speaker change or a
@@ -2394,11 +2438,15 @@ has been made with a key.
     `bounding_boxes`, `output_format`, `webhook_url`/`webhook_secret`.
   - `flux-2-*` (`pro`, `max`, `flex`, `klein-9b`, `klein-4b`) and `flux-kontext-pro`: `input_image`,
     `input_image_2` … (8 on FLUX.2, 4 on Kontext).
-  - `flux-pro-1.0-fill` and `flux-tools/*`: `image` (`input_image` on `outpainting-v1`), `mask`;
+  - `flux-pro-1.1`, `flux-pro-1.1-ultra`, `flux-pro-1.1-ultra-finetuned`, and `flux-dev`: one
+    `image_prompt` (openapi.json, read 2026-12-24).
+  - `flux-pro-1.0-fill`, `flux-pro-1.0-expand`, and `flux-tools/*`: `image` (`input_image` on `outpainting-v1`), `mask`;
     `vto-v2` takes `person` and `garment`, which pass by name.
   - `flux-3.1-video`: `start_frame`, then `references[]` (1–8 `{type: image | video | audio, url |
     base64}`), `duration` 5–20 or `auto`, `resolution` hd | fhd | qhd | uhd, `mode`; MP4 with audio.
-    `flux-3-video` takes `start_video` for video to video, and `mode` t2v | i2v | v2v | draft_enhance.
+    `flux-3-video` takes `start_video` for video to video, one to ten `keyframes` for image to video (one
+    starts the clip, two start and end it), and `mode` t2v | i2v | v2v | draft_enhance, which the
+    caller sets. It has no `start_frame` or `references`.
   - `flux-tools/video-edit-v1` takes `video`, `flux-tools/video-upscale-v1` `input_video` (with
     `creativity` and `upscale_factor` by name). A hosted video goes as its URL; a local one as base64.
 - `GET /v1/credits` answers `{credits}`; it is not wrapped. The service lists no models, so the catalog

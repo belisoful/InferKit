@@ -26,6 +26,7 @@
 #import <InferKit/NFKRemoteFileStore.h>
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKRemoteBatchPrivate.h"
+#import "NFKRemoteModelRules.h"
 #import "NFKJobGuard.h"
 
 /*! How a request reaches the service, which decides the fields that ask for it. */
@@ -142,6 +143,10 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return NO;
 }
 
+@interface NFKRemoteResponsesBackend ()
+@property (nonatomic, strong, readonly) NFKRemoteFieldRefusals *fieldRefusals;
+@end
+
 @implementation NFKRemoteResponsesBackend
 
 @synthesize session = _session;
@@ -185,6 +190,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		_timeout = 600.0;
 		_pollInterval = 2.0;
 		_maximumVideoReadTurns = 32;
+		_fieldRefusals = [[NFKRemoteFieldRefusals alloc] initWithFields:NFKRemoteSamplingFields()];
 	}
 	return self;
 }
@@ -243,8 +249,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	NFKResponsesTurns *turns = [self turnsForRequest:request delivery:NFKResponsesDeliveryWhole error:outError];
 	NSDictionary *reply = nil;
 	do {
-		NSURLRequest *urlRequest = turns != nil ? [self urlRequestWithBody:turns.body forRequest:request error:outError] : nil;
-		reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:outError] : nil;
+		reply = turns != nil ? [self replyToBody:turns.body forRequest:request error:outError] : nil;
 		BOOL background = [self runsInBackgroundForRequest:request];
 		while (reply != nil && background && ![self replyHasEnded:reply]) {
 			reply = [self replyByPollingAfterReply:reply error:outError];
@@ -288,14 +293,33 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		});
 		return job;
 	}
-	job.cancellationHandler = [self streamURLRequest:urlRequest job:job completion:^(NFKResponsesStream *stream, NSError * _Nullable failure) {
+	[self streamURLRequest:urlRequest turns:turns intoJob:job forRequest:request attempts:[[NFKRemoteStreamAttempts alloc] init]];
+	return job;
+}
+
+/*! Streams the one response of a run that reads no clip. A stream refused for a field the backend can leave
+	out starts again without it, as the next of attempts. */
+- (void)streamURLRequest:(NSURLRequest *)urlRequest
+				   turns:(NFKResponsesTurns *)turns
+				 intoJob:(NFKInferenceJob *)job
+			  forRequest:(NFKInferenceRequest *)request
+				attempts:(NFKRemoteStreamAttempts *)attempts
+{
+	NSUInteger attempt = [attempts beginAttempt];
+	void (^cancel)(void) = [self streamURLRequest:urlRequest job:job completion:^(NFKResponsesStream *stream, NSError * _Nullable failure) {
 		NFKJobRunGuarded(job, ^{
+			BOOL again = job.status != NFKInferenceJobStatusCancelled && [self.fieldRefusals recordFailure:failure ofRequest:urlRequest];
+			NSURLRequest *retry = again ? [self urlRequestWithBody:turns.body forRequest:request error:NULL] : nil;
+			if (retry != nil) {
+				[self streamURLRequest:retry turns:turns intoJob:job forRequest:request attempts:attempts];
+				return;
+			}
 			NSError *resultError = failure;
 			NFKInferenceResult *result = failure == nil ? [self resultOfStream:stream turns:turns request:request error:&resultError] : nil;
 			[self finishJob:job result:result error:resultError];
 		});
 	}];
-	return job;
+	[attempts setCancellation:cancel ofAttempt:attempt forJob:job];
 }
 
 - (void)finishJob:(NFKInferenceJob *)job result:(nullable NFKInferenceResult *)result error:(nullable NSError *)error
@@ -350,6 +374,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 {
 	NFKResponsesStream *stream = nil;
 	NSError *error = nil;
+	BOOL again = NO;
 	do {
 		NSURLRequest *urlRequest = [self urlRequestWithBody:turns.body forRequest:request error:&error];
 		if (urlRequest == nil) {
@@ -377,7 +402,8 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 		}
 		error = failure;
 		stream = finished;
-	} while (error == nil && stream.reply != nil && [turns continueAfterReply:stream.reply]);
+		again = [self.fieldRefusals recordFailure:failure ofRequest:urlRequest];
+	} while (again || (error == nil && stream.reply != nil && [turns continueAfterReply:stream.reply]));
 	NFKInferenceResult *result = error == nil ? [self resultOfStream:stream turns:turns request:request error:&error] : nil;
 	[self finishJob:job result:result error:error];
 }
@@ -426,8 +452,7 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 									  forRequest:(NFKInferenceRequest *)request
 										   error:(NSError * _Nullable *)outError
 {
-	NSURLRequest *urlRequest = [self urlRequestWithBody:turns.body forRequest:request error:outError];
-	NSDictionary *reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:outError] : nil;
+	NSDictionary *reply = [self replyToBody:turns.body forRequest:request error:outError];
 	NSString *identifier = [reply[@"id"] isKindOfClass:NSString.class] ? reply[@"id"] : nil;
 	if (identifier != nil) {
 		job.cancellationHandler = ^{
@@ -528,12 +553,15 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	return body != nil ? [self urlRequestWithBody:body forRequest:request error:outError] : nil;
 }
 
+// Every turn's body comes through here, so a field refused on one turn stays out of the next.
 - (nullable NSMutableURLRequest *)urlRequestWithBody:(NSDictionary<NSString *, id> *)body
 										  forRequest:(NFKInferenceRequest *)request
 											   error:(NSError * _Nullable *)outError
 {
+	NSMutableDictionary<NSString *, id> *accepted = [body mutableCopy];
+	[self.fieldRefusals removeRefusedFieldsFrom:accepted endpointURL:self.endpointURL];
 	NSError *encodeError = nil;
-	NSData *payload = [NFKRemoteTransport JSONDataWithObject:body error:&encodeError];
+	NSData *payload = [NFKRemoteTransport JSONDataWithObject:accepted error:&encodeError];
 	if (payload == nil) {
 		if (outError != NULL) { *outError = encodeError; }
 		return nil;
@@ -845,21 +873,19 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	if (perplexity) {
 		[self addPerplexitySkillsOf:parameters to:body];
 	}
-	// OpenAI's reasoning families refuse sampling unless the effort is none, and their default is not.
-	BOOL reasoningFamily = NO;
-	for (NSString *prefix in @[ @"gpt-5", @"gpt-6", @"o1", @"o3", @"o4" ]) {
-		reasoningFamily = reasoningFamily || [self.modelName hasPrefix:prefix];
-	}
-	if (!reasoningFamily || [effort isEqualToString:@"none"]) {
-		body[@"temperature"] = parameters[NFKParameterTemperature];
-		body[@"top_p"] = parameters[NFKParameterTopP];
-	}
+	body[@"temperature"] = parameters[NFKParameterTemperature];
+	body[@"top_p"] = parameters[NFKParameterTopP];
 	NSSet<NSString *> *mapped = NFKResponsesMappedParameters();
 	for (NSString *key in parameters) {
 		if (![mapped containsObject:key]) {
 			body[key] = parameters[key];
 		}
 	}
+	NSDictionary *sent = [body[@"reasoning"] isKindOfClass:NSDictionary.class] ? body[@"reasoning"] : nil;
+	if (!NFKRemoteModelTakesSampling(self.modelName, [sent[@"effort"] isKindOfClass:NSString.class] ? sent[@"effort"] : nil)) {
+		[body removeObjectsForKeys:NFKRemoteSamplingFields()];
+	}
+	[self.fieldRefusals removeRefusedFieldsFrom:body endpointURL:self.endpointURL];
 }
 
 // The service's clock goes with a reasoning deadline, and its video reader with a video the input
@@ -997,6 +1023,25 @@ static BOOL NFKResponsesHasToolOfType(NSArray *tools, NSString *type)
 	}
 	[NSThread sleepForTimeInterval:self.pollInterval];
 	return [self JSONForRequest:[self getRequestForURL:[self.endpointURL URLByAppendingPathComponent:identifier]] error:outError];
+}
+
+/*! The reply to body, sent again while the service refuses a field the backend can leave out. */
+- (nullable NSDictionary *)replyToBody:(NSDictionary<NSString *, id> *)body
+							forRequest:(NFKInferenceRequest *)request
+								 error:(NSError * _Nullable *)outError
+{
+	while (YES) {
+		NSError *failure = nil;
+		NSURLRequest *urlRequest = [self urlRequestWithBody:body forRequest:request error:&failure];
+		NSDictionary *reply = urlRequest != nil ? [self JSONForRequest:urlRequest error:&failure] : nil;
+		if (reply != nil) {
+			return reply;
+		}
+		if (urlRequest == nil || ![self.fieldRefusals recordFailure:failure ofRequest:urlRequest]) {
+			if (outError != NULL) { *outError = failure; }
+			return nil;
+		}
+	}
 }
 
 - (nullable NSDictionary *)JSONForRequest:(NSURLRequest *)request error:(NSError * _Nullable *)outError
