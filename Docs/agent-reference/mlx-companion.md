@@ -582,6 +582,10 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   `NFKMLXRunScope.verify()`. `NFKMLXStagedModel.use` checks before it loads a stage and after the body returns.
 - A step under way is one evaluation and runs to its end, so a cancelled run holds the backend for at most one
   step, one stage load, or one decode.
+- The 3D backends (TripoSG, MIDI-3D, TRELLIS, Hi3DGen, Stable Fast 3D, TripoSR) submit through
+  `NFKMLXRunScope.submit(_:)`. TripoSG, MIDI-3D, TRELLIS, and Hi3DGen stop at a denoising step or a stage, and
+  TripoSG and MIDI-3D also at each chunk of field points their extraction reads. TripoSR stops between its passes.
+  Stable Fast 3D runs one reconstruction with no step to stop at, so a cancelled run ends with it.
 - A clip sampled in several windows wraps each in `NFKMLXRunScope.part(_:of:)`, so its progress rises once.
 - A new denoising loop makes the call. A loop without it runs a cancelled request to its last step while the next
   request waits.

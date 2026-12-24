@@ -13,7 +13,8 @@ import InferKit
 
 /// The job the current run belongs to, as its denoising loops and its stages read it.
 ///
-/// @discussion ``NFKMLXGenerationBackend`` runs each request inside ``running(_:_:)``. A loop calls
+/// @discussion ``NFKMLXGenerationBackend`` runs each request inside ``running(_:_:)``, and the 3D backends through
+/// ``submit(_:)``. A loop calls
 /// ``continues(after:of:)`` once it has evaluated a step and stops where that answers false, and
 /// ``NFKMLXStagedModel`` checks before a stage loads and after its body returns, so a cancelled run ends at
 /// its next step or stage. A step under way is one evaluation and runs to its end. A generator called
@@ -30,6 +31,23 @@ enum NFKMLXRunScope {
     /// Runs `body` as the work of `job`.
     static func running<T>(_ job: NFKInferenceJob, _ body: () throws -> T) rethrows -> T {
         try $current.withValue(Run(job), operation: body)
+    }
+
+    /// Starts `body` on a background task and answers its job, which finishes with the body's result or error.
+    /// A job cancelled before the task starts does not run it.
+    static func submit(_ body: @escaping @Sendable () throws -> NFKInferenceResult) -> NFKInferenceJob {
+        let job = NFKInferenceJob()
+        Task.detached(priority: .userInitiated) {
+            do {
+                job.finish(with: try running(job) {
+                    try verify()
+                    return try body()
+                })
+            } catch {
+                job.finish(withError: error as NSError)
+            }
+        }
+        return job
     }
 
     /// Runs `body` as part `index` of `count` equal parts of the current run, whose steps
@@ -79,6 +97,10 @@ enum NFKMLXRunLimits {
     private static let ranges: [String: ClosedRange<Double>] = [
         NFKParameterSteps: steps,
         NFKMLXGenerationParameterKey.keyframeSteps: steps,
+        NFKMLXTripoSGParameterKey.steps: steps,
+        NFKMLXMIDI3DParameterKey.steps: steps,
+        NFKMLXTrellisParameterKey.structureSteps: steps,
+        NFKMLXTrellisParameterKey.latentSteps: steps,
         NFKParameterFramesPerSecond: framesPerSecond,
         NFKParameterFrameCount: frames,
         NFKParameterWidth: side,

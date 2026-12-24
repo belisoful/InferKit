@@ -51,7 +51,7 @@ public struct NFKMLXTrellisSampling: Sendable, Equatable {
     func sample<Modulation>(_ noise: MLXArray, modulation: (Float) -> Modulation,
                             velocity: (MLXArray, Modulation, Bool) -> MLXArray) -> MLXArray {
         var x = noise
-        for (t, next) in timetable {
+        for (index, (t, next)) in timetable.enumerated() {
             let step = modulation(Float(1000 * t))
             var v = velocity(x, step, true)
             if guidanceInterval.contains(t) {
@@ -59,6 +59,7 @@ public struct NFKMLXTrellisSampling: Sendable, Equatable {
             }
             x = x - Float(t - next) * v
             eval(x)
+            guard NFKMLXRunScope.continues(after: index + 1, of: steps) else { break }
         }
         return x
     }
@@ -159,8 +160,10 @@ final class NFKTrellisStage<Network>: @unchecked Sendable {
         self.build = build
     }
 
-    /// Runs `body` on the network, building it first when it is not held.
+    /// Runs `body` on the network, building it first when it is not held. It throws where the current run was
+    /// cancelled (``NFKMLXRunScope``).
     func use<T>(_ body: (Network) throws -> T) throws -> T {
+        try NFKMLXRunScope.verify()
         let built: Network = try lock.withLock {
             if let network {
                 return network
@@ -175,6 +178,7 @@ final class NFKTrellisStage<Network>: @unchecked Sendable {
         if !keepsResident {
             NFKMLXGPU.clearCache()
         }
+        try NFKMLXRunScope.verify()
         return result
     }
 }
@@ -401,15 +405,20 @@ public final class NFKMLXTrellisPipeline: @unchecked Sendable {
         let keys = MLXRandom.split(key: MLXRandom.key(seed), into: 2)
         let side = configuration.structureResolution
         let structureNoise = MLXRandom.normal([1, side, side, side, configuration.structureChannels], key: keys[0])
-        let structure = try sampleStructure(noise: structureNoise, condition: condition, unconditional: unconditional,
-                                            sampling: structureSampling)
+        // The structure and the latent stage take half of the reported progress each.
+        let structure = try NFKMLXRunScope.part(0, of: 2) {
+            try sampleStructure(noise: structureNoise, condition: condition, unconditional: unconditional,
+                                sampling: structureSampling)
+        }
         let voxels = NFKMLXTrellisStructureDecoder.occupiedVoxels(try occupancy(structure)[0])
         guard voxels.dim(0) > 0 else {
             throw NFKMLXError.unsupportedConfiguration("the structure stage left no voxel occupied")
         }
         let latentNoise = MLXRandom.normal([voxels.dim(0), configuration.latentChannels], key: keys[1])
-        let latent = denormalized(try sampleLatent(noise: latentNoise, voxels: voxels, condition: condition,
-                                                   unconditional: unconditional, sampling: latentSampling))
+        let latent = denormalized(try NFKMLXRunScope.part(1, of: 2) {
+            try sampleLatent(noise: latentNoise, voxels: voxels, condition: condition, unconditional: unconditional,
+                             sampling: latentSampling)
+        })
         eval(latent)
         return try decode(latent: latent, voxels: voxels, outputs: outputs)
     }

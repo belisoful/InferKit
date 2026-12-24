@@ -141,15 +141,7 @@ public final class NFKMLXStableFast3DBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     static func options(from request: NFKInferenceRequest) throws -> NFKMLXStableFast3DOptions {

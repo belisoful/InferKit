@@ -242,6 +242,7 @@ public final class NFKMLXMIDI3DPipeline: @unchecked Sendable {
             for index in 0 ..< latents.dim(0) {
                 let cache = vae.cache(latents[index ..< index + 1])
                 let extracted = try NFKMIDI3DSurface.extract(octreeDepth: octreeDepth, previous: previous) { points in
+                    try NFKMLXRunScope.verify()
                     let logits = vae.logits(points.reshaped([1, -1, 3]), cache: cache)[0]
                     eval(logits)
                     return logits

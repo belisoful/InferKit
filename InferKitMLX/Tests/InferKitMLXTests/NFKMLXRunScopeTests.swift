@@ -150,6 +150,83 @@ final class NFKMLXRunScopeTests: XCTestCase {
         XCTAssertTrue(NFKMLXRunScope.continues(after: 1, of: 1))
     }
 
+    // MARK: 3D models
+
+    func testTheMeshSamplersStopAtTheStepThatIsCancelled() throws {
+        try requireMLXRuntime()
+        let noise = MLXArray.zeros([1, 2, 4])
+        func calls(_ sample: (@escaping () -> Void) -> Void) -> Int {
+            let job = NFKInferenceJob()
+            job.progressHandler = { $0.cancel() }
+            var count = 0
+            NFKMLXRunScope.running(job) { sample { count += 1 } }
+            XCTAssertEqual(job.status, .cancelled)
+            return count
+        }
+        var triposg = NFKMLXTripoSGSampling()
+        triposg.steps = 5
+        triposg.guidance = 0
+        XCTAssertEqual(calls { called in _ = triposg.sample(noise, velocity: { x, _ in called(); return x }) }, 1)
+        var trellis = NFKMLXTrellisSampling()
+        trellis.steps = 5
+        trellis.guidanceInterval = 2 ... 3
+        XCTAssertEqual(calls { called in _ = trellis.sample(noise, modulation: { $0 }) { x, _, _ in called(); return x } }, 1)
+    }
+
+    func testATrellisStageIsNotLoadedForACancelledRun() throws {
+        let loads = Record<Bool>()
+        let stage = NFKTrellisStage<Int>(keepsResident: true) { loads.append(true); return 1 }
+        let job = NFKInferenceJob()
+        job.cancel()
+        try NFKMLXRunScope.running(job) {
+            XCTAssertThrowsError(try stage.use { $0 }) { XCTAssertTrue($0 is CancellationError) }
+        }
+        XCTAssertTrue(loads.values.isEmpty)
+        XCTAssertEqual(try stage.use { $0 }, 1, "the next run loads it")
+    }
+
+    func testASubmittedBodyRunsAsItsJobAndEndsItWithItsResultOrError() {
+        let result = NFKMLXRunScope.submit {
+            _ = NFKMLXRunScope.continues(after: 1, of: 2)
+            return NFKInferenceResult(outputs: [NFKOutputText: "done"])
+        }
+        finish(result)
+        XCTAssertEqual(result.result?.text, "done")
+        let failure = NFKMLXRunScope.submit { throw NFKMLXError.noOutput }
+        finish(failure)
+        XCTAssertEqual(failure.status, .failed)
+
+        let started = DispatchSemaphore(value: 0), cancelled = DispatchSemaphore(value: 0)
+        let left = expectation(description: "the body leaves"), seen = Record<Bool>()
+        let job = NFKMLXRunScope.submit {
+            defer { left.fulfill() }
+            started.signal()
+            cancelled.wait()
+            seen.append(NFKMLXRunScope.isCancelled)
+            try NFKMLXRunScope.verify()
+            return NFKInferenceResult(outputs: [:])
+        }
+        started.wait()
+        job.cancel()
+        cancelled.signal()
+        wait(for: [left], timeout: 10)
+        XCTAssertEqual(seen.values, [true])
+        XCTAssertEqual(job.status, .cancelled)
+        XCTAssertNil(job.result)
+    }
+
+    func testTheMeshStepCountsAreHeldToTheRange() {
+        let keys: Set<String> = [NFKMLXTripoSGParameterKey.steps, NFKMLXMIDI3DParameterKey.steps,
+                                 NFKMLXTrellisParameterKey.structureSteps, NFKMLXTrellisParameterKey.latentSteps]
+        for key in keys {
+            for value in [0, 1001, Int.max] {
+                let request = NFKInferenceRequest(inputs: [:], parameters: [key: value])
+                XCTAssertThrowsError(try NFKMLXRunLimits.verify(request, reading: keys), "\(key) = \(value)")
+            }
+            XCTAssertNoThrow(try NFKMLXRunLimits.verify(NFKInferenceRequest(inputs: [:], parameters: [key: 25]), reading: keys))
+        }
+    }
+
     // MARK: A video model
 
     private func wan() throws -> NFKMLXWanVideoGenerator {

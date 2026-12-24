@@ -514,6 +514,8 @@ Runtime:
 
 - Cancelling a diffusion job, image or video, ends its run at the denoising step or the stage it is in. It ran
   every remaining step before, and the next request waited behind it.
+- A cancelled TripoSG, MIDI-3D, TRELLIS, or Hi3DGen job ends at its denoising step or stage, and reports each
+  step. Their step counts are refused outside 1 to 1000, where a count below 1 ran as 1 before.
 - Every diffusion backend reports progress after each denoising step.
 - A step count below 1 or above 1000, a frame rate outside 1 to 1000, and any number that is not finite fail
   with `kNFKError_InferenceUnsupported` before the run starts. A negative step count and a frame rate of 0

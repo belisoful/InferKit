@@ -999,6 +999,7 @@ public struct NFKMLXTripoSGSampling: Sendable, Equatable {
             x = x + MLXArray(sigmas[step] - sigmas[step + 1]) * guided
             eval(x)
             observe?(step, "latents_after", x)
+            guard NFKMLXRunScope.continues(after: step + 1, of: steps) else { break }
         }
         return x
     }

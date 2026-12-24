@@ -83,6 +83,7 @@ public final class NFKMLXTripoSGBackend: NSObject, NFKInferenceBackend {
 
     @objc(runInferenceForRequest:error:)
     public func runInference(for request: NFKInferenceRequest) throws -> NFKInferenceResult {
+        try NFKMLXRunLimits.verify(request, reading: supportedParameterKeys)
         guard let value = request.input(forKey: NFKInputImage) else {
             throw NFKMLXError.unsupportedInput
         }
@@ -115,6 +116,7 @@ public final class NFKMLXTripoSGBackend: NSObject, NFKInferenceBackend {
         let seed = number(NFKParameterSeed)?.uint64Value ?? 42
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: pipeline.adapterStrengths)
         let mesh = try lock.withLock { () -> NFKMesh in
+            try NFKMLXRunScope.verify()
             let condition = NFKMLXTripoSGCondition(image: try pipeline.imageCondition(rgba: image.bytes, width: image.width, height: image.height),
                                                    text: try prompt.map { try pipeline.textCondition(prompt: $0) })
             // The held adapters read the run's strengths as each step builds its graph.
@@ -130,15 +132,7 @@ public final class NFKMLXTripoSGBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 }
 

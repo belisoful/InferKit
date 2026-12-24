@@ -499,15 +499,7 @@ public final class NFKMLXTripoSRBackend: NSObject, NFKInferenceBackend {
 
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
-        let job = NFKInferenceJob()
-        Task.detached(priority: .userInitiated) {
-            do {
-                job.finish(with: try self.runInference(for: request))
-            } catch {
-                job.finish(withError: error as NSError)
-            }
-        }
-        return job
+        NFKMLXRunScope.submit { try self.runInference(for: request) }
     }
 
     static func options(from request: NFKInferenceRequest) -> NFKMLXTripoSROptions {
@@ -532,6 +524,7 @@ extension NFKMLXTripoSRNet {
         let conditioning = NFKMLXTripoSR.resizeAntialiased(prepared, side: configuration.imageSize)
         let sceneCode = self(conditioning.reshaped([1] + conditioning.shape))[0]
         eval(sceneCode)
+        try NFKMLXRunScope.verify()
         return try mesh(sceneCode: sceneCode, options: options)
     }
 
@@ -540,6 +533,7 @@ extension NFKMLXTripoSRNet {
     func mesh(sceneCode: MLXArray, options: NFKMLXTripoSROptions) throws -> NFKMesh {
         let resolution = options.resolution
         let density = densityGrid(sceneCode: sceneCode, resolution: resolution)
+        try NFKMLXRunScope.verify()
         let surface = NFKMarchingCubes.surface(of: density, resolution: resolution, threshold: options.threshold)
         let radius = configuration.radius
         var positions = surface.vertices

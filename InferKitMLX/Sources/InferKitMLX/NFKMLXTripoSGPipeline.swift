@@ -463,6 +463,7 @@ public final class NFKMLXTripoSGPipeline: @unchecked Sendable {
             let cache = vae.cache(latents)
             return try NFKTripoSGSurface.extract(method: extraction.method(octreeDepth: octreeDepth),
                                                  bounds: NFKTripoSGSurface.defaultBounds, chunk: NFKTripoSGSurface.defaultChunk) { points in
+                try NFKMLXRunScope.verify()
                 let logits = vae.logits(points.reshaped([1, -1, 3]), cache: cache)[0]
                 eval(logits)
                 return logits
