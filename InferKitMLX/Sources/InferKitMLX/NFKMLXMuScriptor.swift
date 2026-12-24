@@ -547,14 +547,7 @@ public final class NFKMLXMuScriptorBackend: NSObject, NFKInferenceBackend {
     }
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let value = request.input(forKey: NFKInputAudio) else { throw NFKMLXError.unsupportedInput }
-        var clip: (samples: [Float], sampleRate: Int)?
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            clip = NFKMLXWaveFile.read(data)
-        } else if let data = value as? Data {
-            clip = NFKMLXWaveFile.read(data)
-        }
-        guard let clip else { throw NFKMLXError.unsupportedInput }
+        let clip = try NFKMLXAudioInput.mono(from: request)
 
         let configuration = holder.net.configuration
         let instrument = try Self.classIndex(request, NFKMLXMuScriptorParameterKey.instrumentGroup,

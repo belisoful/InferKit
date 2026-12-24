@@ -191,28 +191,23 @@ extension NFKMLXGemmaLanguage {
                                                            NFKParameterVideoFrameCount])
         .union(NFKMLXLoopedDepth.parameterKeys)
 
-    /// The samples an `NFKAudioAsset` or raw WAV bytes carry, resampled to 16 kHz, the rate the audio
-    /// tower is trained at.
-    static func waveform(_ request: NFKInferenceRequest) -> [Float]? {
-        request.input(forKey: NFKInputAudio).flatMap(waveform(of:))
+    /// The clip under `NFKInputAudio`, its channels averaged and resampled to 16 kHz, the rate the audio
+    /// tower is trained at, or nil where the request carries none.
+    static func waveform(_ request: NFKInferenceRequest) throws -> [Float]? {
+        try request.input(forKey: NFKInputAudio).map(waveform(of:))
     }
 
-    /// The samples of an `NFKAudioAsset` or WAV bytes at 16 kHz.
-    static func waveform(of value: Any) -> [Float]? {
-        var clip: (samples: [Float], sampleRate: Int)?
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            clip = NFKMLXWaveFile.read(data)
-        } else if let data = value as? Data {
-            clip = NFKMLXWaveFile.read(data)
-        }
-        return clip.map { NFKMLXAudioRate.matched($0.samples, from: $0.sampleRate, to: 16_000) }
+    /// The clip an audio value carries, its channels averaged, at 16 kHz.
+    static func waveform(of value: Any) throws -> [Float] {
+        let clip = try NFKMLXAudioInput.clip(of: value)
+        return NFKMLXAudioRate.matched(clip.mono, from: clip.sampleRate, to: 16_000)
     }
 
     /// The multimodal model behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` or `NFKInputMessages`, a `CGImage` or texture under
-    /// `NFKInputImage` and more under `NFKInputImages`, and an `NFKAudioAsset` or WAV bytes under
-    /// `NFKInputAudio`; an image or a clip needs a release that carries the matching tower. It returns the
+    /// `NFKInputImage` and more under `NFKInputImages`, and an `NFKAudioAsset`, an encoded file's bytes, or an
+    /// `AVAudioPCMBuffer` under `NFKInputAudio`; an image or a clip needs a release that carries the matching tower. It returns the
     /// reply under `NFKOutputText`, the thinking it showed under `NFKOutputReasoning`, and the token counts
     /// under `NFKOutputUsage`. Parameters:
     /// `NFKParameterTemperature` (0, greedy), `NFKParameterMaxTokens` (unset, the room the context leaves),
@@ -561,10 +556,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
 
         let budget = NFKMLXGenerationBackend.number(request, NFKMLXGenerationParameterKey.imageTokenBudget)?.intValue
         let images = try NFKMLXVisionPrompt.images(of: request).map { try model.preparedImage($0, softTokenBudget: budget) }
-        let waveform = NFKMLXGemmaLanguage.waveform(request)
-        if request.input(forKey: NFKInputAudio) != nil, waveform == nil {
-            throw NFKMLXError.unsupportedInput
-        }
+        let waveform = try NFKMLXGemmaLanguage.waveform(request)
         let audio = try waveform.map { try model.preparedAudio($0) }
         let video = try clip.map { try model.preparedVideo($0) }
         let text = try model.promptText(request, imageTokens: images.map(\.count), audioTokens: audio?.soft.dim(0),

@@ -36,16 +36,10 @@ extension NFKMLXWanDancerGenerator {
         NFKMLXGenerationParameterKey.flowShift, NFKMLXGenerationParameterKey.keyframeSteps,
     ]
 
-    /// Mono samples and their rate from an audio input (an `NFKAudioAsset`, WAV `Data`, or an `AVAudioPCMBuffer`),
-    /// the channels averaged as `librosa.load` averages them.
+    /// Mono samples and their rate from an audio input, the channels averaged as `librosa.load` averages them.
     static func music(_ value: Any?) throws -> (samples: [Float], sampleRate: Int) {
-        let (samples, rate, channels) = try NFKMLXGenerationBackend.audio(
-            value, missing: "a Wan-Dancer request needs music under NFKInputAudio")
-        guard channels > 1 else { return (samples, rate) }
-        let mono = (0 ..< samples.count / channels).map { frame in
-            (0 ..< channels).reduce(Float(0)) { $0 + samples[frame * channels + $1] } / Float(channels)
-        }
-        return (mono, rate)
+        let clip = try NFKMLXGenerationBackend.audio(value, missing: "a Wan-Dancer request needs music under NFKInputAudio")
+        return (clip.mono, clip.sampleRate)
     }
 
     static func picture(_ image: Any) throws -> NFKMLXWanDancerPicture {

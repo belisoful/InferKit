@@ -55,18 +55,26 @@ struct NFKMLXAudioClip: Equatable {
 ///
 /// - No value under the key → `kNFKError_InferenceMissingInput`.
 /// - A value of another type → `kNFKError_InferenceUnsupported`, naming the type.
-/// - A file, data, or buffer that yields no samples → ``unreadableInputCode``, naming what was read. A
-///   file that cannot be opened carries the URL under `NSURLErrorKey` and the read's error under
+/// - A file, data, or buffer that yields no samples → `kNFKError_InferenceUnreadableInput`, naming what was
+///   read. A file that cannot be opened carries the URL under `NSURLErrorKey` and the read's error under
 ///   `NSUnderlyingErrorKey`.
 enum NFKMLXAudioInput {
 
-    /// The code of a file, data, or buffer that yields no samples.
-    static let unreadableInputCode = 9
+    /// The clip under `key` with its channels averaged, and its rate.
+    static func mono(from request: NFKInferenceRequest, key: String = NFKInputAudio) throws -> (samples: [Float], sampleRate: Int) {
+        let clip = try clip(from: request, key: key)
+        return (clip.mono, clip.sampleRate)
+    }
+
+    /// The error of a request that carries no audio where a backend needs it, described by `reason`.
+    static func missingInput(_ reason: String) -> NSError {
+        failure(.error_InferenceMissingInput, reason)
+    }
 
     /// The clip under `key`.
     static func clip(from request: NFKInferenceRequest, key: String = NFKInputAudio) throws -> NFKMLXAudioClip {
         guard let value = request.input(forKey: key) else {
-            throw failure(.error_InferenceMissingInput, "no audio is set under \(name(key))")
+            throw missingInput("no audio is set under \(name(key))")
         }
         return try clip(of: value, key: key)
     }
@@ -207,15 +215,11 @@ enum NFKMLXAudioInput {
     // MARK: Errors
 
     private static func unreadable(_ reason: String, userInfo: [String: Any] = [:]) -> NSError {
-        failure(code: unreadableInputCode, reason, userInfo: userInfo)
+        failure(.error_InferenceUnreadableInput, reason, userInfo: userInfo)
     }
 
-    private static func failure(_ code: NFKInferenceError, _ reason: String) -> NSError {
-        failure(code: code.rawValue, reason, userInfo: [:])
-    }
-
-    private static func failure(code: Int, _ reason: String, userInfo: [String: Any]) -> NSError {
-        NSError(domain: NFKInferenceErrorDomain, code: code,
+    private static func failure(_ code: NFKInferenceError, _ reason: String, userInfo: [String: Any] = [:]) -> NSError {
+        NSError(domain: NFKInferenceErrorDomain, code: code.rawValue,
                 userInfo: userInfo.merging([NSLocalizedDescriptionKey: reason]) { $1 })
     }
 
@@ -228,12 +232,17 @@ enum NFKMLXAudioInput {
         }
     }
 
-    /// The value's class as a caller names it. A class cluster's private subclass reads as its public
-    /// class, and a bridged Swift value as the class it bridges to.
+    /// The value's type as a caller names it: a Foundation class cluster by its public class, where the
+    /// runtime type is a private subclass.
     private static func typeName(_ value: Any) -> String {
-        if let object = value as? NSObject {
-            return "an instance of \(NSStringFromClass(object.classForCoder))"
+        switch value {
+        case is NSString: return "an NSString"
+        case is NSNumber: return "an NSNumber"
+        case is NSURL: return "an NSURL"
+        case is NSData: return "NSData"
+        case is NSArray: return "an NSArray"
+        case is NSDictionary: return "an NSDictionary"
+        default: return "a value of type \(String(describing: type(of: value)))"
         }
-        return "a value of type \(String(describing: type(of: value)))"
     }
 }

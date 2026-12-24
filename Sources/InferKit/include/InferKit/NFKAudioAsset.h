@@ -19,9 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 				sample rate, and channel count are optional metadata a producer fills when known (0
 				when not). A consumer opens fileURL with AVFoundation to decode or play it.
 
-				Audio mirrors NFKVideoAsset: a file-based value type. A backend that works with
-				in-memory samples uses NSData (PCM) or an AVAudioPCMBuffer under the audio key
-				instead, the same way an image input is a CVPixelBuffer or a texture.
+				Audio mirrors NFKVideoAsset: a file-based value type. Samples held in memory travel
+				under the audio key as an AVAudioPCMBuffer, which states their rate and channel
+				count, the same way an image input is a CVPixelBuffer or a texture.
 */
 @interface NFKAudioAsset : NSObject <NSCopying>
 

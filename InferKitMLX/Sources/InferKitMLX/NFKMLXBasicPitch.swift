@@ -833,9 +833,7 @@ public final class NFKMLXBasicPitchBackend: NSObject, NFKInferenceBackend {
     }
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
-            throw NFKMLXError.unsupportedInput
-        }
+        let (samples, sampleRate) = try NFKMLXAudioInput.mono(from: request)
         let sequence = holder.net.transcribe(samples, sampleRate: sampleRate,
                                              options: Self.options(from: request))
         return NFKInferenceResult(outputs: [NFKOutputMIDI: sequence])
@@ -859,15 +857,6 @@ public final class NFKMLXBasicPitchBackend: NSObject, NFKInferenceBackend {
         if let value = number(NFKMLXTranscriptionParameterKey.tempo) { options.tempoBPM = value.doubleValue }
         if let value = number(NFKMLXTranscriptionParameterKey.program) { options.program = value.intValue }
         return options
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 }
 

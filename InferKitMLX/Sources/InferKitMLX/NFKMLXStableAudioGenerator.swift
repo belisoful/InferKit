@@ -513,8 +513,8 @@ extension NFKMLXStableAudioGenerator {
     /// The generator behind the InferKit contract.
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, and
-    /// `NFKInputAudio` (a 16-bit PCM WAV `NFKAudioAsset` or `Data` at the model's sample rate, the clip to
-    /// start from), and returns a stereo 44.1 kHz `NFKAudioAsset` under `NFKOutputAudio`. Parameters:
+    /// `NFKInputAudio` (an `NFKAudioAsset`, an encoded file's `Data`, or an `AVAudioPCMBuffer` at the model's
+    /// sample rate, the clip to start from), and returns a stereo 44.1 kHz `NFKAudioAsset` under `NFKOutputAudio`. Parameters:
     /// `NFKParameterDurationSeconds` (10, from 0.5 seconds, the clip ending within ``maximumDuration``), the start
     /// under `NFKMLXStableAudioParameterKey.startSeconds` (0), `NFKParameterSeed` (0), `NFKParameterSteps` and
     /// `NFKParameterGuidanceScale` (the generator's ``steps`` and ``guidance``). A request's steps and
@@ -565,14 +565,7 @@ extension NFKMLXStableAudioGenerator {
     /// The waveform under `NFKInputAudio`, `[samples, channels]`, or nil where the request carries none. A
     /// clip at another sample rate is refused, as the reference refuses it.
     static func initialAudio(_ request: NFKInferenceRequest, sampleRate: Int) throws -> MLXArray? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        let data: Data?
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL {
-            data = try Data(contentsOf: url)
-        } else {
-            data = value as? Data
-        }
-        guard let data, let file = NFKMLXWaveFile.readChannels(data) else { throw NFKMLXError.unsupportedInput }
+        guard let file = try NFKMLXAudioInput.optionalClip(from: request) else { return nil }
         guard file.sampleRate == sampleRate else {
             throw NFKMLXError.unsupportedConfiguration("the initial audio is at \(file.sampleRate) Hz; the model reads \(sampleRate) Hz")
         }

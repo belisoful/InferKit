@@ -494,7 +494,7 @@ public final class NFKMLXGTCRNBackend: NSObject, NFKInferenceBackend {
     }
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, fileRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let (samples, fileRate) = try NFKMLXAudioInput.mono(from: request)
         let config = holder.config
         // The reference refuses a clip that is not at 16 kHz; the backend resamples to it.
         let matched = NFKMLXAudioRate.matched(samples, from: fileRate, to: config.sampleRate)
@@ -575,15 +575,6 @@ public final class NFKMLXGTCRNBackend: NSObject, NFKInferenceBackend {
             * state.stft.window.reshaped([1, 1, config.fftSize])
         state.carry.evaluate([windowed])
         return state.overlapAdd(windowed[0].asArray(Float.self))
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 }
 

@@ -672,6 +672,40 @@
 	XCTAssertEqualObjects(error.userInfo[NFKErrorContextLimitKey], @1024);
 }
 
+- (void)testAnInputThatCannotBeReadIsRefusedWithItsCode
+{
+	NFKAnthropicRouteBackend *backend = [[NFKAnthropicRouteBackend alloc] init];
+	NSURL *clip = [NSURL fileURLWithPath:@"/tmp/absent.wav"];
+	backend.reply = ^NFKInferenceResult *(NFKInferenceRequest *request, NSError **error) {
+		*error = [NSError errorWithDomain:NFKInferenceErrorDomain code:kNFKError_InferenceUnreadableInput
+								 userInfo:@{ NSLocalizedDescriptionKey: @"the file under NFKInputAudio cannot be read: /tmp/absent.wav",
+											 NSURLErrorKey: clip,
+											 NSUnderlyingErrorKey: [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil] }];
+		return nil;
+	};
+	NFKInferenceServer *server = [self startedServerHosting:@{ @"served": backend }];
+	NSDictionary *chat = @{ @"model": @"served", @"messages": @[ @{ @"role": @"user", @"content": @"Hear this." } ] };
+
+	NSInteger status = 0;
+	NSDictionary *reply = [self JSONIn:[self send:@"POST" path:@"/v1/chat/completions" body:chat headers:nil server:server status:&status]];
+	XCTAssertEqual(status, 400, @"%@", reply);
+	XCTAssertEqualObjects(reply[@"error"][@"code"], @"unreadable_input");
+	XCTAssertEqualObjects(reply[@"error"][@"type"], @"invalid_request_error");
+	XCTAssertEqualObjects(reply[@"error"][@"inferkit_user_info"], @{}, @"a URL and an underlying error stay on the host");
+
+	reply = [self JSONIn:[self send:@"POST" path:@"/v1/responses" body:@{ @"model": @"served", @"input": @"Hear this." }
+						   headers:nil server:server status:&status]];
+	XCTAssertEqual(status, 400, @"%@", reply);
+	XCTAssertEqualObjects(reply[@"error"][@"code"], @"unreadable_input");
+
+	NFKRemoteBackend *client = [NFKRemoteBackend backendWithEndpointURL:
+		[NSURL URLWithString:[NSString stringWithFormat:@"http://localhost:%u/v1/chat/completions", (unsigned)server.listeningPort]]];
+	client.modelName = @"served";
+	NSError *error = nil;
+	XCTAssertNil([client runInferenceForRequest:[NFKInferenceRequest requestWithInputs:@{ NFKInputPrompt: @"Hear this." }] error:&error]);
+	XCTAssertEqual(error.code, kNFKError_InferenceUnreadableInput, @"a client reads the served code: %@", error);
+}
+
 - (void)testErrorsTakeAnthropicsShapeAndStatus
 {
 	NFKAnthropicRouteBackend *backend = [[NFKAnthropicRouteBackend alloc] init];

@@ -427,7 +427,7 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
     }
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let (samples, sampleRate) = try NFKMLXAudioInput.mono(from: request)
         let config = holder.config
         let enhanced = Self.enhanceClip(samples, sampleRate: sampleRate, net: holder.net, config: config)
         eval(enhanced)
@@ -471,15 +471,6 @@ public final class NFKMLXMPSENetBackend: NSObject, NFKInferenceBackend {
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         return NFKMLXRunScope.submit { try self.runInference(for: request) }
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 }
 

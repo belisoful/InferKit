@@ -526,8 +526,8 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         let channels = net.configuration.audioChannels
-        guard let file = Self.audio(from: request),
-              let mix = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(file.samples, channels: file.channels),
+        let file = try NFKMLXAudioInput.clip(from: request)
+        guard let mix = NFKMLXWaveFile.converted(NFKMLXWaveFile.planar(file.samples, channels: file.channels),
                                                  to: channels) else {
             throw NFKMLXError.unsupportedInput
         }
@@ -558,15 +558,6 @@ public final class NFKMLXDemucsBackend: NSObject, NFKInferenceBackend {
         NFKMLXDemucsTrack.separate(channels, sources: net.configuration.stems, segment: net.configuration.segmentSamples,
                                    validLength: { net.validLength($0) }, shifts: shifts,
                                    forward: { net.estimateStems($0) })
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.readChannels(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
-        return nil
     }
 }
 

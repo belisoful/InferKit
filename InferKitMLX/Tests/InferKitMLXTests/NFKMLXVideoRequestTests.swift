@@ -52,6 +52,16 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         }
     }
 
+    private func assertRefusesAudio<T>(_ expression: @autoclosure () throws -> T, code: NFKInferenceError,
+                                       mentioning text: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try expression(), file: file, line: line) { error in
+            let error = error as NSError
+            XCTAssertEqual(error.domain, NFKInferenceErrorDomain, file: file, line: line)
+            XCTAssertEqual(error.code, code.rawValue, error.localizedDescription, file: file, line: line)
+            XCTAssertTrue(error.localizedDescription.contains(text), error.localizedDescription, file: file, line: line)
+        }
+    }
+
     private func option(_ name: String, _ key: String) throws -> NFKModelOption? {
         let entry = try XCTUnwrap(NFKMLXCatalogVideo.entries.first { $0.identifier == name }, name)
         return try entry.descriptor().option(withKey: key)
@@ -443,10 +453,13 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         try Data("ID3 not a wave file".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         for unreadable in [NFKAudioAsset(fileURL: url) as Any, Data([1, 2, 3])] {
-            assertRefuses(try NFKMLXWanS2VGenerator.speechSamples(unreadable), mentioning: "unreadable")
-            assertRefuses(try NFKMLXWanDancerGenerator.music(unreadable), mentioning: "WAV")
+            assertRefusesAudio(try NFKMLXWanS2VGenerator.speechSamples(unreadable), code: .error_InferenceUnreadableInput,
+                               mentioning: "not an audio file")
+            assertRefusesAudio(try NFKMLXWanDancerGenerator.music(unreadable), code: .error_InferenceUnreadableInput,
+                               mentioning: "NFKInputAudio")
         }
-        assertRefuses(try NFKMLXWanDancerGenerator.music(nil), mentioning: "needs music")
+        assertRefusesAudio(try NFKMLXWanDancerGenerator.music(nil), code: .error_InferenceMissingInput, mentioning: "needs music")
+        assertRefusesAudio(try NFKMLXWanDancerGenerator.music("clip.wav"), code: .error_InferenceUnsupported, mentioning: "NSString")
     }
 
     func testACatalogRowStatesTheLeastStepsAndTheFramesItsModelTakes() throws {
@@ -542,8 +555,8 @@ final class NFKMLXVideoRequestTests: XCTestCase {
         try requireMLXRuntime()
         let speech = try NFKMLXWanS2VGenerator.speechSamples(try pcmBuffer(seconds: 0.5, sampleRate: 8000, channels: 2))
         XCTAssertEqual(speech.count, 8000)
-        assertRefuses(try NFKMLXWanS2VGenerator.speechSamples(nil, model: "SkyReels V3 avatar"),
-                      mentioning: "SkyReels V3 avatar request")
+        assertRefusesAudio(try NFKMLXWanS2VGenerator.speechSamples(nil, model: "SkyReels V3 avatar"),
+                           code: .error_InferenceMissingInput, mentioning: "SkyReels V3 avatar request")
     }
 
     func testADrivenClipCarriesItsAudioCutToTheClip() throws {

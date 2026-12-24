@@ -3705,7 +3705,7 @@ imported shapes and the probe pins the behavior.
 Errors carry `inferkit_domain`, `inferkit_code`, and `inferkit_user_info` beside the OpenAI `message`,
 `type`, and `code`. The transport takes an `NFKInferenceErrorDomain` code from that body over its
 status reading, and the native client rebuilds the whole `NSError`. Status mapping: not ready 503,
-missing input, unsupported, and refused 400, rate limited 429 (with `Retry-After` from
+missing input, unsupported, unreadable input, and refused 400, rate limited 429 (with `Retry-After` from
 `NFKRemoteErrorRetryAfterKey`), upstream unreachable 502, other failures 500, unknown model 404,
 missing or unknown key 401 with `WWW-Authenticate: Bearer`, a held key without the route's scope 403
 (`NFKInferenceServerErrorInsufficientScope`) with `WWW-Authenticate: Bearer error="insufficient_scope"`

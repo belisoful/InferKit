@@ -896,9 +896,7 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
         let rate = holder.net.configuration.sampleRate
-        guard let clips = Self.audio(from: request), !clips.isEmpty else {
-            throw NFKMLXError.unsupportedInput
-        }
+        let clips = try Self.clips(from: request)
 
         var stems: [[Float]]
         if clips.count == holder.net.configuration.instruments {
@@ -910,7 +908,7 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
                 return NFKMLXAudioRate.matched(mono[0], from: clip.sampleRate, to: rate)
             }
         } else if clips.count == 1, let separator = holder.separator {
-            stems = try Self.separate(clips[0], with: separator, to: rate,
+            stems = try Self.separate((clips[0].samples, clips[0].sampleRate, clips[0].channels), with: separator, to: rate,
                                       shifts: Self.mixtureShifts(request, rate: rate, draw: shiftDraw))
         } else {
             throw NFKMLXError.unsupportedInput
@@ -973,17 +971,12 @@ public final class NFKMLXAllInOneBackend: NSObject, NFKInferenceBackend {
         NFKMLXDemucsShifts(count: NFKMLXDemucsShifts.count(request), sampleRate: rate, scope: .wholeTrack, draw: draw)
     }
 
-    private static func audio(from request: NFKInferenceRequest) -> [(samples: [Float], sampleRate: Int, channels: Int)]? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        func read(_ item: Any) -> (samples: [Float], sampleRate: Int, channels: Int)? {
-            if let asset = item as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-                return NFKMLXWaveFile.readChannels(data)
-            }
-            if let data = item as? Data { return NFKMLXWaveFile.readChannels(data) }
-            return nil
+    /// The mixture under `NFKInputAudio`, or the stems of the array there, in order.
+    private static func clips(from request: NFKInferenceRequest) throws -> [NFKMLXAudioClip] {
+        guard let stems = request.input(forKey: NFKInputAudio) as? [Any] else {
+            return [try NFKMLXAudioInput.clip(from: request)]
         }
-        if let list = value as? [Any] { return list.compactMap(read) }
-        return read(value).map { [$0] }
+        return try stems.map { try NFKMLXAudioInput.clip(of: $0) }
     }
 }
 

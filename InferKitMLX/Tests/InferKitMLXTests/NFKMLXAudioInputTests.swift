@@ -106,7 +106,7 @@ final class NFKMLXAudioInputTests: XCTestCase {
 
     private let missing = NFKInferenceError.error_InferenceMissingInput.rawValue
     private let unsupported = NFKInferenceError.error_InferenceUnsupported.rawValue
-    private let unreadable = NFKMLXAudioInput.unreadableInputCode
+    private let unreadable = NFKInferenceError.error_InferenceUnreadableInput.rawValue
 
     // MARK: Files and encoded data
 
@@ -308,7 +308,7 @@ final class NFKMLXAudioInputTests: XCTestCase {
                     code: unsupported, naming: "array of clips")
         let mixed: [Any] = [clip, "clip.wav"]
         assertFails(try NFKMLXAudioInput.clips(from: NFKInferenceRequest(inputs: [NFKInputAudio: clip, NFKInputAudios: mixed])),
-                    code: unsupported, naming: "NFKInputAudios holds an instance of NSString")
+                    code: unsupported, naming: "NFKInputAudios holds an NSString")
         let broken: [Any] = [Data(repeating: 1, count: 64)]
         assertFails(try NFKMLXAudioInput.clips(from: NFKInferenceRequest(inputs: [NFKInputAudios: broken])),
                     code: unreadable, naming: "NFKInputAudios")

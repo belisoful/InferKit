@@ -129,7 +129,7 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
         let language = (request.prompt?.isEmpty == false) ? request.prompt! : "en"
         let limit = Self.tokenLimit(for: request)
         try NFKMLXContextRoom.requireLimit(limit, source: identifier)
-        guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let (samples, rate) = try NFKMLXAudioInput.mono(from: request)
         var matched = NFKMLXAudioRate.matched(samples, from: rate, to: 16000)
         if matched.count < windowSamples { matched += [Float](repeating: 0, count: windowSamples - matched.count) }
         else if matched.count > windowSamples { matched = Array(matched[0 ..< windowSamples]) }
@@ -166,15 +166,6 @@ public final class NFKMLXVoxtralBackend: NSObject, NFKInferenceBackend {
                                                limit: limit, stop: stop, onToken: onToken) {
             NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes)
         }
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 
     // MARK: Conversation caches

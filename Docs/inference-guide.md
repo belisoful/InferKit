@@ -87,7 +87,8 @@ a type mismatch rather than crashing.
 A failure is an `NSError` in `NFKInferenceErrorDomain`, and the code says what to do about it:
 `kNFKError_InferenceNotReady` (wait, the engine is loading or unavailable),
 `kNFKError_InferenceMissingInput` (a key is absent), `kNFKError_InferenceUnsupported` (the engine
-cannot take this request as written), `kNFKError_InferenceRefused` (the engine declined the content,
+cannot take this request as written), `kNFKError_InferenceUnreadableInput` (an input is present and
+cannot be read: a missing or damaged file, data in no format the engine decodes, or an empty clip), `kNFKError_InferenceRefused` (the engine declined the content,
 so retrying gives the same answer), `kNFKError_InferenceRateLimited` (back off and try later),
 `kNFKError_InferenceContextExceeded` (the prompt fills the model's context or the run's window, with the
 prompt's tokens under `NFKErrorPromptTokenCountKey` and the limit under `NFKErrorContextLimitKey`: shorten
@@ -1399,8 +1400,9 @@ tool of another through `NFKBackendTool`.
 
 ## Speech in, text out
 
-Transcription follows the same contract with `NFKInputAudio` (an `NFKAudioAsset`) in and
-`NFKOutputText` out. Two engines serve it: `NFKRemoteTranscriptionBackend` for a hosted Whisper
+Transcription follows the same contract with `NFKInputAudio` in and `NFKOutputText` out. The audio is
+an `NFKAudioAsset` or `NSData` holding an encoded file; the InferKitMLX backends also take an
+`AVAudioPCMBuffer` of samples that have no file. Two engines serve it: `NFKRemoteTranscriptionBackend` for a hosted Whisper
 endpoint, and `NFKMLXWhisperBackend` for Whisper on device, every released size at an exact token
 match against the reference decoder, with `emitsTimestamps` adding per-segment times under
 `NFKOutputSegments`. `NFKMLXVADBackend` (voice activity) and `NFKMLXAudioTaggerBackend` (audio

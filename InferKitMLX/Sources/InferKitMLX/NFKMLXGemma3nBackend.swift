@@ -464,17 +464,13 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
             throw NFKMLXError.unsupportedConfiguration("\(identifier) carries no vision tower")
         }
         var waveform: MLXArray?
-        let clip = NFKMLXGemma3nBackend.audio(from: request)
-        if request.input(forKey: NFKInputAudio) != nil, clip == nil {
-            throw NFKMLXError.unsupportedInput
-        }
-        if let clip {
+        if let clip = try NFKMLXAudioInput.optionalClip(from: request) {
             guard acceptsAudio else {
                 throw NFKMLXError.unsupportedConfiguration("\(identifier) carries no audio tower")
             }
             // The encoder is trained at 16 kHz; a clip arriving at another rate is resampled, which
             // preserves its duration.
-            waveform = MLXArray(NFKMLXAudioRate.matched(clip.samples, from: clip.sampleRate, to: 16_000))
+            waveform = MLXArray(NFKMLXAudioRate.matched(clip.mono, from: clip.sampleRate, to: 16_000))
         }
         if let messages = try NFKMLXMessageContent.messages(of: request) {
             return (gemma.chatTokens(messages: messages, withImage: image != nil, withAudio: waveform != nil), image, waveform)
@@ -483,18 +479,6 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
             return (gemma.promptTokens(prompt, withImage: image != nil, withAudio: waveform != nil), image, waveform)
         }
         throw NFKMLXError.unsupportedInput
-    }
-
-    /// The samples an `NFKAudioAsset` or audio file bytes carry, or nil for a request without audio and
-    /// for audio that does not decode, which ``prompt(for:)`` refuses.
-    static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL,
-           let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 
     @objc(submitInferenceJobForRequest:)

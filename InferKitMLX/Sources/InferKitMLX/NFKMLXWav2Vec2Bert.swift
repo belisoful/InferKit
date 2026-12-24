@@ -643,14 +643,7 @@ public final class NFKMLXWav2Vec2BertBackend: NSObject, NFKInferenceBackend {
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let holder = self.holder
         return NFKMLXRunScope.submit {
-            guard let value = request.input(forKey: NFKInputAudio) else { throw NFKMLXError.unsupportedInput }
-            let data: Data?
-            if let asset = value as? NFKAudioAsset, let url = asset.fileURL {
-                data = try? Data(contentsOf: url)
-            } else {
-                data = value as? Data
-            }
-            guard let data, let (samples, rate) = NFKMLXWaveFile.read(data) else { throw NFKMLXError.unsupportedInput }
+            let (samples, rate) = try NFKMLXAudioInput.mono(from: request)
             let matched = NFKMLXAudioRate.matched(samples, from: rate, to: NFKMLXWav2Vec2BertProcessor.sampleRate)
             guard matched.count >= 2 * 400 else { throw NFKMLXError.unsupportedInput }
             let (features, mask) = NFKMLXWav2Vec2BertProcessor.inputFeatures(matched)

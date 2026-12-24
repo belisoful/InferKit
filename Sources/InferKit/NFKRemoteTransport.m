@@ -734,7 +734,7 @@ NFKInferenceResult *NFKResultWithFinishReason(NFKInferenceResult *result, id val
 	NSDictionary *error = [body isKindOfClass:NSDictionary.class] && [body[@"error"] isKindOfClass:NSDictionary.class] ? body[@"error"] : nil;
 	NSNumber *code = [error[@"inferkit_code"] isKindOfClass:NSNumber.class] ? error[@"inferkit_code"] : nil;
 	if (![error[@"inferkit_domain"] isEqual:NFKInferenceErrorDomain] || code.integerValue < kNFKError_InferenceNotReady
-		|| code.integerValue > kNFKError_InferenceContextExceeded) {
+		|| code.integerValue > kNFKError_InferenceUnreadableInput) {
 		return 0;
 	}
 	return (NFKInferenceError)code.integerValue;

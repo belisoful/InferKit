@@ -1082,9 +1082,7 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
     private func runAtStrengths(_ request: NFKInferenceRequest,
                                 observer: ((_ fraction: Double, _ partial: NFKInferenceResult) -> Bool)?) throws
         -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else {
-            throw NFKMLXError.unsupportedInput
-        }
+        let (samples, sampleRate) = try NFKMLXAudioInput.mono(from: request)
         let timestamps = (request.parameter(forKey: NFKMLXGenerationParameterKey.timestamps) as? NSNumber)?.boolValue ?? emitsTimestamps
         if transcribesWholeRecording {
             var language: Int?
@@ -1173,17 +1171,6 @@ public final class NFKMLXWhisperBackend: NSObject, NFKInferenceBackend {
     private func transcript(_ tokens: [Int]) -> String {
         guard let tokenizer else { return tokens.map(String.init).joined(separator: " ") }
         return tokenizer.decode(tokens.map { NSNumber(value: $0) })
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data {
-            return NFKMLXWaveFile.read(data)
-        }
-        return nil
     }
 }
 

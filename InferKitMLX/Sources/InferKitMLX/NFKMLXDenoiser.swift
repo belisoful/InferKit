@@ -77,9 +77,7 @@ public final class NFKMLXDenoiserBackend: NSObject, NFKInferenceBackend {
     }
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let (samples, fileRate) = Self.audio(from: request) else {
-            throw NFKMLXError.unsupportedInput
-        }
+        let (samples, fileRate) = try NFKMLXAudioInput.mono(from: request)
         // The released models are trained at 16 kHz, and the reference converts a clip to the model's rate.
         let sampleRate = holder.net.configuration.sampleRate
         let matched = NFKMLXAudioRate.matched(samples, from: fileRate, to: sampleRate)
@@ -99,15 +97,6 @@ public final class NFKMLXDenoiserBackend: NSObject, NFKInferenceBackend {
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         NFKMLXRunScope.submit { try self.runInference(for: request) }
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 }
 

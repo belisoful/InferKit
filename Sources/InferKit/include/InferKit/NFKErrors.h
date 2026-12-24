@@ -40,6 +40,13 @@ typedef NS_ENUM(NSInteger, NFKInferenceError) {
 		same answer; a caller shortens the prompt, as a client compacts its conversation. Introduced in
 		InferKit 0.4.0. */
 	kNFKError_InferenceContextExceeded	= 8,
+	/*! An input the request carries cannot be read: a file that is missing or cannot be opened, data in
+		no format the backend decodes, or a clip that holds no samples. The description names the input.
+		A file that cannot be opened carries its URL under NSURLErrorKey and the read's error under
+		NSUnderlyingErrorKey. A request with no value under the key is kNFKError_InferenceMissingInput,
+		and a value of a type the backend does not take is kNFKError_InferenceUnsupported. Introduced in
+		InferKit 0.4.0. */
+	kNFKError_InferenceUnreadableInput	= 9,
 };
 
 /*! The prompt's tokens (NSNumber) in a kNFKError_InferenceContextExceeded error. Introduced in InferKit 0.4.0. */

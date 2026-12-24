@@ -441,8 +441,8 @@ final class NFKPhi4MMCancelFlag: @unchecked Sendable {
 ///   `assistant` turns; a system message's `tools` string rides in the template's tool block);
 ///   a lone `NFKInputPrompt` → one user turn in the release's chat format.
 /// - `NFKInputImage`, then each of `NFKInputImages` → the pictures, in order.
-/// - `NFKInputAudio`, then each of `NFKInputAudios` → the clips (an `NFKAudioAsset` or WAV bytes), in
-///   order, each at its own sample rate.
+/// - `NFKInputAudio`, then each of `NFKInputAudios` → the clips (an `NFKAudioAsset`, an encoded file's
+///   bytes, or an `AVAudioPCMBuffer`), in order, each at its own sample rate.
 /// - Text that names `<|image_1|>`… or `<|audio_1|>`… places the media there; otherwise they open the
 ///   first user turn, pictures first.
 /// - Clips with no text and no picture → the release's transcription instruction.
@@ -670,17 +670,7 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
 
     /// `NFKInputAudio`, then each of `NFKInputAudios`, at their own rates.
     private static func audios(from request: NFKInferenceRequest) throws -> [NFKMLXPhi4MMAudioInput] {
-        var values = [Any]()
-        if let value = request.input(forKey: NFKInputAudio) { values.append(value) }
-        if let more = request.input(forKey: NFKInputAudios) as? [Any] { values += more }
-        return try values.map { value in
-            var data = value as? Data
-            if let asset = value as? NFKAudioAsset, let url = asset.fileURL { data = try Data(contentsOf: url) }
-            guard let data, let clip = NFKMLXWaveFile.read(data) else {
-                throw NFKMLXError.unsupportedConfiguration("a Phi-4-multimodal clip is an NFKAudioAsset file or WAV bytes")
-            }
-            return NFKMLXPhi4MMAudioInput(samples: clip.samples, sampleRate: clip.sampleRate)
-        }
+        try NFKMLXAudioInput.clips(from: request).map { NFKMLXPhi4MMAudioInput(samples: $0.mono, sampleRate: $0.sampleRate) }
     }
 
     // MARK: Conversation caches

@@ -256,7 +256,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of lossy-compressed music. The backend resamples it to 44.1 kHz and restores each channel in one pass over the whole clip, so memory grows with the clip's length.",
+          "help" : "A recording of lossy-compressed music. The backend resamples it to 44.1 kHz and restores each channel in one pass over the whole clip, so memory grows with the clip's length.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -577,7 +577,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -1150,7 +1150,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 22.05 kHz.",
+          "help" : "A recording of music. The backend resamples it to 22.05 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -1332,7 +1332,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording. The backend takes its mel spectrogram.",
+          "help" : "A recording. The backend takes its mel spectrogram.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -1793,7 +1793,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz. A recording of 40 seconds or more is read in chunks of 30 to 40 seconds that overlap by one second, and their transcripts are merged.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz. A recording of 40 seconds or more is read in chunks of 30 to 40 seconds that overlap by one second, and their transcripts are merged.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -3008,7 +3008,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -3837,7 +3837,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of two people speaking at once. The backend resamples it to 16 kHz.",
+          "help" : "A recording of two people speaking at once. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -5030,7 +5030,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -5424,7 +5424,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech. The backend resamples it to 48 kHz.",
+          "help" : "A recording of noisy speech. The backend resamples it to 48 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -7894,7 +7894,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 44.1 kHz.",
+          "help" : "A recording of music. The backend resamples it to 44.1 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -8021,7 +8021,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -14432,7 +14432,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -30105,7 +30105,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -31083,7 +31083,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -31502,7 +31502,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of solo piano. The backend resamples it to 16 kHz.",
+          "help" : "A recording of solo piano. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -31955,7 +31955,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 44.1 kHz.",
+          "help" : "A recording of music. The backend resamples it to 44.1 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -32082,7 +32082,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 44.1 kHz.",
+          "help" : "A recording of music. The backend resamples it to 44.1 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -32223,7 +32223,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -32354,7 +32354,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -32485,7 +32485,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -32629,7 +32629,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -32760,7 +32760,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -44703,7 +44703,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of noisy speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -45233,7 +45233,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -47435,7 +47435,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech.",
+          "help" : "A recording of noisy speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -47534,7 +47534,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of band-limited speech. The backend resamples it to 48 kHz.",
+          "help" : "A recording of band-limited speech. The backend resamples it to 48 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -47640,7 +47640,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech.",
+          "help" : "A recording of noisy speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -47737,7 +47737,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 16 kHz.",
+          "help" : "A recording of music. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -47860,7 +47860,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 16 kHz.",
+          "help" : "A recording of music. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -47979,7 +47979,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of music. The backend resamples it to 16 kHz.",
+          "help" : "A recording of music. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -49133,7 +49133,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -50726,7 +50726,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of band-limited audio at its own sample rate.",
+          "help" : "A recording of band-limited audio at its own sample rate.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -52871,7 +52871,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -70257,7 +70257,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of degraded speech. The backend resamples it to 44.1 kHz.",
+          "help" : "A recording of degraded speech. The backend resamples it to 44.1 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -83140,7 +83140,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy speech.",
+          "help" : "A recording of noisy speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -85472,7 +85472,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -87073,7 +87073,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "The speech the portrait speaks, a WAV file of at least 0.4 s at any rate; the video is as long as it.",
+          "help" : "The speech the portrait speaks, a recording of at least 0.4 s at any rate; the video is as long as it.",
           "key" : "audio",
           "required" : true,
           "title" : "Speech",
@@ -89820,7 +89820,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -89919,7 +89919,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -90018,7 +90018,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -90232,7 +90232,7 @@
           "valueType" : "text"
         },
         {
-          "help" : "A 16-bit WAV clip at 44.1 kHz the generation starts from.",
+          "help" : "A clip at 44.1 kHz the generation starts from.",
           "key" : "audio",
           "required" : false,
           "title" : "Initial audio",
@@ -92032,7 +92032,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of noisy or reverberant speech.",
+          "help" : "A recording of noisy or reverberant speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -100172,7 +100172,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording.",
+          "help" : "A recording.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -103538,7 +103538,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of degraded speech. The backend resamples it to 24 kHz.",
+          "help" : "A recording of degraded speech. The backend resamples it to 24 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -103654,7 +103654,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend reads its first 30 seconds at 16 kHz.",
+          "help" : "A recording of speech. The backend reads its first 30 seconds at 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -103845,7 +103845,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -104345,7 +104345,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "The music the dance follows, a WAV file at any rate; the video is as long as it, less 0.2 s.",
+          "help" : "The music the dance follows, a recording at any rate; the video is as long as it, less 0.2 s.",
           "key" : "audio",
           "required" : true,
           "title" : "Music",
@@ -109350,7 +109350,7 @@
           "valueType" : "image"
         },
         {
-          "help" : "The speech or song the clip follows, a WAV file at any rate; the clip is as long as it.",
+          "help" : "The speech or song the clip follows, a recording at any rate; the clip is as long as it.",
           "key" : "audio",
           "required" : true,
           "title" : "Speech",
@@ -111123,7 +111123,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -111254,7 +111254,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -111402,7 +111402,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -111546,7 +111546,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -111690,7 +111690,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -111821,7 +111821,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -111952,7 +111952,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -112082,7 +112082,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -112212,7 +112212,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech. The backend resamples it to 16 kHz.",
+          "help" : "A recording of speech. The backend resamples it to 16 kHz.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -112345,7 +112345,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -112973,7 +112973,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -113601,7 +113601,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -114229,7 +114229,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -114874,7 +114874,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -115519,7 +115519,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -116147,7 +116147,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",
@@ -116775,7 +116775,7 @@
       ],
       "inputs" : [
         {
-          "help" : "A WAV recording of speech.",
+          "help" : "A recording of speech.",
           "key" : "audio",
           "required" : true,
           "title" : "Audio",

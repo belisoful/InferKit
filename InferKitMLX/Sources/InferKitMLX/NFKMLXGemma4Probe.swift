@@ -52,16 +52,14 @@ extension NFKMLXGemma4MultimodalBackend {
         }
     }
 
-    /// Wraps a trained probe as an InferKit backend: an `NFKAudioAsset` or WAV bytes under `NFKInputAudio`
-    /// become ranked `NFKClassification`s under `NFKOutputClassifications`. Introduced in InferKit 0.4.0.
+    /// Wraps a trained probe as an InferKit backend: an `NFKAudioAsset`, an encoded file's bytes, or an
+    /// `AVAudioPCMBuffer` under `NFKInputAudio` becomes ranked `NFKClassification`s under
+    /// `NFKOutputClassifications`. Introduced in InferKit 0.4.0.
     public func audioProbeBackend(probe: NFKMLXEmbeddingProbe, labels: [String]? = nil) throws -> any NFKInferenceBackend {
         try requireWidth(of: probe)
         return NFKMLXEmbeddingProbeBackend(probe: probe, identifier: "gemma4-audio-probe", labels: labels,
                                            inputKey: NFKInputAudio) { [self] value in
-            guard let waveform = NFKMLXGemmaLanguage.waveform(of: value) else {
-                throw NFKMLXError.unsupportedInput
-            }
-            return try audioEmbedding(waveform)
+            try audioEmbedding(NFKMLXGemmaLanguage.waveform(of: value))
         }
     }
 

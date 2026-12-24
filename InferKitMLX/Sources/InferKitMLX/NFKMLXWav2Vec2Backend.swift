@@ -158,8 +158,8 @@ public final class NFKMLXWav2Vec2: NSObject {
 
 // MARK: - Backend
 
-/// The Wav2Vec2 / HuBERT inference backend. Audio under `NFKInputAudio` (an `NFKAudioAsset` or WAV
-/// `Data`, any sample rate, resampled to 16 kHz) comes back as `NFKOutputText` and timed
+/// The Wav2Vec2 / HuBERT inference backend. Audio under `NFKInputAudio` (a file, an encoded file's
+/// bytes, or a buffer, at any sample rate, resampled to 16 kHz) comes back as `NFKOutputText` and timed
 /// `NFKOutputWords` from a CTC release, and as a mean-pooled `NFKOutputEmbedding` (`[NSNumber]`, the
 /// encoder width) from every release.
 ///
@@ -220,7 +220,7 @@ public final class NFKMLXWav2Vec2Backend: NSObject, NFKInferenceBackend {
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         let holder = self.holder
         return NFKMLXRunScope.submit {
-            guard let (samples, rate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+            let (samples, rate) = try NFKMLXAudioInput.mono(from: request)
             let matched = NFKMLXAudioRate.matched(samples, from: rate, to: NFKMLXWav2Vec2Processor.sampleRate)
             try NFKMLXAudioRate.require(matched, atLeast: holder.net.configuration.minimumSamples,
                                         sampleRate: NFKMLXWav2Vec2Processor.sampleRate)
@@ -241,14 +241,5 @@ public final class NFKMLXWav2Vec2Backend: NSObject, NFKInferenceBackend {
             outputs[NFKOutputEmbedding] = pooled.asArray(Float.self).map { NSNumber(value: $0) }
             return NFKInferenceResult(outputs: outputs)
         }
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 }

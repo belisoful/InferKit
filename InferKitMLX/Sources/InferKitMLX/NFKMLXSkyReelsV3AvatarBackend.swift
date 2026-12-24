@@ -33,7 +33,7 @@ extension NFKMLXSkyReelsV3AvatarGenerator {
     ///
     /// @discussion The backend reads `NFKInputPrompt` (required), `NFKInputNegativePrompt`, the portrait under
     /// `NFKInputImage` (required, a `CGImage`, `CVPixelBuffer`, or texture), and the speech under `NFKInputAudio`
-    /// (required, an `NFKAudioAsset`, WAV `Data`, or `AVAudioPCMBuffer` at any rate, its channels averaged and resampled
+    /// (required, an `NFKAudioAsset`, an encoded file's `Data`, or an `AVAudioPCMBuffer` at any rate, its channels averaged and resampled
     /// to 16 kHz), and returns an `NFKVideoAsset` (a QuickTime movie at 25 frames a second in the temporary directory
     /// whose audio track is the speech, cut to the clip, as the reference muxes it) under `NFKOutputVideo`. Parameters: `NFKParameterSeed` (0), `NFKParameterSteps` (``steps``),
     /// `NFKParameterGuidanceScale` (``textGuidance``), ``NFKMLXGenerationParameterKey/audioGuidanceScale``

@@ -214,7 +214,7 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
 
     /// The result of `request` with `restore` as the restoration step, which takes and returns a 24 kHz clip.
     func runInference(for request: NFKInferenceRequest, restore: ([Float]) -> [Float]) throws -> NFKInferenceResult {
-        guard let (samples, sampleRate) = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let (samples, sampleRate) = try NFKMLXAudioInput.mono(from: request)
         let input = sampleRate == 24000 ? samples : NFKMLXAudioRate.matched(samples, from: sampleRate, to: 24000)
         let restored = restore(input)
         let normalizesPeak = (request.parameter(forKey: NFKMLXVoiceRestoreParameterKey.normalizesPeak) as? NSNumber)?.boolValue ?? false
@@ -246,15 +246,6 @@ public final class NFKMLXVoiceRestoreBackend: NSObject, NFKInferenceBackend {
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         return NFKMLXRunScope.submit { try self.runInference(for: request) }
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.read(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.read(data) }
-        return nil
     }
 }
 

@@ -55,8 +55,8 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     `ExtAudioFile` with a float32 client format at the file's own rate and channel count). That covers
     WAV at other widths and in floating point, RF64, AIFF, CAF, FLAC, MP3, and AAC. Core Audio scales an
     integer sample by 2^(bits − 1).
-  - Data Core Audio does not read, and a file with no samples → nil, which a backend reports as
-    `unsupportedInput`.
+  - Data Core Audio does not read, and a file with no samples → nil, which `NFKMLXAudioInput` reports as
+    `kNFKError_InferenceUnreadableInput` (see "Audio inputs: one reader").
   - The read never resamples. A backend whose model has a native rate calls `NFKMLXAudioRate.matched`
     on what it reads and writes its result at the model's rate, which the asset states.
   - `read` averages the channels, which is what a mono model takes. A model that reads channels calls
@@ -593,6 +593,37 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   (security-scoped for sandboxed apps); `+defaultCacheDirectoryURL` gives a ready `Application
   Support/InferKit/models` location, and the `NFKMLXDownload`/`NFKMLXHub` factories substitute it when a
   caller passes `nil`. The core hub stays strict (explicit `nil` cache → fails, asserted by a test).
+
+## Audio inputs: one reader
+
+- `NFKMLXAudioInput` (`NFKMLXAudioInput.swift`) reads the audio every batch backend takes under
+  `NFKInputAudio` and `NFKInputAudios`. No backend carries its own reader, and a new audio backend calls
+  the shared one: `mono(from:)` for a mono model, `clip(from:)` where the channels are kept,
+  `optionalClip(from:)` where audio is optional, `clips(from:)` for the first key followed by the array.
+- Forms:
+  - `NFKAudioAsset` → the file at its URL. The file states the rate and channel count.
+  - `Data` → an encoded file in any format `NFKMLXWaveFile.readChannels` decodes. `Data` is never bare
+    samples, which have no rate or channel count to read.
+  - `AVAudioPCMBuffer` → its samples: float32, float64, int16, or int32, interleaved or planar. Another
+    linear PCM layout converts through `AVAudioConverter`.
+- A file reads exactly as `NFKMLXWaveFile.readChannels` reads it, and `NFKMLXAudioClip.mono` is the mean
+  `NFKMLXWaveFile.read` takes, so no model's output for a file changed when the backends moved to the reader.
+- A 16-bit integer buffer divides by 32767, the 16-bit WAV reader's divisor, so a buffer of a file's
+  integers reads as the file reads. Core Audio divides by 32768. A float32 buffer that `AVAudioFile`
+  decoded from a 16-bit WAV therefore differs from the same file read here by the factor 32767/32768.
+- Failures are `NSError`s in `NFKInferenceErrorDomain`:
+  - no value under the key → `kNFKError_InferenceMissingInput`;
+  - a value of another type → `kNFKError_InferenceUnsupported`, naming the type;
+  - an asset with no file URL, a file that cannot be opened (`NSURLErrorKey`, `NSUnderlyingErrorKey`), data
+    that does not decode, or a clip with no samples → `kNFKError_InferenceUnreadableInput`.
+- `NFKMLXGenerationBackend.audio(_:missing:)` wraps the reader for the audio-driven video generators and
+  keeps each generator's own sentence for a request without audio, under the missing-input code.
+- `NFKMLXAudioInputTests` holds every form to the file of the same samples and every failure to its code,
+  without MLX. `NFKMLXDACTests.testABufferOfAFilesSamplesReconstructsAsTheFileDoes` holds a backend's
+  output for a buffer to its output for the file.
+- Outside the reader:
+  - `NFKMLXLiveAudio` reads a live stream's unit. It takes a unit with no frames and divides int16 by 32768.
+  - Chatterbox and Qwen3-TTS read `NFKInputVoiceReference` as file data, which keys their cloned-voice cache.
 
 ## Cancelling a generation run, and the numbers it refuses
 
@@ -1300,8 +1331,8 @@ whose blocks hold that state:
   the released weights to the reference's own stream-to-clip gap.
 - `NFKMLXSpeechEnhancerLiveStreamTests` holds each stream to its clip forward on random weights, with
   units of uneven length.
-- `NFKMLXLiveAudio` reads an audio unit from an `AVAudioPCMBuffer` (float32 or int16), WAV bytes, or a WAV
-  `NFKAudioAsset`. A stream refuses another rate or channel count with `kNFKError_InferenceUnsupported`
+- `NFKMLXLiveAudio` reads an audio unit from an `AVAudioPCMBuffer` (float32 or int16), an encoded file's
+  bytes, or an `NFKAudioAsset` file. A stream refuses another rate or channel count with `kNFKError_InferenceUnsupported`
   rather than resampling each unit, which would put a seam at every unit boundary.
 - Objective-C reaches both streams through `NFKInferenceOpenLiveStream` on a factory's backend
   (`MLXObjCExample.testObjectiveCOpensALiveStreamOnAStatefulModel`). A Silero VAD that a registry, hub, or

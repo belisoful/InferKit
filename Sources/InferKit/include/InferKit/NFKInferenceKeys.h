@@ -64,11 +64,14 @@ extern NSString * const NFKInputVoiceReference;
 /*! The text after the gap a fill-in-the-middle model writes into (NSString); NFKInputPrompt is the
 	text before it. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKInputSuffix;
-/*! The source audio (NFKAudioAsset, or NSData holding an encoded audio file such as a WAV). A live
-	stream's unit also takes an AVAudioPCMBuffer. */
+/*! The source audio: an NFKAudioAsset, or NSData holding an encoded audio file such as a WAV. The
+	InferKitMLX audio backends and a live stream's unit also take an AVAudioPCMBuffer, which carries
+	samples that have no file and states their rate and channel count. NSData is always an encoded
+	file. */
 extern NSString * const NFKInputAudio;
-/*! Further clips beside NFKInputAudio (NSArray of NFKAudioAsset or NSData), for a question over several
-	recordings. An audio backend attaches them in order after NFKInputAudio. Introduced in InferKit 0.4.0. */
+/*! Further clips beside NFKInputAudio (NSArray, each element in a form NFKInputAudio takes), for a
+	question over several recordings. An audio backend attaches them in order after NFKInputAudio.
+	Introduced in InferKit 0.4.0. */
 extern NSString * const NFKInputAudios;
 /*! The chat messages, an OpenAI-style array of {role, content} dictionaries (NSArray). A text
 	backend uses this when present, otherwise it wraps NFKInputPrompt as one user message. */

@@ -6,6 +6,7 @@
 //  without a Metal library for MLX (see Tools/mlx-metallib.sh).
 //
 
+import AVFoundation
 import XCTest
 import InferKit
 import MLX
@@ -110,6 +111,43 @@ final class NFKMLXDACTests: XCTestCase {
             XCTAssertLessThan(NFKMLXDemucsTests.worstDifference(decoded[index], expected), 2.0 / 32767, "channel \(index)")
         }
         XCTAssertEqual(asset.durationSeconds, Double(decoded[0].count) / Double(rate), accuracy: 1e-9)
+    }
+
+    // The backend reads a buffer of a file's samples as it reads the file: the stereo WAV, its 16-bit
+    // integers in an interleaved buffer, and its float samples in a planar buffer reconstruct alike.
+    func testABufferOfAFilesSamplesReconstructsAsTheFileDoes() throws {
+        try requireMLXRuntime()
+        let rate = NFKMLXDACConfiguration.tiny.sampleRate
+        let (wave, channels) = try NFKMLXDemucsTests.stereoWave(frames: 4096, sampleRate: rate)
+        let frames = channels[0].count
+
+        let integerFormat = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(rate),
+                                                        channels: 2, interleaved: true))
+        let integers = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: integerFormat, frameCapacity: AVAudioFrameCount(frames)))
+        integers.frameLength = AVAudioFrameCount(frames)
+        _ = wave.suffix(frames * 4).copyBytes(to: UnsafeMutableBufferPointer(start: integers.int16ChannelData![0], count: frames * 2))
+
+        let floatFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2))
+        let floats = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: floatFormat, frameCapacity: AVAudioFrameCount(frames)))
+        floats.frameLength = AVAudioFrameCount(frames)
+        for (index, channel) in channels.enumerated() {
+            floats.floatChannelData![index].update(from: channel, count: frames)
+        }
+
+        let backend = NFKMLXDACBackend(net: net(), identifier: "dac-test")
+        func reconstruction(_ audio: Any) throws -> [Float] {
+            let result = try backend.runInference(for: NFKInferenceRequest(inputs: [NFKInputAudio: audio]))
+            let asset = try XCTUnwrap(result.output(forKey: NFKOutputAudio) as? NFKAudioAsset)
+            let url = try XCTUnwrap(asset.fileURL)
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(asset.channelCount, 2)
+            return try XCTUnwrap(NFKMLXWaveFile.readChannels(try Data(contentsOf: url))).samples
+        }
+        let fromFile = try reconstruction(wave)
+        XCTAssertEqual(fromFile.count, frames * 2)
+        XCTAssertGreaterThan(fromFile.map(abs).max() ?? 0, 0, "the reconstruction is not silence")
+        XCTAssertEqual(try reconstruction(integers), fromFile, "an interleaved 16-bit buffer")
+        XCTAssertEqual(try reconstruction(floats), fromFile, "a planar float buffer")
     }
 
     static func floats(samples: Int) -> [Float] {

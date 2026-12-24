@@ -74,8 +74,9 @@ the following cells; each links to its example.
 
 Audio uses `NFKModalityAudio` and `NFKAudioAsset` (under `NFKInputAudio` / `NFKOutputAudio`), with the
 `sampleRate` / `channelCount` / `durationSeconds` parameters. `NFKAudioAsset` is a file-based value
-type like the video asset; a backend working with in-memory samples uses `NSData` PCM or an
-`AVAudioPCMBuffer` under the audio key instead.
+type like the video asset. `NSData` under the audio key is an encoded audio file. Samples held in
+memory go under the key as an `AVAudioPCMBuffer` (float32, float64, int16, or int32, interleaved or
+planar), which every InferKitMLX audio backend reads as it reads the file of the same samples.
 
 Video uses `NFKVideoAsset` under `NFKInputVideo` / `NFKOutputVideo`, with the `frameCount` /
 `framesPerSecond` / `durationSeconds` / `motionScale` parameters. InferKitMLX's `NFKMLXVideoBackend`

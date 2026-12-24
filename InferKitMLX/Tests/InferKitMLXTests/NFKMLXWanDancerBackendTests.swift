@@ -139,7 +139,9 @@ final class NFKMLXWanDancerBackendTests: XCTestCase {
         for (inputs, reason) in refused {
             XCTAssertThrowsError(try backend.runInference(for: NFKInferenceRequest(inputs: inputs)), reason) { error in
                 XCTAssertFalse(error is StageLoaded, reason)
-                XCTAssertTrue(error is NFKMLXError, "\(reason): \(error)")
+                let missingInput = (error as NSError).domain == NFKInferenceErrorDomain
+                    && (error as NSError).code == NFKInferenceError.error_InferenceMissingInput.rawValue
+                XCTAssertTrue(reason == "no music" ? missingInput : error is NFKMLXError, "\(reason): \(error)")
             }
         }
     }

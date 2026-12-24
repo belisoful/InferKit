@@ -38,9 +38,10 @@ extern NSString * const NFKModelValueTypeMask;
 extern NSString * const NFKModelValueTypeVideo;
 /*! Several clips (NSArray of NFKVideoAsset). Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeVideos;
-/*! One recording (NFKAudioAsset, or NSData PCM). Introduced in InferKit 0.4.0. */
+/*! One recording (NFKAudioAsset, NSData holding an encoded audio file, or an AVAudioPCMBuffer).
+	Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeAudio;
-/*! Several recordings (NSArray of NFKAudioAsset or NSData). Introduced in InferKit 0.4.0. */
+/*! Several recordings (NSArray of the forms one recording takes). Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeAudios;
 /*! One document for a text model to read (NSURL, NSData, or NSString). Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeDocument;

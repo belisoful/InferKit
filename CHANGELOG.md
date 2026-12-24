@@ -32,6 +32,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### An input that cannot be read has its own error code
+
+- `kNFKError_InferenceUnreadableInput` (9) reports an input that is present and cannot be read: a file that is
+  missing or cannot be opened, data in no format the backend decodes, or a clip with no samples. A file that
+  cannot be opened carries its URL under `NSURLErrorKey` and the read's error under `NSUnderlyingErrorKey`.
+- `NFKInferenceServer` answers it with 400 and the code `unreadable_input`, and a client reads the code back.
+- `NFKInputAudio` states its forms: an `NFKAudioAsset`, `NSData` holding an encoded audio file, and, for the
+  InferKitMLX backends and a live stream's unit, an `AVAudioPCMBuffer`.
+
 #### Point clouds
 
 - `NFKPointCloud` holds points, each with a position and an optional normal and sRGB color, in
@@ -571,6 +580,24 @@ Runtime:
   exists. The type needs a build against the macOS 27 SDK; the package floor stays at macOS 26.
 
 ### InferKitMLX (companion)
+
+#### Audio in memory goes to every audio backend, and each failure to read audio has its own code
+
+- Every batch audio backend takes an `AVAudioPCMBuffer` under `NFKInputAudio` and `NFKInputAudios`, beside an
+  `NFKAudioAsset` and `NSData` holding an encoded file. The buffer is float32, float64, int16, or int32,
+  interleaved or planar, at any rate and channel count; another linear PCM layout is converted. The backends
+  took a file or encoded data only.
+- A buffer of a file's samples gives the result the file gives. `NSData` is always an encoded file: samples
+  with no header have no rate or channel count, and travel in a buffer.
+- The backends read audio through one reader. Each read a file through a private copy.
+- A request with no audio fails with `kNFKError_InferenceMissingInput`, a value of another type with
+  `kNFKError_InferenceUnsupported` naming the type, and a file, data, or buffer that yields no samples with
+  `kNFKError_InferenceUnreadableInput` naming what was read. All three were `NFKMLXError.unsupportedInput`, and
+  the audio-driven video generators reported `NFKMLXError.unsupportedConfiguration`.
+- Phi-4-multimodal and All-In-One fail on a clip that cannot be read. Phi-4-multimodal reported a
+  configuration error, and All-In-One dropped an unreadable stem from the array.
+- The catalog's audio inputs read "A recording" where they read "A WAV recording": the backends decode every
+  format Core Audio reads.
 
 #### An MLX error fails the run, on every backend and on the job path
 

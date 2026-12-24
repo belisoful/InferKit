@@ -308,7 +308,7 @@ public final class NFKMLXApolloBackend: NSObject, NFKInferenceBackend {
     }
 
     private func compute(_ request: NFKInferenceRequest) throws -> NFKInferenceResult {
-        guard let file = Self.audio(from: request) else { throw NFKMLXError.unsupportedInput }
+        let file = try NFKMLXAudioInput.clip(from: request)
         let rate = holder.net.configuration.sampleRate
         // The transform reflects half a window at each end, so a clip is longer than that.
         let minimum = holder.net.configuration.window / 2 + 1
@@ -336,15 +336,6 @@ public final class NFKMLXApolloBackend: NSObject, NFKInferenceBackend {
     @objc(submitInferenceJobForRequest:)
     public func submitInferenceJob(for request: NFKInferenceRequest) -> NFKInferenceJob {
         return NFKMLXRunScope.submit { try self.runInference(for: request) }
-    }
-
-    private static func audio(from request: NFKInferenceRequest) -> (samples: [Float], sampleRate: Int, channels: Int)? {
-        guard let value = request.input(forKey: NFKInputAudio) else { return nil }
-        if let asset = value as? NFKAudioAsset, let url = asset.fileURL, let data = try? Data(contentsOf: url) {
-            return NFKMLXWaveFile.readChannels(data)
-        }
-        if let data = value as? Data { return NFKMLXWaveFile.readChannels(data) }
-        return nil
     }
 }
 

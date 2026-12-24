@@ -37,18 +37,12 @@ extension NFKMLXWanS2VGenerator {
         NFKMLXGenerationParameterKey.startsFromReference, NFKMLXGenerationParameterKey.flowShift,
     ]
 
-    /// Mono 16 kHz samples from an audio input (an `NFKAudioAsset` or WAV `Data`, or an `AVAudioPCMBuffer`), the
-    /// channels averaged and the rate resampled to 16 kHz, as `librosa.load(path, sr=16000)` loads them. `model`
-    /// names the model in the error a request without speech raises.
+    /// Mono 16 kHz samples from an audio input, the channels averaged and the rate resampled to 16 kHz, as
+    /// `librosa.load(path, sr=16000)` loads them. `model` names the model in the error a request without
+    /// speech raises.
     static func speechSamples(_ value: Any?, model: String = "Wan 2.2 S2V") throws -> [Float] {
-        let (samples, rate, channels) = try NFKMLXGenerationBackend.audio(
-            value, missing: "a \(model) request needs speech under NFKInputAudio")
-        let mono = channels > 1
-            ? (0 ..< samples.count / channels).map { frame in
-                (0 ..< channels).reduce(Float(0)) { $0 + samples[frame * channels + $1] } / Float(channels)
-            }
-            : samples
-        return NFKMLXAudioRate.matched(mono, from: rate, to: NFKMLXWav2Vec2Processor.sampleRate)
+        let clip = try NFKMLXGenerationBackend.audio(value, missing: "a \(model) request needs speech under NFKInputAudio")
+        return NFKMLXAudioRate.matched(clip.mono, from: clip.sampleRate, to: NFKMLXWav2Vec2Processor.sampleRate)
     }
 
     /// The first `count` frames of a pose video at 16 frames per second as the reference reads them
@@ -257,17 +251,13 @@ extension NFKMLXWanS2VGenerator {
 
 extension NFKMLXGenerationBackend {
 
-    /// The samples of an audio input: a WAV file's (an `NFKAudioAsset`), WAV `Data`'s, or an `AVAudioPCMBuffer`'s.
+    /// The clip of an audio input, in any form ``NFKMLXAudioInput`` reads.
     ///
-    /// - Throws: `missing` for an absent input, and an error naming the accepted forms for one that cannot be read.
-    static func audio(_ value: Any?, missing: String) throws -> (samples: [Float], sampleRate: Int, channels: Int) {
-        guard let value else { throw NFKMLXError.unsupportedConfiguration(missing) }
-        guard let audio = NFKMLXLiveAudio.samples(from: value), !audio.samples.isEmpty, audio.sampleRate > 0 else {
-            throw NFKMLXError.unsupportedConfiguration(
-                "the audio under \(NFKInputAudio) is unreadable; it is a WAV file (an NFKAudioAsset with a file URL), "
-                + "WAV data, or a float32 or int16 AVAudioPCMBuffer, and holds at least one sample")
-        }
-        return audio
+    /// - Throws: `kNFKError_InferenceMissingInput` with `missing` as its description for an absent input, and
+    ///   the reader's error for a value it does not take or cannot read.
+    static func audio(_ value: Any?, missing: String) throws -> NFKMLXAudioClip {
+        guard let value else { throw NFKMLXAudioInput.missingInput(missing) }
+        return try NFKMLXAudioInput.clip(of: value)
     }
 
     /// ``videoResult(_:framesPerSecond:identifier:)`` with `soundtrack` muxed as the movie's audio track, cut to

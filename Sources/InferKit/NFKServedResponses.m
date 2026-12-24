@@ -742,7 +742,8 @@ static NSError * _Nullable NFKServedResponsesItemTypeError(id item, NSString *pa
 	} else if ([error.domain isEqualToString:NFKInferenceErrorDomain] && error.code == kNFKError_InferenceContextExceeded) {
 		code = @"context_length_exceeded";
 	} else if ([error.domain isEqualToString:NFKInferenceErrorDomain]
-			   && (error.code == kNFKError_InferenceMissingInput || error.code == kNFKError_InferenceUnsupported || error.code == kNFKError_InferenceRefused)) {
+			   && (error.code == kNFKError_InferenceMissingInput || error.code == kNFKError_InferenceUnsupported
+				   || error.code == kNFKError_InferenceRefused || error.code == kNFKError_InferenceUnreadableInput)) {
 		code = @"invalid_prompt";
 	}
 	return @{ @"code": code, @"message": error.localizedDescription ?: @"the run failed",
