@@ -186,6 +186,14 @@ then every core engine wrote the result's position in its array.
   methods are macOS 12, iOS 15, tvOS 15 as well: `+[NFKVisionRectangleBackend supportedSymbologies]`
   and `+[NFKVisionAnimalBackend supportedIdentifiers]` answer an empty array below that floor. The
   detectors themselves clear the core's floor.
+- The text reader has failed once as a group. `testTheTextBackendReadsRenderedText`,
+  `testARecognizedLineIsBoxedInTheContractsGeometry`, and
+  `testADetectorOfOneClassReportsClassZeroForEveryDetection` all reported
+  `TextRecognition.CRImageReaderError error 1` in one run (2026-12-24, 00:57:57 to 00:58:03), with
+  E5RT `create_precompiled_compute_operation` failures, code 13, in the system log at the same
+  moment. The machine was very busy then, load above 100. The class passed three times afterward
+  from 01:37, with load around 60. No cause is established, and the machine's state is not shown to
+  be one. Three reds together in that class → rerun the class before looking for a defect in it.
 - A subject mask comes from the observation and the handler that produced it
   (`generateScaledMaskForImageForInstances:fromRequestHandler:error:`), so the run keeps the handler
   alive. Person and saliency masks carry their buffer on the observation.
