@@ -260,10 +260,10 @@ public final class NFKMLXFluxControlNetGenerator: NSObject {
                 return [embeds, pooled]
             }
             return try staging.with(pipelineStage) { pipeline in
-                let image = pipeline.generate(promptEmbeds: encoded[0], pooled: encoded[1], controlImage: controlImage,
-                                              controlnetScale: conditioningScale, controlnetMode: controlMode,
-                                              latentHeight: height / pixelsPerLatent, latentWidth: width / pixelsPerLatent, steps: steps,
-                                              guidance: guidance, seed: seed)
+                let image = try pipeline.generate(promptEmbeds: encoded[0], pooled: encoded[1], controlImage: controlImage,
+                                                  controlnetScale: conditioningScale, controlnetMode: controlMode,
+                                                  latentHeight: height / pixelsPerLatent, latentWidth: width / pixelsPerLatent, steps: steps,
+                                                  guidance: guidance, seed: seed)
                 try pipeline.verifyStream()
                 return clip(image[0].asType(.float32) / 2 + 0.5, min: 0, max: 1)
             }

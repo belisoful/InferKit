@@ -55,11 +55,11 @@ public final class NFKMLXZImagePipeline {
     /// Generates an image from a caption embedding. `latentHeight`/`latentWidth` are the LATENT grid
     /// dimensions (the VAE upsamples them by ``pixelsPerLatent``). A `negativeEmbeds` guides above a guidance of 0.
     public func generate(promptEmbeds: MLXArray, negativeEmbeds: MLXArray?, latentHeight: Int,
-                         latentWidth: Int, steps: Int = 20, guidance: Float = 4, seed: UInt64 = 0) -> MLXArray {
+                         latentWidth: Int, steps: Int = 20, guidance: Float = 4, seed: UInt64 = 0) throws -> MLXArray {
         MLXRandom.seed(seed)
         let latent = MLXRandom.normal([inChannels, 1, latentHeight, latentWidth])
-        return decode(denoise(latent, promptEmbeds: promptEmbeds, negativeEmbeds: negativeEmbeds,
-                              steps: steps, guidance: guidance))
+        return try decode(denoise(latent, promptEmbeds: promptEmbeds, negativeEmbeds: negativeEmbeds,
+                                  steps: steps, guidance: guidance))
     }
 
     /// Image-to-image (the diffusers edit path): the Flux VAE encodes `image` `[1, H, W, 3]`, a latent is
@@ -68,13 +68,13 @@ public final class NFKMLXZImagePipeline {
     /// and the added noise the next, in diffusers' order. NOTE: SigLIP-conditioned editing is a separate
     /// original-repo model not present in the diffusers Z-Image; this is diffusers' own strength-based img2img.
     public func generate(image: MLXArray, promptEmbeds: MLXArray, negativeEmbeds: MLXArray?,
-                         strength: Float = 0.6, steps: Int = 20, guidance: Float = 4, seed: UInt64 = 0) -> MLXArray {
+                         strength: Float = 0.6, steps: Int = 20, guidance: Float = 4, seed: UInt64 = 0) throws -> MLXArray {
         MLXRandom.seed(seed)
         // diffusers encodes the image at the autoencoder's type and normalizes the latent there.
         let sampled = encodedLatent(image)
         let normalized = NFKReferenceRounding.scaled(NFKReferenceRounding.shifted(sampled, by: -shiftFactor), by: scaleFactor)
         let imageLatent = normalized[0].transposed(2, 0, 1).expandedDimensions(axis: 1)
-        let scheduler = self.scheduler(steps: steps, latent: imageLatent)
+        let scheduler = try self.scheduler(steps: steps, latent: imageLatent)
         let startIndex = steps - min(Int(Float(steps) * strength), steps)
 
         let noise = MLXRandom.normal(imageLatent.shape)
@@ -94,14 +94,14 @@ public final class NFKMLXZImagePipeline {
     /// The denoising loop on its own, from `latent` `[C, 1, H, W]` (the reference's starting noise),
     /// returning the final float32 latent ``decode(_:)`` reads.
     public func denoise(_ latent: MLXArray, promptEmbeds: MLXArray, negativeEmbeds: MLXArray?,
-                        steps: Int, guidance: Float) -> MLXArray {
-        denoise(latent, from: 0, scheduler: scheduler(steps: steps, latent: latent),
-                promptEmbeds: promptEmbeds, negativeEmbeds: negativeEmbeds, guidance: guidance)
+                        steps: Int, guidance: Float) throws -> MLXArray {
+        try denoise(latent, from: 0, scheduler: scheduler(steps: steps, latent: latent),
+                    promptEmbeds: promptEmbeds, negativeEmbeds: negativeEmbeds, guidance: guidance)
     }
 
-    private func scheduler(steps: Int, latent: MLXArray) -> NFKMLXFlowMatchScheduler {
+    private func scheduler(steps: Int, latent: MLXArray) throws -> NFKMLXFlowMatchScheduler {
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: (latent.dim(2) / 2) * (latent.dim(3) / 2))
+        try scheduler.setTimesteps(steps, sequenceLength: (latent.dim(2) / 2) * (latent.dim(3) / 2))
         return scheduler
     }
 

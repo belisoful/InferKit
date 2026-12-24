@@ -466,7 +466,7 @@ public final class NFKMLXWanFunGenerator: NSObject {
                 return (prepared, references,
                         noise ?? pipeline.noise(frames: size.frames, height: size.height, width: size.width, seed: seed,
                                                 leadingFrames: references),
-                        pipeline.timesteps(steps))
+                        try pipeline.timesteps(steps))
             }
             let stepCount = steps, guidance = self.guidance
             let report: (Int, MLXArray) -> Void = { index, _ in progress?(Double(index + 1) / Double(stepCount + 1)) }

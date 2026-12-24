@@ -356,10 +356,10 @@ public final class NFKMLXZImageGenerator: NSObject {
                 prompts.map { stage.features(Self.promptIds($0, tokenizer: tokenizer)) }
             }
             return try staging.with(pipelineStage) { pipeline in
-                let image = pipeline.generate(promptEmbeds: features[0], negativeEmbeds: guides ? features[1] : nil,
-                                              latentHeight: height / pipeline.pixelsPerLatent,
-                                              latentWidth: width / pipeline.pixelsPerLatent, steps: steps,
-                                              guidance: guidance, seed: seed)
+                let image = try pipeline.generate(promptEmbeds: features[0], negativeEmbeds: guides ? features[1] : nil,
+                                                  latentHeight: height / pipeline.pixelsPerLatent,
+                                                  latentWidth: width / pipeline.pixelsPerLatent, steps: steps,
+                                                  guidance: guidance, seed: seed)
                 try pipeline.verifyStream()
                 return clip(image[0].asType(.float32) / 2 + 0.5, min: 0, max: 1)
             }

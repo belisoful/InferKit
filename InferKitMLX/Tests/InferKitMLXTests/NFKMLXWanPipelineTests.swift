@@ -45,8 +45,8 @@ final class NFKMLXWanPipelineTests: XCTestCase {
     func testThePipelineGeneratesAVideoOfTheExpectedShape() throws {
         try requireMLXRuntime()
         let text = MLXRandom.normal([6, 10])
-        let video = pipeline().generate(textEmbeds: text, negativeEmbeds: nil,
-                                        frames: 2, height: 4, width: 4, steps: 3, guidance: 1)
+        let video = try pipeline().generate(textEmbeds: text, negativeEmbeds: nil,
+                                            frames: 2, height: 4, width: 4, steps: 3, guidance: 1)
         eval(video)
         XCTAssertEqual(video.shape[0], 1)
         XCTAssertEqual(video.ndim, 5, "a [B, T, H, W, 3] clip")
@@ -58,8 +58,8 @@ final class NFKMLXWanPipelineTests: XCTestCase {
         try requireMLXRuntime()
         let text = MLXRandom.normal([6, 10])
         let negative = MLXRandom.normal([6, 10])
-        let video = pipeline().generate(textEmbeds: text, negativeEmbeds: negative,
-                                        frames: 2, height: 4, width: 4, steps: 2, guidance: 5)
+        let video = try pipeline().generate(textEmbeds: text, negativeEmbeds: negative,
+                                            frames: 2, height: 4, width: 4, steps: 2, guidance: 5)
         eval(video)
         XCTAssertEqual(video.shape[0], 1)
         XCTAssertEqual(video.shape[4], 3)
@@ -131,8 +131,8 @@ final class NFKMLXWanPipelineTests: XCTestCase {
 
         let pipeline = NFKMLXWanPipeline(transformer: net, vae: vae, latentsMean: mean, latentsStd: std,
                                          schedule: NFKMLXUniPCConfiguration(flowShift: 3))
-        let latent = pipeline.denoise(textEmbeds: features, negativeEmbeds: negativeFeatures, frames: 3, height: 8,
-                                      width: 8, steps: 4, guidance: 5, latents: try XCTUnwrap(arrays["latents"]))
+        let latent = try pipeline.denoise(textEmbeds: features, negativeEmbeds: negativeFeatures, frames: 3, height: 8,
+                                          width: 8, steps: 4, guidance: 5, latents: try XCTUnwrap(arrays["latents"]))
         let latentCosine = cosine(latent, try XCTUnwrap(arrays["final_latents"]))
         let expandedCosine = cosine(latent, try XCTUnwrap(arrays["final_latents_expanded"]))
         let video = clip(pipeline.decode(latent)[0] / 2 + 0.5, min: 0, max: 1)
@@ -360,12 +360,12 @@ final class NFKMLXWanPipelineTests: XCTestCase {
         let original = NFKMLXWanPipeline(transformer: net, vae: autoencoder,
                                          schedule: NFKMLXUniPCConfiguration(flowShift: 3, solverOrder: 2, trainTimesteps: 1000))
         let text = MLXRandom.normal([6, 10])
-        func video(_ pipeline: NFKMLXWanPipeline) -> MLXArray {
-            pipeline.generate(textEmbeds: text, negativeEmbeds: nil, frames: 2, height: 4, width: 4,
-                              steps: 2, guidance: 1, seed: 3)
+        func video(_ pipeline: NFKMLXWanPipeline) throws -> MLXArray {
+            try pipeline.generate(textEmbeds: text, negativeEmbeds: nil, frames: 2, height: 4, width: 4,
+                                  steps: 2, guidance: 1, seed: 3)
         }
-        XCTAssertEqual(abs(video(loaded) - video(original)).max().item(Float.self), 0,
-                       "the directory's pipeline is the one saved")
+        XCTAssertEqual(try abs(video(loaded) - video(original)).max().item(Float.self), 0,
+                           "the directory's pipeline is the one saved")
     }
 
     // The converting load keeps the parameters diffusers keeps float32 at a half-precision load and converts
@@ -390,8 +390,8 @@ final class NFKMLXWanPipelineTests: XCTestCase {
         }
         let pipeline = NFKMLXWanPipeline(transformer: converted, vae: NFKMLXWanVideoVAENet(.tiny21),
                                          schedule: NFKMLXUniPCConfiguration(flowShift: 3, solverOrder: 2, trainTimesteps: 1000))
-        let video = pipeline.generate(textEmbeds: MLXRandom.normal([6, 10]).asType(.bfloat16), negativeEmbeds: nil,
-                                      frames: 2, height: 4, width: 4, steps: 2, guidance: 1, seed: 3)
+        let video = try pipeline.generate(textEmbeds: MLXRandom.normal([6, 10]).asType(.bfloat16), negativeEmbeds: nil,
+                                          frames: 2, height: 4, width: 4, steps: 2, guidance: 1, seed: 3)
         XCTAssertTrue(video.asType(.float32).asArray(Float.self).allSatisfy(\.isFinite))
     }
 }

@@ -228,7 +228,7 @@ final class NFKMLXWanS2VPipeline {
                                                motionLatentFrames: motionLatentFrames)
             }
             var scheduler = NFKMLXUniPCScheduler(NFKMLXUniPCConfiguration(flowShift: 1))
-            scheduler.setOriginalTimesteps(steps, shift: shift)
+            try scheduler.setOriginalTimesteps(steps, shift: shift)
             var latents = noise(segment)
             var record = SegmentTrace()
             for (index, timestep) in scheduler.timesteps.enumerated() {

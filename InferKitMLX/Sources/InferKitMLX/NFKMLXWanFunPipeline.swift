@@ -248,9 +248,9 @@ public final class NFKMLXWanFunPipeline {
     // MARK: Sampling
 
     /// The timesteps of a schedule of `steps`.
-    func timesteps(_ steps: Int) -> [Float] {
+    func timesteps(_ steps: Int) throws -> [Float] {
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: 0)
+        try scheduler.setTimesteps(steps, sequenceLength: 0)
         return scheduler.timesteps
     }
 
@@ -271,7 +271,7 @@ public final class NFKMLXWanFunPipeline {
                  guidance: Float, indices: Range<Int>? = nil, net chosen: ((Float) -> NFKMLXWanTransformerNet)? = nil,
                  onStep: ((Int, MLXArray) -> Void)? = nil) throws -> MLXArray {
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: 0)
+        try scheduler.setTimesteps(steps, sequenceLength: 0)
         let indices = indices ?? 0 ..< steps
         var latents = latents.asType(.float32)
         if indices.lowerBound == 0, prepared.blends, let mask = prepared.latentMask {

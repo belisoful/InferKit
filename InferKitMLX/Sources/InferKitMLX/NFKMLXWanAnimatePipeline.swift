@@ -215,15 +215,15 @@ private enum NFKWanAnimateSampler {
     case dpmSolver(NFKMLXDPMSolverScheduler)
     case flowMatchEuler(NFKMLXFlowMatchScheduler)
 
-    init(_ schedule: NFKMLXWanAnimateSchedule, steps: Int) {
+    init(_ schedule: NFKMLXWanAnimateSchedule, steps: Int) throws {
         switch schedule {
         case .dpmSolver(let configuration):
             var scheduler = NFKMLXDPMSolverScheduler(configuration)
-            scheduler.setTimesteps(steps)
+            try scheduler.setTimesteps(steps)
             self = .dpmSolver(scheduler)
         case .flowMatchEuler(let configuration):
             var scheduler = NFKMLXFlowMatchScheduler(configuration)
-            scheduler.setTimesteps(steps, sequenceLength: 0)
+            try scheduler.setTimesteps(steps, sequenceLength: 0)
             self = .flowMatchEuler(scheduler)
         }
     }
@@ -415,7 +415,7 @@ public final class NFKMLXWanAnimatePipeline {
 
             var latent = noise(segment, [vae.configuration.zDim, generationCondition.dim(1), latentHeight, latentWidth])
                 .asType(.float32)
-            var scheduler = NFKWanAnimateSampler(schedule, steps: steps)
+            var scheduler = try NFKWanAnimateSampler(schedule, steps: steps)
 
             let cache = NFKMLXWanAnimateKVCache(layerCount: transformer.config.layers)
             let extracted = try transformer.extractReference(

@@ -77,13 +77,22 @@ public final class NFKMLXLTX2Pipeline {
     /// latent frames, rows, columns, and audio latent frames. The reference rounds the frame count down
     /// to one more than a multiple of the temporal compression and the size down to the spatial one; the
     /// audio covers the clip's duration at `sampleRate / hop / 4` latent frames a second.
+    ///
+    /// - Throws: `NFKMLXError.unsupportedConfiguration` for a frame count below 1, or a frame rate that is not above
+    ///   0 or leaves the audio no countable length.
     public static func grid(frames: Int, width: Int, height: Int, frameRate: Float,
-                            video: NFKMLXLTX2VideoVAEConfiguration, audio: NFKMLXLTX2AudioVAEConfiguration)
+                            video: NFKMLXLTX2VideoVAEConfiguration, audio: NFKMLXLTX2AudioVAEConfiguration) throws
         -> (frames: Int, height: Int, width: Int, audioFrames: Int) {
+        guard frames >= 1 else {
+            throw NFKMLXError.unsupportedConfiguration("a clip is at least one frame, not \(frames)")
+        }
         let latentFrames = (frames - 1) / video.temporalCompression + 1
         let perSecond = Double(audio.sampleRate) / Double(audio.melHopLength)
             / Double(NFKMLXLTX2AudioVAEConfiguration.compression)
-        let audioFrames = Int((Double(frames) / Double(frameRate) * perSecond).rounded(.toNearestOrEven))
+        let audioLength = (Double(frames) / Double(frameRate) * perSecond).rounded(.toNearestOrEven)
+        guard frameRate > 0, frameRate.isFinite, let audioFrames = Int(exactly: audioLength) else {
+            throw NFKMLXError.unsupportedConfiguration("LTX-2 cannot time \(frames) frames at \(frameRate) a second")
+        }
         return (latentFrames, height / video.spatialCompression, width / video.spatialCompression, audioFrames)
     }
 
@@ -133,9 +142,9 @@ public final class NFKMLXLTX2Pipeline {
 
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
         if let sigmas {
-            scheduler.setTimesteps(sigmas: sigmas, sequenceLength: initialVideo.dim(1))
+            try scheduler.setTimesteps(sigmas: sigmas, sequenceLength: initialVideo.dim(1))
         } else {
-            scheduler.setTimesteps(steps, sequenceLength: initialVideo.dim(1))
+            try scheduler.setTimesteps(steps, sequenceLength: initialVideo.dim(1))
         }
         let steps = scheduler.timesteps.count
         let ancestralScheduler = ancestral?.scheduler(scheduler.sigmas)

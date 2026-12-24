@@ -437,7 +437,7 @@ public final class NFKMLXSkyReelsV3ExtensionGenerator: NSObject {
                 let leading = mode == .singleShot
                 var latent = start
                 var scheduler = NFKMLXUniPCScheduler(NFKMLXUniPCConfiguration(flowShift: Float(shift)))
-                scheduler.setOriginalTimesteps(steps, shift: shift)
+                try scheduler.setOriginalTimesteps(steps, shift: shift)
                 for (index, timestep) in scheduler.timesteps.enumerated() {
                     let t = Double(timestep)
                     func predicted(_ context: MLXArray) -> MLXArray {

@@ -277,7 +277,7 @@ public final class NFKMLXLTXVideoGenerator: NSObject {
         return try staging.exclusively {
             let features = try staging.with(textStage) { stage in prompts.map { stage.encoder($0.tokens) } }
             return try staging.with(pipelineStage) { pipeline in
-                let latents = pipeline.denoise(
+                let latents = try pipeline.denoise(
                     text: features[0], textMask: prompts[0].maskArray,
                     negativeText: guides ? features[1] : nil, negativeMask: guides ? prompts[1].maskArray : nil,
                     frames: grid.0, height: grid.1, width: grid.2, steps: steps, guidance: guidance, seed: seed,

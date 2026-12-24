@@ -136,6 +136,17 @@ enum NFKMLXRunLimits {
         }
     }
 
+    /// Refuses a noise schedule no sampler can step through: an empty one, or one holding a value that is not
+    /// finite, which a flow shift out of its range leaves.
+    static func verify<Value: BinaryFloatingPoint>(schedule sigmas: [Value]) throws {
+        guard !sigmas.isEmpty else {
+            throw refusal("a noise schedule holds at least one level")
+        }
+        guard sigmas.allSatisfy(\.isFinite) else {
+            throw refusal("a noise schedule holds finite levels; check the flow shift and the ramp")
+        }
+    }
+
     private static func verify(_ value: Double, in range: ClosedRange<Double>?, named name: String) throws {
         guard value.isFinite else {
             throw refusal("\(name) takes a finite number, not \(value)")

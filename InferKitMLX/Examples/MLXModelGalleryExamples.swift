@@ -1147,8 +1147,8 @@ final class MLXModelGalleryExamples: XCTestCase {
             autoencoder: NFKMLXSDAutoencoder(configuration: vae),
             codec: NFKMLXFlux2LatentCodec(patchedChannels: 16, epsilon: 1e-4, patch: 2))
         let conditioning = MLXRandom.normal([1, 5, geometry.jointAttentionDim])
-        let image = pipeline.generate(promptEmbeds: conditioning, latentHeight: 2, latentWidth: 3,
-                                      steps: 2, seed: 1)
+        let image = try pipeline.generate(promptEmbeds: conditioning, latentHeight: 2, latentWidth: 3,
+                                          steps: 2, seed: 1)
         eval(image)
         XCTAssertEqual(image.shape[3], 3, "the pipeline decodes to RGB")
         XCTAssertEqual(NFKMLXFlux2.modelName, "flux.2-klein-4b")
@@ -1173,8 +1173,8 @@ final class MLXModelGalleryExamples: XCTestCase {
             autoencoder: NFKMLXSDAutoencoder(configuration: vae),
             codec: NFKMLXFlux2LatentCodec(patchedChannels: geometry.inChannels, epsilon: 1e-4, patch: 2))
         let conditioning = MLXRandom.normal([1, 5, geometry.jointAttentionDim])
-        let image = pipeline.generate(promptEmbeds: conditioning, latentHeight: 2, latentWidth: 3, steps: 2,
-                                      guidanceScale: 1, seed: 1)
+        let image = try pipeline.generate(promptEmbeds: conditioning, latentHeight: 2, latentWidth: 3, steps: 2,
+                                          guidanceScale: 1, seed: 1)
         eval(image)
         XCTAssertEqual(image.shape[3], 3, "the pipeline decodes to RGB")
         XCTAssertEqual(NFKMLXFlux3.modelName, "flux-3-image-klein")
@@ -1263,7 +1263,7 @@ final class MLXModelGalleryExamples: XCTestCase {
             vae: NFKMLXQwenImageVAE.makeNet(.qwenImage21Tiny))
 
         let embeddings = MLXRandom.normal([8, configuration.contextInDimensions])
-        let image = pipeline.generate(promptEmbeddings: embeddings, height: 64, width: 64, steps: 2)
+        let image = try pipeline.generate(promptEmbeddings: embeddings, height: 64, width: 64, steps: 2)
         eval(image)
         // The pipeline's latent grid is the request divided by the release's 16, and this tiny
         // autoencoder upsamples by 2 rather than the released 16, so 64 pixels in is 8 pixels out.
@@ -1288,8 +1288,8 @@ final class MLXModelGalleryExamples: XCTestCase {
         zImageAutoencoder.shiftFactor = 0.1159
         let zImage = NFKMLXZImagePipeline(transformer: NFKMLXZImageTransformerNet(.tiny),
                                           vae: NFKMLXSDAutoencoder(configuration: zImageAutoencoder))
-        let zImageResult = zImage.generate(promptEmbeds: MLXRandom.normal([6, 24]), negativeEmbeds: nil,
-                                           latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
+        let zImageResult = try zImage.generate(promptEmbeds: MLXRandom.normal([6, 24]), negativeEmbeds: nil,
+                                               latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
         eval(zImageResult)
         XCTAssertEqual(zImageResult.shape[3], 3, "Z-Image decodes to RGB")
 
@@ -1302,16 +1302,16 @@ final class MLXModelGalleryExamples: XCTestCase {
         sd3Autoencoder.shiftFactor = 0.0609
         let sd3 = NFKMLXSD3Pipeline(transformer: NFKMLXSD3TransformerNet(.tiny),
                                     vae: NFKMLXSDAutoencoder(configuration: sd3Autoencoder))
-        let sd3Result = sd3.generate(promptEmbeds: MLXRandom.normal([7, 24]), pooled: MLXRandom.normal([20]),
-                                     negativeEmbeds: nil, negativePooled: nil, latentHeight: 4, latentWidth: 4,
-                                     steps: 2, guidance: 1)
+        let sd3Result = try sd3.generate(promptEmbeds: MLXRandom.normal([7, 24]), pooled: MLXRandom.normal([20]),
+                                         negativeEmbeds: nil, negativePooled: nil, latentHeight: 4, latentWidth: 4,
+                                         steps: 2, guidance: 1)
         eval(sd3Result)
         XCTAssertEqual(sd3Result.shape[3], 3, "SD3 decodes to RGB")
 
         let sana = NFKMLXSANAPipeline(transformer: NFKMLXSANATransformerNet(.tiny),
                                       vae: NFKMLXDCAutoencoderNet(.tiny))
-        let sanaResult = sana.generate(promptEmbeds: MLXRandom.normal([6, 12]), negativeEmbeds: nil,
-                                       latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
+        let sanaResult = try sana.generate(promptEmbeds: MLXRandom.normal([6, 12]), negativeEmbeds: nil,
+                                           latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
         eval(sanaResult)
         XCTAssertEqual(sanaResult.shape[3], 3, "SANA decodes to RGB")
     }
@@ -1330,14 +1330,14 @@ final class MLXModelGalleryExamples: XCTestCase {
                 inChannels: 16, heads: 2, headDim: 8, layers: 2, crossAttentionDim: 16, captionChannels: 32)),
             vae: NFKMLXLTXVideoVAE.makeNet(NFKMLXLTXVAEConfiguration(
                 latentChannels: 16, blockOutChannels: [8, 16, 16, 16], layersPerBlock: [1, 1, 1, 1, 1])))
-        let ltxLatents = ltx.denoise(text: MLXRandom.normal([1, 6, 32]), textMask: nil, negativeText: nil,
-                                     negativeMask: nil, frames: 2, height: 2, width: 2, steps: 2)
+        let ltxLatents = try ltx.denoise(text: MLXRandom.normal([1, 6, 32]), textMask: nil, negativeText: nil,
+                                         negativeMask: nil, frames: 2, height: 2, width: 2, steps: 2)
         XCTAssertEqual(ltx.decode(ltxLatents, frames: 2, height: 2, width: 2).shape, [1, 9, 64, 64, 3],
                        "eight frames per latent frame after the first, 32 pixels per latent cell")
 
         let wan = NFKMLXWanPipeline(transformer: NFKMLXWanTransformerNet(.tiny), vae: NFKMLXWanVideoVAENet(.tiny))
-        let wanClip = wan.generate(textEmbeds: MLXRandom.normal([6, 10]), negativeEmbeds: nil,
-                                   frames: 2, height: 4, width: 4, steps: 2, guidance: 1)
+        let wanClip = try wan.generate(textEmbeds: MLXRandom.normal([6, 10]), negativeEmbeds: nil,
+                                       frames: 2, height: 4, width: 4, steps: 2, guidance: 1)
         eval(wanClip)
         XCTAssertEqual(wanClip.shape[4], 3, "a [B, T, H, W, 3] clip")
 
@@ -1660,7 +1660,7 @@ final class MLXModelGalleryExamples: XCTestCase {
         let sd3ControlNet = NFKMLXSD3ControlNetPipeline(
             transformer: NFKMLXSD3TransformerNet(.tiny), controlnet: NFKMLXSD3ControlNetNet(.tiny),
             vae: NFKMLXSDAutoencoder(configuration: sd3Autoencoder))
-        let sd3Steered = sd3ControlNet.generate(
+        let sd3Steered = try sd3ControlNet.generate(
             promptEmbeds: MLXRandom.normal([7, 24]), pooled: MLXRandom.normal([20]), negativeEmbeds: nil,
             negativePooled: nil, controlImage: MLXRandom.normal([1, 8, 8, 3]), controlnetScale: 0.8,
             latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
@@ -1678,7 +1678,7 @@ final class MLXModelGalleryExamples: XCTestCase {
         let fluxControlNet = NFKMLXFluxControlNetPipeline(
             transformer: NFKMLXFluxTransformerNet(.tiny), controlnet: NFKMLXFluxControlNetNet(.tiny),
             vae: NFKMLXSDAutoencoder(configuration: fluxAutoencoder))
-        let fluxSteered = fluxControlNet.generate(
+        let fluxSteered = try fluxControlNet.generate(
             promptEmbeds: MLXRandom.normal([5, 24]), pooled: MLXRandom.normal([10]),
             controlImage: MLXRandom.normal([1, 8, 8, 3]), controlnetScale: 0.7, latentHeight: 4,
             latentWidth: 4, steps: 2, guidance: 3.5)

@@ -66,11 +66,11 @@ public final class NFKMLXSANAPipeline {
     /// Generates an image from a caption embedding. `latentHeight`/`latentWidth` are the LATENT grid
     /// dimensions (the DC-AE upsamples them by 32×). `negativeEmbeds` enable classifier-free guidance.
     public func generate(promptEmbeds: MLXArray, negativeEmbeds: MLXArray?, latentHeight: Int,
-                         latentWidth: Int, steps: Int = 20, guidance: Float = 4.5, seed: UInt64 = 0) -> MLXArray {
+                         latentWidth: Int, steps: Int = 20, guidance: Float = 4.5, seed: UInt64 = 0) throws -> MLXArray {
         MLXRandom.seed(seed)
         var latent = MLXRandom.normal([inChannels, latentHeight, latentWidth])
         var scheduler = NFKMLXDPMSolverScheduler(.sana)
-        scheduler.setTimesteps(steps)
+        try scheduler.setTimesteps(steps)
 
         for index in 0 ..< scheduler.timesteps.count {
             let step = MLXArray([scheduler.timesteps[index]])              // flow timestep (σ · 1000)

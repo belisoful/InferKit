@@ -56,20 +56,20 @@ public final class NFKMLXSD3Pipeline {
     /// negatives guide above a guidance of 1.
     public func generate(promptEmbeds: MLXArray, pooled: MLXArray, negativeEmbeds: MLXArray?,
                          negativePooled: MLXArray?, latentHeight: Int, latentWidth: Int,
-                         steps: Int = 28, guidance: Float = 7, seed: UInt64 = 0) -> MLXArray {
+                         steps: Int = 28, guidance: Float = 7, seed: UInt64 = 0) throws -> MLXArray {
         MLXRandom.seed(seed)
         let latent = MLXRandom.normal([1, inChannels, latentHeight, latentWidth])
-        return decode(denoise(latent, promptEmbeds: promptEmbeds, pooled: pooled, negativeEmbeds: negativeEmbeds,
-                              negativePooled: negativePooled, steps: steps, guidance: guidance))
+        return try decode(denoise(latent, promptEmbeds: promptEmbeds, pooled: pooled, negativeEmbeds: negativeEmbeds,
+                                  negativePooled: negativePooled, steps: steps, guidance: guidance))
     }
 
     /// The denoising loop on its own, from `latent` `[1, C, H, W]` (the reference's starting noise),
     /// returning the final float32 latent ``decode(_:)`` reads. The reference guides only above a
     /// guidance of 1, combining `uncond + guidance·(cond − uncond)`.
     public func denoise(_ latent: MLXArray, promptEmbeds: MLXArray, pooled: MLXArray, negativeEmbeds: MLXArray?,
-                        negativePooled: MLXArray?, steps: Int, guidance: Float) -> MLXArray {
+                        negativePooled: MLXArray?, steps: Int, guidance: Float) throws -> MLXArray {
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: (latent.dim(2) / 2) * (latent.dim(3) / 2))
+        try scheduler.setTimesteps(steps, sequenceLength: (latent.dim(2) / 2) * (latent.dim(3) / 2))
         let dtype = NFKReferenceRounding.parameterType(of: holder.transformer)
         let cond = promptEmbeds.expandedDimensions(axis: 0).asType(dtype)
         let condPooled = pooled.expandedDimensions(axis: 0).asType(dtype)

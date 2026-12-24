@@ -112,10 +112,10 @@ final class MLXModelSnippetExamples: XCTestCase {
         let controlnet = NFKMLXSD3ControlNetNet(.tiny)
         let pipeline = NFKMLXSD3ControlNetPipeline(transformer: NFKMLXSD3TransformerNet(.tiny), controlnet: controlnet,
                                                    vae: NFKMLXSDAutoencoder(configuration: autoencoder))
-        let image = pipeline.generate(promptEmbeds: MLXRandom.normal([7, 24]), pooled: MLXRandom.normal([20]),
-                                      negativeEmbeds: MLXRandom.normal([7, 24]), negativePooled: MLXRandom.normal([20]),
-                                      controlImage: MLXRandom.uniform(low: -1, high: 1, [1, 8, 8, 3]),
-                                      controlnetScale: 0.7, latentHeight: 4, latentWidth: 4, steps: 2)
+        let image = try pipeline.generate(promptEmbeds: MLXRandom.normal([7, 24]), pooled: MLXRandom.normal([20]),
+                                          negativeEmbeds: MLXRandom.normal([7, 24]), negativePooled: MLXRandom.normal([20]),
+                                          controlImage: MLXRandom.uniform(low: -1, high: 1, [1, 8, 8, 3]),
+                                          controlnetScale: 0.7, latentHeight: 4, latentWidth: 4, steps: 2)
         eval(image)
         XCTAssertEqual(image.shape, [1, 8, 8, 3])
     }
@@ -136,9 +136,9 @@ final class MLXModelSnippetExamples: XCTestCase {
         let controlnet = NFKMLXFluxControlNetNet(.tiny)
         let pipeline = NFKMLXFluxControlNetPipeline(transformer: NFKMLXFluxTransformerNet(.tiny), controlnet: controlnet,
                                                     vae: NFKMLXSDAutoencoder(configuration: autoencoder))
-        let image = pipeline.generate(promptEmbeds: MLXRandom.normal([5, 24]), pooled: MLXRandom.normal([10]),
-                                      controlImage: MLXRandom.uniform(low: -1, high: 1, [1, 8, 8, 3]),
-                                      controlnetScale: 0.7, latentHeight: 4, latentWidth: 4, steps: 2)
+        let image = try pipeline.generate(promptEmbeds: MLXRandom.normal([5, 24]), pooled: MLXRandom.normal([10]),
+                                          controlImage: MLXRandom.uniform(low: -1, high: 1, [1, 8, 8, 3]),
+                                          controlnetScale: 0.7, latentHeight: 4, latentWidth: 4, steps: 2)
         eval(image)
         XCTAssertEqual(image.shape, [1, 8, 8, 3])
     }
@@ -554,8 +554,8 @@ final class MLXModelSnippetExamples: XCTestCase {
         try NFKMLXSANATransformerNet.loadWeights(into: transformer, fromDirectory: transformerDirectory)
 
         let sana = NFKMLXSANAPipeline(transformer: transformer, vae: NFKMLXDCAutoencoderNet(.tiny))
-        let image = sana.generate(promptEmbeds: MLXRandom.normal([6, 12]), negativeEmbeds: MLXRandom.normal([6, 12]),
-                                  latentHeight: 4, latentWidth: 4, steps: 2, guidance: 4.5)
+        let image = try sana.generate(promptEmbeds: MLXRandom.normal([6, 12]), negativeEmbeds: MLXRandom.normal([6, 12]),
+                                      latentHeight: 4, latentWidth: 4, steps: 2, guidance: 4.5)
         eval(image)
         XCTAssertEqual(image.shape[3], 3, "an RGB image")
     }

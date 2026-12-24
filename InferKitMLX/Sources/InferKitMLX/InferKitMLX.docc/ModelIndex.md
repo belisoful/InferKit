@@ -1186,7 +1186,7 @@ let backend = try NFKMLXSANAGenerator.backend(directoryURL: dir)
 // the generator: NFKMLXSANAGenerator.generator(directoryURL:), then image(forPrompt:…)
 // the pipeline alone (Swift only, MLXArray in and out):
 let sana = try NFKMLXSANAPipeline.pipeline(directoryURL: dir)
-let image = sana.generate(promptEmbeds: caption, negativeEmbeds: nil, latentHeight: 32, latentWidth: 32)   // caption from NFKMLXGemma2Net
+let image = try sana.generate(promptEmbeds: caption, negativeEmbeds: nil, latentHeight: 32, latentWidth: 32)   // caption from NFKMLXGemma2Net
 // LTX-Video (registered as ltx-video-0.9.0)
 let backend = try NFKMLXLTXVideoGenerator.backend(directoryURL: dir)
 let vae = try NFKMLXLTXVideoVAE.vae(configuration: .base, weightsURL: vaeURL); let t5 = try NFKMLXT5Encoder.encoder(configuration: .xxl, directory: t5Dir)

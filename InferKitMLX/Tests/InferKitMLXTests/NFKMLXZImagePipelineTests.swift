@@ -71,8 +71,8 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
     func testThePipelineGeneratesAnImageOfTheExpectedShape() throws {
         try requireMLXRuntime()
         let prompt = MLXRandom.normal([6, 24])
-        let image = pipeline().generate(promptEmbeds: prompt, negativeEmbeds: nil,
-                                        latentHeight: 4, latentWidth: 4, steps: 3, guidance: 1)
+        let image = try pipeline().generate(promptEmbeds: prompt, negativeEmbeds: nil,
+                                            latentHeight: 4, latentWidth: 4, steps: 3, guidance: 1)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.ndim, 4, "a [B, H, W, 3] image")
@@ -84,8 +84,8 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
         try requireMLXRuntime()
         let prompt = MLXRandom.normal([6, 24])
         let negative = MLXRandom.normal([6, 24])
-        let image = pipeline().generate(promptEmbeds: prompt, negativeEmbeds: negative,
-                                        latentHeight: 4, latentWidth: 4, steps: 2, guidance: 4)
+        let image = try pipeline().generate(promptEmbeds: prompt, negativeEmbeds: negative,
+                                            latentHeight: 4, latentWidth: 4, steps: 2, guidance: 4)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.shape[3], 3)
@@ -98,8 +98,8 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
         let start = MLXRandom.normal([4, 1, 4, 4], key: MLXRandom.key(8))
         let prompt = MLXRandom.normal([6, 24], key: MLXRandom.key(9))
         let negative = MLXRandom.normal([6, 24], key: MLXRandom.key(10))
-        let guided = pipeline.denoise(start, promptEmbeds: prompt, negativeEmbeds: negative, steps: 1, guidance: 0.5)
-        let unguided = pipeline.denoise(start, promptEmbeds: prompt, negativeEmbeds: nil, steps: 1, guidance: 0.5)
+        let guided = try pipeline.denoise(start, promptEmbeds: prompt, negativeEmbeds: negative, steps: 1, guidance: 0.5)
+        let unguided = try pipeline.denoise(start, promptEmbeds: prompt, negativeEmbeds: nil, steps: 1, guidance: 0.5)
         XCTAssertGreaterThan(abs(guided - unguided).max().item(Float.self), 0)
     }
 
@@ -107,8 +107,8 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
         try requireMLXRuntime()
         let source = MLXRandom.normal([1, 8, 8, 3])                        // encodes to a 4×4 latent
         let prompt = MLXRandom.normal([6, 24])
-        let image = pipeline().generate(image: source, promptEmbeds: prompt, negativeEmbeds: nil,
-                                        strength: 0.6, steps: 3, guidance: 1)
+        let image = try pipeline().generate(image: source, promptEmbeds: prompt, negativeEmbeds: nil,
+                                            strength: 0.6, steps: 3, guidance: 1)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.ndim, 4, "a [B, H, W, 3] image")
@@ -169,9 +169,9 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
 
         let pipeline = NFKMLXZImagePipeline(transformer: transformer, vae: vae, schedule: .zImageTurbo)
         let start = try XCTUnwrap(arrays["latents"]).expandedDimensions(axis: 1)
-        let guided = pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 4)
-        let unguided = pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 0)
-        let halfGuided = pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 0.5)
+        let guided = try pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 4)
+        let unguided = try pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 0)
+        let halfGuided = try pipeline.denoise(start, promptEmbeds: features, negativeEmbeds: negative, steps: 5, guidance: 0.5)
         let guidedCosine = cosine(guided, try XCTUnwrap(arrays["final_latents"]))
         let unguidedCosine = cosine(unguided, try XCTUnwrap(arrays["final_latents_unguided"]))
         // A half-scale run sits close to the unguided one, so its guidance's own contribution is compared.
@@ -253,14 +253,14 @@ final class NFKMLXZImagePipelineTests: XCTestCase {
     // diffusers 0.42.1's pipeline passes, `linspace(1, 1/steps, steps)`: every step moves the latent.
     func testTheReleaseScheduleEndsAtOneOverTheStepCount() throws {
         var turbo = NFKMLXFlowMatchScheduler(.zImageTurbo)
-        turbo.setTimesteps(5, sequenceLength: 4096)
+        try turbo.setTimesteps(5, sequenceLength: 4096)
         let expected: [Float] = [1, 0.9230769872665405, 0.8181818127632141, 0.6666666865348816, 0.4285714626312256, 0]
         XCTAssertEqual(turbo.sigmas.count, expected.count)
         for (mine, reference) in zip(turbo.sigmas, expected) {
             XCTAssertEqual(mine, reference, accuracy: 1e-6, "diffusers' sigmas at shift 3")
         }
         var base = NFKMLXFlowMatchScheduler(.zImage)
-        base.setTimesteps(5, sequenceLength: 4096)
+        try base.setTimesteps(5, sequenceLength: 4096)
         XCTAssertEqual(base.sigmas[1], 0.9600000381469727, accuracy: 1e-6, "diffusers' second sigma at shift 6")
         XCTAssertEqual(base.sigmas[4], 0.6000000238418579, accuracy: 1e-6, "and its last before 0")
         XCTAssertEqual(base.sigmas[5], 0)

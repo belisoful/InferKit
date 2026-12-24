@@ -271,7 +271,7 @@ public enum NFKMLXLTX2DFR {
         switch sampler {
         case .euler(let configuration):
             var scheduler = NFKMLXFlowMatchScheduler(configuration)
-            scheduler.setTimesteps(sigmas: sigmas, sequenceLength: sequence.latents.dim(1))
+            try scheduler.setTimesteps(sigmas: sigmas, sequenceLength: sequence.latents.dim(1))
             euler = scheduler
             scheduleSigmas = scheduler.sigmas
             timesteps = scheduler.timesteps

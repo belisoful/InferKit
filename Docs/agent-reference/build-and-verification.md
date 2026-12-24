@@ -244,7 +244,7 @@ The causes and their fixes:
    -skipPackagePluginValidation` throughout):
 
    ```
-   xcodebuild test -scheme InferKitMLXTests        …    # 4522 — the model and API suite
+   xcodebuild test -scheme InferKitMLXTests        …    # 4526 — the model and API suite
    xcodebuild test -scheme InferKitMLXExamples     …    #  194 — the Swift documented snippets
    xcodebuild test -scheme InferKitMLXObjCExamples …    #   79 — the Objective-C ones
    ```

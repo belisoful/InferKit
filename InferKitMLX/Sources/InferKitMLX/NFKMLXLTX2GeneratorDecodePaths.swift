@@ -255,9 +255,9 @@ extension NFKMLXLTX2Generator {
                                   onStep: onStep)
         }
         let refines = decodePaths.refinesUpsampled
-        let grid = NFKMLXLTX2Pipeline.grid(frames: frames, width: refines ? width / 2 : width,
-                                           height: refines ? height / 2 : height, frameRate: frameRate,
-                                           video: video, audio: audio)
+        let grid = try NFKMLXLTX2Pipeline.grid(frames: frames, width: refines ? width / 2 : width,
+                                               height: refines ? height / 2 : height, frameRate: frameRate,
+                                               video: video, audio: audio)
         guard frames >= 1, grid.height > 0, grid.width > 0 else {
             throw NFKMLXError.unsupportedConfiguration(
                 refines ? "a two-stage clip is at least one frame of 64×64 pixels" : "a clip is at least one frame of 32×32 pixels")

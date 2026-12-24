@@ -281,10 +281,10 @@ public final class NFKMLXSANAGenerator: NSObject {
         return try staging.exclusively {
             let features = try staging.with(textStage) { stage in encodings.map { stage.features($0) } }
             return try staging.with(pipelineStage) { pipeline in
-                let image = pipeline.generate(promptEmbeds: features[0], negativeEmbeds: guides ? features[1] : nil,
-                                              latentHeight: height / pixelsPerLatent,
-                                              latentWidth: width / pixelsPerLatent, steps: steps,
-                                              guidance: guidance, seed: seed)
+                let image = try pipeline.generate(promptEmbeds: features[0], negativeEmbeds: guides ? features[1] : nil,
+                                                  latentHeight: height / pixelsPerLatent,
+                                                  latentWidth: width / pixelsPerLatent, steps: steps,
+                                                  guidance: guidance, seed: seed)
                 return clip(image[0].asType(.float32) / 2 + 0.5, min: 0, max: 1)
             }
         }

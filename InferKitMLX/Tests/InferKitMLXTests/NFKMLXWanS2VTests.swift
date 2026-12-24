@@ -63,9 +63,9 @@ final class NFKMLXWanS2VTests: XCTestCase {
         XCTAssertEqual(Grid.linspace(0, 9, 3), [0, 4, 9])
     }
 
-    func testTheOriginalUniPCScheduleFollowsTheOfficialSolver() {
+    func testTheOriginalUniPCScheduleFollowsTheOfficialSolver() throws {
         var scheduler = NFKMLXUniPCScheduler(NFKMLXUniPCConfiguration(flowShift: 1))
-        scheduler.setOriginalTimesteps(3, shift: 3)
+        try scheduler.setOriginalTimesteps(3, shift: 3)
         XCTAssertEqual(scheduler.timesteps, [999, 856, 599])
         XCTAssertEqual(scheduler.sigmas, [0.9996664524078369, 0.8567752838134766, 0.5996398329734802, 0])
     }

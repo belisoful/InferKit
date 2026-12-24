@@ -329,7 +329,7 @@ public final class NFKMLXQwenImageGenerator: NSObject {
                 return embeddings
             }
             return try staging.with(pipelineStage) { stage in
-                let image = stage.pipeline.generate(
+                let image = try stage.pipeline.generate(
                     promptEmbeddings: embeddings[0], negativeEmbeddings: guides ? embeddings[1] : nil,
                     height: height, width: width, steps: steps, guidance: guidance, seed: seed)
                 try stage.pipeline.verifyStream()

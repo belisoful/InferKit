@@ -101,11 +101,15 @@ public final class NFKMLXFlux3Pipeline {
 
     /// The schedule of `steps` steps: the timesteps on the thousand scale, and the sigmas with a final 0.
     /// The ramp is `linspace(1, 1/steps, steps)`, shifted by `alpha`.
-    public static func schedule(steps: Int, alpha: Float) -> (timesteps: [Float], sigmas: [Float]) {
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported` for a step count outside 1 to 1000, or a shift that leaves a level
+    ///   that is not finite.
+    public static func schedule(steps: Int, alpha: Float) throws -> (timesteps: [Float], sigmas: [Float]) {
+        try NFKMLXRunLimits.verify(steps: steps)
         var scheduler = NFKMLXFlowMatchScheduler(NFKMLXFlowMatchConfiguration(
             baseShift: alpha, shiftTerminal: nil, useDynamicShifting: false))
         let ramp = (0 ..< steps).map { 1 - (1 - 1 / Float(steps)) * Float($0) / Float(max(steps - 1, 1)) }
-        scheduler.setTimesteps(sigmas: ramp, sequenceLength: 0)
+        try scheduler.setTimesteps(sigmas: ramp, sequenceLength: 0)
         return (scheduler.timesteps, scheduler.sigmas)
     }
 
@@ -129,10 +133,10 @@ public final class NFKMLXFlux3Pipeline {
     ///   - noise: the starting tokens `[1, latentHeight · latentWidth, 128]`; drawn from `seed` when nil.
     public func generate(promptEmbeds: MLXArray, negativeEmbeds: MLXArray? = nil, latentHeight: Int,
                          latentWidth: Int, steps: Int, guidanceScale: Float = 3.5, seed: UInt64 = 0,
-                         references: [MLXArray] = [], noise: MLXArray? = nil) -> MLXArray {
-        let latents = denoise(promptEmbeds: promptEmbeds, negativeEmbeds: negativeEmbeds, latentHeight: latentHeight,
-                              latentWidth: latentWidth, steps: steps, guidanceScale: guidanceScale, seed: seed,
-                              references: references, noise: noise)
+                         references: [MLXArray] = [], noise: MLXArray? = nil) throws -> MLXArray {
+        let latents = try denoise(promptEmbeds: promptEmbeds, negativeEmbeds: negativeEmbeds, latentHeight: latentHeight,
+                                  latentWidth: latentWidth, steps: steps, guidanceScale: guidanceScale, seed: seed,
+                                  references: references, noise: noise)
         return decode(latents: latents, latentHeight: latentHeight, latentWidth: latentWidth)
     }
 
@@ -140,7 +144,7 @@ public final class NFKMLXFlux3Pipeline {
     /// up to the denoised tokens, before the decode.
     public func denoise(promptEmbeds: MLXArray, negativeEmbeds: MLXArray? = nil, latentHeight: Int,
                         latentWidth: Int, steps: Int, guidanceScale: Float = 3.5, seed: UInt64 = 0,
-                        references: [MLXArray] = [], noise: MLXArray? = nil) -> MLXArray {
+                        references: [MLXArray] = [], noise: MLXArray? = nil) throws -> MLXArray {
         let dtype = latentType
         var latents: MLXArray
         if let noise {
@@ -152,7 +156,7 @@ public final class NFKMLXFlux3Pipeline {
         let imageIds = NFKMLXFlux3TransformerNet.imageIds(height: latentHeight, width: latentWidth,
                                                           scale: imageRopeScale)
         let conditioning = referenceConditioning(references)
-        let (timesteps, sigmas) = Self.schedule(steps: steps, alpha: alpha)
+        let (timesteps, sigmas) = try Self.schedule(steps: steps, alpha: alpha)
         let prompt = promptEmbeds.asType(dtype)
         let negative = transformer.config.flowMap ? nil : negativeEmbeds?.asType(dtype)
 

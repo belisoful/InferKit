@@ -401,14 +401,14 @@ extension NFKMLXLTX2StageTests {
         let pipeline = try tinyPipeline(arrays, transformerSwitches: transformerSwitches)
         let (videoStatistics, audioStatistics) = (pipeline.videoStatistics, pipeline.audioStatistics)
 
-        let grid = NFKMLXLTX2Pipeline.grid(frames: 9, width: 96, height: 64, frameRate: 24, video: .tiny,
-                                           audio: .tiny)
+        let grid = try NFKMLXLTX2Pipeline.grid(frames: 9, width: 96, height: 64, frameRate: 24, video: .tiny,
+                                               audio: .tiny)
         XCTAssertEqual([grid.frames, grid.height, grid.width, grid.audioFrames], [2, 2, 3, 9])
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
         if let sigmas {
-            scheduler.setTimesteps(sigmas: sigmas, sequenceLength: 12)
+            try scheduler.setTimesteps(sigmas: sigmas, sequenceLength: 12)
         } else {
-            scheduler.setTimesteps(3, sequenceLength: 12)
+            try scheduler.setTimesteps(3, sequenceLength: 12)
         }
         compare("\(label) sigmas", MLXArray(scheduler.sigmas), arrays["sigmas"])
 

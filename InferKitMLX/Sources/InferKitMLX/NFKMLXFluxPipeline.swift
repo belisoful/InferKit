@@ -71,7 +71,7 @@ public final class NFKMLXFluxPipeline {
     /// them by 8×; both must be even). `promptEmbeds` `[L, jointDim]` is the T5 sequence, `pooled`
     /// `[pooledDim]` the CLIP-L pooled projection.
     public func generate(promptEmbeds: MLXArray, pooled: MLXArray, latentHeight: Int, latentWidth: Int,
-                         steps: Int = 28, guidance: Float = 3.5, seed: UInt64 = 0) -> MLXArray {
+                         steps: Int = 28, guidance: Float = 3.5, seed: UInt64 = 0) throws -> MLXArray {
         // The reference runs the latents and the conditioning in the transformer's type.
         let dtype = NFKReferenceRounding.parameterType(of: holder.transformer)
         MLXRandom.seed(seed)
@@ -80,7 +80,7 @@ public final class NFKMLXFluxPipeline {
         let sequence = (latentHeight / 2) * (latentWidth / 2)
         let imageIds = NFKMLXFluxTransformerNet.imageIds(height: latentHeight / 2, width: latentWidth / 2)
         var scheduler = self.scheduler
-        scheduler.setTimesteps(steps, sequenceLength: sequence)
+        try scheduler.setTimesteps(steps, sequenceLength: sequence)
 
         let cond = promptEmbeds.expandedDimensions(axis: 0).asType(dtype)
         let condPooled = pooled.expandedDimensions(axis: 0).asType(dtype)

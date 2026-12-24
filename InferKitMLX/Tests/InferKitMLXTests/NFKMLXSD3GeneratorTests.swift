@@ -132,10 +132,10 @@ final class NFKMLXSD3GeneratorTests: XCTestCase {
 
         let pipeline = NFKMLXSD3Pipeline(transformer: transformer, vae: vae)
         let start = try XCTUnwrap(arrays["latents"]).expandedDimensions(axis: 0)
-        let guided = pipeline.denoise(start, promptEmbeds: sequence, pooled: pooled, negativeEmbeds: negativeSequence,
-                                      negativePooled: negativePooled, steps: 5, guidance: 5)
-        let unguided = pipeline.denoise(start, promptEmbeds: sequence, pooled: pooled, negativeEmbeds: negativeSequence,
-                                        negativePooled: negativePooled, steps: 5, guidance: 1)
+        let guided = try pipeline.denoise(start, promptEmbeds: sequence, pooled: pooled, negativeEmbeds: negativeSequence,
+                                          negativePooled: negativePooled, steps: 5, guidance: 5)
+        let unguided = try pipeline.denoise(start, promptEmbeds: sequence, pooled: pooled, negativeEmbeds: negativeSequence,
+                                            negativePooled: negativePooled, steps: 5, guidance: 1)
         let guidedCosine = cosine(guided, try XCTUnwrap(arrays["final_latents"]))
         let unguidedCosine = cosine(unguided, try XCTUnwrap(arrays["final_latents_unguided"]))
         let control = cosine(unguided, try XCTUnwrap(arrays["final_latents"]))
@@ -221,8 +221,8 @@ final class NFKMLXSD3GeneratorTests: XCTestCase {
         {"_class_name":"FlowMatchEulerDiscreteScheduler","num_train_timesteps":1000,"shift":3.0}
         """)))
         var reference = NFKMLXFlowMatchScheduler(.sd3)
-        schedule.setTimesteps(28, sequenceLength: 4096)
-        reference.setTimesteps(28, sequenceLength: 4096)
+        try schedule.setTimesteps(28, sequenceLength: 4096)
+        try reference.setTimesteps(28, sequenceLength: 4096)
         XCTAssertEqual(schedule.sigmas, reference.sigmas, "a static shift of 3 is the SD3 preset")
 
         let vae = try NFKMLXStableDiffusionModels.vaeConfiguration(fromHuggingFace: write("""

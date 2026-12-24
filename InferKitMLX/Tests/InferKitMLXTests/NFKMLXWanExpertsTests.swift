@@ -36,8 +36,8 @@ final class NFKMLXWanExpertsTests: XCTestCase {
         try requireMLXRuntime()
         let schedule = NFKMLXUniPCConfiguration(flowShift: 3, solverOrder: 2, trainTimesteps: 1000)
         for (ratio, high) in [(Float(0.875), 2), (0.9, 2), (0.5, 5)] {
-            let denoiser = NFKWanDenoiser(schedule: schedule, steps: 6, text: MLXArray.zeros([1, 1]), negative: nil,
-                                          guidance: 1, boundary: ratio * 1000, noise: MLXArray.zeros([1, 1, 1, 1]))
+            let denoiser = try NFKWanDenoiser(schedule: schedule, steps: 6, text: MLXArray.zeros([1, 1]), negative: nil,
+                                              guidance: 1, boundary: ratio * 1000, noise: MLXArray.zeros([1, 1, 1, 1]))
             XCTAssertEqual(denoiser.timesteps, [999, 937, 857, 750, 600, 376])
             XCTAssertEqual(denoiser.timesteps.indices.filter { !denoiser.usesLowNoiseExpert($0) }, Array(0 ..< high),
                            "boundary \(ratio)")
@@ -136,9 +136,9 @@ final class NFKMLXWanExpertsTests: XCTestCase {
         let schedule = try NFKMLXWanRelease.schedule(
             fromHuggingFace: directory.appendingPathComponent("scheduler/scheduler_config.json"))
         let ratio = try XCTUnwrap(try NFKMLXWanRelease.boundaryRatio(ofDirectory: directory))
-        var denoiser = NFKWanDenoiser(schedule: schedule, steps: 6, text: record["prompt_embeds"]!,
-                                      negative: record["negative_embeds"]!, guidance: 4, lowNoiseGuidance: 3,
-                                      boundary: ratio * 1000, condition: condition, noise: record["latents"]!)
+        var denoiser = try NFKWanDenoiser(schedule: schedule, steps: 6, text: record["prompt_embeds"]!,
+                                          negative: record["negative_embeds"]!, guidance: 4, lowNoiseGuidance: 3,
+                                          boundary: ratio * 1000, condition: condition, noise: record["latents"]!)
         for index in denoiser.timesteps.indices {
             denoiser.step(index, with: experts[denoiser.usesLowNoiseExpert(index) ? 1 : 0])
         }

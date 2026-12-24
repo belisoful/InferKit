@@ -268,7 +268,7 @@ public final class NFKMLXSD3ControlNetGenerator: NSObject {
                 }
             }
             return try staging.with(pipelineStage) { pipeline in
-                let image = pipeline.generate(
+                let image = try pipeline.generate(
                     promptEmbeds: embeddings[0], pooled: embeddings[1],
                     negativeEmbeds: guides ? embeddings[2] : nil, negativePooled: guides ? embeddings[3] : nil,
                     controlImage: controlImage, controlnetScale: conditioningScale,

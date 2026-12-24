@@ -248,7 +248,7 @@ final class NFKMLXWanFunTests: XCTestCase {
             }
             if pipeline.highNoiseTransformer != nil {
                 var scheduler = NFKMLXFlowMatchScheduler(pipeline.schedule)
-                scheduler.setTimesteps(3, sequenceLength: 0)
+                try scheduler.setTimesteps(3, sequenceLength: 0)
                 let ours = scheduler.timesteps.map { Int32($0 >= pipeline.boundary * 1000 ? 1 : 0) }
                 XCTAssertEqual(ours, record[prefix + "experts"]!.asArray(Int32.self), "\(prefix)experts")
             }

@@ -76,7 +76,7 @@ public final class NFKMLXFluxControlNetPipeline {
     /// control latent takes the first noise after `seed` and the initial latent the next, in diffusers' order.
     public func generate(promptEmbeds: MLXArray, pooled: MLXArray, controlImage: MLXArray,
                          controlnetScale: Float = 1, controlnetMode: Int? = nil, latentHeight: Int,
-                         latentWidth: Int, steps: Int = 28, guidance: Float = 3.5, seed: UInt64 = 0) -> MLXArray {
+                         latentWidth: Int, steps: Int = 28, guidance: Float = 3.5, seed: UInt64 = 0) throws -> MLXArray {
         MLXRandom.seed(seed)
         let control = controlInput(from: controlImage)
         let latent = MLXRandom.normal([1, latentChannels, latentHeight, latentWidth])
@@ -84,7 +84,7 @@ public final class NFKMLXFluxControlNetPipeline {
         let sequence = (latentHeight / 2) * (latentWidth / 2)
         let imageIds = NFKMLXFluxTransformerNet.imageIds(height: latentHeight / 2, width: latentWidth / 2)
         var scheduler = self.scheduler
-        scheduler.setTimesteps(steps, sequenceLength: sequence)
+        try scheduler.setTimesteps(steps, sequenceLength: sequence)
 
         let cond = promptEmbeds.expandedDimensions(axis: 0)
         let condPooled = pooled.expandedDimensions(axis: 0)

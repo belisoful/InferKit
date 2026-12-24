@@ -175,7 +175,7 @@ public final class NFKMLXSkyReelsV3ReferenceGenerator: NSObject {
             observer?("condition", conditioned)
             let blank = MLXArray.zeros(like: conditioned)
             var scheduler = NFKMLXUniPCScheduler(NFKMLXUniPCConfiguration(flowShift: shift))
-            scheduler.setTimesteps(steps)
+            try scheduler.setTimesteps(steps)
             for (index, timestep) in scheduler.timesteps.enumerated() {
                 func predicted(_ text: MLXArray, _ references: MLXArray) -> MLXArray {
                     let input = concatenated([latent, references], axis: 1).asType(type)

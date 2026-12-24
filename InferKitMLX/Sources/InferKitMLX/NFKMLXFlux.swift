@@ -452,8 +452,8 @@ public final class NFKMLXFlux: NSObject {
         return try staging.exclusively {
             let (embeds, pooled) = try encode(prompt: prompt)
             return try staging.with(pipelineStage) { pipeline in
-                let image = pipeline.generate(promptEmbeds: embeds, pooled: pooled, latentHeight: latent.height,
-                                              latentWidth: latent.width, steps: steps, guidance: guidance, seed: seed)
+                let image = try pipeline.generate(promptEmbeds: embeds, pooled: pooled, latentHeight: latent.height,
+                                                  latentWidth: latent.width, steps: steps, guidance: guidance, seed: seed)
                 try pipeline.verifyStream()
                 return image
             }

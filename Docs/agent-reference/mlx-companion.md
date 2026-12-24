@@ -593,6 +593,12 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
   `kNFKError_InferenceUnsupported`. A step count below 1 and a frame rate of 0 trap in the schedules and the clip
   timing, and a Swift trap ends the process. A new numeric parameter with a hard range is added to its table.
 - A generator verifies its own `steps` and frame rate too, since a caller sets them outside a request.
+- `NFKMLXFlowMatchScheduler`, `NFKMLXUniPCScheduler`, `NFKMLXDPMSolverScheduler`, and `NFKMLXFlux3Pipeline.schedule`
+  throw for a step count outside 1 to 1000 and for a schedule that is empty or not finite, and
+  `NFKMLXLTX2Pipeline.grid` throws for a clip it cannot time. A pipeline that builds a schedule throws with them.
+  They throw because a clamp would run a schedule the caller did not ask for.
+- The flow-match terminal stretch is skipped for a ramp that ends at 1, which a one-step ramp does. The reference's
+  arithmetic there is 0 / 0, so this is the one schedule that departs from it.
 - `NFKInferenceServer` refuses the same step, frame, side, and frame-rate values for every backend it hosts, with
   status 400.
 

@@ -856,13 +856,13 @@ public final class NFKMLXWanVideoGenerator: NSObject {
             // The encode's buffers, and umT5's own where it was released, stay in MLX's cache until cleared.
             NFKMLXGPU.clearCache()
             func denoiser(_ schedule: NFKMLXUniPCConfiguration, channels: Int, condition: MLXArray?,
-                          firstFrame: MLXArray? = nil) -> NFKWanDenoiser {
-                NFKWanDenoiser(schedule: schedule, steps: steps, text: features[0], negative: guides ? features[1] : nil,
-                               guidance: guidance, lowNoiseGuidance: lowNoiseGuidance,
-                               boundary: boundaryRatio.map { $0 * Float(schedule.trainTimesteps) }, condition: condition,
-                               firstFrame: firstFrame,
-                               noise: noise ?? NFKMLXWanPipeline.noise(channels: channels, frames: grid.0, height: grid.1,
-                                                                       width: grid.2, seed: seed))
+                          firstFrame: MLXArray? = nil) throws -> NFKWanDenoiser {
+                try NFKWanDenoiser(schedule: schedule, steps: steps, text: features[0], negative: guides ? features[1] : nil,
+                                   guidance: guidance, lowNoiseGuidance: lowNoiseGuidance,
+                                   boundary: boundaryRatio.map { $0 * Float(schedule.trainTimesteps) }, condition: condition,
+                                   firstFrame: firstFrame,
+                                   noise: noise ?? NFKMLXWanPipeline.noise(channels: channels, frames: grid.0, height: grid.1,
+                                                                           width: grid.2, seed: seed))
             }
             func decoded(_ pipeline: NFKMLXWanPipeline, _ latent: MLXArray) -> MLXArray {
                 let clip = MLX.clip(pipeline.decode(latent)[0] / 2 + 0.5, min: 0, max: 1)
@@ -876,8 +876,8 @@ public final class NFKMLXWanVideoGenerator: NSObject {
                         throw NFKMLXError.unsupportedConfiguration("the pipeline holds no transformer")
                     }
                     let firstFrame = pictures[0].map { pipeline.firstFrameLatent($0) }
-                    var run = denoiser(pipeline.schedule, channels: transformer.config.inChannels, condition: nil,
-                                       firstFrame: firstFrame)
+                    var run = try denoiser(pipeline.schedule, channels: transformer.config.inChannels, condition: nil,
+                                           firstFrame: firstFrame)
                     for index in run.timesteps.indices {
                         run.step(index, with: transformer)
                         try transformer.verifyStream()
@@ -890,7 +890,7 @@ public final class NFKMLXWanVideoGenerator: NSObject {
                 let condition = pictures[0].map { pipeline.imageCondition($0, lastImage: pictures[1], frames: pixelFrames) }
                 return (pipeline.schedule, pipeline.latentChannels, condition)
             }
-            var run = denoiser(schedule, channels: channels, condition: condition)
+            var run = try denoiser(schedule, channels: channels, condition: condition)
             for expert in [NFKMLXWanExpert.highNoise, .lowNoise] {
                 let indices = run.timesteps.indices.filter { run.usesLowNoiseExpert($0) == (expert == .lowNoise) }
                 guard !indices.isEmpty else { continue }

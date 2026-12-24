@@ -546,6 +546,13 @@ Runtime:
 - A step count below 1 or above 1000, a frame rate outside 1 to 1000, and any number that is not finite fail
   with `kNFKError_InferenceUnsupported` before the run starts. A negative step count and a frame rate of 0
   ended the process before, and a step count of 0 returned undenoised noise.
+- The flow-match, UniPC, and DPM-Solver++ schedulers' `setTimesteps`, and the pipelines' `generate` and `denoise`
+  that call it, now throw, so a Swift caller adds `try`. A bad step count, an empty sigma ramp, or a flow shift that
+  is not finite is an error, where it ended the process or left a schedule of NaN before.
+- One step on LTX-Video, an LTX-2 release with a terminal stretch, or Qwen-Image runs from pure noise. The stretch
+  divided 0 by 0 there and the run took a schedule of NaN.
+- `NFKMLXLTX2Pipeline.grid` throws for a frame count below 1 or a frame rate it cannot time. A frame rate of 0 ended
+  the process before.
 
 #### A save into its own release saves in place, and every save replaces a file in one rename
 

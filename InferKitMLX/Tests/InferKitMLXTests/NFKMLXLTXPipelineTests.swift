@@ -47,8 +47,8 @@ final class NFKMLXLTXPipelineTests: XCTestCase {
                                          vae: NFKMLXLTXVideoVAE.makeNet(vae))
         let text = MLXRandom.normal([1, 6, 32])
         let mask = MLXArray([Int32(1), 1, 1, 0, 0, 0]).reshaped([1, 6])
-        let latents = pipeline.denoise(text: text, textMask: mask, negativeText: MLXRandom.normal([1, 6, 32]),
-                                       negativeMask: mask, frames: 2, height: 2, width: 2, steps: 2)
+        let latents = try pipeline.denoise(text: text, textMask: mask, negativeText: MLXRandom.normal([1, 6, 32]),
+                                           negativeMask: mask, frames: 2, height: 2, width: 2, steps: 2)
         let video = pipeline.decode(latents, frames: 2, height: 2, width: 2)
         XCTAssertEqual(video.shape, [1, 9, 64, 64, 3], "8 frames per latent frame after the first, 32 pixels per cell")
     }
@@ -103,15 +103,15 @@ final class NFKMLXLTXPipelineTests: XCTestCase {
         XCTAssertGreaterThan(textCosine, 0.999999, "the prompt features are the reference's")
 
         var scheduler = NFKMLXFlowMatchScheduler(.ltxVideoPipeline)
-        scheduler.setTimesteps(4, sequenceLength: 8)
+        try scheduler.setTimesteps(4, sequenceLength: 8)
         for (mine, theirs) in zip(scheduler.sigmas, try XCTUnwrap(arrays["sigmas"]).asArray(Float.self)) {
             XCTAssertEqual(mine, theirs, accuracy: 1e-5, "the pipeline's own ramp, shifted by the sequence length")
         }
 
         let pipeline = NFKMLXLTXPipeline(transformer: net, vae: autoencoder)
-        let latents = pipeline.denoise(text: text, textMask: prompt.maskArray, negativeText: negativeText,
-                                       negativeMask: negative.maskArray, frames: 2, height: 2, width: 2, steps: 4,
-                                       guidance: 3, latents: try XCTUnwrap(arrays["latents"]), frameRate: 25)
+        let latents = try pipeline.denoise(text: text, textMask: prompt.maskArray, negativeText: negativeText,
+                                           negativeMask: negative.maskArray, frames: 2, height: 2, width: 2, steps: 4,
+                                           guidance: 3, latents: try XCTUnwrap(arrays["latents"]), frameRate: 25)
         let latentCosine = cosine(latents[0], try XCTUnwrap(arrays["final_latents"]))
         let video = clip(pipeline.decode(latents, frames: 2, height: 2, width: 2)[0] / 2 + 0.5, min: 0, max: 1)
         let reference = try XCTUnwrap(arrays["video"])
@@ -217,12 +217,12 @@ final class NFKMLXLTXPipelineTests: XCTestCase {
         let loaded = try NFKMLXLTXPipeline.pipeline(directoryURL: release)
         let original = NFKMLXLTXPipeline(transformer: net, vae: autoencoder)
         let text = MLXRandom.normal([1, 6, 32])
-        func clip(_ pipeline: NFKMLXLTXPipeline) -> MLXArray {
-            let latents = pipeline.denoise(text: text, textMask: nil, negativeText: nil, negativeMask: nil,
-                                           frames: 2, height: 2, width: 2, steps: 2, seed: 3)
+        func clip(_ pipeline: NFKMLXLTXPipeline) throws -> MLXArray {
+            let latents = try pipeline.denoise(text: text, textMask: nil, negativeText: nil, negativeMask: nil,
+                                               frames: 2, height: 2, width: 2, steps: 2, seed: 3)
             return pipeline.decode(latents, frames: 2, height: 2, width: 2)
         }
-        XCTAssertEqual(abs(clip(loaded) - clip(original)).max().item(Float.self), 0,
+        XCTAssertEqual(try abs(clip(loaded) - clip(original)).max().item(Float.self), 0,
                        "the directory's pipeline is the one saved")
     }
 }

@@ -93,6 +93,68 @@ final class NFKMLXRunScopeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
+    // MARK: Schedules and timing
+
+    func testNoSchedulerBuildsAScheduleItCannotStepThrough() throws {
+        var flow = NFKMLXFlowMatchScheduler(.ltxVideoPipeline)
+        try flow.setTimesteps(4, sequenceLength: 1024)
+        let sigmas = flow.sigmas
+        for steps in [Int.min, -1, 0, 1001, Int.max] {
+            XCTAssertThrowsError(try flow.setTimesteps(steps, sequenceLength: 1024), "\(steps)")
+            var unipc = NFKMLXUniPCScheduler(), dpm = NFKMLXDPMSolverScheduler()
+            XCTAssertThrowsError(try unipc.setTimesteps(steps), "\(steps)")
+            XCTAssertThrowsError(try unipc.setOriginalTimesteps(steps, shift: 5), "\(steps)")
+            XCTAssertThrowsError(try dpm.setTimesteps(steps), "\(steps)")
+            XCTAssertThrowsError(try NFKMLXFlux3Pipeline.schedule(steps: steps, alpha: 3), "\(steps)")
+        }
+        for ramp in [[], [Float.nan], [1, .infinity]] {
+            XCTAssertThrowsError(try flow.setTimesteps(sigmas: ramp, sequenceLength: 1024), "\(ramp)")
+        }
+        XCTAssertEqual(flow.sigmas, sigmas, "a refused schedule leaves the last one")
+        for steps in [1, 1000] {
+            XCTAssertNoThrow(try flow.setTimesteps(steps, sequenceLength: 1024))
+            XCTAssertEqual(flow.timesteps.count, steps)
+        }
+    }
+
+    func testOneStepRunsFromPureNoiseWhereTheScheduleStretchesToATerminal() throws {
+        for configuration in [NFKMLXFlowMatchConfiguration.ltxVideoPipeline, .qwenImage21] {
+            var flow = NFKMLXFlowMatchScheduler(configuration)
+            try flow.setTimesteps(1, sequenceLength: 1024)
+            XCTAssertEqual(flow.sigmas, [1, 0])
+            try flow.setTimesteps(2, sequenceLength: 1024)
+            XCTAssertEqual(flow.sigmas[1], try XCTUnwrap(configuration.shiftTerminal), accuracy: 1e-6)
+        }
+    }
+
+    func testAFlowShiftThatIsNotANumberIsRefused() {
+        for shift in [Float.nan, .infinity] {
+            var flow = NFKMLXFlowMatchScheduler(NFKMLXFlowMatchConfiguration(baseShift: shift, shiftTerminal: nil,
+                                                                             useDynamicShifting: false))
+            var unipc = NFKMLXUniPCScheduler(NFKMLXUniPCConfiguration(flowShift: shift))
+            var dpm = NFKMLXDPMSolverScheduler(NFKMLXDPMSolverConfiguration(flowShift: shift))
+            XCTAssertThrowsError(try flow.setTimesteps(4, sequenceLength: 0), "\(shift)")
+            XCTAssertThrowsError(try unipc.setTimesteps(4), "\(shift)")
+            XCTAssertThrowsError(try unipc.setOriginalTimesteps(4, shift: Double(shift)), "\(shift)")
+            XCTAssertThrowsError(try dpm.setTimesteps(4), "\(shift)")
+        }
+    }
+
+    func testTheLTX2GridRefusesAClipItCannotTime() throws {
+        func grid(frames: Int = 9, rate: Float = 24) throws -> Int {
+            try NFKMLXLTX2Pipeline.grid(frames: frames, width: 64, height: 64, frameRate: rate, video: .init(),
+                                        audio: .init()).audioFrames
+        }
+        for rate in [0, -24, 1e-30, Float.nan, .infinity] {
+            XCTAssertThrowsError(try grid(rate: rate), "\(rate)")
+        }
+        for frames in [Int.min, -1, 0] {
+            XCTAssertThrowsError(try grid(frames: frames), "\(frames)")
+        }
+        XCTAssertGreaterThan(try grid(), 0)
+        XCTAssertGreaterThan(try grid(rate: 0.5), try grid(), "a slow clip is a long one")
+    }
+
     // MARK: Cancellation and progress
 
     func testACancelledRunStopsAtItsNextStepAndFreesTheBackend() {

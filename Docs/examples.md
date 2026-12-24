@@ -2131,7 +2131,7 @@ let tokenizer = NFKMLXLanguage.releaseTokenizer(inDirectory: release.appending(p
 let embeddings = NFKMLXQwenImagePipeline.promptEmbeddings(
     "a calico cat asleep on a stack of books", decoder: decoder, tokenizer: tokenizer)
 
-let image = pipeline.generate(promptEmbeddings: embeddings, height: 1024, width: 1024, steps: 40)
+let image = try pipeline.generate(promptEmbeddings: embeddings, height: 1024, width: 1024, steps: 40)
 ```
 
 The image comes back `[height, width, 4]` in −1…1, and the fourth channel is the release's own: its
@@ -2176,8 +2176,8 @@ side, so a 1024-pixel image is a 32×32 latent. `pipeline(directoryURL:)` reads 
 ```swift
 let sana = try NFKMLXSANAPipeline.pipeline(directoryURL: sanaRelease)
 let caption = gemma2(promptTokenIDs)              // NFKMLXGemma2Net.load(directoryURL: sanaRelease/text_encoder)
-let image = sana.generate(promptEmbeds: caption, negativeEmbeds: emptyCaption,
-                          latentHeight: 32, latentWidth: 32, steps: 20, guidance: 4.5)   // [1, 1024, 1024, 3]
+let image = try sana.generate(promptEmbeds: caption, negativeEmbeds: emptyCaption,
+                              latentHeight: 32, latentWidth: 32, steps: 20, guidance: 4.5)   // [1, 1024, 1024, 3]
 ```
 
 The caption is the release's Gemma 2 text encoder's last hidden state over the prompt's token ids,
@@ -2228,10 +2228,10 @@ let controlnet = NFKMLXSD3ControlNetNet(try NFKMLXSD3ControlNetNet.configuration
 try NFKMLXSD3ControlNetNet.loadWeights(into: controlnet, from: controlnetDirectory)
 
 let pipeline = NFKMLXSD3ControlNetPipeline(transformer: transformer, controlnet: controlnet, vae: vae)
-let image = pipeline.generate(promptEmbeds: promptEmbeds, pooled: pooled,
-                              negativeEmbeds: negativeEmbeds, negativePooled: negativePooled,
-                              controlImage: cannyEdges,               // [1, 1024, 1024, 3] in −1…1
-                              controlnetScale: 0.7, latentHeight: 128, latentWidth: 128)
+let image = try pipeline.generate(promptEmbeds: promptEmbeds, pooled: pooled,
+                                  negativeEmbeds: negativeEmbeds, negativePooled: negativePooled,
+                                  controlImage: cannyEdges,               // [1, 1024, 1024, 3] in −1…1
+                                  controlnetScale: 0.7, latentHeight: 128, latentWidth: 128)
 ```
 
 `transformer` and `vae` are the base release's stages: `NFKMLXSD3TransformerNet.loadWeights(into:from:)`
@@ -2287,9 +2287,9 @@ try NFKMLXFluxControlNetNet.loadWeights(into: controlnet, from: controlnetDirect
 let (promptEmbeds, pooled) = try NFKMLXFluxTextEncoder.textEncoder(directoryURL: fluxDevRelease, t5Context: 512)
     .encode(prompt: "a red fox in the snow")
 let pipeline = NFKMLXFluxControlNetPipeline(transformer: transformer, controlnet: controlnet, vae: vae)
-let image = pipeline.generate(promptEmbeds: promptEmbeds, pooled: pooled,
-                              controlImage: cannyEdges,               // [1, 1024, 1024, 3] in −1…1
-                              controlnetScale: 0.7, controlnetMode: 0, latentHeight: 128, latentWidth: 128)
+let image = try pipeline.generate(promptEmbeds: promptEmbeds, pooled: pooled,
+                                  controlImage: cannyEdges,               // [1, 1024, 1024, 3] in −1…1
+                                  controlnetScale: 0.7, controlnetMode: 0, latentHeight: 128, latentWidth: 128)
 ```
 
 `transformer` and `vae` are the [dev] release's stages: `NFKMLXFluxTransformerNet.loadWeights(into:from:)`

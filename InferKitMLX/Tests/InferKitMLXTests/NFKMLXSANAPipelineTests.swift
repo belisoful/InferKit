@@ -29,8 +29,8 @@ final class NFKMLXSANAPipelineTests: XCTestCase {
     func testThePipelineGeneratesAnImageOfTheExpectedShape() throws {
         try requireMLXRuntime()
         let prompt = MLXRandom.normal([6, 12])
-        let image = pipeline().generate(promptEmbeds: prompt, negativeEmbeds: nil,
-                                        latentHeight: 4, latentWidth: 4, steps: 3, guidance: 1)
+        let image = try pipeline().generate(promptEmbeds: prompt, negativeEmbeds: nil,
+                                            latentHeight: 4, latentWidth: 4, steps: 3, guidance: 1)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.ndim, 4, "a [B, H, W, 3] image")
@@ -42,8 +42,8 @@ final class NFKMLXSANAPipelineTests: XCTestCase {
         try requireMLXRuntime()
         let prompt = MLXRandom.normal([6, 12])
         let negative = MLXRandom.normal([6, 12])
-        let image = pipeline().generate(promptEmbeds: prompt, negativeEmbeds: negative,
-                                        latentHeight: 4, latentWidth: 4, steps: 2, guidance: 4.5)
+        let image = try pipeline().generate(promptEmbeds: prompt, negativeEmbeds: negative,
+                                            latentHeight: 4, latentWidth: 4, steps: 2, guidance: 4.5)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.shape[3], 3)

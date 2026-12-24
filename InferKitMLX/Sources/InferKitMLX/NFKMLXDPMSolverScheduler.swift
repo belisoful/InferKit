@@ -46,7 +46,11 @@ public struct NFKMLXDPMSolverScheduler {
     }
 
     /// Builds the flow sigma schedule for `steps` inference steps.
-    public mutating func setTimesteps(_ steps: Int, sequenceLength: Int = 0) {
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported` for a step count outside 1 to 1000, or a flow shift that leaves a
+    ///   level that is not finite. The schedule set before then stands.
+    public mutating func setTimesteps(_ steps: Int, sequenceLength: Int = 0) throws {
+        try NFKMLXRunLimits.verify(steps: steps)
         let train = Float(configuration.trainTimesteps)
         let shift = configuration.flowShift
         // alphas = linspace(1, 1/train, steps + 1); sigmas = shift·(1−α)/(1 + (shift−1)(1−α)).
@@ -57,6 +61,7 @@ public struct NFKMLXDPMSolverScheduler {
         }
         s.reverse()
         s.removeLast()                                                     // drop the terminal (flipped) zero
+        try NFKMLXRunLimits.verify(schedule: s)
         // diffusers stores the flow timesteps as an integer truncation of `sigma · trainTimesteps`.
         timesteps = s.map { ($0 * train).rounded(.towardZero) }
         sigmas = s + [0]

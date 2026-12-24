@@ -79,13 +79,13 @@ public final class NFKMLXSD3ControlNetPipeline {
     public func generate(promptEmbeds: MLXArray, pooled: MLXArray, negativeEmbeds: MLXArray?,
                          negativePooled: MLXArray?, controlImage: MLXArray, controlnetScale: Float = 1,
                          latentHeight: Int, latentWidth: Int, steps: Int = 28, guidance: Float = 7,
-                         seed: UInt64 = 0) -> MLXArray {
+                         seed: UInt64 = 0) throws -> MLXArray {
         MLXRandom.seed(seed)
         var latent = MLXRandom.normal([1, inChannels, latentHeight, latentWidth])
         let control = controlLatent(from: controlImage)
         let sequence = (latentHeight / 2) * (latentWidth / 2)
         var scheduler = self.scheduler
-        scheduler.setTimesteps(steps, sequenceLength: sequence)
+        try scheduler.setTimesteps(steps, sequenceLength: sequence)
 
         let cond = promptEmbeds.expandedDimensions(axis: 0)
         let condPooled = pooled.expandedDimensions(axis: 0)

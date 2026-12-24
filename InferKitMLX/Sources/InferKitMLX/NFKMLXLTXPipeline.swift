@@ -94,13 +94,13 @@ public final class NFKMLXLTXPipeline {
     ///   - frameRate: the frame rate the rotary scales time by.
     public func denoise(text: MLXArray, textMask: MLXArray?, negativeText: MLXArray?, negativeMask: MLXArray?,
                         frames: Int, height: Int, width: Int, steps: Int = 50, guidance: Float = 3,
-                        seed: UInt64 = 0, latents: MLXArray? = nil, frameRate: Float = 25) -> MLXArray {
+                        seed: UInt64 = 0, latents: MLXArray? = nil, frameRate: Float = 25) throws -> MLXArray {
         MLXRandom.seed(seed)
         let sequence = frames * height * width
         var latent = latents?.reshaped([1, sequence, latentChannels])
             ?? MLXRandom.normal([1, sequence, latentChannels])
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: sequence)
+        try scheduler.setTimesteps(steps, sequenceLength: sequence)
         let ropeScale = (Float(Self.temporalCompression) / frameRate, Float(Self.spatialCompression),
                          Float(Self.spatialCompression))
         let guides = guidance > 1 && negativeText != nil

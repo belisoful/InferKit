@@ -981,9 +981,9 @@ public final class NFKMLXFlux3: NSObject {
             return try staging.with(pipelineStage) { pipeline in
                 pipeline.alpha = alpha
                 let latents = references.map { pipeline.encodedMean(Self.cropped($0) * 2 - 1) }
-                let image = pipeline.generate(promptEmbeds: embeds[0], negativeEmbeds: guides ? embeds[1] : nil,
-                                              latentHeight: height / 16, latentWidth: width / 16, steps: steps,
-                                              guidanceScale: guidance, seed: seed, references: latents)
+                let image = try pipeline.generate(promptEmbeds: embeds[0], negativeEmbeds: guides ? embeds[1] : nil,
+                                                  latentHeight: height / 16, latentWidth: width / 16, steps: steps,
+                                                  guidanceScale: guidance, seed: seed, references: latents)
                 try pipeline.verifyStream()
                 return image
             }

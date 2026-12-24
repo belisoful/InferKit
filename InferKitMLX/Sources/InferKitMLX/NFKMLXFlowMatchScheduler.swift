@@ -156,7 +156,11 @@ public struct NFKMLXFlowMatchScheduler {
     }
 
     /// Builds the schedule for `steps` inference steps at a latent sequence length (which sets the shift).
-    public mutating func setTimesteps(_ steps: Int, sequenceLength: Int) {
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported` for a step count outside 1 to 1000, or a flow shift that leaves a
+    ///   level that is not finite. The schedule set before then stands.
+    public mutating func setTimesteps(_ steps: Int, sequenceLength: Int) throws {
+        try NFKMLXRunLimits.verify(steps: steps)
         let train = Float(configuration.trainTimesteps)
         // A sigma ramp from 1 down to its end: the step fraction for the pipelines that pass their
         // own ramp, and the scheduler's `sigma_min` otherwise. Diffusers builds `sigma_min` from
@@ -173,18 +177,22 @@ public struct NFKMLXFlowMatchScheduler {
         let ramp = (0 ..< steps).map { index -> Float in
             1 - (1 - end) * Float(index) / Float(max(steps - 1, 1))
         }
-        setShifted(ramp, sequenceLength: sequenceLength)
+        try setShifted(ramp, sequenceLength: sequenceLength)
     }
 
     /// Builds the schedule from a caller's own sigma ramp, which the shift and the terminal stretch then
     /// warp as they warp the default ramp: the reference's `set_timesteps(sigmas:)`. A distilled release
     /// samples this way, its schedule given rather than derived from a step count. Introduced in InferKit
     /// 0.4.0.
-    public mutating func setTimesteps(sigmas ramp: [Float], sequenceLength: Int) {
-        setShifted(ramp, sequenceLength: sequenceLength)
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported` for an empty ramp, or one holding or shifted to a level that is
+    ///   not finite. The schedule set before then stands.
+    public mutating func setTimesteps(sigmas ramp: [Float], sequenceLength: Int) throws {
+        try setShifted(ramp, sequenceLength: sequenceLength)
     }
 
-    private mutating func setShifted(_ ramp: [Float], sequenceLength: Int) {
+    private mutating func setShifted(_ ramp: [Float], sequenceLength: Int) throws {
+        try NFKMLXRunLimits.verify(schedule: ramp)
         let train = Float(configuration.trainTimesteps)
         let steps = ramp.count
         var s = ramp
@@ -194,10 +202,12 @@ public struct NFKMLXFlowMatchScheduler {
         } else {
             s = s.map { configuration.baseShift * $0 / (1 + (configuration.baseShift - 1) * $0) }
         }
-        if let terminal = configuration.shiftTerminal {
+        // A ramp that ends at 1, which one step's does, has no span to stretch: the scale is 0 and the levels 0 / 0.
+        if let terminal = configuration.shiftTerminal, let last = ramp.last, last != 1 {
             let scale = (1 - s[s.count - 1]) / (1 - terminal)            // stretch so the last sigma is `terminal`
             s = s.map { 1 - (1 - $0) / scale }
         }
+        try NFKMLXRunLimits.verify(schedule: s)
         timesteps = s.map { $0 * train }
         sigmas = s + [0]
     }

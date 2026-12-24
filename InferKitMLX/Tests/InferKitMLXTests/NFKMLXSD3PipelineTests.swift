@@ -40,8 +40,8 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
         let pipeline = NFKMLXSD3Pipeline(transformer: NFKMLXSD3TransformerNet(.tiny), vae: sd3VAE())
         let prompt = MLXRandom.normal([7, 24])                             // [L, jointDim]
         let pooled = MLXRandom.normal([20])                                // [pooledDim]
-        let image = pipeline.generate(promptEmbeds: prompt, pooled: pooled, negativeEmbeds: nil,
-                                      negativePooled: nil, latentHeight: 4, latentWidth: 4, steps: 3, guidance: 1)
+        let image = try pipeline.generate(promptEmbeds: prompt, pooled: pooled, negativeEmbeds: nil,
+                                          negativePooled: nil, latentHeight: 4, latentWidth: 4, steps: 3, guidance: 1)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.ndim, 4, "a [B, H, W, 3] image")
@@ -54,9 +54,9 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
         let pipeline = NFKMLXSD3Pipeline(transformer: NFKMLXSD3TransformerNet(.tiny), vae: sd3VAE())
         let prompt = MLXRandom.normal([7, 24]), pooled = MLXRandom.normal([20])
         let negative = MLXRandom.normal([7, 24]), negativePooled = MLXRandom.normal([20])
-        let image = pipeline.generate(promptEmbeds: prompt, pooled: pooled, negativeEmbeds: negative,
-                                      negativePooled: negativePooled, latentHeight: 4, latentWidth: 4,
-                                      steps: 2, guidance: 7)
+        let image = try pipeline.generate(promptEmbeds: prompt, pooled: pooled, negativeEmbeds: negative,
+                                          negativePooled: negativePooled, latentHeight: 4, latentWidth: 4,
+                                          steps: 2, guidance: 7)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.shape[3], 3)
@@ -211,8 +211,8 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
             codec: NFKMLXFlux2LatentCodec(patchedChannels: 16, epsilon: 1e-4, patch: 2))
 
         let embeds = MLXArray.zeros([1, 5, geometry.jointAttentionDim])
-        let image = pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
-                                      steps: 2, seed: 7)
+        let image = try pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
+                                          steps: 2, seed: 7)
         eval(image)
         // The expected size is DERIVED from the configuration rather than written down: the codec
         // unpacks its `patch`×`patch` fold, and the autoencoder upsamples once per level after the
@@ -223,14 +223,14 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
         let values = image.reshaped([-1]).asArray(Float.self)
         XCTAssertTrue(values.allSatisfy { $0 >= 0 && $0 <= 1 }, "the pipeline returns [0, 1] pixels")
 
-        let again = pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
-                                      steps: 2, seed: 7)
+        let again = try pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
+                                          steps: 2, seed: 7)
         eval(again)
         XCTAssertEqual(again.reshaped([-1]).asArray(Float.self), values,
                        "the same seed reproduces the same image")
 
-        let other = pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
-                                      steps: 2, seed: 8)
+        let other = try pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
+                                          steps: 2, seed: 8)
         eval(other)
         XCTAssertNotEqual(other.reshaped([-1]).asArray(Float.self), values,
                           "a different seed starts from different noise")
@@ -255,12 +255,12 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
             codec: NFKMLXFlux2LatentCodec(patchedChannels: 16, epsilon: 1e-4, patch: 2))
 
         let embeds = MLXArray.zeros([1, 5, geometry.jointAttentionDim])
-        let plain = pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
-                                      steps: 2, seed: 5)
+        let plain = try pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
+                                          steps: 2, seed: 5)
         // A 4×6 latent is the codec's 2×2 patch over the pipeline's 2×3 grid.
         let reference = MLXRandom.normal([1, 4, 6, 4])
-        let conditioned = pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
-                                            steps: 2, seed: 5, references: [reference])
+        let conditioned = try pipeline.generate(promptEmbeds: embeds, latentHeight: 2, latentWidth: 3,
+                                                steps: 2, seed: 5, references: [reference])
         eval(plain, conditioned)
         XCTAssertEqual(conditioned.shape, plain.shape,
                        "only the generated tokens are decoded, whatever is appended")
@@ -299,11 +299,11 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
 
         let positive = MLXArray.zeros([1, 5, geometry.jointAttentionDim])
         let negative = MLXArray.ones([1, 5, geometry.jointAttentionDim])
-        let plain = pipeline.generate(promptEmbeds: positive, latentHeight: 2, latentWidth: 3,
-                                      steps: 2, seed: 3)
-        let guided = pipeline.generate(promptEmbeds: positive, negativeEmbeds: negative,
-                                       latentHeight: 2, latentWidth: 3, steps: 2,
-                                       guidanceScale: 4, seed: 3)
+        let plain = try pipeline.generate(promptEmbeds: positive, latentHeight: 2, latentWidth: 3,
+                                          steps: 2, seed: 3)
+        let guided = try pipeline.generate(promptEmbeds: positive, negativeEmbeds: negative,
+                                           latentHeight: 2, latentWidth: 3, steps: 2,
+                                           guidanceScale: 4, seed: 3)
         eval(plain, guided)
         XCTAssertNotEqual(guided.reshaped([-1]).asArray(Float.self),
                           plain.reshaped([-1]).asArray(Float.self),
@@ -315,8 +315,8 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
         let pipeline = NFKMLXFluxPipeline(transformer: NFKMLXFluxTransformerNet(.tiny), vae: fluxVAE())
         let prompt = MLXRandom.normal([5, 24])                             // [L, jointDim]
         let pooled = MLXRandom.normal([10])                                // [pooledDim]
-        let image = pipeline.generate(promptEmbeds: prompt, pooled: pooled, latentHeight: 4, latentWidth: 4,
-                                      steps: 3, guidance: 3.5)
+        let image = try pipeline.generate(promptEmbeds: prompt, pooled: pooled, latentHeight: 4, latentWidth: 4,
+                                          steps: 3, guidance: 3.5)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.ndim, 4, "a [B, H, W, 3] image")
@@ -343,9 +343,9 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
                                                    controlnet: NFKMLXSD3ControlNetNet(.tiny), vae: sd3VAE())
         let prompt = MLXRandom.normal([7, 24]), pooled = MLXRandom.normal([20])
         let control = MLXRandom.normal([1, 8, 8, 3])                        // the two VAE levels → a 4×4 latent
-        let image = pipeline.generate(promptEmbeds: prompt, pooled: pooled, negativeEmbeds: nil,
-                                      negativePooled: nil, controlImage: control, controlnetScale: 0.8,
-                                      latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
+        let image = try pipeline.generate(promptEmbeds: prompt, pooled: pooled, negativeEmbeds: nil,
+                                          negativePooled: nil, controlImage: control, controlnetScale: 0.8,
+                                          latentHeight: 4, latentWidth: 4, steps: 2, guidance: 1)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.shape[3], 3, "RGB output")
@@ -358,9 +358,9 @@ final class NFKMLXSD3PipelineTests: XCTestCase {
                                                     controlnet: NFKMLXFluxControlNetNet(.tiny), vae: fluxVAE())
         let prompt = MLXRandom.normal([5, 24]), pooled = MLXRandom.normal([10])
         let control = MLXRandom.normal([1, 8, 8, 3])
-        let image = pipeline.generate(promptEmbeds: prompt, pooled: pooled, controlImage: control,
-                                      controlnetScale: 0.7, latentHeight: 4, latentWidth: 4, steps: 2,
-                                      guidance: 3.5)
+        let image = try pipeline.generate(promptEmbeds: prompt, pooled: pooled, controlImage: control,
+                                          controlnetScale: 0.7, latentHeight: 4, latentWidth: 4, steps: 2,
+                                          guidance: 3.5)
         eval(image)
         XCTAssertEqual(image.shape[0], 1)
         XCTAssertEqual(image.shape[3], 3, "RGB output")

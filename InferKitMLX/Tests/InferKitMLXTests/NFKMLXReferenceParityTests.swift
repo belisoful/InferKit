@@ -1988,7 +1988,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let pixels = try array("pipeline.reference_pixels").transposed(0, 2, 3, 1)
         let referenceLatent = autoencoder.encode(pixels).mean
         let tokensCosine = cosineWith(codec.encode(latent: referenceLatent), try array("pipeline.reference_tokens"))
-        let image = pipeline.generateCachingReferences(
+        let image = try pipeline.generateCachingReferences(
             promptEmbeds: embeds, latentHeight: 4, latentWidth: 4, steps: 4,
             references: [referenceLatent], noise: try array("pipeline.start"))
         let imageCosine = cosineWith(image, try array("pipeline.output").transposed(0, 2, 3, 1))
@@ -4628,7 +4628,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let steps = referenceTimesteps.count
 
         var scheduler = NFKMLXDPMSolverScheduler(.sana)
-        scheduler.setTimesteps(steps)
+        try scheduler.setTimesteps(steps)
 
         let sigmaError = zip(scheduler.sigmas, referenceSigmas).map { abs($0 - $1) }.max() ?? 0
         let timestepError = zip(scheduler.timesteps, referenceTimesteps).map { abs($0 - $1) }.max() ?? 0
@@ -4667,7 +4667,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         let steps = try XCTUnwrap(arrays["timesteps"]).asArray(Float.self).count
 
         var scheduler = NFKMLXUniPCScheduler(.wan)
-        scheduler.setTimesteps(steps)
+        try scheduler.setTimesteps(steps)
         let sigmaError = zip(scheduler.sigmas, referenceSigmas).map { abs($0 - $1) }.max() ?? 0
         XCTAssertLessThan(sigmaError, 1e-4, "the sigma schedule matches the reference")
 
@@ -8307,7 +8307,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         for steps in [4, 20, 50] {
             for sequence in [1024, 4096] {
                 var scheduler = NFKMLXFlowMatchScheduler(.qwenImage21)
-                scheduler.setTimesteps(steps, sequenceLength: sequence)
+                try scheduler.setTimesteps(steps, sequenceLength: sequence)
                 let referenceSigmas = try XCTUnwrap(arrays["sigmas_\(steps)_\(sequence)"]).asArray(Float.self)
                 let referenceTimesteps = try XCTUnwrap(arrays["timesteps_\(steps)_\(sequence)"]).asArray(Float.self)
                 XCTAssertEqual(scheduler.sigmas.count, referenceSigmas.count)
@@ -8406,8 +8406,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
 
         let embeddings = try XCTUnwrap(arrays["prompt_embeds"])
         let latents = try XCTUnwrap(arrays["latents"])
-        let denoised = pipeline.denoise(promptEmbeddings: embeddings, height: 64, width: 64, steps: 4,
-                                        latents: latents)
+        let denoised = try pipeline.denoise(promptEmbeddings: embeddings, height: 64, width: 64, steps: 4,
+                                            latents: latents)
         eval(denoised)
         for variant in ["uncached", "cached"] {
             let reference = try XCTUnwrap(arrays["final_latents_\(variant)"])

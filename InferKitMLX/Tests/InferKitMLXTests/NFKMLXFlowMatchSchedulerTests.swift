@@ -12,9 +12,9 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
 
     // The sigma and timestep schedule against diffusers' FlowMatchEulerDiscreteScheduler (LTX config),
     // 20 steps at a latent sequence length of 2048.
-    func testTheScheduleMatchesTheReference() {
+    func testTheScheduleMatchesTheReference() throws {
         var scheduler = NFKMLXFlowMatchScheduler(.ltxVideo)
-        scheduler.setTimesteps(20, sequenceLength: 2048)
+        try scheduler.setTimesteps(20, sequenceLength: 2048)
 
         XCTAssertEqual(scheduler.shift(forSequenceLength: 2048), 1.316667, accuracy: 1e-4)
 
@@ -39,7 +39,7 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
     // steps)` ramp. FLUX.2 replaces `calculate_shift` with `compute_empirical_mu`, which depends on
     // the STEP COUNT as well as the sequence length, so the cases vary both. 4300 and 6000 sit either
     // side of the crossover above which the 200-step line is used alone.
-    func testTheFlux2ScheduleMatchesTheReference() {
+    func testTheFlux2ScheduleMatchesTheReference() throws {
         let reference: [(steps: Int, sequence: Int, mu: Float, sigmas: [Float])] = [
             (4, 256, 1.965567112,
              [1.000000, 0.955391, 0.877134, 0.704112, 0.0]),
@@ -62,7 +62,7 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
             var scheduler = NFKMLXFlowMatchScheduler(.flux2)
             XCTAssertEqual(scheduler.shift(forSequenceLength: sequence, steps: steps), mu, accuracy: 1e-6,
                            "the empirical shift at \(steps) steps over \(sequence) tokens")
-            scheduler.setTimesteps(steps, sequenceLength: sequence)
+            try scheduler.setTimesteps(steps, sequenceLength: sequence)
             XCTAssertEqual(scheduler.sigmas.count, referenceSigmas.count,
                            "\(steps) steps produce \(steps) sigmas and a zero")
             for (index, expected) in referenceSigmas.enumerated() {
@@ -91,7 +91,7 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
     // FLUX.1 [dev] against diffusers' FlowMatchEulerDiscreteScheduler at the release's config
     // (dynamic shift 0.5…1.15 over 256…4096 tokens) fed the `linspace(1, 1/steps, steps)` ramp
     // `pipeline_flux.py` passes, 20 steps at two packed sequence lengths.
-    func testTheFluxScheduleMatchesTheReference() {
+    func testTheFluxScheduleMatchesTheReference() throws {
         let reference: [Int: [Float]] = [
             1024: [1.0, 0.972733, 0.944129, 0.914088, 0.882497, 0.849235, 0.814164, 0.777133, 0.737974,
                    0.696497, 0.652489, 0.605713, 0.555899, 0.502740, 0.445888, 0.384945, 0.319451,
@@ -102,7 +102,7 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
         ]
         for (sequence, referenceSigmas) in reference {
             var scheduler = NFKMLXFlowMatchScheduler(.flux)
-            scheduler.setTimesteps(20, sequenceLength: sequence)
+            try scheduler.setTimesteps(20, sequenceLength: sequence)
             XCTAssertEqual(scheduler.sigmas.count, referenceSigmas.count)
             for (mine, theirs) in zip(scheduler.sigmas, referenceSigmas) {
                 XCTAssertEqual(mine, theirs, accuracy: 1e-5, "sequence \(sequence)")
@@ -115,9 +115,9 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
 
     // FLUX.1 [schnell]'s static shift of 1.0 leaves the pipeline's ramp as the schedule: four steps
     // run at sigmas 1, 0.75, 0.5, 0.25 (diffusers, same config and ramp).
-    func testTheFluxSchnellScheduleIsThePipelineRamp() {
+    func testTheFluxSchnellScheduleIsThePipelineRamp() throws {
         var scheduler = NFKMLXFlowMatchScheduler(.fluxSchnell)
-        scheduler.setTimesteps(4, sequenceLength: 4096)
+        try scheduler.setTimesteps(4, sequenceLength: 4096)
         let referenceSigmas: [Float] = [1.0, 0.75, 0.5, 0.25, 0.0]
         XCTAssertEqual(scheduler.sigmas.count, referenceSigmas.count)
         for (mine, theirs) in zip(scheduler.sigmas, referenceSigmas) {
@@ -129,9 +129,9 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
     // Stable Diffusion 3 against the same scheduler at its release config (static shift 3.0) with NO
     // pipeline ramp: `pipeline_stable_diffusion_3.py` passes `sigmas=None`, so the scheduler's own
     // ramp to `1 / num_train_timesteps` applies and the last step lands near 0.009.
-    func testTheSD3ScheduleMatchesTheReference() {
+    func testTheSD3ScheduleMatchesTheReference() throws {
         var scheduler = NFKMLXFlowMatchScheduler(.sd3)
-        scheduler.setTimesteps(20, sequenceLength: 4096)
+        try scheduler.setTimesteps(20, sequenceLength: 4096)
         let referenceSigmas: [Float] = [1.0, 0.981875, 0.962386, 0.941373, 0.918652, 0.894003, 0.867172,
                                         0.837855, 0.805689, 0.770239, 0.730974, 0.687244, 0.638240,
                                         0.582948, 0.520074, 0.447944, 0.364352, 0.266330, 0.149787,
@@ -146,9 +146,9 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
     // SD3.5 Large Turbo runs the same scheduler for four steps. The reference's own ramp runs from its
     // shifted maximum to its shifted minimum (`sigma_min` = 3 · 0.001 / 1.002) and shifts the four
     // values again, so the last step lands near 0.0089, as the 20-step schedule's does.
-    func testTheFourStepSD3ScheduleMatchesTheReference() {
+    func testTheFourStepSD3ScheduleMatchesTheReference() throws {
         var scheduler = NFKMLXFlowMatchScheduler(.sd3)
-        scheduler.setTimesteps(4, sequenceLength: 4096)
+        try scheduler.setTimesteps(4, sequenceLength: 4096)
         let referenceSigmas: [Float] = [1.0000000, 0.8576923, 0.6021505, 0.0089286, 0.0]
         XCTAssertEqual(scheduler.sigmas.count, referenceSigmas.count)
         for (mine, theirs) in zip(scheduler.sigmas, referenceSigmas) {
@@ -157,9 +157,9 @@ final class NFKMLXFlowMatchSchedulerTests: XCTestCase {
         XCTAssertEqual(scheduler.timesteps[3], 8.929, accuracy: 1e-2)
     }
 
-    func testTheTerminalSigmaIsTheConfiguredValue() {
+    func testTheTerminalSigmaIsTheConfiguredValue() throws {
         var scheduler = NFKMLXFlowMatchScheduler(.ltxVideo)
-        scheduler.setTimesteps(30, sequenceLength: 4096)
+        try scheduler.setTimesteps(30, sequenceLength: 4096)
         // The last non-zero sigma lands on shift_terminal.
         XCTAssertEqual(scheduler.sigmas[scheduler.sigmas.count - 2], 0.1, accuracy: 1e-5)
         XCTAssertEqual(scheduler.sigmas.last, 0)

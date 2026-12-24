@@ -183,7 +183,7 @@ final class NFKMLXFlux3Tests: XCTestCase {
         let arrays = try MLX.loadArrays(url: URL(fileURLWithPath: path))
         for (steps, shift, key) in [(16, Float(6.93), "16x6.93"), (50, 6.93, "50x6.93"), (4, 6.93, "4x6.93"),
                                     (16, 16, "16x16")] {
-            let (timesteps, sigmas) = NFKMLXFlux3Pipeline.schedule(steps: steps, alpha: shift)
+            let (timesteps, sigmas) = try NFKMLXFlux3Pipeline.schedule(steps: steps, alpha: shift)
             let referenceSigmas = try XCTUnwrap(arrays["sigmas.\(key)"]).asArray(Float.self)
             let referenceTimesteps = try XCTUnwrap(arrays["timesteps.\(key)"]).asArray(Float.self)
             XCTAssertEqual(sigmas.count, referenceSigmas.count, key)

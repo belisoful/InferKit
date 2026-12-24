@@ -100,14 +100,14 @@ public final class NFKMLXWanPipeline {
     ///   - latents: a starting latent, which replaces the seeded noise.
     public func denoise(textEmbeds: MLXArray, negativeEmbeds: MLXArray?, frames: Int, height: Int, width: Int,
                         steps: Int = 50, guidance: Float = 5, seed: UInt64 = 0,
-                        latents: MLXArray? = nil) -> MLXArray {
+                        latents: MLXArray? = nil) throws -> MLXArray {
         guard let transformer = holder.transformer else {
             preconditionFailure("this pipeline's experts are held apart; denoise through NFKWanDenoiser")
         }
-        var denoiser = NFKWanDenoiser(schedule: schedule, steps: steps, text: textEmbeds, negative: negativeEmbeds,
-                                      guidance: guidance, noise: latents ?? Self.noise(
-                                        channels: transformer.config.outChannels, frames: frames, height: height,
-                                        width: width, seed: seed))
+        var denoiser = try NFKWanDenoiser(schedule: schedule, steps: steps, text: textEmbeds, negative: negativeEmbeds,
+                                          guidance: guidance, noise: latents ?? Self.noise(
+                                            channels: transformer.config.outChannels, frames: frames, height: height,
+                                            width: width, seed: seed))
         for index in denoiser.timesteps.indices {
             denoiser.step(index, with: transformer)
             guard NFKMLXRunScope.continues(after: index + 1, of: denoiser.timesteps.count) else { break }
@@ -226,9 +226,9 @@ public final class NFKMLXWanPipeline {
     /// ``denoise(textEmbeds:negativeEmbeds:frames:height:width:steps:guidance:seed:latents:)`` then
     /// ``decode(_:)``.
     public func generate(textEmbeds: MLXArray, negativeEmbeds: MLXArray?, frames: Int, height: Int,
-                         width: Int, steps: Int = 20, guidance: Float = 5, seed: UInt64 = 0) -> MLXArray {
-        decode(denoise(textEmbeds: textEmbeds, negativeEmbeds: negativeEmbeds, frames: frames, height: height,
-                       width: width, steps: steps, guidance: guidance, seed: seed))
+                         width: Int, steps: Int = 20, guidance: Float = 5, seed: UInt64 = 0) throws -> MLXArray {
+        try decode(denoise(textEmbeds: textEmbeds, negativeEmbeds: negativeEmbeds, frames: frames, height: height,
+                           width: width, steps: steps, guidance: guidance, seed: seed))
     }
 }
 
@@ -252,9 +252,9 @@ struct NFKWanDenoiser {
     ///   - firstFrame: a clean first latent frame `[zDim, 1, H', W']` held in place at timestep 0 (TI2V), or nil.
     init(schedule: NFKMLXUniPCConfiguration, steps: Int, text: MLXArray, negative: MLXArray?, guidance: Float,
          lowNoiseGuidance: Float? = nil, boundary: Float? = nil, condition: MLXArray? = nil,
-         firstFrame: MLXArray? = nil, noise: MLXArray) {
+         firstFrame: MLXArray? = nil, noise: MLXArray) throws {
         scheduler = NFKMLXUniPCScheduler(schedule)
-        scheduler.setTimesteps(steps)
+        try scheduler.setTimesteps(steps)
         self.text = text
         self.negative = negative
         self.guidance = guidance

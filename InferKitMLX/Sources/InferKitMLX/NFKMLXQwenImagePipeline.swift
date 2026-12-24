@@ -123,10 +123,10 @@ public final class NFKMLXQwenImagePipeline {
     /// Generation is multi-second; run it off the main thread.
     public func generate(promptEmbeddings: MLXArray, negativeEmbeddings: MLXArray? = nil,
                          height: Int, width: Int, steps: Int = 40, guidance: Float = 4,
-                         seed: UInt64 = 0, latents: MLXArray? = nil) -> MLXArray {
-        let denoised = denoise(promptEmbeddings: promptEmbeddings, negativeEmbeddings: negativeEmbeddings,
-                               height: height, width: width, steps: steps, guidance: guidance,
-                               seed: seed, latents: latents)
+                         seed: UInt64 = 0, latents: MLXArray? = nil) throws -> MLXArray {
+        let denoised = try denoise(promptEmbeddings: promptEmbeddings, negativeEmbeddings: negativeEmbeddings,
+                                   height: height, width: width, steps: steps, guidance: guidance,
+                                   seed: seed, latents: latents)
         return decode(denoised, height: height / Self.scaleFactor, width: width / Self.scaleFactor)
     }
 
@@ -134,7 +134,7 @@ public final class NFKMLXQwenImagePipeline {
     /// The arguments are ``generate(promptEmbeddings:negativeEmbeddings:height:width:steps:guidance:seed:latents:)``'s.
     public func denoise(promptEmbeddings: MLXArray, negativeEmbeddings: MLXArray? = nil,
                         height: Int, width: Int, steps: Int = 40, guidance: Float = 4,
-                        seed: UInt64 = 0, latents: MLXArray? = nil) -> MLXArray {
+                        seed: UInt64 = 0, latents: MLXArray? = nil) throws -> MLXArray {
         let latentHeight = height / Self.scaleFactor, latentWidth = width / Self.scaleFactor
         let channels = holder.transformer.configuration.inChannels
         // The reference runs the latents and the conditioning in the transformer's type.
@@ -152,7 +152,7 @@ public final class NFKMLXQwenImagePipeline {
         let shapes = [(frame: 1, height: latentHeight, width: latentWidth)]
 
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: tokens.dim(0))
+        try scheduler.setTimesteps(steps, sequenceLength: tokens.dim(0))
 
         for index in 0 ..< scheduler.timesteps.count {
             let timestep = dtype == .float32

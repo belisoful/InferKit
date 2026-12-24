@@ -52,7 +52,11 @@ public struct NFKMLXUniPCScheduler {
     /// in float64, shifted to `shift·σ/(1 + (shift − 1)σ)`, the first lowered by 1e-6 where it is 1, and each
     /// timestep `⌊train·σ⌋`. diffusers 0.36 built the ramp as `1 − linspace(1, 1/train, steps + 1)` reversed,
     /// which puts some timesteps one unit lower.
-    public mutating func setTimesteps(_ steps: Int, sequenceLength: Int = 0) {
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported` for a step count outside 1 to 1000, or a flow shift that leaves a
+    ///   level that is not finite. The schedule set before then stands.
+    public mutating func setTimesteps(_ steps: Int, sequenceLength: Int = 0) throws {
+        try NFKMLXRunLimits.verify(steps: steps)
         let train = Double(configuration.trainTimesteps)
         let shift = Double(configuration.flowShift)
         let step = (1 / train - 1) / Double(steps)
@@ -60,6 +64,7 @@ public struct NFKMLXUniPCScheduler {
             let raw = Double(index) * step + 1
             return shift * raw / (1 + (shift - 1) * raw)
         }
+        try NFKMLXRunLimits.verify(schedule: s)
         if let first = s.first, abs(first - 1) < 1e-6 {
             s[0] = first - 1e-6
         }
@@ -72,7 +77,11 @@ public struct NFKMLXUniPCScheduler {
     /// `shift=1` and given `shift` at `set_timesteps`: `σᵢ = linspace(σ_max, 0, steps + 1)[:-1]` in float64, where
     /// `σ_max` is the float32 training table's first entry (`1 − 1/train`), shifted to `shift·σ/(1 + (shift − 1)σ)`,
     /// each timestep `⌊train·σ⌋`. Introduced in InferKit 0.4.0.
-    public mutating func setOriginalTimesteps(_ steps: Int, shift: Double) {
+    ///
+    /// - Throws: `kNFKError_InferenceUnsupported` for a step count outside 1 to 1000, or a flow shift that leaves a
+    ///   level that is not finite. The schedule set before then stands.
+    public mutating func setOriginalTimesteps(_ steps: Int, shift: Double) throws {
+        try NFKMLXRunLimits.verify(steps: steps)
         let train = Double(configuration.trainTimesteps)
         let maximum = Double(Float(1 - 1 / train))
         let step = -maximum / Double(steps)
@@ -80,6 +89,7 @@ public struct NFKMLXUniPCScheduler {
             let raw = Double(index) * step + maximum
             return shift * raw / (1 + (shift - 1) * raw)
         }
+        try NFKMLXRunLimits.verify(schedule: s)
         timesteps = s.map { Float(Int(train * $0)) }
         sigmas = s.map { Float($0) } + [0]
         restart()

@@ -49,7 +49,7 @@ public final class NFKMLXFlux2Pipeline {
     public func generate(promptEmbeds: MLXArray, negativeEmbeds: MLXArray? = nil,
                          latentHeight: Int, latentWidth: Int, steps: Int = 28,
                          guidanceScale: Float = 4, seed: UInt64 = 0,
-                         references: [MLXArray] = []) -> MLXArray {
+                         references: [MLXArray] = []) throws -> MLXArray {
         let channels = codec.runningMean.dim(0)
         MLXRandom.seed(seed)
         var latents = MLXRandom.normal([1, latentHeight * latentWidth, channels]).asType(latentType)
@@ -59,7 +59,7 @@ public final class NFKMLXFlux2Pipeline {
                 + conditioning.ids, axis: 0)
 
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: latentHeight * latentWidth)
+        try scheduler.setTimesteps(steps, sequenceLength: latentHeight * latentWidth)
 
         for step in 0 ..< steps {
             let predicted = velocity(latents, references: conditioning.tokens, imageIds: imageIds,
@@ -89,7 +89,7 @@ public final class NFKMLXFlux2Pipeline {
     public func generateCachingReferences(promptEmbeds: MLXArray, latentHeight: Int, latentWidth: Int,
                                           steps: Int = 4, seed: UInt64 = 0, references: [MLXArray],
                                           referenceTimestep: Float = 0,
-                                          noise: MLXArray? = nil) -> MLXArray {
+                                          noise: MLXArray? = nil) throws -> MLXArray {
         var latents: MLXArray
         if let noise {
             latents = noise.asType(latentType)
@@ -103,7 +103,7 @@ public final class NFKMLXFlux2Pipeline {
         let textIds = NFKMLXFlux2TransformerNet.textIds(length: promptEmbeds.dim(1))
 
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: latentHeight * latentWidth)
+        try scheduler.setTimesteps(steps, sequenceLength: latentHeight * latentWidth)
 
         var cache: NFKMLXFlux2ReferenceCache?
         for step in 0 ..< steps {
@@ -188,7 +188,7 @@ public final class NFKMLXFlux2Pipeline {
             .reshaped([1, latentHeight * latentWidth, 1])
 
         var scheduler = NFKMLXFlowMatchScheduler(schedule)
-        scheduler.setTimesteps(steps, sequenceLength: latentHeight * latentWidth)
+        try scheduler.setTimesteps(steps, sequenceLength: latentHeight * latentWidth)
         let startNoise: MLXArray
         if let noise {
             startNoise = noise.asType(latentType)
@@ -719,7 +719,7 @@ public final class NFKMLXFlux2: NSObject {
             let (embeds, negative) = try conditioning(prompt, negativePrompt: negativePrompt)
             return try staging.with(pipelineStage) { pipeline in
                 let referenceLatents = references.map { pipeline.encodedMean($0 * 2 - 1) }
-                let image = cachesReferences && !referenceLatents.isEmpty
+                let image = try cachesReferences && !referenceLatents.isEmpty
                     ? pipeline.generateCachingReferences(promptEmbeds: embeds, latentHeight: height / 16,
                                                          latentWidth: width / 16, steps: steps,
                                                          seed: seed, references: referenceLatents)
