@@ -98,13 +98,6 @@ static NSArray<NSString *> *NFKAnthropicSummarizingFamilies(void)
 	return @[ @"claude-opus-4-6", @"claude-sonnet-4-6" ];
 }
 
-/*! The families that refuse a forced tool_choice, so a schema goes through output_config.format. */
-static NSArray<NSString *> *NFKAnthropicUnforcedToolFamilies(void)
-{
-	return @[ @"claude-opus-5-6", @"claude-sonnet-5-6", @"claude-opus-5-5", @"claude-sonnet-5-5",
-			  @"claude-fable-5-1", @"claude-mythos-5-1", @"claude-fable-5-2", @"claude-mythos-5-2" ];
-}
-
 static BOOL NFKAnthropicModelIsInFamilies(NSString * _Nullable model, NSArray<NSString *> *families)
 {
 	for (NSString *family in families) {
@@ -113,6 +106,31 @@ static BOOL NFKAnthropicModelIsInFamilies(NSString * _Nullable model, NSArray<NS
 		}
 	}
 	return NO;
+}
+
+/*! The families, beside the budget and summarizing ones, that take a forced tool_choice. */
+static NSArray<NSString *> *NFKAnthropicForcedToolFamilies(void)
+{
+	return @[ @"claude-opus-4-7", @"claude-opus-4-8", @"claude-haiku-5-5", @"claude-mythos-preview" ];
+}
+
+/*! The 5.0 models, which take a forced tool_choice where the later 5.x models refuse one. A minor
+	version of one or two digits after the 5 names another model, and a longer number is a date. */
+static NSString * const NFKAnthropicForcedToolFirstFivePattern =
+	@"claude-(opus|sonnet|fable|mythos)-5(?![-.]?[0-9]{1,2}(?![0-9]))";
+
+/*! Whether the model takes a forced tool_choice. A Claude name outside the known families is taken as a
+	later model that refuses one, since output_config.format works on every current Claude model. A name
+	that is not a Claude name keeps the forced tool, which other Messages routes take. */
+static BOOL NFKAnthropicModelTakesForcedTool(NSString * _Nullable model)
+{
+	if (![model containsString:@"claude-"]) {
+		return YES;
+	}
+	return NFKAnthropicModelIsInFamilies(model, NFKAnthropicBudgetThinkingFamilies())
+		|| NFKAnthropicModelIsInFamilies(model, NFKAnthropicSummarizingFamilies())
+		|| NFKAnthropicModelIsInFamilies(model, NFKAnthropicForcedToolFamilies())
+		|| [model rangeOfString:NFKAnthropicForcedToolFirstFivePattern options:NSRegularExpressionSearch].location != NSNotFound;
 }
 
 /*! Whether the model is one of Meta's Muse models, which Meta's Model API serves on a Messages route.
@@ -952,7 +970,7 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 
 - (BOOL)acceptsForcedTool
 {
-	return !self.servesMuseModel && !NFKAnthropicModelIsInFamilies(self.modelName, NFKAnthropicUnforcedToolFamilies());
+	return !self.servesMuseModel && NFKAnthropicModelTakesForcedTool(self.modelName);
 }
 
 - (BOOL)servesMuseModel

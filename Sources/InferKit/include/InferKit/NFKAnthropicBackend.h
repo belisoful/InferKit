@@ -84,9 +84,11 @@ typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
 				  because these models refuse them
 				- Claude Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, Claude Fable 5.2 and 5.1, and
 				  Claude Mythos 5.2 and 5.1 refuse a forced tool, so NFKParameterJSONSchema goes out
-				  as output_config.format and the reply's JSON text becomes NFKOutputStructured;
-				  every other model answers through a forced tool, except beside a thinking budget,
-				  which refuses one and takes output_config.format
+				  as output_config.format and the reply's JSON text becomes NFKOutputStructured
+				- a Claude name the backend does not know → output_config.format as well
+				- the earlier Claude models, Claude Haiku 5.5, and any name that is not a Claude name
+				  → a forced tool, except beside a thinking budget, which refuses one and takes
+				  output_config.format
 
 				Claude Opus 5.6 and Claude Sonnet 5.6 can stop with schema_enforcement_failed, which
 				means the reply does not match the schema of the request or of a strict tool. The run

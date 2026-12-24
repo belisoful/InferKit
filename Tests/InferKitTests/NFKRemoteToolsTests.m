@@ -396,6 +396,39 @@
 						  @"Fable 5 predates the restriction, and its name is no prefix match for 5.1 or 5.2");
 }
 
+- (void)testAnthropicAsksAnUnknownClaudeModelForASchemaThroughTheResponseFormat
+{
+	NSDictionary *schema = @{ @"type": @"object" };
+	NFKInferenceRequest *request = [self prompt:@"the answer?" parameters:@{ NFKParameterJSONSchema: schema }];
+	self.anthropic.stagedBody = @"{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"answer\\\":42}\"}]}";
+	for (NSString *model in @[ @"claude-opus-5-7", @"claude-opus-5-10", @"claude-sonnet-6", @"claude-haiku-6",
+							   @"global.anthropic.claude-opus-5-7", @"claude-opus-5-7@20270301", @"anthropic/claude-opus-5.7" ]) {
+		self.anthropic.modelName = model;
+		NFKInferenceResult *result = [self.anthropic runInferenceForRequest:request error:NULL];
+		NSDictionary *body = [self bodyOf:self.anthropic.lastRequest];
+		XCTAssertNil(body[@"tool_choice"], @"%@", model);
+		XCTAssertEqualObjects(body[@"output_config"][@"format"], (@{ @"type": @"json_schema", @"schema": schema }), @"%@", model);
+		XCTAssertEqualObjects(result.structured, (@{ @"answer": @42 }), @"%@", model);
+	}
+}
+
+- (void)testAnthropicKeepsTheForcedToolForEveryModelThatTakesOne
+{
+	NFKInferenceRequest *request = [self prompt:@"the answer?" parameters:@{ NFKParameterJSONSchema: @{ @"type": @"object" } }];
+	self.anthropic.stagedBody = @"{\"content\":[]}";
+	for (NSString *model in @[ @"claude-3-7-sonnet-20250219", @"claude-opus-4-1", @"claude-opus-4-5-20251101", @"claude-haiku-4-5",
+							   @"claude-opus-4-6", @"claude-sonnet-4-6", @"claude-opus-4-7", @"claude-opus-4-8",
+							   @"claude-opus-5", @"claude-sonnet-5", @"claude-fable-5", @"claude-mythos-5", @"claude-mythos-preview",
+							   @"claude-haiku-5-5", @"anthropic.claude-opus-5", @"claude-opus-5@20260701", @"claude-opus-5-20260701",
+							   @"qwen3.8-flash", @"my-deployment" ]) {
+		self.anthropic.modelName = model;
+		[self.anthropic runInferenceForRequest:request error:NULL];
+		NSDictionary *body = [self bodyOf:self.anthropic.lastRequest];
+		XCTAssertEqualObjects(body[@"tool_choice"], (@{ @"type": @"tool", @"name": @"structured_output" }), @"%@", model);
+		XCTAssertNil(body[@"output_config"], @"%@", model);
+	}
+}
+
 - (void)testAnthropicAsksForASchemaBesideAThinkingBudgetThroughTheResponseFormat
 {
 	self.anthropic.modelName = @"claude-sonnet-4-5";

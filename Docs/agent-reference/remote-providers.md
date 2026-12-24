@@ -266,17 +266,17 @@ not thinking: Opus 4.7 onward, Sonnet 5, Fable, and Opus 5 / 5.5 return 400 on `
 `top_k`. Outside the 4.6 families the request adds `display: summarized`, since the default display
 from 4.7 on is `omitted` (an empty `thinking` string, now skipped when joining the reasoning).
 Thinking counts toward `max_tokens`, so an effort raises the limit by the same budget table (deep for a
-pass-through level). `NFKAnthropicUnforcedToolFamilies()` (Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.1 and 5.2, Mythos 5.1 and 5.2) returns 400 on a forced
+pass-through level). Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.1 and 5.2, and Mythos 5.1 and 5.2 return 400 on a forced
 `tool_choice`, so there the schema goes out as `output_config.format` and the reply's JSON text is
 parsed into `NFKOutputStructured`. Every model also refuses a forced tool beside
 `thinking: {type: enabled}`, so a budget-family request that carries both a schema and an effort takes
 `output_config.format` too. Opus 5.5 also always thinks: it refuses `thinking: {type: disabled}`,
 which the backend never sends. Its effort default is `medium`, one level below Opus 5. Sonnet 5.5
-(2026-09-28) joined the unforced list from its release notes ("Forced tool use returns 400"). Haiku
-5.5 (2026-10-07) did not: its notes list sampling, `budget_tokens`, prefill, and `computer_20250124`
+(2026-09-28) refuses a forced tool, from its release notes ("Forced tool use returns 400"). Haiku
+5.5 (2026-10-07) does not: its notes list sampling, `budget_tokens`, prefill, and `computer_20250124`
 as 400s and say nothing about `tool_choice`. Neither 5.5 model takes sampling, which the
 current-model default already covers. Fable 5.2 and Mythos 5.2 (`claude-fable-5-2`,
-`claude-mythos-5-2`, 2026-11-09) joined the unforced list from the tool-use page's forced-tool table
+`claude-mythos-5-2`, 2026-11-09) refuse a forced tool, from the tool-use page's forced-tool table
 ("`any` and `tool` return a 400 error", the token-counting endpoint included). Read 2026-11-18 from
 the release notes, the 5.2 migration guide, and the thinking and prefix-check pages:
 - Both have a 1M context and 128K output, and always think adaptively: `thinking: {type: disabled}`
@@ -326,14 +326,18 @@ the release notes, the 5.2 migration guide, and the thinking and prefix-check pa
 - Fable 5.1 drops 5.2's thinking blocks without an error, and 5.2 reads Opus 5.5's.
 
 Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`; `global.anthropic.` / `us.anthropic.`
-on Bedrock's `bedrock-runtime`) joined the unforced and prefix-check lists on 2026-12-23. Read that day
+on Bedrock's `bedrock-runtime`) joined the prefix-check list on 2026-12-23. Read that day
 from their release notes, the 5.6 migration guide, and the prefix-check and structured-output pages:
 - Both have a 1M context and 128K output, always think adaptively, and take the efforts `low` to `max`
   with `medium` as the default. `thinking: {type: disabled}`, a budget, sampling, a forced
   `tool_choice`, and a prefill return 400, as on Opus 5.5. Sonnet 5.6 refuses the `between_tools`
   thinking type that Sonnet 5.5 takes.
-- A name missing from the unforced list is sent a forced tool, which these models refuse. Each new
-  Claude release therefore needs its forced-tool rule read and its row added.
+- `NFKAnthropicModelTakesForcedTool()` names the Claude models that take a forced tool (a user
+  decision): the budget and 4.6 families, Opus 4.7 and 4.8, the 5.0 models, Haiku 5.5, and Mythos
+  Preview. Every other `claude-` name, a release the backend does not know included, takes
+  `output_config.format`. A name without `claude-` (`qwen3.8-flash`, a deployment's own name) keeps
+  the forced tool, so a deployment that hides a refusing model behind its own name still gets a 400.
+  The prefix-check list still names its models, and a new release needs its row there.
 - `stop_reason: schema_enforcement_failed` is new: the output misses the schema of
   `output_config.format` or of a strict tool. The reply is a billed 200, `content` can be empty or cut
   short, an earlier tool call can stay in it, and a batch item that carries it is `succeeded`.

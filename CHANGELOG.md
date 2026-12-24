@@ -36,6 +36,8 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 - `NFKAnthropicBackend` asks Claude Opus 5.6 and Claude Sonnet 5.6 for a JSON schema through
   `output_config.format`, because both refuse a forced `tool_choice` with HTTP 400, as the 5.5 models do.
+- A Claude model name the backend does not know takes `output_config.format` too, so a schema request to a
+  later release that refuses a forced tool is answered. The models that take a forced tool keep it.
 - `prefixMismatchBehavior` reaches both models, which run the prefix check on every account.
 - A reply that stops with `schema_enforcement_failed` does not match its schema. The run, the streamed
   job, or the batch item fails with `kNFKError_InferenceBackendFailure` and returns no part of the
