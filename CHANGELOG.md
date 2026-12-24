@@ -38,7 +38,13 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
   `output_config.format`, because both refuse a forced `tool_choice` with HTTP 400, as the 5.5 models do.
 - A Claude model name the backend does not know takes `output_config.format` too, so a schema request to a
   later release that refuses a forced tool is answered. The models that take a forced tool keep it.
-- `prefixMismatchBehavior` reaches both models, which run the prefix check on every account.
+- A schema request under a name that hides the model, such as a deployment's own name, recovers when the
+  model refuses the forced tool. The backend sends the request once more with `output_config.format` and
+  opens later requests to that name with it.
+- `prefixMismatchBehavior` reaches both models, which run the prefix check on every account, and every
+  Claude name the backend does not know.
+- `claude-sonnet-4`, `claude-opus-4`, and dotted names such as `claude-opus-4.6` are read as the earlier
+  models they are, and keep the forced tool.
 - A reply that stops with `schema_enforcement_failed` does not match its schema. The run, the streamed
   job, or the batch item fails with `kNFKError_InferenceBackendFailure` and returns no part of the
   reply. The request is valid, so sending it again can succeed.

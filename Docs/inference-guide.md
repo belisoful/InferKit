@@ -808,7 +808,8 @@ each provider's shape) and what the model called comes back under `NFKOutputTool
 (`result.toolCalls`, arguments parsed); a JSON Schema under `NFKParameterJSONSchema` comes back parsed
 under `NFKOutputStructured`: a `json_schema` response format on the OpenAI shape, and on Anthropic's a
 forced tool, or `output_config.format` for the models that refuse one (Claude Opus and Sonnet 5.5 and
-5.6, Claude Fable and Mythos 5.1 and 5.2) and for a Claude name the backend does not know. Several images go under `NFKInputImages`. Every blocking remote call
+5.6, Claude Fable and Mythos 5.1 and 5.2) and for a Claude name the backend does not know. A deployment whose own name hides such a model is
+sent the format after its first refusal. Several images go under `NFKInputImages`. Every blocking remote call
 retries a rate limit or gateway error after the provider's `Retry-After` or an exponential delay,
 bounded by `NFKRemoteTransport.retryAttempts` and `maximumRetryDelay`; a refused connection is not
 retried. A status that survives the retries arrives under the code an app acts on: a rate limit, a

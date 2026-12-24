@@ -418,6 +418,7 @@
 	self.anthropic.stagedBody = @"{\"content\":[]}";
 	for (NSString *model in @[ @"claude-3-7-sonnet-20250219", @"claude-opus-4-1", @"claude-opus-4-5-20251101", @"claude-haiku-4-5",
 							   @"claude-opus-4-6", @"claude-sonnet-4-6", @"claude-opus-4-7", @"claude-opus-4-8",
+							   @"claude-opus-4", @"claude-sonnet-4", @"anthropic/claude-sonnet-4", @"anthropic/claude-opus-4.6",
 							   @"claude-opus-5", @"claude-sonnet-5", @"claude-fable-5", @"claude-mythos-5", @"claude-mythos-preview",
 							   @"claude-haiku-5-5", @"anthropic.claude-opus-5", @"claude-opus-5@20260701", @"claude-opus-5-20260701",
 							   @"qwen3.8-flash", @"my-deployment" ]) {

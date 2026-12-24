@@ -42,15 +42,10 @@ static NSString * const NFKAnthropicThinkingBindingBeta = @"thinking-binding-con
 	match on it alone, since the rest of the message can change. */
 static NSString * const NFKAnthropicPrefixMismatchSentence = @"The block is bound to a different conversation";
 
-/*! The families that run the prefix check on replayed thinking blocks, which are the models
-	Anthropic's prefix-check page lists (2026-12-23). All of them think adaptively when a request
-	names no thinking. */
-static NSArray<NSString *> *NFKAnthropicPrefixCheckFamilies(void)
-{
-	return @[ @"claude-fable-5-2", @"claude-mythos-5-2", @"claude-fable-5-1", @"claude-mythos-5-1",
-			  @"claude-opus-5-6", @"claude-sonnet-5-6", @"claude-opus-5-5", @"claude-sonnet-5-5",
-			  @"claude-haiku-5-5" ];
-}
+/*! What the 400 of a model that refuses a forced tool_choice says, in two parts, since the quotes between
+	them arrive escaped: tool_choice: type "tool" and "any" are not supported for this model. */
+static NSString * const NFKAnthropicForcedToolRefusalOpening = @"tool_choice: type";
+static NSString * const NFKAnthropicForcedToolRefusalEnding = @"are not supported for this model";
 
 /*! The thinking budget each reasoning effort the contract names asks for. The Messages API takes a
 	token budget rather than a named level, so the three levels are a table of budgets. The API's own
@@ -108,29 +103,37 @@ static BOOL NFKAnthropicModelIsInFamilies(NSString * _Nullable model, NSArray<NS
 	return NO;
 }
 
-/*! The families, beside the budget and summarizing ones, that take a forced tool_choice. */
-static NSArray<NSString *> *NFKAnthropicForcedToolFamilies(void)
+/*! The Claude models released before preserved thinking: the 3 and 4 generations, Mythos Preview, and the
+	5.0 models. The set is closed, so a later release needs no row. A minor version of one or two digits
+	after the 5 names a later model, and a longer number is a date. */
+static NSString * const NFKAnthropicEarlierModelPattern =
+	@"claude-(3|(opus|sonnet|haiku)-4(?![0-9])|mythos-preview|(opus|sonnet|fable|mythos)-5(?![-.]?[0-9]{1,2}(?![0-9])))";
+
+static BOOL NFKAnthropicModelIsClaude(NSString * _Nullable model)
 {
-	return @[ @"claude-opus-4-7", @"claude-opus-4-8", @"claude-haiku-5-5", @"claude-mythos-preview" ];
+	return [model containsString:@"claude-"];
 }
 
-/*! The 5.0 models, which take a forced tool_choice where the later 5.x models refuse one. A minor
-	version of one or two digits after the 5 names another model, and a longer number is a date. */
-static NSString * const NFKAnthropicForcedToolFirstFivePattern =
-	@"claude-(opus|sonnet|fable|mythos)-5(?![-.]?[0-9]{1,2}(?![0-9]))";
+static BOOL NFKAnthropicModelPredatesPreservedThinking(NSString * _Nullable model)
+{
+	return model != nil
+		&& [model rangeOfString:NFKAnthropicEarlierModelPattern options:NSRegularExpressionSearch].location != NSNotFound;
+}
 
-/*! Whether the model takes a forced tool_choice. A Claude name outside the known families is taken as a
-	later model that refuses one, since output_config.format works on every current Claude model. A name
-	that is not a Claude name keeps the forced tool, which other Messages routes take. */
+/*! Whether a request to the model opens with a forced tool_choice. A Claude name outside the earlier models
+	is taken as one that refuses it, except Claude Haiku 5.5. A name that is not a Claude name opens with
+	the forced tool, which other Messages routes take. */
 static BOOL NFKAnthropicModelTakesForcedTool(NSString * _Nullable model)
 {
-	if (![model containsString:@"claude-"]) {
-		return YES;
-	}
-	return NFKAnthropicModelIsInFamilies(model, NFKAnthropicBudgetThinkingFamilies())
-		|| NFKAnthropicModelIsInFamilies(model, NFKAnthropicSummarizingFamilies())
-		|| NFKAnthropicModelIsInFamilies(model, NFKAnthropicForcedToolFamilies())
-		|| [model rangeOfString:NFKAnthropicForcedToolFirstFivePattern options:NSRegularExpressionSearch].location != NSNotFound;
+	return !NFKAnthropicModelIsClaude(model) || NFKAnthropicModelPredatesPreservedThinking(model)
+		|| [model containsString:@"claude-haiku-5-5"] || [model containsString:@"claude-haiku-5.5"];
+}
+
+/*! Whether the model runs the prefix check on replayed thinking blocks. Every Claude model released since
+	preserved thinking does, and all of them think adaptively when a request names no thinking. */
+static BOOL NFKAnthropicModelRunsPrefixCheck(NSString * _Nullable model)
+{
+	return NFKAnthropicModelIsClaude(model) && !NFKAnthropicModelPredatesPreservedThinking(model);
 }
 
 /*! Whether the model is one of Meta's Muse models, which Meta's Model API serves on a Messages route.
@@ -192,6 +195,9 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 /*! The max_tokens the Models API stated in a 200 answer, or NSNull where that answer stated none, by
 	endpoint and model name. Read and written under @synchronized (self). */
 @property (nonatomic, strong) NSMutableDictionary<NSString *, id> *modelMaximums;
+/*! The endpoint and model names that answered a forced tool_choice with the 400 that refuses it. Read and
+	written under @synchronized (self). */
+@property (nonatomic, strong) NSMutableSet<NSString *> *forcedToolRefusals;
 /*! Runs one Models API lookup at a time, so concurrent first runs ask once. */
 @property (nonatomic, strong) dispatch_queue_t lookupQueue;
 /*! Whether the model takes a thinking budget in tokens rather than an adaptive effort. */
@@ -248,6 +254,7 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 		_timeout = 120;
 		_recoversFromPrefixMismatch = YES;
 		_modelMaximums = [NSMutableDictionary dictionary];
+		_forcedToolRefusals = [NSMutableSet set];
 		_lookupQueue = dispatch_queue_create("com.inferkit.anthropic.model-lookup", DISPATCH_QUEUE_SERIAL);
 		_session = NSURLSession.sharedSession;
 	}
@@ -372,9 +379,8 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	[self streamURLRequest:urlRequest forRequest:request removedThinking:nil intoJob:job];
 }
 
-/*! Streams urlRequest into job. A stream the prefix check refuses is sent once more without the
-	mismatched thinking; removedThinking names the blocks an earlier attempt removed, and is nil for
-	the first attempt. */
+/*! Streams urlRequest into job. A refused stream that requestByRecoveringFrom:of:removed: can change is
+	sent again; removedThinking names the blocks an earlier attempt removed, and is nil until one did. */
 - (void)streamURLRequest:(NSMutableURLRequest *)urlRequest
 			  forRequest:(NFKInferenceRequest *)request
 		 removedThinking:(nullable NSArray<NSDictionary *> *)removedThinking
@@ -424,9 +430,8 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 			}
 			state.finished = YES;
 			NSError *failure = streamError ?: [NFKRemoteTransport errorForResponse:response data:errorBody];
-			NSArray<NSDictionary *> *removed = nil;
-			NSMutableURLRequest *retry = removedThinking == nil
-				? [self requestByRemovingMismatchedThinkingFrom:urlRequest afterError:failure removed:&removed] : nil;
+			NSArray<NSDictionary *> *removed = removedThinking;
+			NSMutableURLRequest *retry = [self requestByRecoveringFrom:failure of:urlRequest removed:&removed];
 			if (retry != nil) {
 				resent = YES;
 				[self streamURLRequest:retry forRequest:request removedThinking:removed intoJob:job];
@@ -970,7 +975,12 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 
 - (BOOL)acceptsForcedTool
 {
-	return !self.servesMuseModel && NFKAnthropicModelTakesForcedTool(self.modelName);
+	if (self.servesMuseModel || !NFKAnthropicModelTakesForcedTool(self.modelName)) {
+		return NO;
+	}
+	@synchronized (self) {
+		return ![self.forcedToolRefusals containsObject:[self forcedToolRefusalKey]];
+	}
 }
 
 - (BOOL)servesMuseModel
@@ -980,7 +990,7 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 
 - (nullable NSString *)prefixMismatchSetting
 {
-	if (!NFKAnthropicModelIsInFamilies(self.modelName, NFKAnthropicPrefixCheckFamilies())) {
+	if (!NFKAnthropicModelRunsPrefixCheck(self.modelName)) {
 		return nil;
 	}
 	switch (self.prefixMismatchBehavior) {
@@ -1636,15 +1646,86 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 	return retry;
 }
 
+#pragma mark Recovery
+
+- (NSString *)forcedToolRefusalKey
+{
+	return [NSString stringWithFormat:@"%@ %@", self.endpointURL.absoluteString, self.modelName];
+}
+
+- (BOOL)isForcedToolRefusal:(nullable NSError *)error
+{
+	NSString *detail = error.userInfo[NFKRemoteErrorBodyKey];
+	return [error.userInfo[NFKRemoteErrorStatusCodeKey] integerValue] == 400
+		&& [detail containsString:NFKAnthropicForcedToolRefusalOpening]
+		&& [detail containsString:NFKAnthropicForcedToolRefusalEnding];
+}
+
+/*! urlRequest with its schema under output_config.format in place of the forced tool, or nil where failure
+	is another error or the body forces no tool. The refusal is remembered for the endpoint and the model
+	name, so a later request opens with the format. count_tokens takes no output_config, so a count only
+	loses the tool. */
+- (nullable NSMutableURLRequest *)requestByAskingForTheSchemaAsAFormatFrom:(NSURLRequest *)urlRequest
+																afterError:(nullable NSError *)failure
+{
+	if (![self isForcedToolRefusal:failure] || urlRequest.HTTPBody == nil) {
+		return nil;
+	}
+	NSMutableDictionary *body = [NSJSONSerialization JSONObjectWithData:urlRequest.HTTPBody options:NSJSONReadingMutableContainers error:NULL];
+	if (![body isKindOfClass:NSDictionary.class] || ![body[@"tool_choice"][@"name"] isEqual:NFKAnthropicStructuredToolName]) {
+		return nil;
+	}
+	NSMutableArray<NSDictionary *> *tools = [NSMutableArray array];
+	NSDictionary *schema = nil;
+	for (NSDictionary *tool in body[@"tools"]) {
+		if ([tool[@"name"] isEqual:NFKAnthropicStructuredToolName]) {
+			schema = tool[@"input_schema"];
+			continue;
+		}
+		[tools addObject:tool];
+	}
+	if (schema == nil) {
+		return nil;
+	}
+	@synchronized (self) {
+		[self.forcedToolRefusals addObject:[self forcedToolRefusalKey]];
+	}
+	[body removeObjectForKey:@"tool_choice"];
+	body[@"tools"] = tools.count > 0 ? tools : nil;
+	if (![urlRequest.URL.lastPathComponent isEqualToString:@"count_tokens"]) {
+		NSMutableDictionary *outputConfig = body[@"output_config"] ?: [NSMutableDictionary dictionary];
+		outputConfig[@"format"] = @{ @"type": @"json_schema", @"schema": schema };
+		body[@"output_config"] = outputConfig;
+	}
+	NSMutableURLRequest *retry = [urlRequest mutableCopy];
+	retry.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:NULL];
+	return retry;
+}
+
+/*! The request to send after failure refused urlRequest, or nil where the failure stands. Each recovery
+	applies once: the changed body forces no tool, and ioRemoved holds the blocks the prefix recovery
+	removed, nil until it runs. */
+- (nullable NSMutableURLRequest *)requestByRecoveringFrom:(nullable NSError *)failure
+													   of:(NSURLRequest *)urlRequest
+												  removed:(NSArray<NSDictionary *> * _Nullable * _Nonnull)ioRemoved
+{
+	NSMutableURLRequest *retry = [self requestByAskingForTheSchemaAsAFormatFrom:urlRequest afterError:failure];
+	if (retry != nil || *ioRemoved != nil) {
+		return retry;
+	}
+	return [self requestByRemovingMismatchedThinkingFrom:urlRequest afterError:failure removed:ioRemoved];
+}
+
 /*! Sends urlRequest and returns the body of a 2xx answer, or nil with the transport's or the status's
-	error. A request the prefix check refuses is sent once more without the mismatched thinking, and
-	outRemoved then lists the removed blocks. */
+	error. A refused request that requestByRecoveringFrom:of:removed: can change is sent again, and
+	outRemoved lists the thinking blocks that took out. */
 - (nullable NSData *)dataBySendingRequest:(NSURLRequest *)urlRequest
 						  removedThinking:(NSArray<NSDictionary *> * _Nullable * _Nullable)outRemoved
 									error:(NSError * _Nullable *)outError
 {
 	NSURLRequest *sending = urlRequest;
-	for (NSInteger attempt = 0; ; attempt++) {
+	NSArray<NSDictionary *> *removed = nil;
+	while (YES) {
 		NSHTTPURLResponse *response = nil;
 		NSError *sendError = nil;
 		NSData *data = [self sendRequest:sending response:&response error:&sendError];
@@ -1652,9 +1733,10 @@ static NSArray<NSString *> *NFKAnthropicContextErrorFamilies(void)
 			? (sendError ?: [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"the call returned nothing"])
 			: [NFKRemoteTransport errorForResponse:response data:data];
 		if (failure == nil) {
+			if (outRemoved != NULL) { *outRemoved = removed; }
 			return data;
 		}
-		NSURLRequest *retry = attempt == 0 ? [self requestByRemovingMismatchedThinkingFrom:sending afterError:failure removed:outRemoved] : nil;
+		NSURLRequest *retry = [self requestByRecoveringFrom:failure of:sending removed:&removed];
 		if (retry == nil) {
 			if (outError != NULL) { *outError = failure; }
 			return nil;

@@ -551,7 +551,10 @@ NFK_STAGED_TRANSPORT
 	XCTAssertEqualObjects([stub bodyAt:2][@"thinking"][@"block_binding"], (@{ @"prefix_mismatch_behavior": @"error" }));
 	XCTAssertEqualObjects(stub.requests[2].allHTTPHeaderFields[@"anthropic-beta"], @"thinking-binding-controls-2026-08-01");
 
-	for (NSString *model in @[ @"claude-opus-5-6", @"claude-sonnet-5-6" ]) {
+	// A Claude name the backend does not know is a later model, which runs the check.
+	for (NSString *model in @[ @"claude-fable-5-2", @"claude-mythos-5-2", @"claude-fable-5-1", @"claude-mythos-5-1",
+							   @"claude-opus-5-6", @"claude-sonnet-5-6", @"claude-opus-5-5", @"claude-sonnet-5-5",
+							   @"claude-haiku-5-5", @"claude-opus-5-7", @"claude-sonnet-6", @"anthropic/claude-opus-5.7" ]) {
 		stub.modelName = model;
 		[stub.requests removeAllObjects];
 		[stub runInferenceForRequest:plain error:NULL];
@@ -559,8 +562,10 @@ NFK_STAGED_TRANSPORT
 		XCTAssertEqualObjects(stub.requests[0].allHTTPHeaderFields[@"anthropic-beta"], @"thinking-binding-controls-2026-08-01", @"%@", model);
 	}
 
-	// Claude Opus 5 and Claude Haiku 4.5 run no prefix check, and Meta's route refuses fields it does not name.
-	for (NSString *model in @[ @"claude-opus-5", @"claude-haiku-4-5", @"muse-spark-1.3" ]) {
+	// The earlier Claude models run no prefix check, and another service's route refuses fields it does not name.
+	for (NSString *model in @[ @"claude-opus-5", @"claude-opus-5-20260701", @"claude-opus-4-8", @"claude-sonnet-4",
+							   @"anthropic/claude-opus-4.6", @"claude-haiku-4-5", @"claude-mythos-preview",
+							   @"muse-spark-1.3", @"my-deployment" ]) {
 		stub.modelName = model;
 		[stub.requests removeAllObjects];
 		[stub runInferenceForRequest:plain error:NULL];
@@ -568,6 +573,111 @@ NFK_STAGED_TRANSPORT
 		XCTAssertNil(stub.requests[0].allHTTPHeaderFields[@"anthropic-beta"], @"%@", model);
 	}
 }
+
+#pragma mark A deployment whose name hides the model
+
+- (NSArray *)forcedToolRefusal
+{
+	NSString *body = @"{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":"
+		"\"tool_choice: type \\\"tool\\\" and \\\"any\\\" are not supported for this model.\"}}";
+	return @[ @400, body ];
+}
+
+- (NFKInferenceRequest *)schemaRequestWith:(NSArray<NSDictionary *> *)messages tools:(NSArray *)tools
+{
+	NSMutableDictionary *parameters = [NSMutableDictionary dictionaryWithObject:@{ @"type": @"object" } forKey:NFKParameterJSONSchema];
+	parameters[NFKParameterTools] = tools;
+	return [NFKInferenceRequest requestWithInputs:@{ NFKInputMessages: messages } parameters:parameters];
+}
+
+- (NFKInferenceRequest *)plainSchemaRequest
+{
+	return [self schemaRequestWith:@[ @{ @"role": @"user", @"content": @"the answer?" } ] tools:nil];
+}
+
+- (void)testARefusedForcedToolIsSentAgainAsTheResponseFormatAndRemembered
+{
+	NFKPrefixCheckStub *stub = self.prefixCheckStub;
+	stub.modelName = @"my-deployment";
+	NSDictionary *weather = @{ @"name": @"get_weather", @"input_schema": @{ @"type": @"object" } };
+	NFKInferenceRequest *request = [self schemaRequestWith:@[ @{ @"role": @"user", @"content": @"the answer?" } ] tools:@[ weather ]];
+	NSArray *answer = @[ @200, @"{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"answer\\\":42}\"}]}" ];
+	NSDictionary *format = @{ @"type": @"json_schema", @"schema": @{ @"type": @"object" } };
+	[stub.responses addObjectsFromArray:@[ [self forcedToolRefusal], answer, answer ]];
+
+	NSError *error = nil;
+	XCTAssertEqualObjects([stub runInferenceForRequest:request error:&error].structured, (@{ @"answer": @42 }), @"%@", error);
+	XCTAssertEqual(stub.requests.count, 2);
+	XCTAssertEqualObjects([stub bodyAt:0][@"tool_choice"][@"name"], @"structured_output");
+	XCTAssertNil([stub bodyAt:1][@"tool_choice"]);
+	XCTAssertEqualObjects([[stub bodyAt:1][@"tools"] valueForKey:@"name"], (@[ @"get_weather" ]), @"the caller's tool stays");
+	XCTAssertEqualObjects([stub bodyAt:1][@"output_config"][@"format"], format);
+
+	XCTAssertEqualObjects([stub runInferenceForRequest:request error:NULL].structured, (@{ @"answer": @42 }));
+	XCTAssertEqual(stub.requests.count, 3, @"the refusal is remembered");
+	XCTAssertEqualObjects([stub bodyAt:2][@"output_config"][@"format"], format);
+
+	stub.modelName = @"another-deployment";
+	[stub runInferenceForRequest:request error:NULL];
+	XCTAssertEqualObjects([stub bodyAt:3][@"tool_choice"][@"name"], @"structured_output", @"it is remembered for one model name");
+}
+
+- (void)testAStreamThatRefusesTheForcedToolIsSentAgainAsTheResponseFormat
+{
+	NFKPrefixCheckStub *stub = self.prefixCheckStub;
+	stub.modelName = @"my-deployment";
+	NSString *lines = @"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n"
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"answer\\\":42}\"}}\n"
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n"
+		"data: {\"type\":\"message_stop\"}";
+	[stub.streams addObjectsFromArray:@[ [self forcedToolRefusal], @[ @200, lines ] ]];
+	NFKInferenceJob *job = [stub submitInferenceJobForRequest:[self plainSchemaRequest]];
+	XCTAssertEqual(job.status, NFKInferenceJobStatusSucceeded, @"%@", job.error);
+	XCTAssertEqualObjects(job.result.structured, (@{ @"answer": @42 }));
+	XCTAssertEqual(stub.requests.count, 2);
+	XCTAssertNil([stub bodyAt:1][@"tools"]);
+	XCTAssertEqualObjects([stub bodyAt:1][@"stream"], @YES);
+}
+
+- (void)testACountThatRefusesTheForcedToolIsSentAgainWithoutIt
+{
+	NFKPrefixCheckStub *stub = self.prefixCheckStub;
+	stub.modelName = @"my-deployment";
+	[stub.responses addObjectsFromArray:@[ [self forcedToolRefusal], @[ @200, @"{\"input_tokens\":9}" ] ]];
+	XCTAssertEqualObjects([stub tokenCountForRequest:[self plainSchemaRequest] error:NULL], @9);
+	XCTAssertNil([stub bodyAt:1][@"tool_choice"]);
+	XCTAssertNil([stub bodyAt:1][@"output_config"], @"count_tokens takes no output_config");
+}
+
+- (void)testARequestCanRecoverFromTheForcedToolAndFromThePrefixCheck
+{
+	NFKPrefixCheckStub *stub = self.prefixCheckStub;
+	NSArray<NSDictionary *> *conversation = [self twoThinkingTurnsThrough:stub];
+	stub.modelName = @"my-deployment";
+	NSArray *answer = @[ @200, @"{\"content\":[{\"type\":\"text\",\"text\":\"{}\"}]}" ];
+	[stub.responses addObjectsFromArray:@[ [self forcedToolRefusal], [self prefixMismatchAt:@"messages.3.content.0"], answer ]];
+	NSError *error = nil;
+	NFKInferenceResult *result = [stub runInferenceForRequest:[self schemaRequestWith:conversation tools:nil] error:&error];
+	XCTAssertEqualObjects(result.structured, @{}, @"%@", error);
+	XCTAssertEqual(stub.requests.count, 3);
+	XCTAssertNotNil([stub bodyAt:2][@"output_config"][@"format"]);
+	XCTAssertEqualObjects([self blockTypesOf:[stub bodyAt:2] atMessage:3], (@[ @"tool_use" ]));
+	XCTAssertEqualObjects([result outputForKey:NFKAnthropicBackendInputTransformationsKey],
+						  (@[ @{ @"type": @"thinking_removed", @"path": @"messages.3.content.0" } ]));
+}
+
+- (void)testAnotherRefusalOfASchemaRequestIsReturned
+{
+	NFKPrefixCheckStub *stub = self.prefixCheckStub;
+	stub.modelName = @"my-deployment";
+	[stub.responses addObject:@[ @400, @"{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"max_tokens: too large\"}}" ]];
+	NSError *error = nil;
+	XCTAssertNil([stub runInferenceForRequest:[self plainSchemaRequest] error:&error]);
+	XCTAssertEqual(stub.requests.count, 1);
+	XCTAssertEqualObjects(error.userInfo[NFKRemoteErrorStatusCodeKey], @400);
+}
+
+#pragma mark A stream the prefix check refuses
 
 - (void)testAStreamThePrefixCheckRefusesIsSentAgainWithoutTheThinking
 {

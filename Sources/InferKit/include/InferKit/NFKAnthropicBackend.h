@@ -89,6 +89,10 @@ typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
 				- the earlier Claude models, Claude Haiku 5.5, and any name that is not a Claude name
 				  → a forced tool, except beside a thinking budget, which refuses one and takes
 				  output_config.format
+				- a forced tool answered with the 400 that says the model takes none, as under a
+				  deployment name that hides the model → the request is sent once more with
+				  output_config.format, and later requests to that endpoint and modelName open with
+				  it; a batch item is not sent again
 
 				Claude Opus 5.6 and Claude Sonnet 5.6 can stop with schema_enforcement_failed, which
 				means the reply does not match the schema of the request or of a strict tool. The run
@@ -103,7 +107,7 @@ typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
 
 				A prefix check covers every request that replays thinking blocks to Claude Fable 5.2 and
 				5.1, Claude Mythos 5.2 and 5.1, Claude Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, and
-				Claude Haiku 5.5. A block is valid only while the system prompt, the tools, and every
+				Claude Haiku 5.5, and every later Claude model. A block is valid only while the system prompt, the tools, and every
 				earlier message are what they were when the model produced it. A conversation that keeps
 				its system prompt and tools and only appends messages passes. One that changed any of
 				them answers 400, and the same body fails again; Claude Fable 5.1, Claude Opus 5.5,
@@ -217,10 +221,13 @@ typedef NS_ENUM(NSInteger, NFKAnthropicPrefixMismatchBehavior) {
 				value sends thinking.block_binding.prefix_mismatch_behavior and the anthropic-beta value
 				thinking-binding-controls-2026-08-01 on a run, a count, and a batch item, to the models
 				that run the prefix check: Claude Fable 5.2 and 5.1, Claude Mythos 5.2 and 5.1, Claude
-				Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, and Claude Haiku 5.5. The setting rides on
+				Opus 5.6 and 5.5, Claude Sonnet 5.6 and 5.5, Claude Haiku 5.5, and any Claude name the
+				backend does not know, which it takes as a later model. The setting rides on
 				an adaptive thinking object, so a request without NFKParameterReasoningEffort gains
 				thinking: {type: adaptive}, which is what those models run when a request names none.
-				Every other model is sent neither the setting nor the header.
+				An earlier Claude model, and a name that is not a Claude name, is sent neither the
+				setting nor the header; recoversFromPrefixMismatch covers a deployment whose own name
+				hides the model.
 
 				- NFKAnthropicPrefixMismatchBehaviorDropBlock → the API drops the failing blocks, keeps
 				  the valid ones, answers, and names each dropped block under

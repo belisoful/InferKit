@@ -311,9 +311,10 @@ the release notes, the 5.2 migration guide, and the thinking and prefix-check pa
   output key, from the body, a batch item, or the stream's `message_start`. The setting acts on
   one request, so it stays set for the rest of a conversation whose history holds the change.
   The object needs `thinking.type: adaptive`, so a request without an effort gains
-  `{type: adaptive}`, which is what these models run unasked. `NFKAnthropicPrefixCheckFamilies()`
-  names who is sent it: the nine models the prefix-check page lists. Every other model, a
-  `muse-` model included, is sent neither the field nor the header. `count_tokens` takes the
+  `{type: adaptive}`, which is what these models run unasked. `NFKAnthropicModelRunsPrefixCheck()`
+  says who is sent it: every `claude-` name outside `NFKAnthropicEarlierModelPattern`, which covers
+  the nine models the prefix-check page lists and any later release. An earlier Claude model, a
+  `muse-` model, and a deployment's own name are sent neither the field nor the header. `count_tokens` takes the
   setting under the same header and returns no `input_transformations`. A batch item with the
   setting unset is never refused: the API drops the failing blocks.
 - Unverified live: the 400's text and the recovery rule are quoted from Anthropic's error page.
@@ -332,12 +333,20 @@ from their release notes, the 5.6 migration guide, and the prefix-check and stru
   with `medium` as the default. `thinking: {type: disabled}`, a budget, sampling, a forced
   `tool_choice`, and a prefill return 400, as on Opus 5.5. Sonnet 5.6 refuses the `between_tools`
   thinking type that Sonnet 5.5 takes.
-- `NFKAnthropicModelTakesForcedTool()` names the Claude models that take a forced tool (a user
-  decision): the budget and 4.6 families, Opus 4.7 and 4.8, the 5.0 models, Haiku 5.5, and Mythos
-  Preview. Every other `claude-` name, a release the backend does not know included, takes
-  `output_config.format`. A name without `claude-` (`qwen3.8-flash`, a deployment's own name) keeps
-  the forced tool, so a deployment that hides a refusing model behind its own name still gets a 400.
-  The prefix-check list still names its models, and a new release needs its row there.
+- `NFKAnthropicEarlierModelPattern` names the Claude models released before preserved thinking: the 3
+  and 4 generations, Mythos Preview, and the 5.0 models, in the dotted and dated spellings too. The set
+  is closed, so a new release needs no row. `NFKAnthropicModelTakesForcedTool()` is that set, Haiku
+  5.5, and any name without `claude-`. Every other `claude-` name takes `output_config.format` (user
+  decision).
+- A name without `claude-` can hide a model that refuses a forced tool. The refusal is a 400 before the
+  model runs: `tool_choice: type "tool" and "any" are not supported for this model.` The backend then
+  moves the schema to `output_config.format`, sends once more, and remembers the endpoint and the model
+  name for the life of the backend. The run, the streamed job, and `tokenCountForRequest:error:`
+  recover; the count drops the tool alone, since `count_tokens` takes no `output_config`. A batch item
+  is not sent again. A request can meet this refusal and then the prefix check's, and each recovery
+  applies once.
+- `NFKAnthropicLiveTests` runs the schema shapes, the renamed deployment, and the prefix recovery
+  against the API where `INFERKIT_ANTHROPIC_API_KEY` is set.
 - `stop_reason: schema_enforcement_failed` is new: the output misses the schema of
   `output_config.format` or of a strict tool. The reply is a billed 200, `content` can be empty or cut
   short, an earlier tool call can stay in it, and a batch item that carries it is `succeeded`.
