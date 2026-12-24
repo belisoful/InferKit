@@ -1712,6 +1712,28 @@ final class NFKMLXLanguageModelTests: XCTestCase {
         XCTAssertGreaterThan(stranger.rounds, 0)
     }
 
+    // The penalty reads each verified row over the proposals before it, so a drafted run keeps the plain run's
+    // tokens, whether the draft agrees or not, and a run continuing a cached prompt keeps them too.
+    func testAPenalizedDraftedRunMatchesThePenalizedPlainRun() throws {
+        try requireMLXRuntime()
+        let net = tinyNet()
+        let prompt = [3, 17, 42, 8]
+        // A penalty this large moves a greedy run off any token it holds, whatever the seed.
+        var options = greedy(24)
+        options.repetitionPenalty = 1000
+        let plain = net.generate(prompt: prompt, options: options)
+        XCTAssertNotEqual(plain, net.generate(prompt: prompt, options: greedy(24)), "the penalty moves this run")
+        for draft in [net, tinyNet()] {
+            var report = NFKMLXSpeculativeReport()
+            XCTAssertEqual(net.generate(prompt: prompt, options: options, draft: draft, report: &report), plain)
+            XCTAssertGreaterThan(report.rounds, 0)
+        }
+        let cache = NFKMLXPromptCache(layerCount: net.configuration.layerCount)
+        _ = net.generate(prompt: Array(prompt.prefix(3)), options: greedy(1), promptCache: cache)
+        XCTAssertEqual(net.generate(prompt: prompt, options: options, promptCache: cache), plain,
+                       "the penalty covers the prompt's cached tokens")
+    }
+
     func testSpeculativeDecodingHonorsStopsAndTheHandler() throws {
         try requireMLXRuntime()
         let net = tinyNet()

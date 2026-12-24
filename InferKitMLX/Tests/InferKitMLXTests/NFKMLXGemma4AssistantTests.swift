@@ -46,13 +46,20 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
             centroidTopK: 2, proposals: proposals))
     }
 
-    private func tokenizer() throws -> NFKMLXGemmaTokenizer {
+    /// A Gemma tokenizer over the lowercase letters; with `writesEveryId`, every other id writes its number, so a
+    /// reply's text names its tokens.
+    private func tokenizer(writesEveryId: Bool = false) throws -> NFKMLXGemmaTokenizer {
         let markers = ["<eos>": 1, "<bos>": 2]
         var vocabulary = markers
         vocabulary["<unk>"] = 3
         vocabulary["\u{2581}"] = 4
         for (index, letter) in "abcdefghijklmnopqrstuvwxyz".enumerated() {
             vocabulary[String(letter)] = 5 + index
+        }
+        if writesEveryId {
+            for id in [0] + Array(31 ..< 128) {
+                vocabulary["[\(id)]"] = id
+            }
         }
         let json: [String: Any] = [
             "model": ["type": "BPE", "vocab": vocabulary, "merges": [] as [Any], "unk_token": "<unk>"],
@@ -174,6 +181,34 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
             XCTAssertTrue(rounds.allSatisfy { $0.count <= 3 })
             XCTAssertEqual(report.proposed, rounds.map(\.count).reduce(0, +))
         }
+    }
+
+    // The drafter proposes from its own rows, and the target's rows take the penalty.
+    func testAPenalizedDraftedReplyIsThePlainOne() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(31)
+        let net = NFKMLXGemmaLanguage.makeNet(target)
+        let draft = drafter(orderedEmbeddings: false)
+        eval(net, draft)
+        let assistant = NFKGemma4AssistedDraft(net: draft, configuration: net.configuration, makeCache: net.makeCache,
+                                               target: { net.assistedPass($0, cache: $1) }, embed: { net.embed($0) })
+        let tokenizer = try tokenizer(writesEveryId: true)
+        let plain = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma")
+        let drafted = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: tokenizer, identifier: "gemma",
+                                         cached: NFKMLXGemmaLanguage.cachedGeneration(net), assistant: assistant)
+        // A penalty this large moves a greedy run off any token it holds, whatever the seed.
+        let parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 12,
+                                         NFKParameterRepetitionPenalty: 1000]
+        let inputs: [String: Any] = [NFKInputPrompt: "the quiet harbour"]
+        let expected = try NFKMLXReplyControlTestSupport.reply(plain, inputs, parameters)
+        let reply = try NFKMLXReplyControlTestSupport.reply(drafted, inputs, parameters)
+        XCTAssertEqual(reply.text, expected.text)
+        XCTAssertEqual(reply.tokens, expected.tokens)
+        XCTAssertGreaterThan(drafted.lastSpeculativeReport.rounds, 0)
+        var unpenalized = parameters
+        unpenalized[NFKParameterRepetitionPenalty] = nil
+        XCTAssertNotEqual(try NFKMLXReplyControlTestSupport.reply(plain, inputs, unpenalized).text, expected.text,
+                          "the penalty moves this run")
     }
 
     func testTheDrafterRefusesALoopedDecoder() throws {

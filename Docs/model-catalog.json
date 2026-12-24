@@ -748,6 +748,23 @@
           "title" : "Temperature"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 1024,
           "help" : "The drawn image's width in pixels, a multiple of 16. An edit keeps the source's fitted size.",
           "key" : "width",
@@ -3345,6 +3362,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -3474,7 +3508,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -5692,6 +5726,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -5935,7 +5986,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -6113,6 +6164,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -6358,7 +6426,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -6547,6 +6615,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -6790,7 +6875,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -6979,6 +7064,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -7222,7 +7324,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -7411,6 +7513,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -7654,7 +7773,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -14498,6 +14617,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -14879,7 +15015,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -15092,6 +15228,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -15483,7 +15636,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -15709,6 +15862,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -16098,7 +16268,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -16312,6 +16482,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -16701,7 +16888,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -16896,6 +17083,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -17279,7 +17483,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -17490,6 +17694,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -17871,7 +18092,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -18069,6 +18290,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -18450,7 +18688,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -18646,6 +18884,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -19029,7 +19284,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -19228,6 +19483,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -19609,7 +19881,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -19808,6 +20080,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -20189,7 +20478,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -20401,6 +20690,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -20792,7 +21098,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -21018,6 +21324,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -21407,7 +21730,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -21621,6 +21944,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -22010,7 +22350,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -22221,6 +22561,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -22612,7 +22969,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -22838,6 +23195,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -23227,7 +23601,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -23441,6 +23815,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -23830,7 +24221,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -24042,6 +24433,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -24140,7 +24548,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -24356,6 +24764,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -24454,7 +24879,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -24653,6 +25078,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -25000,7 +25442,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -25213,6 +25655,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -25432,7 +25891,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -25639,6 +26098,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -25994,7 +26470,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -26205,6 +26681,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -26451,7 +26944,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -26665,6 +27158,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -26996,7 +27506,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -27235,6 +27745,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -27442,7 +27969,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -27997,6 +28524,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -28592,7 +29136,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -28820,6 +29364,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -28978,7 +29539,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -29186,6 +29747,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -29375,7 +29953,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -43238,6 +43816,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -43455,7 +44050,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -43637,6 +44232,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -43968,7 +44580,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -45106,6 +45718,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -45726,7 +46355,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -45973,6 +46602,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -46508,7 +47154,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -48092,6 +48738,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -48315,7 +48978,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -48757,6 +49420,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -49065,7 +49745,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -52438,6 +53118,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -52578,7 +53275,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -52788,6 +53485,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "default" : 128,
@@ -53007,7 +53721,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -54285,6 +54999,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -54818,7 +55549,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -55047,6 +55778,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -55669,7 +56417,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -55922,6 +56670,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -56629,7 +57394,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -56881,6 +57646,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -57604,7 +58386,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -57854,6 +58636,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -58476,7 +59275,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -58733,6 +59532,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -59464,7 +60280,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -59716,6 +60532,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -60431,7 +61264,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -63199,6 +64032,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 128,
           "help" : "The most tokens the reply runs to.",
           "key" : "maxTokens",
@@ -63416,7 +64266,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -63638,6 +64488,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 128,
           "help" : "The most tokens the reply runs to.",
           "key" : "maxTokens",
@@ -63828,7 +64695,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -64040,6 +64907,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "default" : 128,
@@ -64259,7 +65143,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -64479,6 +65363,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 128,
           "help" : "The most tokens the reply runs to.",
           "key" : "maxTokens",
@@ -64696,7 +65597,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -65264,6 +66165,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -65769,7 +66687,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -66022,6 +66940,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -66444,7 +67379,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -66687,6 +67622,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -67202,7 +68154,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -67457,6 +68409,23 @@
           "stage" : "request",
           "step" : 1,
           "title" : "Top K"
+        },
+        {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
         },
         {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
@@ -67980,7 +68949,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -68215,6 +69184,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -68408,7 +69394,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -87689,6 +88675,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -87964,7 +88967,7 @@
           "valueType" : "structured"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -88119,6 +89122,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 128,
           "help" : "The most tokens the reply runs to.",
           "key" : "maxTokens",
@@ -88173,7 +89193,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -88360,6 +89380,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 128,
           "help" : "The most tokens the reply runs to.",
           "key" : "maxTokens",
@@ -88414,7 +89451,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -88602,6 +89639,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "default" : 128,
           "help" : "The most tokens the reply runs to.",
           "key" : "maxTokens",
@@ -88656,7 +89710,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -92148,6 +93202,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -92251,7 +93322,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -92434,6 +93505,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -92537,7 +93625,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",
@@ -92720,6 +93808,23 @@
           "title" : "Top K"
         },
         {
+          "default" : 1,
+          "help" : "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+          "key" : "repetitionPenalty",
+          "kind" : "number",
+          "minimum" : 0.01,
+          "stage" : "request",
+          "step" : 0.050000000000000003,
+          "title" : "Repetition penalty"
+        },
+        {
+          "help" : "Strings that end the reply before the first one it reaches. The reply does not hold it.",
+          "key" : "stopSequences",
+          "kind" : "text-list",
+          "stage" : "request",
+          "title" : "Stop sequences"
+        },
+        {
           "help" : "The most tokens the reply runs to. Unset, the reply runs to the room the context leaves.",
           "key" : "maxTokens",
           "kind" : "integer",
@@ -92823,7 +93928,7 @@
           "valueType" : "json"
         },
         {
-          "help" : "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.",
+          "help" : "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.",
           "key" : "finishReason",
           "required" : false,
           "title" : "Finish reason",

@@ -586,6 +586,21 @@ Runtime:
   cooperative pool, enough queued runs that read a video left no thread for the reads they waited on, and
   none finished.
 
+#### Stop sequences and the repetition penalty reach the MLX language backends
+
+- The MLX language backends end a reply before the first match of `NFKParameterStopSequences`, with finish
+  reason `stop`, and a partial result never shows text the finished reply lacks. They ignored the key before.
+  A stop sequence inside a reasoning chain or a tool call ends nothing.
+- The MLX language backends apply `NFKParameterRepetitionPenalty` to the prompt's tokens and the reply's, on
+  every decode path: a positive score is divided by it and a negative one multiplied, as the Core ML language
+  backend does. They ignored the key before. `NFKMLXGenerationOptions.repetitionPenalty` is new, default 1.
+- A repetition penalty that is not a finite number above 0, and a stop-sequence value that is neither a
+  string nor an array of strings, fail the request by name.
+- `supportedParameterKeys` and the catalog list both options for these backends.
+- A constrained run (`choices`, a JSON schema) over a tokenizer that names no end token ends once its grammar
+  admits no further token. It wrote on to the token limit before. `NFKMLXConstraintCursor.isExhausted` is new,
+  and defaults to false.
+
 #### A request an MLX backend cannot take is refused by name
 
 Each of these ended the process, ran with a silently changed value, or failed late with a shape error.

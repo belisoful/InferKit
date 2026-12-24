@@ -337,20 +337,23 @@ public final class NFKMLXT5Gemma2Net: Module {
     }
 
     /// Generates from `prompt` ids: the encoder reads them once, then the decoder runs from the start token through
-    /// its cache until an end token or `options.maxTokens`. `onToken` returns false to stop.
+    /// its cache until an end token or `options.maxTokens`. `onToken` returns false to stop. A repetition penalty
+    /// covers the encoder's prompt and the tokens generated.
     public func generate(prompt: [Int], pixels: [MLXArray] = [], options: NFKMLXGenerationOptions,
                          onToken: (Int) -> Bool = { _ in true }) throws -> [Int] {
         let encoding = try encode(prompt, pixels: pixels)
         let cache = makeCache(quantization: options.cacheQuantization)
         if let seed = options.seed { MLXRandom.seed(seed) }
         let stops = options.stopTokens.isEmpty ? Set([configuration.endOfSequence]) : options.stopTokens
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
         var next = [configuration.beginOfSequence]
         var produced = [Int]()
         for _ in 0 ..< Swift.max(options.maxTokens, 0) {
-            let logits = decode(next, encoding: encoding, cache: cache)
-            let token = NFKMLXLanguageNet.sample(logits[0, -1], options: options)
+            let logits = decode(next, encoding: encoding, cache: cache)[0, -1]
+            let token = NFKMLXLanguageNet.sample(penalty?.penalized(logits) ?? logits, options: options)
             if stops.contains(token) { break }
             produced.append(token)
+            penalty?.append(token)
             if !onToken(token) { break }
             next = [token]
         }
@@ -519,6 +522,7 @@ public final class NFKMLXT5Gemma2Net: Module {
 
     static let parameterKeys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
                                              NFKParameterMaxTokens, NFKParameterSeed,
+                                             NFKParameterRepetitionPenalty, NFKParameterStopSequences,
                                              NFKMLXGenerationParameterKey.cacheQuantizationBits,
                                              NFKMLXGenerationParameterKey.cacheQuantizationGroupSize,
                                              NFKMLXGenerationParameterKey.cacheQuantizationPerChannelKeys]
@@ -553,6 +557,7 @@ public final class NFKMLXT5Gemma2Net: Module {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber { options.temperature = value.floatValue }
         if let value = try NFKMLXStepSampling.topP(from: request) { options.topP = value }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber { options.topK = value.intValue }
+        if let value = try NFKMLXRepetitionPenalty.value(from: request) { options.repetitionPenalty = value }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
             try NFKMLXContextRoom.requireLimit(value.intValue, source: identifier)
             options.maxTokens = value.intValue
@@ -574,19 +579,23 @@ public final class NFKMLXT5Gemma2Net: Module {
         let images = try NFKMLXVisionPrompt.images(of: request)
         guard images.isEmpty || net.readsImages else { throw NFKMLXError.unsupportedInput }
         let options = try options(for: request)
+        let stops = try NFKMLXStopSequences(request: request)
         try options.cacheQuantization?.validate(headDimensions: net.configuration.decoder.headDimensions)
         lock.lock()
         defer { lock.unlock() }
         let size = net.configuration.vision?.imageSize ?? 896
         let pixels = try images.map { try NFKMLXGemma3ImageProcessor.pixelValues(from: $0, imageSize: size) }
         let ids = promptTokens(prompt, imageCount: images.count)
-        let produced = try net.generate(prompt: ids, pixels: pixels, options: options)
-        let finish = produced.count >= options.maxTokens ? NFKFinishReasonLength : NFKFinishReasonStop
+        let decode: ([Int]) -> String = { [tokenizer] in tokenizer.decode($0) }
+        let proceeds = NFKMLXStopSequences.watching(stops, decode: decode)
+        let produced = try net.generate(prompt: ids, pixels: pixels, options: options) { proceeds?($0) ?? true }
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
         return NFKInferenceResult(outputs: [
-            NFKOutputText: tokenizer.decode(produced),
+            NFKOutputText: reply,
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: ids.count, cachedTokens: 0, outputTokens: produced.count,
                                                 reasoningTokens: nil),
-            NFKOutputFinishReason: finish,
+            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
+                                                                   stopped: stopped),
         ])
     }
 }

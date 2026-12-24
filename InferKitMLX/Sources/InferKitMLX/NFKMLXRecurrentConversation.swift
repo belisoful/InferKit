@@ -274,12 +274,14 @@ enum NFKMLXRecurrentGeneration {
     /// Generation through `cached` against the conversation `request` names or its prompt continues, or a cache
     /// kept for no later request where it turns reuse off: the prompt resumes from the furthest position the
     /// conversation can, the rest prefills with snapshots at `turnStart`, the prompt's end, and every 4096
-    /// positions, and each new token then runs alone. A run that fails discards the conversation. Runs under
+    /// positions, and each new token then runs alone. `onToken` sees each token, and answering false ends the
+    /// run. A run that fails discards the conversation. Runs under
     /// the backend's generation lock. Answers the tokens produced and the position the prefill started at.
     static func run(_ promptTokens: [Int], turnStart: Int?, cached: NFKRecurrentCachedGeneration,
                     conversations: NFKMLXConversationKeeper<NFKMLXRecurrentConversation>, request: NFKInferenceRequest,
                     sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?, stops: Set<Int>,
-                    afforded: () -> Int, spills: Bool, verify: () throws -> Void) throws -> (produced: [Int], start: Int) {
+                    afforded: () -> Int, spills: Bool, verify: () throws -> Void,
+                    onToken: ((Int) -> Bool)? = nil) throws -> (produced: [Int], start: Int) {
         let strengths = NFKMLXAdapterRun.strengths
         // A conversation's cache computed at other adapter strengths starts over.
         let (name, state) = conversations.conversation(
@@ -321,6 +323,7 @@ enum NFKMLXRecurrentGeneration {
             try verify()
             if stops.contains(next) || NFKMLXErrorScope.hasFailed { break }
             produced.append(next)
+            if let onToken, !onToken(next) { break }
             guard let following else { break }
             token = following
         }

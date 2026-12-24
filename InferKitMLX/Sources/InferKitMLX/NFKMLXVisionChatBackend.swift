@@ -86,7 +86,8 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
     /// tools and their call format where its release's template renders tools.
     static func parameterKeys(holdsAdapters: Bool, callsTools: Bool) -> Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed, NFKParameterConversationKey,
+                                 NFKParameterSeed, NFKParameterRepetitionPenalty, NFKParameterStopSequences,
+                                 NFKParameterConversationKey,
                                  NFKMLXGenerationParameterKey.reusesPromptCache]
         if holdsAdapters {
             keys.insert(NFKParameterAdapterStrengths)
@@ -158,6 +159,10 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
             ?? NFKMLXGenerationBackend.defaultAnswerTokens
         let seed = (request.parameter(forKey: NFKParameterSeed) as? NSNumber)?.uint64Value
         let (inputIds, images, format, stops) = try prompt(for: request)
+        try sampling.readRepetitionPenalty(request, prompt: inputIds)
+        let stopSequences = try NFKMLXStopSequences(
+            request: request, callMarkers: NFKMLXToolCalling.callMarkers(for: request, format: format))
+        let decode: ([Int]) -> String = { [model] in model.chatTokenizer.decode($0.map { NSNumber(value: $0) }) }
         let limit = try NFKMLXContextRoom.bounded(maximumTokens, promptTokens: inputIds.count,
                                                   contextLength: model.chatDecoder.configuration.contextLength,
                                                   source: identifier)
@@ -170,15 +175,17 @@ public final class NFKMLXVisionChatBackend: NSObject, NFKInferenceBackend {
                 model: model, inputIds: inputIds, images: images, conversations: conversations, request: request,
                 sampling: sampling, limit: limit, seed: seed,
                 afforded: { NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: runBytes) },
-                spills: adapterStrengths.isEmpty, stops: stops)
+                spills: adapterStrengths.isEmpty, stops: stops,
+                onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
         }
-        let reply = model.chatTokenizer.decode(produced.map { NSNumber(value: $0) })
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
         var outputs: [String: Any] = callsTools
             ? NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request, format: format, source: identifier)
             : [NFKOutputText: reply]
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: inputIds.count, cachedTokens: cached,
                                                       outputTokens: produced.count, reasoningTokens: nil)
-        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs,
+                                                                        stopped: stopped)
         return NFKInferenceResult(outputs: outputs)
     }
 

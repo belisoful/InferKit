@@ -76,7 +76,7 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     which it does not read.
   - A closure backend cannot know what its closure reads, so the caller names it:
     `NFKMLXModuleBackend` and `NFKMLXMattingBackend` take `forwardInputKeys` / `forwardParameterKeys`
-    on the request-aware initializer, and `NFKMLXDiffusionBackend` takes `encodedInputKeys` /
+    on the request-aware initializer, whose forward may throw to refuse a request, and `NFKMLXDiffusionBackend` takes `encodedInputKeys` /
     `encodedParameterKeys`. Each unions them with the keys the class itself reads. AdaIN passes
     `NFKInputControl` and `NFKParameterStrength`, SAM passes `NFKSAMPointKey`
     (`NFKMLXSAMParameterKey.point` from Objective-C), and
@@ -159,6 +159,15 @@ Backends there adopt the same `NFKInferenceBackend` protocol from Swift:
     `NFKReasoningEffortLight` the same question costs 8 output tokens with no chain. A second
     request sharing a prefix reported 5 of its 6 input tokens as cached. gpt-oss is covered by the
     marker and detection tests only, not by a run.
+  - A backend that samples text reads `NFKParameterRepetitionPenalty` through `NFKMLXRepetitionPenalty`
+    (or `NFKMLXStepSampling.readRepetitionPenalty`) and `NFKParameterStopSequences` through
+    `NFKMLXStopSequences`, and declares both keys. `watching(_:decode:onToken:)` ends the run,
+    `cut(_:at:)` trims the reply, and `settled(_:)` holds a partial back. The penalty covers the prompt's
+    tokens and the reply's on every decode path, drafted and constrained runs included. Sa2VA, the
+    transcribers, Florence-2, TrOCR, and the translators decode greedily or by beam and read neither key.
+  - A chat backend reads its messages through `NFKMLXMessageContent.messages(of:)`, which joins text
+    parts and refuses any other part. `NFKMLXContextRoom.bounded` refuses a negative token limit and a
+    prompt of no tokens, and `NFKMLXStepSampling.topP(from:)` refuses a top-p outside (0, 1].
   - `NFKMLXLanguageBackend` and `NFKMLXDecoderBackend` stream a submitted job through
     `NFKMLXGenerationJob`: the generation loop's `onToken` reports each token, and answering false
     ends the run at the next token once the job is cancelled. `NFKMLXPartialReply` splits the reply

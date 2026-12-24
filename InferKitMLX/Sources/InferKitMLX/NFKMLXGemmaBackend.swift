@@ -290,7 +290,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed, NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
+                                 NFKParameterSeed, NFKParameterRepetitionPenalty, NFKParameterStopSequences,
+                                 NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
         if readsReasoningEffort {
             keys.insert(NFKParameterReasoningEffort)
         }
@@ -382,32 +383,40 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         let draftTokens = draftTokens(for: request)
 
         if let (promptTokens, format) = try toolPrompt(for: request) {
+            try sampling.readRepetitionPenalty(request, prompt: promptTokens)
+            let stopSequences = try NFKMLXStopSequences(request: request, format: .gemmaChannels,
+                                                        callMarkers: NFKMLXToolCalling.callMarkers(for: request, format: format))
             let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                                seed: seed, stops: stopTokens, draftTokens: draftTokens,
-                                                               request: request)
-            let (reasoning, answer, reasoningTokens) = split(produced, thinks: true)
+                                                               request: request,
+                                                               onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+            let (reasoning, answer, reasoningTokens, stopped) = split(produced, thinks: true, at: stopSequences)
             var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning,
                                                     request: request, format: format, source: identifier)
             if !reasoning.isEmpty {
                 outputs[NFKOutputReasoning] = reasoning
             }
-            outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+            outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs,
+                                                                            stopped: stopped)
             outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
                                                           outputTokens: produced.count, reasoningTokens: reasoningTokens)
             return NFKInferenceResult(outputs: outputs)
         }
         let promptTokens = try tokens(for: request)
         let conversation = rendersConversation(request)
+        try sampling.readRepetitionPenalty(request, prompt: promptTokens)
+        let stopSequences = try NFKMLXStopSequences(request: request, format: conversation ? .gemmaChannels : nil)
         let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
                                                            seed: seed,
                                                            stops: stopTokens,
-                                                           draftTokens: draftTokens, request: request)
-        let (reasoning, answer, reasoningTokens) = split(produced, thinks: conversation)
+                                                           draftTokens: draftTokens, request: request,
+                                                           onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+        let (reasoning, answer, reasoningTokens, stopped) = split(produced, thinks: conversation, at: stopSequences)
         var outputs: [String: Any] = [
             NFKOutputText: answer,
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
                                                 outputTokens: produced.count, reasoningTokens: reasoningTokens),
-            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit),
+            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, stopped: stopped),
         ]
         if !reasoning.isEmpty {
             outputs[NFKOutputReasoning] = reasoning
@@ -417,11 +426,17 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
 
     /// A reply as the thinking it showed, its answer, and the thinking's token count. A reply to a
     /// Gemma 4 conversation (`thinks`) is split at its `<|channel>thought` … `<channel|>` channel; any
-    /// other reply is the answer whole, and its thinking share is unknown.
-    private func split(_ produced: [Int], thinks: Bool) -> (reasoning: String, answer: String, reasoningTokens: Int?) {
-        let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0) }
-        return NFKMLXUsage.split(decode(produced), format: thinks ? .gemmaChannels : nil, produced: produced, decode: decode)
+    /// other reply is the answer whole, and its thinking share is unknown. The answer ends before its first
+    /// match of `stops`, and `stopped` says whether it held one.
+    private func split(_ produced: [Int], thinks: Bool, at stops: NFKMLXStopSequences?)
+        -> (reasoning: String, answer: String, reasoningTokens: Int?, stopped: Bool) {
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: thinks ? .gemmaChannels : nil,
+                                                                     produced: produced, decode: decode)
+        return (reasoning, answer, reasoningTokens, stopped)
     }
+
+    private var decode: ([Int]) -> String { { [holder] in holder.tokenizer.decode($0) } }
 
     /// The input tokens a run of the request costs: a tool request's prompt rendered through the
     /// release's template, or the conversation or prompt tokenized as a run tokenizes it. Runs no
@@ -500,9 +515,10 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// its prompt's prefix finds, prefills the rest, and runs each new token alone, and a decoder without a
     /// cache runs the whole growing sequence each step. A step whose streamed layer could not be read throws,
     /// and the next request reads the release again. Answers the tokens produced, the limit, and how many of
-    /// the prompt's tokens a kept cache already held.
+    /// the prompt's tokens a kept cache already held. `onToken` sees each token, and answering false ends the run.
     func generate(_ promptTokens: [Int], sampling: NFKMLXStepSampling, maxTokens: Int?, seed: UInt64?,
-                  stops: Set<Int>, draftTokens: Int, request: NFKInferenceRequest? = nil)
+                  stops: Set<Int>, draftTokens: Int, request: NFKInferenceRequest? = nil,
+                  onToken: ((Int) -> Bool)? = nil)
         throws -> (tokens: [Int], limit: Int, cached: Int) {
         var tokens = promptTokens
         var produced = [Int]()
@@ -513,16 +529,16 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             defer { lastSpeculativeReport = report }
             return (try NFKMLXGemma4AssistedDrafting.generate(
                 prompt: promptTokens, assistant: assistant, verify: verifyStream, proposals: draftTokens,
-                sampling: sampling, limit: limit, seed: seed, stops: stops, report: &report), limit, 0)
+                sampling: sampling, limit: limit, seed: seed, stops: stops, report: &report, onToken: onToken), limit, 0)
         }
         if let draft = holder.draft, draftTokens > 0 {
             return (try speculate(promptTokens, draft: draft, proposals: draftTokens, sampling: sampling,
-                                  limit: limit, seed: seed, stops: stops), limit, 0)
+                                  limit: limit, seed: seed, stops: stops, onToken: onToken), limit, 0)
         }
         if let cached = holder.cached {
             guard limit > 0 else { return ([], limit, 0) }
             let (produced, start) = try conversationGenerate(promptTokens, cached: cached, sampling: sampling, limit: limit,
-                                                             seed: seed, stops: stops, request: request)
+                                                             seed: seed, stops: stops, request: request, onToken: onToken)
             return (produced, limit, start)
         }
         for step in 0 ..< max(limit, 0) {
@@ -533,6 +549,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             if stops.contains(next) { break }
             produced.append(next)
             tokens.append(next)
+            if let onToken, !onToken(next) { break }
         }
         return (produced, limit, 0)
     }
@@ -544,7 +561,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// that fails discards it. Answers the tokens produced and the position the prefill started at.
     private func conversationGenerate(_ promptTokens: [Int], cached: NFKGemmaCachedGeneration,
                                       sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?, stops: Set<Int>,
-                                      request: NFKInferenceRequest?) throws -> (produced: [Int], start: Int) {
+                                      request: NFKInferenceRequest?, onToken: ((Int) -> Bool)?) throws -> (produced: [Int], start: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
         let c = cached.configuration
         let strengths = NFKMLXAdapterRun.strengths
@@ -580,7 +597,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             start: start, end: promptTokens.count, turnStart: turnStart)
         let (produced, fed) = try cachedGenerate(fresh, cached: cached, cache: state.cache, sampling: sampling,
                                                  limit: limit, seed: seed, stops: stops,
-                                                 snapshotAt: snapshotAt) { _ in state.snapshot() }
+                                                 snapshotAt: snapshotAt, atSnapshot: { _ in state.snapshot() },
+                                                 onToken: onToken)
         guard !NFKMLXErrorScope.hasFailed else { return (produced, start) }
         state.record(fresh + fed)
         failed = false
@@ -601,7 +619,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// new token runs alone. Answers the tokens produced and the produced tokens a step ran through the cache.
     func cachedGenerate(_ promptTokens: [Int], cached: NFKGemmaCachedGeneration, cache: NFKMLXGemma3Cache,
                         sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?, stops: Set<Int>,
-                        snapshotAt: [Int] = [], atSnapshot: (NFKMLXGemma3Cache) -> Void = { _ in })
+                        snapshotAt: [Int] = [], atSnapshot: (NFKMLXGemma3Cache) -> Void = { _ in },
+                        onToken: ((Int) -> Bool)? = nil)
         throws -> (produced: [Int], fed: [Int]) {
         let logits = cached.prefill(promptTokens, cache: cache, stops: snapshotAt, atStop: atSnapshot)
         try verifyStream()
@@ -624,6 +643,7 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             try verifyStream()
             if stops.contains(next) || NFKMLXErrorScope.hasFailed { break }
             produced.append(next)
+            if let onToken, !onToken(next) { break }
             guard let following else { break }
             token = following
         }
@@ -647,12 +667,13 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// the reply is the greedy reply. Above 0 the proposals pass a rejection test that leaves the reply
     /// distributed as the decoder alone samples it (``NFKMLXLanguageNet/verifyBySampling(rows:proposals:proposalDistributions:options:)``).
     private func speculate(_ promptTokens: [Int], draft: (MLXArray) -> MLXArray, proposals count: Int,
-                           sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?, stops: Set<Int>) throws -> [Int] {
+                           sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?, stops: Set<Int>,
+                           onToken: ((Int) -> Bool)?) throws -> [Int] {
         var report = NFKMLXSpeculativeReport()
         defer { lastSpeculativeReport = report }
         return try NFKMLXPrefillDrafting.generate(prompt: promptTokens, draft: draft, target: holder.logits,
                                                   verify: verifyStream, proposals: count, sampling: sampling,
-                                                  limit: limit, seed: seed, stops: stops, report: &report)
+                                                  limit: limit, seed: seed, stops: stops, report: &report, onToken: onToken)
     }
 }
 

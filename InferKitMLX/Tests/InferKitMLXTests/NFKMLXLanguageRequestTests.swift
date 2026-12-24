@@ -4,8 +4,8 @@
 //
 //  What the language backends take from a request and what they refuse, one set of cases over every backend a
 //  tiny random network can stand in for: the token limit, top-p, message content parts, an empty prompt, the
-//  option names, and a constrained reply after a template that opens a reasoning chain. Runs where MLX has a
-//  Metal library.
+//  option names, the stop sequences, the repetition penalty, and a constrained reply after a template that opens
+//  a reasoning chain. Runs where MLX has a Metal library.
 //
 
 import XCTest
@@ -55,9 +55,9 @@ final class NFKMLXLanguageRequestTests: XCTestCase {
                                      identifier: "deepseek")
     }
 
-    private func backends() throws -> [(name: String, backend: NFKInferenceBackend)] {
+    private func backends(_ vocabulary: NFKTokenizer? = nil) throws -> [(name: String, backend: NFKInferenceBackend)] {
         NFKMLXRandom.seed(71)
-        let tokenizer = try NFKMLXBackendTestSupport.tokenizer()
+        let tokenizer = try vocabulary ?? NFKMLXBackendTestSupport.tokenizer()
         let net = NFKMLXLanguage.makeNet(.tiny)
         return [
             ("language", NFKMLXLanguageBackend(net: net, tokenizer: tokenizer, identifier: "language")),
@@ -176,6 +176,133 @@ final class NFKMLXLanguageRequestTests: XCTestCase {
         try requireMLXRuntime()
         for (name, backend) in try backends() where ["language", "granite", "deepseek", "phi"].contains(name) {
             XCTAssertEqual(backend.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.reusesPromptCache), true, name)
+        }
+    }
+
+    // MARK: Stop sequences
+
+    func testAStopSequenceEndsTheReplyBeforeItsFirstMatch() throws {
+        try requireMLXRuntime()
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer(size: 512)
+        for (name, backend) in try backends(tokenizer) {
+            try NFKMLXReplyControlTestSupport.checkStopSequences(name, backend, [NFKInputPrompt: "Hi"])
+        }
+    }
+
+    func testEveryPartialReplyBeginsTheStoppedReply() throws {
+        try requireMLXRuntime()
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer(size: 512)
+        let streaming: Set<String> = ["language", "decoder", "phi"]
+        for (name, backend) in try backends(tokenizer) where streaming.contains(name) {
+            (backend as? NFKMLXLanguageBackend)?.partialResultInterval = 0
+            (backend as? NFKMLXDecoderBackend)?.partialResultInterval = 0
+            let inputs: [String: Any] = [NFKInputPrompt: "Hi"]
+            var (parameters, whole, _) = try NFKMLXReplyControlTestSupport.variedRun(name, backend, inputs, [:], length: 24)
+            // The last four characters stop the run, so the partial replies cover most of it.
+            let stop = String(whole.text.suffix(4))
+            let match = try XCTUnwrap(whole.text.range(of: stop), name)
+            let expected = String(whole.text[..<match.lowerBound])
+            parameters[NFKParameterStopSequences] = [stop]
+            if backend.supportedParameterKeys?.contains(NFKMLXGenerationParameterKey.reusesPromptCache) == true {
+                parameters[NFKMLXGenerationParameterKey.reusesPromptCache] = false
+            }
+            let finished = expectation(description: name)
+            let partials = NFKMLXPartialTexts()
+            let job = try XCTUnwrap(backend.submitInferenceJob?(for: NFKInferenceRequest(inputs: inputs, parameters: parameters)))
+            job.progressHandler = { partials.add($0.partialResult?.text) }
+            job.completionHandler = { _ in finished.fulfill() }
+            wait(for: [finished], timeout: 60)
+            XCTAssertEqual(job.result?.text, expected, name)
+            for partial in partials.all {
+                XCTAssertTrue(expected.hasPrefix(partial), "\(name): \(partial) does not begin \(expected)")
+            }
+        }
+    }
+
+    // MARK: The repetition penalty
+
+    func testARepetitionPenaltyOfOneSamplesAsNoneAndOthersAreRefusedByName() throws {
+        try requireMLXRuntime()
+        for (name, backend) in try backends() {
+            try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues(name, backend, [NFKInputPrompt: "Hi"])
+        }
+    }
+
+    // A penalty of a million takes a positive score to nearly 0 and a negative one far below every other, so a
+    // greedy run takes a held token only where no other token scores above 0.
+    func testALargeRepetitionPenaltyKeepsAGreedyRunFromRepeatingAToken() throws {
+        try requireMLXRuntime()
+        for (name, backend) in try backends(try NFKMLXReplyControlTestSupport.numberedTokenizer()) {
+            let reply = try NFKMLXReplyControlTestSupport.reply(
+                backend, [NFKInputPrompt: "hello"],
+                [NFKParameterTemperature: 0, NFKParameterMaxTokens: 24, NFKParameterRepetitionPenalty: 1_000_000])
+            let pieces = NFKMLXReplyControlTestSupport.pieces(reply.text)
+            XCTAssertEqual(pieces.count, reply.tokens, "\(name): every token is one piece of \(reply.text)")
+            XCTAssertGreaterThan(pieces.count, 1, name)
+            XCTAssertEqual(Set(pieces).count, pieces.count, "\(name) repeats a token in \(reply.text)")
+            XCTAssertTrue(Set(pieces).isDisjoint(with: ["h", "e", "l", "o"]), "\(name) writes a token of the prompt")
+        }
+    }
+
+    // Each token scores a little less than the one before it at every step, so a run without a penalty repeats
+    // the first and a penalized one takes them in order, past the prompt's own.
+    func testThePenaltyCoversThePromptAndTheReplyOnBothSidesOfZero() throws {
+        try requireMLXRuntime()
+        let size = 16
+        let tokenizer = try NFKMLXReplyControlTestSupport.numberedTokenizer(size: size)
+        for sign in [Float(1), -1] {
+            let row = (0 ..< size).map { (id: Int) -> Float in
+                let step = Float(id) / Float(size)
+                return sign > 0 ? 2 - step : -1 - step
+            }
+            let logits: (MLXArray) -> MLXArray = { input in
+                broadcast(MLXArray(row).reshaped([1, 1, size]), to: [1, input.dim(1), size])
+            }
+            let scripted: [(name: String, backend: NFKInferenceBackend)] = [
+                ("decoder", NFKMLXDecoderBackend(logits: logits, tokenizer: tokenizer, identifier: "decoder",
+                                                 chatTemplate: nil, stopTokens: [])),
+                ("granite", NFKMLXGraniteBackend(logits: logits, tokenizer: tokenizer, identifier: "granite")),
+                ("nemotron", NFKMLXNemotronBackend(logits: logits, tokenizer: tokenizer, identifier: "nemotron")),
+            ]
+            for (name, backend) in scripted {
+                var parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 5]
+                let inputs: [String: Any] = [NFKInputPrompt: "eo"]
+                XCTAssertEqual(try NFKMLXReplyControlTestSupport.reply(backend, inputs, parameters).text, "hhhhh", name)
+                parameters[NFKParameterRepetitionPenalty] = 3
+                XCTAssertEqual(try NFKMLXReplyControlTestSupport.reply(backend, inputs, parameters).text, "hl[4][5][6]",
+                               "\(name) at sign \(sign)")
+            }
+        }
+    }
+
+    // The grammar's mask comes first, so the penalty never lets a token the constraint refuses through. The
+    // tokenizer names no end token, so a finished choice ends the run because nothing can follow it.
+    func testAPenalizedConstrainedReplyStaysAChoice() throws {
+        try requireMLXRuntime()
+        NFKMLXRandom.seed(83)
+        let tokenizer = try NFKMLXBackendTestSupport.tokenizer()
+        XCTAssertLessThan(tokenizer.eosTokenId, 0)
+        let backend = NFKMLXLanguageBackend(net: NFKMLXLanguage.makeNet(.tiny), tokenizer: tokenizer, identifier: "constrained")
+        let deepSeek = try deepSeek(tokenizer)
+        let choices = ["Hi", "Ho"]
+        let schema: [String: Any] = ["enum": choices]
+        let penalties: [Double?] = [nil, 0.01, 1_000_000]
+        for penalty in penalties {
+            let label = penalty.map { "penalty \($0)" } ?? "no penalty"
+            var parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 24]
+            parameters[NFKParameterRepetitionPenalty] = penalty
+            let inputs: [String: Any] = [NFKInputPrompt: "Hi"]
+            let choice = try NFKMLXReplyControlTestSupport.reply(
+                backend, inputs, parameters.merging([NFKParameterChoices: choices]) { $1 })
+            XCTAssertTrue(choices.contains(choice.text), "\(label): \(choice.text)")
+            XCTAssertEqual(choice.tokens, 2, label)
+            XCTAssertEqual(choice.finish, NFKFinishReasonStop, label)
+
+            // The grammar admits whitespace around the value.
+            let value = try NFKMLXReplyControlTestSupport.reply(
+                deepSeek, inputs, parameters.merging([NFKParameterJSONSchema: schema]) { $1 })
+            let written = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertTrue(["\"Hi\"", "\"Ho\""].contains(written), "DeepSeek, \(label): \(value.text)")
         }
     }
 

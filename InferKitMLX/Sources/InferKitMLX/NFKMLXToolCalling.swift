@@ -1200,6 +1200,12 @@ enum NFKMLXToolCalling {
         }
     }
 
+    /// The markers of `format` where `request` offers tools, at which a reply's text ends and its calls begin;
+    /// none for a request that offers none, whose reply is text throughout.
+    static func callMarkers(for request: NFKInferenceRequest, format: NFKMLXToolCallFormat?) -> [String] {
+        templateTools(for: request) != nil ? format?.markers ?? [] : []
+    }
+
     /// The result keys ``outputs(answer:reasoning:request:format:source:)`` can write.
     static let outputKeys: Set<String> = [NFKOutputText, NFKOutputToolCalls, NFKOutputAssistantMessage]
 

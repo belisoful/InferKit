@@ -272,6 +272,25 @@ final class NFKMLXGemma3nConversationTests: XCTestCase {
         return (result.output(forKey: NFKOutputText) as? String ?? "", usage[NFKUsageCachedTokens] ?? -1)
     }
 
+    func testTheBackendTakesStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
+        let backend = try backend()
+        let inputs: [String: Any] = [NFKInputPrompt: "the quiet harbour"]
+        let (parameters, expected) = try NFKMLXReplyControlTestSupport.checkStopSequences("gemma 3n", backend, inputs, length: 48)
+        try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues("gemma 3n", backend, inputs)
+
+        var streamed = parameters
+        streamed[NFKMLXGenerationParameterKey.reusesPromptCache] = false
+        let finished = expectation(description: "finished")
+        let partials = NFKMLXPartialTexts()
+        let job = backend.submitInferenceJob(for: NFKInferenceRequest(inputs: inputs, parameters: streamed))
+        job.progressHandler = { partials.add($0.partialResult?.text) }
+        job.completionHandler = { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 60)
+        XCTAssertEqual(job.result?.text, expected)
+        XCTAssertTrue(partials.all.allSatisfy { expected.hasPrefix($0) }, "\(partials.all) in \(expected)")
+    }
+
     // A follow-up with or without a key continues its conversation, answers as a run that keeps nothing, and
     // a released conversation continues from the spill directory.
     func testTheBackendContinuesConversationsKeyedOrNotAndFromDisk() throws {

@@ -132,6 +132,7 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
     /// The parameters every Gemma 3 backend reads.
     private static let sharedParameterKeys: Set<String> = Set([
         NFKMLXGenerationParameterKey.draftTokens, NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
+        NFKParameterRepetitionPenalty, NFKParameterStopSequences,
         NFKParameterConversationKey, NFKParameterJSONSchema, NFKParameterOutputFormat, NFKParameterChoices,
         NFKParameterTools, NFKModelLoadOptionContextLength, NFKModelLoadOptionCacheBits, NFKModelLoadOptionCacheGroupSize,
         NFKMLXGenerationParameterKey.contextWindow, NFKMLXGenerationParameterKey.cacheQuantizationBits,
@@ -257,9 +258,9 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try run(request, onToken: nil) }
     }
 
-    /// Runs a request, handing `onToken` the tokens produced so far and the markers the reply's tool calls open
-    /// with. Answering false ends the run.
-    private func run(_ request: NFKInferenceRequest, onToken: (([Int], [String]) -> Bool)?) throws -> NFKInferenceResult {
+    /// Runs a request, handing `onToken` the tokens produced so far, the markers the reply's tool calls open
+    /// with, and the run's stop sequences. Answering false ends the run.
+    private func run(_ request: NFKInferenceRequest, onToken: (([Int], [String], NFKMLXStopSequences?) -> Bool)?) throws -> NFKInferenceResult {
         var options = try generationOptions(for: request)
         let depth = try loopedDepth(for: request)
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
@@ -305,23 +306,28 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: options.contextWindow)),
                 spills: adapterStrengths.isEmpty && quantization == nil)
         }
-        let callMarkers = NFKMLXToolCalling.templateTools(for: request) != nil ? prompt.toolCallFormat?.markers ?? [] : []
+        let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: prompt.toolCallFormat)
+        let stops = try NFKMLXStopSequences(request: request, callMarkers: callMarkers)
         var produced = [Int]()
+        let proceeds = NFKMLXStopSequences.watching(stops, decode: model.decode) { token in
+            produced.append(token)
+            return onToken?(produced, callMarkers, stops) ?? true
+        }
         // The held adapters read the run's strengths, and the decoder the run's depth, as each pass builds its graph.
         try NFKMLXLoopRun.$depth.withValue(.some(depth)) {
             try NFKMLXAdapterRun.$strengths.withValue(strengths) {
                 try model.generate(tokens: ids, images: prepared.images, options: options, promptCache: promptCache) { token in
-                    produced.append(token)
-                    return onToken?(produced, callMarkers) ?? true
+                    proceeds?(token) ?? true
                 }
             }
         }
-        var outputs = NFKMLXToolCalling.outputs(answer: model.decode(produced), reasoning: "", request: request,
+        let (reply, stopped) = NFKMLXStopSequences.cut(model.decode(produced), at: stops)
+        var outputs = NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request,
                                                 format: prompt.toolCallFormat, source: identifier)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: ids.count, cachedTokens: promptCache?.sharedPrefixLength ?? 0,
                                                       outputTokens: produced.count, reasoningTokens: nil)
         outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
-                                                                        outputs: outputs)
+                                                                        outputs: outputs, stopped: stopped)
         return NFKInferenceResult(outputs: outputs)
     }
 
@@ -342,6 +348,9 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
+        }
+        if let value = try NFKMLXRepetitionPenalty.value(from: request) {
+            options.repetitionPenalty = value
         }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
             options.maxTokens = value.intValue
@@ -489,9 +498,10 @@ public final class NFKMLXGemma3Backend: NSObject, NFKInferenceBackend {
         let maximum = max((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue ?? 256, 1)
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let result = try NFKMLXErrorScope.run { try run(request) { produced, callMarkers in
+                let result = try NFKMLXErrorScope.run { try run(request) { produced, callMarkers, stops in
+                    let reply = self.holder.model.decode(produced)
                     let partial = NFKInferenceResult(outputs: NFKMLXPartialReply.outputs(
-                        self.holder.model.decode(produced), format: nil, opensChain: false, callMarkers: callMarkers))
+                        stops?.settled(reply) ?? reply, format: nil, opensChain: false, callMarkers: callMarkers))
                     job.reportProgress(min(Double(produced.count) / Double(maximum), 0.99), partialResult: partial)
                     return !flag.isCancelled
                 } }

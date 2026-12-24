@@ -499,12 +499,14 @@ public final class NFKMLXPhi4MM: NSObject {
         if let seed = options.seed { MLXRandom.seed(seed) }
         let cache = NFKMLXKeyValueCache(layerCount: decoder.configuration.layerCount)
         var hidden = fusedHidden(decoder: decoder, inputIds: inputIds, features: features, cache: cache)
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: inputIds)
         var produced = [Int]()
         for _ in 0 ..< max(options.maxTokens, 0) {
             let logits = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
-            let next = NFKMLXLanguageNet.sample(logits, options: options)
+            let next = NFKMLXLanguageNet.sample(penalty?.penalized(logits) ?? logits, options: options)
             if endTokens.contains(next) { break }
             produced.append(next)
+            penalty?.append(next)
             if let onToken, !onToken(next) { break }
             hidden = decoder.hiddenStates(
                 fromEmbeddings: decoder.embed(MLXArray([Int32(next)]).reshaped([1, 1])), cache: cache)

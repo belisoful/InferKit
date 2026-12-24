@@ -53,6 +53,10 @@ and returns an [`NFKInferenceResult`](../Sources/InferKit/include/InferKit/NFKIn
   ignores the rest. A remote engine reads them under its own spelling, which the backend writes
   (`NFKParameterMaxTokens` goes out as `max_tokens`), so one request carries the same meaning to an
   in-process model and to a service.
+  The repetition penalty covers the prompt's tokens and the reply's: a positive score is divided by it and
+  a negative one multiplied. A stop sequence ends the reply before its first match, and the reply does not
+  hold it. On the MLX backends a stop sequence inside the reasoning or a tool call ends nothing, and
+  `NFKOutputFinishReason` is `stop`.
   `NFKParameterReasoningEffort` asks a reasoning model how hard to think, in the three levels
   `NFKReasoningEffortLight`, `NFKReasoningEffortModerate`, and `NFKReasoningEffortDeep`.
 - **outputs** — the result, keyed by name: `NFKOutputText` (a string), `NFKOutputStructured` (a

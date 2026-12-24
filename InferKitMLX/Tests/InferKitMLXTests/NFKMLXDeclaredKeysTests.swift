@@ -28,7 +28,7 @@ final class NFKMLXDeclaredKeysTests: XCTestCase {
                                             identifier: "tiny")
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages])
         for key in [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
-                    NFKParameterJSONSchema, NFKParameterOutputFormat, NFKParameterChoices,
+                    NFKParameterRepetitionPenalty, NFKParameterStopSequences, NFKParameterJSONSchema, NFKParameterOutputFormat, NFKParameterChoices,
                     NFKMLXGenerationParameterKey.draftTokens, NFKMLXGenerationParameterKey.chatTemplate,
                     NFKMLXGenerationParameterKey.reasoningFormat, NFKParameterReasoningEffort,
                     NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat] {

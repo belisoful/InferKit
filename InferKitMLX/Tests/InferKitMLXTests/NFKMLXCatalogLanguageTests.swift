@@ -247,6 +247,22 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
         }
     }
 
+    func testEveryEntryThatSamplesTextOffersThePenaltyAndTheStopSequences() throws {
+        let sampling = descriptors.filter { descriptor in
+            descriptor.tasks.contains(NFKModelTaskTextGeneration)
+                && descriptor.options.contains { $0.key == NFKParameterTemperature }
+        }
+        XCTAssertGreaterThan(sampling.count, 10)
+        for descriptor in sampling {
+            let penalty = try XCTUnwrap(descriptor.option(withKey: NFKParameterRepetitionPenalty), descriptor.identifier)
+            XCTAssertEqual(penalty.kind, NFKModelOptionKindNumber)
+            XCTAssertEqual((penalty.defaultValue as? NSNumber)?.doubleValue, 1)
+            XCTAssertGreaterThan(penalty.minimum?.doubleValue ?? 0, 0, "the backends refuse 0")
+            let stops = try XCTUnwrap(descriptor.option(withKey: NFKParameterStopSequences), descriptor.identifier)
+            XCTAssertEqual(stops.kind, NFKModelOptionKindTextList)
+        }
+    }
+
     func testTheDenseDecoderEntriesDeclareTheBackendsKeys() throws {
         let names = ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b", "qwen3-14b", "qwen3-32b", "qwen3-30b-a3b", "qwen1.5-moe-a2.7b",
                      "mixtral-8x7b-instruct", "gpt-oss-20b", "mistral-small-24b-instruct-2501", "smollm2-135m-instruct-gguf"]

@@ -298,6 +298,22 @@ final class NFKMLXGemma3Tests: XCTestCase {
         XCTAssertEqual(model.lastSpeculativeReport.rounds, rounds, "no proposals asked, none made")
     }
 
+    func testAPenalizedDraftedRunIsThePenalizedPlainRun() throws {
+        let model = try tinyModel()
+        let prompt = [2, 11, 12, 13, 14, 15]
+        // A penalty this large moves a greedy run off any token it holds, whatever the seed.
+        var options = greedy(20)
+        options.repetitionPenalty = 1000
+        let plain = try model.generate(tokens: prompt, options: options)
+        XCTAssertNotEqual(try model.generate(tokens: prompt, options: greedy(20)), plain, "the penalty moves this run")
+        NFKMLXRandom.seed(5)
+        for draft in [model, try tinyModel()] {
+            try model.useDraft(draft)
+            XCTAssertEqual(try model.generate(tokens: prompt, options: options), plain)
+            XCTAssertGreaterThan(model.lastSpeculativeReport.rounds, 0)
+        }
+    }
+
     func testDraftedGenerationHonorsStopsTheHandlerAndTheLimit() throws {
         let model = try tinyModel()
         let plain = try model.generate(tokens: [2, 11], options: greedy(12))

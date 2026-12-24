@@ -2056,6 +2056,12 @@ final class NFKMLXDeepSeekTests: XCTestCase {
             XCTAssertGreaterThan(report.rounds, 0, "\(label): the draft stack was actually consulted")
             XCTAssertEqual(report.proposed, report.rounds * c.dsparkBlockSize,
                            "\(label): every round proposed a whole block")
+            var penalized = options
+            penalized.repetitionPenalty = 1.5
+            var penalizedReport = NFKMLXSpeculativeReport()
+            XCTAssertEqual(net.generate(prompt: prompt, draft: draft, options: penalized, report: &penalizedReport),
+                           net.generate(prompt: prompt, options: penalized), "\(label) with a repetition penalty")
+            XCTAssertGreaterThan(penalizedReport.rounds, 0, label)
             print("VALIDATION runtime deepseek-\(label)-dspark-decode: \(speculative.count) tokens, "
                   + "\(report.accepted) of \(report.proposed) proposals accepted over "
                   + "\(report.rounds) rounds, identical to plain decoding")

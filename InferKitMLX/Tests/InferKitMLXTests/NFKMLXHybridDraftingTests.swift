@@ -50,14 +50,16 @@ final class NFKMLXHybridDraftingTests: XCTestCase {
         return net
     }
 
-    private func request(draftTokens: Int?) -> NFKInferenceRequest {
+    private func request(draftTokens: Int?, _ extra: [String: Any] = [:]) -> NFKInferenceRequest {
         var parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 10]
+        parameters.merge(extra) { $1 }
         parameters[NFKMLXGenerationParameterKey.draftTokens] = draftTokens
         return NFKInferenceRequest(inputs: [NFKInputPrompt: "abcde"], parameters: parameters)
     }
 
-    private func reply(_ backend: NFKMLXDecoderBackend, draftTokens: Int? = nil) throws -> String? {
-        try backend.runInference(for: request(draftTokens: draftTokens)).output(forKey: NFKOutputText) as? String
+    private func reply(_ backend: NFKMLXDecoderBackend, draftTokens: Int? = nil,
+                       _ extra: [String: Any] = [:]) throws -> String? {
+        try backend.runInference(for: request(draftTokens: draftTokens, extra)).output(forKey: NFKOutputText) as? String
     }
 
     private func backend(_ target: NFKMLXHybridLanguageNet, draft: NFKMLXHybridLanguageNet? = nil) -> NFKMLXDecoderBackend {
@@ -83,6 +85,30 @@ final class NFKMLXHybridDraftingTests: XCTestCase {
         XCTAssertGreaterThan(report.rounds, 0)
         XCTAssertEqual(try reply(drafted, draftTokens: 0), expected, "no draft tokens decodes without the draft")
         XCTAssertEqual(drafted.lastSpeculativeReport.rounds, report.rounds, "a plain run leaves the last report")
+    }
+
+    func testAPenalizedOrStoppedDraftedReplyIsThePlainOne() throws {
+        try requireMLXRuntime()
+        let target = randomNet(configuration(vocabularySize: 128, layerCount: 8), seed: 4)
+        let draft = randomNet(configuration(vocabularySize: 128, layerCount: 4), seed: 5)
+        let plain = backend(target)
+        let drafted = backend(target, draft: draft)
+        // A penalty this large moves a greedy run off any token it holds, whatever the seed.
+        let penalized: [String: Any] = [NFKParameterRepetitionPenalty: 1000]
+        let expected = try XCTUnwrap(try reply(plain, penalized))
+        XCTAssertNotEqual(try reply(plain), expected, "the penalty moves this run")
+        XCTAssertEqual(try reply(drafted, draftTokens: 3, penalized), expected)
+        XCTAssertGreaterThan(drafted.lastSpeculativeReport.rounds, 0)
+
+        let scalars = Array(expected.unicodeScalars)
+        XCTAssertGreaterThan(scalars.count, 4)
+        var stopped = penalized
+        let stop = String(String.UnicodeScalarView(scalars[2 ... 3]))
+        stopped[NFKParameterStopSequences] = [stop]
+        let match = try XCTUnwrap(expected.range(of: stop, options: .literal))
+        let cut = String(expected[..<match.lowerBound])
+        XCTAssertEqual(try reply(plain, stopped), cut)
+        XCTAssertEqual(try reply(drafted, draftTokens: 3, stopped), cut)
     }
 
     func testADraftThatAgreesKeepsEveryProposalAndTakesARoundPerFourTokens() throws {

@@ -245,6 +245,15 @@ final class NFKMLXT5Gemma2Tests: XCTestCase {
         XCTAssertThrowsError(try textOnly.runInference(for: request), "a release without a tower refuses an image")
     }
 
+    func testTheBackendTakesStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(19)
+        let backend = try backend(NFKMLXT5Gemma2Net(.tiny))
+        let inputs: [String: Any] = [NFKInputPrompt: "ab"]
+        try NFKMLXReplyControlTestSupport.checkStopSequences("t5gemma 2", backend, inputs, length: 96)
+        try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues("t5gemma 2", backend, inputs)
+    }
+
     func testAReleaseLayoutRoundTripsThroughTheFactory() throws {
         try requireMLXRuntime()
         MLXRandom.seed(17)

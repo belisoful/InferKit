@@ -23,7 +23,9 @@ public extension NFKMLXLanguageNet {
     /// is token-for-token identical to ``generate(prompt:options:promptCache:onToken:)``. Above 0 the
     /// acceptance test is the standard rejection scheme, which leaves the distribution over outputs
     /// exactly this model's own; the samples differ from a plain run under the same seed because the
-    /// random stream is consumed differently.
+    /// random stream is consumed differently. A repetition penalty applies to the draft's rows and to this
+    /// model's, each row over the prompt, the kept tokens, and the proposals before it, so the kept tokens are
+    /// those a plain run with the penalty keeps.
     ///
     /// The draft must share this model's vocabulary — a token id has to mean the same thing to both.
     /// How much time is saved depends on how often the draft agrees: a draft from the same family a
@@ -56,6 +58,7 @@ public extension NFKMLXLanguageNet {
         let draftPrompt = draft.prefill(prompt, cache: draftCache, chunkSize: options.prefillChunkSize)
         eval(draftPrompt)                            // the draft's own prompt logits are never read
 
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
         var produced = [Int]()
         // Appends a token to the output, or returns false when generation must stop here.
         func emit(_ token: Int) -> Bool {
@@ -65,13 +68,15 @@ public extension NFKMLXLanguageNet {
                 return false
             }
             produced.append(token)
+            penalty?.append(token)
             return onToken?(token) ?? true
         }
 
         // A streamed layer that could not be read leaves nothing to decode from.
         guard !streamFailed else { return produced }
         // The first token needs no draft: the prompt's own logits decide it.
-        var next = NFKMLXLanguageNet.sample(promptLogits[0, -1], options: options)
+        let first = promptLogits[0, -1]
+        var next = NFKMLXLanguageNet.sample(penalty?.penalized(first) ?? first, options: options)
         guard emit(next) else { return produced }
 
         while produced.count < options.maxTokens {
@@ -80,7 +85,8 @@ public extension NFKMLXLanguageNet {
             var proposalDistributions = [MLXArray]()
             var fed = next
             for _ in 0 ..< proposalsPerRound {
-                let logits = draft(MLXArray([Int32(fed)]).reshaped([1, 1]), cache: draftCache)[0, -1]
+                var logits = draft(MLXArray([Int32(fed)]).reshaped([1, 1]), cache: draftCache)[0, -1]
+                logits = penalty?.penalized(logits, after: proposals) ?? logits
                 if options.temperature > 0 {
                     let distribution = NFKMLXLanguageNet.probabilities(of: logits, options: options)
                     proposalDistributions.append(distribution)
@@ -95,9 +101,10 @@ public extension NFKMLXLanguageNet {
             // follows the j-th input, so row j is what proposal j is judged against and the last
             // row predicts what follows the final proposal.
             let batch = [next] + proposals
-            let rows = self(MLXArray(batch.map { Int32($0) }).reshaped([1, batch.count]), cache: cache)[0]
+            var rows = self(MLXArray(batch.map { Int32($0) }).reshaped([1, batch.count]), cache: cache)[0]
             promptCache?.record(batch)
             guard !streamFailed else { return produced }
+            rows = penalty?.penalized(rows: rows, proposals: proposals) ?? rows
 
             let (accepted, following) = options.temperature > 0
                 ? NFKMLXLanguageNet.verifyBySampling(rows: rows, proposals: proposals,
@@ -200,10 +207,8 @@ enum NFKMLXPrefillDrafting {
                          verify: () throws -> Void, proposals count: Int, sampling: NFKMLXStepSampling, limit: Int,
                          seed: UInt64?, stops: Set<Int>, report: inout NFKMLXSpeculativeReport,
                          onToken: ((Int) -> Bool)? = nil) throws -> [Int] {
-        var options = NFKMLXGenerationOptions()
-        options.temperature = sampling.temperature
-        options.topP = sampling.topP
-        options.topK = sampling.topK
+        let options = sampling.generationOptions
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
         let temperature = sampling.temperature
         if let seed { MLXRandom.seed(seed) }
         func input(_ sequence: [Int]) -> MLXArray { MLXArray(sequence.map(Int32.init)).reshaped([1, sequence.count]) }
@@ -216,7 +221,8 @@ enum NFKMLXPrefillDrafting {
             var drafted = tokens
             // The round's last token is the target's own, so the draft proposes no more than the reply has room for.
             while proposals.count < Swift.min(count, limit - produced.count - 1) {
-                let row = draft(input(drafted))[0, drafted.count - 1]
+                var row = draft(input(drafted))[0, drafted.count - 1]
+                row = penalty?.penalized(row, after: proposals) ?? row
                 let token: Int
                 if temperature > 0 {
                     let distribution = NFKMLXLanguageNet.probabilities(of: row, options: options)
@@ -231,9 +237,10 @@ enum NFKMLXPrefillDrafting {
             }
             // Row j predicts what follows the j-th proposal's predecessor, so row j judges proposal j and
             // the last row gives the token after the final proposal.
-            let rows = target(input(tokens + proposals))[0, (tokens.count - 1)...]
+            var rows = target(input(tokens + proposals))[0, (tokens.count - 1)...]
             eval(rows)
             try verify()
+            rows = penalty?.penalized(rows: rows, proposals: proposals) ?? rows
             let (accepted, following) = temperature > 0
                 ? NFKMLXLanguageNet.verifyBySampling(rows: rows, proposals: proposals,
                                                      proposalDistributions: distributions, options: options)
@@ -245,6 +252,7 @@ enum NFKMLXPrefillDrafting {
                 guard produced.count < limit, !stops.contains(token) else { return produced }
                 produced.append(token)
                 tokens.append(token)
+                penalty?.append(token)
                 if let onToken, !onToken(token) { return produced }
             }
         }

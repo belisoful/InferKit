@@ -248,6 +248,18 @@ final class NFKMLXGemma3RuntimeTests: XCTestCase {
         XCTAssertThrowsError(try run(backend, [NFKInputPrompt: "Hi"], [NFKParameterJSONSchema: "not an object"]))
     }
 
+    func testTheBackendTakesStopSequencesAndARepetitionPenalty() throws {
+        let extra = Dictionary(uniqueKeysWithValues: "abcfghjknpqtvwxyz".enumerated().map { (String($1), 40 + $0) })
+        MLXRandom.seed(17)
+        let model = NFKMLXGemma3Model(decoder: try textModel().decoder, vision: nil, projector: nil,
+                                      tokenizer: try tokenizer(extra: extra), tokens: NFKMLXGemma3Tokens(tokensPerImage: 3),
+                                      chatTemplate: nil)
+        let backend = NFKMLXGemma3Backend(model: model, identifier: "tiny")
+        let inputs: [String: Any] = [NFKInputPrompt: "Hi"]
+        try NFKMLXReplyControlTestSupport.checkStopSequences("gemma 3", backend, inputs, length: 48)
+        try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues("gemma 3", backend, inputs)
+    }
+
     // The choice is one character of two byte-fallback tokens, so the first token leaves it unfinished.
     func testAPartialReplyHoldsBackACharacterWhoseBytesAreStillArriving() throws {
         try requireMLXRuntime()

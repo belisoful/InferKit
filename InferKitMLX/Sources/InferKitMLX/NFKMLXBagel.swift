@@ -692,11 +692,21 @@ public final class NFKMLXBagelNet: Module {
     public func generateText(from context: NFKMLXBagelContext, startToken: Int32, endToken: Int32,
                              maxLength: Int, temperature: Float = 0,
                              onToken: ((Int32) -> Bool)? = nil) -> [Int32] {
+        generateText(from: context, startToken: startToken, endToken: endToken, maxLength: maxLength,
+                     temperature: temperature, penalty: nil, onToken: onToken)
+    }
+
+    /// ``generateText(from:startToken:endToken:maxLength:temperature:onToken:)`` with `penalty` on the tokens it
+    /// holds and those the run keeps.
+    func generateText(from context: NFKMLXBagelContext, startToken: Int32, endToken: Int32, maxLength: Int,
+                      temperature: Float, penalty: NFKMLXRepetitionPenalty?,
+                      onToken: ((Int32) -> Bool)?) -> [Int32] {
         var working = context
         var current = startToken
         var produced = [Int32]()
         for _ in 0 ..< maxLength {
-            let logits = self.logits(appending: [current], to: &working)[-1].asType(.float32)
+            var logits = self.logits(appending: [current], to: &working)[-1].asType(.float32)
+            logits = penalty?.penalized(logits) ?? logits
             let next: Int32
             if temperature > 0 {
                 next = MLXRandom.categorical(logits / temperature).item(Int32.self)
@@ -705,6 +715,7 @@ public final class NFKMLXBagelNet: Module {
             }
             if next == endToken { break }
             produced.append(next)
+            penalty?.append(Int(next))
             if let onToken, !onToken(next) { break }
             current = next
         }

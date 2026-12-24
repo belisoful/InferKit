@@ -271,15 +271,15 @@ enum NFKMLXGemma4AssistedDrafting {
     /// last pass left in the cache, cut to the sequence's length as the reference's cache returns them: the full
     /// layer's from the first position, the sliding layer's from `sliding_window` − 1 positions before the last
     /// pass's first new position. At temperature 0 the reply is the target's greedy reply.
+    /// A repetition penalty applies to the target's rows, each over the prompt, the kept tokens, and the
+    /// proposals before it, and leaves the drafter's proposals and their distributions raw.
     static func generate(prompt: [Int], assistant: NFKGemma4AssistedDraft, verify: () throws -> Void,
                          proposals count: Int, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
                          stops: Set<Int>, report: inout NFKMLXSpeculativeReport,
                          onProposals: (([Int]) -> Void)? = nil, onToken: ((Int) -> Bool)? = nil) throws -> [Int] {
         guard !prompt.isEmpty, limit > 0 else { return [] }
-        var options = NFKMLXGenerationOptions()
-        options.temperature = sampling.temperature
-        options.topP = sampling.topP
-        options.topK = sampling.topK
+        let options = sampling.generationOptions
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
         if let seed { MLXRandom.seed(seed) }
         func input(_ sequence: [Int]) -> MLXArray { MLXArray(sequence.map(Int32.init)).reshaped([1, sequence.count]) }
         let window = assistant.net.configuration.text.slidingWindow
@@ -290,6 +290,7 @@ enum NFKMLXGemma4AssistedDrafting {
             guard produced.count < limit, !stops.contains(token) else { return false }
             produced.append(token)
             tokens.append(token)
+            penalty?.append(token)
             return onToken?(token) ?? true
         }
         let target = assistant.configuration
@@ -302,7 +303,8 @@ enum NFKMLXGemma4AssistedDrafting {
         var pass = assistant.target(input(tokens), cache)
         eval(pass.logits, pass.hidden)
         try verify()
-        guard emit(NFKMLXLanguageNet.sample(pass.logits[tokens.count - 1], options: options)) else { return produced }
+        let first = pass.logits[tokens.count - 1]
+        guard emit(NFKMLXLanguageNet.sample(penalty?.penalized(first) ?? first, options: options)) else { return produced }
         var hiddenIndex = 0
 
         while produced.count < limit {
@@ -333,9 +335,10 @@ enum NFKMLXGemma4AssistedDrafting {
             }
             onProposals?(proposals)
             pass = assistant.target(input([tokens[length - 1]] + proposals), cache)
-            let rows = pass.logits
+            var rows = pass.logits
             eval(rows, pass.hidden)
             try verify()
+            rows = penalty?.penalized(rows: rows, proposals: proposals) ?? rows
             let (accepted, following) = options.temperature > 0
                 ? NFKMLXLanguageNet.verifyBySampling(rows: rows, proposals: proposals,
                                                      proposalDistributions: distributions, options: options)

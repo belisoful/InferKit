@@ -165,6 +165,7 @@ extension NFKMLXGemma3n {
         let cache = promptCache?.cache ?? NFKMLXGemma3nCache(layerCount: model.decoder.configuration.layerCount)
         let fresh = Array(tokens[start...])
         let stops: Set<Int> = [endOfTurn, endOfSequence]
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: tokens)
         do {
             var logits = try model.lastLogits(MLXArray(fresh.map(Int32.init)).reshaped([1, fresh.count]),
                                               image: fresh.contains(model.tokens.imageToken) ? pixels : nil,
@@ -172,8 +173,9 @@ extension NFKMLXGemma3n {
                                               cache: cache)[0]
             promptCache?.record(Array(key[start...]))
             for _ in 0 ..< max(options.maxTokens, 0) {
-                let next = NFKMLXLanguageNet.sample(logits, options: options)
+                let next = NFKMLXLanguageNet.sample(penalty?.penalized(logits) ?? logits, options: options)
                 if stops.contains(next) { break }
+                penalty?.append(next)
                 if !onToken(next) { break }
                 logits = try model(MLXArray([Int32(next)]).reshaped([1, 1]), cache: cache)[0, -1]
                 promptCache?.record([next])
@@ -230,7 +232,8 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         let keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed, NFKParameterConversationKey,
+                                 NFKParameterSeed, NFKParameterRepetitionPenalty, NFKParameterStopSequences,
+                                 NFKParameterConversationKey,
                                  NFKMLXGenerationParameterKey.reusesPromptCache]
         return adapterStrengths.isEmpty ? keys : keys.union([NFKParameterAdapterStrengths])
     }
@@ -260,7 +263,7 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
         try NFKMLXErrorScope.run { try run(request, onToken: nil) }
     }
 
-    private func run(_ request: NFKInferenceRequest, onToken: ((Int, [Int]) -> Bool)?) throws
+    private func run(_ request: NFKInferenceRequest, onToken: (([Int], NFKMLXStopSequences?) -> Bool)?) throws
         -> NFKInferenceResult {
         var options = NFKMLXGenerationOptions()
         if let releaseSampling {
@@ -276,6 +279,9 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
+        }
+        if let value = try NFKMLXRepetitionPenalty.value(from: request) {
+            options.repetitionPenalty = value
         }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
             options.maxTokens = value.intValue
@@ -312,21 +318,27 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
             conversations.finish(name, failed: failed, afforded: NFKMLXConversationBudget.afforded(
                 info: modelInfo, runBytes: keyValueBytes(positions: contextLength)), spills: adapterStrengths.isEmpty)
         }
+        let stops = try NFKMLXStopSequences(request: request)
         var produced = [Int]()
+        let proceeds = NFKMLXStopSequences.watching(stops, decode: gemma.decode) { token in
+            produced.append(token)
+            return onToken?(produced, stops) ?? true
+        }
         // The held adapters read the run's strengths as each pass builds its graph.
         try NFKMLXAdapterRun.$strengths.withValue(strengths) {
             try gemma.generate(tokens: ids, pixels: media.pixels, mel: media.mel, options: options,
                                promptCache: promptCache) { token in
-                produced.append(token)
-                return onToken?(token, produced) ?? true
+                proceeds?(token) ?? true
             }
         }
         failed = false
+        let (reply, stopped) = NFKMLXStopSequences.cut(gemma.decode(produced), at: stops)
         return NFKInferenceResult(outputs: [
-            NFKOutputText: gemma.decode(produced),
+            NFKOutputText: reply,
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: ids.count, cachedTokens: promptCache?.sharedPrefixLength ?? 0,
                                                 outputTokens: produced.count, reasoningTokens: nil),
-            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens),
+            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
+                                                                   stopped: stopped),
         ])
     }
 
@@ -493,9 +505,10 @@ public final class NFKMLXGemma3nBackend: NSObject, NFKInferenceBackend {
         let maximum = max((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue ?? 256, 1)
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let result = try NFKMLXErrorScope.run { try run(request) { _, produced in
+                let result = try NFKMLXErrorScope.run { try run(request) { produced, stops in
+                    let reply = self.holder.model.decode(produced)
                     let partial = NFKInferenceResult(outputs: NFKMLXPartialReply.outputs(
-                        self.holder.model.decode(produced), format: nil, opensChain: false, callMarkers: []))
+                        stops?.settled(reply) ?? reply, format: nil, opensChain: false, callMarkers: []))
                     job.reportProgress(min(Double(produced.count) / Double(maximum), 0.99),
                                        partialResult: partial)
                     return !flag.isCancelled

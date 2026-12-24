@@ -126,6 +126,15 @@ final class NFKMLXGemma4MultimodalBackendTests: XCTestCase {
         XCTAssertNotNil(result.output(forKey: NFKOutputUsage))
     }
 
+    func testAReplyAboutAnImageTakesStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
+        let backend = NFKMLXGemmaLanguage.multimodalBackend(try model())
+        let inputs: [String: Any] = [NFKInputPrompt: "what is it",
+                                     NFKInputImage: NFKMLXFluxControlNetBackendTests.plate(width: 8, height: 8)]
+        try NFKMLXReplyControlTestSupport.checkStopSequences("gemma 4", backend, inputs, length: 48)
+        try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues("gemma 4", backend, inputs)
+    }
+
     // The effort opens the system turn with the thinking marker and leaves the generation prompt at the model's
     // turn, and a reply's thinking channel comes back apart from its answer.
     func testAReasoningEffortTurnsThinkingOnAndTheChannelComesBackApart() throws {

@@ -54,6 +54,20 @@ final class NFKMLXEagle3DraftTests: XCTestCase {
         }
     }
 
+    func testAPenalizedEagleRunMatchesThePenalizedPlainRun() throws {
+        try requireMLXRuntime()
+        let target = tinyTarget()
+        let prompt = [3, 17, 42, 8]
+        // A penalty this large moves a greedy run off any token it holds, whatever the seed.
+        var options = greedy(24)
+        options.repetitionPenalty = 1000
+        let plain = target.generate(prompt: prompt, options: options)
+        XCTAssertNotEqual(target.generate(prompt: prompt, options: greedy(24)), plain, "the penalty moves this run")
+        var report = NFKMLXSpeculativeReport()
+        XCTAssertEqual(target.generate(prompt: prompt, options: options, eagleDraft: tinyDraft(), report: &report), plain)
+        XCTAssertGreaterThan(report.rounds, 0)
+    }
+
     func testEagleDecodingHonorsStopsAndTheHandler() throws {
         try requireMLXRuntime()
         let target = tinyTarget()

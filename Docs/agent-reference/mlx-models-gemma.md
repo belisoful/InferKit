@@ -118,8 +118,8 @@ quarter of the floor.
   reads `NFKInputPrompt` / `NFKInputMessages` (+ `NFKInputImage` on the 4B: `CGImage`, `CVPixelBuffer`,
   or texture through the image bridge, resized as the release's processor resizes it: torchvision's
   antialiased bilinear on the 8-bit pixels, with alpha dropped and the stored color kept as
-  `convert_to_rgb` keeps it), honors temperature / top-p / max-tokens / seed, streams each token through a submitted
-  job's `partialResult` and cancels between tokens. A partial leaves out a character whose bytes are still
+  `convert_to_rgb` keeps it), honors temperature / top-p / max-tokens / seed, the repetition penalty, and stop
+  sequences, streams each token through a submitted job's `partialResult` and cancels between tokens. A partial leaves out a character whose bytes are still
   arriving and the text from a tool call's opening marker on (`NFKMLXPartialReply`). A chat template that does
   not render fails the request; the turns `handRenderedChat` builds are for a release without a template.
   `NFKMLXGemmaLanguage.backend(directoryURL:)` routes a Gemma 3 config here. ObjC: `[NFKMLXGemma3 backendWithDirectoryURL:error:]`,
@@ -375,8 +375,8 @@ quarter of the floor.
   480,000 samples (30 seconds), as the release's extractor truncates at `max_length`, and a clip shorter
   than one 513-sample frame yields no frames, which the backend refuses.
   `NFKMLXGemma3nBackend` reads `NFKInputPrompt` / `NFKInputMessages` (+ `NFKInputImage` and
-  `NFKInputAudio`), honors temperature / top-p / top-k / max-tokens / seed and prompt-cache
-  reuse, and streams through a submitted job's `partialResult`, which leaves out a character whose bytes are still arriving. A token limit of 0
+  `NFKInputAudio`), honors temperature / top-p / top-k / max-tokens / seed, the repetition penalty, stop
+  sequences, and prompt-cache reuse, and streams through a submitted job's `partialResult`, which leaves out a character whose bytes are still arriving. A token limit of 0
   answers with no token. `NFKInputAudio` that does not decode is refused. The turns follow the release
   chat template (`NFKMLXGemma3n.chatText`): a system message opens the first turn followed by a blank
   line, the picture and the clip come after it in the first user turn, and each turn's text is trimmed. ObjC: `[NFKMLXGemma3n backendWithDirectoryURL:error:]`,
@@ -836,7 +836,8 @@ quarter of the floor.
     full layer's from the first position, the sliding layer's from `sliding_window` − 1 before the pass's first new
     position (`testACachedRoundReadsWhatAWholePassComputes` holds them to a whole-sequence pass across a rollback).
   - A round's drafter steps evaluate together, with one read of the proposals per round; the proposals after a
-    drafted stop token are dropped.
+    drafted stop token are dropped. A repetition penalty applies to the target's rows, each over the proposals
+    before it, and leaves the drafter's own rows raw.
   - The drafter is held at the release's `precision` whatever `draftBits` asks. It holds 79 million parameters
     (157 MB at bfloat16), and 4 bits lowers the E2B drafter's kept proposals on the story prompt below from
     53 of 431 (12%) to 11 of 675 (1.6%), at 0.45× plain.

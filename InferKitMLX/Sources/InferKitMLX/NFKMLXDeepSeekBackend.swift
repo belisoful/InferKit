@@ -63,12 +63,15 @@ public extension NFKMLXDeepSeekNet {
         continued?.finish(key, cache: cache)
         var produced = [Int]()
         let cursor = options.constraint?.makeCursor()
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
 
         for _ in 0 ..< Swift.max(options.maxTokens, 0) {
             var row = logits[0, -1]
             if let cursor {
+                if cursor.isExhausted { break }
                 row = row + cursor.allowedTokenMask().asType(row.dtype)
             }
+            row = penalty?.penalized(row) ?? row
             let next = NFKMLXLanguageNet.sample(row, options: options)
             // A failed evaluation samples as token 0.
             if NFKMLXErrorScope.hasFailed || options.stopTokens.contains(next)
@@ -77,6 +80,7 @@ public extension NFKMLXDeepSeekNet {
             }
             produced.append(next)
             cursor?.accept(next)
+            penalty?.append(next)
             if let onToken, !onToken(next) { break }
             logits = self(MLXArray([Int32(next)]).reshaped([1, 1]), cache: cache)
             eval(logits)
@@ -239,7 +243,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [
             NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
-            NFKParameterJSONSchema, NFKMLXGenerationParameterKey.chatTemplate,
+            NFKParameterRepetitionPenalty, NFKParameterStopSequences, NFKParameterJSONSchema, NFKMLXGenerationParameterKey.chatTemplate,
             NFKMLXGenerationParameterKey.prefillChunkSize, NFKParameterConversationKey,
             NFKMLXGenerationParameterKey.reusesPromptCache,
             NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
@@ -406,13 +410,18 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
             spanMask = inputs.images
         }
         let key = Self.conversationKey(promptTokens, spans: spans ?? [])
-        let (produced, cached) = generate(promptTokens, key: key, embeddings: embeddings, images: spanMask, options: options,
-                                          conversation: NFKMLXConversation.name(of: request),
-                                          reuses: NFKMLXConversation.reuses(request))
         let decode = { [holder] (tokens: [Int]) in holder.tokenizer.decode(tokens.map(NSNumber.init(value:))) }
         let reasoningFormat = NFKMLXLanguageBackend.splitFormat(for: options)
         let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
-        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
+        let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: toolCallFormat)
+        let stops = try NFKMLXStopSequences(request: request, format: reasoningFormat, opensChain: opensChain,
+                                            callMarkers: callMarkers)
+        let (produced, cached) = generate(promptTokens, key: key, embeddings: embeddings, images: spanMask, options: options,
+                                          conversation: NFKMLXConversation.name(of: request),
+                                          reuses: NFKMLXConversation.reuses(request),
+                                          onToken: NFKMLXStopSequences.watching(stops, decode: decode))
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat,
                                                                      opensChain: opensChain, produced: produced,
                                                                      decode: decode)
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
@@ -423,7 +432,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cached,
                                                       outputTokens: produced.count, reasoningTokens: reasoningTokens)
         outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
-                                                                        outputs: outputs)
+                                                                        outputs: outputs, stopped: stopped)
         return NFKInferenceResult(outputs: outputs)
     }
 
@@ -441,6 +450,9 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
+        }
+        if let value = try NFKMLXRepetitionPenalty.value(from: request) {
+            options.repetitionPenalty = value
         }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
             options.maxTokens = value.intValue
@@ -526,7 +538,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
     /// interleaving their steps would read each other's positions.
     private func generate(_ tokens: [Int], key: [Int], embeddings: MLXArray? = nil, images: MLXArray? = nil,
                           options: NFKMLXGenerationOptions, conversation: String?,
-                          reuses: Bool) -> (produced: [Int], cached: Int) {
+                          reuses: Bool, onToken: ((Int) -> Bool)?) -> (produced: [Int], cached: Int) {
         generationLock.lock(); defer { generationLock.unlock() }
         var resolved = options
         resolved.constraint = constraint(for: options)
@@ -535,7 +547,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
         if let draft, resolved.draftTokens > 0, resolved.temperature == 0,
            resolved.constraint == nil {
             return (holder.net.generate(prompt: tokens, draft: draft, embeddings: embeddings,
-                                        images: images, options: resolved), 0)
+                                        images: images, options: resolved, onToken: onToken), 0)
         }
         let configuration = holder.net.configuration
         resolveSpill()
@@ -550,7 +562,7 @@ public final class NFKMLXDeepSeekBackend: NSObject, NFKInferenceBackend {
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: options.contextWindow)), spills: true)
         }
         let produced = holder.net.generate(prompt: tokens, key: key, embeddings: embeddings, images: images,
-                                           options: resolved, promptCache: promptCache, onToken: nil)
+                                           options: resolved, promptCache: promptCache, onToken: onToken)
         return (produced, promptCache?.sharedPrefixLength ?? 0)
     }
 
@@ -608,6 +620,8 @@ public extension NFKMLXDeepSeekNet {
     /// instead. The rejection scheme that keeps a sampled run distributed correctly needs the
     /// draft's own probability at each proposed token; the stack's Markov walk biases each position
     /// by the token chosen before it, so that probability is not the one its returned logits carry.
+    /// A repetition penalty applies to this decoder's rows, which decide every kept token, and leaves
+    /// the stack's proposals raw.
     ///
     /// - Parameter prompt: the prompt's token ids.
     /// - Parameter draft: the release's draft stack, which shares this decoder's embedding and head.
@@ -639,6 +653,7 @@ public extension NFKMLXDeepSeekNet {
                                    chunkSize: options.prefillChunkSize)
         eval(promptLogits)
 
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
         var produced = [Int]()
         func emit(_ token: Int) -> Bool {
             // A failed evaluation samples as token 0.
@@ -647,10 +662,12 @@ public extension NFKMLXDeepSeekNet {
                 return false
             }
             produced.append(token)
+            penalty?.append(token)
             return onToken?(token) ?? true
         }
 
-        var next = NFKMLXLanguageNet.sample(promptLogits[0, -1], options: options)
+        let first = promptLogits[0, -1]
+        var next = NFKMLXLanguageNet.sample(penalty?.penalized(first) ?? first, options: options)
         guard emit(next) else { return produced }
 
         while produced.count < options.maxTokens {
@@ -666,9 +683,10 @@ public extension NFKMLXDeepSeekNet {
             // gives the token after the whole block.
             let saved = cache.snapshot()
             let batch = [next] + proposals
-            let rows = self(MLXArray(batch.map(Int32.init)).reshaped([1, batch.count]),
+            var rows = self(MLXArray(batch.map(Int32.init)).reshaped([1, batch.count]),
                             cache: cache)[0]
             eval(rows)
+            rows = penalty?.penalized(rows: rows, proposals: proposals) ?? rows
             let (accepted, following) = NFKMLXLanguageNet.verifyGreedily(rows: rows,
                                                                         proposals: proposals)
             report.rounds += 1

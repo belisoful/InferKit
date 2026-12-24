@@ -542,20 +542,24 @@ public final class NFKMLXGemma3Model {
         let continued = promptCache
         continued?.record(Array(key[start...]))
         let cursor = options.constraint?.makeCursor()
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: ids)
         if let draft, images.isEmpty, cursor == nil, decoder.activeLoopedDepth == nil, options.draftTokens > 0 {
             return try speculate(after: hidden, prompt: ids, cache: cache, promptCache: continued, draft: draft,
-                                 options: options, stops: stops, onToken: onToken)
+                                 options: options, penalty: penalty, stops: stops, onToken: onToken)
         }
         var produced = [Int]()
         for _ in 0 ..< Swift.max(options.maxTokens, 0) {
             var last = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
             if let cursor {
+                if cursor.isExhausted { break }
                 last = last + cursor.allowedTokenMask().asType(last.dtype)
             }
+            last = penalty?.penalized(last) ?? last
             let next = NFKMLXLanguageNet.sample(last, options: options)
             if stops.contains(next) || (cursor != nil && next == cursor?.endToken) { break }
             produced.append(next)
             cursor?.accept(next)
+            penalty?.append(next)
             if !onToken(next) { break }
             hidden = decoder.hiddenStates(
                 fromEmbeddings: decoder.embed(MLXArray([Int32(next)]).reshaped([1, 1])), cache: cache)
@@ -644,7 +648,7 @@ public final class NFKMLXGemma3Model {
     /// the draft then starts over from every token this model holds rows for.
     private func speculate(after hidden: MLXArray, prompt ids: [Int], cache: NFKMLXGemma3Cache,
                            promptCache: NFKMLXGemma3PromptCache?, draft: NFKMLXGemma3Model,
-                           options: NFKMLXGenerationOptions, stops: Set<Int>,
+                           options: NFKMLXGenerationOptions, penalty: NFKMLXRepetitionPenalty?, stops: Set<Int>,
                            onToken: (Int) -> Bool) throws -> [Int] {
         let proposalsPerRound = Swift.max(options.draftTokens, 1)
         let drafter = draft.decoder
@@ -670,18 +674,20 @@ public final class NFKMLXGemma3Model {
         func emit(_ token: Int) -> Bool {
             guard produced.count < options.maxTokens, !stops.contains(token) else { return false }
             produced.append(token)
+            penalty?.append(token)
             return onToken(token)
         }
 
-        var next = NFKMLXLanguageNet.sample(decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1]),
-                                            options: options)
+        let first = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
+        var next = NFKMLXLanguageNet.sample(penalty?.penalized(first) ?? first, options: options)
         guard emit(next) else { return produced }
         while produced.count < options.maxTokens {
             var proposals = [Int]()
             var distributions = [MLXArray]()
             var fed = next
             for _ in 0 ..< proposalsPerRound {
-                let row = draftRow(after: fed)
+                var row = draftRow(after: fed)
+                row = penalty?.penalized(row, after: proposals) ?? row
                 if options.temperature > 0 {
                     let distribution = NFKMLXLanguageNet.probabilities(of: row, options: options)
                     distributions.append(distribution)
@@ -698,7 +704,8 @@ public final class NFKMLXGemma3Model {
             let verified = decoder.hiddenStates(
                 fromEmbeddings: decoder.embed(MLXArray(batch.map { Int32($0) }).reshaped([1, batch.count])), cache: cache)
             try verifyStream(clearing: promptCache)
-            let rows = decoder.logits(fromHidden: verified)[0]
+            var rows = decoder.logits(fromHidden: verified)[0]
+            rows = penalty?.penalized(rows: rows, proposals: proposals) ?? rows
             let (accepted, following) = options.temperature > 0
                 ? NFKMLXLanguageNet.verifyBySampling(rows: rows, proposals: proposals,
                                                      proposalDistributions: distributions, options: options)

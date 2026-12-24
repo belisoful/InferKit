@@ -115,7 +115,8 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
     /// a draft model proposes tokens. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed, NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
+                                 NFKParameterSeed, NFKParameterRepetitionPenalty, NFKParameterStopSequences, NFKParameterTools,
+                                 NFKMLXGenerationParameterKey.toolCallFormat]
         if hasDraftModel {
             keys.insert(NFKMLXGenerationParameterKey.draftTokens)
         }
@@ -169,19 +170,26 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
         }
 
         let (promptTokens, format, reasoningFormat) = try prompt(for: request)
-        let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
-                                                           seed: seed, stops: stopTokens, draftTokens: draftTokens,
-                                                           request: request)
+        try sampling.readRepetitionPenalty(request, prompt: promptTokens)
         let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0.map { NSNumber(value: $0) }) }
         let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
-        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
+        let stopSequences = try NFKMLXStopSequences(
+            request: request, format: reasoningFormat, opensChain: opensChain,
+            callMarkers: NFKMLXToolCalling.callMarkers(for: request, format: format))
+        let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
+                                                           seed: seed, stops: stopTokens, draftTokens: draftTokens,
+                                                           request: request,
+                                                           onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat,
                                                                      opensChain: opensChain, produced: produced, decode: decode)
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request, format: format,
                                                 source: identifier)
         if !reasoning.isEmpty {
             outputs[NFKOutputReasoning] = reasoning
         }
-        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs,
+                                                                        stopped: stopped)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
                                                       outputTokens: produced.count, reasoningTokens: reasoningTokens)
         return NFKInferenceResult(outputs: outputs)
@@ -233,7 +241,8 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
     /// decoder without a cache runs the whole growing sequence each step. Answers the tokens produced, the
     /// limit, and how many of the prompt's tokens a kept cache already held.
     private func generate(_ promptTokens: [Int], sampling: NFKMLXStepSampling, maxTokens: Int?, seed: UInt64?,
-                          stops: Set<Int>, draftTokens: Int, request: NFKInferenceRequest)
+                          stops: Set<Int>, draftTokens: Int, request: NFKInferenceRequest,
+                          onToken: ((Int) -> Bool)?)
         throws -> (tokens: [Int], limit: Int, cached: Int) {
         var tokens = promptTokens
         var produced = [Int]()
@@ -244,7 +253,8 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
             defer { lastSpeculativeReport = report }
             return (try NFKMLXPrefillDrafting.generate(prompt: promptTokens, draft: draft, target: holder.logits,
                                                        verify: verifyStream, proposals: draftTokens, sampling: sampling,
-                                                       limit: max(limit, 0), seed: seed, stops: stops, report: &report),
+                                                       limit: max(limit, 0), seed: seed, stops: stops, report: &report,
+                                                       onToken: onToken),
                     limit, 0)
         }
         if let cached = holder.cached {
@@ -255,7 +265,7 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
                 promptTokens, turnStart: nil, cached: cached, conversations: conversations, request: request,
                 sampling: sampling, limit: limit, seed: seed, stops: stops,
                 afforded: { NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: conversationBytes(cached)) },
-                spills: adapterStrengths.isEmpty, verify: verifyStream)
+                spills: adapterStrengths.isEmpty, verify: verifyStream, onToken: onToken)
             return (produced, limit, start)
         }
         for step in 0 ..< max(limit, 0) {
@@ -266,6 +276,7 @@ public final class NFKMLXNemotronBackend: NSObject, NFKInferenceBackend {
             if stops.contains(next) { break }
             produced.append(next)
             tokens.append(next)
+            if let onToken, !onToken(next) { break }
         }
         return (produced, limit, 0)
     }

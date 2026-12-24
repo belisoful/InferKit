@@ -202,7 +202,9 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   replaced by the image's expansion as the release's processor does. SmolVLM2's template iterates every
   message's content as parts, so its text messages become parts too (`chatTextAsParts`). Decoding is greedy unless
   the request samples (these downloads carry no `generation_config.json`, so the release's sampling would differ
-  between a 2B and an 8B directory); the default reply is 128 tokens.
+  between a 2B and an 8B directory); the default reply is 128 tokens. `NFKParameterRepetitionPenalty` and
+  `NFKParameterStopSequences` apply as on the language backends (`mlx-models-language.md`); the penalty's prompt
+  tokens hold the image placeholders, which the reply never writes.
 - Tools (2026-12-09): a release whose template shows a tool-call syntax (`NFKMLXToolCallFormat.detected`) calls
   tools; of the three, only Qwen3-VL's does (Hermes `<tool_call>` calls, `<tool_response>` answers in a user turn).
   Pixtral calls tools through a built-in template (the next item). SmolVLM2's template writes no tool syntax, so its
@@ -1083,7 +1085,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `{"type": "function", "function": …}`, and, where no span reads, a `functools[…]` list. A run stops
   at the turn end and the generation config's ids (`<|end|>` 200020, `<|endoftext|>` 199999). The backend
   writes `NFKOutputToolCalls`, `NFKOutputAssistantMessage`, and `NFKOutputFinishReason` (`tool_calls`
-  where the reply calls tools); `tokenCount` counts the declarations. Pictures and clips keep their
+  where the reply calls tools); `tokenCount` counts the declarations. A stop sequence ends the reply before the
+  call syntax's marker and never inside a call. Pictures and clips keep their
   placement in a tool conversation: the added system turn precedes the first user turn they open.
   Weight-free: `NFKMLXPhi4MMTests` renders the tools and a tool conversation and holds both to the
   release template through `NFKMLXChatTemplateRenderer`, checks the format choice and the outputs, and

@@ -3,8 +3,9 @@
 //  InferKitMLX
 //
 //  How a decoder that runs its own token loop picks each token: greedy at temperature 0, else drawn at the
-//  temperature from the logits the top-k and nucleus filters leave, as the shared sampler draws. A presence
-//  penalty, where set, first lowers the logit of every token the run has produced.
+//  temperature from the logits the top-k and nucleus filters leave, as the shared sampler draws. A repetition
+//  penalty, where set, first lowers the score of every token the prompt or the run holds, and a presence
+//  penalty then the logit of every token the run has produced.
 //
 
 import Foundation
@@ -18,6 +19,8 @@ struct NFKMLXStepSampling {
     /// Subtracted from the logit of every token already produced in the run, as vLLM's presence penalty
     /// subtracts it: generated tokens only, never the prompt's. 0 leaves the logits as they are.
     var presencePenalty: Float = 0
+    /// The run's repetition penalty, shared by the copies of one run's sampling, or nil for none.
+    private(set) var repetition: NFKMLXRepetitionPenalty?
     /// The tokens produced so far as a `[vocabulary]` mask of 0 and 1, shared by the copies of one run's
     /// sampling and built lazily so a pass can be queued before the previous token is read.
     private let produced = ProducedTokens()
@@ -72,6 +75,23 @@ struct NFKMLXStepSampling {
         }
     }
 
+    /// Takes the request's `NFKParameterRepetitionPenalty` for a run after `prompt`, and throws for a value that
+    /// is not finite or not above 0.
+    mutating func readRepetitionPenalty(_ request: NFKInferenceRequest, prompt: [Int]) throws {
+        repetition = NFKMLXRepetitionPenalty(try NFKMLXRepetitionPenalty.value(from: request) ?? 1, prompt: prompt)
+    }
+
+    /// The temperature, the filters, and the repetition penalty as options, for a drafted run, which samples
+    /// through ``NFKMLXLanguageNet/probabilities(of:options:)`` and keeps its own record of the tokens.
+    var generationOptions: NFKMLXGenerationOptions {
+        var options = NFKMLXGenerationOptions()
+        options.temperature = temperature
+        options.topP = topP
+        options.topK = topK
+        options.repetitionPenalty = repetition?.value ?? 1
+        return options
+    }
+
     /// The next token from one row of logits, the random draw seeded with `seed` plus the step where a seed
     /// is set. Without a filter the draw is the one these decoders always made, so a seeded run repeats.
     func next(_ logits: MLXArray, seed: UInt64?, step: Int) -> Int {
@@ -82,6 +102,15 @@ struct NFKMLXStepSampling {
     /// reading it. A seed takes effect as the draw is built, so tokens built in order draw as
     /// ``next(_:seed:step:)`` does.
     func token(_ logits: MLXArray, seed: UInt64?, step: Int) -> MLXArray {
+        guard let repetition else {
+            return presenceToken(logits, seed: seed, step: step)
+        }
+        let token = presenceToken(repetition.penalized(logits), seed: seed, step: step)
+        repetition.append(token)
+        return token
+    }
+
+    private func presenceToken(_ logits: MLXArray, seed: UInt64?, step: Int) -> MLXArray {
         guard presencePenalty != 0 else {
             return draw(logits, seed: seed, step: step)
         }

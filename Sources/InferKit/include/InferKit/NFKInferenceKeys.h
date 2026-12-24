@@ -261,10 +261,12 @@ extern NSString * const NFKParameterTopP;
 extern NSString * const NFKParameterTopK;
 /*! The maximum number of tokens to generate (NSNumber). */
 extern NSString * const NFKParameterMaxTokens;
-/*! The penalty dividing the score of tokens already generated, discouraging repetition (NSNumber).
-	1 disables it; values above 1 penalize more. */
+/*! The penalty on tokens the prompt or the reply already holds (NSNumber above 0): a positive score
+	is divided by it and a negative one multiplied. 1 disables it; values above 1 penalize more. */
 extern NSString * const NFKParameterRepetitionPenalty;
-/*! The stop sequences (NSArray<NSString *>). Generation ends when the output ends with one of them. */
+/*! The stop sequences (NSArray<NSString *>; an in-process backend also takes a lone NSString).
+	Generation ends at the first one the output reaches, and the output does not hold it. An empty
+	string stops nothing. */
 extern NSString * const NFKParameterStopSequences;
 /*! How much the model reasons before it answers (NSString): NFKReasoningEffortLight,
 	NFKReasoningEffortModerate, or NFKReasoningEffortDeep. A backend maps the three to its provider's

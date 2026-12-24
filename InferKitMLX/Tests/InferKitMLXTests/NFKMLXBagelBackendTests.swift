@@ -94,6 +94,32 @@ final class NFKMLXBagelBackendTests: XCTestCase {
         XCTAssertEqual(try size(edit), [512, 512], "the source fitted to 512 pixels on its shortest side")
     }
 
+    // An answer above temperature 0 draws unseeded, so the run is greedy and a large penalty varies it.
+    func testAnAnswerTakesARepetitionPenaltyAndStopSequences() throws {
+        try requireMLXRuntime()
+        let backend = tinyBagel(includesGeneration: false).inferenceBackend()
+        func answer(_ parameters: [String: Any]) throws -> String {
+            let answering: [String: Any] = [NFKMLXBagelParameterKey.task: NFKMLXBagelParameterKey.taskAnswer,
+                                            NFKParameterMaxTokens: 12]
+            let all = parameters.merging(answering) { $1 }
+            let result = try run(backend, [NFKInputPrompt: "a fox"], all)
+            return try XCTUnwrap(result.text)
+        }
+        XCTAssertEqual(try answer([NFKParameterRepetitionPenalty: 1]), try answer([:]))
+        let varied = try answer([NFKParameterRepetitionPenalty: 1_000_000])
+        let scalars = Array(varied.unicodeScalars)
+        XCTAssertGreaterThan(scalars.count, 4)
+        XCTAssertEqual(Set(scalars).count, scalars.count, "the answer repeats a token: \(scalars.map(\.value))")
+        XCTAssertTrue(Set(scalars).isDisjoint(with: Set("a fox".unicodeScalars)))
+
+        let stop = String(String.UnicodeScalarView(scalars[2 ... 3]))
+        let stopped = try answer([NFKParameterRepetitionPenalty: 1_000_000, NFKParameterStopSequences: [stop]])
+        XCTAssertEqual(Array(stopped.unicodeScalars), Array(scalars[..<2]))
+        for refused in [[NFKParameterRepetitionPenalty: 0], [NFKParameterStopSequences: 7]] {
+            XCTAssertThrowsError(try answer(refused), "\(refused)")
+        }
+    }
+
     func testARequestNoTaskCanTakeIsRefused() throws {
         try requireMLXRuntime()
         let backend = tinyBagel().inferenceBackend()

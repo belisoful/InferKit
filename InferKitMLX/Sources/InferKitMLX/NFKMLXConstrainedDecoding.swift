@@ -57,6 +57,14 @@ public protocol NFKMLXConstraintCursor: AnyObject {
     func accept(_ token: Int)
     /// The id that ends the output, admitted only once the grammar is satisfied.
     var endToken: Int? { get }
+    /// Whether the grammar admits no token at all, the end token included. The run ends there, since a mask that
+    /// refuses every token leaves nothing to sample. Defaults to false. Introduced in InferKit 0.4.0.
+    var isExhausted: Bool { get }
+}
+
+public extension NFKMLXConstraintCursor {
+    /// False: the cursor always admits a token. Introduced in InferKit 0.4.0.
+    var isExhausted: Bool { false }
 }
 
 /// A constraint defined byte by byte over a hashable state: the grammar advances one byte at a
@@ -69,6 +77,8 @@ public protocol NFKMLXConstraintCursor: AnyObject {
 open class NFKMLXByteConstraint<State: Hashable>: NFKMLXTokenConstraint, @unchecked Sendable {
     public let vocabulary: NFKMLXVocabulary
     private var masks = [State: MLXArray]()
+    /// The states whose mask admits nothing: no token advances them, and the vocabulary names no end token.
+    private var exhausted = Set<State>()
     private let lock = NSLock()
 
     public init(vocabulary: NFKMLXVocabulary) {
@@ -133,8 +143,16 @@ open class NFKMLXByteConstraint<State: Hashable>: NFKMLXTokenConstraint, @unchec
         let mask = MLXArray(values)
         lock.lock()
         masks[state] = mask
+        if allowed.isEmpty, vocabulary.endToken == nil { exhausted.insert(state) }
         lock.unlock()
         return mask
+    }
+
+    /// Whether ``mask(for:)`` admits no token from `state`.
+    func isExhausted(_ state: State) -> Bool {
+        guard vocabulary.endToken == nil else { return false }
+        _ = mask(for: state)
+        return lock.withLock { exhausted.contains(state) }
     }
 
     public func makeCursor() -> any NFKMLXConstraintCursor { Cursor(constraint: self) }
@@ -147,6 +165,7 @@ open class NFKMLXByteConstraint<State: Hashable>: NFKMLXTokenConstraint, @unchec
             state = constraint.initialState()
         }
         var endToken: Int? { constraint.vocabulary.endToken }
+        var isExhausted: Bool { constraint.isExhausted(state) }
         func allowedTokenMask() -> MLXArray { constraint.mask(for: state) }
         func accept(_ token: Int) {
             guard token != constraint.vocabulary.endToken,

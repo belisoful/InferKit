@@ -210,6 +210,19 @@ extension NFKModelOption {
                 help: "One strength per adapter loaded under adapters, in their order, for this run: 1 as trained, 0 off, and a negative strength reverses an adapter. A run without it uses the strengths they were loaded at.",
                 minimum: -2, maximum: 2, step: 0.05)
     }
+
+    /// The penalty on the tokens a prompt and its reply already hold.
+    static var repetitionPenalty: NFKModelOption {
+        .option(NFKParameterRepetitionPenalty, kind: NFKModelOptionKindNumber, title: "Repetition penalty",
+                help: "Divides the positive logit of every token the prompt or the reply already holds by this and multiplies a negative one by it. 1 leaves sampling as it is.",
+                defaultValue: 1.0, minimum: 0.01, step: 0.05)
+    }
+
+    /// The strings that end a reply.
+    static var stopSequences: NFKModelOption {
+        .option(NFKParameterStopSequences, kind: NFKModelOptionKindTextList, title: "Stop sequences",
+                help: "Strings that end the reply before the first one it reaches. The reply does not hold it.")
+    }
 }
 
 extension NFKMLXCatalogEntry {

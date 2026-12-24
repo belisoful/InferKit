@@ -213,6 +213,14 @@ struct NFKMLXReleaseSampling: Equatable, Sendable {
 ///
 /// ``usesReleaseSampling`` set to false skips step 3. A backend that takes no build options skips step 2.
 /// Objective-C cannot build these options, so an Objective-C caller sets sampling through step 1.
+///
+/// Each step's logits take these in order, each where the run sets it:
+///
+/// 1. The constraint's mask.
+/// 2. ``repetitionPenalty``.
+/// 3. The presence penalty of a backend that reads ``NFKMLXGenerationParameterKey/presencePenalty``.
+/// 4. ``temperature``. At 0 the largest logit is the next token, and the filters do not apply.
+/// 5. ``topK``, then ``topP``.
 public struct NFKMLXGenerationOptions: Sendable {
     /// The most tokens to produce, not counting the prompt. Defaults to 256 for a direct `generate` call.
     /// A backend runs a request whose options and parameters leave it unset to the room its context
@@ -241,6 +249,12 @@ public struct NFKMLXGenerationOptions: Sendable {
         get { chosenTopK ?? 0 }
         set { chosenTopK = newValue }
     }
+    /// The penalty on the tokens the prompt and the reply already hold: a positive logit of such a token is
+    /// divided by it and a negative one multiplied by it, once however often the token appears. Above 1
+    /// discourages repeats, below 1 encourages them, and 1 applies none. It applies at temperature 0 too, where a
+    /// drafted run keeps the tokens a plain run with the penalty keeps. The value is finite and above 0. A
+    /// release's own `repetition_penalty` is not read. Defaults to 1. Introduced in InferKit 0.4.0.
+    public var repetitionPenalty: Float = 1
     /// The sampling values a caller set: step 2 of the sampling order.
     private var chosenTemperature: Float?
     private var chosenTopP: Float?
@@ -419,18 +433,22 @@ public extension NFKMLXLanguageNet {
         // failed evaluation.
         guard !streamFailed, !NFKMLXErrorScope.hasFailed else { return produced }
         let cursor = options.constraint?.makeCursor()
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
 
         for _ in 0 ..< Swift.max(options.maxTokens, 0) {
             var row = logits[0, -1]
             if let cursor {
+                if cursor.isExhausted { break }
                 row = row + cursor.allowedTokenMask().asType(row.dtype)
             }
+            row = penalty?.penalized(row) ?? row
             let next = NFKMLXLanguageNet.sample(row, options: options)
             // A failed evaluation samples as token 0.
             if NFKMLXErrorScope.hasFailed { break }
             if options.stopTokens.contains(next) || (cursor != nil && next == cursor?.endToken) { break }
             produced.append(next)
             cursor?.accept(next)
+            penalty?.append(next)
             if let onToken, !onToken(next) { break }
             logits = self(MLXArray([Int32(next)]).reshaped([1, 1]), cache: cache)
             promptCache?.record([next])
@@ -591,10 +609,12 @@ public extension NFKMLXLanguageNet {
 ///
 /// Reads `NFKInputPrompt` or `NFKInputMessages` and returns `NFKOutputText`.
 /// A lone `NFKInputPrompt` is the text as written, with no chat turn around it. `NFKParameterTemperature`,
-/// `NFKParameterTopP`, `NFKParameterTopK`, `NFKParameterMaxTokens`, and `NFKParameterSeed` override the
-/// defaults. A release whose `generation_config.json` samples defaults to its temperature, top-p, and top-k.
+/// `NFKParameterTopP`, `NFKParameterTopK`, `NFKParameterRepetitionPenalty`, `NFKParameterMaxTokens`, and
+/// `NFKParameterSeed` override the defaults. A release whose `generation_config.json` samples defaults to its
+/// temperature, top-p, and top-k.
 /// A request that sets no `NFKParameterMaxTokens`, over options that set no `maxTokens`, runs to an end token
-/// or to the room the context leaves.
+/// or to the room the context leaves. `NFKParameterStopSequences` ends the answer before the first of its
+/// strings, which the answer does not hold; a string inside the reasoning or a tool call ends nothing.
 ///
 /// Tools: `NFKParameterTools` renders into the release's chat template, and the calls the model
 /// writes come back under `NFKOutputToolCalls`, read in the syntax ``NFKMLXToolCallFormat`` names,
@@ -776,7 +796,7 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     static func parameterKeys(holdsAdapters: Bool, callsTools: Bool) -> Set<String> {
         var keys: Set<String> = [
             NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
-            NFKParameterJSONSchema, NFKParameterOutputFormat, NFKParameterChoices,
+            NFKParameterRepetitionPenalty, NFKParameterStopSequences, NFKParameterJSONSchema, NFKParameterOutputFormat, NFKParameterChoices,
             NFKModelLoadOptionContextLength, NFKModelLoadOptionCacheBits, NFKModelLoadOptionCacheGroupSize,
             NFKMLXGenerationParameterKey.contextWindow,
             NFKMLXGenerationParameterKey.cacheQuantizationBits,
@@ -1079,16 +1099,18 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         let decode = NFKMLXLanguage.replyDecoder(tokenizer,
                                                  skipping: NFKMLXLanguage.skippedSpecialTokens(releaseSpecialTokens,
                                                                                                keepingMarkers: markers))
-        let onToken = job.map { job in
+        let opensChain = NFKMLXPartialReply.opensChain(tokens, format: reasoningFormat, decode: decode)
+        let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: toolCallFormat)
+        let stops = try NFKMLXStopSequences(request: request, format: reasoningFormat, opensChain: opensChain,
+                                            callMarkers: callMarkers)
+        let onToken = NFKMLXStopSequences.watching(stops, decode: decode, onToken: job.map { job in
             Self.partialReporter(job, prompt: tokens, limit: options.maxTokens, format: reasoningFormat,
-                                 callMarkers: NFKMLXToolCalling.templateTools(for: request) != nil ? toolCallFormat?.markers ?? [] : [],
-                                 decode: decode)
-        }
+                                 callMarkers: callMarkers, stops: stops, decode: decode)
+        })
         let (produced, cached) = try generate(tokens, options: options, conversation: Self.conversation(of: request),
                                               holder: holder, onToken: onToken)
-        let reply = decode(produced)
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
 
-        let opensChain = NFKMLXPartialReply.opensChain(tokens, format: reasoningFormat, decode: decode)
         let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat, opensChain: opensChain,
                                                                      produced: produced, decode: decode)
 
@@ -1099,9 +1121,8 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         if !reasoning.isEmpty {
             outputs[NFKOutputReasoning] = reasoning
         }
-        let calls = (outputs[NFKOutputToolCalls] as? [Any])?.isEmpty == false
-        outputs[NFKOutputFinishReason] = calls ? NFKFinishReasonToolCalls
-            : (produced.count >= options.maxTokens ? NFKFinishReasonLength : NFKFinishReasonStop)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: options.maxTokens,
+                                                                        outputs: outputs, stopped: stopped)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: tokens.count,
                                                       cachedTokens: cached,
                                                       outputTokens: produced.count,
@@ -1128,6 +1149,9 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
         }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber {
             options.topK = value.intValue
+        }
+        if let value = try NFKMLXRepetitionPenalty.value(from: request) {
+            options.repetitionPenalty = value
         }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber {
             options.maxTokens = value.intValue
@@ -1181,15 +1205,18 @@ public final class NFKMLXLanguageBackend: NSObject, NFKInferenceBackend {
     }
 
     /// The token callback a job's run generates with: it reports each token to `job` with the reply so
-    /// far, and answers whether generation continues.
+    /// far, held back at `stops` where the run has them, and answers whether generation continues.
     static func partialReporter(_ job: NFKMLXGenerationJob, prompt: [Int], limit: Int, format: NFKMLXReasoningFormat?,
-                                callMarkers: [String], decode: @escaping ([Int]) -> String) -> (Int) -> Bool {
+                                callMarkers: [String], stops: NFKMLXStopSequences? = nil,
+                                decode: @escaping ([Int]) -> String) -> (Int) -> Bool {
         let opensChain = NFKMLXPartialReply.opensChain(prompt, format: format, decode: decode)
         var produced = [Int]()
         return { token in
             produced.append(token)
             return job.proceed(produced: produced.count, limit: limit) {
-                NFKMLXPartialReply.outputs(decode(produced), format: format, opensChain: opensChain, callMarkers: callMarkers)
+                let reply = decode(produced)
+                return NFKMLXPartialReply.outputs(stops?.settled(reply) ?? reply, format: format, opensChain: opensChain,
+                                                  callMarkers: callMarkers)
             }
         }
     }

@@ -318,6 +318,29 @@ final class NFKMLXRecurrentConversationTests: XCTestCase {
                                                    cached: NFKMLXNemotronH.cachedGeneration(nemotron))
         let plainNemotron = NFKMLXNemotronBackend(logits: { nemotron($0) }, tokenizer: scalar, identifier: "nemotron")
         XCTAssertEqual(try reply(cachedNemotron, prompt).text, try reply(plainNemotron, prompt).text, "nemotron")
+
+        let penalized: [String: Any] = [NFKParameterRepetitionPenalty: 1.5]
+        XCTAssertEqual(try reply(cachedMamba, prompt, penalized).text, try reply(plainMamba, prompt, penalized).text,
+                       "mamba with a repetition penalty")
+        XCTAssertEqual(try reply(cachedNemotron, prompt, penalized).text, try reply(plainNemotron, prompt, penalized).text,
+                       "nemotron with a repetition penalty")
+    }
+
+    func testTheCachedBackendsTakeStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
+        let mamba = mambaNet(seed: 53)
+        let nemotron = nemotronNet(seed: 59)
+        let backends: [(String, NFKInferenceBackend)] = [
+            ("mamba", NFKMLXMambaBackend(logits: { mamba($0) }, tokenizer: try mistralTokenizer(), identifier: "mamba",
+                                         cached: NFKMLXMamba.cachedGeneration(mamba))),
+            ("nemotron", NFKMLXNemotronBackend(logits: { nemotron($0) }, tokenizer: NFKMLXScalarTestTokenizer(vocabularySize: 128),
+                                               identifier: "nemotron", cached: NFKMLXNemotronH.cachedGeneration(nemotron))),
+        ]
+        let inputs: [String: Any] = [NFKInputPrompt: "the quiet harbour"]
+        for (name, backend) in backends {
+            try NFKMLXReplyControlTestSupport.checkStopSequences(name, backend, inputs)
+            try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues(name, backend, inputs)
+        }
     }
 
     // The backends continue a conversation with or without a key, answer as a run that keeps nothing, and a

@@ -1789,6 +1789,7 @@ enum NFKMLXCatalogImage {
                          maximumTokensOption(500, help: "The most tokens the answer runs to."),
                          .option(NFKParameterTemperature, kind: NFKModelOptionKindNumber, title: "Temperature",
                                  help: "The answer's sampling temperature. 0 decodes greedily.", defaultValue: 0, minimum: 0),
+                         .repetitionPenalty, .stopSequences,
                          widthOption(1024, help: "The drawn image's width in pixels, a multiple of 16. An edit keeps the source's fitted size."),
                          heightOption(1024, help: "The drawn image's height in pixels, a multiple of 16. An edit keeps the source's fitted size."),
                          seedOption(0),

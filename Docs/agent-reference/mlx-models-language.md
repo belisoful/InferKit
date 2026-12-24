@@ -596,6 +596,37 @@ attention and feed-forward.
   - A prompt that encodes to no token (`bounded`). A release whose tokenizer opens a sequence with a begin marker
     answers an empty prompt from that marker.
   - An `outputFormat`, `choices`, `reasoningFormat`, or `toolCallFormat` value its key does not list.
+  - An `NFKParameterRepetitionPenalty` that is no number, is not finite, or is not above 0.
+  - An `NFKParameterStopSequences` that is neither a string nor an array of strings.
+
+  **Repetition penalty (2026-12-23):** `NFKMLXRepetitionPenalty` divides a held token's positive logit by
+  `NFKParameterRepetitionPenalty` and multiplies a negative one by it. The held tokens are the whole prompt's,
+  template markers and cached positions included, and every token the run keeps, as `NFKCoreMLLanguageBackend`
+  takes them. The order is the grammar's mask, the repetition penalty, the presence penalty, the temperature,
+  top-k, then top-p. The tokens stand in a lazy `[vocabulary]` mask, so a pass queued ahead of a token's read
+  takes the penalty too, and a penalty of 1 makes no object and leaves the graph as it is. The logits widen to
+  float32 where a penalty applies. A drafted run penalizes each verified row over the proposals before it, so it
+  keeps the tokens a plain run with the penalty keeps. The draft's own rows take the penalty too, except from
+  DeepSeek's draft stack and Gemma 4's assistant, whose raw proposals the penalized rows accept less often. A
+  release's `generation_config.json` `repetition_penalty` is not read.
+
+  **Stop sequences (2026-12-23):** `NFKMLXStopSequences` reads `NFKParameterStopSequences` (an array, or a lone
+  string; an empty string stops nothing) and ends the run at the token that completes a match. The reply ends
+  before the match, `NFKOutputFinishReason` is `stop`, also at the token limit, and the usage counts every token
+  generated.
+  - The match that ends first counts, and of two that end together the one listed first.
+  - Only the answer is searched. A reasoning chain is neither searched nor cut.
+  - Where the request offers tools, the search ends at the first marker of the call syntax, so a call is never
+    cut. A syntax without a marker (a bare JSON call) reads as answer text.
+  - A partial reply leaves out the end that may still become a match, beside the character whose bytes are still
+    arriving, so every partial reply begins the finished one.
+  - A match whose end may still open a chain or a call waits for the next token.
+
+  Every backend that samples text reads both keys: the language backend, DeepSeek, the backends listed under
+  Family sampling, Gemma 3 and 3n, T5Gemma 2, Phi-4-multimodal, the vision chat backends, and BAGEL's answers. The translators, TrOCR, Florence-2, Voxtral, Granite Speech, and
+  Sa2VA decode greedily or by beams to a fixed task, read no sampling key, and declare neither.
+  Weight-free: `NFKMLXStopSequenceTests` holds the matcher and the arithmetic, and `NFKMLXLanguageRequestTests`
+  the backends.
 
   **Message content (2026-12-23):** every backend reads a request's messages through
   `NFKMLXMessageContent.messages(of:)`. A list of text parts becomes the turn's text, joined by newlines in the

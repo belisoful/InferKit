@@ -105,7 +105,7 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
     /// The request parameters the backend reads. Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens,
-                                 NFKParameterSeed]
+                                 NFKParameterSeed, NFKParameterRepetitionPenalty, NFKParameterStopSequences]
         if holder.cached != nil {
             keys.insert(NFKParameterConversationKey)
             keys.insert(NFKMLXGenerationParameterKey.reusesPromptCache)
@@ -146,13 +146,18 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
         }
 
         let promptTokens = try prompt(for: request)
+        try sampling.readRepetitionPenalty(request, prompt: promptTokens)
+        let stopSequences = try NFKMLXStopSequences(request: request)
+        let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0) }
         let (produced, limit, cachedTokens) = try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens,
-                                                           seed: seed, request: request)
+                                                           seed: seed, request: request,
+                                                           onToken: NFKMLXStopSequences.watching(stopSequences, decode: decode))
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stopSequences)
         return NFKInferenceResult(outputs: [
-            NFKOutputText: holder.tokenizer.decode(produced),
+            NFKOutputText: reply,
             NFKOutputUsage: NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
                                                 outputTokens: produced.count, reasoningTokens: nil),
-            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit),
+            NFKOutputFinishReason: NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, stopped: stopped),
         ])
     }
 
@@ -244,7 +249,7 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
     /// growing sequence each step. Answers the tokens produced, the limit, and how many of the prompt's tokens a
     /// kept cache already held.
     private func generate(_ promptTokens: [Int], sampling: NFKMLXStepSampling, maxTokens: Int?, seed: UInt64?,
-                          request: NFKInferenceRequest) throws -> (tokens: [Int], limit: Int, cached: Int) {
+                          request: NFKInferenceRequest, onToken: ((Int) -> Bool)?) throws -> (tokens: [Int], limit: Int, cached: Int) {
         var tokens = promptTokens
         var produced = [Int]()
         let limit = try NFKMLXContextRoom.bounded(maxTokens, promptTokens: promptTokens.count,
@@ -257,7 +262,7 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
                 promptTokens, turnStart: nil, cached: cached, conversations: conversations, request: request,
                 sampling: sampling, limit: limit, seed: seed, stops: stopTokens,
                 afforded: { NFKMLXConversationBudget.afforded(info: modelInfo, runBytes: conversationBytes(cached)) },
-                spills: adapterStrengths.isEmpty, verify: verifyStream)
+                spills: adapterStrengths.isEmpty, verify: verifyStream, onToken: onToken)
             return (produced, limit, start)
         }
         for step in 0 ..< max(limit, 0) {
@@ -268,6 +273,7 @@ public final class NFKMLXMambaBackend: NSObject, NFKInferenceBackend {
             if stopTokens.contains(next) { break }
             produced.append(next)
             tokens.append(next)
+            if let onToken, !onToken(next) { break }
         }
         return (produced, limit, 0)
     }

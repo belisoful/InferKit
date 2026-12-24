@@ -143,6 +143,33 @@ final class NFKMLXConstrainedDecodingTests: XCTestCase {
         XCTAssertFalse(prefixed.accepts("mayx"))
     }
 
+    // Without an end token nothing can follow a finished choice, and the run ends there. With one, the end token can.
+    func testACursorThatAdmitsNothingIsExhausted() throws {
+        try requireMLXRuntime()
+        let whole = toyVocabulary()
+        let endless = NFKMLXVocabulary(tokens: whole.tokens, endToken: nil)
+        let id = { (character: Character) throws -> Int in
+            try XCTUnwrap(whole.tokens.firstIndex(of: Array(String(character).utf8)), "\(character)")
+        }
+        for (vocabulary, ends) in [(endless, true), (whole, false)] {
+            let cursor = NFKMLXChoiceConstraint(choices: ["no"], vocabulary: vocabulary).makeCursor()
+            for character in "no" {
+                XCTAssertFalse(cursor.isExhausted)
+                cursor.accept(try id(character))
+            }
+            XCTAssertEqual(cursor.isExhausted, ends)
+        }
+        let prefixed = NFKMLXChoiceConstraint(choices: ["may", "maybe"], vocabulary: endless).makeCursor()
+        for character in "may" { prefixed.accept(try id(character)) }
+        XCTAssertFalse(prefixed.isExhausted, "a longer choice can still follow")
+
+        var options = NFKMLXGenerationOptions()
+        options.maxTokens = 20
+        options.constraint = NFKMLXChoiceConstraint(choices: ["yes", "no"], vocabulary: endless)
+        let output = text(NFKMLXLanguage.makeNet(.tiny).generate(prompt: [7, 9], options: options), endless)
+        XCTAssertTrue(["yes", "no"].contains(output), output)
+    }
+
     func testTheRequestKeysSelectTheConstraint() throws {
         var options = NFKMLXGenerationOptions()
         try NFKMLXLanguageBackend.applyMLXParameters(

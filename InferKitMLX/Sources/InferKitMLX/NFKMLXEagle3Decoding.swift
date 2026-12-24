@@ -45,6 +45,7 @@ public extension NFKMLXLanguageNet {
         promptCache?.record(tail)
         let draftCache = draft.makeCache(window: options.contextWindow)
 
+        let penalty = NFKMLXRepetitionPenalty(options.repetitionPenalty, prompt: prompt)
         var produced = [Int]()
         func emit(_ token: Int) -> Bool {
             // A failed evaluation samples as token 0.
@@ -53,11 +54,13 @@ public extension NFKMLXLanguageNet {
                 return false
             }
             produced.append(token)
+            penalty?.append(token)
             return onToken?(token) ?? true
         }
 
         guard !streamFailed, let promptStates else { return produced }
-        var next = NFKMLXLanguageNet.sample(promptLogits[0, -1], options: options)
+        let first = promptLogits[0, -1]
+        var next = NFKMLXLanguageNet.sample(penalty?.penalized(first) ?? first, options: options)
         guard emit(next) else { return produced }
 
         // The positions this model scored that the draft has not yet read: their tokens shifted by one (the
@@ -73,11 +76,14 @@ public extension NFKMLXLanguageNet {
             while true {
                 let row = draftLogits[0, -1]
                 let token: Int
+                let penalized = penalty?.penalized(draft.targetLogits(ofDraftLogits: row), after: proposals)
                 if options.temperature > 0 {
-                    let distribution = NFKMLXLanguageNet.probabilities(of: draft.targetLogits(ofDraftLogits: row),
-                                                                       options: options)
+                    let distribution = NFKMLXLanguageNet.probabilities(
+                        of: penalized ?? draft.targetLogits(ofDraftLogits: row), options: options)
                     proposalDistributions.append(distribution)
                     token = MLXRandom.categorical(log(distribution)).item(Int.self)
+                } else if let penalized {
+                    token = penalized.argMax().item(Int.self)
                 } else {
                     token = draft.targetToken(ofDraftLogits: row)
                 }
@@ -92,9 +98,10 @@ public extension NFKMLXLanguageNet {
             let batch = [next] + proposals
             let pass = hiddenStates(fromEmbeddings: embed(MLXArray(batch.map { Int32($0) }).reshaped([1, batch.count])),
                                     cache: cache, capturing: auxiliaryLayers)
-            let rows = logits(fromHidden: pass.hidden)[0]
+            var rows = logits(fromHidden: pass.hidden)[0]
             promptCache?.record(batch)
             guard !streamFailed else { return produced }
+            rows = penalty?.penalized(rows: rows, proposals: proposals) ?? rows
 
             let (accepted, following) = options.temperature > 0
                 ? NFKMLXLanguageNet.verifyBySampling(rows: rows, proposals: proposals,

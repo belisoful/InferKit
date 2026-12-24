@@ -303,8 +303,8 @@ final class NFKMLXVisionChatTests: XCTestCase {
     }
 
     // Pixtral's and SmolVLM2's backends continue a conversation and answer as a run that keeps nothing.
-    func testPixtralAndSmolVLMContinueAConversation() throws {
-        try requireMLXRuntime()
+    /// A tiny Pixtral and a tiny SmolVLM over random decoders, each with the edge of the image it reads.
+    private func pixtralAndSmolVLM() throws -> [(label: String, backend: NFKInferenceBackend, size: Int)] {
         NFKMLXRandom.seed(9)
         let pixtralTokenizer = try NFKMLXBackendTestSupport.tokenizer(specials: [
             "[IMG]": NFKMLXPixtral.imageTokenId, "<s>": 500, "[INST]": 501, "[/INST]": 502,
@@ -338,7 +338,22 @@ final class NFKMLXVisionChatTests: XCTestCase {
                 + "{% if line.type == 'text' %}{{ line.text }}{% elif line.type == 'image' %}<image>{% endif %}{% endfor %}"
                 + "<end_of_utterance>\n{% endfor %}{% if add_generation_prompt %}Assistant:{% endif %}")
 
-        for (label, backend, size) in [("pixtral", pixtral.inferenceBackend(), 8), ("smolvlm", smol.inferenceBackend(), 64)] {
+        return [("pixtral", pixtral.inferenceBackend(), 8), ("smolvlm", smol.inferenceBackend(), 64)]
+    }
+
+    func testAReplyAboutAnImageTakesStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
+        for (label, backend, size) in try pixtralAndSmolVLM() {
+            let inputs: [String: Any] = [NFKInputImage: image(width: size, height: size, seed: 1),
+                                         NFKInputMessages: [user("Describe it.", images: 1)]]
+            try NFKMLXReplyControlTestSupport.checkStopSequences(label, backend, inputs)
+            try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues(label, backend, inputs)
+        }
+    }
+
+    func testPixtralAndSmolVLMContinueAConversation() throws {
+        try requireMLXRuntime()
+        for (label, backend, size) in try pixtralAndSmolVLM() {
             let opening = [user("Describe it.", images: 1)]
             var inputs: [String: Any] = [NFKInputImage: image(width: size, height: size, seed: 1), NFKInputMessages: opening]
             let first = try reply(backend, inputs, [NFKParameterConversationKey: label])

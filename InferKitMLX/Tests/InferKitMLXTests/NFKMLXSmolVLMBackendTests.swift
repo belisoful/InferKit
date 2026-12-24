@@ -49,6 +49,7 @@ final class NFKMLXSmolVLMBackendTests: XCTestCase {
         XCTAssertEqual(backend.supportedInputKeys, [NFKInputPrompt, NFKInputMessages, NFKInputImage, NFKInputImages])
         XCTAssertEqual(backend.supportedParameterKeys, [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
                                                         NFKParameterMaxTokens, NFKParameterSeed, NFKParameterConversationKey,
+                                                        NFKParameterRepetitionPenalty, NFKParameterStopSequences,
                                                         NFKMLXGenerationParameterKey.reusesPromptCache])
 
         let image = NFKMLXBackendTestSupport.solidImage(width: 64, height: 64)

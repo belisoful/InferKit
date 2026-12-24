@@ -122,6 +122,37 @@ final class NFKMLXGemmaConversationTests: XCTestCase {
         }
     }
 
+    func testAGemmaBackendTakesStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
+        for (name, markers) in [("gemma 4", Self.gemma4Markers), ("gemma 3", Self.gemma3Markers)] {
+            let net = decoder()
+            let backend = NFKMLXGemmaBackend(logits: { net($0) }, tokenizer: try tokenizer(markers), identifier: name,
+                                             cached: NFKMLXGemmaLanguage.cachedGeneration(net))
+            let inputs: [String: Any] = [NFKInputPrompt: "hi"]
+            try NFKMLXReplyControlTestSupport.checkStopSequences(name, backend, inputs, length: 48)
+            try NFKMLXReplyControlTestSupport.checkRepetitionPenaltyValues(name, backend, inputs)
+        }
+    }
+
+    // The letters score in the alphabet's order at every step, so a penalized run writes the ones its prompt,
+    // the turn markers' roles included, does not hold.
+    func testAGemmaPenaltyCoversTheTurnAroundThePrompt() throws {
+        try requireMLXRuntime()
+        let tokenizer = try tokenizer(Self.gemma4Markers)
+        let backend = NFKMLXGemmaBackend(logits: { input in
+            let row = (0 ..< 200).map { (id: Int) -> Float in (5 ..< 31).contains(id) ? 2 - Float(id) / 200 : 0 }
+            return broadcast(MLXArray(row).reshaped([1, 1, 200]), to: [1, input.dim(1), 200])
+        }, tokenizer: tokenizer, identifier: "gemma4")
+        var parameters: [String: Any] = [NFKParameterTemperature: 0, NFKParameterMaxTokens: 4]
+        let inputs: [String: Any] = [NFKInputPrompt: "abc"]
+        XCTAssertEqual(try NFKMLXReplyControlTestSupport.reply(backend, inputs, parameters).text, "aaaa")
+        parameters[NFKParameterRepetitionPenalty] = 100
+        let held = Set(try backend.tokens(for: NFKInferenceRequest(inputs: inputs, parameters: parameters)))
+        XCTAssertTrue(held.isSuperset(of: [5, 6, 7]))
+        let expected = tokenizer.decode(Array((5 ..< 31).filter { !held.contains($0) }.prefix(4)))
+        XCTAssertEqual(try NFKMLXReplyControlTestSupport.reply(backend, inputs, parameters).text, expected)
+    }
+
     func testAGemma4BackendRunsHeldAdaptersAtEachRequestsStrength() throws {
         try requireMLXRuntime()
         let plain = decoder()

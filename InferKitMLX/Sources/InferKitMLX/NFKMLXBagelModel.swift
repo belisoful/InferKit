@@ -389,15 +389,26 @@ public final class NFKMLXBagel: NSObject, @unchecked Sendable {
     /// answer decodes greedily where `temperature` is zero.
     public func answer(question: String, image: CGImage?, maxTokens: Int = 500, temperature: Float = 0,
                        onToken: ((String) -> Bool)? = nil) throws -> String {
+        try answer(question: question, image: image, maxTokens: maxTokens, temperature: temperature,
+                   repetitionPenalty: 1, onToken: onToken)
+    }
+
+    /// ``answer(question:image:maxTokens:temperature:onToken:)`` with a repetition penalty on the question's
+    /// tokens and the answer's.
+    func answer(question: String, image: CGImage?, maxTokens: Int, temperature: Float, repetitionPenalty: Float,
+                onToken: ((String) -> Bool)?) throws -> String {
         var context = net.emptyContext()
         if let image {
             try append(image: image, to: &context, autoencoderLatent: false)
         }
-        net.append(tokens: messageTokens(question), to: &context)
+        let questionTokens = messageTokens(question)
+        net.append(tokens: questionTokens, to: &context)
         try net.verifyStream()
+        let penalty = NFKMLXRepetitionPenalty(repetitionPenalty,
+                                              prompt: questionTokens.map(Int.init))
         var produced = [Int32]()
         let tokens = net.generateText(from: context, startToken: markers.messageStart, endToken: markers.messageEnd,
-                                      maxLength: maxTokens, temperature: temperature) { token in
+                                      maxLength: maxTokens, temperature: temperature, penalty: penalty) { token in
             guard !self.net.streamFailed else { return false }
             produced.append(token)
             return onToken?(self.tokenizer.decode(produced.map { NSNumber(value: $0) })) ?? true

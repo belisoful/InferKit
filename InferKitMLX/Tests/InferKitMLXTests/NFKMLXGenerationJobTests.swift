@@ -109,6 +109,35 @@ final class NFKMLXGenerationJobTests: XCTestCase {
         XCTAssertEqual(result.text, "four done")
     }
 
+    // The chain holds "weigh" and is neither searched nor cut. "four" ends with the letter the stop sequence
+    // begins with, so its last letter waits, and "done" completes the match.
+    func testADecoderJobHoldsBackAPieceOfAStopSequenceAndEndsAtTheMatch() throws {
+        try requireMLXRuntime()
+        let script = [10, 11, 10, 12, 13, 14, 14, 14]
+        let start = DispatchSemaphore(value: 0)
+        let steps = Counter()
+        let backend = try scriptedBackend({ script[$0] }, promptLength: "hi<think>".count, start: start, steps: steps)
+        let request = NFKInferenceRequest(inputs: [NFKInputMessages: [["role": "user", "content": "hi"]]],
+                                          parameters: [NFKParameterTemperature: 0, NFKParameterMaxTokens: 8,
+                                                       NFKParameterStopSequences: ["weigh", "r do"]])
+        let reports = Reports()
+        let finished = expectation(description: "finished")
+        let job = backend.submitInferenceJob(for: request)
+        job.progressHandler = { reports.add($0.partialResult) }
+        job.completionHandler = { _ in finished.fulfill() }
+        start.signal()
+        wait(for: [finished], timeout: 30)
+
+        let result = try XCTUnwrap(job.result)
+        XCTAssertEqual(result.text, "fou")
+        XCTAssertEqual(result.output(forKey: NFKOutputReasoning) as? String, "weigh it weigh")
+        XCTAssertEqual(result.output(forKey: NFKOutputFinishReason) as? String, NFKFinishReasonStop)
+        XCTAssertEqual((result.output(forKey: NFKOutputUsage) as? [String: Int])?[NFKUsageOutputTokens], 6)
+        XCTAssertEqual(steps.value, 6, "the run ends at the token that completes the match")
+        XCTAssertEqual(reports.all.map(\.text).filter { !$0.isEmpty }.first, "fou", "the piece that may match waits")
+        XCTAssertTrue(reports.all.allSatisfy { "fou".hasPrefix($0.text) }, "\(reports.all)")
+    }
+
     func testCancellingADecoderJobEndsGenerationAtTheNextToken() throws {
         try requireMLXRuntime()
         let start = DispatchSemaphore(value: 0)

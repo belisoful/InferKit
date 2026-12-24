@@ -194,6 +194,7 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public var supportedParameterKeys: Set<String> {
         var keys: Set<String> = [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed, NFKParameterTools,
+                                 NFKParameterRepetitionPenalty, NFKParameterStopSequences,
                                  NFKMLXGenerationParameterKey.toolCallFormat, NFKMLXGenerationParameterKey.presencePenalty]
         if templateReadsReasoningEffort { keys.insert(NFKParameterReasoningEffort) }
         if hasDraftModel {
@@ -276,12 +277,17 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
         }
 
         let (promptTokens, format, turnStart) = try prompt(for: request, findsTurnStart: isCached)
+        try sampling.readRepetitionPenalty(request, prompt: promptTokens)
         let reuses = (request.parameter(forKey: NFKMLXGenerationParameterKey.reusesPromptCache) as? NSNumber)?.boolValue ?? true
         let loopedDepth = try loopedDepth(for: request)
         let continued = NFKDecoderConversationRun(reuses: reuses, name: NFKMLXConversation.name(of: request),
                                                    turnStart: turnStart, loopedDepth: loopedDepth)
         let decode: ([Int]) -> String = { [holder] in holder.tokenizer.decode($0.map { NSNumber(value: $0) }) }
         let reasoningFormat = request.messages != nil ? chatTemplate.flatMap(NFKMLXReasoningFormat.detected(inChatTemplate:)) : nil
+        let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
+        let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: format)
+        let stops = try NFKMLXStopSequences(request: request, format: reasoningFormat, opensChain: opensChain,
+                                            callMarkers: callMarkers)
         let strengths = try NFKMLXAdapterRun.strengths(for: request, loaded: adapterStrengths)
         // The held adapters read the run's strengths, and the decoder its depth, as each pass builds its graph.
         let (produced, limit, cachedTokens) = try NFKMLXLoopRun.$depth.withValue(.some(loopedDepth)) {
@@ -289,23 +295,23 @@ public final class NFKMLXDecoderBackend: NSObject, NFKInferenceBackend {
                 try generate(promptTokens, sampling: sampling, maxTokens: maximumTokens, seed: seed,
                              draftTokens: draftTokens, cacheOptions: cacheOptions, strengths: strengths,
                              conversation: continued) { limit in
-                    job.map { job in
+                    NFKMLXStopSequences.watching(stops, decode: decode, onToken: job.map { job in
                         NFKMLXLanguageBackend.partialReporter(job, prompt: promptTokens, limit: limit, format: reasoningFormat,
-                                                              callMarkers: NFKMLXToolCalling.templateTools(for: request) != nil ? format?.markers ?? [] : [],
-                                                              decode: decode)
-                    }
+                                                              callMarkers: callMarkers, stops: stops, decode: decode)
+                    })
                 }
             }
         }
-        let opensChain = NFKMLXPartialReply.opensChain(promptTokens, format: reasoningFormat, decode: decode)
-        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(decode(produced), format: reasoningFormat,
+        let (reply, stopped) = NFKMLXStopSequences.cut(decode(produced), at: stops)
+        let (reasoning, answer, reasoningTokens) = NFKMLXUsage.split(reply, format: reasoningFormat,
                                                                      opensChain: opensChain, produced: produced, decode: decode)
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
                                                 format: format, source: identifier)
         if !reasoning.isEmpty {
             outputs[NFKOutputReasoning] = reasoning
         }
-        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs,
+                                                                        stopped: stopped)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cachedTokens,
                                                       outputTokens: produced.count, reasoningTokens: reasoningTokens)
         return NFKInferenceResult(outputs: outputs)

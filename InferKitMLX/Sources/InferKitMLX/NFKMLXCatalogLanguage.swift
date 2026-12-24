@@ -570,7 +570,7 @@ extension NFKMLXCatalogLanguage {
 
     fileprivate static var finishReasonOutput: NFKModelPort {
         .output(NFKOutputFinishReason, title: "Finish reason",
-                help: "Why the reply stopped: stop at the end of its turn, length at its token limit, or tool_calls.")
+                help: "Why the reply stopped: stop at the end of its turn or at a stop sequence, length at its token limit, or tool_calls.")
     }
 
     fileprivate static var reasoningOutput: NFKModelPort {
@@ -678,18 +678,19 @@ extension NFKMLXCatalogLanguage {
                 defaultValue: generationDefaults.draftTokens, minimum: 0, step: 1)
     }
 
-    /// The options of a backend whose decoder runs prefill-only and calls tools.
-    /// Temperature, top-p, and top-k, defaulting to what a release's generation config sets, or greedy decoding.
+    /// Temperature, top-p, and top-k, defaulting to what a release's generation config sets, or greedy decoding,
+    /// with the repetition penalty and the stop sequences every text decoder reads.
     fileprivate static func samplingOptions(_ sampling: NFKMLXReleaseSampling?) -> [NFKModelOption] {
         let defaults = generationDefaults
         return [temperatureOption(sampling?.temperature ?? defaults.temperature), topPOption(sampling?.topP ?? defaults.topP),
-                topKOption(sampling?.topK ?? defaults.topK)]
+                topKOption(sampling?.topK ?? defaults.topK), .repetitionPenalty, .stopSequences]
     }
 
     /// The sampling Gemma 3, 3n, and 4's generation configs set: temperature 1 (transformers' default where the
     /// file leaves it out), top-p 0.95, top-k 64.
     fileprivate static var gemmaSampling: NFKMLXReleaseSampling { NFKMLXReleaseSampling(temperature: 1, topP: 0.95, topK: 64) }
 
+    /// The sampling, length, seed, and tool options of a decoder that calls tools.
     fileprivate static func toolDecoderOptions(sampling: NFKMLXReleaseSampling? = nil) -> [NFKModelOption] {
         samplingOptions(sampling) + [maxTokensOption(), seedOption(), toolsOption(), toolCallFormatOption()]
     }
@@ -698,9 +699,8 @@ extension NFKMLXCatalogLanguage {
     /// their call format where the release's template renders tools.
     fileprivate static func languageOptions(sampling: NFKMLXReleaseSampling?, callsTools: Bool) -> [NFKModelOption] {
         let defaults = generationDefaults
-        let options: [NFKModelOption] = [
-            temperatureOption(sampling?.temperature ?? defaults.temperature), topPOption(sampling?.topP ?? defaults.topP),
-            topKOption(sampling?.topK ?? defaults.topK), maxTokensOption(), seedOption(), jsonSchemaOption(),
+        let options: [NFKModelOption] = samplingOptions(sampling) + [
+            maxTokensOption(), seedOption(), jsonSchemaOption(),
             .option(NFKParameterOutputFormat, kind: NFKModelOptionKindChoice, title: "Output format",
                     help: "Constrains the reply to well-formed JSON, a JSON object, or a JSON array.",
                     choices: [("json", "JSON"), ("json-object", "JSON object"), ("json-array", "JSON array")]),
@@ -1462,7 +1462,7 @@ extension NFKMLXCatalogLanguage {
                      .input(NFKInputAudio, title: "Audio", help: phi4MMAudioHelp),
                      .input(NFKInputAudios, title: "Recordings", help: "Several recordings the reply is about, each at a rate the Audio input reads.")],
             outputs: toolCallingOutputs + [usageOutput, finishReasonOutput],
-            parameters: [temperatureOption(), topPOption(), topKOption(), maxTokensOption(), seedOption(), conversationKeyOption(), reusesPromptCacheOption(),
+            parameters: samplingOptions(nil) + [maxTokensOption(), seedOption(), conversationKeyOption(), reusesPromptCacheOption(),
                          toolsOption(), toolCallFormatOption(help: phi4MMToolCallFormatHelp)],
             variants: [variant(release, files: releaseFiles(required: NFKMLXPhi4MM.requiredFiles,
                                                             optional: NFKMLXPhi4MM.optionalFiles,

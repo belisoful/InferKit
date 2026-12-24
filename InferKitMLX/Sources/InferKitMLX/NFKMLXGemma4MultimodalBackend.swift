@@ -183,6 +183,7 @@ extension NFKMLXGemmaLanguage {
     /// The request parameters the multimodal backend reads, the loop keys among them.
     static let multimodalParameterKeys: Set<String> = Set([NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK,
                                                            NFKParameterMaxTokens, NFKParameterSeed,
+                                                           NFKParameterRepetitionPenalty, NFKParameterStopSequences,
                                                            NFKParameterConversationKey, NFKParameterReasoningEffort,
                                                            NFKMLXGenerationParameterKey.reusesPromptCache,
                                                            NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat,
@@ -552,6 +553,10 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
         let text = try model.promptText(request, imageTokens: images.map(\.count), audioTokens: audio?.soft.dim(0),
                                         video: video, thinking: thinking)
         let promptTokens = model.tokenizer.encode(text)
+        try sampling.readRepetitionPenalty(request, prompt: promptTokens)
+        let tools = try NFKGemmaToolRendering(request: request, template: model.chatTemplate, source: identifier)
+        let callMarkers = NFKMLXToolCalling.callMarkers(for: request, format: tools?.format)
+        let stopSequences = try NFKMLXStopSequences(request: request, format: .gemmaChannels, callMarkers: callMarkers)
         let key = try model.conversationKey(promptTokens, images: images, audio: audio?.digest, video: video)
         let stops = Set([model.tokenizer.id(forToken: "<turn|>"), model.tokenizer.id(forToken: "<eos>"),
                          model.tokenizer.id(forToken: "<|tool_response>")].compactMap { $0 })
@@ -564,17 +569,23 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             generationLock.lock(); defer { generationLock.unlock() }
             (produced, cached) = try generate(promptTokens, key: key, images: images, audio: audio?.soft,
                                               frames: video?.frames ?? [], request: request,
-                                              sampling: sampling, limit: limit, seed: seed, stops: stops)
+                                              sampling: sampling, limit: limit, seed: seed, stops: stops,
+                                              onToken: NFKMLXStopSequences.watching(stopSequences) { [model] in
+                                                  model.tokenizer.decode($0)
+                                              })
         }
-        let tools = try NFKGemmaToolRendering(request: request, template: model.chatTemplate, source: identifier)
-        let (reasoning, answer, reasoningTokens) = Self.reply(produced, tokenizer: model.tokenizer,
-                                                              keepsSpecialTokens: tools != nil)
+        let (reasoning, whole, reasoningTokens) = Self.reply(produced, tokenizer: model.tokenizer,
+                                                             keepsSpecialTokens: tools != nil)
+        let answerStops = NFKMLXStopSequences(stopSequences?.strings ?? [], callMarkers: callMarkers)
+        let (cut, stopped) = NFKMLXStopSequences.cut(whole, at: answerStops)
+        let answer = stopped && reasoningTokens > 0 ? cut.trimmingCharacters(in: .whitespacesAndNewlines) : cut
         var outputs = NFKMLXToolCalling.outputs(answer: answer, reasoning: reasoning, request: request,
                                                 format: tools?.format, source: identifier)
         if !reasoning.isEmpty {
             outputs[NFKOutputReasoning] = reasoning
         }
-        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs)
+        outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: produced.count, limit: limit, outputs: outputs,
+                                                                        stopped: stopped)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: promptTokens.count, cachedTokens: cached,
                                                       outputTokens: produced.count, reasoningTokens: reasoningTokens)
         return NFKInferenceResult(outputs: outputs)
@@ -604,7 +615,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
     /// cache already held.
     private func generate(_ promptTokens: [Int], key: [Int], images: [NFKGemma4PreparedImage], audio: MLXArray?,
                           frames: [NFKGemma4PreparedImage], request: NFKInferenceRequest, sampling: NFKMLXStepSampling, limit: Int, seed: UInt64?,
-                          stops: Set<Int>) throws -> (produced: [Int], cached: Int) {
+                          stops: Set<Int>, onToken: ((Int) -> Bool)?) throws -> (produced: [Int], cached: Int) {
         let cached = model.decoder.cachedGeneration
         let c = cached.configuration
         let depth = NFKMLXLoopRun.active(over: cached.loopedDepth())
@@ -658,6 +669,7 @@ public final class NFKMLXGemma4MultimodalBackend: NSObject, NFKInferenceBackend 
             try verify()
             if stops.contains(next) || NFKMLXErrorScope.hasFailed { break }
             produced.append(next)
+            if let onToken, !onToken(next) { break }
             guard step + 1 < limit else { break }
             logits = cached.step(MLXArray(Int32(next)), cache: state.cache)
             fed.append(next)

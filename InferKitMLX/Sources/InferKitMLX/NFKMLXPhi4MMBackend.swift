@@ -331,12 +331,14 @@ public final class NFKMLXPhi4MMModel: @unchecked Sendable {
         let fresh = Array(ids[start...])
         var hidden = NFKMLXPhi4MM.fusedHidden(decoder: decoder, inputIds: fresh, features: features, cache: promptCache.cache)
         promptCache.record(Array(key[start...]))
+        let penalty = NFKMLXRepetitionPenalty(bounded.repetitionPenalty, prompt: ids)
         var produced = [Int]()
         for step in 0 ..< max(bounded.maxTokens, 0) {
             let logits = decoder.logits(fromHidden: hidden[0..., (hidden.dim(1) - 1)...]).reshaped([-1])
-            let next = NFKMLXLanguageNet.sample(logits, options: bounded)
+            let next = NFKMLXLanguageNet.sample(penalty?.penalized(logits) ?? logits, options: bounded)
             if stops.contains(next) || NFKMLXErrorScope.hasFailed { break }
             produced.append(next)
+            penalty?.append(next)
             if let onToken, !onToken(next) { break }
             guard step + 1 < bounded.maxTokens else { break }
             hidden = decoder.hiddenStates(fromEmbeddings: decoder.embed(MLXArray([Int32(next)]).reshaped([1, 1])),
@@ -454,8 +456,8 @@ final class NFKPhi4MMCancelFlag: @unchecked Sendable {
 /// - The calls are read in ``NFKMLXToolCallFormat/phi``, or in the format
 ///   `NFKMLXGenerationParameterKey.toolCallFormat` names; `"none"` reads none.
 ///
-/// `NFKParameterTemperature`, `NFKParameterTopP`, `NFKParameterTopK`, `NFKParameterMaxTokens`, and `NFKParameterSeed` set
-/// the sampling; the default is greedy, as the release's generation config is. A run stops at the turn
+/// `NFKParameterTemperature`, `NFKParameterTopP`, `NFKParameterTopK`, `NFKParameterRepetitionPenalty`,
+/// `NFKParameterMaxTokens`, and `NFKParameterSeed` set the sampling; the default is greedy, as the release's generation config is. A run stops at the turn
 /// end and at the ids the release's generation config lists. The job form reports the partial answer as
 /// it grows and stops at cancellation.
 @objc(NFKMLXPhi4MMBackend)
@@ -505,6 +507,7 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
     }
     @objc public var supportedParameterKeys: Set<String> {
         [NFKParameterTemperature, NFKParameterTopP, NFKParameterTopK, NFKParameterMaxTokens, NFKParameterSeed,
+         NFKParameterRepetitionPenalty, NFKParameterStopSequences,
          NFKParameterConversationKey, NFKMLXGenerationParameterKey.reusesPromptCache,
          NFKParameterTools, NFKMLXGenerationParameterKey.toolCallFormat]
     }
@@ -531,9 +534,10 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         let maximum = max((request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber)?.intValue ?? 256, 1)
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let result = try NFKMLXErrorScope.run { try run(request) { produced in
+                let result = try NFKMLXErrorScope.run { try run(request) { produced, stops in
+                    let reply = self.model.decode(produced)
                     let partial = NFKInferenceResult(outputs: NFKMLXPartialReply.outputs(
-                        self.model.decode(produced), format: nil, opensChain: false, callMarkers: callMarkers))
+                        stops?.settled(reply) ?? reply, format: nil, opensChain: false, callMarkers: callMarkers))
                     job.reportProgress(min(Double(produced.count) / Double(maximum), 0.99), partialResult: partial)
                     return !flag.isCancelled
                 } }
@@ -595,13 +599,19 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         return .phi
     }
 
-    private func run(_ request: NFKInferenceRequest, onToken: (([Int]) -> Bool)?) throws -> NFKInferenceResult {
+    private func run(_ request: NFKInferenceRequest, onToken: (([Int], NFKMLXStopSequences?) -> Bool)?) throws -> NFKInferenceResult {
         let options = try Self.options(from: request)
         try NFKMLXContextRoom.requireLimit(options.maxTokens, source: identifier)
         let format = try Self.toolCallFormat(for: request)
         let (messages, images, audios) = try inputs(for: request)
+        let stops = try NFKMLXStopSequences(
+            request: request, callMarkers: NFKMLXToolCalling.callMarkers(for: request, format: format))
 
         var produced = [Int]()
+        let proceeds = NFKMLXStopSequences.watching(stops, decode: model.decode) { token in
+            produced.append(token)
+            return onToken?(produced, stops) ?? true
+        }
         generationLock.lock(); defer { generationLock.unlock() }
         conversations.resolveSpill(release: releaseDirectoryURL, identifier: identifier) { modelInfo }
         let layerCount = model.decoder.configuration.layerCount
@@ -623,17 +633,15 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
                 info: modelInfo, runBytes: NFKMLXConversationBudget.runBytes(info: modelInfo, positions: nil)), spills: true)
         }
         let answer = try model.answer(messages: messages, images: images, audios: audios, options: options,
-                                      promptCache: state, stops: stopTokens) { token in
-            produced.append(token)
-            return onToken?(produced) ?? true
-        }
+                                      promptCache: state, stops: stopTokens, onToken: proceeds)
         failed = false
-        var outputs = NFKMLXToolCalling.outputs(answer: model.decode(answer.ids), reasoning: "", request: request,
+        let (reply, stopped) = NFKMLXStopSequences.cut(model.decode(answer.ids), at: stops)
+        var outputs = NFKMLXToolCalling.outputs(answer: reply, reasoning: "", request: request,
                                                 format: format, source: identifier)
         outputs[NFKOutputUsage] = NFKMLXUsage.outputs(inputTokens: answer.promptTokens, cachedTokens: answer.cached,
                                                       outputTokens: answer.ids.count, reasoningTokens: nil)
         outputs[NFKOutputFinishReason] = NFKMLXContextRoom.finishReason(produced: answer.ids.count, limit: answer.limit,
-                                                                        outputs: outputs)
+                                                                        outputs: outputs, stopped: stopped)
         return NFKInferenceResult(outputs: outputs)
     }
 
@@ -642,6 +650,7 @@ public final class NFKMLXPhi4MMBackend: NSObject, NFKInferenceBackend {
         if let value = request.parameter(forKey: NFKParameterTemperature) as? NSNumber { options.temperature = value.floatValue }
         if let value = try NFKMLXStepSampling.topP(from: request) { options.topP = value }
         if let value = request.parameter(forKey: NFKParameterTopK) as? NSNumber { options.topK = value.intValue }
+        if let value = try NFKMLXRepetitionPenalty.value(from: request) { options.repetitionPenalty = value }
         if let value = request.parameter(forKey: NFKParameterMaxTokens) as? NSNumber { options.maxTokens = value.intValue }
         if let value = request.parameter(forKey: NFKParameterSeed) as? NSNumber { options.seed = value.uint64Value }
         return options

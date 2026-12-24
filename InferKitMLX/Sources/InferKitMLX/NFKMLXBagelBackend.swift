@@ -59,6 +59,7 @@ extension NFKMLXBagel {
     /// The request parameters the backend reads.
     static let backendParameterKeys: Set<String> = [
         NFKMLXBagelParameterKey.task, NFKParameterMaxTokens, NFKParameterTemperature,
+        NFKParameterRepetitionPenalty, NFKParameterStopSequences,
         NFKParameterWidth, NFKParameterHeight, NFKParameterSeed, NFKParameterSteps, NFKParameterGuidanceScale,
         NFKMLXBagelParameterKey.imageGuidanceScale, NFKMLXBagelParameterKey.timestepShift,
         NFKMLXBagelParameterKey.guidanceRenormalization,
@@ -69,7 +70,9 @@ extension NFKMLXBagel {
     /// @discussion The backend reads `NFKInputPrompt` (required) and `NFKInputImage`, and runs the task
     /// ``NFKMLXBagelParameterKey/task`` names:
     /// - answer → the reply under `NFKOutputText`. `NFKParameterMaxTokens` (500) and `NFKParameterTemperature`
-    ///   (0, greedy) apply. Partial replies arrive through the job's progress.
+    ///   (0, greedy) apply, with `NFKParameterRepetitionPenalty` on the question's tokens and the answer's and
+    ///   `NFKParameterStopSequences` ending the reply before the first match. Partial replies arrive through the
+    ///   job's progress.
     /// - generate → an RGB `CGImage` under `NFKOutputImage`, `NFKParameterWidth` × `NFKParameterHeight`
     ///   (1024, multiples of 16).
     /// - edit → the edited `NFKInputImage` under `NFKOutputImage`, at the image's size fitted to 512–1024
@@ -137,16 +140,19 @@ extension NFKMLXBagel {
                    job: NFKInferenceJob) throws -> NFKInferenceResult? {
         let maximum = max(NFKMLXGenerationBackend.number(request, NFKParameterMaxTokens)?.intValue ?? 500, 1)
         let temperature = NFKMLXGenerationBackend.number(request, NFKParameterTemperature)?.floatValue ?? 0
+        let penalty = try NFKMLXRepetitionPenalty.value(from: request) ?? 1
+        let stops = try NFKMLXStopSequences(request: request)
         var count = 0
-        let reply = try answer(question: prompt, image: image, maxTokens: maximum, temperature: temperature) { text in
+        let reply = try answer(question: prompt, image: image, maxTokens: maximum, temperature: temperature,
+                               repetitionPenalty: penalty) { text in
             count += 1
             job.reportProgress(min(Double(count) / Double(maximum), 0.99),
-                               partialResult: NFKInferenceResult(outputs: [NFKOutputText: text]))
-            return job.status != .cancelled
+                               partialResult: NFKInferenceResult(outputs: [NFKOutputText: stops?.settled(text) ?? text]))
+            return job.status != .cancelled && stops?.reached(in: text) != true
         }
         if job.status == .cancelled { return nil }
         job.reportProgress(1)
-        return NFKInferenceResult(outputs: [NFKOutputText: reply])
+        return NFKInferenceResult(outputs: [NFKOutputText: NFKMLXStopSequences.cut(reply, at: stops).text])
     }
 
     func runImage(_ request: NFKInferenceRequest, prompt: String, editing source: CGImage?,
