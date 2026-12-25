@@ -176,6 +176,8 @@ The full repository tree with per-directory notes.
 ├── Tools/validation-assets/         # Manifest + fetch.py: every real checkpoint the parity/triage suites load, and the reference sources the oracles import, into the validation root (/Volumes/InferKit Models/inferkit-validation)
 │                                    #   shapes.py: a release's config + every tensor's shape by HTTP range request (no weights), for the structural checks
 ├── Tools/reference-parity/          # Offline: runs a model's (or a training objective's) reference implementation, records input + result for numeric comparison
+├── Tools/webrtc-loopback/           # Runs a GPT-Live WebRTC session against a real libwebrtc on this Mac, with a
+│                                    #   second peer in the service's place; see "Realtime sessions" in `remote-providers.md`.
 ├── Package.swift                    # SwiftPM manifest
 ├── InferKit.podspec                 # CocoaPods source spec
 ├── CHANGELOG.md                     # What each release contains

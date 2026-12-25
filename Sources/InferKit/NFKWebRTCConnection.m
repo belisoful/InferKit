@@ -191,7 +191,8 @@ static const int64_t NFKWebRTCGatheringSeconds = 10;
 
 - (BOOL)makePeerWithError:(NSError **)outError
 {
-	id encoders = [[[self.runtime classNamed:@"DefaultVideoEncoderFactory"] alloc] init];
+	// The service takes H.264 alone, and an offer lists what the encoder factory makes.
+	id encoders = [[[self.runtime classNamed:@"VideoEncoderFactoryH264"] alloc] init];
 	id decoders = [[[self.runtime classNamed:@"DefaultVideoDecoderFactory"] alloc] init];
 	self.factory = [(id<NFKRTCPeerConnectionFactory>)[[self.runtime classNamed:@"PeerConnectionFactory"] alloc]
 					initWithEncoderFactory:encoders decoderFactory:decoders audioDevice:self.audioDevice];
@@ -227,24 +228,12 @@ static const int64_t NFKWebRTCGatheringSeconds = 10;
 
 - (BOOL)addVideoWithError:(NSError **)outError
 {
-	NSMutableArray *codecs = [NSMutableArray array];
-	for (id<NFKRTCCodecCapability> codec in [self.factory rtpSenderCapabilitiesForKind:@"video"].codecs) {
-		if ([codec.name caseInsensitiveCompare:@"H264"] == NSOrderedSame) {
-			[codecs addObject:codec];
-		}
-	}
-	if (codecs.count == 0) {
-		return [self refuse:kNFKError_InferenceUnsupported reason:@"This libwebrtc build encodes no H.264, the video the service takes." error:outError];
-	}
 	id<NFKRTCVideoSource> source = [self.factory videoSource];
 	id track = [self.factory videoTrackWithSource:source trackId:@"video"];
 	id<NFKRTCTransceiverInit> settings = [[[self.runtime classNamed:@"RtpTransceiverInit"] alloc] init];
 	settings.direction = NFKRTCDirectionSendOnly;
-	id<NFKRTCTransceiver> transceiver = [self.peer addTransceiverWithTrack:track init:settings];
-	NSError *codecError = nil;
-	if (transceiver == nil || ![transceiver setCodecPreferences:codecs error:&codecError]) {
-		NSString *reason = [NSString stringWithFormat:@"libwebrtc refused the video track: %@", codecError.localizedDescription ?: @"no reason given"];
-		return [self refuse:kNFKError_InferenceBackendFailure reason:reason error:outError];
+	if ([self.peer addTransceiverWithTrack:track init:settings] == nil) {
+		return [self refuse:kNFKError_InferenceBackendFailure reason:@"libwebrtc refused the video track." error:outError];
 	}
 	id capturer = [(id<NFKRTCVideoCapturer>)[[self.runtime classNamed:@"VideoCapturer"] alloc] initWithDelegate:source];
 	@synchronized (self) {

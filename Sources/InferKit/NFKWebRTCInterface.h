@@ -70,20 +70,8 @@ typedef NS_ENUM(NSInteger, NFKRTCSemantics) {
 - (void)close;
 @end
 
-@protocol NFKRTCCodecCapability <NSObject>
-@property (nonatomic, readonly) NSString *name;
-@end
-
-@protocol NFKRTCCapabilities <NSObject>
-@property (nonatomic, readonly) NSArray<id<NFKRTCCodecCapability>> *codecs;
-@end
-
 @protocol NFKRTCTransceiverInit <NSObject>
 @property (nonatomic, assign) NSInteger direction;
-@end
-
-@protocol NFKRTCTransceiver <NSObject>
-- (BOOL)setCodecPreferences:(nullable NSArray *)codecs error:(NSError * _Nullable *)outError;
 @end
 
 @protocol NFKRTCPixelBuffer <NSObject>
@@ -106,7 +94,7 @@ typedef NS_ENUM(NSInteger, NFKRTCSemantics) {
 @property (nonatomic, readonly, nullable) id<NFKRTCSessionDescription> localDescription;
 @property (nonatomic, readonly) NSInteger iceGatheringState;
 - (nullable id)addTrack:(id)track streamIds:(NSArray<NSString *> *)streamIdentifiers;
-- (nullable id<NFKRTCTransceiver>)addTransceiverWithTrack:(id)track init:(id)settings;
+- (nullable id)addTransceiverWithTrack:(id)track init:(id)settings;
 - (nullable id<NFKRTCDataChannel>)dataChannelForLabel:(NSString *)label configuration:(id)configuration;
 - (void)offerForConstraints:(id)constraints completionHandler:(void (^)(id<NFKRTCSessionDescription> _Nullable description, NSError * _Nullable error))handler;
 - (void)setLocalDescription:(id)description completionHandler:(void (^)(NSError * _Nullable error))handler;
@@ -121,7 +109,6 @@ typedef NS_ENUM(NSInteger, NFKRTCSemantics) {
 - (id<NFKRTCVideoSource>)videoSource;
 - (id)videoTrackWithSource:(id)source trackId:(NSString *)identifier;
 - (nullable id<NFKRTCPeerConnection>)peerConnectionWithConfiguration:(id)configuration constraints:(id)constraints delegate:(id)delegate;
-- (id<NFKRTCCapabilities>)rtpSenderCapabilitiesForKind:(NSString *)kind;
 @end
 
 typedef OSStatus (^NFKRTCGetPlayoutData)(UInt32 *flags, const AudioTimeStamp *time, NSInteger bus, UInt32 frameCount, AudioBufferList *output);

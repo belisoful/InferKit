@@ -1218,6 +1218,15 @@ nothing, and audio streams the whole session. The wire contracts and what is unc
     the queue to empty before `session.close`. Upstream's factory takes the `audioDevice` argument on
     macOS as on iOS by its source, but the macOS framework does not publish the header, and upstream
     tests the path on iOS alone.
+  - The offer's video is H.264 because the connection encodes with `RTCVideoEncoderFactoryH264`, and an
+    offer lists what its encoder factory makes. Filtering `rtpSenderCapabilitiesForKind:` found nothing
+    in stasel/WebRTC 159: the library compares the kind to `kRTCMediaStreamTrackKindVideo` by pointer,
+    so an equal string of the caller's own reads as an unsupported kind and lists no codec
+    (2026-12-25, read in the arm64 code). A library constant passed by value needs the same suspicion.
+  - `Tools/webrtc-loopback/run.sh <WebRTC.framework>` runs a session against a real macOS build, with a
+    second peer from the same library in the service's place. It compares every declared method's type
+    encoding to the compiled one, then checks the offer, a tone each way, decoded video, the events, and
+    the close. It needs no key and no internet.
   - The audio source turns off libwebrtc's echo cancellation, gain control, noise suppression, and
     high-pass filter through the `goog…` constraints, so the caller's samples go out as given.
 - Gemini Live Interactions (`NFKRealtimeAPIStyleGeminiLiveInteractions`, `gemini` preset, fixed

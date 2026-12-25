@@ -287,9 +287,8 @@ static void CheckSignatures(void)
 	NSDictionary<NSString *, Protocol *> *declared = @{
 		@"RTCMediaConstraints": @protocol(NFKRTCMediaConstraints), @"RTCConfiguration": @protocol(NFKRTCConfiguration),
 		@"RTCSessionDescription": @protocol(NFKRTCSessionDescription), @"RTCDataBuffer": @protocol(NFKRTCDataBuffer),
-		@"RTCDataChannel": @protocol(NFKRTCDataChannel), @"RTCRtpCodecCapability": @protocol(NFKRTCCodecCapability),
-		@"RTCRtpCapabilities": @protocol(NFKRTCCapabilities), @"RTCRtpTransceiverInit": @protocol(NFKRTCTransceiverInit),
-		@"RTCRtpTransceiver": @protocol(NFKRTCTransceiver), @"RTCCVPixelBuffer": @protocol(NFKRTCPixelBuffer),
+		@"RTCDataChannel": @protocol(NFKRTCDataChannel), @"RTCRtpTransceiverInit": @protocol(NFKRTCTransceiverInit),
+		@"RTCCVPixelBuffer": @protocol(NFKRTCPixelBuffer),
 		@"RTCVideoFrame": @protocol(NFKRTCVideoFrame), @"RTCVideoCapturer": @protocol(NFKRTCVideoCapturer),
 		@"RTCVideoSource": @protocol(NFKRTCVideoSource), @"RTCPeerConnection": @protocol(NFKRTCPeerConnection),
 		@"RTCPeerConnectionFactory": @protocol(NFKRTCPeerConnectionFactory) };

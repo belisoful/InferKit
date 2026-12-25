@@ -141,18 +141,6 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 @implementation NFKStandInRTCConfiguration
 @end
 
-@interface NFKStandInRTCRtpCodecCapability : NSObject
-@property (nonatomic, copy) NSString *name;
-@end
-@implementation NFKStandInRTCRtpCodecCapability
-@end
-
-@interface NFKStandInRTCRtpCapabilities : NSObject
-@property (nonatomic, copy) NSArray *codecs;
-@end
-@implementation NFKStandInRTCRtpCapabilities
-@end
-
 @interface NFKStandInRTCRtpTransceiverInit : NSObject
 @property (nonatomic, assign) NSInteger direction;
 @end
@@ -161,15 +149,8 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 
 @interface NFKStandInRTCRtpTransceiver : NSObject
 @property (nonatomic, assign) NSInteger direction;
-@property (nonatomic, copy) NSArray *preferences;
-- (BOOL)setCodecPreferences:(NSArray *)codecs error:(NSError **)outError;
 @end
 @implementation NFKStandInRTCRtpTransceiver
-- (BOOL)setCodecPreferences:(NSArray *)codecs error:(NSError **)outError
-{
-	self.preferences = codecs;
-	return YES;
-}
 @end
 
 @interface NFKStandInRTCCVPixelBuffer : NSObject
@@ -229,9 +210,10 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 }
 @end
 
-@interface NFKStandInRTCDefaultVideoEncoderFactory : NSObject
+@interface NFKStandInRTCVideoEncoderFactoryH264 : NSObject
 @end
-@implementation NFKStandInRTCDefaultVideoEncoderFactory
+@implementation NFKStandInRTCVideoEncoderFactoryH264
+- (NSArray *)supportedCodecs { return @[ @"H264" ]; }
 @end
 @interface NFKStandInRTCDefaultVideoDecoderFactory : NSObject
 @end
@@ -252,6 +234,7 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 @end
 
 @interface NFKStandInRTCPeerConnectionFactory : NSObject
+@property (nonatomic, strong) id encoderFactory;
 @property (nonatomic, strong) id<NFKStandInAudioDevice> audioDevice;
 @property (nonatomic, strong) NFKStandInRTCMediaConstraints *audioConstraints;
 @property (nonatomic, strong) NFKStandInRTCVideoSource *videoSource;
@@ -266,7 +249,6 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 @property (nonatomic, readonly, copy) NFKStandInPlayout getPlayoutData;
 /*! The factory a session made last, and how the next one behaves. */
 @property (class, atomic, weak) NFKStandInRTCPeerConnectionFactory *latest;
-@property (class, atomic, copy) NSArray<NSString *> *codecNames;
 @property (class, atomic, copy, nullable) dispatch_block_t answeredHandler;
 @property (class, atomic, assign) BOOL refusesAnswer;
 - (void)stopAudio;
@@ -333,7 +315,6 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 @end
 
 static __weak NFKStandInRTCPeerConnectionFactory *NFKStandInLatest = nil;
-static NSArray<NSString *> *NFKStandInCodecNames = nil;
 static dispatch_block_t NFKStandInAnswered = nil;
 static BOOL NFKStandInRefusesAnswer = NO;
 
@@ -341,8 +322,6 @@ static BOOL NFKStandInRefusesAnswer = NO;
 
 + (NFKStandInRTCPeerConnectionFactory *)latest { @synchronized (self) { return NFKStandInLatest; } }
 + (void)setLatest:(NFKStandInRTCPeerConnectionFactory *)latest { @synchronized (self) { NFKStandInLatest = latest; } }
-+ (NSArray<NSString *> *)codecNames { @synchronized (self) { return NFKStandInCodecNames; } }
-+ (void)setCodecNames:(NSArray<NSString *> *)codecNames { @synchronized (self) { NFKStandInCodecNames = [codecNames copy]; } }
 + (dispatch_block_t)answeredHandler { @synchronized (self) { return NFKStandInAnswered; } }
 + (void)setAnsweredHandler:(dispatch_block_t)handler { @synchronized (self) { NFKStandInAnswered = [handler copy]; } }
 + (BOOL)refusesAnswer { @synchronized (self) { return NFKStandInRefusesAnswer; } }
@@ -351,6 +330,7 @@ static BOOL NFKStandInRefusesAnswer = NO;
 - (instancetype)initWithEncoderFactory:(id)encoderFactory decoderFactory:(id)decoderFactory audioDevice:(id)audioDevice
 {
 	self = [super init];
+	_encoderFactory = encoderFactory;
 	_audioDevice = audioDevice;
 	NSMutableData *recorded = [NSMutableData data];
 	_recorded = recorded;
@@ -386,18 +366,6 @@ static BOOL NFKStandInRefusesAnswer = NO;
 	return _videoSource;
 }
 - (id)videoTrackWithSource:(id)source trackId:(NSString *)identifier { return identifier; }
-- (id)rtpSenderCapabilitiesForKind:(NSString *)kind
-{
-	NSMutableArray *codecs = [NSMutableArray array];
-	for (NSString *name in NFKStandInRTCPeerConnectionFactory.codecNames) {
-		NFKStandInRTCRtpCodecCapability *codec = [[NFKStandInRTCRtpCodecCapability alloc] init];
-		codec.name = name;
-		[codecs addObject:codec];
-	}
-	NFKStandInRTCRtpCapabilities *capabilities = [[NFKStandInRTCRtpCapabilities alloc] init];
-	capabilities.codecs = codecs;
-	return capabilities;
-}
 - (id)peerConnectionWithConfiguration:(id)configuration constraints:(id)constraints delegate:(id)delegate
 {
 	NFKStandInRTCPeerConnection *peer = [[NFKStandInRTCPeerConnection alloc] init];
@@ -448,7 +416,6 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 {
 	[super setUp];
 	[NFKStubHubProtocol reset];
-	NFKStandInRTCPeerConnectionFactory.codecNames = @[ @"VP8", @"H264", @"rtx", @"H264" ];
 	NFKStandInRTCPeerConnectionFactory.refusesAnswer = NO;
 	NFKStandInRTCPeerConnectionFactory.answeredHandler = nil;
 }
@@ -570,8 +537,8 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 	XCTAssertEqual(session != nil, runtime != nil);
 }
 
-/*! Registers a class under prefix for each stand-in class, except that the factory's has no methods. */
-- (void)registerBuildWithABareFactoryUnderPrefix:(NSString *)prefix
+/*! Registers a class under prefix for each stand-in class, except that the one named bare has no methods. */
+- (void)registerBuildUnderPrefix:(NSString *)prefix bare:(NSString *)bare
 {
 	NSString *standIn = @"NFKStandInRTC";
 	unsigned int count = 0;
@@ -582,7 +549,7 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 			continue;
 		}
 		NSString *suffix = [name substringFromIndex:standIn.length];
-		Class parent = [suffix isEqualToString:@"PeerConnectionFactory"] ? NSObject.class : NSClassFromString(name);
+		Class parent = [suffix isEqualToString:bare] ? NSObject.class : NSClassFromString(name);
 		Class made = objc_allocateClassPair(parent, [prefix stringByAppendingString:suffix].UTF8String, 0);
 		if (made != Nil) {
 			objc_registerClassPair(made);
@@ -594,7 +561,7 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 - (void)testABuildWithoutAClassOrAMethodInferKitCallsIsRefusedByName
 {
 	NSError *error = nil;
-	[self registerBuildWithABareFactoryUnderPrefix:@"NFKOldRTC"];
+	[self registerBuildUnderPrefix:@"NFKOldRTC" bare:@"PeerConnectionFactory"];
 	XCTAssertNil([NFKWebRTCRuntime runtimeWithFrameworkURL:nil classPrefix:@"NFKOldRTC" error:&error]);
 	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported);
 	XCTAssertTrue([error.localizedDescription containsString:@"-[NFKOldRTCPeerConnectionFactory initWithEncoderFactory:decoderFactory:audioDevice:]"], @"%@", error);
@@ -662,7 +629,7 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 	XCTAssertEqual(self.peer.remoteDescription.type, 2);
 	XCTAssertEqual(self.peer.configuration.sdpSemantics, 1);
 	XCTAssertEqual(self.peer.videoTransceiver.direction, 1);
-	XCTAssertEqualObjects([self.peer.videoTransceiver.preferences valueForKey:@"name"], (@[ @"H264", @"H264" ]));
+	XCTAssertEqualObjects(NSStringFromClass([self.library.encoderFactory class]), @"NFKStandInRTCVideoEncoderFactoryH264");
 	XCTAssertEqualObjects(self.library.audioConstraints.mandatory[@"googEchoCancellation"], @"false");
 	XCTAssertEqual(self.library.audioDevice.deviceInputSampleRate, 24000);
 	XCTAssertEqual(self.library.audioDevice.outputNumberOfChannels, 1);
@@ -880,12 +847,13 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 	XCTAssertTrue([error.localizedDescription containsString:@"bad answer"], @"%@", error);
 }
 
-- (void)testABuildThatEncodesNoH264FailsTheConnectionBeforeAnythingIsPosted
+- (void)testABuildThatEncodesNoH264IsRefusedBeforeASessionIsMade
 {
-	[self makeSession];
-	NFKStandInRTCPeerConnectionFactory.codecNames = @[ @"VP8", @"AV1" ];
-	XCTAssertEqual([self errorClosingAfter:nil].code, (NSInteger)kNFKError_InferenceUnsupported);
-	XCTAssertEqual([NFKStubHubProtocol requestsForPath:NFKLivePath].count, 0u);
+	NSError *error = nil;
+	[self registerBuildUnderPrefix:@"NFKPlainRTC" bare:@"VideoEncoderFactoryH264"];
+	XCTAssertNil([NFKWebRTCRuntime runtimeWithFrameworkURL:nil classPrefix:@"NFKPlainRTC" error:&error]);
+	XCTAssertEqual(error.code, (NSInteger)kNFKError_InferenceUnsupported);
+	XCTAssertTrue([error.localizedDescription containsString:@"NFKPlainRTCVideoEncoderFactoryH264"], @"%@", error);
 }
 
 - (void)testALostPeerConnectionIsReportedAsUnreachable
