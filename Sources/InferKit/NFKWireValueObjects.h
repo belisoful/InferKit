@@ -38,6 +38,10 @@ BOOL NFKWireIsValueObjectTag(NSString *tag);
 /*! A mesh's JSON object, with its PLY bytes inline when `inlineBytes` is set (see NFKWireJSONForValueObject). */
 NSDictionary *NFKWireMeshJSON(NFKMesh *mesh, BOOL inlineBytes);
 
+@class NFKPointCloud;
+/*! A point cloud's JSON object, with its PLY bytes inline when `inlineBytes` is set. */
+NSDictionary *NFKWirePointCloudJSON(NFKPointCloud *cloud, BOOL inlineBytes);
+
 /*! The value an entry of a value-class tag describes, or nil with a reason when a required field is
 	missing or of the wrong type. */
 id _Nullable NFKWireValueObjectFromJSON(NSString *tag, NSDictionary<NSString *, id> *entry, NSString * _Nullable * _Nullable outReason);

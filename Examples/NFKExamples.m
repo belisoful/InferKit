@@ -264,6 +264,26 @@ static NFKMesh *ExampleSheetMesh(void)
 	XCTAssertGreaterThan(glb.length, (NSUInteger)0);
 }
 
+#pragma mark Point clouds (Docs/examples.md: Image → 3D object — Point clouds)
+
+- (void)testExamplePointClouds
+{
+	float points[9] = { 0, 0, 0,  0.5f, 0, 0,  0, 0.5f, 0 };
+	float shades[9] = { 1, 0, 0,  0, 1, 0,  0, 0, 1 };
+	NSData *positions = [NSData dataWithBytes:points length:sizeof points];
+	NSData *colors = [NSData dataWithBytes:shades length:sizeof shades];
+	NSError *error = nil;
+
+	NFKPointCloud *cloud = [[NFKPointCloud alloc] initWithPositions:positions normals:nil colors:colors error:&error];
+	NSData *ply = cloud.PLYData;
+	NFKPointCloud *edited = [NFKPointCloud pointCloudWithPLYData:ply error:&error];
+	NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPointCloud: edited }];
+
+	XCTAssertEqualObjects(edited, cloud, @"%@", error);
+	XCTAssertEqual([request inputForKey:NFKInputPointCloud], edited);
+	XCTAssertEqualObjects(NFKModelValueTypeForKey(NFKInputPointCloud), NFKModelValueTypePointCloud);
+}
+
 #pragma mark MLMultiArray bridge (Docs/examples.md: Subsystems — Tensor conversion)
 
 - (void)testExampleMLMultiArrayBridge

@@ -78,6 +78,8 @@ extern NSString * const NFKModelValueTypeMesh;
 extern NSString * const NFKModelValueTypeMeshes;
 /*! Gaussians for splatting (NFKGaussianSplats). Introduced in InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeGaussianSplats;
+/*! Points, each with an optional normal and color (NFKPointCloud). Introduced in InferKit 0.4.0. */
+extern NSString * const NFKModelValueTypePointCloud;
 /*! Typed questions for a decision model (NSDictionary of NFKDecisionQuestion). Introduced in
 	InferKit 0.4.0. */
 extern NSString * const NFKModelValueTypeQuestions;

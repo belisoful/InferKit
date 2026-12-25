@@ -13,7 +13,11 @@ binary chunk (one sampler, linear with mipmaps, repeating) and the reader reads 
 material back; OBJ and PLY drop it. A backend returns the mesh under `NFKOutputMesh`; the catalog names
 the value type `NFKModelValueTypeMesh` and the task `NFKModelTaskImageTo3D` (`NFKModelTaskTextTo3D` for a
 prompt). Gaussians travel as `NFKGaussianSplats` under `NFKOutputGaussianSplats` (value type
-`NFKModelValueTypeGaussianSplats`). On the plugin and server
+`NFKModelValueTypeGaussianSplats`). Points travel as `NFKPointCloud` (`Sources/InferKit/NFKPointCloud.m`: packed float32
+positions, optional normals and sRGB colors) under `NFKOutputPointCloud`, and a backend that conditions on points
+reads them under `NFKInputPointCloud` (value type `NFKModelValueTypePointCloud`). Its PLY writes the colors as float,
+so a cloud read back from its own file equals the one written; the reader goes through `NFKMesh`'s PLY reader and
+keeps the vertices. On the wire it is a `pointCloud` object carrying its PLY. On the plugin and server
 wire a mesh is a JSON object of its counts carrying its binary PLY, inline as base64 or beside the JSON
 as a file; a mesh with a material travels as its GLB instead, under `glb` or as a `.glb` file
 (`NFKWireValueObjects.m`, `NFKInferenceWireCoding.m`).

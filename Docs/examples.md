@@ -22,7 +22,7 @@ See also the [inference guide](inference-guide.md) for the concepts behind these
 - [Image → image](#image--image) — bring-your-own MLX, Core ML
 - [Image → image + mask](#image--image--mask) — matting
 - [Image → 3D object](#image--3d-object) — TripoSR, Stable Fast 3D, TRELLIS, Hi3DGen, TripoSG, `NFKMesh`, `NFKMeshMaterial`,
-  `NFKMeshSimplifier`, `NFKGaussianSplats`
+  `NFKMeshSimplifier`, `NFKGaussianSplats`, `NFKPointCloud`
 - [Many tensors in and out](#many-tensors-in-and-out)
 - [Diffusion: upscale, depth, inpaint](#diffusion-upscale-depth-inpaint) — bring-your-own MLX diffusion
 - [Text → video](#text--video) — LTX-Video, LTX-2 (with its soundtrack), and Wan, staged
@@ -2768,6 +2768,33 @@ NSData *glb = simplified.GLBData;
 
 A closed mesh's face count is even, so an odd target is reached one below it. A textured mesh sets
 `mergeDistanceFraction` to 0, because the weld joins the coincident vertices along a texture seam.
+
+### Point clouds (`NFKPointCloud`)
+
+A backend that samples points on the way to its object returns them as an `NFKPointCloud` under
+`NFKOutputPointCloud`, and a backend that builds its object from points reads them under
+`NFKInputPointCloud`. A point has a position and an optional normal and sRGB color, each three packed
+float32s, in `NFKMesh`'s frame. `PLYData` writes a binary PLY with the colors as float, so a cloud read
+back from its own file is the cloud written; `pointCloudWithPLYData:error:` reads the vertices of any
+PLY that `NFKMesh` reads, which lets a point cloud edited in another tool go back in as an input.
+
+```swift
+let cloud = try NFKPointCloud(positions: positions, normals: nil, colors: colors)
+let ply = cloud.plyData()
+let edited = try NFKPointCloud(plyData: ply)
+let request = NFKInferenceRequest(inputs: [NFKInputPointCloud: edited])
+```
+
+<!-- objc-check: given NSData *positions; NSData *colors; -->
+```objc
+NFKPointCloud *cloud = [[NFKPointCloud alloc] initWithPositions:positions normals:nil colors:colors error:&error];
+NSData *ply = cloud.PLYData;
+NFKPointCloud *edited = [NFKPointCloud pointCloudWithPLYData:ply error:&error];
+NFKInferenceRequest *request = [NFKInferenceRequest requestWithInputs:@{ NFKInputPointCloud: edited }];
+```
+
+On the native route and in `NFKValueCoding`'s JSON, a cloud is a `pointCloud` object carrying its count
+and its PLY, inline as base64 or as a file beside the JSON.
 
 ## Image → image + mask
 

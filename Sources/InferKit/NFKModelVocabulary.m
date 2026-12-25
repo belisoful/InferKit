@@ -33,6 +33,7 @@ NSString * const NFKModelValueTypeBeats				= @"beats";
 NSString * const NFKModelValueTypeMesh				= @"mesh";
 NSString * const NFKModelValueTypeMeshes			= @"meshes";
 NSString * const NFKModelValueTypeGaussianSplats	= @"gaussianSplats";
+NSString * const NFKModelValueTypePointCloud		= @"pointCloud";
 NSString * const NFKModelValueTypeQuestions			= @"questions";
 NSString * const NFKModelValueTypeAnswers			= @"answers";
 NSString * const NFKModelValueTypeToolCalls			= @"tool-calls";
@@ -180,6 +181,7 @@ static NSDictionary<NSString *, NSString *> *NFKRequestKeyValueTypes(void)
 			NFKInputControl:						NFKModelValueTypeImage,
 			NFKInputVideo:							NFKModelValueTypeVideo,
 			NFKInputLastFrame:						NFKModelValueTypeImage,
+			NFKInputPointCloud:						NFKModelValueTypePointCloud,
 			NFKInputVoiceReference:					NFKModelValueTypeAudio,
 			NFKInputSuffix:							NFKModelValueTypeText,
 			NFKInputAudio:							NFKModelValueTypeAudio,
@@ -281,6 +283,7 @@ static NSDictionary<NSString *, NSString *> *NFKResultKeyValueTypes(void)
 			NFKOutputMesh:							NFKModelValueTypeMesh,
 			NFKOutputMeshes:						NFKModelValueTypeMeshes,
 			NFKOutputGaussianSplats:				NFKModelValueTypeGaussianSplats,
+			NFKOutputPointCloud:					NFKModelValueTypePointCloud,
 			NFKOutputAnswers:						NFKModelValueTypeAnswers,
 			NFKOutputReasoning:						NFKModelValueTypeText,
 			NFKOutputReasoningDeadline:				NFKModelValueTypeJSON,

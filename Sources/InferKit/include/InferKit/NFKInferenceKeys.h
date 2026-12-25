@@ -54,6 +54,10 @@ extern NSString * const NFKInputVideo;
 /*! The image a generated clip ends on (CGImage, CVPixelBuffer, or texture). NFKInputImage is the
 	first frame; the two together ask for an interpolation. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKInputLastFrame;
+/*! Points that condition a 3D-generation backend (NFKPointCloud), in place of the points the backend
+	would sample itself, for a backend that builds its object from a point cloud. Introduced in
+	InferKit 0.4.0. */
+extern NSString * const NFKInputPointCloud;
 /*! A recording of the voice a speech service should speak in (NFKAudioAsset, or NSData holding an
 	encoded file), for a service that clones a voice from a clip. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKInputVoiceReference;
@@ -390,6 +394,10 @@ extern NSString * const NFKOutputMeshes;
 /*! Generated Gaussians (NFKGaussianSplats), for a 3D-generation backend that turns an image or a
     prompt into a Gaussian splatting scene. Introduced in InferKit 0.4.0. */
 extern NSString * const NFKOutputGaussianSplats;
+
+/*! Generated points (NFKPointCloud), for a 3D-generation backend that samples a point cloud on the way
+	to its object. Introduced in InferKit 0.4.0. */
+extern NSString * const NFKOutputPointCloud;
 
 /*! A decision model's typed answers (NSDictionary of NFKDecisionAnswer keyed as NFKInputQuestions
 	was), for a backend that judges a state rather than generating text. Introduced in InferKit 0.4.0. */

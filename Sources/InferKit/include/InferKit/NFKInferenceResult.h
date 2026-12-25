@@ -16,6 +16,7 @@
 @class NFKMusicBeat;
 @class NFKMesh;
 @class NFKGaussianSplats;
+@class NFKPointCloud;
 @class NFKDecisionAnswer;
 
 NS_ASSUME_NONNULL_BEGIN
@@ -81,6 +82,10 @@ NS_ASSUME_NONNULL_BEGIN
 /*! Convenience for NFKOutputGaussianSplats: the generated Gaussians, or nil when absent or of another
 	type. Introduced in InferKit 0.4.0. */
 @property (nonatomic, readonly, nullable) NFKGaussianSplats *gaussianSplats;
+
+/*! Convenience for NFKOutputPointCloud: the generated points, or nil when absent or of another type.
+	Introduced in InferKit 0.4.0. */
+@property (nonatomic, readonly, nullable) NFKPointCloud *pointCloud;
 
 /*! Convenience for NFKOutputAnswers: a decision model's typed answers keyed as the questions were,
 	or nil when absent or not a dictionary. Introduced in InferKit 0.4.0. */

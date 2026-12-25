@@ -8,6 +8,7 @@
 #import "NFKMIDISequence.h"
 #import "NFKMesh.h"
 #import "NFKGaussianSplats.h"
+#import "NFKPointCloud.h"
 #import "NFK_ARC.h"
 
 @implementation NFKInferenceResult
@@ -121,6 +122,12 @@
 {
 	id value = _outputs[NFKOutputGaussianSplats];
 	return [value isKindOfClass:NFKGaussianSplats.class] ? value : nil;
+}
+
+- (nullable NFKPointCloud *)pointCloud
+{
+	id value = _outputs[NFKOutputPointCloud];
+	return [value isKindOfClass:NFKPointCloud.class] ? value : nil;
 }
 
 - (nullable NSDictionary<NSString *, NFKDecisionAnswer *> *)answers

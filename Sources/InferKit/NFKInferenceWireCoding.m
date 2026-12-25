@@ -19,6 +19,7 @@
 #import <InferKit/NFKMIDISequence.h>
 #import <InferKit/NFKMesh.h>
 #import <InferKit/NFKGaussianSplats.h>
+#import <InferKit/NFKPointCloud.h>
 #import <InferKit/NFKMIDINote.h>
 #import <InferKit/NFKMusicBeat.h>
 #import <InferKit/NFKQuadrilateral.h>
@@ -216,7 +217,7 @@ static NSArray<Class> *NFKWireArchivedClasses(void)
 	return @[ NFKDetection.class, NFKKeypoint.class, NFKClassification.class, NFKAudioSegment.class,
 			  NFKMIDISequence.class, NFKMIDINote.class, NFKMusicBeat.class, NFKQuadrilateral.class,
 			  NFKDecisionAnswer.class, NFKMesh.class, NFKMeshMaterial.class, NFKMeshTexture.class,
-			  NFKGaussianSplats.class ];
+			  NFKGaussianSplats.class, NFKPointCloud.class ];
 }
 
 static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
@@ -429,6 +430,11 @@ static NSSet<Class> *NFKWireArchiveDecodingClasses(void)
 		BOOL binaryGLTF = mesh.material != nil;
 		return [self fileEntryAs:@"mesh" fields:NFKWireMeshJSON(mesh, NO) data:binaryGLTF ? mesh.GLBData : mesh.PLYData
 					   extension:binaryGLTF ? @"glb" : @"ply" key:key error:outError];
+	}
+	if (self.encodesValueObjectsAsJSON && self.fileDirectoryURL != nil && [value isKindOfClass:NFKPointCloud.class]) {
+		NFKPointCloud *cloud = value;
+		return [self fileEntryAs:@"pointCloud" fields:NFKWirePointCloudJSON(cloud, NO) data:cloud.PLYData extension:@"ply" key:key
+						   error:outError];
 	}
 	if (valueObject != nil) {
 		return valueObject;
@@ -1037,6 +1043,11 @@ static void NFKWireCopyMultiArrayElements(void *strided, NSArray<NSNumber *> *sh
 		NFKMesh *mesh = binaryGLTF ? [NFKMesh meshWithGLBData:data error:&readError] : [NFKMesh meshWithPLYData:data error:&readError];
 		return mesh ?: [self failForKey:key reason:readError.localizedDescription ?: @"the mesh file could not be read" error:outError];
 	}
+	if ([tag isEqualToString:@"pointCloud"]) {
+		NSError *readError = nil;
+		NFKPointCloud *cloud = [NFKPointCloud pointCloudWithPLYData:data error:&readError];
+		return cloud ?: [self failForKey:key reason:readError.localizedDescription ?: @"the point cloud file could not be read" error:outError];
+	}
 	NSError *limitError = nil;
 	BOOL image = [tag isEqualToString:@"image"] || [tag isEqualToString:@"cgImage"]
 		|| ([tag isEqualToString:@"pixelBuffer"] && [url.pathExtension.lowercaseString isEqualToString:@"png"]);
@@ -1427,6 +1438,9 @@ static AVAudioPCMBuffer * _Nullable NFKWirePCMBufferCopyingList(AVAudioFormat *f
 	}
 	if ([tag isEqualToString:@"mesh"] && self.fileDirectoryURL != nil && [entry[@"path"] isKindOfClass:NSString.class] && entry[@"ply"] == nil
 		&& entry[@"glb"] == nil) {
+		return [self fileFormValueForTag:tag entry:entry key:key error:outError];
+	}
+	if ([tag isEqualToString:@"pointCloud"] && self.fileDirectoryURL != nil && [entry[@"path"] isKindOfClass:NSString.class] && entry[@"ply"] == nil) {
 		return [self fileFormValueForTag:tag entry:entry key:key error:outError];
 	}
 	if (NFKWireIsValueObjectTag(tag)) {

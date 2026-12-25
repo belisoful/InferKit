@@ -876,7 +876,8 @@ answers HTTP on one port, under `/v1`:
   The value classes (detections, meshes, MIDI, and the rest) cross as keyed archives by default. A body
   field `"valueObjects": "json"` answers them as JSON objects of their fields instead, the form
   `NFKValueCoding` writes, so a client without the classes reads them: a mesh arrives as its counts with
-  its PLY inline as base64, or its GLB when it has a material.
+  its PLY inline as base64, or its GLB when it has a material, and a point cloud as its count with its
+  PLY.
 - The catalog route, `GET /v1/inferkit/catalog`, and the estimate route, `POST /v1/inferkit/estimate`,
   which tell a client what the server can build and what a model would hold on the server's machine
   (see [Catalog models, presets, and aliases](#catalog-models-presets-and-aliases)).

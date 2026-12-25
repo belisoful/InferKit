@@ -120,6 +120,24 @@ final class InferKitSwiftExamples: XCTestCase {
         XCTAssertFalse(glb.isEmpty)
     }
 
+    // MARK: Point clouds (Docs/examples.md: Image → 3D object — Point clouds)
+
+    func testExamplePointClouds() throws {
+        let points: [Float] = [0, 0, 0, 0.5, 0, 0, 0, 0.5, 0]
+        let shades: [Float] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+        let positions = points.withUnsafeBytes { Data($0) }
+        let colors = shades.withUnsafeBytes { Data($0) }
+
+        let cloud = try NFKPointCloud(positions: positions, normals: nil, colors: colors)
+        let ply = cloud.plyData()
+        let edited = try NFKPointCloud(plyData: ply)
+        let request = NFKInferenceRequest(inputs: [NFKInputPointCloud: edited])
+
+        XCTAssertEqual(edited, cloud)
+        XCTAssertTrue(request.input(forKey: NFKInputPointCloud) as AnyObject === edited)
+        XCTAssertEqual(NFKModelValueTypeForKey(NFKInputPointCloud), NFKModelValueTypePointCloud)
+    }
+
     // MARK: MLMultiArray bridge (Docs/examples.md: Subsystems — Tensor conversion)
 
     func testExampleMLMultiArrayBridge() throws {

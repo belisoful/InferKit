@@ -29,6 +29,7 @@
 #import <InferKit/NFKMusicBeat.h>
 #import <InferKit/NFKMesh.h>
 #import <InferKit/NFKGaussianSplats.h>
+#import <InferKit/NFKPointCloud.h>
 #import <InferKit/NFKMeshMaterial.h>
 #import <InferKit/NFKMeshSimplifier.h>
 #import <InferKit/NFKInferenceRequest.h>

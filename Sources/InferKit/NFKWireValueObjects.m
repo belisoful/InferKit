@@ -12,6 +12,7 @@
 #import <InferKit/NFKMIDINote.h>
 #import <InferKit/NFKMIDISequence.h>
 #import <InferKit/NFKMesh.h>
+#import <InferKit/NFKPointCloud.h>
 #import <InferKit/NFKMusicBeat.h>
 #import <InferKit/NFKQuadrilateral.h>
 
@@ -34,6 +35,18 @@ NSDictionary *NFKWireMeshJSON(NFKMesh *mesh, BOOL inlineBytes)
 		entry[@"glb"] = [mesh.GLBData base64EncodedStringWithOptions:0];
 	} else if (inlineBytes) {
 		entry[@"ply"] = [mesh.PLYData base64EncodedStringWithOptions:0];
+	}
+	return entry;
+}
+
+/*! A point cloud's JSON object: its count and attribute flags, with its binary PLY base64 under "ply"
+	when inline is set. The file form writes the PLY beside the object and names it under "path". */
+NSDictionary *NFKWirePointCloudJSON(NFKPointCloud *cloud, BOOL inlineBytes)
+{
+	NSMutableDictionary *entry = [@{ NFKWireValueTag: @"pointCloud", @"count": @(cloud.count), @"normals": @(cloud.normals != nil),
+									 @"colors": @(cloud.colors != nil) } mutableCopy];
+	if (inlineBytes) {
+		entry[@"ply"] = [cloud.PLYData base64EncodedStringWithOptions:0];
 	}
 	return entry;
 }
@@ -172,6 +185,9 @@ NSDictionary<NSString *, id> * _Nullable NFKWireJSONForValueObject(id value)
 	if ([value isKindOfClass:NFKMesh.class]) {
 		return NFKWireMeshJSON(value, YES);
 	}
+	if ([value isKindOfClass:NFKPointCloud.class]) {
+		return NFKWirePointCloudJSON(value, YES);
+	}
 	if ([value isKindOfClass:NFKMusicBeat.class]) {
 		NFKMusicBeat *beat = value;
 		return @{ NFKWireValueTag: @"musicBeat", @"timeSeconds": NFKWireFigure(beat.timeSeconds),
@@ -202,7 +218,8 @@ BOOL NFKWireIsValueObjectTag(NSString *tag)
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		tags = [NSSet setWithArray:@[ @"detection", @"keypoint", @"classification", @"audioSegment", @"midiNote",
-									  @"midiSequence", @"musicBeat", @"quadrilateral", @"decisionAnswer", @"mesh" ]];
+									  @"midiSequence", @"musicBeat", @"quadrilateral", @"decisionAnswer", @"mesh",
+									  @"pointCloud" ]];
 	});
 	return [tags containsObject:tag];
 }
@@ -422,6 +439,16 @@ id _Nullable NFKWireValueObjectFromJSON(NSString *tag, NSDictionary<NSString *, 
 		NSError *readError = nil;
 		NFKMesh *mesh = binaryGLTF ? [NFKMesh meshWithGLBData:bytes error:&readError] : [NFKMesh meshWithPLYData:bytes error:&readError];
 		return mesh ?: NFKWireFail(outReason, readError.localizedDescription ?: @"a mesh's bytes are malformed");
+	}
+	if ([tag isEqualToString:@"pointCloud"]) {
+		NSString *encoded = [entry[@"ply"] isKindOfClass:NSString.class] ? entry[@"ply"] : nil;
+		NSData *bytes = encoded != nil ? [[NSData alloc] initWithBase64EncodedString:encoded options:0] : nil;
+		if (bytes == nil) {
+			return NFKWireFail(outReason, @"a point cloud needs its PLY bytes under ply");
+		}
+		NSError *readError = nil;
+		NFKPointCloud *cloud = [NFKPointCloud pointCloudWithPLYData:bytes error:&readError];
+		return cloud ?: NFKWireFail(outReason, readError.localizedDescription ?: @"a point cloud's bytes are malformed");
 	}
 	if ([tag isEqualToString:@"musicBeat"]) {
 		double time = 0;

@@ -32,6 +32,15 @@ breaking, so `from: "0.1.0"` resolves 0.1.x only and a consumer opts into each m
 
 ### InferKit (core)
 
+#### Point clouds
+
+- `NFKPointCloud` holds points, each with a position and an optional normal and sRGB color, in
+  `NFKMesh`'s frame. It writes a binary PLY with float colors and reads the vertices of any PLY that
+  `NFKMesh` reads. It copies, compares, and archives with secure coding.
+- A backend reads one under `NFKInputPointCloud` and returns one under `NFKOutputPointCloud` (value type
+  `NFKModelValueTypePointCloud`; `NFKInferenceResult.pointCloud`). It crosses the plugin and server wire
+  as a `pointCloud` object carrying its PLY, and `NFKValueCoding` reads one from a PLY file.
+
 #### Claude Opus 5.6 and Claude Sonnet 5.6
 
 - `NFKAnthropicBackend` asks Claude Opus 5.6 and Claude Sonnet 5.6 for a JSON schema through
