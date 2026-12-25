@@ -165,12 +165,15 @@ enum NFKMLXWanOriginalRelease {
 
     /// Loads an original transformer directory (one safetensors file or a shard index) into `net`.
     /// Tensors the module does not have (`img_emb` of an `i2v` configuration that carries no image
-    /// branch) are refused by the strict apply, so a release that needs them fails at load.
+    /// branch) are refused by the strict apply, so a release that needs them fails at load. Weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadTransformer(into net: NFKMLXWanTransformerNet, fromDirectory directory: URL,
                                 precision: NFKMLXWeightPrecision = .float32) throws {
-        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 remap: transformerModuleKey(forRelease:),
-                                                                 transform: adaptedTransformer)
+        let isRelease = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(
+            inDirectory: directory, precision: precision,
+            remap: { isRelease ? transformerModuleKey(forRelease: $0) : $0 },
+            transform: { isRelease ? adaptedTransformer(key: $0, value: $1) : ($0, $1) })
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
     }
 

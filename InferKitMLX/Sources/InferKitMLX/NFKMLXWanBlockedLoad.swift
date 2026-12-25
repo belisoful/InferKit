@@ -61,7 +61,8 @@ enum NFKMLXWanBlockedLoad {
     }
 
     /// Loads a `transformer/` directory into `net`, whose `blocks` are its repeated layers, and returns the
-    /// stream of the blocks left in the release (nil where every block is held).
+    /// stream of the blocks left in the release (nil where every block is held). Weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored: neither `rename` nor `adapt` applies.
     ///
     /// - Parameters:
     ///   - streamed: the blocks left in the release and read in their turn on every pass.
@@ -83,17 +84,20 @@ enum NFKMLXWanBlockedLoad {
                 "a streamed transformer reads \(streamed.count) blocks from the release on every pass and takes no "
                 + "adapter; load it with a residency that holds the transformer")
         }
+        let isRelease = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
+        let moduleKey: (String) -> String = isRelease ? rename : { $0 }
+        let laidOut: (String, MLXArray) -> (String, MLXArray) = isRelease ? adapt : { ($0, $1) }
         guard let bits else {
             let vacated = try NFKMLXLayerStream.vacating(streamed, of: blocks, prefix: "blocks.",
                                                          directory: directory, precision: precision,
-                                                         layerOf: { block(ofKey: rename($0)) })
+                                                         layerOf: { block(ofKey: moduleKey($0)) })
             let arrays = try NFKMLXReleaseWeights.materializedArrays(
                 inDirectory: directory, precision: precision,
                 remap: { stored in
-                    let key = rename(stored)
+                    let key = moduleKey(stored)
                     return block(ofKey: key).map { streamed.contains($0.layer) } == true ? nil : key
                 },
-                transform: adapt)
+                transform: laidOut)
             try NFKMLXWeights.apply(arrays + (vacated?.placeholders ?? []), to: net, verifyShapes: true)
             for deltas in adapters {
                 try NFKMLXWanLoRA.apply(deltas, to: net)
@@ -114,14 +118,14 @@ enum NFKMLXWanBlockedLoad {
         for url in try NFKMLXReleaseWeights.files(inDirectory: directory) {
             var read = [Int: [(String, MLXArray)]]()
             for (stored, value) in try NFKMLXWeights.loadCheckpoint(url: url).arrays {
-                let key = rename(stored)
+                let key = moduleKey(stored)
                 guard expected.contains(key) else { continue }
                 let typed = precision == .float32 && value.dtype.isFloatingPoint ? value.asType(.float32) : value
                 if let (layer, name) = block(ofKey: key) {
                     read[layer, default: []].append((name, typed))
                     unread.remove(key)
                 } else {
-                    outside.append(adapt(key, typed))
+                    outside.append(laidOut(key, typed))
                 }
             }
             // A block whose tensors span two shards packs once its last shard is read.

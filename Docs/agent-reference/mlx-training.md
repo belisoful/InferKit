@@ -460,6 +460,8 @@ counts below are the ledger's, over its 186 rows.
     release directory that transposes asks `NFKMLXReleaseWeights.needsConvTranspose(inDirectory:)` first.
     A loader that also renames or folds a release's tensors (Kokoro splits one LSTM and norm index into
     two, Mimi folds its codebooks and flips its transposed kernels) applies a saved file as it is.
+    `NFKMLXWanBlockedLoad.load` asks for the Wan transformers that load through it, held, streamed, or packed,
+    so a caller passes the release's `rename` and `adapt` unchanged.
     `NFKMLXCheckpointRoundTripTests` saves and reloads through each model's own loader,
     and removing one gate makes it fail with a transposed shape rather than a bad number.
   - **A frozen normalization stays in evaluation mode; a frozen dropout drops.** `train(true)` sets the

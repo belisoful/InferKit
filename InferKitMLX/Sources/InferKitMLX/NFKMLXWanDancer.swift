@@ -593,10 +593,13 @@ extension NFKMLXWanDancerNet {
     }
 
     /// Loads one of a release's transformers (`global_model.safetensors` or `local_model.safetensors`) into `net`.
+    /// Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadWeights(into net: NFKMLXWanDancerNet, file: URL, precision: NFKMLXWeightPrecision = .float32) throws {
-        let stored = try NFKMLXWeights.materializedCheckpoint(url: file).arrays
+        let checkpoint = try NFKMLXWeights.materializedCheckpoint(url: file)
+        let stored = checkpoint.arrays
         let arrays = stored.keys.sorted().map { key -> (String, MLXArray) in
-            let (name, shaped) = adapted(key: key, value: stored[key]!)
+            let value = stored[key]!
+            let (name, shaped) = checkpoint.needsConvTranspose ? adapted(key: key, value: value) : (key, value)
             return (name, precision == .checkpoint || !shaped.dtype.isFloatingPoint ? shaped : shaped.asType(.float32))
         }
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)

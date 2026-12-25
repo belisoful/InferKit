@@ -602,6 +602,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### The Wan family, DINOv2, and MIDI-3D's image encoder read back a network InferKit saved
+
+- The loaders of the Wan video transformer and autoencoder, and of the Wan Animate, WanDancer, Wan S2V, and
+  SkyReels V3 avatar transformers, read the layout `NFKMLXWeights.save` records. So does the block-by-block
+  load those transformers and Krea Realtime share. They transposed a saved file's convolutions a second time.
+- `NFKMLXDinov2.model(directoryURL:configuration:dtype:)` and the MIDI-3D image encoder's loader do the same.
+- `NFKMLXWanAnimate.loadWeights(into:fromDirectory:precision:)` loads a saved file's patch embedding as stored.
+  It took the file without an error and left wrong weights there, where the other loaders refused it.
+
 #### Ten more loaders read back a network InferKit saved
 
 - The Stable Diffusion 3 transformer, SD3 ControlNet, FLUX ControlNet, LTX-2 vocoder, LTX-2 latent

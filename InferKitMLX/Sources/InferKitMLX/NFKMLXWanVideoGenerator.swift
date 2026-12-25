@@ -95,11 +95,14 @@ enum NFKMLXWanRelease {
     }
 
     /// Loads a release's `transformer/` weights. The module keys are the release's; the patchify
-    /// `Conv3d` weight is stored `[out, in, t, h, w]` and loads as MLX's `[out, t, h, w, in]`.
+    /// `Conv3d` weight is stored `[out, in, t, h, w]` and loads as MLX's `[out, t, h, w, in]`, while
+    /// weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadTransformer(into net: NFKMLXWanTransformerNet, fromDirectory directory: URL,
                                 precision: NFKMLXWeightPrecision) throws {
-        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 transform: adaptedTransformer)
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, transform: {
+            transposes ? adaptedTransformer(key: $0, value: $1) : ($0, $1)
+        })
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
     }
 
@@ -121,15 +124,17 @@ enum NFKMLXWanRelease {
     /// Loads a release's `transformer/` weights as diffusers loads them at a half precision: every floating
     /// tensor converted to `dtype` as it is read, so the stored float32 never sits whole beside the converted
     /// copy, except the parameters ``keepsFloat32(_:)`` names, which load at float32. `remap` renames a key,
-    /// or drops it with nil.
+    /// or drops it with nil. Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote keep their layout.
     static func loadTransformer(into net: NFKMLXWanTransformerNet, fromDirectory directory: URL,
                                 converting dtype: DType, remap: (String) -> String? = { $0 }) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let converted = try NFKMLXReleaseWeights.arrays(inDirectory: directory, converting: dtype) { key in
             keepsFloat32(key) ? nil : remap(key)
         }
         let kept = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: .float32,
                                                                remap: { keepsFloat32($0) ? remap($0) : nil })
-        try NFKMLXWeights.apply((converted + kept).map(adaptedTransformer), to: net, verifyShapes: true)
+        let stored = converted + kept
+        try NFKMLXWeights.apply(transposes ? stored.map(adaptedTransformer) : stored, to: net, verifyShapes: true)
     }
 
     /// The autoencoder geometry a `vae/config.json` describes, with its latent statistics.
@@ -156,10 +161,13 @@ enum NFKMLXWanRelease {
 
     /// Loads a release's `vae/` weights: a 5-D causal convolution loads as `[out, t, h, w, in]`, a 4-D
     /// spatial one as `[out, h, w, in]`, and an RMS scale stored with trailing singleton axes flattens.
+    /// Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadVAE(into net: NFKMLXWanVideoVAENet, fromDirectory directory: URL,
                         precision: NFKMLXWeightPrecision = .float32) throws {
-        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 transform: adaptedVAE)
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, transform: {
+            transposes ? adaptedVAE(key: $0, value: $1) : ($0, $1)
+        })
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
     }
 

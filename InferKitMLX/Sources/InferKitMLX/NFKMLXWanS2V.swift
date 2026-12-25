@@ -460,11 +460,14 @@ extension NFKMLXWanS2VNet {
         }
     }
 
-    /// Loads a release's transformer (a `config.json` and its safetensors shards) into `net`.
+    /// Loads a release's transformer (a `config.json` and its safetensors shards) into `net`. Weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadWeights(into net: NFKMLXWanS2VNet, fromDirectory directory: URL,
                             precision: NFKMLXWeightPrecision = .float32) throws {
-        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 remap: moduleKey(forRelease:), transform: adapted)
+        let isRelease = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(
+            inDirectory: directory, precision: precision, remap: { isRelease ? moduleKey(forRelease: $0) : $0 },
+            transform: { isRelease ? adapted(key: $0, value: $1) : ($0, $1) })
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
     }
 }

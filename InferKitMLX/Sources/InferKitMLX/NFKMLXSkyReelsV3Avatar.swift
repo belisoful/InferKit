@@ -356,10 +356,13 @@ public final class NFKMLXSkyReelsV3AvatarNet: Module {
     }
 
     /// Loads a release's transformer (its `config.json` and safetensors shards) into `net`, every name as released.
+    /// Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadWeights(into net: NFKMLXSkyReelsV3AvatarNet, fromDirectory directory: URL,
                             precision: NFKMLXWeightPrecision = .float32) throws {
-        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision,
-                                                                 remap: { $0 }, transform: NFKMLXWanDancerNet.adapted)
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
+        let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, transform: {
+            transposes ? NFKMLXWanDancerNet.adapted(key: $0, value: $1) : ($0, $1)
+        })
         try NFKMLXWeights.apply(arrays, to: net, verifyShapes: true)
     }
 }

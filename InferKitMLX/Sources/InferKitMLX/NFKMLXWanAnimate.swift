@@ -837,16 +837,18 @@ public final class NFKMLXWanAnimate: NSObject {
     ///
     /// @discussion Each released name maps to the module through `moduleKey(forRelease:)`, and the
     /// patch-embedding convolution, the one 5-D tensor, moves from `[out, in, kT, kH, kW]` to MLX's
-    /// `[out, kT, kH, kW, in]`. `precision` `.checkpoint` keeps the release's bfloat16; the default
+    /// `[out, kT, kH, kW, in]`. Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
+    /// `precision` `.checkpoint` keeps the release's bfloat16; the default
     /// reads float32. The released transformer is 32.8 GB in bfloat16 and a 32 GiB machine does not hold
     /// it, so its numerics are held to the reference at a tiny configuration and the release by its
     /// tensor inventory. Introduced in InferKit 0.4.0.
     public static func loadWeights(into net: NFKMLXWanAnimateNet, fromDirectory directory: URL,
                                    precision: NFKMLXWeightPrecision = .float32) throws {
+        let isRelease = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: directory, precision: precision, remap: {
-            moduleKey(forRelease: $0)
+            isRelease ? moduleKey(forRelease: $0) : $0
         }).map { name, value in
-            (name, value.ndim == 5 ? value.transposed(0, 2, 3, 4, 1) : value)
+            (name, isRelease && value.ndim == 5 ? value.transposed(0, 2, 3, 4, 1) : value)
         }
         try NFKMLXWeights.apply(arrays, to: net)
     }

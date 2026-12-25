@@ -329,10 +329,11 @@ public enum NFKMLXDinov2 {
     }
 
     /// Reads the release at `url` into `model` with full coverage, moving the patch convolution channels
-    /// last.
+    /// last. Weights ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored.
     static func loadWeights(into model: NFKMLXDinov2Model, from url: URL, dtype: DType) throws {
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: url)
         let transform: (String, MLXArray) -> (String, MLXArray)? = { key, value in
-            let shaped = value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value
+            let shaped = transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value
             return (key, dtype == .float32 || !shaped.dtype.isFloatingPoint ? shaped : shaped.asType(dtype))
         }
         let arrays = try NFKMLXReleaseWeights.materializedArrays(inDirectory: url, precision: dtype == .float32 ? .float32 : .checkpoint,

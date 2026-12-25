@@ -187,13 +187,15 @@ public final class NFKMLXMIDI3DImageEncoder: Module {
     }
 
     /// Loads an `image_encoder_1/` directory: the patch convolution moves to MLX's channels-last layout and
-    /// every other tensor loads as stored, then converts to `dtype`.
+    /// every other tensor loads as stored, then converts to `dtype`. Weights
+    /// ``NFKMLXWeights/save(_:extraArrays:to:)`` wrote load as stored throughout.
     static func load(directory: URL, configuration: NFKMLXMIDI3DImageEncoderConfiguration, dtype: DType) throws -> NFKMLXMIDI3DImageEncoder {
         let encoder = NFKMLXMIDI3DImageEncoder(configuration)
+        let transposes = try NFKMLXReleaseWeights.needsConvTranspose(inDirectory: directory)
         let arrays = try NFKMLXReleaseWeights.materializedArrays(
             inDirectory: directory, precision: dtype == .float32 ? .float32 : .checkpoint,
             transform: { key, value in
-                let laid = value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value
+                let laid = transposes && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value
                 return (key, dtype == .float32 || !laid.dtype.isFloatingPoint ? laid : laid.asType(dtype))
             })
         try NFKMLXWeights.apply(arrays, to: encoder, verifyShapes: true)

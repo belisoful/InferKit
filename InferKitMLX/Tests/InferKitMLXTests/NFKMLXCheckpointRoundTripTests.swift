@@ -256,9 +256,20 @@ final class NFKMLXCheckpointRoundTripTests: XCTestCase {
         assertSameParameters(source, reloaded)
     }
 
+    /// `net`'s parameters under their own names with every 4-D and 5-D one in PyTorch's channels-first layout.
+    private func channelsFirst(_ net: Module) -> [String: MLXArray] {
+        Dictionary(uniqueKeysWithValues: net.parameters().flattened().map { key, value in
+            switch value.ndim {
+            case 4: return (key, value.transposed(0, 3, 1, 2))
+            case 5: return (key, value.transposed(0, 4, 1, 2, 3))
+            default: return (key, value)
+            }
+        })
+    }
+
     /// Saves one network from `make` as a component directory's weights, reads them into another through
     /// `load`, and asserts every parameter survives unchanged. `asReleased` repeats the read over the
-    /// same network as a release stores it, for a loader whose only change is the 4-D convolutions' layout.
+    /// same network as a release stores it, for a loader whose only change is the 4-D and 5-D convolutions' layout.
     private func assertDirectoryRoundTrips<Net: Module>(_ make: () -> Net, asReleased: Bool = false,
                                                         file: StaticString = #filePath, line: UInt = #line,
                                                         load: (Net, URL) throws -> Void) throws {
@@ -271,11 +282,8 @@ final class NFKMLXCheckpointRoundTripTests: XCTestCase {
         assertSameParameters(source, reloaded, file: file, line: line)
 
         guard asReleased else { return }
-        var stored = [String: MLXArray]()
-        for (key, value) in source.parameters().flattened() {
-            stored[key] = value.ndim == 4 ? value.transposed(0, 3, 1, 2) : value
-        }
-        XCTAssertTrue(stored.values.contains { $0.ndim == 4 }, "a convolution to transpose", file: file, line: line)
+        let stored = channelsFirst(source)
+        XCTAssertTrue(stored.values.contains { $0.ndim >= 4 }, "a convolution to transpose", file: file, line: line)
         try MLX.save(arrays: stored, url: weights)
         let fromRelease = make()
         try load(fromRelease, directory)
@@ -345,6 +353,131 @@ final class NFKMLXCheckpointRoundTripTests: XCTestCase {
     }
 
     // The release stores its causal convolutions without the temporal axis the module holds.
+    func testWanTransformerRoundTripsThroughEachOfItsLoaders() throws {
+        try requireMLXRuntime()
+        try assertDirectoryRoundTrips({ NFKMLXWanTransformerNet(.tiny) }, asReleased: true) { net, directory in
+            try NFKMLXWanRelease.loadTransformer(into: net, fromDirectory: directory, precision: .float32)
+        }
+        try assertDirectoryRoundTrips({ NFKMLXWanTransformerNet(.tiny) }, asReleased: true) { net, directory in
+            try NFKMLXWanRelease.loadTransformer(into: net, fromDirectory: directory, converting: .float32)
+        }
+        try assertDirectoryRoundTrips({ NFKMLXWanTransformerNet(.tiny) }, asReleased: true) { net, directory in
+            try NFKMLXWanOriginalRelease.loadTransformer(into: net, fromDirectory: directory)
+        }
+    }
+
+    func testWanAutoencodersRoundTripThroughTheirDirectoryLoader() throws {
+        try requireMLXRuntime()
+        for configuration in [NFKMLXWanVAEConfiguration.tiny, .tiny21] {
+            try assertDirectoryRoundTrips({ NFKMLXWanVideoVAENet(configuration) }, asReleased: true) { net, directory in
+                try NFKMLXWanRelease.loadVAE(into: net, fromDirectory: directory)
+            }
+        }
+    }
+
+    // A packed load reads the blocks apart from the tensors outside them, so it is held to the packed load of
+    // the same network as a release stores it.
+    func testTheBlockwiseWanLoadReadsASavedNetworkHeldStreamedAndPacked() throws {
+        try requireMLXRuntime()
+        func load(_ directory: URL, streamed: Set<Int> = [], bits: Int? = nil) throws -> NFKMLXWanTransformerNet {
+            let net = NFKMLXWanTransformerNet(.tiny)
+            net.layerStream = try NFKMLXWanBlockedLoad.load(
+                into: net, blocks: net.blocks, fromDirectory: directory, precision: .float32, streamed: streamed,
+                bits: bits, groupSize: 32, rename: NFKMLXWanOriginalRelease.transformerModuleKey(forRelease:),
+                adapt: NFKMLXWanOriginalRelease.adaptedTransformer)
+            return net
+        }
+        let saved = try temporaryDirectory(), released = try temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: saved)
+            try? FileManager.default.removeItem(at: released)
+        }
+        let source = NFKMLXWanTransformerNet(.tiny)
+        try NFKMLXWeights.save(source, to: saved.appendingPathComponent("diffusion_pytorch_model.safetensors"))
+        try MLX.save(arrays: channelsFirst(source),
+                     url: released.appendingPathComponent("diffusion_pytorch_model.safetensors"))
+
+        assertSameParameters(source, try load(saved))
+        assertSameParameters(try load(released, bits: 8), try load(saved, bits: 8))
+        let streamed = try load(saved, streamed: [1])
+        XCTAssertNotNil(streamed.layerStream)
+        XCTAssertEqual(streamed.patchEmbedding.weight.shape, source.patchEmbedding.weight.shape)
+        XCTAssertTrue((streamed.patchEmbedding.weight .== source.patchEmbedding.weight).all().item(Bool.self))
+    }
+
+    func testWanAnimateTransformerRoundTripsThroughBothOfItsLoaders() throws {
+        try requireMLXRuntime()
+        try assertDirectoryRoundTrips({ NFKMLXWanAnimateNet(.tiny) }, asReleased: true) { net, directory in
+            try NFKMLXWanAnimate.loadWeights(into: net, fromDirectory: directory)
+        }
+        try assertDirectoryRoundTrips({ NFKMLXWanAnimateNet(.tiny) }, asReleased: true) { net, directory in
+            try NFKMLXWanAnimateRelease.loadTransformer(into: net, fromDirectory: directory, precision: .float32)
+        }
+    }
+
+    func testWanDancerTransformerRoundTripsThroughItsOwnLoader() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXWanDancerConfiguration(
+            dim: 32, inChannels: 8, outChannels: 4, heads: 2, layers: 2, ffnDim: 48, textDim: 10, freqDim: 16,
+            imageDim: 12, musicInjectLayers: [0], musicWidth: 16, musicHeads: 2, musicFeedForward: 32, musicLayers: 1,
+            ropeEnd: 64)
+        try assertDirectoryRoundTrips({ NFKMLXWanDancerNet(configuration) }, asReleased: true) { net, directory in
+            try NFKMLXWanDancerNet.loadWeights(
+                into: net, file: directory.appendingPathComponent("diffusion_pytorch_model.safetensors"))
+        }
+    }
+
+    func testWanS2VTransformerRoundTripsThroughItsDirectoryLoader() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXWanS2VConfiguration(
+            base: .tiny, conditionChannels: 4, audioDim: 16, audioLayers: 3, audioTokens: 2, audioInjectLayers: [0])
+        try assertDirectoryRoundTrips({ NFKMLXWanS2VNet(configuration) }) { net, directory in
+            try NFKMLXWanS2VNet.loadWeights(into: net, fromDirectory: directory)
+        }
+    }
+
+    func testSkyReelsV3AvatarTransformerRoundTripsThroughItsDirectoryLoader() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXSkyReelsV3AvatarConfiguration(
+            dim: 32, inChannels: 8, outChannels: 4, heads: 2, layers: 1, ffnDim: 48, textDim: 10, freqDim: 16,
+            imageDim: 12, audioBlocks: 2, audioChannels: 8, audioIntermediate: 16, audioOutput: 12, audioTokens: 2)
+        try assertDirectoryRoundTrips({ NFKMLXSkyReelsV3AvatarNet(configuration) }, asReleased: true) { net, directory in
+            try NFKMLXSkyReelsV3AvatarNet.loadWeights(into: net, fromDirectory: directory)
+        }
+    }
+
+    func testDINOv2RoundTripsThroughItsDirectoryLoader() throws {
+        try requireMLXRuntime()
+        var configuration = NFKMLXDinov2Configuration()
+        configuration.width = 16
+        configuration.depth = 1
+        configuration.heads = 2
+        configuration.patchSize = 4
+        configuration.imageSize = 16
+        try assertDirectoryRoundTrips({ NFKMLXDinov2Model(configuration) }, asReleased: true) { net, directory in
+            try NFKMLXDinov2.loadWeights(into: net, from: directory, dtype: .float32)
+        }
+    }
+
+    func testMIDI3DImageEncoderRoundTripsThroughItsDirectoryLoader() throws {
+        try requireMLXRuntime()
+        let configuration = NFKMLXMIDI3DImageEncoderConfiguration(
+            tower: NFKMLXWanAnimateImageEncoderConfiguration(hiddenSize: 16, layers: 1, heads: 2, intermediateSize: 32,
+                                                             imageSize: 16, patchSize: 4),
+            projectionWidth: 12)
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let weights = directory.appendingPathComponent("model.safetensors")
+        let source = NFKMLXMIDI3DImageEncoder(configuration)
+        func load() throws -> NFKMLXMIDI3DImageEncoder {
+            try .load(directory: directory, configuration: configuration, dtype: .float32)
+        }
+        try NFKMLXWeights.save(source, to: weights)
+        assertSameParameters(source, try load())
+        try MLX.save(arrays: channelsFirst(source), url: weights)
+        assertSameParameters(source, try load())
+    }
+
     func testQwenImageAutoencoderRoundTripsThroughItsDirectoryLoader() throws {
         try requireMLXRuntime()
         try assertDirectoryRoundTrips({ NFKMLXQwenImageVAE.makeNet(.qwenImage21Tiny) }) { net, directory in
