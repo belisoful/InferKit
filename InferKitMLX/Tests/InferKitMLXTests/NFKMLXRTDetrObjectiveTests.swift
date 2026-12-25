@@ -24,7 +24,7 @@ final class NFKMLXRTDetrObjectiveTests: XCTestCase {
         NFKMLXRandom.seed(20_260_924)
     }
 
-    private let truth = NFKMLXRTDetrTarget(classes: [2, 0],
+    private lazy var truth = NFKMLXRTDetrTarget(classes: [2, 0],
                                            boxes: MLXArray([0.3, 0.3, 0.2, 0.2, 0.7, 0.6, 0.3, 0.4] as [Float], [2, 4]))
 
     /// Six queries of three classes, with the two truths planted at queries 4 and 1 and confident there.

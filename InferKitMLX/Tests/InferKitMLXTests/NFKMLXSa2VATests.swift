@@ -757,6 +757,7 @@ final class NFKMLXInternLM2Tests: XCTestCase {
     /// release's model for a piece holding a null character): special-token splitting, per-run
     /// SentencePiece encoding with the leading `<s>`, and `_decode`'s spacing.
     func testTheTokenizerMatchesTheRelease() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil, "no Metal library for MLX; run Tools/mlx-metallib.sh")
         let env = NFKMLXValidationConfig.environment
         guard let directory = env["IK_VAL_INTERNLM2_TOKENIZER"], let path = env["IK_PARITY_INTERNLM2_TOKENIZER"],
               FileManager.default.fileExists(atPath: path) else {

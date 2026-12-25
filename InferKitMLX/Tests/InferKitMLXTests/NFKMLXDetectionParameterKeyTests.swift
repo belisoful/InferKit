@@ -44,10 +44,46 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
 
-    private func detections(_ backend: any NFKInferenceBackend, _ parameters: [String: Any]) throws -> [NFKDetection] {
-        let request = NFKInferenceRequest(inputs: [NFKInputImage: Self.plate()], parameters: parameters)
+    /// Noise twice as wide as RF-DETR nano's 384 input, so the resize reduces it along its width.
+    private static func wideNoise(width: Int = 768, height: Int = 32) -> CGImage {
+        var state: UInt32 = 11
+        var rgba = [UInt8](repeating: 255, count: width * height * 4)
+        for pixel in 0 ..< width * height {
+            for channel in 0 ..< 3 {
+                state = state &* 1664525 &+ 1013904223
+                rgba[pixel * 4 + channel] = UInt8(truncatingIfNeeded: state >> 16)
+            }
+        }
+        let provider = CGDataProvider(data: Data(rgba) as CFData)!
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+
+    private func detections(_ backend: any NFKInferenceBackend, _ parameters: [String: Any],
+                            image: CGImage = NFKMLXDetectionParameterKeyTests.plate()) throws -> [NFKDetection] {
+        let request = NFKInferenceRequest(inputs: [NFKInputImage: image], parameters: parameters)
         let result = try backend.runInference(for: request)
         return try XCTUnwrap(result.output(forKey: NFKOutputDetections) as? [NFKDetection])
+    }
+
+    /// The largest gap between two runs' confidences and box edges, taken in order. Runs that return different
+    /// counts are infinitely apart.
+    private func largestGap(_ first: [NFKDetection], _ second: [NFKDetection]) -> Double {
+        guard first.count == second.count else {
+            return .infinity
+        }
+        var gap: Double = 0
+        for (a, b) in zip(first, second) {
+            let boxA: CGRect = a.boundingBox
+            let boxB: CGRect = b.boundingBox
+            let edges: [CGFloat] = [boxA.minX - boxB.minX, boxA.minY - boxB.minY, boxA.maxX - boxB.maxX,
+                                    boxA.maxY - boxB.maxY]
+            let widest: Double = edges.map { Double(abs($0)) }.max() ?? 0
+            gap = max(gap, abs(a.confidence - b.confidence), widest)
+        }
+        return gap
     }
 
     /// Nothing passes a threshold above 1, and a threshold at the median score of what passes 0 keeps the
@@ -129,17 +165,33 @@ final class NFKMLXDetectionParameterKeyTests: XCTestCase {
         XCTAssertGreaterThan(unsuppressed.count, suppressed.count, "a lower overlap threshold suppresses more boxes")
     }
 
-    func testTheDETRConfidenceThresholdChangesWhatIsReturned() throws {
+    // RT-DETR reads the confidence threshold alone. RF-DETR also reads its resize: off by default, and on a
+    // reduced image the antialiased resize feeds the network other pixels, so the run returns other boxes.
+    func testTheDETRKeysChangeWhatIsReturned() throws {
         try requireMLXRuntime()
         NFKMLXRandom.seed(33)
-        let backends: [any NFKInferenceBackend] = [
-            try NFKMLXRTDetr.backend(variant: .r18vd, weightsURL: nil, labels: nil),
+        let resize: String = NFKMLXDetectionParameterKey.antialiasedResize
+        let thresholdOnly = try NFKMLXRTDetr.backend(variant: .r18vd, weightsURL: nil, labels: nil)
+        XCTAssertEqual(thresholdOnly.supportedParameterKeys, [Self.confidence])
+        try assertTheConfidenceThresholdFilters(thresholdOnly)
+
+        let resizing: [any NFKInferenceBackend] = [
             try NFKMLXRFDetr.backend(variant: .nano, weightsURL: nil, labels: nil),
             try NFKMLXRFDetrSegmentation.backend(variant: .nano, weightsURL: nil, labels: nil),
         ]
-        for backend in backends {
-            XCTAssertEqual(backend.supportedParameterKeys, [Self.confidence], backend.backendIdentifier)
+        let reduced: CGImage = Self.wideNoise()
+        for backend in resizing {
+            let name: String = backend.backendIdentifier
+            XCTAssertEqual(backend.supportedParameterKeys, [Self.confidence, resize], name)
             try assertTheConfidenceThresholdFilters(backend)
+            let byDefault = try detections(backend, [Self.confidence: 0], image: reduced)
+            let unsmoothed = try detections(backend, [Self.confidence: 0, resize: false], image: reduced)
+            let smoothed = try detections(backend, [Self.confidence: 0, resize: true], image: reduced)
+            XCTAssertFalse(byDefault.isEmpty, name)
+            XCTAssertLessThanOrEqual(largestGap(byDefault, unsmoothed), 1e-5,
+                                     "the resize is unsmoothed by default: \(name)")
+            XCTAssertGreaterThan(largestGap(byDefault, smoothed), 1e-4,
+                                 "antialiasing moves a reduced image's boxes: \(name)")
         }
     }
 

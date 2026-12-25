@@ -17,7 +17,9 @@ import MLXNN
 final class NFKMLXSD35ReleaseTests: XCTestCase {
 
     override func tearDown() {
-        Memory.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            Memory.clearCache()
+        }
         super.tearDown()
     }
 

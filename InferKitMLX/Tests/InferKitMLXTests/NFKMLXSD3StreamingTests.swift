@@ -185,6 +185,7 @@ final class NFKMLXSD3StreamingTests: XCTestCase {
     }
 
     func testTheFootprintCountsEachBlockAtTheTypeItLoadsAt() throws {
+        try requireMLXRuntime()
         let directory = try release()
         let stored = try NFKMLXSD3TransformerNet.footprint(directory: directory, precision: .checkpoint)
         let widened = try NFKMLXSD3TransformerNet.footprint(directory: directory, precision: .float32)

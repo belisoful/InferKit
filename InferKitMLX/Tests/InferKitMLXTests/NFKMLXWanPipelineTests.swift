@@ -72,8 +72,8 @@ final class NFKMLXWanPipelineTests: XCTestCase {
                                              perLayerBias: true)
     private let transformer = NFKMLXWanConfiguration(inChannels: 4, heads: 2, headDim: 16, layers: 2, ffnDim: 48,
                                                      textDim: 32, patchSize: [1, 2, 2])
-    private let mean = MLXArray([Float(0.1), -0.2, 0.3, -0.4])
-    private let std = MLXArray([Float(1.1), 0.9, 1.3, 0.8])
+    private lazy var mean = MLXArray([Float(0.1), -0.2, 0.3, -0.4])
+    private lazy var std = MLXArray([Float(1.1), 0.9, 1.3, 0.8])
 
     private func cosine(_ a: MLXArray, _ b: MLXArray) -> Double {
         let x = a.asType(.float32).reshaped([-1]).asArray(Float.self).map(Double.init)

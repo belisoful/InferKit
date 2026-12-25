@@ -43,7 +43,8 @@ final class NFKMLXNemotronASRTests: XCTestCase {
         return tinyNet(configuration)
     }
 
-    func testTheGeometryFollowsTheRelease() {
+    func testTheGeometryFollowsTheRelease() throws {
+        try requireMLXRuntime()
         let configuration = NFKMLXNemotronASRConfiguration.english06B
         XCTAssertEqual(configuration.lookaheads.map { configuration.firstChunkFrames(lookahead: $0) }, [105, 49, 9, 1])
         XCTAssertEqual(configuration.lookaheads.map { configuration.chunkFrames(lookahead: $0) }, [112, 56, 16, 8])
@@ -52,7 +53,8 @@ final class NFKMLXNemotronASRTests: XCTestCase {
         XCTAssertEqual(net.encoder.subsampling.linear.weight.shape, [1024, 256 * 17], "the causal subsampler keeps 17 of 128 bins")
     }
 
-    func testTheChunkedMaskShowsEachQueryItsChunkAndTheLeftContext() {
+    func testTheChunkedMaskShowsEachQueryItsChunkAndTheLeftContext() throws {
+        try requireMLXRuntime()
         let encoder = NFKNemotronASREncoder(.tiny)                       // left context 6
         let mask = encoder.chunkedMask(frames: 9, lookahead: 2).asArray(Bool.self)
         func visible(_ query: Int, _ key: Int) -> Bool { mask[query * 9 + key] }
@@ -299,6 +301,7 @@ final class NFKMLXNemotronASRTests: XCTestCase {
     /// through `tokenizers` is printed beside it: it parts from SentencePiece on whitespace and long
     /// combining sequences.
     func testTheTokenizerEncodesTranscriptsAsTheReference() throws {
+        try requireMLXRuntime()
         let environment = NFKMLXValidationConfig.environment
         guard let directory = environment["IK_VAL_NEMOTRON_ASR_STREAMING"],
               let recordPath = environment["IK_PARITY_NEMOTRON_ASR_TOKENIZER"] else {

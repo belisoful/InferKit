@@ -50,6 +50,7 @@ final class NFKMLXT5StreamingTests: XCTestCase {
 
     /// A random encoder of `configuration` written as a two-shard bfloat16 release.
     private func release(_ configuration: NFKMLXT5Configuration) throws -> URL {
+        try requireMLXRuntime()
         let directory = try temporaryDirectory("t5-stream")
         MLXRandom.seed(9)
         let net = NFKMLXT5Encoder.makeNet(configuration)
@@ -77,8 +78,8 @@ final class NFKMLXT5StreamingTests: XCTestCase {
         return net
     }
 
-    private let tokens = MLXArray([Int32(5), 17, 3, 99, 42, 7, 0, 0]).reshaped([1, 8])
-    private let mask = MLXArray([Int32(1), 1, 1, 1, 1, 1, 0, 0]).reshaped([1, 8])
+    private lazy var tokens = MLXArray([Int32(5), 17, 3, 99, 42, 7, 0, 0]).reshaped([1, 8])
+    private lazy var mask = MLXArray([Int32(1), 1, 1, 1, 1, 1, 0, 0]).reshaped([1, 8])
 
     private func encode(_ net: NFKMLXT5EncoderNet, masked: Bool) -> MLXArray {
         let value = net(tokens, mask: masked ? mask : nil)

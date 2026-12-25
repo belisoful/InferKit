@@ -421,6 +421,8 @@ final class MLXExamples: XCTestCase {
     // through the same loop a remote model uses; the release's own chat template carries the tools
     // and states the syntax the model writes its calls in.
     func testExampleALocalModelCallsALocalTool() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "builds the decoder; run Tools/mlx-metallib.sh or xcodebuild")
         // let qwen = try NFKMLXHybridLanguage.backend(directoryURL: qwen35Directory)
         let qwen = try XCTUnwrap(try NFKMLXLanguage.backend(weightsURL: nil, tokenizer: nil, configuration: .tiny)
                                  as? NFKMLXLanguageBackend)

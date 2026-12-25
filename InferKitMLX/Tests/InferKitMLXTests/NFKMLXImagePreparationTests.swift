@@ -400,6 +400,7 @@ final class NFKMLXImagePreparationTests: XCTestCase {
     }
 
     func testEachSwinIRAndNAFNetReleaseReportsItsOwnName() throws {
+        try requireMLXRuntime()
         let swinIR = try NFKMLXSwinIR.backend(variant: .classicalX3, weightsURL: nil)
         XCTAssertEqual(swinIR.backendIdentifier, NFKMLXCatalogImage.swinIRName(.classicalX3))
         XCTAssertNotEqual(swinIR.backendIdentifier, NFKMLXSwinIR.modelName)

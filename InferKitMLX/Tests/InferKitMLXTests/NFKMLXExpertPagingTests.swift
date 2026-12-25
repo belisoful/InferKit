@@ -21,7 +21,7 @@ final class NFKMLXExpertPagingTests: XCTestCase {
     }
 
     private let gib = 1 << 30
-    private let tokens = MLXArray([3, 17, 42, 8, 91, 7, 64, 5].map { Int32($0) }).reshaped([1, 8])
+    private lazy var tokens = MLXArray([3, 17, 42, 8, 91, 7, 64, 5].map { Int32($0) }).reshaped([1, 8])
 
     private func scratchDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory

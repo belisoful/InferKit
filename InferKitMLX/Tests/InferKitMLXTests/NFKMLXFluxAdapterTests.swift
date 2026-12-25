@@ -54,8 +54,8 @@ final class NFKMLXFluxAdapterTests: XCTestCase {
         abs(a - b).max().item(Float.self)
     }
 
-    private let x = MLXRandom.normal([1, 3, 12], key: MLXRandom.key(3))
-    private let down = MLXRandom.normal([4, 12], key: MLXRandom.key(5)) * 0.2
+    private lazy var x = MLXRandom.normal([1, 3, 12], key: MLXRandom.key(3))
+    private lazy var down = MLXRandom.normal([4, 12], key: MLXRandom.key(5)) * 0.2
 
     /// What a part's detour adds: `scale · x·downᵀ·upᵀ` over `up`'s rows `rows`.
     private func product(_ up: MLXArray, _ rows: Range<Int>, scale: Float) -> MLXArray {

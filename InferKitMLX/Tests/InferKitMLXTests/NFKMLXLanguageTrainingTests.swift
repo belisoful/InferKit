@@ -58,7 +58,7 @@ final class NFKMLXLanguageTrainingTests: XCTestCase {
                                   queryPreAttnScalar: 16)
     }
 
-    private let tokens = MLXArray([Int32(3), 17, 42, 99, 7, 61, 5, 88])
+    private lazy var tokens = MLXArray([Int32(3), 17, 42, 99, 7, 61, 5, 88])
 
     // MARK: - The objective
 

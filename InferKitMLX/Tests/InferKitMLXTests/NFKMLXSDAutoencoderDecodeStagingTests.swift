@@ -26,7 +26,8 @@ final class NFKMLXSDAutoencoderDecodeStagingTests: XCTestCase {
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
     }
 
-    func testDecoderGeometryNamesTheWidestOutputSizeMap() {
+    func testDecoderGeometryNamesTheWidestOutputSizeMap() throws {
+        try requireMLXRuntime()
         let sd = NFKSDVAEDecoder(.stableDiffusion)
         XCTAssertEqual(sd.outputScale, 8)
         XCTAssertEqual(sd.widestOutputChannels, 256)

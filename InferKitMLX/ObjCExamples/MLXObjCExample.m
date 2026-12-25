@@ -1642,6 +1642,11 @@
 	// Each backend declares the keys it reads, so an Objective-C caller sets what the engine honors
 	// instead of guessing, and a router picks the engine a request needs.
 	[NFKMLXReferenceModels registerGreenScreenKeyer];
+	// Building the style network constructs MLXNN layers, which initializes MLX; that needs a Metal library
+	// MLX can find.
+	if (NFKMLXGPU.metalLibraryURL == nil) {
+		return;
+	}
 	NSError *error = nil;
 	id<NFKInferenceBackend> keyer = [NFKMLXModelRegistry backendNamed:@"green-screen-keyer" weightsURL:nil error:&error];
 	XCTAssertNotNil(keyer, @"%@", error);

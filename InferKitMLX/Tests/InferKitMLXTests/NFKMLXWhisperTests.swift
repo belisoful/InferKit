@@ -119,7 +119,8 @@ final class NFKMLXWhisperTests: XCTestCase {
     }
 
     // The single-window path reads every clip at 16 kHz and 30 seconds, whatever rate the file is at.
-    func testAClipAtAnotherRateIsReadAtSixteenKilohertz() {
+    func testAClipAtAnotherRateIsReadAtSixteenKilohertz() throws {
+        try requireMLXRuntime()
         let tone = (0 ..< 48000).map { 0.4 * sinf(Float($0) * 0.05) }          // one second at 48 kHz
         let prepared = NFKMLXWhisperBackend.singleWindow(tone, sampleRate: 48000, frames: 3000)
         XCTAssertEqual(prepared.count, 30 * 16000)

@@ -25,7 +25,9 @@ final class NFKMLXWav2Vec2Tests: XCTestCase {
                            "HUBERT_XLARGE_LL60K", "HUBERT_XLARGE_LS960_FT"]
 
     override func tearDown() {
-        Memory.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            Memory.clearCache()
+        }
         super.tearDown()
     }
 

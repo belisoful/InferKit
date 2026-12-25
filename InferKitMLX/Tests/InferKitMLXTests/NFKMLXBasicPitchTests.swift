@@ -120,7 +120,8 @@ final class NFKMLXBasicPitchTests: XCTestCase {
         XCTAssertEqual(configuration.windowHop, 36164)
     }
 
-    func testTheFrameTimesStepByOneHopInsideAWindow() {
+    func testTheFrameTimesStepByOneHopInsideAWindow() throws {
+        try requireMLXRuntime()
         let net = NFKMLXBasicPitch.makeNet()
         let times = net.frameTimes(count: 400)
         let hop = 256.0 / 22050.0

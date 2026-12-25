@@ -195,6 +195,7 @@ final class NFKMLXFlux2StreamingTests: XCTestCase {
     // MARK: The transformer
 
     func testTheFootprintCountsBothStacksInStreamOrder() throws {
+        try requireMLXRuntime()
         let directory = try temporaryDirectory("flux2-stream")
         try writeTransformer(to: directory)
         let footprint = try NFKMLXFlux2TransformerNet.footprint(directory: directory, configuration: configuration,
@@ -347,6 +348,7 @@ final class NFKMLXFlux2StreamingTests: XCTestCase {
     }
 
     func testThePlanStreamsTheTransformerBlocksPastThoseTheBudgetHolds() throws {
+        try requireMLXRuntime()
         let directory = try releaseDirectory()
         let (encoder, pipeline) = try stages(directory)
         XCTAssertEqual(encoder.layerBytes.count, 4, "the encoder's layers up to layer 4, the deepest the conditioning reads")
@@ -379,6 +381,7 @@ final class NFKMLXFlux2StreamingTests: XCTestCase {
     }
 
     func testThePlanStreamsTheQwen3LayersPastThoseTheBudgetHolds() throws {
+        try requireMLXRuntime()
         let directory = try releaseDirectory(encoderIntermediate: 2048)
         let (encoder, pipeline) = try stages(directory)
         // The conditioning reads layers 1, 3, and 4, so the encoder loads 4 layers. The budget holds its first

@@ -27,7 +27,7 @@ final class NFKMLXRTDetrTrainingTests: XCTestCase {
         NFKMLXRandom.seed(20_260_924)
     }
 
-    private let targets = [
+    private lazy var targets = [
         NFKMLXRTDetrTarget(classes: [2, 0], boxes: MLXArray([0.3, 0.3, 0.2, 0.2, 0.7, 0.6, 0.3, 0.4] as [Float], [2, 4])),
         NFKMLXRTDetrTarget(classes: [1], boxes: MLXArray([0.5, 0.5, 0.4, 0.4] as [Float], [1, 4])),
     ]

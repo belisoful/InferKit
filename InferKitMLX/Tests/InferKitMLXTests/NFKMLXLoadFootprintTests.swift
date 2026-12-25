@@ -55,7 +55,9 @@ final class NFKMLXLoadFootprintTests: XCTestCase {
         if let directory {
             try? FileManager.default.removeItem(at: directory)
         }
-        NFKMLXGPU.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
     }
 
     // MARK: The kernel's footprint ledger

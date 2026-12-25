@@ -153,6 +153,7 @@ final class NFKMLXFluxStreamingTests: XCTestCase {
     }
 
     func testTheFootprintCountsBothStacksInStreamOrder() throws {
+        try requireMLXRuntime()
         let directory = try release()
         let stored = try NFKMLXFluxTransformerNet.footprint(directory: directory, configuration: configuration,
                                                             precision: .checkpoint)
@@ -389,6 +390,7 @@ final class NFKMLXFluxStreamingTests: XCTestCase {
     }
 
     func testThePlanStreamsTheBlocksPastThoseTheBudgetHolds() throws {
+        try requireMLXRuntime()
         let directory = try releaseDirectory()
         let vaeBytes = NFKMLXFlux.fileBytes(directory.appendingPathComponent("vae/diffusion_pytorch_model.safetensors"))
         let pipeline = try pipelineFootprint(directory, beside: vaeBytes)
@@ -460,6 +462,7 @@ final class NFKMLXFluxStreamingTests: XCTestCase {
     }
 
     func testThePlanStreamsT5XXLsBlocksWhereTheTextEncodersDoNotFitAndHoldsThemWhereTheyDo() throws {
+        try requireMLXRuntime()
         let directory = try releaseDirectory(t5: largeT5)
         let vaeBytes = NFKMLXFlux.fileBytes(directory.appendingPathComponent("vae/diffusion_pytorch_model.safetensors"))
         let (encoders, t5Footprint) = try encoderFootprint(directory, dtype: .float32)
@@ -499,6 +502,7 @@ final class NFKMLXFluxStreamingTests: XCTestCase {
     // The two stages load in turn, so each stage's stream holds what the budget leaves beside that stage alone,
     // and a plan that streams both streams each as a plan of that stage alone would.
     func testEachStageStreamsAgainstTheBudgetBesideItAlone() throws {
+        try requireMLXRuntime()
         let directory = try releaseDirectory(t5: t5)
         let vaeBytes = NFKMLXFlux.fileBytes(directory.appendingPathComponent("vae/diffusion_pytorch_model.safetensors"))
         let (encoders, _) = try encoderFootprint(directory, dtype: .float32)
@@ -519,6 +523,7 @@ final class NFKMLXFluxStreamingTests: XCTestCase {
     }
 
     func testTheFactoriesReportTheirStreamedT5BlocksAndTheirTextEncoderPrecision() throws {
+        try requireMLXRuntime()
         let directory = try releaseDirectory(t5: largeT5)
         let (encoders, _) = try encoderFootprint(directory, dtype: .float32)
         let tight = NFKMLXResidencyBudget.leastBudget(holding: encoders.streamedMinimumBytes + encoders.layerBytes[0])

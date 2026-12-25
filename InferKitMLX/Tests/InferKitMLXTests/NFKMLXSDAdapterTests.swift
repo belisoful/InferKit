@@ -257,7 +257,8 @@ final class NFKMLXSDAdapterTests: XCTestCase {
     }
 
     // Every adaptable layer of a UNet has one original name, and no two layers share one.
-    func testEveryUNetLayerHasItsOwnOriginalName() {
+    func testEveryUNetLayerHasItsOwnOriginalName() throws {
+        try requireMLXRuntime()
         let unet = NFKMLXSDUNet(configuration: NFKMLXSDTextToImageConfiguration.tiny.unet)
         var seen = [String: String]()
         for (path, module) in unet.leafModules().flattened() where module is Linear || module is Conv2d {
@@ -370,6 +371,7 @@ final class NFKMLXSDAdapterTests: XCTestCase {
     // The core's inspection reads an SDXL adapter spelled with the original block names against the
     // package's descriptors: the SDXL entries take it, and an SD 1.5 entry names them.
     func testInspectionFindsTheEntriesThatTakeAnAdapter() throws {
+        try requireMLXRuntime()
         let catalog = NFKModelCatalog()
         for descriptor in NFKMLXModelDescriptors.modelDescriptors() {
             catalog.addDescriptor(descriptor)

@@ -325,6 +325,7 @@ final class NFKMLXOpenJevDeBERTaTests: XCTestCase {
     private func ints(_ array: MLXArray?) -> [Int] { array.map { $0.asType(.int32).asArray(Int32.self).map(Int.init) } ?? [] }
 
     func testTheTokenizerMatchesTheReference() throws {
+        try requireMLXRuntime()
         let (arrays, directory) = try release()
         let tokenizer = try NFKMLXOpenJevDeBERTa.tokenizer(inDirectory: directory)
         var mismatches = [String]()
@@ -340,6 +341,7 @@ final class NFKMLXOpenJevDeBERTaTests: XCTestCase {
     // The repository's current collator cuts the state so the questions fit, where the release's
     // bundled one refuses the sequence: ten 10-way choices over the long state fill exactly max_len.
     func testTheStateBudgetMatchesTheCurrentCollator() throws {
+        try requireMLXRuntime()
         guard let path = config["IK_PARITY_OPEN_JEV_DEBERTA_BUDGET"], let directory = config["IK_VAL_OPEN_JEV_DEBERTA"] else {
             throw XCTSkip("set IK_PARITY_OPEN_JEV_DEBERTA_BUDGET and IK_VAL_OPEN_JEV_DEBERTA")
         }
@@ -356,6 +358,7 @@ final class NFKMLXOpenJevDeBERTaTests: XCTestCase {
     }
 
     func testTheBucketsMatchTheReference() throws {
+        try requireMLXRuntime()
         let (arrays, _) = try release()
         let reference = ints(arrays["buckets"])                      // offsets -600 ... 600
         let table = NFKMLXDeBERTaV2Configuration.v3Large.relativePositions(length: 601)

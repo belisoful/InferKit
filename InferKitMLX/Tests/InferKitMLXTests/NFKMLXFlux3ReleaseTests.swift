@@ -22,7 +22,9 @@ final class NFKMLXFlux3ReleaseTests: XCTestCase {
     private let config = NFKMLXValidationConfig.environment
 
     override func tearDown() {
-        NFKMLXGPU.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
         super.tearDown()
     }
 

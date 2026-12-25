@@ -68,7 +68,8 @@ final class NFKMLXDDColorTests: XCTestCase {
 
     // The position embedding pairs a sine with a cosine of the same frequency, and the row half
     // precedes the column half.
-    func testThePositionEmbeddingIsTheReferenceLadder() {
+    func testThePositionEmbeddingIsTheReferenceLadder() throws {
+        try requireMLXRuntime()
         let embedding = NFKDDColorPositionEmbedding.sine(height: 4, width: 6, features: 8)
         XCTAssertEqual(embedding.shape, [1, 4, 6, 16])
         let values = embedding.reshaped([-1]).asArray(Float.self)

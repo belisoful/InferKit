@@ -492,6 +492,7 @@ final class NFKMLXLayaTests: XCTestCase {
 
     // The prefix builder and the TD targets against the release's own rl_common on the root tokenizer.
     func testTheEpisodePathMatchesTheReference() throws {
+        try requireMLXRuntime()
         guard let path = config["IK_PARITY_LAYA_EPISODE"], let root = config["IK_VAL_LAYA"] else {
             throw XCTSkip("set IK_PARITY_LAYA_EPISODE (run_reference.py laya_episode) and IK_VAL_LAYA")
         }

@@ -46,6 +46,7 @@ final class NFKMLXQwen3TTSTests: XCTestCase {
     // MARK: Configuration and sampling
 
     func testConfigurationReadsTheReleaseLayout() throws {
+        try requireMLXRuntime()
         let json: [String: Any] = [
             "tts_model_type": "custom_voice", "im_start_token_id": 151644, "tts_pad_token_id": 151671,
             "talker_config": [
@@ -190,7 +191,8 @@ final class NFKMLXQwen3TTSTests: XCTestCase {
         }
     }
 
-    func testSanitizedRenamesTheSpeakerEncoderBlocks() {
+    func testSanitizedRenamesTheSpeakerEncoderBlocks() throws {
+        try requireMLXRuntime()
         let weights: [String: MLXArray] = [
             "speaker_encoder.blocks.0.conv.weight": MLXArray.zeros([32, 128, 5]),
             "speaker_encoder.blocks.2.tdnn1.conv.weight": MLXArray.zeros([32, 32, 1]),

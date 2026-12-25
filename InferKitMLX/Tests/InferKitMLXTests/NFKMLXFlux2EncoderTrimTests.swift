@@ -83,6 +83,7 @@ final class NFKMLXFlux2EncoderTrimTests: XCTestCase {
     }
 
     func testTheTrimReadsTheLayersUpToTheDeepestReadOneAndNoOutputProjection() throws {
+        try requireMLXRuntime()
         let directory = try release()
         let load = try NFKMLXFlux2.encoderLoad(directory: directory, configuration: geometry, layers: read)
         XCTAssertTrue(load.isTrimmed)

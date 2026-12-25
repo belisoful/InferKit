@@ -22,7 +22,9 @@ final class NFKMLXGemma4AssistantTests: XCTestCase {
     }
 
     override func tearDown() {
-        NFKMLXGPU.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
         super.tearDown()
     }
 

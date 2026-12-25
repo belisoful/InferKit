@@ -279,6 +279,7 @@ final class NFKMLXTranslationTests: XCTestCase {
     /// The release numbers its vocabulary as fairseq did: four specials, every model piece one past
     /// its id, the language codes after the vocabulary in the listed order, then `<mask>`.
     func testTheNLLBReleaseTableFollowsFairseq() throws {
+        try requireMLXRuntime()
         // A release's model file holds <unk>, <s>, </s> first; the synthetic one puts <unk> first on its own.
         let model = try syntheticModel(kind: 1, pieces: [("<s>", 0), ("</s>", 0), ("\u{2581}he", -1), ("llo", -2), ("\u{2581}", -3)])
         let segmenter = NFKMLXSentencePieceSegmenter(model: model)
@@ -300,6 +301,7 @@ final class NFKMLXTranslationTests: XCTestCase {
     }
 
     func testNLLBResolvesLanguageTagsToItsCodes() throws {
+        try requireMLXRuntime()
         let model = try syntheticModel(kind: 1, pieces: [("<s>", 0), ("</s>", 0), ("a", -1)])
         let segmenter = NFKMLXSentencePieceSegmenter(model: model)
         let (entries, languageIds) = NFKMLXNLLB.releaseTable(segmenter: segmenter, languages: NFKMLXNLLBTranslator.languages)
@@ -2360,6 +2362,7 @@ final class NFKMLXTranslationTests: XCTestCase {
     // MARK: Customization
 
     func testTheObjectiveShiftsTheTargetBehindTheStartToken() throws {
+        try requireMLXRuntime()
         let input = NFKMLXTranslationObjective.decoderInput(for: MLXArray([Int32(7), 8, 9, 0]), startToken: 63)
         XCTAssertEqual(input.asArray(Int32.self), [63, 7, 8, 9])
         XCTAssertEqual(NFKMLXTranslationObjective.decoderInput(for: MLXArray([Int32(0)]), startToken: 63).asArray(Int32.self), [63])

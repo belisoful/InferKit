@@ -240,6 +240,7 @@ final class NFKMLXModelBuilderTests: XCTestCase {
     // A measured build that reports no residency of its own read its weights in: it is resident, and the
     // model information says so beside the bytes it measured.
     func testAMeasuredBuildReportsItsResidency() throws {
+        try requireMLXRuntime()
         NFKMLXModelDescriptors.registerBackendBuilder()
         NFKMLXModelRegistry.register(name: Self.plainName, consumes: [NFKModelLoadOptionPrecision]) { _, _ in
             NFKMLXGenerationBackend(identifier: Self.plainName, inputKeys: [NFKInputPrompt], parameterKeys: [],

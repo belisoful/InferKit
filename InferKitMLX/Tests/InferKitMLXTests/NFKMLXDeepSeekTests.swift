@@ -327,6 +327,7 @@ final class NFKMLXDeepSeekTests: XCTestCase {
     // layer pattern. The oracle builds the reference's OWN module tree at a different size, so
     // comparing names and shapes against it checks the rules rather than one instance of them.
     func testTheEnumerationMatchesTheReferencesModuleTree() throws {
+        try requireMLXRuntime()
         guard let path = config["IK_PARITY_DEEPSEEK_V41"] else {
             throw XCTSkip("set IK_PARITY_DEEPSEEK_V41 (Tools/reference-parity deepseek_v41)")
         }
@@ -731,6 +732,7 @@ final class NFKMLXDeepSeekTests: XCTestCase {
     // size: two derivations can agree on how many buckets exist and disagree about which ids share
     // one, and only the second kind of disagreement reads the wrong rows.
     func testTheCollapsedTokenMapMatchesTheReference() throws {
+        try requireMLXRuntime()
         guard let tokenizerPath = config["IK_TOKENIZER_DEEPSEEK_V41"],
               let recordPath = config["IK_PARITY_DEEPSEEK_V41_TOKENS"] else {
             throw XCTSkip("set IK_TOKENIZER_DEEPSEEK_V41 and IK_PARITY_DEEPSEEK_V41_TOKENS "
@@ -2491,6 +2493,7 @@ final class NFKMLXDeepSeekTests: XCTestCase {
     // V4-shaped module under V4.1 geometry would load a checkpoint without complaint — MLX adopts a
     // checkpoint's shapes — and be wrong only in the forward pass.
     func testBuildingAnUnimplementedArrangementIsRefused() throws {
+        try requireMLXRuntime()
         XCTAssertEqual(NFKMLXDeepSeek.unbuiltMechanism(in: .v41Flash),
                        "the n-gram memory's collapsed token map")
         XCTAssertNil(NFKMLXDeepSeek.unbuiltMechanism(in: .v4Flash))

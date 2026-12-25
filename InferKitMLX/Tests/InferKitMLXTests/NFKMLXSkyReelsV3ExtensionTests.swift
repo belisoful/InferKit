@@ -21,7 +21,9 @@ final class NFKMLXSkyReelsV3ExtensionTests: XCTestCase {
     }
 
     override func tearDown() {
-        NFKMLXGPU.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
         super.tearDown()
     }
 

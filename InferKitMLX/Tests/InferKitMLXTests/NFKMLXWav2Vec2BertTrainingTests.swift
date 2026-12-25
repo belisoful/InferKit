@@ -17,7 +17,9 @@ import MLXRandom
 final class NFKMLXWav2Vec2BertTrainingTests: XCTestCase {
 
     override func tearDown() {
-        Memory.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            Memory.clearCache()
+        }
         super.tearDown()
     }
 

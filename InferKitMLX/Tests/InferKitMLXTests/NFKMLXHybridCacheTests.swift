@@ -178,7 +178,8 @@ final class NFKMLXHybridCacheTests: XCTestCase {
     }
 
     // The pass length keeps the score budget and a whole number of the delta rule's chunks.
-    func testThePrefillPassKeepsTheScoreBudgetAndWholeChunks() {
+    func testThePrefillPassKeepsTheScoreBudgetAndWholeChunks() throws {
+        try requireMLXRuntime()
         let net = NFKMLXHybridLanguage.makeNet(small)
         XCTAssertEqual(net.prefillPassLength(cached: 0, remaining: 150, limit: 100), 64)
         XCTAssertEqual(net.prefillPassLength(cached: 0, remaining: 50, limit: 100), 50)

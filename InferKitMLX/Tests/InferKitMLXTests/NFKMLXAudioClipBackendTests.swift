@@ -20,7 +20,9 @@ final class NFKMLXAudioClipBackendTests: XCTestCase {
     }
 
     override func tearDown() {
-        NFKMLXGPU.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
         super.tearDown()
     }
 

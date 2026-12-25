@@ -85,7 +85,7 @@ final class NFKMLXDecoderAdapterTests: XCTestCase {
         return copy
     }
 
-    private let tokens = MLXArray([3, 17, 42, 99, 5, 260, 7].map(Int32.init)).reshaped([1, 7])
+    private lazy var tokens = MLXArray([3, 17, 42, 99, 5, 260, 7].map(Int32.init)).reshaped([1, 7])
 
     private func worst(_ a: MLXArray, _ b: MLXArray) -> Float {
         abs(a - b).max().item(Float.self)

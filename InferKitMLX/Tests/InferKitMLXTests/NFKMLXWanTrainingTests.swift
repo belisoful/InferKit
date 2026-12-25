@@ -67,7 +67,8 @@ final class NFKMLXWanTrainingTests: XCTestCase {
         XCTAssertThrowsError(try NFKMLXWanVideoGenerator.originalName("proj_out"))
     }
 
-    func testDiffSynthTableWeightsAverageOne() {
+    func testDiffSynthTableWeightsAverageOne() throws {
+        try requireMLXRuntime()
         let table = NFKMLXWanSigmaSampler.diffSynthTable(shift: 5)
         XCTAssertEqual(table.sigmas.count, 1000)
         XCTAssertEqual(table.sigmas[0], 1)

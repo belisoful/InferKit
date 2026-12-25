@@ -249,6 +249,7 @@ final class NFKMLXGemma3RuntimeTests: XCTestCase {
     }
 
     func testTheBackendTakesStopSequencesAndARepetitionPenalty() throws {
+        try requireMLXRuntime()
         let extra = Dictionary(uniqueKeysWithValues: "abcfghjknpqtvwxyz".enumerated().map { (String($1), 40 + $0) })
         MLXRandom.seed(17)
         let model = NFKMLXGemma3Model(decoder: try textModel().decoder, vision: nil, projector: nil,

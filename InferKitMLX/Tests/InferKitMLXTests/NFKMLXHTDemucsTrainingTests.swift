@@ -70,7 +70,8 @@ final class NFKMLXHTDemucsTrainingTests: XCTestCase {
         }
     }
 
-    func testANewNetworksResidualBranchesCompressByEight() {
+    func testANewNetworksResidualBranchesCompressByEight() throws {
+        try requireMLXRuntime()
         let net = NFKMLXHTDemucs.makeNet(.htdemucs)
         XCTAssertEqual(net.encoder[1].dconv.layers[0].convIn.weight.dim(0), 96 / 8, "the releases' dconv_comp")
     }

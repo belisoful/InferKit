@@ -18,7 +18,9 @@ final class NFKMLXCatalogLanguageTests: XCTestCase {
     }
 
     override func tearDown() {
-        NFKMLXGPU.clearCache()
+        if NFKMLXGPU.metalLibraryURL != nil {
+            NFKMLXGPU.clearCache()
+        }
         super.tearDown()
     }
 
