@@ -510,6 +510,17 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   farthest run's distance from float64. One rerun, `mlx`, sums every product, convolution, and attention as
   MLX's kernels do: the GEMM's split-K bounds and its fused multiply-add chain (a compiled kernel the oracle
   checks against MLX before it runs), the convolutions' order, and the fused attention.
+  - The same scene under transformers 4.49.0, the version MIDI-3D's requirements pin, joins the reruns at each
+    seam it computes differently (developer decision 2026-12-23;
+    `IK_PARITY_GROUNDING_DINO_{TINY,BASE}_TRANSFORMERS449`). Its BERT tower attends through
+    `scaled_dot_product_attention`, so it differs at 137 of the 140 seams the fast arithmetic is held to; the
+    Swin stages and projections are the same. It is the only rerun at the seven seams from `text.bert`
+    through `two_stage.logits` and the widest at 24 (base) and 20 (tiny) of the 140. Its own top-k moves 2,
+    4, 0, and 8 of tiny's 900 proposals (0, 4, 0, and 2 of base's) to a neighbor's place. The decoder's
+    targets are its query embeddings in slot order (`embedding_init_target`), so a swap pairs proposals with
+    other embeddings and changes every row. The record therefore starts each label's decoder from the 4.45.2
+    record's top-k (`IK_GROUNDING_DINO_TOPK_FROM`), as the float64 run and the order reruns do, and the test
+    asserts its inputs, top-k, and detections equal the record's.
   - Reference arithmetic (developer decision 2026-12-16: the parity tests run in it). The port matches the `mlx`
     rerun bit for bit at all 161 seams of both releases that the oracle records with
     `IK_GROUNDING_DINO_ORDERS_EARLY=1`, from the Swin stages through every encoder layer, the seams inside the
@@ -527,7 +538,7 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
     float64 power), torch's `grid_sample` weights in the deformable sampling, the sampled points added in
     order, and Sleef's `logf` with torch's `1 / (1 + exp(0 − x))` in the proposals, the box refinements, and
     the reference points. The kernels are in `mlx-companion.md`.
-  - Fast arithmetic (the default), held by `testThe{Tiny,Base}FastArithmeticIsMeasured` to its 133 seams, to
+  - Fast arithmetic (the default), held by `testThe{Tiny,Base}FastArithmeticIsMeasured` to its 140 seams, to
     no more seams beyond the widest rerun than recorded, and to the farthest seam and its distance. Seven
     seams of tiny and five of base sit beyond the widest rerun, all in the decoder and the
     labels' outputs, at most 1.94 (tiny) and 1.16 (base) times its distance from float64, both at label 3's

@@ -42461,6 +42461,7 @@ def _grounding_dino_forward(model, inputs, precision, fixed=None, encoder_layers
     for head in {id(head): head for head in inner.decoder.bbox_embed}.values():
         decoder_handles.append(head.register_forward_hook(refinement))
     original_topk = torch.topk
+    k_queries = model.config.num_queries
     results = {}
     try:
         for index, batch in enumerate(inputs):
@@ -42469,9 +42470,9 @@ def _grounding_dino_forward(model, inputs, precision, fixed=None, encoder_layers
             def topk(values, k, dim=None, **kwargs):
                 if k != model.config.num_queries:
                     return original_topk(values, k, dim=dim, **kwargs)
-                indices = (fixed[index].long().reshape(1, -1) if fixed is not None
-                           else original_topk(values, k, dim=dim, **kwargs)[1])
-                chosen["topk"] = indices
+                own = original_topk(values, k, dim=dim, **kwargs)[1]
+                indices = fixed[index].long().reshape(1, -1) if fixed is not None else own
+                chosen["topk"], chosen["own"] = indices, own
                 return torch.gather(values, dim, indices), indices
 
             torch.topk = topk
@@ -42484,6 +42485,11 @@ def _grounding_dino_forward(model, inputs, precision, fixed=None, encoder_layers
             results[f"label{index}.logits"] = output.logits[0, :, :tokens]
             results[f"label{index}.boxes"] = output.pred_boxes[0]
             results[f"label{index}.two_stage.topk"] = chosen["topk"][0].int()
+            if fixed is not None and precision == torch.float32:
+                moved = int((chosen["own"] != chosen["topk"]).sum())
+                shared = len(set(chosen["own"][0].tolist()) & set(chosen["topk"][0].tolist()))
+                print(f"grounding dino label {index}: its own top-k holds {moved} of {k_queries} queries in another "
+                      f"place, {shared} shared with the fixed top-k")
             results.update({f"label{index}.{name}": value[0] for name, value in decoding.items()})
             if index == 0:
                 results.update({name: value[0].clone() for name, value in decoding.items()})
@@ -42507,7 +42513,9 @@ def _grounding_dino_forward(model, inputs, precision, fixed=None, encoder_layers
 
 
 def run_grounding_dino(image, checkpoint):
-    """Grounding DINO (transformers 4.45.2, the version MIDI-3D pins) on MIDI-3D's example scene
+    """Grounding DINO (transformers 4.45.2, the version MIDI-3D's release configurations record, in the
+    `grounding_dino` environment; under 4.49.0, the version its requirements.txt pins, in the `grounding_dino_449`
+    environment with `IK_GROUNDING_DINO_TOPK_FROM`, the same records are a summation-order rerun) on MIDI-3D's example scene
     `GROUNDING_DINO_SCENE` (IK_MIDI3D_SRC) with GROUNDING_DINO_LABELS. `checkpoint` is a release directory
     (tiny or base); `image` is unused. The labels go through the zero-shot detection pipeline as MIDI's
     `scripts/grounding_sam.py` calls it (a trailing period, threshold 0.3) and through the model one label at a
@@ -42525,7 +42533,11 @@ def run_grounding_dino(image, checkpoint):
       - the pipeline's detections: `pipeline.scores`, `pipeline.labels` (label indices, int32), and
         `pipeline.boxes` (pixel corners as the pipeline truncates them, int32);
       - every float seam rerun in float64 with each label's top-k fixed to the float32 run's, as its float32
-        rounding under `f64.<seam>` and the float32 residual under `f64.<seam>.residual`."""
+        rounding under `f64.<seam>` and the float32 residual under `f64.<seam>.residual`.
+    With `IK_GROUNDING_DINO_TOPK_FROM` set to an earlier record of the same release, the float32 run starts each
+    label's decoder from that record's top-k and prints where its own top-k differs. The decoder's targets are its
+    query embeddings in slot order (`embedding_init_target`), so a rerun whose own top-k swaps two near-tied
+    proposals computes different decoder rows; the 4.49.0 rerun fixes the 4.45.2 record's top-k this way."""
     import gc
     from PIL import Image
     from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor, pipeline
@@ -42553,7 +42565,15 @@ def run_grounding_dino(image, checkpoint):
         extra[f"label{index}.input_ids"] = batch["input_ids"][0].int()
 
     model = AutoModelForZeroShotObjectDetection.from_pretrained(checkpoint).eval().requires_grad_(False)
-    single = _grounding_dino_forward(model, inputs, torch.float32)
+    earlier = os.environ.get("IK_GROUNDING_DINO_TOPK_FROM")
+    ranked = None
+    if earlier:
+        from safetensors.torch import load_file
+        prior = load_file(earlier)
+        if not torch.equal(extra["pixel_values"], prior["pixel_values"]):
+            raise RuntimeError("the processed scene differs from IK_GROUNDING_DINO_TOPK_FROM's pixel values")
+        ranked = [prior[f"label{index}.two_stage.topk"] for index in range(len(queries))]
+    single = _grounding_dino_forward(model, inputs, torch.float32, fixed=ranked)
     extra.update({name: value.contiguous() for name, value in single.items()})
     fixed = [single[f"label{index}.two_stage.topk"] for index in range(len(queries))]
     double = _grounding_dino_forward(_trellis_widen(model), inputs, torch.float64, fixed=fixed)

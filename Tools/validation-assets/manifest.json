@@ -7001,9 +7001,10 @@
       "config": {
         "IK_VAL_GROUNDING_DINO_TINY": "",
         "IK_PARITY_GROUNDING_DINO_TINY": "records/grounding-dino-tiny.safetensors",
-        "IK_PARITY_GROUNDING_DINO_TINY_ORDERS": "records/grounding-dino-tiny-orders.safetensors"
+        "IK_PARITY_GROUNDING_DINO_TINY_ORDERS": "records/grounding-dino-tiny-orders.safetensors",
+        "IK_PARITY_GROUNDING_DINO_TINY_TRANSFORMERS449": "records/grounding-dino-tiny-transformers449.safetensors"
       },
-      "note": "Grounding DINO Tiny (IDEA-Research/grounding-dino-tiny, Apache-2.0): the Swin-T backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-tiny.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-tiny-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order."
+      "note": "Grounding DINO Tiny (IDEA-Research/grounding-dino-tiny, Apache-2.0): the Swin-T backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-tiny.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-tiny-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order. The transformers 4.49.0 record is the same command under the grounding_dino_449 environment with IK_GROUNDING_DINO_TOPK_FROM set to the parity record, so each label's decoder starts from the parity record's top-k, writing records/grounding-dino-tiny-transformers449.safetensors."
     },
     {
       "key": "GROUNDING_DINO_BASE",
@@ -7022,9 +7023,10 @@
       "config": {
         "IK_VAL_GROUNDING_DINO_BASE": "",
         "IK_PARITY_GROUNDING_DINO_BASE": "records/grounding-dino-base.safetensors",
-        "IK_PARITY_GROUNDING_DINO_BASE_ORDERS": "records/grounding-dino-base-orders.safetensors"
+        "IK_PARITY_GROUNDING_DINO_BASE_ORDERS": "records/grounding-dino-base-orders.safetensors",
+        "IK_PARITY_GROUNDING_DINO_BASE_TRANSFORMERS449": "records/grounding-dino-base-transformers449.safetensors"
       },
-      "note": "Grounding DINO Base (IDEA-Research/grounding-dino-base, Apache-2.0): the Swin-B backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-base.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-base-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order."
+      "note": "Grounding DINO Base (IDEA-Research/grounding-dino-base, Apache-2.0): the Swin-B backbone, a BERT-base text tower, the six-layer fusion encoder, and the two-stage decoder, in transformers' layout. Record: `run_reference.py grounding_dino records/grounding-dino-base.safetensors --checkpoint <dir>` under the grounding_dino environment, float32 on the CPU, with IK_MIDI3D_SRC set for MIDI-3D's example scene; the record holds the processor's inputs, the seams of each label's forward, the zero-shot pipeline's detections, and a float64 rerun's seams as the floor. The order record comes from `grounding_dino_floor_orders records/grounding-dino-base-orders.safetensors --checkpoint <dir>` in the same environment with the parity record set: the model rerun in float32 once per fixed summation order. The transformers 4.49.0 record is the same command under the grounding_dino_449 environment with IK_GROUNDING_DINO_TOPK_FROM set to the parity record, so each label's decoder starts from the parity record's top-k, writing records/grounding-dino-base-transformers449.safetensors."
     },
     {
       "key": "SAM_VIT_BASE_HF",
@@ -7759,9 +7761,10 @@
     },
     "grounding_dino_449": {
       "interpreter": "~/.inferkit-validation/midi3d449venv/bin/python",
-      "why": "The grounded segmentation scene under transformers 4.49.0, the version MIDI-3D's requirements.txt pins, with tokenizers 0.21.0 and every other package at midi3dvenv's version. 4.49.0 builds Grounding DINO's BERT tower with scaled_dot_product_attention, where 4.45.2 builds it eagerly; SAM stays eager under both, because 4.49.0 sets the attention only on SamConfig and SAM's encoder and mask decoder read it from their own sub-configurations. The values differ only in summation order, so its record is a summation-order rerun of the 4.45.2 record (IK_PARITY_GROUNDED_SAM_TRANSFORMERS449). midi3dvenv fails pip check (kernels 0.19.1 asks for a newer huggingface-hub), so the environment installs without the resolver.",
+      "why": "Grounding DINO and the grounded segmentation scene under transformers 4.49.0, the version MIDI-3D's requirements.txt pins, with tokenizers 0.21.0 and every other package at midi3dvenv's version. 4.49.0 builds Grounding DINO's BERT tower with scaled_dot_product_attention, where 4.45.2 builds it eagerly; SAM stays eager under both, because 4.49.0 sets the attention only on SamConfig and SAM's encoder and mask decoder read it from their own sub-configurations. The Grounding DINO records start each label's decoder from the 4.45.2 record's top-k (IK_GROUNDING_DINO_TOPK_FROM), because the reordered sums swap near-tied proposals and the decoder's slot-ordered targets then pair them differently. The values differ only in summation order, so each record is a summation-order rerun of its 4.45.2 record (IK_PARITY_GROUNDING_DINO_TINY_TRANSFORMERS449, IK_PARITY_GROUNDING_DINO_BASE_TRANSFORMERS449, IK_PARITY_GROUNDED_SAM_TRANSFORMERS449). midi3dvenv fails pip check (kernels 0.19.1 asks for a newer huggingface-hub), so the environment installs without the resolver.",
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/midi3d449venv; pip install --no-deps -r <midi3dvenv's freeze without transformers, tokenizers, and torch_cluster> transformers==4.49.0 tokenizers==0.21.0; FORCE_CUDA=0 pip install --no-deps --no-build-isolation torch_cluster==1.6.3.",
       "modes": [
+        "grounding_dino",
         "grounded_sam"
       ]
     },

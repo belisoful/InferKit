@@ -9,8 +9,11 @@
 //  reference's proposals. A seam is held to twice the reference's own float32 gap from its float64 rerun
 //  (`assertWithinTripoSGFloor`), or, where the order record (IK_PARITY_GROUNDING_DINO_TINY_ORDERS,
 //  IK_PARITY_GROUNDING_DINO_BASE_ORDERS, `run_reference.py grounding_dino_floor_orders`) carries the reference's
-//  reruns of the seam in fixed summation orders, to the farthest rerun's gap. One rerun sums as MLX does, and the
-//  port matches it exactly at every recorded seam. The fast arithmetic is held to the seams recorded beyond the
+//  reruns of the seam in fixed summation orders, to the farthest rerun's gap. The same scene run under transformers
+//  4.49.0 (IK_PARITY_GROUNDING_DINO_TINY_TRANSFORMERS449, IK_PARITY_GROUNDING_DINO_BASE_TRANSFORMERS449, the version
+//  MIDI-3D's requirements pin, whose text tower attends through scaled_dot_product_attention) joins the reruns at
+//  each seam it computes differently. One rerun sums as MLX does, and the port matches it exactly at every recorded
+//  seam. The fast arithmetic is held to the seams recorded beyond the
 //  widest rerun. The preparation and the pipeline's detections are held to the record exactly.
 //
 
@@ -66,7 +69,38 @@ final class NFKMLXGroundingDINOParityTests: XCTestCase {
         let ordersPath = NFKMLXValidationConfig.environment["IK_PARITY_GROUNDING_DINO_\(suffix)_ORDERS"]
             .flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
         let orders = try ordersPath.map { try MLX.loadArrays(url: URL(fileURLWithPath: $0)) }
-        return Fixture(model: model, record: record, floors: floors, orders: orders)
+        let rerun = try transformers449(suffix, record: record, floors: floors)
+        let reruns = rerun.isEmpty ? orders : (orders ?? [:]).merging(rerun) { recorded, _ in recorded }
+        return Fixture(model: model, record: record, floors: floors, orders: reruns)
+    }
+
+    /// The scene run under transformers 4.49.0 as summation-order reruns of the record's floored seams that it
+    /// computes differently, or none where it is not set. Its inputs and detections must equal the record's, and its
+    /// decoder starts from the record's top-k, so its seams answer the same prompts from the same proposals.
+    private func transformers449(_ suffix: String, record: [String: MLXArray],
+                                 floors: [String: MLXArray]) throws -> [String: MLXArray] {
+        guard let path = NFKMLXValidationConfig.environment["IK_PARITY_GROUNDING_DINO_\(suffix)_TRANSFORMERS449"],
+              FileManager.default.fileExists(atPath: path) else {
+            return [:]
+        }
+        let rerun = try MLX.loadArrays(url: URL(fileURLWithPath: path))
+        let identical = ["pixel_values", "pipeline.labels", "pipeline.boxes"]
+            + Self.labels.indices.flatMap { ["label\($0).input_ids", "label\($0).two_stage.topk"] }
+        for name in identical {
+            let (ours, theirs) = (try array(record, name), try array(rerun, name))
+            XCTAssertEqual(ours.shape, theirs.shape, "\(name) under transformers 4.49.0")
+            if ours.shape == theirs.shape {
+                XCTAssertTrue(MLX.arrayEqual(ours, theirs).item(Bool.self), "\(name) under transformers 4.49.0")
+            }
+        }
+        // A seam the rerun computes bit for bit as the record does holds no second summation order.
+        return Dictionary(uniqueKeysWithValues: rerun.compactMap { key, value -> (String, MLXArray)? in
+            guard floors[key] != nil, let recorded = record[key], recorded.shape != value.shape
+                    || !MLX.arrayEqual(recorded, value).item(Bool.self) else {
+                return nil
+            }
+            return ("\(key).order.transformers-4.49", value)
+        })
     }
 
     private func array(_ record: [String: MLXArray], _ name: String) throws -> MLXArray {
@@ -200,8 +234,8 @@ final class NFKMLXGroundingDINOParityTests: XCTestCase {
 
     // The seams and labels in the fast arithmetic (the default), each seam's distance from float64 reported as a
     // multiple of the reference's widest summation-order rerun. No more than `recorded` of them sit beyond it, and
-    // the farthest, label 3's `decoder.delta4`, is no farther than `farthest` times it.
-    private func measureFastArithmetic(_ variant: NFKMLXGroundingDINOVariant, beyond recorded: Int,
+    // the farthest, `seam`, is no farther than `farthest` times it.
+    private func measureFastArithmetic(_ variant: NFKMLXGroundingDINOVariant, beyond recorded: Int, seam: String,
                                        farthest: Double) throws {
         let ranks = NFKMLXTripoSGRanks()
         try checkSeams(variant, ranks: ranks)
@@ -215,16 +249,16 @@ final class NFKMLXGroundingDINOParityTests: XCTestCase {
         NFKMLXTripoSGFloors.report("Grounding DINO fast arithmetic \(name): \(shares.count) seams, \(beyond) beyond the "
                                    + "widest rerun; farthest " + shares.prefix(5).map { "\($0.name) \($0.share)" }
                                        .joined(separator: ", "))
-        XCTAssertEqual(shares.count, 133, "\(name): seams held to the reruns")
+        XCTAssertEqual(shares.count, 140, "\(name): seams held to the reruns")
         XCTAssertLessThanOrEqual(beyond, recorded, "\(name): seams beyond the widest rerun")
-        XCTAssertEqual(widest.name, "label3.decoder.delta4", "\(name): the farthest seam")
+        XCTAssertEqual(widest.name, seam, "\(name): the farthest seam")
         XCTAssertLessThanOrEqual(widest.share, farthest, "\(name): \(widest.name)")
     }
 
-    func testTheTinyFastArithmeticIsMeasured() throws { try measureFastArithmetic(.tiny, beyond: 7, farthest: 1.94) }
+    func testTheTinyFastArithmeticIsMeasured() throws { try measureFastArithmetic(.tiny, beyond: 7, seam: "label3.decoder.delta4", farthest: 1.94) }
 
     // `checkSeams` and `checkLabels` both reach label 0, so one of its seams is counted twice among the six.
-    func testTheBaseFastArithmeticIsMeasured() throws { try measureFastArithmetic(.base, beyond: 6, farthest: 1.16) }
+    func testTheBaseFastArithmeticIsMeasured() throws { try measureFastArithmetic(.base, beyond: 6, seam: "label3.decoder.delta4", farthest: 1.16) }
 
     // MARK: MLX-order rerun
 
@@ -239,7 +273,7 @@ final class NFKMLXGroundingDINOParityTests: XCTestCase {
 
     private func followMLXRerun(_ variant: NFKMLXGroundingDINOVariant) throws {
         let fixture = try fixture(variant)
-        guard let orders = fixture.orders else {
+        guard let orders = fixture.orders, orders.keys.contains(where: { $0.hasSuffix(".order.mlx") }) else {
             throw XCTSkip("the order record (IK_PARITY_GROUNDING_DINO_\(variant == .tiny ? "TINY" : "BASE")_ORDERS) is not set")
         }
         let net = fixture.model.net
