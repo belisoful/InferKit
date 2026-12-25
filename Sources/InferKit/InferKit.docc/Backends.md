@@ -83,7 +83,9 @@ Pure Apple frameworks, always available:
 - ``NFKRemoteClassifierBackend`` — a hosted classifier's scores as classifications.
 - ``NFKRemoteTokenCounter`` — what a request costs in the hosted model's own tokens.
 - ``NFKRealtimeSession`` — a live WebSocket session: spoken conversation, full-duplex voice, streaming transcription and
-  speech, live translation, and live music, one set of calls across the providers.
+  speech, live translation, and live music, one set of calls across the providers. GPT-Live also runs over WebRTC,
+  with video, through a libwebrtc build the app embeds.
+- ``NFKWebRTCRuntime`` — finds that build in the process, or reports what is missing.
 - ``NFKRemoteFileStore`` — a hosted Files API: upload once, then name the file in requests.
 - ``NFKRemoteRetrievalStore`` — hosted retrieval stores: create, fill, search, and delete.
 - ``NFKRemoteUsageReporter`` — usage, spend, and balance, read with an administrative key.
@@ -253,6 +255,7 @@ the core discovers it by name at runtime — see <doc:DynamicDiscovery>.
 - ``NFKRemoteTokenCounter``
 - ``NFKRealtimeSession``
 - ``NFKRealtimeWebSocket``
+- ``NFKWebRTCRuntime``
 - ``NFKRemoteFileStore``
 - ``NFKRemoteFile``
 - ``NFKRemoteRetrievalStore``

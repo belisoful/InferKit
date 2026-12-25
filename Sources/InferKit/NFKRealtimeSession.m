@@ -7,8 +7,10 @@
 #import <InferKit/NFKRemoteProvider.h>
 #import <InferKit/NFKRemoteTransport.h>
 #import <InferKit/NFKErrors.h>
+#import <InferKit/NFKImageCoding.h>
 #import "NFKRemoteTransportPrivate.h"
 #import "NFKRemoteModelRules.h"
+#import "NFKWebRTCConnection.h"
 
 #pragma mark - WebSocket
 
@@ -131,6 +133,9 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 @interface NFKRealtimeSession ()
 @property (nonatomic, strong, nullable) id<NFKRealtimeSocket> socket;
 @property (nonatomic, readwrite, getter=isConnected) BOOL connected;
+@property (nonatomic, readwrite, strong, nullable) NFKWebRTCRuntime *webRTCRuntime;
+/*! The socket of a session with a webRTCRuntime, under the type that carries its media. */
+@property (nonatomic, strong, nullable) NFKWebRTCConnection *webRTCConnection;
 /*! A Gemini Live turn completed while its interaction was IN_PROGRESS; the turn reports at IDLE. */
 @property (nonatomic, assign) BOOL geminiTurnAwaitsIdle;
 /*! Meta's service answered the handshake with its {sessionId}, after which it takes audio. The three
@@ -173,6 +178,26 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	session.apiKey = apiKey;
 	session.modelName = modelName;
 	return session;
+}
+
++ (nullable instancetype)webRTCSessionForProvider:(NFKRemoteProvider *)provider
+										 apiStyle:(NFKRealtimeAPIStyle)apiStyle
+										   apiKey:(nullable NSString *)apiKey
+										modelName:(nullable NSString *)modelName
+										  runtime:(nullable NFKWebRTCRuntime *)runtime
+											error:(NSError **)outError
+{
+	NFKRealtimeSession *session = apiStyle == NFKRealtimeAPIStyleOpenAILive
+		? [self sessionForProvider:provider apiStyle:apiStyle apiKey:apiKey modelName:modelName] : nil;
+	if (session == nil) {
+		if (outError != NULL) {
+			*outError = [NFKRemoteTransport errorWithCode:kNFKError_InferenceUnsupported
+												   reason:@"InferKit speaks WebRTC to OpenAI's GPT-Live alone (NFKRealtimeAPIStyleOpenAILive on the openai provider)."];
+		}
+		return nil;
+	}
+	session.webRTCRuntime = runtime ?: [NFKWebRTCRuntime availableRuntimeWithError:outError];
+	return session.webRTCRuntime != nil ? session : nil;
 }
 
 // Each style's socket lives beside its provider's HTTPS base, on the wss (or, locally, ws) scheme.
@@ -316,8 +341,14 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		[self failConnectionWithError:encodeError];
 		return;
 	}
-	NSURLRequest *request = [self connectionRequest];
-	self.socket = [self socketForRequest:request];
+	if (self.webRTCRuntime != nil) {
+		// The configuration travels with the offer, and the service refuses a session.start.
+		self.webRTCConnection = [self webRTCConnectionStartingSession:message[@"session"]];
+		self.socket = self.webRTCConnection;
+		configuration = nil;
+	} else {
+		self.socket = [self socketForRequest:[self connectionRequest]];
+	}
 	__weak NFKRealtimeSession *weakSelf = self;
 	[self.socket openWithMessageHandler:^(NSString * _Nullable text, NSData * _Nullable data) {
 		[weakSelf receiveText:text data:data];
@@ -337,6 +368,71 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	if (configuration != nil) {
 		[self.socket sendText:configuration];
 	}
+}
+
+#pragma mark GPT-Live over WebRTC
+
+- (NFKWebRTCConnection *)webRTCConnectionStartingSession:(NSDictionary *)start
+{
+	NSURLRequest *request = [self webRTCSessionRequest];
+	NSURLSession *URLSession = self.URLSession ?: NSURLSession.sharedSession;
+	NFKWebRTCConnection *connection = [[NFKWebRTCConnection alloc] initWithRuntime:self.webRTCRuntime channelLabel:@"oai-events"
+																		sampleRate:self.inputSampleRate
+																		  exchange:^NSString *(NSString *offer, NSError **outError) {
+		return [NFKRealtimeSession answerToOffer:offer startingSession:start request:request URLSession:URLSession error:outError];
+	}];
+	__weak NFKRealtimeSession *weakSelf = self;
+	connection.audioHandler = ^(NSData *pcm) {
+		NFKRealtimeSession *session = weakSelf;
+		if (session.audioHandler != nil) {
+			session.audioHandler(pcm);
+		}
+	};
+	return connection;
+}
+
+// The URL the WebSocket opens takes a WebRTC offer as a POST, on https (http for ws).
+- (NSURLRequest *)webRTCSessionRequest
+{
+	NSURLComponents *components = [NSURLComponents componentsWithURL:self.endpointURL resolvingAgainstBaseURL:NO];
+	components.scheme = [components.scheme isEqualToString:@"ws"] ? @"http" : @"https";
+	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:components.URL];
+	request.HTTPMethod = @"POST";
+	[request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+	if (self.apiKey.length > 0) {
+		[request setValue:[@"Bearer " stringByAppendingString:self.apiKey] forHTTPHeaderField:@"Authorization"];
+	}
+	return request;
+}
+
++ (nullable NSString *)answerToOffer:(NSString *)offer
+					 startingSession:(NSDictionary *)start
+							 request:(NSURLRequest *)request
+						  URLSession:(NSURLSession *)URLSession
+							   error:(NSError **)outError
+{
+	NSError *error = nil;
+	NSString *answer = nil;
+	NSMutableURLRequest *posted = [request mutableCopy];
+	posted.HTTPBody = [NFKRemoteTransport JSONDataWithObject:@{ @"session": start, @"transport": @{ @"type": @"webrtc", @"sdp": offer } } error:&error];
+	if (posted.HTTPBody != nil) {
+		NSHTTPURLResponse *response = nil;
+		NSData *data = [NFKRemoteTransport sendRequest:posted session:URLSession response:&response error:&error];
+		error = data != nil ? [NFKRemoteTransport errorForResponse:response data:data] : error;
+		if (data != nil && error == nil) {
+			id reply = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+			id transport = [reply isKindOfClass:NSDictionary.class] ? reply[@"transport"] : nil;
+			id description = [transport isKindOfClass:NSDictionary.class] ? transport[@"sdp"] : nil;
+			answer = [description isKindOfClass:NSString.class] ? description : nil;
+			if (answer == nil) {
+				error = [NFKRemoteTransport errorWithCode:kNFKError_InferenceBackendFailure reason:@"The session was created without a WebRTC answer."];
+			}
+		}
+	}
+	if (answer == nil && outError != NULL) {
+		*outError = error;
+	}
+	return answer;
 }
 
 #pragma mark Live Interactions creation
@@ -643,8 +739,9 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	return message;
 }
 
-// GPT-Live's one audio format covers both directions. Function tools need a Responses delegation, which
-// runs them on the backend model the delegation names.
+// GPT-Live's one audio format covers both directions. Over WebRTC the media tracks settle the format, and
+// the service refuses one here. Function tools need a Responses delegation, which runs them on the backend
+// model the delegation names.
 - (NSDictionary *)liveSessionStart
 {
 	NSMutableDictionary *session = [NSMutableDictionary dictionary];
@@ -652,11 +749,14 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 	if (self.instructions.length > 0) {
 		session[@"instructions"] = self.instructions;
 	}
-	NSMutableDictionary *audio = [NSMutableDictionary dictionaryWithObject:@{ @"type": @"audio/pcm", @"rate": @(self.inputSampleRate) } forKey:@"format"];
+	NSMutableDictionary *audio = [NSMutableDictionary dictionary];
+	if (self.webRTCRuntime == nil) {
+		audio[@"format"] = @{ @"type": @"audio/pcm", @"rate": @(self.inputSampleRate) };
+	}
 	if (self.voice.length > 0) {
 		audio[@"output"] = @{ @"voice": self.voice };
 	}
-	session[@"audio"] = audio;
+	session[@"audio"] = audio.count > 0 ? audio : nil;
 	if (self.tools.count > 0) {
 		session[@"delegation"] = [self liveDelegationWithTools];
 	}
@@ -850,6 +950,10 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 
 - (void)appendAudio:(NSData *)pcm
 {
+	if (self.webRTCRuntime != nil) {
+		[self.webRTCConnection appendAudio:pcm];
+		return;
+	}
 	NSString *encoded = [pcm base64EncodedStringWithOptions:0];
 	switch (self.apiStyle) {
 		case NFKRealtimeAPIStyleXAITranscription:
@@ -887,12 +991,25 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 
 - (void)appendVideoFrame:(NSData *)image mimeType:(NSString *)mimeType
 {
+	if (self.webRTCRuntime != nil) {
+		CVPixelBufferRef pixelBuffer = [NFKImageCoding pixelBufferWithImageData:image];
+		if (pixelBuffer != NULL) {
+			[self appendVideoPixelBuffer:pixelBuffer];
+			CVPixelBufferRelease(pixelBuffer);
+		}
+		return;
+	}
 	NSString *encoded = [image base64EncodedStringWithOptions:0];
 	if (self.apiStyle == NFKRealtimeAPIStyleGeminiLive) {
 		[self sendEvent:@{ @"realtimeInput": @{ @"video": @{ @"data": encoded, @"mimeType": mimeType } } }];
 	} else if (self.apiStyle == NFKRealtimeAPIStyleGeminiLiveInteractions) {
 		[self sendEvent:@{ @"event_type": @"input.video.append", @"mime_type": mimeType, @"data": encoded }];
 	}
+}
+
+- (void)appendVideoPixelBuffer:(CVPixelBufferRef)pixelBuffer
+{
+	[self.webRTCConnection appendPixelBuffer:pixelBuffer];
 }
 
 - (void)commitAudio
@@ -939,8 +1056,10 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 		case NFKRealtimeAPIStyleVLLMTranscription:
 			[self sendEvent:@{ @"type": @"input_audio_buffer.commit", @"final": @YES }];
 			break;
-		case NFKRealtimeAPIStyleOpenAITranslation:
 		case NFKRealtimeAPIStyleOpenAILive:
+			[self finishLiveInput];
+			break;
+		case NFKRealtimeAPIStyleOpenAITranslation:
 			[self sendEvent:@{ @"type": @"session.close" }];
 			break;
 		case NFKRealtimeAPIStyleGeminiLiveInteractions:
@@ -956,6 +1075,24 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 			[self commitAudio];
 			break;
 	}
+}
+
+// A WebRTC track carries the appended audio at the pace of real time, so session.close waits for its end.
+- (void)finishLiveInput
+{
+	NSDictionary *event = @{ @"type": @"session.close" };
+	NFKWebRTCConnection *connection = self.webRTCConnection;
+	if (connection == nil) {
+		[self sendEvent:event];
+		return;
+	}
+	__weak NFKRealtimeSession *weakSelf = self;
+	[connection performAfterQueuedAudio:^{
+		NFKRealtimeSession *session = weakSelf;
+		if (session.webRTCConnection == connection) {
+			[session sendEvent:event];
+		}
+	}];
 }
 
 - (void)sendText:(NSString *)text
@@ -1182,6 +1319,10 @@ static const NSInteger NFKRealtimeMaximumMessageSize = 64 * 1024 * 1024;
 {
 	if ([event[@"type"] isEqual:@"session.started"]) {
 		[self releaseHeldEvents];
+		[self.webRTCConnection startMedia];
+	} else if ([event[@"type"] isEqual:@"session.closed"]) {
+		// The service ends a WebSocket itself and leaves a peer connection to the client.
+		[self.webRTCConnection close];
 	} else if ([event[@"type"] isEqual:@"response.event"]) {
 		[self receiveDelegatedResponseEvent:[event[@"event"] isKindOfClass:NSDictionary.class] ? event[@"event"] : @{}];
 	} else {

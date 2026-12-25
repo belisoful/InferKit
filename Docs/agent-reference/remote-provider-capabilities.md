@@ -37,7 +37,7 @@ misshapes part of it), **gap** (nothing reaches it).
 | text + image → video | `/videos` | covered; shuts down 2026-09-24 |
 | speech ↔ speech, realtime transcription, realtime translation | `wss …/v1/realtime`, `…/realtime/translations` | covered (`NFKRealtimeSession`) |
 | full-duplex voice, audio and text (`gpt-live-1.2`) | `wss …/v1/live/sessions` (`session.start`, `session.*` events; documented 2026-12-18) | covered (`NFKRealtimeAPIStyleOpenAILive`, 2026-12-19): tools through a Responses delegation; client-mode delegation reaches `eventHandler` alone; unverified live |
-| full-duplex voice with video (`gpt-live-1.2`) | `/v1/live/sessions` (WebRTC SDP, an H.264 video track) | gap; WebRTC is outside the core's dependency rule |
+| full-duplex voice with video (`gpt-live-1.2`) | `/v1/live/sessions` (WebRTC SDP, an H.264 video track) | covered (2026-12-24) where the app embeds libwebrtc (`webRTCSessionForProvider:…`, `NFKWebRTCRuntime`); nil with the reason otherwise; tested against a stand-in library, unverified with a real build or live |
 | video + text → text through the service's video reader (`gpt-6.3-astra`) | `/responses`, `video_read` tool + `input_video_reference` part | covered (2026-12-19): a video `NFKRemoteFile` on the openai preset (`readsVideoThroughTool`) goes as the reference with the tool, a background read sends `store: false`, and each `video_read_call_output` is its call's output under `NFKOutputServerToolResults`; `readsVideoLocally` (2026-12-22) sends a clip in client execution and answers the reads from the file, up to `maximumVideoReadTurns`; unverified live |
 | audio + text → text (`gpt-6.3-astra`) | `/responses`, `input_audio` part (`audio_url` data URL or `file_id`) | covered (2026-12-19): `readsAudio` on the openai preset; several clips go as parts of their own (`NFKInputAudios`, 2026-12-22); raw PCM states `format` with its sample rate; the 64 MiB decoded-audio limit passes through |
 | persistent reasoning to a 24-hour deadline (`gpt-6.3-astra`, beta) | `/responses`, `reasoning.experimental.persistent`, `clock` tool, background | covered (2026-12-19): `NFKParameterReasoningDeadline` sends the setting with the clock as a polled background job, `NFKParameterRenewsReasoningDeadline` the `configuration_update`; the timing items come back under `NFKOutputReasoningDeadline` and replay in the assistant turn, and `reasoning_deadline_exceeded` is `NFKFinishReasonDeadline`; unverified live |
@@ -368,13 +368,14 @@ registered, so what a mode does depends on that backend.
 
 ## Decisions
 
-- **OpenAI GPT-Live over WebRTC (`/v1/live/sessions`): not implemented (decided 2026-09-22).** WebRTC
-  needs a media stack the core does not take as a dependency. Revisit if a repository issue asks for
-  it; until then the WebSocket realtime styles in `NFKRealtimeSession` are the live-voice path.
+- **OpenAI GPT-Live over WebRTC (`/v1/live/sessions`): implemented through an optional library
+  (decided 2026-12-24).** WebRTC needs a media stack the core does not take as a dependency, so the
+  core finds a libwebrtc build the app embeds at run time and returns nil without one
+  (`remote-providers.md`, "GPT-Live over WebRTC").
   `gpt-live-1.1` (read 2026-12-04) is served on the same route alone, and its standby rate applies to
   WebRTC sessions. On 2026-12-18 the live guides document a WebSocket at
   `wss://api.openai.com/v1/live/sessions` for `gpt-live-1.2`, audio and text only, which needs no media
-  stack; `NFKRealtimeAPIStyleOpenAILive` speaks it (2026-12-19). Video stays WebRTC-only.
+  stack; `NFKRealtimeAPIStyleOpenAILive` speaks it (2026-12-19). Video is WebRTC-only.
 
 - **Together's code interpreter (`/tci/execute`): not implemented (decided 2026-09-22).** It runs code
   in a hosted sandbox rather than a model; the code execution that matters rides the service-run tools,
@@ -425,4 +426,4 @@ meaning.
 4. **Realtime sessions.** A WebSocket session type on `NSURLSessionWebSocketTask` for OpenAI
    Realtime (conversation, transcription, translation), Gemini Live and live music, xAI realtime and
    streaming STT / TTS, Mistral realtime STT, Together realtime STT / TTS, and vLLM realtime STT.
-   OpenAI's WebRTC `live/sessions` stays out: WebRTC needs a third-party stack the core does not take.
+   OpenAI's WebRTC `live/sessions` runs through a libwebrtc build the app embeds (see Decisions).

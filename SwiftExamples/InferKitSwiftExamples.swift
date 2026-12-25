@@ -1179,6 +1179,13 @@ final class InferKitSwiftExamples: XCTestCase {
         let duplex = NFKRealtimeSession(for: .openAI, apiStyle: .openAILive, apiKey: "sk-…", modelName: "gpt-live-1.2")
         duplex?.appendContext("The caller is a returning customer.", kind: .thinking, delegationIdentifier: nil)
         XCTAssertEqual(duplex?.outputSampleRate, 24000)
+        do {
+            let sighted = try NFKRealtimeSession.webRTCSession(for: .openAI, apiStyle: .openAILive, apiKey: "sk-…",
+                                                               modelName: "gpt-live-1.2", runtime: nil)
+            XCTAssertNotNil(sighted.webRTCRuntime)
+        } catch {
+            XCTAssertFalse(NFKWebRTCRuntime.isAvailable)
+        }
         let partner = NFKRealtimeSession(for: .googleGemini, apiStyle: .geminiLiveInteractions, apiKey: "AIza…", modelName: "gemini-live-duplex-1")
         partner?.interactionIdentifier = nil
         XCTAssertEqual(partner?.inputSampleRate, 16000)

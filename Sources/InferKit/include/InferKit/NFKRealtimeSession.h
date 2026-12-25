@@ -6,11 +6,13 @@
 #ifndef NFKRealtimeSession_h
 #define NFKRealtimeSession_h
 
+#import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 @class NFKRemoteProvider;
+@class NFKWebRTCRuntime;
 
 /*!
 	@protocol   NFKRealtimeSocket
@@ -83,9 +85,9 @@ NS_ASSUME_NONNULL_BEGIN
 	@constant   NFKRealtimeAPIStyleVLLMTranscription vLLM's realtime transcription (ws …/v1/realtime).
 	@constant   NFKRealtimeAPIStyleMetaTranscription Meta's realtime speech to text
 				(wss …/v1/asr/realtime): the key in the first frame, audio as binary frames.
-	@constant   NFKRealtimeAPIStyleOpenAILive OpenAI's GPT-Live over WebSocket
+	@constant   NFKRealtimeAPIStyleOpenAILive OpenAI's GPT-Live
 				(wss …/v1/live/sessions): full-duplex speech and text, with function tools through
-				Responses delegation. Introduced in InferKit 0.4.0.
+				Responses delegation, and live video in over WebRTC. Introduced in InferKit 0.4.0.
 	@constant   NFKRealtimeAPIStyleGeminiLiveInteractions Gemini's Live Interactions
 				(wss …/v1beta/interactions/live) for gemini-live-duplex-1: an interaction created over
 				REST, then full-duplex speech and camera frames on the socket. Introduced in InferKit
@@ -149,15 +151,17 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 
 /*!
 	@class      NFKRealtimeSession
-	@abstract   A live, two-way session with a hosted model over a WebSocket: a spoken conversation,
-				streaming transcription, streaming speech, live translation, or live music.
+	@abstract   A live, two-way session with a hosted model over a WebSocket, or WebRTC for GPT-Live: a
+				spoken conversation, streaming transcription, streaming speech, live translation, or
+				live music.
 	@discussion The request-and-reply backends answer once; a realtime session stays open and both
 				sides talk while it does. One class speaks every provider's protocol, chosen by
 				apiStyle, behind the same calls and handlers:
 
 				- appendAudio: sends 16-bit little-endian mono PCM at inputSampleRate
-				- appendVideoFrame:mimeType: sends a camera or screen frame to a Gemini Live or Live
-				  Interactions conversation
+				- appendVideoFrame:mimeType: sends a camera or screen frame to a Gemini Live, Live
+				  Interactions, or GPT-Live WebRTC conversation, and appendVideoPixelBuffer: to the
+				  last of these
 				- commitAudio ends an utterance where the service waits for one; finishInput ends the
 				  stream of audio or text
 				- sendText: sends a user turn in a conversation, or text to speak in a speech session
@@ -249,8 +253,24 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 				  toolCallHandler, sendToolResult:forCallIdentifier:name: answers it with
 				  response.item.create, and requestResponse resumes the run once every pending call
 				  is answered. Its text reaches textHandler as NFKRealtimeTextKindResponse.
-				Video goes only over WebRTC, which needs a media stack outside the core's
-				dependencies, so this style carries no video.
+				GPT-Live takes video over WebRTC alone, which needs a libwebrtc build the app
+				embeds (NFKWebRTCRuntime).
+				webRTCSessionForProvider:apiStyle:apiKey:modelName:runtime:error: makes such a
+				session, or returns nil with the reason where no build is found. It takes the same
+				calls, with these differences:
+				- connect makes the offer and sends it with the session's configuration in POST
+				  …/v1/live/sessions {session, transport}. A failure at any step reaches errorHandler
+				  and closeHandler. Events travel on a data channel.
+				- audio travels on media tracks. appendAudio: queues PCM that goes out at the pace of
+				  real time, with silence after its end, and finishInput sends session.close once the
+				  queue is out. audioHandler receives 10 ms at a time from the moment the library
+				  plays, silence included. libwebrtc resamples to and from inputSampleRate.
+				- the samples appended are sent as given. A caller that plays the reply through a
+				  speaker near its microphone cancels the echo itself, for example with
+				  AVAudioEngine's voice processing.
+				- appendVideoPixelBuffer: and appendVideoFrame:mimeType: send a frame as H.264. Of the
+				  frames sent before session.started, the newest is kept and sent then.
+				- session.closed ends the connection, and closeHandler runs with no error.
 
 				Gemini's Live Interactions (NFKRealtimeAPIStyleGeminiLiveInteractions,
 				gemini-live-duplex-1) binds a socket to an interaction:
@@ -329,6 +349,11 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 /*! Fields merged into the session's configuration message as the service spells them. */
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *extraConfiguration;
 
+/*! The libwebrtc build the session connects through, or nil for a session on a WebSocket.
+	webRTCSessionForProvider:apiStyle:apiKey:modelName:runtime:error: sets it. Introduced in InferKit
+	0.4.0. */
+@property (nonatomic, readonly, strong, nullable) NFKWebRTCRuntime *webRTCRuntime;
+
 /*! Whether the socket is open. */
 @property (nonatomic, readonly, getter=isConnected) BOOL connected;
 
@@ -358,6 +383,28 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 									 apiKey:(nullable NSString *)apiKey
 								  modelName:(nullable NSString *)modelName;
 
+/*!
+	@method     webRTCSessionForProvider:apiStyle:apiKey:modelName:runtime:error:
+	@abstract   A session that connects over WebRTC, or nil when this process has no libwebrtc or the
+				provider does not serve the style over WebRTC.
+	@param      provider The provider; openai is the one served.
+	@param      apiStyle The protocol; NFKRealtimeAPIStyleOpenAILive is the one served.
+	@param      apiKey The key.
+	@param      modelName The model, for example gpt-live-1.2.
+	@param      runtime The libwebrtc build to use, or nil for the one
+				NFKWebRTCRuntime availableRuntimeWithError: finds.
+	@param      outError kNFKError_InferenceUnsupported with what is missing.
+	@discussion The session never falls back to a WebSocket, which would drop its video. OpenAI advises
+				against shipping a project key in an app; a service of the caller's own holds the key and
+				stands at endpointURL. Introduced in InferKit 0.4.0.
+*/
++ (nullable instancetype)webRTCSessionForProvider:(NFKRemoteProvider *)provider
+										 apiStyle:(NFKRealtimeAPIStyle)apiStyle
+										   apiKey:(nullable NSString *)apiKey
+										modelName:(nullable NSString *)modelName
+										  runtime:(nullable NFKWebRTCRuntime *)runtime
+											error:(NSError * _Nullable *)outError;
+
 /*! Opens the socket and sends the session's configuration. */
 - (void)connect;
 
@@ -365,14 +412,25 @@ typedef NS_ENUM(NSInteger, NFKRealtimeContextKind) {
 - (void)appendAudio:(NSData *)pcm;
 
 /*!
-	@abstract   Sends one frame of a camera or screen feed to a Gemini Live or Live Interactions
-				conversation.
+	@abstract   Sends one frame of a camera or screen feed to a Gemini Live, Live Interactions, or
+				GPT-Live WebRTC conversation.
 	@param      image The frame, encoded as a JPEG or PNG image.
 	@param      mimeType The image's MIME type, for example image/jpeg.
-	@discussion The service reads at most one frame per second. Every other style sends nothing.
-				Introduced in InferKit 0.4.0.
+	@discussion Gemini reads at most one frame per second. A WebRTC session decodes the image on the
+				calling thread and sends nothing for one that does not decode. Every other style sends
+				nothing. Introduced in InferKit 0.4.0.
 */
 - (void)appendVideoFrame:(NSData *)image mimeType:(NSString *)mimeType;
+
+/*!
+	@abstract   Sends one frame of a camera or screen feed to a GPT-Live WebRTC conversation.
+	@param      pixelBuffer The frame, upright, in a format the camera or ScreenCaptureKit delivers
+				(biplanar 4:2:0 or 32BGRA).
+	@discussion Takes frames at the rate the source makes them; libwebrtc encodes them as H.264 and the
+				service samples what it reads. A session on a WebSocket sends nothing. Introduced in
+				InferKit 0.4.0.
+*/
+- (void)appendVideoPixelBuffer:(CVPixelBufferRef)pixelBuffer;
 
 /*! Ends an utterance: commits the buffered audio where the service waits for a commit. */
 - (void)commitAudio;

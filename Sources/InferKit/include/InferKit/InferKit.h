@@ -103,6 +103,7 @@
 #import <InferKit/NFKGeminiVoiceLibrary.h>
 #import <InferKit/NFKGeminiEnvironmentStore.h>
 #import <InferKit/NFKRealtimeSession.h>
+#import <InferKit/NFKWebRTCRuntime.h>
 #import <InferKit/NFKRemoteFileStore.h>
 #import <InferKit/NFKRemoteRetrievalStore.h>
 #import <InferKit/NFKRemoteUsageReporter.h>

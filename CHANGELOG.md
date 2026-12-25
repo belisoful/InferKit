@@ -327,8 +327,13 @@ Runtime:
   held until it arrives, audio in and out at one shared rate, input and output transcripts, and
   function tools through a Responses delegation whose calls reach `toolCallHandler`.
   `setInputMuted:` and `appendContext:kind:delegationIdentifier:` (`NFKRealtimeContextKind`) mute the
-  input and add instructions, thinking, or commentary while the session runs. Video stays on WebRTC,
-  which the core does not speak.
+  input and add instructions, thinking, or commentary while the session runs.
+- `+[NFKRealtimeSession webRTCSessionForProvider:apiStyle:apiKey:modelName:runtime:error:]` runs GPT-Live
+  over WebRTC, the one transport that carries its video. The session uses a libwebrtc build the app
+  embeds, found at run time by `NFKWebRTCRuntime`: InferKit neither links nor ships one. Without a usable
+  build the result is nil and the error (`kNFKError_InferenceUnsupported`) names what is missing.
+  `appendVideoPixelBuffer:` and `appendVideoFrame:mimeType:` send frames, and the caller's PCM travels on
+  audio tracks through the session's existing calls and handlers.
 - `NFKRealtimeAPIStyleGeminiLiveInteractions` speaks Gemini's Live Interactions socket
   (`wss …/v1beta/interactions/live`, `gemini-live-duplex-1`). `connect` creates the interaction over
   REST and attaches the socket with `interaction.connect`, holding what is sent meanwhile;

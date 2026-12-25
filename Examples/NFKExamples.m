@@ -1309,6 +1309,16 @@ static NFKMesh *ExampleSheetMesh(void)
 	duplex.extraConfiguration = @{ @"speech_eagerness": @"low" };
 	XCTAssertEqualObjects(duplex.endpointURL.absoluteString, @"wss://api.openai.com/v1/live/sessions");
 	XCTAssertEqual(duplex.outputSampleRate, 24000);
+	// Video reaches GPT-Live over WebRTC alone, through a libwebrtc build the app embeds. Without one the
+	// session is nil and the error says what is missing.
+	NSError *webRTCError = nil;
+	NFKRealtimeSession *sighted = [NFKRealtimeSession webRTCSessionForProvider:NFKRemoteProvider.openAI
+																	  apiStyle:NFKRealtimeAPIStyleOpenAILive
+																		apiKey:@"sk-…" modelName:@"gpt-live-1.2"
+																	   runtime:nil error:&webRTCError];
+	if (sighted == nil) {
+		XCTAssertEqual(webRTCError.code, kNFKError_InferenceUnsupported);
+	}
 	NFKRealtimeSession *partner = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini
 																apiStyle:NFKRealtimeAPIStyleGeminiLiveInteractions
 																  apiKey:@"AIza…" modelName:@"gemini-live-duplex-1"];

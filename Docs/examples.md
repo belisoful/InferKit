@@ -5197,6 +5197,18 @@ duplex.extraConfiguration = @{ @"speech_eagerness": @"low" };
  delegationIdentifier:nil];
 [duplex finishInput];                      // session.close
 
+// Video reaches GPT-Live over WebRTC alone, through a libwebrtc build the app embeds
+// (WebRTC.framework or LiveKitWebRTC.framework). Without one the session is nil and the error says
+// what is missing.
+NFKRealtimeSession *sighted = [NFKRealtimeSession webRTCSessionForProvider:NFKRemoteProvider.openAI
+                                                                  apiStyle:NFKRealtimeAPIStyleOpenAILive
+                                                                    apiKey:key modelName:@"gpt-live-1.2"
+                                                                   runtime:nil error:&error];
+sighted.audioHandler = ^(NSData *pcm) { /* 10 ms at a time, silence included */ };
+[sighted connect];                         // posts the offer; failures reach errorHandler and closeHandler
+[sighted appendAudio:microphonePCM];       // goes out at the pace of real time
+[sighted appendVideoFrame:cameraJPEG mimeType:@"image/jpeg"];   // or appendVideoPixelBuffer: at camera rate
+
 NFKRealtimeSession *partner = [NFKRealtimeSession sessionForProvider:NFKRemoteProvider.googleGemini
                                                             apiStyle:NFKRealtimeAPIStyleGeminiLiveInteractions
                                                               apiKey:key modelName:@"gemini-live-duplex-1"];

@@ -103,6 +103,7 @@ prefers ``NFKInferenceJob`` for anything interactive. See <doc:TheInferenceContr
 - ``NFKRealtimeSession``
 - ``NFKRealtimeSocket``
 - ``NFKRealtimeWebSocket``
+- ``NFKWebRTCRuntime``
 - ``NFKRemoteFileStore``
 - ``NFKRemoteFile``
 - ``NFKRemoteRetrievalStore``

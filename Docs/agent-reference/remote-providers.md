@@ -1191,6 +1191,35 @@ nothing, and audio streams the whole session. The wire contracts and what is unc
   and `error`; `response.event` is unwrapped, its `response.output_item.done` function call goes to
   `toolCallHandler` and its `response.output_text.delta` to `NFKRealtimeTextKindResponse`. No event
   ends a turn, so `turnHandler` does not run.
+- GPT-Live over WebRTC (2026-12-24, `webRTCSessionForProvider:apiStyle:apiKey:modelName:runtime:error:`).
+  No libwebrtc is linked. Tested against a stand-in library in `NFKWebRTCSessionTests`; no real
+  build and no live session has run.
+  - The service's contract (voice-webrtc and live-conversations, read 2026-12-24): `POST
+    https://api.openai.com/v1/live/sessions {session, transport: {type: webrtc, sdp}}` answers 201
+    `{session: {id}, transport: {type, sdp}}`. `session` is the WebSocket's with `audio.format`
+    omitted. Events travel on a data channel labelled `oai-events`, made before the offer, and
+    `session.start` is not sent on it. Audio travels on tracks, so `session.input_audio.append` and
+    `session.output_audio.delta` are not used. A send-only H.264 video transceiver goes in the first
+    offer, because the service does not renegotiate. The client gathers its candidates before posting,
+    and closes the peer connection after `session.closed`. The page states no Authorization header for
+    this call; the session sends Bearer, as `/v1/live/connections` documents. It documents no ephemeral
+    key for GPT-Live.
+  - `NFKWebRTCRuntime` finds the build by class name: prefix `RTC` (upstream, stasel/WebRTC), then
+    `LKRTC` (LiveKit), among the loaded classes and then in `WebRTC.framework` or
+    `LiveKitWebRTC.framework` inside the app. `requirements` lists each class and selector the
+    connection calls; a new call adds its selector there, or a build without it crashes where it should
+    be refused.
+  - `NFKWebRTCInterface.h` types the calls through protocols of InferKit's own, written from the
+    selectors and enumeration values in upstream's headers. The compiler cannot hold them to the real
+    library, so a changed argument type upstream shows only at run time.
+  - `NFKWebRTCAudioDevice` answers `RTCAudioDevice`'s selectors in place of a microphone and speaker: a
+    thread moves 10 ms of 16-bit mono each way at real time. It records silence until
+    `session.started`, so audio appended earlier is held as on the WebSocket. `finishInput` waits for
+    the queue to empty before `session.close`. Upstream's factory takes the `audioDevice` argument on
+    macOS as on iOS by its source, but the macOS framework does not publish the header, and upstream
+    tests the path on iOS alone.
+  - The audio source turns off libwebrtc's echo cancellation, gain control, noise suppression, and
+    high-pass filter through the `goog…` constraints, so the caller's samples go out as given.
 - Gemini Live Interactions (`NFKRealtimeAPIStyleGeminiLiveInteractions`, `gemini` preset, fixed
   `wss://generativelanguage.googleapis.com/v1beta/interactions/live`, `x-goog-api-key`; an
   `auth_tokens/…` key goes as `?auth_token=` and needs `interactionIdentifier`). With no
