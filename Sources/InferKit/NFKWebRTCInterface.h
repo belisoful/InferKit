@@ -132,6 +132,8 @@ typedef OSStatus (^NFKRTCDeliverRecordedData)(UInt32 *flags, const AudioTimeStam
 @protocol NFKRTCAudioDeviceDelegate <NSObject>
 @property (nonatomic, readonly) NFKRTCDeliverRecordedData deliverRecordedData;
 @property (nonatomic, readonly) NFKRTCGetPlayoutData getPlayoutData;
+- (void)notifyAudioInputInterrupted;
+- (void)notifyAudioOutputInterrupted;
 @end
 
 @interface NFKWebRTCRuntime ()

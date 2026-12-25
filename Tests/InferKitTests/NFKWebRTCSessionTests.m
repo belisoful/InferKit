@@ -258,6 +258,8 @@ typedef OSStatus (^NFKStandInRecord)(UInt32 *, const AudioTimeStamp *, NSInteger
 @property (nonatomic, strong) NFKStandInRTCPeerConnection *peer;
 /*! What the session recorded, once audio is moving. */
 @property (nonatomic, strong) NSMutableData *recorded;
+/*! Interruptions the device announced, one per direction each time its thread starts. */
+@property (atomic, assign) NSUInteger interruptions;
 /*! The sample value played to the session. */
 @property (atomic, assign) int16_t playedSample;
 @property (nonatomic, readonly, copy) NFKStandInRecord deliverRecordedData;
@@ -405,6 +407,8 @@ static BOOL NFKStandInRefusesAnswer = NO;
 	self.peer = peer;
 	return peer;
 }
+- (void)notifyAudioInputInterrupted { self.interruptions += 1; }
+- (void)notifyAudioOutputInterrupted { self.interruptions += 1; }
 - (void)startAudio
 {
 	[self.audioDevice initializeWithDelegate:self];
@@ -752,6 +756,7 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 	[self makeSession];
 	[self connectAndWaitForTheAnswer];
 	[self.library startAudio];
+	XCTAssertEqual(self.library.interruptions, 2u);
 	[self.library stopAudio];
 	NSUInteger stopped = self.library.recordedSoFar.length;
 	usleep(30000);
@@ -763,6 +768,7 @@ static NSString * const NFKLivePath = @"/v1/live/sessions";
 	self.session.audioHandler = ^(NSData *pcm) { [heard fulfill]; };
 	[self.library startAudio];
 	[self waitForExpectations:@[ heard ] timeout:10];
+	XCTAssertEqual(self.library.interruptions, 4u);
 }
 
 - (void)testTheNewestFrameWaitsForTheStartAndLaterOnesGoOutAsTheyCome

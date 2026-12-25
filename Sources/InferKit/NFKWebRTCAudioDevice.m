@@ -107,12 +107,16 @@ static const uint64_t NFKWebRTCLongestLagNanoseconds = 200 * NSEC_PER_MSEC;
 
 #pragma mark Exchange
 
+// The library binds each direction to the thread that first exchanges samples, and takes another thread
+// only after an interruption is announced. The library's own thread runs this.
 - (void)startThreadIfNeeded
 {
 	if (self.threadRuns) {
 		return;
 	}
 	self.threadRuns = YES;
+	[self.delegate notifyAudioInputInterrupted];
+	[self.delegate notifyAudioOutputInterrupted];
 	NSThread *thread = [[NSThread alloc] initWithBlock:^{
 		[self run];
 	}];
