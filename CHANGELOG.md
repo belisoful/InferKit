@@ -580,6 +580,9 @@ Runtime:
   only the synchronous run of a registry-built backend reported it.
 - A weights load without MLX's Metal library throws `NFKMLXError.metalLibraryNotFound`, which names the
   bundle to add. MLX ended the process at the first evaluation.
+- `NFKMLXGPU`'s memory calls answer without MLX's Metal library: the readings and the limits are 0, and
+  `setCacheLimit`, `setMemoryLimit`, `clearCache`, `synchronize` and `resetPeakMemory` return. MLX ended the
+  process at each.
 - `NFKMLXWeights.apply` throws `weightsMismatch` for a tensor under a part the model was built without, or at
   a nesting the model does not have. `Module.update(parameters:)` ended the process there.
 - `NFKMLXGenerationBackend` and `NFKMLXReloadableBackend` run their jobs on dispatch queues. On Swift's

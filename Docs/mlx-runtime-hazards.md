@@ -461,6 +461,14 @@ The first stream request initializes the scheduler, which constructs the Metal d
 with the library absent and runs fine with it present. This is why MLX array evaluation aborts under
 a plain `swift test` and works under `xcodebuild`.
 
+`NFKMLXGPU.metalLibraryURL` reports the library MLX will load, or nil. Without one:
+
+- A weights load → throws `NFKMLXError.metalLibraryNotFound`.
+- `NFKMLXGPU`'s memory readings and limits → 0.
+- `NFKMLXGPU`'s `setCacheLimit`, `setMemoryLimit`, `clearCache`, `synchronize` and `resetPeakMemory` → return
+  without calling MLX.
+- Building a network or evaluating an array → MLX ends the process.
+
 ### A scoped device selection is task-local and does not cross a dispatch
 
 `withDefaultDevice(_:_:)` is inherited by a synchronous call on the calling thread, and **not** by a

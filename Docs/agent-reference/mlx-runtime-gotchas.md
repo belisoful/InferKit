@@ -16,6 +16,14 @@ Hazards measured in this package against mlx-swift; the public catalogue is `Doc
   `xcodebuild test -scheme InferKitMLX -destination 'platform=macOS' -skipPackagePluginValidation`
   (the `-skip…` flag gets past the unrelated `CudaBuild` plugin's validation). The matting round-trip
   tests auto-detect this: they skip when the test bundle is under `.build` and run under xcodebuild.
+- A run without the library (`swift test` with the library files hidden) exits 0 with the MLX tests
+  skipped. Three things end such a run, measured 2026-12-25 on e60451d2 (226 tests):
+  - A test that builds a network, seeds `MLXRandom`, or reads a record before it asks for the library →
+    the skip is the test's first statement.
+  - A stored property of a test class that builds an `MLXArray` → XCTest creates an object for every
+    test method when it lists them, so the property runs before any skip. Declare it `lazy var`.
+  - A memory call in `tearDown` → `NFKMLXGPU`'s memory calls return without the library
+    (`NFKMLXGPU.withMetalLibrary`); a direct `MLX.Memory` call does not.
 - Two Metal libraries built from the same mlx-swift sources compute different numbers. Xcode 27's
   SwiftPM compiles mlx-swift's kernels as a package resource with Xcode's Metal defaults, which
   include fast math: its build description's `CompileMetalFile` commands pass

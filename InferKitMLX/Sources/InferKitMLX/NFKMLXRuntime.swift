@@ -71,8 +71,39 @@ public final class NFKMLXHalfPrecision: NSObject {
 /// Objective-C access to MLX GPU memory management: the cache and soft-memory limits, cache clearing, and
 /// live memory statistics. A production app running large models uses these to cap memory and avoid
 /// out-of-memory, and to observe usage. All values are in bytes.
+///
+/// @discussion MLX ends the process at its first memory call when it has no Metal library, and holds no
+/// memory then. Where ``metalLibraryURL`` is nil:
+/// - ``activeMemory``, ``cacheMemory``, ``peakMemory``, ``reclaimableMemory``, ``cacheLimit`` and
+///   ``memoryLimit`` → 0.
+/// - ``setCacheLimit(_:)``, ``setMemoryLimit(_:)``, ``clearCache()``, ``synchronize()`` and
+///   ``resetPeakMemory()`` → return without calling MLX.
 @objc(NFKMLXGPU)
 public final class NFKMLXGPU: NSObject {
+
+    private static let libraryLock = NSLock()
+    private static var libraryWasFound = false
+
+    /// Whether MLX has a Metal library to load.
+    ///
+    /// @discussion A found library is remembered, so a later read costs one lock. A miss is looked up
+    /// again at the next read, because a bundle that carries the library can load later.
+    static var hasMetalLibrary: Bool {
+        if libraryLock.withLock({ libraryWasFound }) {
+            return true
+        }
+        guard metalLibraryURL != nil else {
+            return false
+        }
+        libraryLock.withLock { libraryWasFound = true }
+        return true
+    }
+
+    /// `body`'s answer where MLX has a Metal library, and `fallback` where it has none.
+    static func withMetalLibrary<T>(found: Bool = NFKMLXGPU.hasMetalLibrary, otherwise fallback: T,
+                                    _ body: () -> T) -> T {
+        found ? body() : fallback
+    }
 
     /// The Metal library MLX loads at its first evaluation, or nil when none is where the loader looks.
     ///
@@ -125,33 +156,33 @@ public final class NFKMLXGPU: NSObject {
     }
 
     /// Bytes currently allocated to live arrays.
-    @objc public static var activeMemory: Int { MLX.Memory.activeMemory }
+    @objc public static var activeMemory: Int { withMetalLibrary(otherwise: 0) { MLX.Memory.activeMemory } }
 
     /// Bytes held in the reusable buffer cache (not yet returned to the system).
-    @objc public static var cacheMemory: Int { MLX.Memory.cacheMemory }
+    @objc public static var cacheMemory: Int { withMetalLibrary(otherwise: 0) { MLX.Memory.cacheMemory } }
 
     /// The high-water mark of active memory since the last ``resetPeakMemory()``.
-    @objc public static var peakMemory: Int { MLX.Memory.peakMemory }
+    @objc public static var peakMemory: Int { withMetalLibrary(otherwise: 0) { MLX.Memory.peakMemory } }
 
     /// The current buffer-cache size limit.
-    @objc public static var cacheLimit: Int { MLX.Memory.cacheLimit }
+    @objc public static var cacheLimit: Int { withMetalLibrary(otherwise: 0) { MLX.Memory.cacheLimit } }
 
     /// The current soft memory limit.
-    @objc public static var memoryLimit: Int { MLX.Memory.memoryLimit }
+    @objc public static var memoryLimit: Int { withMetalLibrary(otherwise: 0) { MLX.Memory.memoryLimit } }
 
     /// Sets the buffer-cache size limit in bytes (0 disables caching).
     @objc public static func setCacheLimit(_ bytes: Int) {
-        MLX.Memory.cacheLimit = bytes
+        withMetalLibrary(otherwise: ()) { MLX.Memory.cacheLimit = bytes }
     }
 
     /// Sets the soft memory limit in bytes; allocations beyond it try to free cache first.
     @objc public static func setMemoryLimit(_ bytes: Int) {
-        MLX.Memory.memoryLimit = bytes
+        withMetalLibrary(otherwise: ()) { MLX.Memory.memoryLimit = bytes }
     }
 
     /// Returns the buffer cache to the system.
     @objc public static func clearCache() {
-        MLX.Memory.clearCache()
+        withMetalLibrary(otherwise: ()) { MLX.Memory.clearCache() }
     }
 
     /// Waits for work already sent to the GPU to finish.
@@ -164,14 +195,14 @@ public final class NFKMLXGPU: NSObject {
     ///
     /// - Since: 0.3.1
     @objc public static func synchronize() {
-        MLX.Stream.gpu.synchronize()
+        withMetalLibrary(otherwise: ()) { MLX.Stream.gpu.synchronize() }
     }
 
     /// Resets ``peakMemory`` to the current active memory.
     @objc public static func resetPeakMemory() {
         // The one `MLX.GPU` member this file still uses: the memory getters and limits all moved to
         // `MLX.Memory`, but it has no reset, and this call carries no deprecation attribute.
-        MLX.GPU.resetPeakMemory()
+        withMetalLibrary(otherwise: ()) { MLX.GPU.resetPeakMemory() }
     }
 
     // MARK: What the machine has
@@ -197,7 +228,7 @@ public final class NFKMLXGPU: NSObject {
     ///
     /// @discussion A caller deciding whether to unload a model asks this first: cache is reclaimable,
     /// active memory is not, and the two are worth distinguishing before evicting anything.
-    @objc public static var reclaimableMemory: Int { MLX.Memory.cacheMemory }
+    @objc public static var reclaimableMemory: Int { cacheMemory }
 
     /// How much of ``recommendedWorkingSetSize`` is already spoken for, in `0...1`, or a negative
     /// value when Metal reports no recommendation.

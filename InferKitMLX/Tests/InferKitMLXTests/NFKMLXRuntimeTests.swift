@@ -3,8 +3,8 @@
 //  InferKitMLXTests
 //
 //  The Objective-C-facing MLX runtime wrappers: reproducible seeding, GPU memory management, and
-//  the compute-device selection. These evaluate MLX, so they skip without a Metal library for MLX
-//  (see Tools/mlx-metallib.sh).
+//  the compute-device selection. The tests that evaluate MLX skip without a Metal library for MLX
+//  (see Tools/mlx-metallib.sh). The memory calls answer without one, and one test runs only there.
 //
 
 import XCTest
@@ -17,6 +17,49 @@ final class NFKMLXRuntimeTests: XCTestCase {
     private func requireMLXRuntime() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
                       "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+    }
+
+    func testAMemoryCallAnswersItsFallbackWhereThereIsNoLibrary() {
+        var ran = 0
+        let without: Int = NFKMLXGPU.withMetalLibrary(found: false, otherwise: -1) {
+            ran += 1
+            return 7
+        }
+        XCTAssertEqual(without, -1)
+        XCTAssertEqual(ran, 0, "MLX is not called without the library")
+        let with: Int = NFKMLXGPU.withMetalLibrary(found: true, otherwise: -1) {
+            ran += 1
+            return 7
+        }
+        XCTAssertEqual(with, 7)
+        XCTAssertEqual(ran, 1)
+    }
+
+    // MLX ends the process at its first memory call without the library, so this runs only where there is
+    // none: reaching its last line is the result.
+    func testTheMemoryCallsReturnWithoutALibrary() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL != nil, "MLX has its Metal library; the run without one reads this")
+        XCTAssertFalse(NFKMLXGPU.hasMetalLibrary)
+        let readings: [Int] = [NFKMLXGPU.activeMemory, NFKMLXGPU.cacheMemory, NFKMLXGPU.peakMemory,
+                               NFKMLXGPU.reclaimableMemory, NFKMLXGPU.cacheLimit, NFKMLXGPU.memoryLimit]
+        XCTAssertEqual(readings, [0, 0, 0, 0, 0, 0])
+        NFKMLXGPU.setCacheLimit(1 << 20)
+        NFKMLXGPU.setMemoryLimit(1 << 30)
+        NFKMLXGPU.clearCache()
+        NFKMLXGPU.synchronize()
+        NFKMLXGPU.resetPeakMemory()
+        NFKMLXGPU.applyStandingLimits()
+        XCTAssertEqual(NFKMLXGPU.cacheLimit, 0, "a limit set without the library is not kept")
+        XCTAssertFalse(NFKMLXGPU.hasMetalLibrary, "a miss is not remembered")
+    }
+
+    func testAFoundLibraryIsRememberedAndTheCallsReachMLX() throws {
+        try requireMLXRuntime()
+        XCTAssertTrue(NFKMLXGPU.hasMetalLibrary)
+        XCTAssertTrue(NFKMLXGPU.hasMetalLibrary)
+        XCTAssertEqual(NFKMLXGPU.cacheLimit, MLX.Memory.cacheLimit)
+        XCTAssertEqual(NFKMLXGPU.memoryLimit, MLX.Memory.memoryLimit)
+        XCTAssertGreaterThan(NFKMLXGPU.memoryLimit, 0)
     }
 
     func testSeedMakesWeightInitializationReproducible() throws {

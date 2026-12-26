@@ -324,7 +324,7 @@ public final class NFKMLXGroundingDINO: NSObject {
                 let corners = [cx - 0.5 * w, cy - 0.5 * h, cx + 0.5 * w, cy + 0.5 * h]
                 results.append((index, Found(query: query, score: scoreValues[query], corners: corners)))
             }
-            Memory.clearCache()
+            NFKMLXGPU.clearCache()
         }
         return results.enumerated().sorted {
             $0.element.found.score != $1.element.found.score
