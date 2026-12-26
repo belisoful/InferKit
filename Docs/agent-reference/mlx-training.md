@@ -309,6 +309,7 @@ transfer, AdaIN) lists nothing for it.
 | V-JEPA 2 probe | `evals/video_classification_frozen`: AdamW over the whole `AttentiveClassifier`, decay on every parameter, no clip; `WarmupCosineLRSchedule` stepped before each update, no warm-up, a cosine to zero (`NFKMLXLearningRateSchedule.warmupCosine`). The configurations sweep twenty heads (rates 5e-3, 3e-3, 1e-3, 3e-4, 1e-4 by decays 0.01, 0.1, 0.4, 0.8); the default is the first | the sweep itself (the recipe trains one head; `learningRate:` and `weightDecay:` pick another). The bfloat16 autocast is `precision: .bfloat16`, off by default |
 | Wav2Vec2 / HuBERT CTC | transformers `run_speech_recognition_ctc.py` (the copy beside `facebook/wav2vec2-xls-r-2b`): the Trainer's AdamW at 5e-5, no decay, clip 1.0, a linear decay with no warm-up; every dropout and layer drop 0, `mask_time_prob` 0.05, the feature encoder frozen, `ctc_loss` reduced by mean | bitsandbytes' 8-bit optimizer states (`Adam8bit`), a CUDA memory saving over the same Adam update; the per-device batch of padded utterances |
 | W2V-BERT CTC | Hugging Face's W2V-BERT recipe: `Wav2Vec2BertForCTC` with `add_adapter`, every parameter trained by the Trainer's AdamW at 5e-5, no decay, clip 1.0, a 500-step linear warm-up then a linear decay (`linearWithWarmup`); every dropout named in the recipe, layer drop, and `mask_time_prob` 0 | `conformer_conv_dropout` and `final_dropout` (the release's 0.1) are off by default: `NFKMLXWav2Vec2BertNet.dropout`, set from `NFKMLXWav2Vec2BertDropout(configurationURL:)`, applies them; fp16 is `precision: .float16`, and the 32-utterance update `accumulationSteps: NFKMLXWav2Vec2Bert.referenceAccumulationSteps`, both off by default |
+| Chronos-Bolt | AutoGluon 077daa6 `timeseries/models/chronos`, over transformers' `Trainer`: AdamW 1e-5 with no decay, a linear decay to zero, clip 1; 1,000 steps of 32 windows | dropout 0.1 is off by default on a network you build (`NFKMLXChronosNet.dropout`) and on in the run from a weights file (`NFKMLXChronosFineTuneOptions.dropout`); the run length and the batch are the caller's |
 | TimesFM 2.5 LoRA | google-research/timesfm `finetune_lora.py`: PEFT LoRA rank 4, alpha 8 on every linear layer; AdamW 1e-4, decay 0.01; `CosineAnnealingLR` over the run; clip 1.0; batches of 32 windows | none: the bfloat16 load (`precision: .bfloat16`), and LoRA dropout 0.05 (`loraDropout:`) are each off by default. The 32-window batch is what `windows` returns each step (`NFKMLXTimesFM.referenceWindowsPerStep`) |
 | open-jev-deberta | `train_encoder.py`: AdamW 3e-5 for the encoder and 1e-3 for the head, decay 0.01, clip 1; a linear warm-up over the first 6% of the run, then a linear decay to zero (`NFKMLXLearningRateSchedule.openJevDeBERTa(steps:)`) | the encoder's dropout (0.1) is off by default: `net.backbone.dropout`, set from `NFKMLXDeBERTaV2Dropout(configURL:)`, applies it; the batch of 16 (`--batch`, `NFKMLXOpenJevDeBERTa.referenceBatchSize`), where `batchSize` defaults to 1 |
 | Open-Jev | `jev/train.py`: AdamW for the adapter and the head (5e-5 and 1e-4 for 2B and 9B, 2e-5 and 5e-5 for 27B, from each release's `provenance.json`), decay 0.01, clip 1, a constant rate, gradient accumulation 4 (`batchSize`) | — |
@@ -348,8 +349,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 90 |
-| `trainable`, no recipe yet | 36 |
+| `ships` | 91 |
+| `trainable`, no recipe yet | 35 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

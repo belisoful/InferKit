@@ -619,9 +619,20 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   chronos`, the llmvenv oracle with `chronos-forecasting`), seam by seam on the first numeric run: input
   embeddings 1.0000001; the encoder, the one-token decoder, the quantile head, and the un-scaled forecast
   all 1.0; every quantile row matches. `NFKMLXChronosConfiguration` carries the base geometry (768-wide,
-  12 + 12 layers, 16-sample patches, 64-step horizon). Customization (a pinball-loss regression fine-tune
-  on a consumer's own series) is implementable on this small model and is NOT yet shipped; it is the
-  remaining half per the customization-is-part-of-parity rule, named here rather than claimed done.
+  12 + 12 layers, 16-sample patches, 64-step horizon). `NFKMLXChronosTraining.swift` fine-tunes it: the loss of the
+  reference's own model class (`run_reference.py chronos_loss`, llmvenv with `chronos-forecasting` 2.3.2, whose loss is
+  21338bb's, `--checkpoint` the release's directory, `IK_PARITY_CHRONOS_LOSS`, float64) under the settings of AutoGluon's
+  trainer (`timeseries/models/chronos` at 077daa6). The loss is twice the pinball loss of the normalized forecast, a mean over
+  the nine levels, a sum over the steps the target reaches, and a mean over the series. The comments beside it name the first
+  two axes the other way round (`chronos_bolt.py`: `mean(dim=-2)` runs over `[batch, levels, steps]`). The target takes the
+  context's mean and deviation. AutoGluon hands transformers' `Trainer` AdamW at 1e-5, a linear decay, 1,000 steps, and
+  batches of 32, and the `Trainer`'s defaults supply no weight decay and a gradient norm of 1. The release trains at T5's
+  dropout of 0.1, which `NFKMLXChronosNet.dropout` carries and leaves off by default. AutoGluon can also replace the quantile
+  levels before a run (`update_output_quantiles`), which the recipe does not.
+  Measured on the released weights: the loss 9.258974 against 9.258974; the recorded gradients at cosine 0.999999999996 or
+  better, and every parameter's gradient norm within 1e-6; two updates move the six recorded parameters at cosine 0.99999
+  or better. Twenty steps on the test's series take the median forecast's mean absolute error from 8.01 to 4.77
+  and peak at 4,368 MiB.
 - `NFKMLXTimesFM` (`@objc`) / `NFKMLXTimesFMNet` — **TimesFM 2.5** (`google/timesfm-2.5-200m-pytorch`,
   Google, Apache-2.0), a second time-series forecaster, a standalone object like Chronos-Bolt. A
   decoder-only transformer over 32-step patches: each patch is normalized by the running mean and

@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 90 |
-| `trainable`, no recipe yet | 36 |
+| `ships` | 91 |
+| `trainable`, no recipe yet | 35 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Ninety rows ship a recipe and 36 models are trainable with none written. That is the size of
+Ninety-one rows ship a recipe and 35 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -348,7 +348,7 @@ negatives.
 | `NFKMLXEmbeddingGemma` | ships | probe | public | The same backend adapter over the Dense-projected embedding. The released Dense head stays untouched. |
 | `NFKMLXModernBERTReranker` | ships | full | public | sentence-transformers' `BinaryCrossEntropyLoss` with `training_gooaq_bce.py`'s settings, over the whole network or the head alone (`.head`). |
 | `NFKMLXTimesFM` | ships | LoRA | public | google-research/timesfm's `finetune_lora.py` under transformers' own loss, at measured parity. |
-| `NFKMLXChronos` | trainable | full | public | The entry already names a pinball-loss fine-tune as implementable. Only the objective, the data adapter, and the recipe are missing. |
+| `NFKMLXChronos` | ships | full | public | The release's own quantile loss under AutoGluon's trainer settings, over the whole network or the output head alone (`.head`). |
 
 ## Speech recognition
 

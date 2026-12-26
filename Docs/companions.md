@@ -280,7 +280,8 @@ weights:
   horizon. Not a backend (a numeric series has no core key); `forecast(context:horizon:)` returns one row
   per quantile level (0.1 … 0.9) and `medianForecastForContext:horizon:` the point forecast. At reference
   parity against the `chronos` package's own `ChronosBoltPipeline`, every seam ~1.0 and all nine quantile
-  rows matching.
+  rows matching. `fineTune(_:windows:steps:)` trains it on windows cut from your own series, at measured parity with the
+  release's loss.
 - **`NFKMLXTimesFM`** — TimesFM 2.5 (`google/timesfm-2.5-200m-pytorch`, Google, Apache-2.0), a
   decoder-only forecaster over 32-step patches with running per-patch normalization, a ten-channel
   quantile head, and a 1024-step continuous quantile head; horizons past 128 steps decode
@@ -1268,7 +1269,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety-one models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

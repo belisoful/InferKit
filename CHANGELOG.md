@@ -602,6 +602,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Chronos-Bolt learns your own series
+
+- `NFKMLXChronos.fineTune` trains the forecaster on windows of your series at its authors' objective, twice the pinball loss at
+  each quantile level, with the settings their AutoGluon trainer uses.
+- `NFKMLXChronos.trainingWindow` cuts a window from a series, and `NFKMLXChronos.network(weightsURL:)` builds the network.
+- `NFKMLXChronosNet.dropout` carries the release's dropout. It is off until a caller sets it.
+- `NFKMLXChronos(net:)` is public, so a trained network forecasts without a file between.
+- Objective-C trains through `fineTuneWithWeightsURL:series:options:outputURL:error:`.
+
 #### Teach the reranker what is relevant to you
 
 - `NFKMLXModernBERTReranker.fineTune(pairs:steps:)` trains `gte-reranker-modernbert-base` on labeled query and

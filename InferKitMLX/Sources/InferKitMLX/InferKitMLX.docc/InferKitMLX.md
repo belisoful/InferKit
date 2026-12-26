@@ -293,6 +293,9 @@ The figures have three limits:
 - ``NFKMLXQwen3VLReranker``
 - ``NFKMLXChronos``
 - ``NFKMLXChronosNet``
+- ``NFKMLXChronosObjective``
+- ``NFKMLXChronosTrainable``
+- ``NFKMLXChronosFineTuneOptions``
 - ``NFKMLXTimesFM``
 - ``NFKMLXTimesFMForecast``
 - ``NFKMLXTimesFMForecastOptions``

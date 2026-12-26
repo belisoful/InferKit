@@ -1234,6 +1234,21 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertNoThrow(try NFKMLXRIFEv4.backend(weightsURL: tuned))
     }
 
+    // Docs/examples.md: Adapting Chronos-Bolt to your own series
+    func testExampleAdaptingChronosBoltToYourOwnSeries() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // A real run loads the release; a tiny network of the same shape, which forecasts 8 values, stands in.
+        let net = NFKMLXChronosNet(.tiny)
+        net.dropout = NFKMLXSeq2SeqDropout(dropout: 0.1, attentionDropout: 0.1, activationDropout: 0.1)
+        let series = (0 ..< 120).map { Float($0 % 12) }
+        let history = try NFKMLXChronos.fineTune(net, windows: { step in
+            [try NFKMLXChronos.trainingWindow(series, horizon: 8, seed: UInt64(step))]
+        }, steps: 2)
+        XCTAssertEqual(history.count, 2)
+        XCTAssertEqual(NFKMLXChronos(net: net).forecast(context: series, horizon: 8)[0].count, 8)
+    }
+
     // Docs/examples.md: Fine-tuning Zero-DCE++
     func testExampleFineTuningZeroDCEPlus() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

@@ -969,6 +969,22 @@
 	[NSFileManager.defaultManager removeItemAtURL:release error:NULL];
 }
 
+// Docs/examples.md: Adapting Chronos-Bolt to your own series. The settings and the entry; a run reads a release, which the
+// Swift tests cover.
+- (void)testChronosFineTuneReachesObjectiveC
+{
+	NFKMLXChronosFineTuneOptions *options = [[NFKMLXChronosFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize, 32);
+	XCTAssertEqual(options.horizon, 64);
+	XCTAssertEqual(options.trainable, NFKMLXChronosTrainableEverything);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/chronos.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXChronos fineTuneWithWeightsURL:absent series:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Text embeddings from Objective-C. The directory factory builds Qwen3-Embedding
 // from a release; a tiny release written on the fly runs the whole path with no download. The prompt
 // embeds to one L2-normalized vector under NFKOutputEmbedding, and outputDimensions truncates it.

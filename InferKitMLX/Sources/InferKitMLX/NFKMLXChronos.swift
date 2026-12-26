@@ -59,8 +59,10 @@ final class NFKChronosAttention: Module {
     @ModuleInfo(key: "o") var o: Linear
     @ModuleInfo(key: "relative_attention_bias") var relativeAttentionBias: Embedding?
     let heads: Int, keyDim: Int, buckets: Int, maxDistance: Int, bidirectional: Bool
+    let rates: NFKDropoutRates
 
-    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool, bidirectional: Bool) {
+    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool, bidirectional: Bool, rates: NFKDropoutRates) {
+        self.rates = rates
         heads = c.heads; keyDim = c.keyDim; buckets = c.relativeBuckets
         maxDistance = c.relativeMaxDistance; self.bidirectional = bidirectional
         let inner = c.heads * c.keyDim
@@ -78,7 +80,8 @@ final class NFKChronosAttention: Module {
         let (b, tq, tk) = (queries.dim(0), queries.dim(1), keys.dim(1))
         func heads4(_ t: MLXArray, _ len: Int) -> MLXArray { t.reshaped([b, len, heads, keyDim]).transposed(0, 2, 1, 3) }
         let qh = heads4(q(queries), tq), kh = heads4(k(keys), tk), vh = heads4(v(keys), tk)
-        let attended = MLXFast.scaledDotProductAttention(queries: qh, keys: kh, values: vh, scale: 1, mask: mask)
+        let attended = NFKDropout.attention(queries: qh, keys: kh, values: vh, scale: 1, mask: mask,
+                                            rate: rates.values.attentionDropout, active: training)
         return o(attended.transposed(0, 2, 1, 3).reshaped([b, tq, heads * keyDim]))
     }
 
@@ -118,24 +121,30 @@ final class NFKChronosAttention: Module {
 final class NFKChronosFeedForward: Module {
     @ModuleInfo(key: "wi") var wi: Linear
     @ModuleInfo(key: "wo") var wo: Linear
-    init(_ c: NFKMLXChronosConfiguration) {
+    let rates: NFKDropoutRates
+    init(_ c: NFKMLXChronosConfiguration, rates: NFKDropoutRates) {
+        self.rates = rates
         _wi.wrappedValue = NFKTrainingLinear(c.dModel, c.dFF, bias: false)
         _wo.wrappedValue = NFKTrainingLinear(c.dFF, c.dModel, bias: false)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { wo(relu(wi(x))) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        wo(NFKDropout.apply(relu(wi(x)), rate: rates.values.activationDropout, active: training))
+    }
 }
 
 /// `layer.0` of an encoder block or the decoder's self-attention sublayer.
 final class NFKChronosSelfAttnSublayer: Module {
     @ModuleInfo(key: "SelfAttention") var attention: NFKChronosAttention
     @ModuleInfo(key: "layer_norm") var layerNorm: NFKChronosLayerNorm
-    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool, bidirectional: Bool) {
-        _attention.wrappedValue = NFKChronosAttention(c, hasBias: hasBias, bidirectional: bidirectional)
+    let rates: NFKDropoutRates
+    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool, bidirectional: Bool, rates: NFKDropoutRates) {
+        self.rates = rates
+        _attention.wrappedValue = NFKChronosAttention(c, hasBias: hasBias, bidirectional: bidirectional, rates: rates)
         _layerNorm.wrappedValue = NFKChronosLayerNorm(c.dModel, eps: c.layerNormEps)
     }
     func callAsFunction(_ x: MLXArray, bias: MLXArray) -> MLXArray {
         let n = layerNorm(x)
-        return x + attention(n, keys: n, mask: bias)
+        return x + NFKDropout.apply(attention(n, keys: n, mask: bias), rate: rates.values.dropout, active: training)
     }
 }
 
@@ -143,12 +152,14 @@ final class NFKChronosSelfAttnSublayer: Module {
 final class NFKChronosCrossAttnSublayer: Module {
     @ModuleInfo(key: "EncDecAttention") var attention: NFKChronosAttention
     @ModuleInfo(key: "layer_norm") var layerNorm: NFKChronosLayerNorm
-    init(_ c: NFKMLXChronosConfiguration) {
-        _attention.wrappedValue = NFKChronosAttention(c, hasBias: false, bidirectional: false)
+    let rates: NFKDropoutRates
+    init(_ c: NFKMLXChronosConfiguration, rates: NFKDropoutRates) {
+        self.rates = rates
+        _attention.wrappedValue = NFKChronosAttention(c, hasBias: false, bidirectional: false, rates: rates)
         _layerNorm.wrappedValue = NFKChronosLayerNorm(c.dModel, eps: c.layerNormEps)
     }
     func callAsFunction(_ x: MLXArray, encoder: MLXArray, mask: MLXArray) -> MLXArray {
-        x + attention(layerNorm(x), keys: encoder, mask: mask)
+        x + NFKDropout.apply(attention(layerNorm(x), keys: encoder, mask: mask), rate: rates.values.dropout, active: training)
     }
 }
 
@@ -156,18 +167,23 @@ final class NFKChronosCrossAttnSublayer: Module {
 final class NFKChronosFFSublayer: Module {
     @ModuleInfo(key: "DenseReluDense") var ff: NFKChronosFeedForward
     @ModuleInfo(key: "layer_norm") var layerNorm: NFKChronosLayerNorm
-    init(_ c: NFKMLXChronosConfiguration) {
-        _ff.wrappedValue = NFKChronosFeedForward(c)
+    let rates: NFKDropoutRates
+    init(_ c: NFKMLXChronosConfiguration, rates: NFKDropoutRates) {
+        self.rates = rates
+        _ff.wrappedValue = NFKChronosFeedForward(c, rates: rates)
         _layerNorm.wrappedValue = NFKChronosLayerNorm(c.dModel, eps: c.layerNormEps)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { x + ff(layerNorm(x)) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        x + NFKDropout.apply(ff(layerNorm(x)), rate: rates.values.dropout, active: training)
+    }
 }
 
 /// An encoder block: `layer = [self-attention, feed-forward]`.
 final class NFKChronosEncoderBlock: Module {
     @ModuleInfo(key: "layer") var layer: [Module]
-    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool) {
-        _layer.wrappedValue = [NFKChronosSelfAttnSublayer(c, hasBias: hasBias, bidirectional: true), NFKChronosFFSublayer(c)]
+    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool, rates: NFKDropoutRates) {
+        _layer.wrappedValue = [NFKChronosSelfAttnSublayer(c, hasBias: hasBias, bidirectional: true, rates: rates),
+                               NFKChronosFFSublayer(c, rates: rates)]
     }
     var selfAttn: NFKChronosSelfAttnSublayer { layer[0] as! NFKChronosSelfAttnSublayer }
     func callAsFunction(_ x: MLXArray, bias: MLXArray) -> MLXArray {
@@ -180,9 +196,9 @@ final class NFKChronosEncoderBlock: Module {
 /// A decoder block: `layer = [self-attention, cross-attention, feed-forward]`.
 final class NFKChronosDecoderBlock: Module {
     @ModuleInfo(key: "layer") var layer: [Module]
-    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool) {
-        _layer.wrappedValue = [NFKChronosSelfAttnSublayer(c, hasBias: hasBias, bidirectional: false),
-                               NFKChronosCrossAttnSublayer(c), NFKChronosFFSublayer(c)]
+    init(_ c: NFKMLXChronosConfiguration, hasBias: Bool, rates: NFKDropoutRates) {
+        _layer.wrappedValue = [NFKChronosSelfAttnSublayer(c, hasBias: hasBias, bidirectional: false, rates: rates),
+                               NFKChronosCrossAttnSublayer(c, rates: rates), NFKChronosFFSublayer(c, rates: rates)]
     }
     var selfAttn: NFKChronosSelfAttnSublayer { layer[0] as! NFKChronosSelfAttnSublayer }
     func callAsFunction(_ x: MLXArray, bias: MLXArray, encoder: MLXArray, encoderMask: MLXArray) -> MLXArray {
@@ -197,17 +213,19 @@ final class NFKChronosDecoderBlock: Module {
 final class NFKChronosEncoder: Module {
     @ModuleInfo(key: "block") var block: [NFKChronosEncoderBlock]
     @ModuleInfo(key: "final_layer_norm") var finalNorm: NFKChronosLayerNorm
-    init(_ c: NFKMLXChronosConfiguration) {
-        _block.wrappedValue = (0 ..< c.encoderLayers).map { NFKChronosEncoderBlock(c, hasBias: $0 == 0) }
+    let rates: NFKDropoutRates
+    init(_ c: NFKMLXChronosConfiguration, rates: NFKDropoutRates) {
+        self.rates = rates
+        _block.wrappedValue = (0 ..< c.encoderLayers).map { NFKChronosEncoderBlock(c, hasBias: $0 == 0, rates: rates) }
         _finalNorm.wrappedValue = NFKChronosLayerNorm(c.dModel, eps: c.layerNormEps)
     }
     /// `embeds [B, S, C]`, `paddingAdditive [B, 1, 1, S]` → `[B, S, C]`.
     func callAsFunction(_ embeds: MLXArray, paddingAdditive: MLXArray) -> MLXArray {
         let s = embeds.dim(1)
         let bias = block[0].selfAttn.attention.computeBias(s, s) + paddingAdditive   // [B, heads, S, S]
-        var h = embeds
+        var h = NFKDropout.apply(embeds, rate: rates.values.dropout, active: training)
         for b in block { h = b(h, bias: bias) }
-        return finalNorm(h)
+        return NFKDropout.apply(finalNorm(h), rate: rates.values.dropout, active: training)
     }
 }
 
@@ -215,17 +233,19 @@ final class NFKChronosEncoder: Module {
 final class NFKChronosDecoder: Module {
     @ModuleInfo(key: "block") var block: [NFKChronosDecoderBlock]
     @ModuleInfo(key: "final_layer_norm") var finalNorm: NFKChronosLayerNorm
-    init(_ c: NFKMLXChronosConfiguration) {
-        _block.wrappedValue = (0 ..< c.decoderLayers).map { NFKChronosDecoderBlock(c, hasBias: $0 == 0) }
+    let rates: NFKDropoutRates
+    init(_ c: NFKMLXChronosConfiguration, rates: NFKDropoutRates) {
+        self.rates = rates
+        _block.wrappedValue = (0 ..< c.decoderLayers).map { NFKChronosDecoderBlock(c, hasBias: $0 == 0, rates: rates) }
         _finalNorm.wrappedValue = NFKChronosLayerNorm(c.dModel, eps: c.layerNormEps)
     }
     /// `decEmbeds [B, 1, C]`, `encoder [B, S, C]`, `encoderMask [B, 1, 1, S]` → `[B, 1, C]`.
     func callAsFunction(_ decEmbeds: MLXArray, encoder: MLXArray, encoderMask: MLXArray) -> MLXArray {
         let tq = decEmbeds.dim(1)
         let bias = block[0].selfAttn.attention.computeBias(tq, tq)    // [1, heads, 1, 1] for one token
-        var h = decEmbeds
+        var h = NFKDropout.apply(decEmbeds, rate: rates.values.dropout, active: training)
         for b in block { h = b(h, bias: bias, encoder: encoder, encoderMask: encoderMask) }
-        return finalNorm(h)
+        return NFKDropout.apply(finalNorm(h), rate: rates.values.dropout, active: training)
     }
 }
 
@@ -234,12 +254,16 @@ final class NFKChronosResidualBlock: Module {
     @ModuleInfo(key: "hidden_layer") var hidden: Linear
     @ModuleInfo(key: "output_layer") var output: Linear
     @ModuleInfo(key: "residual_layer") var residual: Linear
-    init(inDim: Int, hidden: Int, outDim: Int) {
+    let rates: NFKDropoutRates
+    init(inDim: Int, hidden: Int, outDim: Int, rates: NFKDropoutRates) {
+        self.rates = rates
         _hidden.wrappedValue = NFKTrainingLinear(inDim, hidden, bias: true)
         _output.wrappedValue = NFKTrainingLinear(hidden, outDim, bias: true)
         _residual.wrappedValue = NFKTrainingLinear(inDim, outDim, bias: true)
     }
-    func callAsFunction(_ x: MLXArray) -> MLXArray { output(relu(hidden(x))) + residual(x) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        NFKDropout.apply(output(relu(hidden(x))), rate: rates.values.dropout, active: training) + residual(x)
+    }
 }
 
 // MARK: - The model
@@ -253,15 +277,30 @@ public final class NFKMLXChronosNet: Module {
     @ModuleInfo(key: "encoder") var encoder: NFKChronosEncoder
     @ModuleInfo(key: "decoder") var decoder: NFKChronosDecoder
     let config: NFKMLXChronosConfiguration
+    private let rates = NFKDropoutRates()
+
+    /// The dropout the network applies while it trains; none by default. The release trains at 0.1 in every position T5
+    /// drops: `dropout`, `attentionDropout`, and `activationDropout`. It has no layer drop.
+    ///
+    /// Introduced in InferKit 0.4.0.
+    public var dropout: NFKMLXSeq2SeqDropout {
+        get { rates.values }
+        set { rates.values = newValue }
+    }
 
     public init(_ config: NFKMLXChronosConfiguration = .init()) {
         self.config = config
         _shared.wrappedValue = Embedding(embeddingCount: 2, dimensions: config.dModel)   // [decoder_start, reg]
-        _inputPatch.wrappedValue = NFKChronosResidualBlock(inDim: config.inputPatchSize * 2, hidden: config.dFF, outDim: config.dModel)
+        _inputPatch.wrappedValue = NFKChronosResidualBlock(inDim: config.inputPatchSize * 2, hidden: config.dFF, outDim: config.dModel,
+                                                           rates: rates)
         _outputPatch.wrappedValue = NFKChronosResidualBlock(inDim: config.dModel, hidden: config.dFF,
-                                                            outDim: config.quantiles.count * config.predictionLength)
-        _encoder.wrappedValue = NFKChronosEncoder(config)
-        _decoder.wrappedValue = NFKChronosDecoder(config)
+                                                            outDim: config.quantiles.count * config.predictionLength, rates: rates)
+        _encoder.wrappedValue = NFKChronosEncoder(config, rates: rates)
+        _decoder.wrappedValue = NFKChronosDecoder(config, rates: rates)
+        super.init()
+        // A module starts in training mode, which would apply the dropout at inference; the trainer
+        // switches training on for a run and restores this.
+        train(false)
     }
 
     /// The reference's `InstanceNorm`: the mean and standard deviation of each series over its observed
@@ -293,6 +332,13 @@ public final class NFKMLXChronosNet: Module {
     /// missing observation: it is left out of the normalization and masked from the encoder, as the
     /// reference does.
     public func callAsFunction(_ context: MLXArray) -> MLXArray {
+        let (forecast, loc, scale) = normalizedForecast(context)
+        return forecast * scale.expandedDimensions(axis: 2) + loc.expandedDimensions(axis: 2)
+    }
+
+    /// The forecast `[B, quantiles, predictionLength]` in the scale the context is normalized to, with that scale's location
+    /// and deviation, each `[B, 1]`.
+    func normalizedForecast(_ context: MLXArray) -> (forecast: MLXArray, loc: MLXArray, scale: MLXArray) {
         let b = context.dim(0)
         var series = context
         if series.dim(1) > config.contextLength { series = series[0..., (series.dim(1) - config.contextLength)...] }
@@ -330,9 +376,7 @@ public final class NFKMLXChronosNet: Module {
         let decStart = broadcast(shared(MLXArray([Int32(0)])).reshaped([1, 1, config.dModel]), to: [b, 1, config.dModel])
         let decoded = decoder(decStart, encoder: encoded, encoderMask: paddingAdditive)   // [B, 1, dModel]
 
-        // Quantile head, then un-scale.
-        let flat = outputPatch(decoded).reshaped([b, config.quantiles.count, config.predictionLength])
-        return flat * scale.reshaped([b, 1, 1]) + loc.reshaped([b, 1, 1])
+        return (outputPatch(decoded).reshaped([b, config.quantiles.count, config.predictionLength]), loc, scale)
     }
 }
 
@@ -368,7 +412,9 @@ public final class NFKMLXChronos: NSObject {
     private let holder: NFKChronosHolder
     private let config: NFKMLXChronosConfiguration
 
-    init(net: NFKMLXChronosNet) { holder = NFKChronosHolder(net); config = net.config }
+    /// A forecaster over a network, such as one ``fineTune(_:windows:trainable:optimizer:learningRate:steps:clipGradientNorm:accumulationSteps:precision:learningRateSchedule:checkpoint:observer:)``
+    /// has trained.
+    public init(net: NFKMLXChronosNet) { holder = NFKChronosHolder(net); config = net.config }
 
     /// The quantile levels the forecast rows correspond to (0.1 … 0.9).
     @objc public var quantileLevels: [NSNumber] { config.quantiles.map { NSNumber(value: $0) } }

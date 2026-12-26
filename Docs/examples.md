@@ -7003,6 +7003,42 @@ normalization's statistics. Every target in a batch holds the same number of ste
 is the one transformers computes for this model; the optimizer is AdamW at 1e-4 with weight decay 0.01 on
 a cosine to zero.
 
+### Adapting Chronos-Bolt to your own series
+
+Chronos-Bolt trains on windows cut from your series: a context, and up to 64 values that follow it. A NaN marks a missing
+value:
+
+```swift
+let net = try NFKMLXChronos.network(weightsURL: releasedWeights)
+net.dropout = NFKMLXSeq2SeqDropout(dropout: 0.1, attentionDropout: 0.1, activationDropout: 0.1)   // the release's rate
+try NFKMLXChronos.fineTune(net, windows: { step in
+    try (0 ..< 32).map { slot in
+        let seed = UInt64(step * 32 + slot)
+        return try NFKMLXChronos.trainingWindow(mySeries[Int(seed) % mySeries.count], seed: seed)
+    }
+}, steps: 1_000)
+try NFKMLXWeights.save(net, to: tuned)
+let forecaster = try NFKMLXChronos.chronos(weightsURL: tuned)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *chronosWeights; NSURL *tunedChronos; NSArray<NSArray<NSNumber *> *> *mySeries; -->
+```objc
+NFKMLXChronosFineTuneOptions *chronosOptions = [[NFKMLXChronosFineTuneOptions alloc] init];
+chronosOptions.steps = 1000;
+[NFKMLXChronos fineTuneWithWeightsURL:chronosWeights
+                               series:mySeries
+                              options:chronosOptions
+                            outputURL:tunedChronos
+                                error:&error];
+NFKMLXChronos *tunedForecaster = [NFKMLXChronos chronosWithWeightsURL:tunedChronos error:&error];
+```
+
+- The network has 205 million parameters. Training all of them takes about four times the memory of loading it, and
+  `trainable: .head` trains the output block alone.
+- A window needs one value before the cut. Its target may be shorter than 64 values, and then weighs less.
+
 ### Fine-tuning Stable Audio on your own sounds
 
 stable-audio-tools fine-tunes Stable Audio Open with LoRA: rank-8 adapters on every linear layer of the
