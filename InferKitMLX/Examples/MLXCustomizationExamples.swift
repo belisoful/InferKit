@@ -987,6 +987,23 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(try NFKMLXBiSeNet.fineTune(bisenet, examples: examples, steps: 1).count, 1)
     }
 
+    // Docs/examples.md: Teaching the text reranker your own relevance
+    func testExampleTeachingTheTextRerankerYourOwnRelevance() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        // The pairs and the weight they give a relevant document; a run reads a release, which the tests cover.
+        let myJudgments = [(query: "color of the sky", document: "the sky is blue", isRelevant: true),
+                           (query: "color of the sky", document: "bread needs yeast", isRelevant: false),
+                           (query: "color of the sky", document: "paint dries slowly", isRelevant: false)]
+        let pairs = myJudgments.map {
+            NFKMLXModernBERTTrainingPair(query: $0.query, document: $0.document, isRelevant: $0.isRelevant)
+        }
+        XCTAssertEqual(NFKMLXModernBERTObjective(balancing: pairs).positiveWeight, 2)
+        let net = try NFKMLXModernBERTReranker.network(configuration: .tiny, directoryURL: nil)
+        NFKMLXModernBERTReranker.freeze(net, trainable: .head)
+        XCTAssertTrue(net.trainableParameters().flattened().allSatisfy { !$0.0.hasPrefix("model.") })
+    }
+
     // Docs/examples.md: LoRA, for models with no small head to train
     func testExampleLoRAAdaptsMergesAndLeavesAnOrdinaryCheckpoint() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

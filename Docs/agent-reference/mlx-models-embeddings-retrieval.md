@@ -305,6 +305,17 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `tokenizer.json`, so `byteLevelTokenizer(inDirectory:)` extracts its vocabulary and merges into the
   `vocab.json`/`merges.txt` the core reader takes (a temp directory), then wraps the pair in
   `[CLS]`/`[SEP]`; token-for-token agreement with the reference is tested.
+  `fineTune(pairs:steps:)` trains the whole network, or the head alone, at sentence-transformers' `BinaryCrossEntropyLoss`
+  (`run_reference.py modernbert_reranker_loss`, `llm` env, `IK_PARITY_MODERNBERT_RERANKER_LOSS`) with the settings of its
+  `training_gooaq_bce.py` at b202eac: AdamW 2e-5 without decay, norm 1, a tenth of the run to warm up, a linear decay to
+  zero, and `pos_weight` the irrelevant pairs per relevant one. The script reads 64 pairs a step; the default here is 8.
+  A padded batch needs both masks: the encoder takes `attentionMask` and lays it over the sliding window, and the mean
+  pool divides by a pair's own length. A long pair is cut by the tokenizers library's `longest_first`, which gives an odd
+  leftover token to the second side.
+  Measured on a four-layer network with float32 weights: the loss 0.86117196 against 0.86117196, and 2.446593 against
+  2.4465933 at `pos_weight` 5; every parameter's gradient at cosine 0.99999999999985 or better; 100 pair lengths cut as
+  the release's tokenizer cuts them. On the released weights, 20 steps on two pairs that reverse the release's own
+  preference take the loss from 2.42 to 0.011, reverse the ranking, and reload with the same scores.
 - `NFKMLXLaya` (`@objc`) / `NFKMLXLayaNet` / `NFKMLXLayaBackend` (`@objc`) — Laya (`convaiinnovations/laya`,
   Apache-2.0), a **typed-decision model**: the open reproduction of TypeSafe's Jev, released three days
   after it. It answers the same three question types about a state in one bidirectional pass and never

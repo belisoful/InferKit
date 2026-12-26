@@ -315,6 +315,7 @@ transfer, AdaIN) lists nothing for it.
 | Whisper, the translators, TranslateGemma, Granite 4.0-H, Nemotron-H, the dense Qwen, Qwen3.5 hybrid, and Gemma 3 decoders | no script beyond the model's `labels=` loss: transformers' `Trainer` default, AdamW with no decay, clip 1.0 | the rate (1e-4 here, 5e-5 there) is this package's, and so is the constant schedule (the `Trainer` default decays linearly to zero). The release dropouts a `labels=` fine-tune runs (OPUS-MT 0.1, M2M-100 0.1 with attention dropout 0.1 and layer drop 0.05, MADLAD-400 0.1) are off by default: the network's `dropout`, set from `NFKMLXSeq2SeqDropout(releaseDirectoryURL:)`, applies them, the frozen encoder under LoRA included. TranslateGemma, Granite, Nemotron-H, and the dense Qwen, Qwen3.5, and Gemma 3 releases set none; Whisper's release configs are not in the store. The `Trainer`'s batch of 8 (`per_device_train_batch_size`, `NFKMLXFineTune.transformersTrainerBatchSize`); each of these recipes steps on one example unless `accumulationSteps` says otherwise |
 | Qwen3-VL retrieval and the text-embedder adapter | sentence-transformers' trainer default: AdamW with no decay, a bias-corrected Adam, clip 1 | the rate (1e-3 here, 5e-5 there), and the schedule: the trainer's default (`lr_scheduler_type` `linear`) decays to zero, where the recipe holds the rate |
 | CLIP and SigLIP 2 probes (`NFKMLXEmbeddingProbe`) | CLIP's own probe is an L-BFGS logistic regression; AdamW 1e-3 with decay 0.01 is this package's | — |
+| ModernBERT reranker | sentence-transformers b202eac `training_gooaq_bce.py`: AdamW 2e-5 with no decay, clip 1; a warm-up over a tenth of the run, then a linear decay to zero; `pos_weight` the irrelevant pairs per relevant one | the script's batch of 64 (8 here) |
 | Laya | the release publishes no optimizer; a bias-corrected Adam with the global gradient norm clipped at 1, both this package's choice | none for dropout: the decision head's 0.1 (its two `TransformerEncoderLayer`s, `rl_common.py`) is off by default; `NFKMLXLayaNet.headDropout` applies it. The release's bfloat16 autocast (`amp_dtype`) is `precision: .bfloat16`, off by default |
 | DeepLabV3 | torchvision 0.23.0 `references/segmentation/train.py` with the README's `deeplabv3_resnet50` command: SGD 0.02, momentum 0.9, decay 1e-4 on every parameter, the auxiliary head ×10, no clip; `PolynomialLR` at 0.9, no warm-up | the batch of 32 (4 on each of 8 GPUs) with `SyncBatchNorm`, where the recipe takes batches of two or more; every weight training, where the recipe's default `.head` freezes the backbone and leaves out the auxiliary term that only the backbone would feel |
 | BiSeNet V1 | CoinCheung/BiSeNet 6b4b67a `tools/train_amp.py` with `configs/bisenetv1_city.py`: SGD 0.01, momentum 0.9, decay 5e-4 on parameters of more than one dimension, the fusion module and the heads ×10, no clip; `WarmupPolyLrScheduler`, 1,000 exponential warm-up steps from 0.1, then `poly` 0.9 | the fp16 autocast and its gradient scaler, which `precision: .float16` approximates, off by default; batches of 8 on each of 2 GPUs, each ranking its own pixels for the OHEM loss; every weight training, where the recipe's default `.allButBackbone` freezes the ResNet-18 |
@@ -343,12 +344,12 @@ transfer, AdaIN) lists nothing for it.
 carries one row per model entry with its outcome, its level, whether the path is reachable, and the
 reference file that decides it. A session picking up a model reads its row first. A session shipping
 a recipe updates that row along with the model's entry and the parity checklist's listings. The
-counts below are the ledger's, over its 186 rows.
+counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 86 |
-| `trainable`, no recipe yet | 37 |
+| `ships` | 90 |
+| `trainable`, no recipe yet | 36 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

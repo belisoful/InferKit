@@ -199,6 +199,8 @@ final class NFKModernBertModel: Module {
     @ModuleInfo(key: "final_norm") var finalNorm: NFKModernBertNorm
 
     let configuration: NFKMLXModernBertConfiguration
+    /// Holds one block's activations at a time through the backward pass, computing each block again there.
+    var recomputesBlocksInBackward = false
 
     init(_ c: NFKMLXModernBertConfiguration) {
         configuration = c
@@ -208,10 +210,17 @@ final class NFKModernBertModel: Module {
         super.init()
     }
 
-    func callAsFunction(_ tokens: MLXArray) -> MLXArray {
+    /// `tokens` `[batch, length]` → the states `[batch, length, hidden]`. `attentionMask`, `[batch, length]`, is true
+    /// at a sequence's own tokens and hides the padding after them.
+    func callAsFunction(_ tokens: MLXArray, attentionMask: MLXArray? = nil) -> MLXArray {
         let hidden = embeddings(tokens)
-        let localMask = slidingWindowMask(length: tokens.shape[1])
-        return finalNorm(reduce(hidden, localMask: localMask))
+        let window = slidingWindowMask(length: tokens.shape[1])
+        guard let attentionMask else {
+            return finalNorm(reduce(hidden, globalMask: nil, localMask: window))
+        }
+        let visible = MLX.where(attentionMask, MLXArray(Float(0)), MLXArray(Float(-1e9)))
+            .expandedDimensions(axes: [1, 2])
+        return finalNorm(reduce(hidden, globalMask: visible, localMask: window.map { minimum($0, visible) } ?? visible))
     }
 
     /// The state entering the stack and the RAW state each layer produces, for the isolation harness.
@@ -229,10 +238,16 @@ final class NFKModernBertModel: Module {
         return states
     }
 
-    private func reduce(_ input: MLXArray, localMask: MLXArray?) -> MLXArray {
+    private func reduce(_ input: MLXArray, globalMask: MLXArray?, localMask: MLXArray?) -> MLXArray {
         var hidden = input
         for layer in layers {
-            hidden = layer(hidden, globalMask: nil, localMask: localMask)
+            guard recomputesBlocksInBackward else {
+                hidden = layer(hidden, globalMask: globalMask, localMask: localMask)
+                continue
+            }
+            hidden = NFKMLXCustomFunction.recomputed(layer) { arrays in
+                [layer(arrays[0], globalMask: globalMask, localMask: localMask)]
+            }([hidden])[0]
         }
         return hidden
     }
@@ -271,7 +286,8 @@ public final class NFKMLXModernBertRerankerNet: Module {
     @ModuleInfo(key: "head") var head: NFKModernBertHead
     @ModuleInfo(key: "classifier") var classifier: Linear
 
-    let configuration: NFKMLXModernBertConfiguration
+    /// The geometry the network was built with.
+    public let configuration: NFKMLXModernBertConfiguration
 
     init(_ c: NFKMLXModernBertConfiguration) {
         configuration = c
@@ -321,6 +337,10 @@ public final class NFKMLXModernBERTReranker: NSObject {
     static let weightFiles = ["model.safetensors", "model.safetensors.index.json"]
 
     private let holder: NFKRerankerHolder
+
+    /// The network the reranker scores with, which a fine-tune trains. Introduced in InferKit 0.4.0.
+    public var net: NFKMLXModernBertRerankerNet { holder.net }
+    var tokenizer: NFKTokenizer? { holder.tokenizer }
 
     init(net: NFKMLXModernBertRerankerNet, tokenizer: NFKTokenizer?,
          configuration: NFKMLXModernBertConfiguration) {

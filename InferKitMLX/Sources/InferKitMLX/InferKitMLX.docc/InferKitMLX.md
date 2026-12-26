@@ -267,6 +267,11 @@ The figures have three limits:
 - ``NFKMLXEmbeddingGemma``
 - ``NFKMLXTextEmbeddingBackend``
 - ``NFKMLXModernBERTReranker``
+- ``NFKMLXModernBertRerankerNet``
+- ``NFKMLXModernBERTTrainingPair``
+- ``NFKMLXModernBERTTrainable``
+- ``NFKMLXModernBERTObjective``
+- ``NFKMLXModernBERTFineTuneOptions``
 - ``NFKMLXLaya``
 - ``NFKMLXLayaBackend``
 - ``NFKMLXLayaVariant``

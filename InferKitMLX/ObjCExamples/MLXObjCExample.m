@@ -2282,6 +2282,23 @@
 	XCTAssertEqualObjects(NFKMLXLTX2ParameterKey.sampler, @"NFKMLXLTX2ParameterSampler");
 }
 
+// Docs/examples.md: Teaching the text reranker your own relevance. The settings and the entries; a run reads a
+// release, which the Swift tests cover.
+- (void)testModernBERTFineTuneReachesObjectiveC
+{
+	NFKMLXModernBERTFineTuneOptions *options = [[NFKMLXModernBERTFineTuneOptions alloc] init];
+	XCTAssertEqual(options.batchSize, 8);
+	XCTAssertEqual(options.trainable, NFKMLXModernBERTTrainableAll);
+	XCTAssertEqualWithAccuracy(options.learningRate, 2e-5f, 1e-11);
+	XCTAssertEqual(options.clipGradientNorm, 1.0f);
+	XCTAssertEqual(options.maximumTokens, 8192);
+	options.trainable = NFKMLXModernBERTTrainableHead;
+	XCTAssertTrue([NFKMLXModernBERTReranker instancesRespondToSelector:
+	               @selector(fineTuneWithQueries:documents:labels:options:error:)]);
+	XCTAssertTrue([NFKMLXModernBERTReranker instancesRespondToSelector:
+	               @selector(saveToDirectoryURL:releaseDirectoryURL:error:)]);
+}
+
 // Docs/examples.md: Fine-tuning TripoSG on your own objects. The fine-tune's settings, its entry, and the factory
 // that holds the adapter file it writes; a run reads the release, which the Swift parity tests cover.
 - (void)testTripoSGFineTuneReachesObjectiveC

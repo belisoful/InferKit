@@ -602,6 +602,17 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### Teach the reranker what is relevant to you
+
+- `NFKMLXModernBERTReranker.fineTune(pairs:steps:)` trains `gte-reranker-modernbert-base` on labeled query and
+  document pairs with sentence-transformers' `BinaryCrossEntropyLoss` and the settings of its ModernBERT
+  cross-encoder script. The reranker scores with the tuned weights when the run returns.
+- `save(toDirectoryURL:releaseDirectoryURL:)` writes a release directory in the published names, which
+  `rerankerWithDirectoryURL:error:` loads.
+- `NFKMLXModernBERTTrainable.head` trains the prediction head alone over a frozen encoder.
+- Objective-C runs the same through `fineTuneWithQueries:documents:labels:options:error:` and
+  `NFKMLXModernBERTFineTuneOptions`.
+
 #### The Wan family, DINOv2, and MIDI-3D's image encoder read back a network InferKit saved
 
 - The loaders of the Wan video transformer and autoencoder, and of the Wan Animate, WanDancer, Wan S2V, and

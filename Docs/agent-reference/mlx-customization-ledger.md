@@ -73,22 +73,22 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 86 |
-| `trainable`, no recipe yet | 37 |
+| `ships` | 90 |
+| `trainable`, no recipe yet | 36 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
 | Shared infrastructure, no objective of its own | 2 |
-| Total rows | 187 |
+| Total rows | 190 |
 
 A row that rules on two parts or sizes of one model, such as `trainable (T3) / offline (HiFT)` or
 `ships at 2B and 4B, offline at 27B`, counts under its first outcome.
 
-The model entries become 187 rows because a few entries take one ruling for several symbols: the
+The model entries become 190 rows because a few entries take one ruling for several symbols: the
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Eighty-six rows ship a recipe and 37 models are trainable with none written. That is the size of
+Ninety rows ship a recipe and 36 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -346,7 +346,7 @@ negatives.
 | `NFKMLXSigLIP2` | ships | probe | public | The shared `NFKMLXEmbeddingProbe` over the frozen pooled image embedding; a saved probe reloads through `probeBackendWithProbeURL:labels:error:`. |
 | `NFKMLXTextEmbedder` | ships | probe | public | `NFKMLXTextEmbeddingBackend`'s identity-initialized adapter under `MultipleNegativesRankingLoss`, the objective measured for Qwen3-VL. |
 | `NFKMLXEmbeddingGemma` | ships | probe | public | The same backend adapter over the Dense-projected embedding. The released Dense head stays untouched. |
-| `NFKMLXModernBERTReranker` | trainable | head-retarget | internal | The mean-pool head and single-logit classifier over a frozen encoder, the same pair objective the Qwen3-VL reranker ports. |
+| `NFKMLXModernBERTReranker` | ships | full | public | sentence-transformers' `BinaryCrossEntropyLoss` with `training_gooaq_bce.py`'s settings, over the whole network or the head alone (`.head`). |
 | `NFKMLXTimesFM` | ships | LoRA | public | google-research/timesfm's `finetune_lora.py` under transformers' own loss, at measured parity. |
 | `NFKMLXChronos` | trainable | full | public | The entry already names a pinball-loss fine-tune as implementable. Only the objective, the data adapter, and the recipe are missing. |
 

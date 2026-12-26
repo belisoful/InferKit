@@ -6008,6 +6008,41 @@ try NFKMLXWeights.save(adapter, to: tuned)
 try embedder.loadAdapter(from: tuned)        // Objective-C: loadAdapterFromURL:error:
 ```
 
+### Teaching the text reranker your own relevance
+
+`NFKMLXModernBERTReranker` trains on labeled pairs: a query, a document, and whether the document answers it. The
+published script pairs each relevant document with five irrelevant ones that an embedder ranked high, and weights the
+relevant pairs by that count. The recipe reads the count from the pairs.
+
+```swift
+let reranker = try NFKMLXModernBERTReranker.reranker(directoryURL: releaseDirectory)
+let pairs = myJudgments.map {
+    NFKMLXModernBERTTrainingPair(query: $0.query, document: $0.document, isRelevant: $0.isRelevant)
+}
+try reranker.fineTune(pairs: pairs, steps: 500)          // scores with the tuned weights from here on
+try reranker.save(toDirectoryURL: tunedDirectory, releaseDirectoryURL: releaseDirectory)
+let tuned = try NFKMLXModernBERTReranker.reranker(directoryURL: tunedDirectory)
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *rerankerDirectory; NSURL *tunedRerankerDirectory; NSArray<NSString *> *queries; NSArray<NSString *> *judged; NSArray<NSNumber *> *relevance; -->
+```objc
+NFKMLXModernBERTReranker *ranker = [NFKMLXModernBERTReranker rerankerWithDirectoryURL:rerankerDirectory error:&error];
+NFKMLXModernBERTFineTuneOptions *options = [[NFKMLXModernBERTFineTuneOptions alloc] init];
+options.steps = 500;
+NSArray<NSNumber *> *losses = [ranker fineTuneWithQueries:queries
+                                                documents:judged
+                                                   labels:relevance
+                                                  options:options
+                                                    error:&error];
+[ranker saveToDirectoryURL:tunedRerankerDirectory releaseDirectoryURL:rerankerDirectory error:&error];
+```
+
+- `trainable: .head` trains the prediction head alone, which takes the least memory and suits a few hundred pairs.
+- `recomputesBlocksInBackward` holds one encoder block's activations at a time, for long documents.
+- `maximumTokens` cuts the longer side of a long pair, as the release's tokenizer cuts it.
+
 ### LoRA, for models with no small head to train
 
 A transformer stack has nowhere cheap to fine-tune: adapting CLIP or Whisper to a domain means reaching

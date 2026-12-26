@@ -231,7 +231,8 @@ weights:
   score and order candidates. ModernBERT is RoPE (a global base every third layer, a local base with a
   sliding window elsewhere), GeGLU, and LayerNorm without biases. Reference parity against transformers'
   own `ModernBertForSequenceClassification` (every one of the 22 layers exact, scores to within 5e-3);
-  the byte-level BPE tokenizer is read from the release's `tokenizer.json`.
+  the byte-level BPE tokenizer is read from the release's `tokenizer.json`. `fineTune(pairs:steps:)` trains it on
+  labeled query and document pairs, and `save(toDirectoryURL:releaseDirectoryURL:)` writes a directory it loads.
 - **`NFKMLXLaya`** — Laya (`convaiinnovations/laya`, Apache-2.0), the open reproduction of TypeSafe's
   Jev: a typed-decision model that answers a choice, a score, or a noul about a state in one
   bidirectional pass, without generating text. It takes the core's `NFKDecisionQuestion`s and returns
@@ -1267,7 +1268,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Eighty-six models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler
