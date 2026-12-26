@@ -985,6 +985,15 @@ final class MLXCustomizationExamples: XCTestCase {
 
         let bisenet = try NFKMLXBiSeNet.network(weightsURL: nil, configuration: NFKMLXBiSeNetConfiguration(classCount: 3))
         XCTAssertEqual(try NFKMLXBiSeNet.fineTune(bisenet, examples: examples, steps: 1).count, 1)
+
+        let street = try NFKMLXBiSeNetV2.network(weightsURL: nil, classCount: 3)
+        let frame = Self.gray(96, level: 120)
+        let history = try NFKMLXBiSeNetV2.fineTune(street, examples: { step in
+            let crop = try NFKMLXBiSeNetV2.trainingExample(
+                image: frame, labels: try NFKMLXTrainingData.labels(frame, classCount: 3), seed: UInt64(step), width: 64, height: 64)
+            return (stacked([crop.image, crop.image]), stacked([crop.labels, crop.labels]))
+        }, trainable: .heads, steps: 1)
+        XCTAssertEqual(history.count, 1)
     }
 
     // Docs/examples.md: Teaching the text reranker your own relevance

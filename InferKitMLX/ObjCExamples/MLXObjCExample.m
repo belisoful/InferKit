@@ -2315,6 +2315,24 @@
 	               @selector(saveToDirectoryURL:releaseDirectoryURL:error:)]);
 }
 
+// Docs/examples.md: Retargeting DeepLabV3 or BiSeNet to your own classes. BiSeNetV2's settings and its entry; a run reads
+// a release, which the Swift tests cover.
+- (void)testBiSeNetV2FineTuneReachesObjectiveC
+{
+	NFKMLXBiSeNetV2FineTuneOptions *options = [[NFKMLXBiSeNetV2FineTuneOptions alloc] init];
+	XCTAssertEqual(options.trainable, NFKMLXBiSeNetV2TrainableEverything);
+	XCTAssertEqual(options.batchSize, 2);
+	XCTAssertEqual(options.cropWidth, 1024);
+	XCTAssertEqualWithAccuracy(options.learningRate, 5e-3f, 1e-9);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/bisenetv2.safetensors"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXBiSeNetV2 fineTuneWithWeightsURL:absent images:@[] labelMaps:@[] options:options outputURL:output
+	                                               error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Fine-tuning TripoSG on your own objects. The fine-tune's settings, its entry, and the factory
 // that holds the adapter file it writes; a run reads the release, which the Swift parity tests cover.
 - (void)testTripoSGFineTuneReachesObjectiveC

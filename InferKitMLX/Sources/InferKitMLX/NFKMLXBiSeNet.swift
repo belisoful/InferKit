@@ -590,9 +590,10 @@ final class NFKBiSeNetBGA: Module {
     }
 }
 
-/// The BiSeNetV2 network. Only the main head is built: the four auxiliary heads supervise training
-/// and inference never reads them, so their checkpoint keys are simply left unused.
-final class NFKMLXBiSeNetV2Net: Module {
+/// The BiSeNetV2 network. A backend builds the main head alone: the four auxiliary heads supervise training
+/// and inference never reads them, so their checkpoint keys are left unused.
+/// ``NFKMLXBiSeNetV2/network(weightsURL:classCount:)`` builds all five.
+public final class NFKMLXBiSeNetV2Net: Module {
     @ModuleInfo(key: "detail_s1") var detailS1: [NFKBiSeNetConvBlock]
     @ModuleInfo(key: "detail_s2") var detailS2: [NFKBiSeNetConvBlock]
     @ModuleInfo(key: "detail_s3") var detailS3: [NFKBiSeNetConvBlock]
@@ -604,11 +605,18 @@ final class NFKMLXBiSeNetV2Net: Module {
     @ModuleInfo(key: "bga") var bga: NFKBiSeNetBGA
     @ModuleInfo(key: "head_conv") var headConv: NFKBiSeNetConvBlock
     @ModuleInfo(key: "head_out") var headOut: Conv2d
+    @ModuleInfo(key: "aux2") var aux2: NFKBiSeNetV2AuxiliaryHead?
+    @ModuleInfo(key: "aux3") var aux3: NFKBiSeNetV2AuxiliaryHead?
+    @ModuleInfo(key: "aux4") var aux4: NFKBiSeNetV2AuxiliaryHead?
+    @ModuleInfo(key: "aux5_4") var aux54: NFKBiSeNetV2AuxiliaryHead?
 
-    let classCount: Int
+    /// How many classes the network tells apart.
+    public let classCount: Int
     let upFactor = 8
+    /// The heads' dropout in training mode.
+    var dropout: Float = 0.1
 
-    init(classCount: Int = 19) {
+    init(classCount: Int = 19, auxiliary: Bool = false) {
         self.classCount = classCount
         _detailS1.wrappedValue = [NFKBiSeNetConvBlock(inChannels: 3, outChannels: 64, kernel: 3, stride: 2),
                                   NFKBiSeNetConvBlock(inChannels: 64, outChannels: 64, kernel: 3)]
@@ -633,6 +641,12 @@ final class NFKMLXBiSeNetV2Net: Module {
         // The released head emits one channel per class per output pixel of the shuffle.
         _headOut.wrappedValue = Conv2d(inputChannels: 1024, outputChannels: classCount * upFactor * upFactor,
                                        kernelSize: 1)
+        if auxiliary {
+            _aux2.wrappedValue = NFKBiSeNetV2AuxiliaryHead(inChannels: 16, classCount: classCount, upFactor: 4)
+            _aux3.wrappedValue = NFKBiSeNetV2AuxiliaryHead(inChannels: 32, classCount: classCount, upFactor: 8)
+            _aux4.wrappedValue = NFKBiSeNetV2AuxiliaryHead(inChannels: 64, classCount: classCount, upFactor: 16)
+            _aux54.wrappedValue = NFKBiSeNetV2AuxiliaryHead(inChannels: 128, classCount: classCount, upFactor: 32)
+        }
         super.init()
         // A module starts in training mode, which would normalize with each batch's statistics at
         // inference; the trainer switches training on for a run and restores this.
@@ -662,19 +676,47 @@ final class NFKMLXBiSeNetV2Net: Module {
 
     /// Class logits `[1, H, W, classCount]` for a normalized image `[1, H, W, 3]`.
     func logits(_ image: MLXArray) -> MLXArray {
+        outputs(image).main
+    }
+
+    /// The logits of all five heads at full size for normalized images `[N, H, W, 3]`.
+    func trainingLogits(_ images: MLXArray) -> (main: MLXArray, auxiliary: [MLXArray]) {
+        let (main, stages) = outputs(images)
+        let auxiliary = zip([aux2, aux3, aux4, aux54], stages).compactMap { head, stage in head?(stage, dropping: dropped) }
+        return (main, auxiliary)
+    }
+
+    /// The modules a head-only fine-tune trains.
+    var heads: [Module] {
+        let auxiliary: [Module] = [aux2, aux3, aux4, aux54].compactMap { $0 }
+        return [headConv, headOut] + auxiliary
+    }
+
+    private func dropped(_ x: MLXArray) -> MLXArray {
+        guard training, dropout > 0 else { return x }
+        let keep = 1 - dropout
+        return x * MLXRandom.bernoulli(MLXArray(keep), x.shape).asType(x.dtype) / keep
+    }
+
+    /// The main head's logits, and the semantic branch after its stem and its three expansion stages.
+    private func outputs(_ image: MLXArray) -> (main: MLXArray, stages: [MLXArray]) {
         var detail = image
         for block in detailS1 { detail = block(detail) }
         for block in detailS2 { detail = block(detail) }
         for block in detailS3 { detail = block(detail) }
 
         var semantic = stem(image)
+        var stages = [semantic]
         for layer in s3 { semantic = layer(semantic) }
+        stages.append(semantic)
         for layer in s4 { semantic = layer(semantic) }
+        stages.append(semantic)
         for layer in s54 { semantic = layer(semantic) }
+        stages.append(semantic)
         semantic = s55(semantic)
 
         let fused = bga(detail: detail, semantic: semantic)
-        return NFKMLXPixelShuffle.apply(headOut(headConv(fused)), factor: upFactor)
+        return (NFKMLXPixelShuffle.apply(headOut(dropped(headConv(fused))), factor: upFactor), stages)
     }
 }
 
@@ -702,12 +744,7 @@ public final class NFKMLXBiSeNetV2: NSObject {
     /// A nil `weightsURL` builds random weights (`isReady` is true).
     @objc(backendWithWeightsURL:error:)
     public static func backend(weightsURL: URL?) throws -> any NFKInferenceBackend {
-        let net = NFKMLXBiSeNetV2Net()
-        if let weightsURL {
-            try loadWeights(into: net, from: weightsURL)
-        }
-        net.train(false)
-        let holder = NFKBiSeNetV2Holder(net)
+        let holder = NFKBiSeNetV2Holder(try loadedNet(weightsURL: weightsURL))
         return NFKMLXModuleBackend(identifier: modelName, isReady: true) { image in
             holder.net.segment(image)
         }
@@ -740,9 +777,31 @@ public final class NFKMLXBiSeNetV2: NSObject {
         }
     }
 
+    /// Builds the inference network a checkpoint holds, whose classifier says how many classes it tells apart.
+    static func loadedNet(weightsURL: URL?) throws -> NFKMLXBiSeNetV2Net {
+        guard let weightsURL else { return NFKMLXBiSeNetV2Net() }
+        let mapped = try inferenceArrays(weightsURL)
+        let net = NFKMLXBiSeNetV2Net(classCount: storedClassCount(mapped) ?? 19)
+        try NFKMLXWeights.apply(mapped, to: net)
+        net.train(false)
+        return net
+    }
+
+    /// The main classifier writes one channel per class per output pixel of its shuffle.
+    static func storedClassCount(_ mapped: [(String, MLXArray)]) -> Int? {
+        mapped.first { $0.0 == "head_out.weight" }.map { $0.1.dim(0) / 64 }
+    }
+
+    static func mapped(_ checkpoint: NFKMLXWeights.Checkpoint) -> [(String, MLXArray)] {
+        checkpoint.arrays.compactMap { key, value in
+            guard !key.hasSuffix("num_batches_tracked") else { return nil }
+            return (remapReferenceKey(key),
+                    checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
+        }
+    }
+
     /// Maps the reference's names onto the module's. Nearly everything is a numbered `Sequential`
-    /// whose entries this module names, and the four `aux*` heads have no counterpart — they
-    /// supervise training only, so their keys pass through unmapped and are ignored as extras.
+    /// whose entries this module names.
     static func remapReferenceKey(_ key: String) -> String {
         var key = key
         for (branch, stage) in [("detail.S1.", "detail_s1."), ("detail.S2.", "detail_s2."),
@@ -778,19 +837,20 @@ public final class NFKMLXBiSeNetV2: NSObject {
         }
         key = key.replacingOccurrences(of: "head.conv.", with: "head_conv.")
         key = key.replacingOccurrences(of: "head.conv_out.0.", with: "head_out.")
+        if key.hasPrefix("aux") {
+            key = key.replacingOccurrences(of: ".conv_out.0.", with: ".mid.")
+            key = key.replacingOccurrences(of: ".conv_out.1.", with: ".out.")
+        }
         return key
     }
 
     /// Loads a safetensors checkpoint. The auxiliary heads are dropped: they exist only to supervise
     /// training, and building them would cost the largest tensors in the file for no inference use.
     static func loadWeights(into net: NFKMLXBiSeNetV2Net, from url: URL) throws {
-        let checkpoint = try NFKMLXWeights.loadCheckpoint(url: url)
-        let raw = checkpoint.arrays
-        let mapped = raw.compactMap { key, value -> (String, MLXArray)? in
-            guard !key.hasPrefix("aux") else { return nil }
-            let name = remapReferenceKey(key)
-            return (name, checkpoint.needsConvTranspose && value.ndim == 4 ? value.transposed(0, 2, 3, 1) : value)
-        }
-        try NFKMLXWeights.apply(mapped, to: net)
+        try NFKMLXWeights.apply(try inferenceArrays(url), to: net)
+    }
+
+    private static func inferenceArrays(_ url: URL) throws -> [(String, MLXArray)] {
+        mapped(try NFKMLXWeights.loadCheckpoint(url: url)).filter { !$0.0.hasPrefix("aux") }
     }
 }

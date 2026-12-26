@@ -320,6 +320,7 @@ transfer, AdaIN) lists nothing for it.
 | Laya | the release publishes no optimizer; a bias-corrected Adam with the global gradient norm clipped at 1, both this package's choice | none for dropout: the decision head's 0.1 (its two `TransformerEncoderLayer`s, `rl_common.py`) is off by default; `NFKMLXLayaNet.headDropout` applies it. The release's bfloat16 autocast (`amp_dtype`) is `precision: .bfloat16`, off by default |
 | DeepLabV3 | torchvision 0.23.0 `references/segmentation/train.py` with the README's `deeplabv3_resnet50` command: SGD 0.02, momentum 0.9, decay 1e-4 on every parameter, the auxiliary head ×10, no clip; `PolynomialLR` at 0.9, no warm-up | the batch of 32 (4 on each of 8 GPUs) with `SyncBatchNorm`, where the recipe takes batches of two or more; every weight training, where the recipe's default `.head` freezes the backbone and leaves out the auxiliary term that only the backbone would feel |
 | BiSeNet V1 | CoinCheung/BiSeNet 6b4b67a `tools/train_amp.py` with `configs/bisenetv1_city.py`: SGD 0.01, momentum 0.9, decay 5e-4 on parameters of more than one dimension, the fusion module and the heads ×10, no clip; `WarmupPolyLrScheduler`, 1,000 exponential warm-up steps from 0.1, then `poly` 0.9 | the fp16 autocast and its gradient scaler, which `precision: .float16` approximates, off by default; batches of 8 on each of 2 GPUs, each ranking its own pixels for the OHEM loss; every weight training, where the recipe's default `.allButBackbone` freezes the ResNet-18 |
+| BiSeNet V2 | CoinCheung/BiSeNet c6d7405 `tools/train_amp.py` with `configs/bisenetv2_city.py`: SGD 0.005, momentum 0.9, decay 5e-4 on convolution weights, the five heads ×10, no clip; V1's `WarmupPolyLrScheduler`; every weight trained | the fp16 autocast and its gradient scaler, which `precision: .float16` approximates, off by default; the batch of sixteen 1024 × 512 crops, where the recipe takes batches of two or more |
 | Silero VAD | snakers4/silero-vad v6.2.1 `tuning/tune.py` with `config.yml`: Adam 5e-4 over the decoder, no decay, no clip, a constant rate | batches of 128 padded clips; `audiomentations` at probability 0.4 and the eight-second crop, both the caller's data choices |
 | PANNs tagger | audioset_tagging_cnn d2f4b8c `pytorch/main.py` and `finetune_template.py`: Adam 1e-3 with AMSGrad, no decay, no clip, a constant rate | mixup over pairs in the batch of 32; the frozen base's BatchNorm statistics, which the template's training mode updates and the recipe holds; the template's `fc_transfer` reads the embedding after its final dropout, where the retargeted `fc_audioset` reads it before |
 | All-In-One | mir-aidj/all-in-one `training/`: timm's `RAdam` at 0.005, decay 0.00025 outside biases and one-dimensional parameters, clip 0.5 (`gradient_clip`) | the plateau schedule, which needs a validation set; the recipe holds the rate |
@@ -349,8 +350,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 91 |
-| `trainable`, no recipe yet | 35 |
+| `ships` | 92 |
+| `trainable`, no recipe yet | 34 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |

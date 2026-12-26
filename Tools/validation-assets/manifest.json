@@ -7212,6 +7212,7 @@
         "deeplab_training",
         "bisenet_loss",
         "bisenet_training",
+        "bisenetv2_loss",
         "denoiser_training",
         "frcrn_training",
         "mossformer2_training",
@@ -9408,6 +9409,7 @@
     {"key": "IK_PARITY_MUON_STEPS", "record": "records/muon-steps.safetensors", "environment": "flux3", "command": "muon_steps --checkpoint /tmp (torch.optim.Muon over four seeded gradients on a 24x40 and a 40x24 matrix at lr 0.02, momentum 0.95, Nesterov, weight decay 0.1, under the original and match_rms_adamw rate adjustments)"},
     {"key": "IK_PARITY_GROUNDING_DINO_LOSS", "record": "records/grounding-dino-loss.safetensors", "environment": "gdino", "command": "grounding_dino_loss --checkpoint $IK_VAL_GROUNDING_DINO_TINY (transformers' current objective: the predictions, the matches, each term of loss_dict, the total, and three parameters' gradients, with IK_MIDI3D_SRC set for the example scene)"},
     {"key": "IK_PARITY_MODERNBERT_RERANKER_LOSS", "record": "records/modernbert-reranker-loss.safetensors", "environment": "llm", "command": "modernbert_reranker_loss --checkpoint $IK_VAL_MODERNBERT_RERANKER (sentence-transformers' BinaryCrossEntropyLoss over a tiny random ModernBertForSequenceClassification: a padded batch, the loss with and without pos_weight 5, and every gradient; the release directory gives its tokenizer alone)"},
-    {"key": "IK_PARITY_CHRONOS_LOSS", "record": "records/chronos-loss.safetensors", "environment": "llm", "command": "chronos_loss --checkpoint \"$(dirname $IK_VAL_CHRONOS)\""}
+    {"key": "IK_PARITY_CHRONOS_LOSS", "record": "records/chronos-loss.safetensors", "environment": "llm", "command": "chronos_loss --checkpoint \"$(dirname $IK_VAL_CHRONOS)\""},
+    {"key": "IK_PARITY_BISENETV2_LOSS", "record": "records/bisenetv2-loss.safetensors", "environment": "llm", "command": "bisenetv2_loss --checkpoint $IK_VAL_BISENETV2 (IK_BISENETV2_SRC a checkout of CoinCheung/BiSeNet at c6d7405, the last commit whose pixel-shuffle heads the release fits: the five OHEM losses, every gradient norm, the running statistics, the optimizer groups, and the color steps)"}
   ]
 }

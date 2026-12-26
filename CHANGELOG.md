@@ -602,6 +602,15 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### BiSeNetV2 learns your own classes
+
+- `NFKMLXBiSeNetV2.fineTune` trains the segmenter at its author's objective: OHEM cross-entropy over the main head and four
+  auxiliary heads. `network(weightsURL:classCount:)` loads or retargets all five, and `NFKMLXBiSeNetV2Trainable.heads` trains
+  them alone.
+- `trainingExample(image:labels:seed:)` crops, mirrors, and recolors a picture with its labels as the reference's loader does.
+- The backend reads the number of classes from the weights. Objective-C runs the sequence through
+  `fineTuneWithWeightsURL:images:labelMaps:options:outputURL:error:` and `NFKMLXBiSeNetV2FineTuneOptions`.
+
 #### Chronos-Bolt learns your own series
 
 - `NFKMLXChronos.fineTune` trains the forecaster on windows of your series at its authors' objective, twice the pinball loss at

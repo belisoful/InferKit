@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 91 |
-| `trainable`, no recipe yet | 35 |
+| `ships` | 92 |
+| `trainable`, no recipe yet | 34 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Ninety-one rows ship a recipe and 35 models are trainable with none written. That is the size of
+Ninety-two rows ship a recipe and 34 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -117,7 +117,7 @@ Demucs, and HT Demucs ship.
 | `NFKMLXMODNet` | trainable | full | internal | 6M parameters, three separately supervised branches. `ZHKKKe/MODNet` pins them. |
 | `NFKMLXDeepLab` | ships | head-retarget | public | torchvision's `references/segmentation` (v0.23.0): cross-entropy over both heads ignoring label 255, SGD with the auxiliary head at ten times the rate, `PolynomialLR`. Loss, schedule, and one training step measured by `run_reference.py deeplab_loss` and `deeplab_training`. |
 | `NFKMLXBiSeNet` | ships | head-retarget | public | CoinCheung/BiSeNet at 6b4b67a, `tools/train_amp.py`: OHEM cross-entropy on all three heads, SGD over `get_params`' four groups, an exponential warm-up into `poly`. Loss, schedule, and one training step measured by `run_reference.py bisenet_loss` and `bisenet_training`. |
-| `NFKMLXBiSeNetV2` | trainable | head-retarget | internal | Same repository. The port neither builds nor loads its four auxiliary heads, which the converted release keeps. The release's pixel-shuffle heads are the repository's own at 12cd095 through c6d7405, with `tools/train_amp.py` beside them; 6b4b67a interpolates instead. A recipe follows the older commits. |
+| `NFKMLXBiSeNetV2` | ships | full | public | CoinCheung/BiSeNet at c6d7405, `tools/train_amp.py`, the last commit whose pixel-shuffle heads the release fits: OHEM cross-entropy on all five heads, over every weight or the heads alone (`.heads`). One training step measured by `run_reference.py bisenetv2_loss`. |
 | `NFKMLXDepthAnything` | ships | full | public | `metric_depth/train.py`'s fine-tune: SiLog within float32 rounding of the reference, every gradient at its float32 floor, over the released relative encoder at 5e-6 and a fresh Sigmoid × `max_depth` head at ten times the rate. The relative release's distillation recipe is not published. |
 | `NFKMLXDepthAnything3` | untrainable | — | internal | The repository at 3d835ec carries inference, benchmark, and streaming code only, with no loss and no training script. |
 | `NFKMLXTripoSR` | untrainable | — | public | The repository at 107cefd carries inference code only; the paper's rendering loss has no published training script to measure against. `network(weightsURL:configuration:)` is public for an offline recipe. |
@@ -476,8 +476,8 @@ Ordered by what a session gets per unit of effort, and grounded in what the tria
    variables. Every model the 2026-09-25 triage added to this bucket ships.
 2. **The head retargets whose loss is already published and portable.** YOLO ships, every
    generation, and RT-DETR ships, every release of both versions. Silero VAD, the PANNs tagger,
-   DeepLabV3, and BiSeNet V1 ship. RF-DETR and its segmentation head, BiSeNet V2, and the other
-   segmenters remain.
+   DeepLabV3, and BiSeNet V1 and V2 ship. RF-DETR and its segmentation head and the other segmenters
+   remain.
 3. **Reachability for the language decoders.** The dense Qwen, Qwen3.5 hybrid, and Gemma 3 decoders
    ship LoRA recipes at 4B and under. `NFKMLXGemma2Net` and the speech and vision-language decoders
    that are trainable at LoRA remain.

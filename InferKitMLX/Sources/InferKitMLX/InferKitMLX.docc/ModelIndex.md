@@ -125,7 +125,7 @@ let backend = try NFKMLXStableDiffusionInpaint.backend(unetWeightsURL: unetURL, 
 | SegFormer | ``NFKMLXSegFormer`` | ``NFKMLXSegFormerNet`` | `NFKMLXSegFormerConfiguration.mitB0`; `network(weightsURL:classCount:)` for a custom head | `segformer-b0` | ``NFKMLXModuleBackend`` |
 | DeepLabV3 | ``NFKMLXDeepLab`` | ``NFKMLXDeepLabNet`` over `NFKMLXResNetBackbone` | `NFKMLXDeepLabConfiguration.base` (`NFKMLXResNetConfiguration.deepLab`); `network(weightsURL:configuration:)` for a custom head | `deeplabv3` | ``NFKMLXModuleBackend`` |
 | BiSeNet V1 | ``NFKMLXBiSeNet`` | ``NFKMLXBiSeNetNet`` | `NFKMLXBiSeNetConfiguration.base` (ResNet-18 context path); `network(weightsURL:configuration:)` for a custom head | `bisenet` | ``NFKMLXModuleBackend`` |
-| BiSeNet V2 | ``NFKMLXBiSeNetV2`` | `NFKMLXBiSeNetV2Net` | fixed geometry (older pixel-shuffle head) | `bisenet-v2` | ``NFKMLXModuleBackend`` |
+| BiSeNet V2 | ``NFKMLXBiSeNetV2`` | `NFKMLXBiSeNetV2Net` | fixed geometry (older pixel-shuffle head) | `bisenet-v2`; fine-tune: `fineTune(_:examples:)` | ``NFKMLXModuleBackend`` |
 
 ```swift
 // Depth Anything V2

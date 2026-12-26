@@ -602,10 +602,18 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   rather than pinning a historical commit — the substitution stays visible. A factor-eight shuffle is
   not three ×2 shuffles (the channel interleaving differs), so `NFKBiSeNetPixelShuffle` implements
   PyTorch's `c·r² + i·r + j` order directly and a test asserts it. The four `aux*` heads supervise
-  training only and are neither built nor loaded — they hold the largest tensors in the file.
-  Customization is a head retarget with no recipe yet. The repository's training code at 6b4b67a
-  trains the interpolating heads. The release's pixel-shuffle heads and their training code are the same
-  repository's at 12cd095 through c6d7405, which a recipe follows.
+  training only. A backend neither builds nor loads them, because they hold the largest tensors in the file.
+  Training: `NFKMLXBiSeNetV2.network(weightsURL:classCount:)` builds and loads all five heads, and `fineTune`
+  follows the repository at c6d7405, the last commit whose pixel-shuffle heads the release fits. V1's OHEM
+  cross-entropy scores each head and the five losses add. SGD runs at 0.005 with momentum 0.9, decays only
+  convolution weights (5e-4), and trains the heads at ten times the rate. The repository's head at 6b4b67a
+  trains interpolating heads at other settings, which the release does not fit. Another class count starts
+  the five classifiers over, and the backend reads the count from `head_out`.
+  Measured on the release against a float64 step: the five losses within 1.5e-6, every gradient norm within
+  1%, and the recorded gradients at cosine 0.999994 or better. The reference's own float32 step reaches only
+  0.99959 and 1.04% on the same batch, so its float32 gradients cannot serve as the truth here. Four
+  biases have a gradient of exactly zero, because a 1×1 convolution and a normalization follow each, and
+  are held to twice the reference's float32 rounding. The loader's color steps match value for value.
 
 - `NFKMLXMatteOperations`, `NFKMLXMatteRefiner` (`@objc`), `NFKMLXMatteTemporalBlender` (`@objc`):
   model-agnostic matte finishing, in `NFKMLXMatteOperations.swift` and `NFKMLXMatteRefiner.swift`. The

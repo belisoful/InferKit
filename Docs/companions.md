@@ -629,7 +629,8 @@ models.
   predicts the sounds present, returning top-K `NFKClassification`s under `NFKOutputClassifications`.
 - **`NFKMLXBiSeNet`** / **`NFKMLXBiSeNetV2`** — real real-time semantic segmentation: a two-path
   (spatial detail + context)
-  network with attention refinement and feature fusion, emitting a grayscale class-label map.
+  network with attention refinement and feature fusion, emitting a grayscale class-label map. Both train on
+  your own classes with `fineTune`, at measured parity with their author's loss.
 - **`NFKMLXVideoSR`** — real recurrent video super-resolution: a ConvGRU propagates a hidden state
   along the clip; single frame through the module backend, or a sequence via `upscaleSequence`.
 - **`NFKMLXVJEPA2`** — V-JEPA 2 (Meta, MIT), a self-supervised video encoder: a video (`NFKInputVideo`)
@@ -1269,7 +1270,7 @@ models.
   products in 64-term chunks, which lands the gradients nearer their float64 values for more memory.
   `NFKMLXLoRA` adapts attention blocks and merges the result back
   into plain weights. `NFKMLXEmbeddingProbe` trains a classifier over frozen CLIP or SigLIP 2
-  embeddings. Ninety-one models ship a recipe, and [model parity](model-parity.md) ("Training objectives
+  embeddings. Ninety-two models ship a recipe, and [model parity](model-parity.md) ("Training objectives
   and the checkpoint path") lists each recipe's measured objective. The Whisper objective is not
   measured against a reference. A fine-tuned file loads through the model's ordinary factory.
 - **`NFKMLXDiffusionBackend`** — a bring-your-own MLX diffusion model, for the iterative-sampler

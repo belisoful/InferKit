@@ -5901,6 +5901,42 @@ the default `.allButBackbone` freezes the ResNet-18 the reference starts from Im
 leaves a pixel unscored in both. The loaded backend's label map encodes the retargeted classes, so
 `round(gray · 2)` recovers each of the three.
 
+BiSeNetV2 trains its own way. Its number of classes is an argument, its default trains every weight as its author does, and
+one call reads a picture as the reference's loader reads it:
+
+```swift
+let street = try NFKMLXBiSeNetV2.network(weightsURL: releasedV2, classCount: 3)
+try NFKMLXBiSeNetV2.fineTune(street, examples: { step in
+    let crops = try sampler.indices(forStep: step).map { index in
+        try NFKMLXBiSeNetV2.trainingExample(image: myFrames[index],
+                                            labels: try NFKMLXTrainingData.labels(myMasks[index], classCount: 3),
+                                            seed: UInt64(step * 100 + index), width: 512, height: 256)
+    }
+    return (stacked(crops.map(\.image)), stacked(crops.map(\.labels)))
+}, trainable: .heads, steps: 2000)
+try NFKMLXWeights.save(street, to: tunedV2)
+```
+
+From Objective-C, one call reads the pictures and their label maps, trains, and writes the file:
+
+<!-- objc-check: given NSURL *bisenetV2Weights; NSURL *tunedV2; NSArray *frames; NSArray *labelMaps; -->
+```objc
+NFKMLXBiSeNetV2FineTuneOptions *options = [[NFKMLXBiSeNetV2FineTuneOptions alloc] init];
+options.classCount = 3;
+options.trainable = NFKMLXBiSeNetV2TrainableHeads;
+options.steps = 2000;
+options.batchSize = 4;
+options.cropWidth = 512;
+options.cropHeight = 256;
+NSArray<NSNumber *> *losses = [NFKMLXBiSeNetV2 fineTuneWithWeightsURL:bisenetV2Weights
+                                                               images:frames
+                                                            labelMaps:labelMaps
+                                                              options:options
+                                                            outputURL:tunedV2
+                                                                error:&error];
+id<NFKInferenceBackend> street = [NFKMLXBiSeNetV2 backendWithWeightsURL:tunedV2 error:&error];
+```
+
 ### Retargeting a promptable segmenter to your own subject
 
 SAM 2 already segments what a click points at; what a consumer usually wants changed is what it reads

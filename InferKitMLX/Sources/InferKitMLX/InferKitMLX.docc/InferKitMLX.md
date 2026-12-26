@@ -205,6 +205,9 @@ The figures have three limits:
 - ``NFKMLXDeepLab``
 - ``NFKMLXBiSeNet``
 - ``NFKMLXBiSeNetV2``
+- ``NFKMLXBiSeNetV2Net``
+- ``NFKMLXBiSeNetV2Trainable``
+- ``NFKMLXBiSeNetV2FineTuneOptions``
 
 ### Matting, segmentation & faces
 
