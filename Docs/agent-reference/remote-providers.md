@@ -1192,8 +1192,9 @@ nothing, and audio streams the whole session. The wire contracts and what is unc
   `toolCallHandler` and its `response.output_text.delta` to `NFKRealtimeTextKindResponse`. No event
   ends a turn, so `turnHandler` does not run.
 - GPT-Live over WebRTC (2026-12-24, `webRTCSessionForProvider:apiStyle:apiKey:modelName:runtime:error:`).
-  No libwebrtc is linked. Tested against a stand-in library in `NFKWebRTCSessionTests`; no real
-  build and no live session has run.
+  No libwebrtc is linked. Tested against a stand-in library in `NFKWebRTCSessionTests`, and against
+  stasel/WebRTC 159.0.0 on macOS through `Tools/webrtc-loopback` (2026-12-25). No live session has run,
+  no iOS or tvOS device has run it, and LiveKit's build is untried.
   - The service's contract (voice-webrtc and live-conversations, read 2026-12-24): `POST
     https://api.openai.com/v1/live/sessions {session, transport: {type: webrtc, sdp}}` answers 201
     `{session: {id}, transport: {type, sdp}}`. `session` is the WebSocket's with `audio.format`
@@ -1216,17 +1217,20 @@ nothing, and audio streams the whole session. The wire contracts and what is unc
     thread moves 10 ms of 16-bit mono each way at real time. It records silence until
     `session.started`, so audio appended earlier is held as on the WebSocket. `finishInput` waits for
     the queue to empty before `session.close`. Upstream's factory takes the `audioDevice` argument on
-    macOS as on iOS by its source, but the macOS framework does not publish the header, and upstream
-    tests the path on iOS alone.
+    macOS as on iOS. The macOS framework does not publish the header and upstream tests the path on
+    iOS alone; the loopback run carries audio both ways through it on macOS.
   - The offer's video is H.264 because the connection encodes with `RTCVideoEncoderFactoryH264`, and an
     offer lists what its encoder factory makes. Filtering `rtpSenderCapabilitiesForKind:` found nothing
     in stasel/WebRTC 159: the library compares the kind to `kRTCMediaStreamTrackKindVideo` by pointer,
     so an equal string of the caller's own reads as an unsupported kind and lists no codec
-    (2026-12-25, read in the arm64 code). A library constant passed by value needs the same suspicion.
+    (2026-12-25, read in the arm64 code; measured, the literal lists 0 codecs and the constant 9). A
+    library constant passed by value needs the same suspicion.
   - `Tools/webrtc-loopback/run.sh <WebRTC.framework>` runs a session against a real macOS build, with a
     second peer from the same library in the service's place. It compares every declared method's type
     encoding to the compiled one, then checks the offer, a tone each way, decoded video, the events, and
-    the close. It needs no key and no internet.
+    the close. It needs no key and no internet. On 159.0.0 it passes (2026-12-25): 36 signatures
+    match, 58 of 60 frames decode at 320 x 240 with the gray that was sent, 0.997 of the energy the
+    service hears is at the 440 Hz sent, and 0.975 of what the session hears is at the 1000 Hz sent.
   - The audio source turns off libwebrtc's echo cancellation, gain control, noise suppression, and
     high-pass filter through the `goog…` constraints, so the caller's samples go out as given.
 - Gemini Live Interactions (`NFKRealtimeAPIStyleGeminiLiveInteractions`, `gemini` preset, fixed
