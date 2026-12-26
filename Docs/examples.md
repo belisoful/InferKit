@@ -7075,6 +7075,35 @@ NFKMLXChronos *tunedForecaster = [NFKMLXChronos chronosWithWeightsURL:tunedChron
   `trainable: .head` trains the output block alone.
 - A window needs one value before the cut. Its target may be shorter than 64 values, and then weighs less.
 
+### Teaching the pronunciation model a lexicon
+
+`NFKMLXNeuralG2P` turns written words into phonemes and ships without a checkpoint. A lexicon in CMUdict's format, one word and its
+phonemes on each line, trains one. For the FastSpeech2 voice the phoneme symbols are its `vocab.json` in the order of its ids:
+
+```swift
+let lexicon = try NFKMLXPronunciation.lexicon(contentsOf: lexiconURL)
+let g2p = NFKMLXNeuralG2P(phonemeSymbols: symbols)
+let sampler = NFKMLXBatchSampler(count: lexicon.count, batchSize: 128, seed: 0)
+try NFKMLXNeuralG2P.fineTune(g2p, pronunciations: { sampler.indices(forStep: $0).map { lexicon[$0] } }, steps: 20_000)
+try NFKMLXWeights.save(g2p.model, to: voiceDirectory.appendingPathComponent("g2p.safetensors"))
+```
+
+From Objective-C:
+
+<!-- objc-check: given NSURL *lexiconFile; NSArray<NSString *> *voiceSymbols; NSURL *pronunciationFile; -->
+```objc
+NFKMLXNeuralG2PFineTuneOptions *lexiconOptions = [[NFKMLXNeuralG2PFineTuneOptions alloc] init];
+[NFKMLXNeuralG2P fineTuneWithWeightsURL:nil
+                             lexiconURL:lexiconFile
+                         phonemeSymbols:voiceSymbols
+                                options:lexiconOptions
+                              outputURL:pronunciationFile
+                                  error:&error];
+```
+
+- The first two symbols are the start and end tokens. The voice's `<blank>` and `<unk>` hold those places.
+- Saved as `g2p.safetensors` in the voice's release directory, the file lets the voice read text.
+
 ### Fine-tuning Stable Audio on your own sounds
 
 stable-audio-tools fine-tunes Stable Audio Open with LoRA: rank-8 adapters on every linear layer of the

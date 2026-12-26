@@ -985,6 +985,23 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching the pronunciation model a lexicon. The settings and the entry; a run needs a GPU, which the Swift
+// tests cover.
+- (void)testPronunciationTrainingReachesObjectiveC
+{
+	NFKMLXNeuralG2PFineTuneOptions *options = [[NFKMLXNeuralG2PFineTuneOptions alloc] init];
+	XCTAssertEqual(options.steps, 20000);
+	XCTAssertEqual(options.batchSize, 128);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/lexicon.txt"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSArray<NSString *> *symbols = @[ @"<blank>", @"<unk>", @"K" ];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXNeuralG2P fineTuneWithWeightsURL:nil lexiconURL:absent phonemeSymbols:symbols
+												 options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Text embeddings from Objective-C. The directory factory builds Qwen3-Embedding
 // from a release; a tiny release written on the fly runs the whole path with no download. The prompt
 // embeds to one L2-normalized vector under NFKOutputEmbedding, and outputDimensions truncates it.

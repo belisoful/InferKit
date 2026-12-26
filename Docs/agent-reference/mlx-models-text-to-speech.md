@@ -224,6 +224,14 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   mapping graphemes → phonemes, no external dependency, permissively licensed. Both conform to
   `NFKMLXPhonemizer`; the neural model has a `loadWeights` + round-trip test (grapheme/phoneme vocabs are
   load-time artifacts). These are the front-end for a full TTS chain (phonemes → acoustic → vocoder).
+  The model is this package's own: it has no published checkpoint and no reference to measure against.
+  `NFKMLXNeuralG2PTraining.swift` trains it on a lexicon in CMUdict's format with the cross-entropy of each phoneme under
+  teacher forcing, over every parameter; torch's Adam at 1e-3, a warm-up over the first tenth of the run, a linear fall to
+  zero, and a gradient norm of 1 are the package's own settings. The first two phoneme symbols are the start and end tokens,
+  which `<blank>` and `<unk>` fill in the FastSpeech2 vocabulary. A lexicon holds single words, so `phonemes(for:)` reads a
+  sentence one word at a time. `NFKWhisperBlock` takes an `audioMask` for words of different lengths in one batch.
+  Tested without a reference: an even guess costs the logarithm of the vocabulary, a padded word reads as it does alone, and
+  a small model learns its lexicon, reads a sentence made of its words, and reloads through the factory.
 - `NFKMLXTTS` + `NFKMLXAcousticNet` + `NFKMLXHiFiGAN` — the complete text-to-speech voice.
   `NFKMLXAcousticNet` (FastSpeech2-style: phoneme embedding → transformer encoder → duration predictor
   → length regulator (gather-expand by rounded durations) → decoder → mel projection, reusing

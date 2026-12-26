@@ -602,6 +602,14 @@ Runtime:
 
 ### InferKitMLX (companion)
 
+#### The pronunciation model trains on your own lexicon
+
+- `NFKMLXNeuralG2P.fineTune` trains the grapheme-to-phoneme model on a lexicon in CMUdict's format. The model has no published
+  checkpoint, so a trained one is a consumer's own.
+- `phonemes(for:)` reads a sentence one word at a time, which is how the model is trained, and passes a punctuation mark through
+  where it is one of the phoneme symbols. It read the whole text as one word.
+- Objective-C trains through `fineTuneWithWeightsURL:lexiconURL:phonemeSymbols:options:outputURL:error:`.
+
 #### BiSeNetV2 learns your own classes
 
 - `NFKMLXBiSeNetV2.fineTune` trains the segmenter at its author's objective: OHEM cross-entropy over the main head and four

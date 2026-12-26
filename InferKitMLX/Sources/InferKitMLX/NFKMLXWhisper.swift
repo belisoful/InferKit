@@ -409,10 +409,11 @@ final class NFKWhisperBlock: Module {
         _mlpLN.wrappedValue = NFKLayerNorm(dimensions: state)
     }
 
-    func callAsFunction(_ x: MLXArray, audio: MLXArray?, mask: MLXArray?) -> MLXArray {
+    /// `audioMask` is added to the cross-attention's scores, for sources of different lengths in one batch.
+    func callAsFunction(_ x: MLXArray, audio: MLXArray?, mask: MLXArray?, audioMask: MLXArray? = nil) -> MLXArray {
         var h = x + attn(attnLN(x), source: nil, mask: mask)
         if let crossAttn, let crossAttnLN, let audio {
-            h = h + crossAttn(crossAttnLN(h), source: audio, mask: nil)
+            h = h + crossAttn(crossAttnLN(h), source: audio, mask: audioMask)
         }
         return h + feedForward(h)
     }

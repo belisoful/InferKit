@@ -562,6 +562,10 @@ The figures have three limits:
 - ``NFKMLXVoice``
 - ``NFKMLXFastSpeech2``
 - ``NFKMLXFastSpeech2Net``
+- ``NFKMLXG2PNet``
+- ``NFKMLXPronunciation``
+- ``NFKMLXNeuralG2PObjective``
+- ``NFKMLXNeuralG2PFineTuneOptions``
 - ``NFKMLXHiFiGAN``
 - ``NFKMLXHiFiGANNet``
 - ``NFKMLXKokoro``

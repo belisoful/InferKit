@@ -1067,7 +1067,7 @@ let backend = try NFKMLXQwen3TTS.backend(directoryURL: dir)
 // CustomVoice, NFKParameterVoice; VoiceDesign and 1.7B CustomVoice, NFKMLXQwen3TTSParameterKey.instruction
 // Phonemizers
 let g2p = try NFKMLXNeuralG2P.g2p(weightsURL: url, phonemeSymbols: symbols)
-// then phonemes(forText:); an application's own phonemizer adopts NFKMLXPhonemizing
+// then phonemes(forText:); NFKMLXNeuralG2P.fineTune(…) trains one on a lexicon; an application's own phonemizer adopts NFKMLXPhonemizing
 // NFKMLXEspeakPhonemizer() when isInstalled; Swift only
 // Hand-chained TTS
 let backend = try NFKMLXFastSpeech2.ttsBackend(phonemizer: g2p, acousticURL: acousticURL, vocoderURL: vocoderURL, symbols: symbols)

@@ -1258,6 +1258,27 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(NFKMLXChronos(net: net).forecast(context: series, horizon: 8)[0].count, 8)
     }
 
+    // Docs/examples.md: Teaching the pronunciation model a lexicon
+    func testExampleTeachingThePronunciationModelALexicon() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("lexicon-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("lexicon.txt"), tuned = directory.appendingPathComponent("g2p.safetensors")
+        try Data("CAT  K AE1 T\nDOG  D AO1 G\n".utf8).write(to: file)
+        let symbols = ["<blank>", "<unk>", "K", "AE1", "T", "D", "AO1", "G"]
+
+        let lexicon = try NFKMLXPronunciation.lexicon(contentsOf: file)
+        let g2p = NFKMLXNeuralG2P(phonemeSymbols: symbols)
+        let sampler = NFKMLXBatchSampler(count: lexicon.count, batchSize: 2, seed: 0)
+        let history = try NFKMLXNeuralG2P.fineTune(g2p, pronunciations: { step in sampler.indices(forStep: step).map { lexicon[$0] } },
+                                                   steps: 2)
+        XCTAssertEqual(history.count, 2)
+        try NFKMLXWeights.save(g2p.model, to: tuned)
+        XCTAssertNoThrow(try NFKMLXNeuralG2P.g2p(weightsURL: tuned, phonemeSymbols: symbols))
+    }
+
     // Docs/examples.md: Fine-tuning Zero-DCE++
     func testExampleFineTuningZeroDCEPlus() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

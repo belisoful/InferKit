@@ -317,6 +317,7 @@ transfer, AdaIN) lists nothing for it.
 | Qwen3-VL retrieval and the text-embedder adapter | sentence-transformers' trainer default: AdamW with no decay, a bias-corrected Adam, clip 1 | the rate (1e-3 here, 5e-5 there), and the schedule: the trainer's default (`lr_scheduler_type` `linear`) decays to zero, where the recipe holds the rate |
 | CLIP and SigLIP 2 probes (`NFKMLXEmbeddingProbe`) | CLIP's own probe is an L-BFGS logistic regression; AdamW 1e-3 with decay 0.01 is this package's | — |
 | ModernBERT reranker | sentence-transformers b202eac `training_gooaq_bce.py`: AdamW 2e-5 with no decay, clip 1; a warm-up over a tenth of the run, then a linear decay to zero; `pos_weight` the irrelevant pairs per relevant one | the script's batch of 64 (8 here) |
+| NeuralG2P | no reference; torch's Adam 1e-3, clip 1, a warm-up over a tenth of the run, then a linear decay to zero, all this package's choice | none |
 | Laya | the release publishes no optimizer; a bias-corrected Adam with the global gradient norm clipped at 1, both this package's choice | none for dropout: the decision head's 0.1 (its two `TransformerEncoderLayer`s, `rl_common.py`) is off by default; `NFKMLXLayaNet.headDropout` applies it. The release's bfloat16 autocast (`amp_dtype`) is `precision: .bfloat16`, off by default |
 | DeepLabV3 | torchvision 0.23.0 `references/segmentation/train.py` with the README's `deeplabv3_resnet50` command: SGD 0.02, momentum 0.9, decay 1e-4 on every parameter, the auxiliary head ×10, no clip; `PolynomialLR` at 0.9, no warm-up | the batch of 32 (4 on each of 8 GPUs) with `SyncBatchNorm`, where the recipe takes batches of two or more; every weight training, where the recipe's default `.head` freezes the backbone and leaves out the auxiliary term that only the backbone would feel |
 | BiSeNet V1 | CoinCheung/BiSeNet 6b4b67a `tools/train_amp.py` with `configs/bisenetv1_city.py`: SGD 0.01, momentum 0.9, decay 5e-4 on parameters of more than one dimension, the fusion module and the heads ×10, no clip; `WarmupPolyLrScheduler`, 1,000 exponential warm-up steps from 0.1, then `poly` 0.9 | the fp16 autocast and its gradient scaler, which `precision: .float16` approximates, off by default; batches of 8 on each of 2 GPUs, each ranking its own pixels for the OHEM loss; every weight training, where the recipe's default `.allButBackbone` freezes the ResNet-18 |
@@ -350,8 +351,8 @@ counts below are the ledger's, over its 190 rows.
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 92 |
-| `trainable`, no recipe yet | 34 |
+| `ships` | 93 |
+| `trainable`, no recipe yet | 33 |
 | `offline` | 41 |
 | `uncertain`, a reference is unread | 0 |
 | `untrainable` | 21 |
