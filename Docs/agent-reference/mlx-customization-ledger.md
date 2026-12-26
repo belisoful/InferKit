@@ -73,8 +73,8 @@ round trip keep running. A training test that loads a retired release's weights 
 
 | Outcome | Rows |
 | --- | --- |
-| `ships` | 93 |
-| `trainable`, no recipe yet | 33 |
+| `ships` | 95 |
+| `trainable`, no recipe yet | 31 |
 | `offline` | 41 |
 | `uncertain` | 0 |
 | `untrainable` | 21 |
@@ -88,7 +88,7 @@ The model entries become 190 rows because a few entries take one ruling for seve
 generation pipelines share a row, the schedulers share a row, and Gemma's parameter-free adapters
 share a row.
 
-Ninety-three rows ship a recipe and 33 models are trainable with none written. That is the size of
+Ninety-five rows ship a recipe and 31 models are trainable with none written. That is the size of
 the work the rule creates.
 
 The largest single finding: **the detector losses are published and portable.** ultralytics ships
@@ -110,8 +110,8 @@ Demucs, and HT Demucs ship.
 | `NFKMLXSAM3` | ships | head-retarget | public | `odinw_text_only_train.yaml`'s matcher and losses. A full fine-tune is offline at 3.44 GB. |
 | `NFKMLXSegFormer` | ships | head-retarget | public | Shipped end to end: mmseg's cross entropy, measured by `run_reference.py segformer_loss`. |
 | `NFKMLXSAM` | untrainable | — | internal | facebookresearch/segment-anything at dca509f carries inference and export code only, with no loss and no training script. `NFKMLXSAM2`'s recipe trains the same two-way decoder at a published objective. The release is at support level 3. |
-| `NFKMLXU2Net` | trainable | full | internal | 44M parameters, BCE over the side maps. `xuebinqin/U-2-Net`'s training script pins the optimizer. Both releases are at support level 3 (`u2net`, `u2netp`): their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
-| `NFKMLXISNet` | trainable | full | internal | The vendored `isnet.py` itself ships `muti_loss_fusion` and its `ISNetGTEncoder` teacher. Read on disk. |
+| `NFKMLXU2Net` | ships | full | public | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`: the binary cross-entropy of seven maps under Adam 1e-3, over the whole network or the decoder. Both releases are at support level 3 (`u2net`, `u2netp`): their released-weight tests skip by default, and `IK_TEST_RETIRED=1` runs them. |
+| `NFKMLXISNet` | ships | full | public | xuebinqin/DIS at b6764e2, `train_valid_inference_main.py`: the binary cross-entropy of six maps under Adam 1e-3, over the whole network or the decoder. The `ISNetGTEncoder` supervision, off in the script, is not ported. |
 | `NFKMLXBiRefNet` | trainable | head-retarget | internal | The decoder trains with Swin-v1-L frozen. `ZhengPeng7/BiRefNet` pins the terms. The loader drops the release's multi-scale and gradient heads (`conv_ms_spvn*`, `gdt_convs_pred*`), which the reference's loss reads; a recipe builds and loads them first. |
 | `NFKMLXRVM` | trainable | full | internal | An existing test already trains the tiny net to a falling loss with an ad-hoc alpha term. `PeterL1n/RobustVideoMatting` holds the real terms. |
 | `NFKMLXMODNet` | trainable | full | internal | 6M parameters, three separately supervised branches. `ZHKKKe/MODNet` pins them. |
@@ -399,7 +399,7 @@ the recipe detail.
 | --- | --- | --- |
 | `NFKMLXDepthAnything` | ships, full | DepthAnything/Depth-Anything-V2 at a561b84, `metric_depth/train.py`. |
 | `NFKMLXDepthAnything3` | untrainable | ByteDance-Seed/Depth-Anything-3 at 3d835ec, the whole tree. |
-| `NFKMLXU2Net` | trainable, full | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`. |
+| `NFKMLXU2Net` | ships, full | xuebinqin/U-2-Net at ac7e1c8, `u2net_train.py`. |
 | `NFKMLXBiRefNet` | trainable, head-retarget | ZhengPeng7/BiRefNet at 0dcc783, `config.py`, `loss.py`, and `train.py`. |
 | `NFKMLXRVM` | trainable, full | PeterL1n/RobustVideoMatting at 53d74c6, `train.py` and `train_loss.py`. |
 | `NFKMLXMODNet` | trainable, full | ZHKKKe/MODNet at 28165a4, `src/trainer.py`. Its data loader and augmentation are unpublished. |

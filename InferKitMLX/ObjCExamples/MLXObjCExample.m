@@ -2350,6 +2350,27 @@
 	XCTAssertNotNil(error);
 }
 
+// Docs/examples.md: Teaching background removal your own subjects. The settings and both entries; a run reads a
+// release, which the Swift tests cover.
+- (void)testBackgroundRemovalFineTuneReachesObjectiveC
+{
+	NFKMLXMatteFineTuneOptions *options = [[NFKMLXMatteFineTuneOptions alloc] init];
+	XCTAssertEqual(options.trainable, NFKMLXMatteTrainableEverything);
+	XCTAssertEqualWithAccuracy(options.learningRate, 1e-3f, 1e-9);
+	XCTAssertEqual(options.batchSize, 1);
+	XCTAssertEqual(options.side, 0);
+
+	NSURL *absent = [NSURL fileURLWithPath:@"/nonexistent/isnet.pth"];
+	NSURL *output = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+	NSError *error = nil;
+	XCTAssertNil([NFKMLXISNet fineTuneWithWeightsURL:absent images:@[] mattes:@[] options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+	error = nil;
+	XCTAssertNil([NFKMLXU2Net fineTuneWithVariant:NFKMLXU2NetVariantLight weightsURL:absent images:@[] mattes:@[]
+	                                      options:options outputURL:output error:&error]);
+	XCTAssertNotNil(error);
+}
+
 // Docs/examples.md: Fine-tuning TripoSG on your own objects. The fine-tune's settings, its entry, and the factory
 // that holds the adapter file it writes; a run reads the release, which the Swift parity tests cover.
 - (void)testTripoSGFineTuneReachesObjectiveC

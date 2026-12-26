@@ -105,6 +105,24 @@ final class NFKMLXStyleTransferTrainingTests: XCTestCase {
         }
     }
 
+    // Holes in the kernel, and one filter per channel.
+    func testAFloat64ConvolutionMatchesADilatedAndADepthwiseLayer() throws {
+        try requireMLXRuntime()
+        Device.withDefaultDevice(.cpu) {
+            for (dilation, stride, groups) in [(4, 1, 1), (2, 2, 1), (1, 1, 6), (1, 2, 6)] {
+                let layer = Conv2d(inputChannels: 6, outputChannels: 6, kernelSize: 3, stride: IntOrPair(stride),
+                                   padding: IntOrPair(dilation), dilation: IntOrPair(dilation), groups: groups)
+                let x = MLXRandom.normal([2, 13, 11, 6]), expected = layer(x)
+                layer.update(parameters: ModuleParameters.unflattened(layer.parameters().flattened().map { ($0.0, $0.1.asType(.float64)) }))
+                let widened = NFKFloat64Convolution.apply(layer, x.asType(.float64))
+                XCTAssertEqual(widened.dtype, .float64)
+                XCTAssertEqual(widened.shape, expected.shape)
+                XCTAssertLessThan(abs(widened.asType(.float32) - expected).max().item(Float.self), 1e-5,
+                                  "dilation \(dilation), stride \(stride), \(groups) groups")
+            }
+        }
+    }
+
     func testAFreshNetworkDrawsItsBiasesAsTorchDoes() throws {
         try requireMLXRuntime()
         let net = try NFKMLXStyleTransfer.network(weightsURL: nil)

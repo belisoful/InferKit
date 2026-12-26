@@ -209,7 +209,8 @@ enum NFKMLXImagePreparation {
 
     /// scikit-image's `transform.resize(mode="constant")` on one axis: a Gaussian of
     /// `sigma = (in / out − 1) / 2` on a reduction, its window cut at four sigmas and the image read as
-    /// zero past its edges, then linear interpolation between pixel centers.
+    /// zero past its edges, then linear interpolation between pixel centers, which on an enlargement blends the
+    /// border with that zero. scikit-image then holds the result inside the image's own range; the caller does.
     static func scikitResizeWeights(from inSize: Int, to outSize: Int) -> AxisWeights {
         var weights = AxisWeights(outSize: outSize, inSize: inSize)
         let factor = Double(inSize) / Double(outSize)
@@ -219,11 +220,11 @@ enum NFKMLXImagePreparation {
         let total = kernel.reduce(0, +)
         kernel = kernel.map { $0 / total }
         for output in 0 ..< outSize {
-            let center = min(max((Double(output) + 0.5) * factor - 0.5, 0), Double(inSize - 1))
+            let center = (Double(output) + 0.5) * factor - 0.5
             let low = Int(center.rounded(.down))
             let fraction = center - Double(low)
-            let taps = [(low, 1 - fraction), (min(low + 1, inSize - 1), fraction)]
-            for (tap, share) in taps where share > 0 {
+            let taps = [(low, 1 - fraction), (low + 1, fraction)]
+            for (tap, share) in taps where share > 0 && tap >= 0 && tap < inSize {
                 for (offset, value) in kernel.enumerated() {
                     weights.addInside(share * value, output: output, input: tap + offset - radius)
                 }

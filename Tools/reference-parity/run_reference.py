@@ -3095,6 +3095,195 @@ def run_isnet(image, checkpoint):
     return sides[0][0, 0].contiguous()                          # [H, W]
 
 
+def _float32_distance(label, single, exact, count=4):
+    """Prints how far a reference's float32 gradients are from its float64 ones: the lowest cosines and the widest norms.
+    Returns each gradient's distance as a share of its float64 norm."""
+    spread, shares = [], {}
+    for key, value in exact.items():
+        own, true = single[key].double().flatten(), value.double().flatten()
+        # A gradient that cancels is rounding in both precisions and has no direction.
+        if own.any() and true.norm() > 1e-12:
+            spread.append((torch.dot(own / own.norm(), true / true.norm()).item(), abs(own.norm() / true.norm() - 1).item(), key))
+            shares[key] = ((own - true).norm() / true.norm()).item()
+    print(f"  {label} float32 against float64, lowest cosines: "
+          + ", ".join(f"{key} {cosine:.7f}" for cosine, _, key in sorted(spread)[:count]))
+    print(f"  {label} float32 against float64, widest norms: "
+          + ", ".join(f"{key} {share:.2e}" for _, share, key in sorted(spread, key=lambda item: -item[1])[:count]))
+    return shares
+
+
+def _portrait_crops(path, side):
+    """The top and the bottom square of a portrait at `side` pixels, `[2, 3, side, side]` in `0...1`."""
+    from PIL import Image
+    portrait = Image.open(path).convert("RGB")
+    width, height = portrait.size
+    crops = [portrait.crop((0, top, width, top + width)).resize((side, side), Image.BOX) for top in (0, height - width)]
+    return torch.from_numpy(np.stack([np.asarray(crop) for crop in crops])).permute(0, 3, 1, 2).float() / 255
+
+
+def _steady_input(label, attempts):
+    """The first of `attempts` whose float32 step lies within half the distance a 0.9999 cosine allows of its float64 one.
+
+    An attempt returns its result and the shares `_float32_distance` measures, all of them the reference's own. On an input
+    where the reference's float32 misses the bar, a float32 port's miss says nothing about the port."""
+    for name, attempt in attempts:
+        result, shares = attempt()
+        farthest = max(shares, key=shares.get)
+        print(f"  {label} {name}: the reference's float32 lies {shares[farthest]:.2e} from its float64 at most, at {farthest}")
+        if shares[farthest] <= 0.5 * math.sqrt(2 * (1 - 0.9999)):
+            return result
+    raise SystemExit(f"{label}: the reference's own float32 is too far from its float64 on every input")
+
+
+def run_side_map_loss(image, checkpoint):
+    """The training step of IS-Net (xuebinqin/DIS b6764e2) and of U²-Net (xuebinqin/U-2-Net ac7e1c8) from their own code,
+    and the arrays their own loaders read.
+
+    Each step runs in float64, whose values the record holds, and before it in float32, whose distance from it is printed.
+    The sigmoids round to float32 in both, as the trainers' do: a pixel they read as exactly 1 has no gradient.
+    `isnet.` runs `ISNetDIS` in training mode on the release (`--checkpoint` is `isnet-general-use.pth`) through its
+    `compute_loss`: the loss, the first map's loss, the norm of every parameter's gradient, how far the float32 one lies
+    from it (`d::`), the gradients of at most 70,000 values, and the running statistics after the pass. `u2net.` runs a
+    random `U2NETP` through `u2net_train.py`'s `muti_bce_loss_fusion` with every gradient, and `u2netp.` the released one,
+    whose weights IK_VAL_U2NETP names, on crops of the portrait IK_SIDE_MAP_PORTRAIT names (`inputs/face960.jpg`), at a
+    size and with a matte on which the reference's float32 is steady. `read.` holds an 8-bit picture and its mask beside
+    what `im_preprocess`/`gt_preprocess` and `RescaleT`/`ToTensorLab` make of them. IK_SIDE_MAP_SRC is a directory with
+    the two checkouts as `dis` and `u2net`. Runs under the `llm` environment. `image` unused.
+    """
+    import ast
+    import copy
+    import importlib.util
+    import re
+
+    source = os.environ["IK_SIDE_MAP_SRC"]
+    functional, sigmoid = torch.nn.functional, torch.sigmoid
+    saturated = []
+
+    def rounded(x):
+        maps = sigmoid(x.float())
+        saturated.append((maps.detach() == 1).squeeze())
+        return maps.to(x.dtype)
+
+    functional.sigmoid = rounded
+
+    def load(name, *path):
+        spec = importlib.util.spec_from_file_location(name, os.path.join(source, *path))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    extra, summary = {}, []
+
+    def blobs(side):
+        return (torch.nn.functional.interpolate(torch.randn(2, 1, 12, 12), size=(side, side), mode="bilinear") > 0).float()
+
+    def noise():
+        torch.manual_seed(101)
+        plates = torch.randn(2, 3, 192, 192) * 0.4
+        return plates, blobs(192)
+
+    def both(prefix, model, score, plates, mattes):
+        steps = {}
+        for dtype in (torch.float32, torch.float64):
+            net = copy.deepcopy(model).to(dtype).train()
+            saturated.clear()
+            first, total = score(net, plates.to(dtype), mattes.to(dtype))
+            total.backward()
+            steps[dtype] = {name: parameter.grad for name, parameter in net.named_parameters()}
+            print(f"  {prefix[:-1]} {dtype} loss {total.item():.7f}, first {first.item():.7f}, background pixels read as 1: "
+                  + str([int((ones & (mattes.squeeze() == 0)).sum()) for ones in saturated]))
+        shares = _float32_distance(prefix[:-1], steps[torch.float32], steps[torch.float64])
+        return (net, plates, mattes, first, total, shares), shares
+
+    def keep(prefix, step, limit):
+        net, plates, mattes, first, total, shares = step
+        for name, share in shares.items():
+            extra[f"{prefix}d::{name}"] = torch.tensor([share], dtype=torch.float32)
+        extra[prefix + "plates"] = plates.permute(0, 2, 3, 1).contiguous()
+        extra[prefix + "mattes"] = mattes.permute(0, 2, 3, 1).contiguous()
+        extra[prefix + "loss"] = total.detach().float().reshape(1)
+        extra[prefix + "first"] = first.detach().float().reshape(1)
+        for name, parameter in net.named_parameters():
+            extra[f"{prefix}n::{name}"] = parameter.grad.norm().float().reshape(1)
+            if parameter.numel() <= limit:
+                extra[f"{prefix}g::{name}"] = parameter.grad.float().contiguous()
+        for name, value in net.named_buffers():
+            if "running" in name:
+                extra[f"{prefix}s::{name}"] = value.detach().float().contiguous()
+        summary.append(f"{prefix[:-1]} {total.item():.6f}")
+
+    dis = load("dis_isnet", "dis", "IS-Net", "models", "isnet.py")
+    model = dis.ISNetDIS()
+    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True), strict=True)
+    keep("isnet.", both("isnet.", model, lambda net, x, y: net.compute_loss(net(x)[0], y), *noise())[0], 70_000)
+
+    # The trainer is a script that opens its data set, so its loss is lifted out of it.
+    with open(os.path.join(source, "u2net", "u2net_train.py")) as handle:
+        tree = ast.parse(handle.read())
+    tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "bce_loss")]
+    trainer = {"nn": torch.nn}
+    exec(compile(tree, "u2net_train.py", "exec"), trainer)
+    torch.manual_seed(102)
+    model = load("u2net_model", "u2net", "model", "u2net.py").U2NETP(3, 1)
+    for name, value in model.state_dict().items():
+        if "num_batches" not in name:
+            extra[f"u2net.w::{name}"] = value.detach().clone().contiguous()
+    score = lambda net, x, y: trainer["muti_bce_loss_fusion"](*net(x), y)
+    keep("u2net.", both("u2net.", model, score, *noise())[0], 10_000_000)
+    from safetensors.torch import load_file
+    held = load_file(os.environ["IK_VAL_U2NETP"])
+    heights = {"stage1": 7, "stage2": 6, "stage3": 5, "stage4": 4, "stage5": 4, "stage6": 4,
+               "stage5d": 4, "stage4d": 4, "stage3d": 5, "stage2d": 6, "stage1d": 7}
+
+    def ported(name):
+        """The name `NFKMLXU2Net.remapReferenceKey` gives: the stored file numbers a stage's layers from zero."""
+        parts = name.split(".")
+        layer = re.fullmatch(r"rebnconv(\d+)(d?)", parts[1])
+        if parts[0] in heights and layer:
+            index = int(layer[1])
+            parts[1] = f"dec.{heights[parts[0]] - 1 - index}" if layer[2] else f"enc.{index - 1}"
+        return ".".join(parts)
+
+    missing, unexpected = model.load_state_dict(
+        {name: held.pop(ported(name)) for name in model.state_dict() if ported(name) in held}, strict=False)
+    unexpected += list(held)
+    if unexpected or any("num_batches" not in name for name in missing):
+        raise SystemExit(f"IK_VAL_U2NETP is not a U2NETP: missing {missing}, unexpected {unexpected}")
+
+    def portrait(side, seed):
+        torch.manual_seed(seed)
+        crops = _portrait_crops(os.environ["IK_SIDE_MAP_PORTRAIT"], side)
+        mean, deviation = (torch.tensor(values).reshape(1, 3, 1, 1) for values in ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225)))
+        return both("u2netp.", model, score, (crops / crops.amax((1, 2, 3), keepdim=True) - mean) / deviation, blobs(side))
+
+    keep("u2netp.", _steady_input("u2netp", [(f"at {side} pixels, matte {seed}", lambda side=side, seed=seed: portrait(side, seed))
+                                              for seed in (103, 104) for side in (192, 256, 320)]), 10_000_000)
+
+    generator = np.random.default_rng(7)
+    coarse = torch.from_numpy(generator.random((1, 3, 9, 7), dtype=np.float32))
+    picture = torch.nn.functional.interpolate(coarse, size=(250, 390), mode="bilinear")[0].permute(1, 2, 0).numpy()
+    picture = (picture * 230 + 5).astype(np.uint8)
+    rows, columns = np.mgrid[0:250, 0:390]
+    mask = (((rows - 120) ** 2 + (columns - 200) ** 2) < 90 ** 2).astype(np.uint8) * 255
+    extra["read.picture"], extra["read.mask"] = torch.from_numpy(picture).contiguous(), torch.from_numpy(mask).contiguous()
+    loader = load("dis_loader", "dis", "IS-Net", "data_loader_cache.py")
+    plate, _ = loader.im_preprocess(picture, [96, 96])
+    matte, _ = loader.gt_preprocess(mask, [96, 96])
+    sample = loader.GOSNormalize([0.5, 0.5, 0.5], [1.0, 1.0, 1.0])(
+        {"imidx": 0, "image": torch.divide(plate, 255.0), "label": torch.divide(matte, 255.0), "shape": 0})
+    extra["read.isnet.plate"] = sample["image"].permute(1, 2, 0).contiguous()
+    extra["read.isnet.matte"] = sample["label"].permute(1, 2, 0).contiguous()
+    loader = load("u2net_loader", "u2net", "data_loader.py")
+    sample = loader.ToTensorLab(flag=0)(loader.RescaleT(320)(
+        {"imidx": np.array([0]), "image": picture, "label": mask[:, :, None]}))
+    extra["read.u2net.plate"] = sample["image"].permute(1, 2, 0).float().contiguous()
+    extra["read.u2net.matte"] = sample["label"].permute(1, 2, 0).float().contiguous()
+    print("side map loss: " + ", ".join(summary))
+    globals()["_extra"] = extra
+    return extra["isnet.loss"].clone()
+
+
 def run_adain(image, checkpoint):
     """AdaIN arbitrary style transfer, from naoto0804's `net.py` and `function.py`.
 
@@ -29156,7 +29345,7 @@ MODELS = {"qwen25vl_vision_tiny": run_qwen25vl_vision_tiny, "llava_tiny": run_ll
 CHECKPOINT_MODELS = {"hf_layer_probe": run_hf_layer_probe, "t5_layer_probe": run_t5_layer_probe, "sa2va_probe": run_sa2va_probe, "sa2va_grounding_probe": run_sa2va_grounding_probe, "sa2va_qwen_probe": run_sa2va_qwen_probe, "clip_text_probe": run_clip_text_probe, "sd_vae_probe": run_sd_vae_probe, "gemma3n_audio_probe": run_gemma3n_audio_probe, "sd_unet_probe": run_sd_unet_probe, "z_image_release_probe": run_z_image_release_probe, "wan_release_probe": run_wan_release_probe, "sa2va_llava_probe": run_sa2va_llava_probe, "whisper_f16_probe": run_whisper_f16_probe, "t5_seq2seq_probe": run_t5_seq2seq_probe, "sa2va_sam3_probe": run_sa2va_sam3_probe, "gemma3_vision_probe": run_gemma3_vision_probe, "gemma4_vision_probe": run_gemma4_vision_probe, "gemma3n_vision_probe": run_gemma3n_vision_probe, "hf_bf16_spread": run_hf_bf16_spread, "flux2_prompt": run_flux2_prompt, "flux2_real": run_flux2_real, "flux3_real": run_flux3_real, "flux3_real_truncated": run_flux3_real_truncated, "flux3_real_packed": run_flux3_real_packed, "flux3_text_real": run_flux3_text_real, "flux3_pup_i2i": run_flux3_pup_i2i, "flux3_pup_tower": run_flux3_pup_tower, "flux2_real_f32": run_flux2_real_f32, "flux2_real_truncated": run_flux2_real_truncated, "flux2_kv_real": run_flux2_kv_real, "flux2_kv_real_truncated": run_flux2_kv_real_truncated, "flux2_vae_real": run_flux2_vae_real, "flux2_text_real": run_flux2_text_real, "flux2_text_real_bf16": run_flux2_text_real_bf16, "flux2_text_real_truncated": run_flux2_text_real_truncated, "laya": run_laya, "laya_loss": run_laya_loss, "laya_episode": run_laya_episode, "open_jev_deberta": run_open_jev_deberta, "open_jev_deberta_budget": run_open_jev_deberta_budget, "open_jev": run_open_jev, "open_jev_layerwise": run_open_jev_layerwise, "pplx_decider": run_pplx_decider, "pplx_decider_tiny": run_pplx_decider_tiny, "translategemma": run_translategemma, "translategemma_layerwise": run_translategemma_layerwise, "dense_layerwise": run_dense_layerwise, "pixtral_fused_layerwise": run_pixtral_fused_layerwise, "florence2": run_florence2, "florence2_generate": run_florence2_generate, "florence2_loss": run_florence2_loss, "trocr": run_trocr, "trocr_loss": run_trocr_loss, "marian": run_marian, "m2m100": run_m2m100, "small100": run_small100, "nllb": run_nllb, "madlad": run_madlad, "seedx": run_seedx, "hymt": run_hymt, "hymt_moe_tiny": run_hymt_moe_tiny, "hymt_beam": run_hymt_beam, "hymt_tokenizer": run_hymt_tokenizer, "madlad_layerwise": run_madlad_layerwise, "hft": run_hft, "qwenimage21_text": run_qwenimage21_text, "qwenimage21_pipeline": run_qwenimage21_pipeline, "qwenimage21_vae": run_qwenimage21_vae, "qwenimage21_scheduler": run_qwenimage21_scheduler, "qwenimage21_real": run_qwenimage21_real, "muscriptor_real": run_muscriptor_real, "basic_pitch": run_basic_pitch, "basic_pitch_training": run_basic_pitch_training, "chatterbox_mtl_tokens": run_chatterbox_mtl_tokens, "rf_detr_seg": run_rf_detr_seg, "chatterbox_mtl_t3": run_chatterbox_mtl_t3, "allin1": run_allin1, "sam_encoder": run_sam_encoder, "sam2_encoder": run_sam2_encoder, "sa2va_teacher": run_sa2va_teacher, "sa2va_loss": run_sa2va_loss, "sa2va_qwen": run_sa2va_qwen, "sa2va_qwen_generate": run_sa2va_qwen_generate, "sa2va_processor": run_sa2va_processor, "internvit_qknorm_tiny": run_internvit_qknorm_tiny, "internlm2_tiny": run_internlm2_tiny, "internlm2_tokenizer": run_internlm2_tokenizer, "sa2va_llava_teacher": run_sa2va_llava_teacher, "sam2_decoder": run_sam2_decoder, "sam2_memory": run_sam2_memory, "sam": run_sam, "sam_decoder": run_sam_decoder,
                      "swinir": run_swinir,
                      "sd_unet": run_sd_unet, "sd_vae": run_sd_vae, "sd_text_encoder": run_sd_text_encoder, "sd_text_to_image": run_sd_text_to_image, "convtasnet": run_convtasnet, "demucs": run_demucs, "htdemucs": run_htdemucs, "htdemucs_bag": run_htdemucs_bag, "denoiser": run_denoiser,
-                     "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
+                     "side_map_loss": run_side_map_loss, "vad": run_vad, "vad_training": run_vad_training, "deeplab": run_deeplab, "u2net": run_u2net, "isnet": run_isnet, "adain": run_adain, "hat": run_hat, "pose": run_pose,
                      "audio_tagger": run_audio_tagger, "raft": run_raft, "rvm": run_rvm, "chronos_loss": run_chronos_loss,
                      "depth": run_depth, "depth_encoder": run_depth_encoder, "depth3": run_depth3,
                      "bisenetv2_loss": run_bisenetv2_loss, "modernbert_reranker_loss": run_modernbert_reranker_loss, "videosr": run_videosr, "yolo": run_yolo, "yolo_generation": run_yolo_generation, "nafnet": run_nafnet, "rife": run_rife, "rife_v4": run_rife_v4, "modnet": run_modnet, "bisenet": run_bisenet, "bisenetv2": run_bisenetv2, "siggraph17": run_siggraph17, "whisper": run_whisper, "lama": run_lama, "yolo_detections": run_yolo_detections, "codeformer": run_codeformer, "retinaface": run_retinaface, "qwen3": run_qwen3, "qwen3_adapters": run_qwen3_adapters, "gemma3_adapters": run_gemma3_adapters, "gemma4_adapters": run_gemma4_adapters, "gemma3n_adapters": run_gemma3n_adapters, "qwen3vl_adapters": run_qwen3vl_adapters, "pixtral_tiny_adapters": run_pixtral_tiny_adapters, "madlad_adapters": run_madlad_adapters, "generated_decoder_adapters": run_generated_decoder_adapters, "whisper_adapters": run_whisper_adapters, "flux_adapters": run_flux_adapters, "flux2_adapters": run_flux2_adapters, "zimage_adapters": run_zimage_adapters, "sd35_adapters": run_sd35_adapters, "ltxv_adapters": run_ltxv_adapters, "stable_audio_adapters": run_stable_audio_adapters, "qwen_image_adapters": run_qwen_image_adapters, "qwen3_embedding": run_qwen3_embedding, "embeddinggemma": run_embeddinggemma, "modernbert_reranker": run_modernbert_reranker, "smolvlm": run_smolvlm, "smolvlm_tokenizer": run_smolvlm_tokenizer, "qwen3vl": run_qwen3vl, "qwen3vl_embedding": run_qwen3vl_embedding, "qwen3vl_reranker": run_qwen3vl_reranker, "gguf": run_gguf, "gguf_lm": run_gguf_lm, "qwen3_moe": run_qwen3_moe, "mixtral": run_mixtral, "mamba2": run_mamba2, "mamba2_real": run_mamba2_real, "granite_hybrid": run_granite_hybrid, "granite_hybrid_moe": run_granite_hybrid_moe, "granite_hybrid_loss": run_granite_hybrid_loss, "granite_hybrid_real": run_granite_hybrid_real, "nemotron_h": run_nemotron_h, "nemotron_h_loss": run_nemotron_h_loss, "denoiser_training": run_denoiser_training, "frcrn_training": run_frcrn_training, "mossformer2_training": run_mossformer2_training, "retinaface_training": run_retinaface_training, "depth_anything_metric_training": run_depth_anything_metric_training, "siggraph17_training": run_siggraph17_training, "eccv16_training": run_eccv16_training, "rife_v4_training": run_rife_v4_training, "zero_dce_plus_training": run_zero_dce_plus_training, "nafnet_training": run_nafnet_training, "style_transfer_training": run_style_transfer_training, "adain_training": run_adain_training, "demucs_training": run_demucs_training, "htdemucs_training": run_htdemucs_training, "qwen3_loss": run_qwen3_loss, "qwen3_5_loss": run_qwen3_5_loss, "gemma3_loss": run_gemma3_loss, "nemotron_h_real": run_nemotron_h_real, "granite_speech": run_granite_speech, "granite_speech_real": run_granite_speech_real, "voxtral": run_voxtral, "voxtral_real": run_voxtral_real, "qwen2_moe": run_qwen2_moe, "gpt_oss": run_gpt_oss, "gemma4": run_gemma4, "gemma3": run_gemma3, "gemma3n": run_gemma3n, "gemma3n_conditional_real": run_gemma3n_conditional_real, "gemma3n_vision_real": run_gemma3n_vision_real, "gemma3n_audio_real": run_gemma3n_audio_real, "gemma3n_mel": run_gemma3n_mel, "gemma3_vision_real": run_gemma3_vision_real, "gemma3_conditional_real": run_gemma3_conditional_real, "shieldgemma2_real": run_shieldgemma2_real, "t5gemma2": run_t5gemma2, "t5gemma2_loss": run_t5gemma2_loss, "gemma4_moe": run_gemma4_moe, "gemma4_unified": run_gemma4_unified, "gemma4_vision": run_gemma4_vision, "gemma4_audio": run_gemma4_audio, "gemma4_mel": run_gemma4_mel, "gemma4_embedder": run_gemma4_embedder, "gemma4_audio_real": run_gemma4_audio_real, "gemma4_conditional_real": run_gemma4_conditional_real, "gemma4_vision_real": run_gemma4_vision_real, "gemma4_vision_padded_real": run_gemma4_vision_padded_real, "gemma4_conditional_budget_real": run_gemma4_conditional_budget_real, "gemma4_release_chat_real": run_gemma4_release_chat_real, "qwen3_5": run_qwen3_5, "qwen3_5_cached": run_qwen3_5_cached, "deepseek_v41_tokens": run_deepseek_v41_tokens, "deepseek_v41_quant": run_deepseek_v41_quant, "deepseek_quant": run_deepseek_quant, "gpt_oss_quant": run_gpt_oss_quant, "metricgan": run_metricgan, "cmgan": run_cmgan, "cmgan_segments": run_cmgan_segments, "sd_vae_tiled": run_sd_vae_tiled, "mpsenet_inference": run_mpsenet_inference, "frcrn": run_frcrn, "mossformer2_sr": run_mossformer2_sr, "nuwave2": run_nuwave2, "nuwave2_loss": run_nuwave2_loss, "apollo": run_apollo, "deepseek_v4": run_deepseek_v4, "hifigan": run_hifigan, "fastspeech2": run_fastspeech2, "music_vocoder": run_music_vocoder, "music_depth": run_music_depth, "music_condition": run_music_condition, "music_dit": run_music_dit, "music_ar": run_music_ar, "music_tokenizer": run_music_tokenizer,

@@ -275,6 +275,20 @@ final class NFKMLXImagePreparationTests: XCTestCase {
         XCTAssertEqual(seen?.ratio, 1)
     }
 
+    // scikit-image 0.24's `resize(mode="constant")` of [0.4, 0.8, 0.6, 1] to 8 is [0.4, 0.5, 0.7, 0.75, 0.65, 0.7, 0.9, 0.75]:
+    // the last value blends with black, and the first would read 0.3 without the hold at the smallest value.
+    func testU2NetEnlargesAsScikitImageDoes() throws {
+        try requireMLXRuntime()
+        let weights = NFKMLXImagePreparation.scikitResizeWeights(from: 4, to: 8).matrix
+        let line = matmul(weights, MLXArray([0.4, 0.8, 0.6, 1] as [Float], [4, 1])).reshaped([-1]).asArray(Float.self)
+        for (own, expected) in zip(line, [0.3, 0.5, 0.7, 0.75, 0.65, 0.7, 0.9, 0.75] as [Float]) {
+            XCTAssertEqual(own, expected, accuracy: 1e-6)
+        }
+        let even = NFKMLXU2Net.resized(MLXArray.ones([200, 90, 3]) * 0.5)
+        XCTAssertEqual(even.shape, [NFKMLXU2Net.inputSize, NFKMLXU2Net.inputSize, 3])
+        XCTAssertEqual(abs(even - 0.5).max().item(Float.self), 0, accuracy: 1e-6)
+    }
+
     func testU2NetStretchesItsSaliencyAsNormPREDDoes() throws {
         try requireMLXRuntime()
         let side = NFKMLXU2Net.inputSize

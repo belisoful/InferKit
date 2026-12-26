@@ -27,10 +27,10 @@ final class NFKU2NetConv: Module {
     init(_ inChannels: Int, _ outChannels: Int, dilation: Int = 1) {
         _conv.wrappedValue = Conv2d(inputChannels: inChannels, outputChannels: outChannels, kernelSize: 3,
                                     padding: IntOrPair(dilation), dilation: IntOrPair(dilation))
-        _bn.wrappedValue = BatchNorm(featureCount: outChannels)
+        _bn.wrappedValue = NFKTorchBatchNorm(featureCount: outChannels)
     }
 
-    func callAsFunction(_ x: MLXArray) -> MLXArray { relu(bn(conv(x))) }
+    func callAsFunction(_ x: MLXArray) -> MLXArray { relu(bn(NFKFloat64Convolution.apply(conv, x))) }
 }
 
 /// A Residual U-block. `dilated` swaps pooling/upsampling for dilated convolutions (the RSU4F variant).
@@ -86,7 +86,7 @@ final class NFKU2NetRSU: Module {
 
 /// The U²-Net saliency network. `light` builds the small `u2netp` (all mid 16, out 64); otherwise the
 /// full `u2net`. Input `[1, H, W, 3]` → a saliency map `[1, H, W, 1]` in `0...1`.
-final class NFKMLXU2NetNet: Module {
+public final class NFKMLXU2NetNet: Module {
     let stage1, stage2, stage3, stage4, stage5, stage6: NFKU2NetRSU
     let stage5d, stage4d, stage3d, stage2d, stage1d: NFKU2NetRSU
     let side1, side2, side3, side4, side5, side6: Conv2d
@@ -126,6 +126,11 @@ final class NFKMLXU2NetNet: Module {
     }
 
     func saliency(_ input: MLXArray) -> MLXArray {
+        sigmoid(NFKFloat64Convolution.apply(outconv, concatenated(sideLogits(input), axis: 3)))
+    }
+
+    /// The six side maps before the sigmoid, `d1…d6` as the reference orders them, at the input's size.
+    func sideLogits(_ input: MLXArray) -> [MLXArray] {
         let (height, width) = (input.shape[1], input.shape[2])
         let hx1 = stage1(input)
         let hx2 = stage2(pool(hx1))
@@ -140,13 +145,16 @@ final class NFKMLXU2NetNet: Module {
         let hx2d = stage2d(concatenated([Self.align(hx3d, to: hx2), hx2], axis: 3))
         let hx1d = stage1d(concatenated([Self.align(hx2d, to: hx1), hx1], axis: 3))
 
-        let d1 = side1(hx1d)
-        let d2 = NFKMLXResample.resizeBilinear(side2(hx2d), height: height, width: width)
-        let d3 = NFKMLXResample.resizeBilinear(side3(hx3d), height: height, width: width)
-        let d4 = NFKMLXResample.resizeBilinear(side4(hx4d), height: height, width: width)
-        let d5 = NFKMLXResample.resizeBilinear(side5(hx5d), height: height, width: width)
-        let d6 = NFKMLXResample.resizeBilinear(side6(hx6), height: height, width: width)
-        return sigmoid(outconv(concatenated([d1, d2, d3, d4, d5, d6], axis: 3)))
+        func enlarged(_ side: Conv2d, _ map: MLXArray) -> MLXArray {
+            NFKMLXResample.resizeBilinear(NFKFloat64Convolution.apply(side, map), height: height, width: width)
+        }
+        let d1 = NFKFloat64Convolution.apply(side1, hx1d)
+        let d2 = enlarged(side2, hx2d)
+        let d3 = enlarged(side3, hx3d)
+        let d4 = enlarged(side4, hx4d)
+        let d5 = enlarged(side5, hx5d)
+        let d6 = enlarged(side6, hx6)
+        return [d1, d2, d3, d4, d5, d6]
     }
 
     private static func align(_ x: MLXArray, to reference: MLXArray) -> MLXArray {
@@ -224,18 +232,27 @@ public final class NFKMLXU2Net: NSObject {
     static func matte(_ plate: MLXArray, saliency: (MLXArray) -> MLXArray) -> MLXArray {
         let (height, width) = (plate.shape[0], plate.shape[1])
         let side = inputSize
-        var resized = plate.reshaped([1, height, width, 3])
-        if height != side || width != side {
-            resized = NFKMLXImagePreparation.resampled(
-                resized, rows: NFKMLXImagePreparation.scikitResizeWeights(from: height, to: side),
-                columns: NFKMLXImagePreparation.scikitResizeWeights(from: width, to: side))
-        }
-        let mean = MLXArray([Float(0.485), 0.456, 0.406])
-        let std = MLXArray([Float(0.229), 0.224, 0.225])
-        let scaled = resized / maximum(resized.max(), MLXArray(Float(1e-8)))
-        let fused = saliency((scaled - mean) / std).reshaped([side, side, 1])
+        let fused = saliency(normalized(resized(plate)).expandedDimensions(axis: 0)).reshaped([side, side, 1])
         return NFKMLXImagePreparation.pillowResized(map: normalizedPrediction(fused), height: height,
                                                     width: width, filter: .bilinear)
+    }
+
+    /// A plate `[H, W, 3]` at the ``inputSize`` square, as the reference's `RescaleT` resizes it.
+    static func resized(_ plate: MLXArray) -> MLXArray {
+        let (height, width, side) = (plate.shape[0], plate.shape[1], inputSize)
+        guard height != side || width != side else { return plate }
+        let square = NFKMLXImagePreparation.resampled(
+            plate.expandedDimensions(axis: 0), rows: NFKMLXImagePreparation.scikitResizeWeights(from: height, to: side),
+            columns: NFKMLXImagePreparation.scikitResizeWeights(from: width, to: side))[0]
+        return clip(square, min: plate.min(), max: plate.max())
+    }
+
+    /// A plate `[H, W, 3]` as the reference's `ToTensorLab` normalizes it: over its own maximum, then by the ImageNet
+    /// mean and deviation of each channel.
+    static func normalized(_ plate: MLXArray) -> MLXArray {
+        let mean = MLXArray([Float(0.485), 0.456, 0.406])
+        let std = MLXArray([Float(0.229), 0.224, 0.225])
+        return (plate / maximum(plate.max(), MLXArray(Float(1e-8))) - mean) / std
     }
 
     /// Downloads the checkpoint from Hugging Face, then builds — no registry required.

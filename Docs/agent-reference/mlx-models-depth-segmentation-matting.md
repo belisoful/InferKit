@@ -144,7 +144,8 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   `train(false)` after applying the weights: MLXNN modules start in training mode, and a `BatchNorm`
   left there normalizes over the plate instead of reading its released running statistics, which cost
   three digits of parity before it was fixed. The backend runs `u2net_test.py`'s preparation
-  (`NFKMLXU2Net.matte`): scikit-image's antialiased `resize` to 320 × 320, `ToTensorLab`'s division by the
+  (`NFKMLXU2Net.matte`): scikit-image's antialiased `resize` to 320 × 320, which on a side under 320 blends the
+  border with black and then holds the result inside the picture's own range, `ToTensorLab`'s division by the
   maximum and ImageNet normalization, the fused output stretched by `normPRED`, and Pillow's bilinear resize
   of the 8-bit map back to the plate.
   Support level 3 since 2026-11-27 ([removal-candidates.md](../removal-candidates.md)): the parity, matte,
@@ -162,6 +163,29 @@ this subject to this file, not to AGENTS.md / CLAUDE.md. Keep the Documentation 
   stage 1 0.9999999999987647, stage 6 0.9999999999996586, and every side map ≥ 0.9999999999999148.
   IS-Net is the catalog's live saliency entry (`NFKMLXCatalogLive`): its matting backend opens a stateless
   frame stream, image in and the foreground and matte out.
+  `NFKMLXMatteTraining.swift` trains it and U²-Net at the objective their trainers share (xuebinqin/DIS b6764e2,
+  U-2-Net ac7e1c8; `run_reference.py side_map_loss`, `llm` env, `IK_SIDE_MAP_SRC`, `IK_PARITY_SIDE_MAP_LOSS`): the mean
+  binary cross-entropy of every sigmoid map at the input's size, unweighted, under Adam 1e-3 with no decay, clipping, or
+  schedule. U²-Net's seven maps include the fused one. The entropy is `BCELoss` over a float32 sigmoid
+  (`NFKProbabilityEntropy`), and the logit form is not the same loss: past a logit of 16.6 the sigmoid reads exactly 1, so
+  a background pixel called subject costs the cap of 100 and has no gradient. The normalizations are
+  `NFKTorchBatchNorm`, so a run folds torch's unbiased variance into the running statistics. The loaders differ. DIS
+  resizes both images bilinearly without antialiasing, cuts them to 8 bits, and mirrors left to right. U-2-Net resizes
+  the picture through scikit-image and the mask by nearest neighbor, flips top to bottom, cuts 288 of 320, and divides by
+  the cut's own maximum. DIS's intermediate supervision, off in its script, is not ported.
+  One training step against the reference in float64. The float64 column is this port's step on MLX's CPU
+  (`NFKFloat64Convolution`), as the largest distance of any gradient relative to its norm:
+
+  | Weights | Loss, ours and the reference's | Lowest float32 gradient cosine | Farthest float64 gradient |
+  | --- | --- | --- | --- |
+  | IS-Net, released | 33.760685, 33.760727 | 0.999996 | not run |
+  | U²-Net light, released | 32.575974, 32.575970 | 0.99998 | 1.2e-7 |
+  | U²-Net light, random | 5.0181184, 5.0181155 | not held | 1.2e-7 |
+
+  The random network's float32 gradients are printed and not held: the reference's own float32 step lies at cosine
+  0.9942 from its float64 one there, and ours at 0.9929. A released network is steady on a photograph and noisy on
+  random pixels, so the oracle reads crops of a portrait for it. It keeps the first size and matte on which the
+  reference's float32 lies within half the bar of its float64, and never looks at the port.
 - `NFKMLXBiRefNet` (`@objc`) — high-resolution background removal (`ZhengPeng7/BiRefNet`, MIT), run
   through `NFKMLXMattingBackend` and registered as `birefnet`. Three parts: a **Swin-v1-L backbone**
   that reuses SwinIR's window attention, a neck that concatenates a downscaled second view

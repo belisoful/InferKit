@@ -35,25 +35,40 @@ enum NFKTorchInitialization {
 enum NFKFloat64Convolution {
 
     /// `convolution` applied to NHWC `x`. MLX has no float64 convolution, so a float64 `x` is zero-padded by
-    /// the layer's padding and convolved as one matrix product per kernel tap, which MLX's CPU computes in
-    /// float64. Any other type takes the layer itself.
+    /// the layer's padding and goes through ``convolve(_:_:stride:dilation:groups:)``. Any other type takes the
+    /// layer itself.
     static func apply(_ convolution: Conv2d, _ x: MLXArray) -> MLXArray {
         guard x.dtype == .float64 else { return convolution(x) }
         let bordered = NFKMLXResample.spatiallyPadded(x, IntOrPair(convolution.padding), value: 0)
-        let weight = convolution.weight
-        let stride = convolution.stride.0
-        let height = (bordered.dim(1) - weight.dim(1)) / stride + 1
-        let width = (bordered.dim(2) - weight.dim(2)) / stride + 1
+        let output = convolve(bordered, convolution.weight, stride: convolution.stride.0,
+                              dilation: convolution.dilation.0, groups: convolution.groups)
+        return convolution.bias.map { output + $0 } ?? output
+    }
+
+    /// `weight` `[O, kH, kW, C / groups]` over an NHWC `x` that holds its own border. A float64 `x` is convolved as
+    /// one matrix product per kernel tap, which MLX's CPU computes in float64, and one product per channel when
+    /// every channel has its own filter. Any other type takes MLX's convolution.
+    static func convolve(_ x: MLXArray, _ weight: MLXArray, stride: Int = 1, dilation: Int = 1, groups: Int = 1) -> MLXArray {
+        guard x.dtype == .float64 else {
+            return conv2d(x, weight, stride: IntOrPair(stride), dilation: IntOrPair(dilation), groups: groups)
+        }
+        let depthwise = groups > 1
+        precondition(!depthwise || (groups == x.dim(3) && weight.dim(0) == groups),
+                     "a grouped float64 convolution gives each channel one filter")
+        let height = (x.dim(1) - dilation * (weight.dim(1) - 1) - 1) / stride + 1
+        let width = (x.dim(2) - dilation * (weight.dim(2) - 1) - 1) / stride + 1
         var output: MLXArray?
         for ky in 0 ..< weight.dim(1) {
             for kx in 0 ..< weight.dim(2) {
-                let tap = bordered[0..., .stride(from: ky, to: ky + stride * (height - 1) + 1, by: stride),
-                                   .stride(from: kx, to: kx + stride * (width - 1) + 1, by: stride), 0...]
-                let term = matmul(tap, weight[0..., ky, kx, 0...].transposed())
+                let (top, left) = (ky * dilation, kx * dilation)
+                let tap = x[0..., .stride(from: top, to: top + stride * (height - 1) + 1, by: stride),
+                            .stride(from: left, to: left + stride * (width - 1) + 1, by: stride), 0...]
+                let taps = weight[0..., ky, kx, 0...]
+                let term = depthwise ? tap * taps.reshaped([-1]) : matmul(tap, taps.transposed())
                 output = output.map { $0 + term } ?? term
             }
         }
-        return convolution.bias.map { output! + $0 } ?? output!
+        return output!
     }
 }
 

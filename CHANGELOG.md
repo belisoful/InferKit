@@ -670,6 +670,18 @@ Runtime:
 - An `NFKMLXTrainingCheckpoint` with an `optimizerStateURL` also records the random state of a seeded run, so a
   resumed run continues its dropout masks. A file written without that state still loads.
 
+#### Background removal learns your own mattes
+
+- `NFKMLXISNet.fineTune` and `NFKMLXU2Net.fineTune` train the two saliency networks on pictures and grayscale mattes at
+  their authors' objective: the binary cross-entropy of every side map against the matte, added up, under Adam at 1e-3.
+  `trainingExample(image:matte:)` reads a picture as each reference's loader does.
+- `NFKMLXU2Net` reads a picture with a side under 320 pixels as its reference does at the border, in the backend and in
+  training. It repeated the border pixel where scikit-image blends it with black.
+- `NFKMLXMatteTrainable.decoder` trains the decoder over a frozen encoder, for a small set or a batch of one.
+- `NFKMLXWeights.save` writes a file the models' own backends load. Objective-C runs the sequence through
+  `fineTuneWithWeightsURL:images:mattes:options:outputURL:error:`, with a `variant:` for U²-Net, and
+  `NFKMLXMatteFineTuneOptions`.
+
 #### The pronunciation model trains on your own lexicon
 
 - `NFKMLXNeuralG2P.fineTune` trains the grapheme-to-phoneme model on a lexicon in CMUdict's format. The model has no published

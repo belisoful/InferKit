@@ -1381,6 +1381,27 @@ final class MLXCustomizationExamples: XCTestCase {
         XCTAssertEqual(denoiser.backendIdentifier, NFKMLXNAFNet.modelName)
     }
 
+    // Docs/examples.md: Teaching background removal your own subjects
+    func testExampleTeachingBackgroundRemovalYourOwnSubjects() throws {
+        try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,
+                      "no Metal library for MLX; run Tools/mlx-metallib.sh or xcodebuild")
+        let tuned = FileManager.default.temporaryDirectory
+            .appendingPathComponent("matte-\(UUID().uuidString).safetensors")
+        defer { try? FileManager.default.removeItem(at: tuned) }
+
+        // A real run loads a release and trains IS-Net at 512 pixels or more; the light U²-Net, untrained, stands in.
+        let picture = Self.gray(96, level: 200), matte = Self.gray(96, level: 255)
+        let net = try NFKMLXU2Net.network(variant: .light, weightsURL: nil)
+        let history = try NFKMLXU2Net.fineTune(net, examples: { step in
+            [try NFKMLXU2Net.trainingExample(image: picture, matte: matte, seed: UInt64(step))]
+        }, trainable: .decoder, learningRate: 1e-4, steps: 2)
+        XCTAssertEqual(history.count, 2)
+
+        try NFKMLXWeights.save(net, to: tuned)
+        let cutout = try NFKMLXU2Net.backend(variant: .light, weightsURL: tuned)
+        XCTAssertEqual(cutout.backendIdentifier, NFKMLXU2Net.lightModelName)
+    }
+
     // Docs/examples.md: Training fast style transfer on your own style
     func testExampleTrainingFastStyleTransfer() throws {
         try XCTSkipIf(NFKMLXGPU.metalLibraryURL == nil,

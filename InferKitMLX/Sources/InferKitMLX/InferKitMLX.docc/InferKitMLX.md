@@ -213,6 +213,12 @@ The figures have three limits:
 
 - ``NFKMLXU2Net``
 - ``NFKMLXISNet``
+- ``NFKMLXU2NetNet``
+- ``NFKMLXISNetNet``
+- ``NFKMLXMatteTrainingExample``
+- ``NFKMLXMatteTrainable``
+- ``NFKMLXSideMapObjective``
+- ``NFKMLXMatteFineTuneOptions``
 - ``NFKMLXRVM``
 - ``NFKMLXMODNet``
 - ``NFKMLXBiRefNet``

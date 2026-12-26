@@ -6385,6 +6385,44 @@ try NFKMLXWeights.save(net, to: tuned)
 let denoiser = try NFKMLXNAFNet.backend(variant: .sidd, weightsURL: tuned)  // Objective-C: backendWithVariant:weightsURL:error:
 ```
 
+### Teaching background removal your own subjects
+
+IS-Net and U²-Net train on pictures and their mattes. A matte is a grayscale image of its picture's size, white on the
+subject.
+
+```swift
+let net = try NFKMLXISNet.network(weightsURL: releasedWeights)
+try NFKMLXISNet.fineTune(net, examples: { step in
+    let pair = mySet[step % mySet.count]
+    return [try NFKMLXISNet.trainingExample(image: pair.image, matte: pair.matte, seed: UInt64(step), side: 512)]
+}, trainable: .decoder, learningRate: 1e-4, steps: 1000)
+try NFKMLXWeights.save(net, to: tuned)
+let cutout = try NFKMLXISNet.backend(weightsURL: tuned)
+```
+
+From Objective-C, one call reads the images, trains, and writes the file:
+
+<!-- objc-check: given NSURL *isnetWeights; NSURL *tunedMatte; NSArray *subjects; NSArray *subjectMattes; -->
+```objc
+NFKMLXMatteFineTuneOptions *options = [[NFKMLXMatteFineTuneOptions alloc] init];
+options.steps = 1000;
+options.side = 512;
+options.trainable = NFKMLXMatteTrainableDecoder;
+options.learningRate = 1e-4f;
+NSArray<NSNumber *> *losses = [NFKMLXISNet fineTuneWithWeightsURL:isnetWeights
+                                                           images:subjects
+                                                           mattes:subjectMattes
+                                                          options:options
+                                                        outputURL:tunedMatte
+                                                            error:&error];
+id<NFKInferenceBackend> cutout = [NFKMLXISNet backendWithWeightsURL:tunedMatte error:&error];
+```
+
+- The references train every weight at 1e-3 on thousands of pictures, eight or twelve a step. A smaller set suits
+  `.decoder` and a lower rate, as here.
+- IS-Net's memory grows with the square of `side`. The release trained at 1024.
+- `NFKMLXU2Net` takes the same calls with a `variant:`. Its examples are cut to 288 pixels, as its authors cut them.
+
 ### Training fast style transfer on your own style
 
 Fast style transfer bakes one style into a network, and the reference trains each style from scratch:

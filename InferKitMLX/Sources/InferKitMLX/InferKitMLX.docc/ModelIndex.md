@@ -264,8 +264,8 @@ let objects = result.meshes   // one NFKMesh per object under NFKOutputMeshes; r
 
 | Model | Entry class | Network | Configuration for the released weights | Registered name | Base backend |
 | --- | --- | --- | --- | --- | --- |
-| U²-Net | ``NFKMLXU2Net`` | `NFKMLXU2NetNet` | ``NFKMLXU2NetVariant`` `.full` / `.light` | `u2net` · `u2netp` | ``NFKMLXMattingBackend`` |
-| IS-Net (DIS) | ``NFKMLXISNet`` | `NFKMLXISNetNet` | fixed geometry (stride-2 stem, six Residual U-block stages, six side maps) | `isnet` | ``NFKMLXMattingBackend`` |
+| U²-Net | ``NFKMLXU2Net`` | `NFKMLXU2NetNet` | ``NFKMLXU2NetVariant`` `.full` / `.light` | `u2net` · `u2netp`; fine-tune: `fineTune(_:examples:)` | ``NFKMLXMattingBackend`` |
+| IS-Net (DIS) | ``NFKMLXISNet`` | `NFKMLXISNetNet` | fixed geometry (stride-2 stem, six Residual U-block stages, six side maps) | `isnet`; fine-tune: `fineTune(_:examples:)` | ``NFKMLXMattingBackend`` |
 | Robust Video Matting | ``NFKMLXRVM`` | `NFKMLXRVMNet` | ``NFKMLXRVMVariant`` `.mobileNetV3` / `.resNet50` (`NFKMLXRVMConfiguration.large` / `.resNet50`); `downsampleRatio` for the guided-filter path | `robust-video-matting` · `-resnet50` · `robust-video-matting-clip` · `robust-video-matting-resnet50-clip` | ``NFKMLXMattingBackend`` (single frame) / ``NFKMLXVideoBackend`` (`clipBackend(variant:output:weightsURL:)`) |
 | MODNet | ``NFKMLXMODNet`` | `NFKMLXMODNetNet` | `NFKMLXMODNetConfiguration.base` | `modnet` | ``NFKMLXMattingBackend`` |
 | BiRefNet | ``NFKMLXBiRefNet`` | `NFKMLXBiRefNetModel` (Swin-v1-L backbone + ASPPDeformable decoder) | released `ZhengPeng7/BiRefNet` (`model.safetensors`, MIT); resizes to 1024 | `birefnet` | ``NFKMLXMattingBackend`` |

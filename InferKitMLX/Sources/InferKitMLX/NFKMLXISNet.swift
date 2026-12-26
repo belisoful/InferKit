@@ -18,7 +18,7 @@ import MLXNN
 
 /// The IS-Net dichotomous-segmentation network. Input `[1, H, W, 3]` → six side maps in `0...1`,
 /// each resampled to the input resolution.
-final class NFKMLXISNetNet: Module {
+public final class NFKMLXISNetNet: Module {
     // The reference names the stem `conv_in`: a plain stride-2 convolution with no norm and no
     // activation, which is what separates it from `myrebnconv` in the ground-truth encoder.
     @ModuleInfo(key: "conv_in") var convIn: Conv2d
@@ -28,7 +28,7 @@ final class NFKMLXISNetNet: Module {
     let side1, side2, side3, side4, side5, side6: Conv2d
     private let pool = MaxPool2d(kernelSize: 2, stride: 2)
 
-    override init() {
+    public override init() {
         _convIn.wrappedValue = Conv2d(inputChannels: 3, outputChannels: 64, kernelSize: 3, stride: 2, padding: 1)
 
         stage1 = NFKU2NetRSU(height: 7, inChannels: 64, midChannels: 32, outChannels: 64)
@@ -57,7 +57,10 @@ final class NFKMLXISNetNet: Module {
     }
 
     /// The six side maps, coarse-to-fine ordered `d1…d6` as the reference returns them.
-    func sides(_ input: MLXArray) -> [MLXArray] {
+    func sides(_ input: MLXArray) -> [MLXArray] { sideLogits(input).map { sigmoid($0) } }
+
+    /// ``sides(_:)`` before the sigmoid.
+    func sideLogits(_ input: MLXArray) -> [MLXArray] {
         let (height, width) = (input.shape[1], input.shape[2])
         let hx1 = stage1(convIn(input))
         let hx2 = stage2(pool(hx1))
@@ -73,7 +76,7 @@ final class NFKMLXISNetNet: Module {
         let hx1d = stage1d(concatenated([Self.align(hx2d, to: hx1), hx1], axis: 3))
 
         let logits = [side1(hx1d), side2(hx2d), side3(hx3d), side4(hx4d), side5(hx5d), side6(hx6)]
-        return logits.map { sigmoid(NFKMLXResample.resizeBilinear($0, height: height, width: width)) }
+        return logits.map { NFKMLXResample.resizeBilinear($0, height: height, width: width) }
     }
 
     /// The prediction: the finest side map, `[1, H, W, 1]` in `0...1`.
