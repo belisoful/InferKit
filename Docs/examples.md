@@ -6626,6 +6626,11 @@ try draft.save(to: tunedDraft)              // a release that draftDirectoryURL:
 The optimizer is the reference's: Muon over the draft's matrices and AdamW over its norms at 1e-3, with
 a linear warm-up over the first hundredth of the steps and a linear decay to zero.
 
+A P-EAGLE draft (a release with `ptd_token_id` or `mask_token_id`) trains through the same call on
+speculators' parallel objective: each step samples anchors at shrinking rates for up to eight depths, and
+each deeper position reads the parallel-drafting token beside the trained `mask_hidden`.
+`parallelObjective: NFKMLXPEagleObjective(depths:)` sets the depths.
+
 ### Adapting a decision model to your own decisions
 
 Laya's own README says the base checkpoints are near chance on a new decision task and that the

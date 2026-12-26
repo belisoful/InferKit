@@ -654,7 +654,10 @@ counts below are the ledger's, over its 186 rows.
   `Eagle3DraftModel` (`run_reference.py eagle3_loss`, loss 1.5056667 vs 1.5056664, gradients within
   relative 1.62e-6) and torch's Muon (`muon_steps`, relative 1.43e-6). The round trip saves a speculators
   release and reloads it through `NFKMLXEagle3Draft.load(directoryURL:precision:target:)`, the loader
-  behind `draftDirectoryURL:` and `NFKModelLoadOptionDraftModel`.
+  behind `draftDirectoryURL:` and `NFKModelLoadOptionDraftModel`. A P-EAGLE draft trains on
+  `NFKMLXPEagleObjective` instead: one parallel pass over conditional-on-distribution rows of the sequence,
+  each depth reading the parallel-drafting token and the trained `mask_hidden`. Measured against speculators'
+  `PEagleDraftModel` (`run_reference.py peagle_loss`; loss 1.4653606 vs 1.4653603, gradients within relative 1.46e-6).
 - `NFKMLXLoRA` / `NFKMLXLoRALinear` — low-rank adaptation, for the models with no small head to train
   (CLIP, Whisper: adapting them means reaching into the attention blocks, and doing that fully needs
   optimizer state proportional to the whole model). `NFKMLXLoRALinear` **subclasses `Linear`**, which is

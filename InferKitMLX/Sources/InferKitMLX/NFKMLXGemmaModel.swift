@@ -892,7 +892,20 @@ public final class NFKMLXGemmaNet: Module {
         return NFKGemma4TargetPass(hidden: trace[trace.count - 1][0], logits: logits[0], shared: shared)
     }
 
-    private func forward(_ embeddings: MLXArray, tokens: MLXArray, trace: inout [MLXArray],
+    /// The logits of `tokens` `[1, length]` after the positions `cache` holds, at the last position alone where
+    /// `lastPositionOnly`, and the residual stream entering each of `layers`, concatenated
+    /// `[1, length, layers.count · hidden]`: the states an EAGLE-3 draft reads. The cache takes the new positions.
+    func capturedPass(_ tokens: MLXArray, cache: NFKMLXGemma3Cache, capturing layers: [Int],
+                      lastPositionOnly: Bool) -> (logits: MLXArray, states: MLXArray) {
+        var trace = [MLXArray]()
+        let logits = forward(embed(tokens), tokens: tokens, trace: &trace, tracing: Set(layers),
+                             lastPositionOnly: lastPositionOnly, cache: cache)
+        return (logits, concatenated(layers.map { trace[$0] }, axis: -1))
+    }
+
+    /// `tracing` names the trace entries to keep; the others hold an empty placeholder, so the pass retains
+    /// only the states a caller reads. Nil keeps every entry.
+    private func forward(_ embeddings: MLXArray, tokens: MLXArray, trace: inout [MLXArray], tracing: Set<Int>? = nil,
                          lastPositionOnly: Bool = false, cache: NFKMLXGemma3Cache? = nil,
                          blocks: [Int]? = nil,
                          keeping: (([NFKMLXGemmaAttentionKind: (keys: MLXArray, values: MLXArray)]) -> Void)? = nil) -> MLXArray {
@@ -903,8 +916,12 @@ public final class NFKMLXGemmaNet: Module {
         // spliced in); the per-layer identity is the token's own slice of the second embedding.
         var hidden = embeddings
         let normalized = perLayerInputs(embeddings: embeddings, tokens: tokens)
+        let placeholder = MLXArray(Float(0))
+        func record(_ state: MLXArray, into trace: inout [MLXArray]) {
+            trace.append(tracing.map { $0.contains(trace.count) } ?? true ? state : placeholder)
+        }
 
-        trace.append(hidden)
+        record(hidden, into: &trace)
         let masks = NFKMLXGemmaCachedPass.masks(length: length, cache: cache, window: c.slidingWindow,
                                                 blocks: blocks, media: c.mediaAttention)
         let depth = activeLoopedDepth
@@ -920,10 +937,10 @@ public final class NFKMLXGemmaNet: Module {
                 layer(input, perLayerInput: normalized?[0..., 0..., index], mask: masks.mask(for: kind), shared: shared,
                       cache: cache?.cache(for: kind), layer: slot, keepsCache: keepsCache)
             }, keeping: { [$0.output, $0.keys, $0.values] }) else {
-                trace.append(input)
+                record(input, into: &trace)
                 return nil
             }
-            trace.append(next)
+            record(next, into: &trace)
             if index < c.firstSharedLayer {
                 latest[kind] = (keys, values)
             }
@@ -934,7 +951,9 @@ public final class NFKMLXGemmaNet: Module {
         hidden = norm(hidden)
         // The reference records its LAST hidden state after the final normalization, so the trace
         // matches its convention rather than ending on the raw last-layer output.
-        if !trace.isEmpty { trace[trace.count - 1] = hidden }
+        if !trace.isEmpty && tracing.map({ $0.contains(trace.count - 1) }) ?? true {
+            trace[trace.count - 1] = hidden
+        }
         if lastPositionOnly {
             hidden = hidden[0..., (length - 1) ..< length]
         }

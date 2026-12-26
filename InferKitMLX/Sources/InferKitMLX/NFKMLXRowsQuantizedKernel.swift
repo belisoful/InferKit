@@ -59,14 +59,14 @@ enum NFKMLXRowsQuantizedProduct {
     }
 
     /// Whether `x` through `layer` takes the kernel: `gpuRereadsWeightsPerRow` (or `kernelOverride`), a plain
-    /// `QuantizedLinear` (no subclass, which may add to the product) in affine mode at 4 or 8 bits with zero points
+    /// `QuantizedLinear` (no subclass, which may add to the product) in affine mode at 3, 4, or 8 bits with zero points
     /// and no global scale, 2 to `maximumRows` rows on the GPU stream, and rows of the scales' half-precision or
     /// float32 type.
     static func accepts(_ x: MLXArray, layer: QuantizedLinear) -> Bool {
         guard kernelOverride ?? gpuRereadsWeightsPerRow else { return false }
         let rows = x.size / Swift.max(x.dim(-1), 1)
         return type(of: layer) == QuantizedLinear.self && layer.mode == .affine && layer.globalScale == nil
-            && layer.biases != nil && (layer.bits == 4 || layer.bits == 8)
+            && layer.biases != nil && [3, 4, 8].contains(layer.bits)
             && layer.groupSize % valuesPerStep == 0
             && (2 ... maximumRows).contains(rows) && x.dim(-1) == layer.weight.dim(1) * 32 / layer.bits
             && [DType.bfloat16, .float16, .float32].contains(x.dtype) && layer.scales.dtype == x.dtype
@@ -118,7 +118,7 @@ enum NFKMLXRowsQuantizedProduct {
 
     // Each SIMD group computes OUTS outputs for every row. In a step a lane unpacks VALUES weights of each of its
     // outputs, all inside one quantization group, so a SIMD group reads 32 · VALUES contiguous weights of an output
-    // row. It then reads each row's VALUES inputs once and adds scale · Σx·q + bias · Σx to every output's sum,
+    // row. At 3 bits MLX packs eight values into three bytes, low bits first, so a step reads those bytes. It then reads each row's VALUES inputs once and adds scale · Σx·q + bias · Σx to every output's sum,
     // which is the dequantized product. Every loop has a constant trip count and unrolls, so the arrays stay in
     // registers. The lanes' float32 sums join through `simd_sum`.
     private static let kernel = MLXFast.metalKernel(
@@ -152,12 +152,21 @@ enum NFKMLXRowsQuantizedProduct {
                 #pragma clang loop unroll(full)
                 for (uint o = 0; o < OUTS; ++o) {
                     const uint output = min(first + o, outputs - 1);
-                    #pragma clang loop unroll(full)
-                    for (uint j = 0; j < WORDS; ++j) {
-                        const uint word = w[output * words + step * WORDS + j];
+                    if (BITS == 3) {
+                        const device uint8_t* bytes = (const device uint8_t*)w + output * words * 4 + step * 3;
+                        const uint packed = uint(bytes[0]) | (uint(bytes[1]) << 8) | (uint(bytes[2]) << 16);
                         #pragma clang loop unroll(full)
-                        for (uint p = 0; p < PER_WORD; ++p) {
-                            q[o][j * PER_WORD + p] = float((word >> (p * BITS)) & MASK);
+                        for (uint p = 0; p < VALUES; ++p) {
+                            q[o][p] = float((packed >> (p * 3)) & MASK);
+                        }
+                    } else {
+                        #pragma clang loop unroll(full)
+                        for (uint j = 0; j < WORDS; ++j) {
+                            const uint word = w[output * words + step * WORDS + j];
+                            #pragma clang loop unroll(full)
+                            for (uint p = 0; p < PER_WORD; ++p) {
+                                q[o][j * PER_WORD + p] = float((word >> (p * BITS)) & MASK);
+                            }
                         }
                     }
                     const uint group = output * groups + start / GROUP;

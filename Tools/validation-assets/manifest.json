@@ -2542,6 +2542,75 @@
       "note": "Qwen3 32B (Apache-2.0), the dense language decoder at 64 layers, ~65.5 GB at bf16. It streams the layers .automatic cannot hold. Record (llm env): the logits, the layer states, and the greedy continuation, each decoder layer read as its forward reaches it (`run_reference.py dense_layerwise <out> --checkpoint <this directory>`, bfloat16 by default, `DENSE_DTYPE` to change it; `DENSE_CHECK=1` also requires a release small enough to hold whole to agree bit for bit) -> IK_PARITY_QWEN3_32B (reference/qwen3-32b-dense-layerwise.safetensors)."
     },
     {
+      "key": "QWEN3_14B_EAGLE3",
+      "repo": "RedHatAI/Qwen3-14B-speculator.eagle3",
+      "revision": "2d489f5a8e490507e4fba701a5515e291f211fdc",
+      "directory": "qwen3-14b-eagle3",
+      "files": [
+        "README.md",
+        "config.json",
+        "eagle3.py",
+        "generation_config.json",
+        "model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_QWEN3_14B_EAGLE3": "",
+        "IK_PARITY_EAGLE3_QWEN3_14B": "records/eagle3_qwen3_14b_draft.safetensors"
+      },
+      "note": "RedHatAI's EAGLE-3 draft for Qwen3-14B (Apache-2.0), 2.78 GB at bf16: one Llama layer over the target's states after layers 2, 20, and 37, a 32000-token draft vocabulary. Its oracle (speculators env) is the draft forward at float64 written from the scheme its release describes: an opening pass over 8 positions with seeded target states and one chained step (`run_reference.py eagle3_draft_real <out> --checkpoint <this directory>`) -> IK_PARITY_EAGLE3_QWEN3_14B (records/eagle3_qwen3_14b_draft.safetensors)."
+    },
+    {
+      "key": "QWEN3_32B_EAGLE3",
+      "repo": "RedHatAI/Qwen3-32B-speculator.eagle3",
+      "revision": "9279c919c214d1187e01490d70786b1aea32f0b2",
+      "directory": "qwen3-32b-eagle3",
+      "files": [
+        "README.md",
+        "config.json",
+        "eagle3.py",
+        "generation_config.json",
+        "model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_QWEN3_32B_EAGLE3": "",
+        "IK_PARITY_EAGLE3_QWEN3_32B": "records/eagle3_qwen3_32b_draft.safetensors"
+      },
+      "note": "RedHatAI's EAGLE-3 draft for Qwen3-32B (Apache-2.0), 3.12 GB at bf16: one Llama layer over the target's states after layers 2, 32, and 61, a 32000-token draft vocabulary. Its oracle (speculators env) is the draft forward at float64 written from the scheme its release describes: an opening pass over 8 positions with seeded target states and one chained step (`run_reference.py eagle3_draft_real <out> --checkpoint <this directory>`) -> IK_PARITY_EAGLE3_QWEN3_32B (records/eagle3_qwen3_32b_draft.safetensors)."
+    },
+    {
+      "key": "GEMMA4_31B_EAGLE3",
+      "repo": "RedHatAI/gemma-4-31B-it-speculator.eagle3",
+      "revision": "fba7508f172d0100012a049fb199afdeac57e1f5",
+      "directory": "gemma4-31b-eagle3",
+      "files": [
+        "README.md",
+        "config.json",
+        "config.py",
+        "model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_GEMMA4_31B_EAGLE3": "",
+        "IK_PARITY_EAGLE3_GEMMA4_31B": "records/eagle3_gemma4_31b_draft.safetensors"
+      },
+      "note": "RedHatAI's EAGLE-3 draft for Gemma 4 31B (Apache-2.0), 4.47 GB at bf16: one Llama layer over the target's states after layers 2, 30, and 57 (`eagle_aux_hidden_state_layer_ids`), a 32000-token draft vocabulary, and the target's whole 262144-row embedding. Its oracle (speculators env) is the draft forward at float64 written from the scheme its release describes: an opening pass over 8 positions with seeded target states and one chained step (`run_reference.py eagle3_draft_real <out> --checkpoint <this directory>`) -> IK_PARITY_EAGLE3_GEMMA4_31B (records/eagle3_gemma4_31b_draft.safetensors)."
+    },
+    {
+      "key": "GPT_OSS_20B_PEAGLE",
+      "repo": "amazon/GPT-OSS-20B-P-EAGLE",
+      "revision": "05a61ee59c8ff1bb3ca544a7d8803410c89122f9",
+      "directory": "gpt-oss-20b-p-eagle",
+      "files": [
+        "README.md",
+        "config.json",
+        "model.safetensors"
+      ],
+      "config": {
+        "IK_VAL_GPT_OSS_PEAGLE": "",
+        "IK_PARITY_PEAGLE_GPT_OSS": "records/peagle_gpt_oss_draft.safetensors"
+      },
+      "note": "Amazon's P-EAGLE draft for gpt-oss-20b (Apache-2.0), 3.60 GB at bf16: an EAGLE-3 first layer (`midlayer`) and three Llama layers over three target states, the full 201088-token vocabulary, and `mask_hidden` with `ptd_token_id` 201020 standing in for the positions it drafts in parallel. Its oracle (speculators env) is the draft forward at float64 written from the scheme the release describes (`run_reference.py peagle_draft_real <out> --checkpoint <this directory>`) -> IK_PARITY_PEAGLE_GPT_OSS (records/peagle_gpt_oss_draft.safetensors)."
+    },
+    {
       "key": "MISTRAL_SMALL",
       "repo": "mistralai/Mistral-Small-24B-Instruct-2501",
       "revision": "9527884be6e5616bdd54de542f9ae13384489724",
@@ -7744,7 +7813,10 @@
       "why": "The EAGLE-3 draft's training objective from vllm-project/speculators 0.10.0 (Apache-2.0), which requires Python 3.11 or later, torch 2.9 to 2.15, and transformers 5.0 to 5.27. Its attention module imports flex attention at load; the oracle runs the eager attention and the eager kl_div loss, so no Triton kernel runs.",
       "rebuild": "/opt/homebrew/bin/python3.12 -m venv ~/.inferkit-validation/speculatorsvenv && ~/.inferkit-validation/speculatorsvenv/bin/pip install speculators==0.10.0 torch==2.15.0 transformers==5.22.1 safetensors pillow",
       "modes": [
-        "eagle3_loss"
+        "eagle3_loss",
+        "eagle3_draft_real",
+        "peagle_loss",
+        "peagle_draft_real"
       ]
     },
     "grounding_dino": {
@@ -9330,6 +9402,7 @@
     {"key": "IK_PARITY_NEMOTRON_ASR_TOKENIZER", "record": "records/nemotron-asr-tokenizer.safetensors", "environment": "nemo", "command": "nemotron_asr_tokenizer --checkpoint $IK_VAL_NEMOTRON_ASR_STREAMING (29 transcripts: their UTF-8 bytes, tokenizers' tokenizer.json ids and normalized text, and NeMo's SentencePieceTokenizer ids from the .nemo's tokenizer.model beside the release)"},
     {"key": "IK_PARITY_QWEN3TTS_LOSS", "record": "records/qwen3tts-loss.safetensors", "environment": "llm", "command": "qwen3tts_loss --checkpoint $IK_QWEN3TTS_SRC (the tiny Base model of `qwen3tts`, one utterance collated by the reference's finetuning/dataset.py, the objective as sft_12hz.py intends it, and the shipped script's loss as the control)"},
     {"key": "IK_PARITY_EAGLE3_LOSS", "record": "records/eagle3-loss.safetensors", "environment": "speculators", "command": "eagle3_loss --checkpoint /tmp (speculators' Eagle3DraftModel forward over a tiny two-layer Llama draft, three unrolled steps, eager attention and the eager kl_div loss: the unshifted tokens, states, and loss mask, the target's draft-vocabulary logits, the summed loss over the draft positions, and the gradient of every trained parameter)"},
+    {"key": "IK_PARITY_PEAGLE_LOSS", "record": "records/peagle-loss.safetensors", "environment": "speculators", "command": "peagle_loss --checkpoint /tmp (speculators' PEagleDraftModel forward over a tiny two-layer Llama draft, conditional-on-distribution sampling over four depths drawn seeded and recorded, eager attention and the eager kl_div loss: the unshifted tokens, states, and loss mask, the target's draft-vocabulary logits, the sampled anchors and depths, the summed loss over the draft positions, and the gradient of every trained parameter)"},
     {"key": "IK_PARITY_MUON_STEPS", "record": "records/muon-steps.safetensors", "environment": "flux3", "command": "muon_steps --checkpoint /tmp (torch.optim.Muon over four seeded gradients on a 24x40 and a 40x24 matrix at lr 0.02, momentum 0.95, Nesterov, weight decay 0.1, under the original and match_rms_adamw rate adjustments)"},
     {"key": "IK_PARITY_GROUNDING_DINO_LOSS", "record": "records/grounding-dino-loss.safetensors", "environment": "gdino", "command": "grounding_dino_loss --checkpoint $IK_VAL_GROUNDING_DINO_TINY (transformers' current objective: the predictions, the matches, each term of loss_dict, the total, and three parameters' gradients, with IK_MIDI3D_SRC set for the example scene)"}
   ]

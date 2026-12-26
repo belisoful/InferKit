@@ -936,6 +936,7 @@ The figures have three limits:
 - ``NFKMLXCausalLanguageObjective``
 - ``NFKMLXEagle3Draft``
 - ``NFKMLXEagle3Objective``
+- ``NFKMLXPEagleObjective``
 - ``NFKMLXEagle3Trainable``
 - ``NFKMLXMuon``
 - ``NFKMLXDemucsNet``

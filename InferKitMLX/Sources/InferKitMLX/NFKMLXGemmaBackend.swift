@@ -31,14 +31,17 @@ final class NFKGemmaBackendHolder: @unchecked Sendable {
     let cached: NFKGemmaCachedGeneration?
     /// A Gemma 4 drafter reading the decoder's passes; nil where none drafts.
     let assistant: NFKGemma4AssistedDraft?
+    /// An EAGLE-3 draft reading the decoder's states; nil where none drafts.
+    let eagle: NFKGemmaEagleDraft?
     init(logits: @escaping (MLXArray) -> MLXArray, tokenizer: NFKMLXGemmaTokenizer,
          draft: ((MLXArray) -> MLXArray)? = nil, cached: NFKGemmaCachedGeneration? = nil,
-         assistant: NFKGemma4AssistedDraft? = nil) {
+         assistant: NFKGemma4AssistedDraft? = nil, eagle: NFKGemmaEagleDraft? = nil) {
         self.logits = logits
         self.tokenizer = tokenizer
         self.draft = draft
         self.cached = cached
         self.assistant = assistant
+        self.eagle = eagle
     }
 }
 
@@ -108,23 +111,27 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     /// Introduced in InferKit 0.4.0.
     @objc public var streamedBytesPerPass: Int { layerStream?.bytesPerPass ?? 0 }
 
-    /// Whether generation drafts, with a smaller Gemma 4 release of the same vocabulary or with the release's
-    /// drafter (``NFKMLXGemmaLanguage/backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``).
+    /// Whether generation drafts, with a smaller Gemma 4 release of the same vocabulary, with the release's
+    /// drafter, or with an EAGLE-3 draft
+    /// (``NFKMLXGemmaLanguage/backend(directoryURL:draftDirectoryURL:precision:residency:draftBits:)``).
     /// Introduced in InferKit 0.4.0.
-    @objc public var hasDraftModel: Bool { holder.draft != nil || holder.assistant != nil }
+    @objc public var hasDraftModel: Bool { holder.draft != nil || holder.assistant != nil || holder.eagle != nil }
 
     /// The tokens a draft proposes each round where a request sets no `NFKMLXGenerationParameterKey.draftTokens`;
     /// 0 decodes without the draft.
     ///
     /// @discussion A release drafter starts at 3. On the E2B drafter, 3 a round matched the release's
     /// ``releaseDraftTokens`` (6) on code and outran it on prose, where 6 a round keeps one proposal in eight.
-    /// Setting this to ``releaseDraftTokens`` drafts as the release's configuration does. A draft release starts
-    /// at 4, and a backend without a draft at 0. Introduced in InferKit 0.4.0.
+    /// Setting this to ``releaseDraftTokens`` drafts as the release's configuration does. An EAGLE-3 draft starts
+    /// at its release's `speculative_tokens`, a draft release at 4, and a backend without a draft at 0.
+    /// Introduced in InferKit 0.4.0.
     @objc public var defaultDraftTokens: Int
 
-    /// The tokens a round the release drafter's configuration proposes (`num_assistant_tokens`), or 0 without a
-    /// release drafter. Introduced in InferKit 0.4.0.
-    @objc public var releaseDraftTokens: Int { holder.assistant?.net.configuration.proposals ?? 0 }
+    /// The tokens a round the release drafter's configuration proposes (`num_assistant_tokens`), or an EAGLE-3
+    /// draft's (`speculative_tokens`), or 0 without either. Introduced in InferKit 0.4.0.
+    @objc public var releaseDraftTokens: Int {
+        holder.assistant?.net.configuration.proposals ?? holder.eagle?.draft.configuration.proposalsPerRound ?? 0
+    }
 
     /// The tokens a release drafter proposes each round by default.
     static let assistedDraftTokens = 3
@@ -139,9 +146,10 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
     init(logits: @escaping (MLXArray) -> MLXArray, tokenizer: NFKMLXGemmaTokenizer, identifier: String,
          expertStore: NFKMLXExpertStore? = nil, layerStream: NFKMLXLayerStream? = nil,
          draft: ((MLXArray) -> MLXArray)? = nil, modules: [Module] = [], releaseDirectoryURL: URL? = nil,
-         cached: NFKGemmaCachedGeneration? = nil, assistant: NFKGemma4AssistedDraft? = nil) {
+         cached: NFKGemmaCachedGeneration? = nil, assistant: NFKGemma4AssistedDraft? = nil,
+         eagle: NFKGemmaEagleDraft? = nil) {
         self.holder = NFKGemmaBackendHolder(logits: logits, tokenizer: tokenizer, draft: draft, cached: cached,
-                                            assistant: assistant)
+                                            assistant: assistant, eagle: eagle)
         self.identifier = identifier
         self.describedModules = modules
         self.releaseDirectoryURL = releaseDirectoryURL
@@ -156,7 +164,8 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         chatTemplate = releaseDirectoryURL.flatMap(NFKMLXLanguage.chatTemplate(inDirectory:))
         carriesTurnMarkers = tokenizer.id(forToken: "<|turn>") != nil && tokenizer.id(forToken: "<turn|>") != nil
         defaultDraftTokens = assistant != nil ? Self.assistedDraftTokens
-            : draft != nil ? NFKMLXGenerationOptions().draftTokens : 0
+            : eagle.map { $0.draft.configuration.proposalsPerRound ?? NFKMLXGenerationOptions().draftTokens }
+            ?? (draft != nil ? NFKMLXGenerationOptions().draftTokens : 0)
         super.init()
     }
 
@@ -531,10 +540,11 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
         return ids
     }
 
-    /// Generation. With `draftTokens` above 0, a release drafter's proposals verify through the decoder's cache
-    /// each round, and a draft model's run the whole growing sequence through the decoder. Otherwise a cached decoder continues the conversation `request` names or
-    /// its prompt's prefix finds, prefills the rest, and runs each new token alone, and a decoder without a
-    /// cache runs the whole growing sequence each step. A step whose streamed layer could not be read throws,
+    /// Generation. With `draftTokens` above 0, a release drafter's or an EAGLE-3 draft's proposals verify through
+    /// the decoder's cache each round, and a draft model's run the whole growing sequence through the decoder.
+    /// Otherwise a cached decoder continues the conversation `request` names or its prompt's prefix finds,
+    /// prefills the rest, and runs each new token alone, and a decoder without a cache runs the whole growing
+    /// sequence each step. A step whose streamed layer could not be read throws,
     /// and the next request reads the release again. Answers the tokens produced, the limit, and how many of
     /// the prompt's tokens a kept cache already held. `onToken` builds, from the
     /// limit, the callback that sees each token; its false ends the run.
@@ -554,6 +564,12 @@ public final class NFKMLXGemmaBackend: NSObject, NFKInferenceBackend {
             return (try NFKMLXGemma4AssistedDrafting.generate(
                 prompt: promptTokens, assistant: assistant, verify: verifyStream, proposals: draftTokens,
                 sampling: sampling, limit: limit, seed: seed, stops: stops, report: &report, onToken: onToken), limit, 0)
+        }
+        if let eagle = holder.eagle, draftTokens > 0 {
+            var report = NFKMLXSpeculativeReport()
+            defer { lastSpeculativeReport = report }
+            return (try eagle.generate(prompt: promptTokens, verify: verifyStream, proposals: draftTokens, sampling: sampling,
+                                       limit: limit, seed: seed, stops: stops, report: &report, onToken: onToken), limit, 0)
         }
         if let draft = holder.draft, draftTokens > 0 {
             return (try speculate(promptTokens, draft: draft, proposals: draftTokens, sampling: sampling,
@@ -778,8 +794,10 @@ public extension NFKMLXGemmaLanguage {
     /// reply: the E2B's per-layer embedding alone is 4.7 GB at bfloat16. A release drafter
     /// (`gemma-4-*-it-assistant`) verifies through the release's cache each round and is held at `precision`
     /// whatever `draftBits` asks: it holds 79 million parameters, and 4 bits lowers the E2B drafter's kept
-    /// proposals from 12% to 1.6%. The release is held as `residency` plans it against what the draft leaves
-    /// of the working set. Introduced in InferKit 0.4.0.
+    /// proposals from 12% to 1.6%. An EAGLE-3 draft (``NFKMLXEagle3Draft``) reads the states entering three of the
+    /// release's layers, verifies through its cache each round, and is held at its release's own precision. The
+    /// release is held as `residency` plans it against what the draft leaves of the working set. Introduced in
+    /// InferKit 0.4.0.
     static func backend(directoryURL: URL, draftDirectoryURL: URL, precision: NFKMLXWeightPrecision = .float32,
                         residency: NFKMLXResidency = .automatic, draftBits: Int? = 4) throws -> NFKMLXGemmaBackend {
         try backend(directoryURL: directoryURL, draftDirectoryURL: draftDirectoryURL, precision: precision,
@@ -803,6 +821,10 @@ public extension NFKMLXGemmaLanguage {
             return try assistedBackend(directoryURL: directoryURL, assistantDirectoryURL: draftDirectoryURL,
                                        precision: precision, residency: residency, tokenizer: tokenizer,
                                        adapters: adapters)
+        }
+        if NFKMLXEagle3Draft.isRelease(at: draftDirectoryURL) {
+            return try eagleBackend(directoryURL: directoryURL, draftDirectoryURL: draftDirectoryURL, precision: precision,
+                                    residency: residency, tokenizer: tokenizer, adapters: adapters)
         }
         let draft = try textDecoder(directoryURL: draftDirectoryURL, precision: draftBits == nil ? precision : .checkpoint,
                                     residency: .resident, streams: false)

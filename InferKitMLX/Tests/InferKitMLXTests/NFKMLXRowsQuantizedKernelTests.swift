@@ -26,14 +26,19 @@ final class NFKMLXRowsQuantizedKernelTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A layer whose weight packs `values[n][k]` (each below 2^bits) with the given scales and zero points.
+    /// A layer whose weight packs `values[n][k]` (each below 2^bits) with the given scales and zero points: value k
+    /// of a row at bits k · bits of the row's little-endian bit stream, the order MLX writes at every width.
     private func layer(values: [[UInt32]], bits: Int, groupSize: Int, scales: MLXArray, biases: MLXArray)
         -> QuantizedLinear {
-        let perWord = 32 / bits
         let packed = values.map { row in
-            stride(from: 0, to: row.count, by: perWord).map { start in
-                (0 ..< perWord).reduce(UInt32(0)) { word, p in word | (row[start + p] << UInt32(p * bits)) }
+            var words = [UInt32](repeating: 0, count: row.count * bits / 32)
+            for (k, value) in row.enumerated() {
+                for b in 0 ..< bits where (value >> UInt32(b)) & 1 == 1 {
+                    let position = k * bits + b
+                    words[position / 32] |= UInt32(1) << UInt32(position % 32)
+                }
             }
+            return words
         }
         let weight = MLXArray(packed.flatMap { $0 }).reshaped([values.count, packed[0].count])
         return QuantizedLinear(weight: weight, scales: scales, biases: biases, groupSize: groupSize, bits: bits)
@@ -57,7 +62,7 @@ final class NFKMLXRowsQuantizedKernelTests: XCTestCase {
     func testTheKernelReadsThePackedWeightsWhereMLXWritesThem() throws {
         try requireMLXRuntime()
         let width = 256, outputs = 10
-        for bits in [4, 8] {
+        for bits in [3, 4, 8] {
             for groupSize in [32, 64, 128] {
                 let values = (0 ..< outputs).map { n in (0 ..< width).map { k in UInt32((n * 7 + k * 3) % (1 << bits)) % 5 } }
                 let groups = width / groupSize
@@ -89,7 +94,7 @@ final class NFKMLXRowsQuantizedKernelTests: XCTestCase {
     func testTheKernelTracksMLXsProductOnARandomLayer() throws {
         try requireMLXRuntime()
         MLXRandom.seed(3)
-        for bits in [4, 8] {
+        for bits in [3, 4, 8] {
             let dense = Linear(512, 72, bias: true)
             let quantized = QuantizedLinear(dense, groupSize: 64, bits: bits)
             let x = MLXRandom.normal([1, 5, 512])

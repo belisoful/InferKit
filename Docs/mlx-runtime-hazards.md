@@ -162,7 +162,7 @@ verifies 2, 3, 4, 5, 6, and 8 tokens in 1.13, 1.52, 1.92, 2.34, 3.71, and 3.72 d
 speculative round verifies that many tokens, so drafting barely pays: EAGLE-3 with three proposals
 decodes at 0.97× and 1.20× the plain rate on two prompts.
 
-**Rule:** inside a language decoder, a plain affine `QuantizedLinear` at 4 or 8 bits on 2 to 8 rows goes
+**Rule:** inside a language decoder, a plain affine `QuantizedLinear` at 3, 4, or 8 bits on 2 to 8 rows goes
 through `NFKMLXRowsQuantizedKernel.swift` on a GPU before family 15 (read from Metal's architecture name,
 `applegpu_g13s` on an M1 Max). The kernel reads each packed weight once for every row and sums in float32.
 The same passes then take 1.11, 1.23, 1.38, 1.53, 1.80, and 2.27 steps, and EAGLE-3 decodes at 1.26× and

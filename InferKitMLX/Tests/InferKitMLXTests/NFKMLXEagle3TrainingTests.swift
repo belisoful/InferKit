@@ -18,10 +18,10 @@ final class NFKMLXEagle3TrainingTests: XCTestCase {
 
     private let evenTokens = Array(stride(from: 0, to: NFKMLXLanguageConfiguration.tiny.vocabularySize, by: 2))
 
-    /// A speculators `config.json` for a draft over the tiny target.
-    private func configurationJSON(layers: Int, normOutput: Bool = false) throws -> Data {
+    /// A speculators `config.json` for a draft over the tiny target; with `parallelToken`, a P-EAGLE draft's.
+    private func configurationJSON(layers: Int, normOutput: Bool = false, parallelToken: Int? = nil) throws -> Data {
         let tiny = NFKMLXLanguageConfiguration.tiny
-        let config: [String: Any] = [
+        var config: [String: Any] = [
             "architectures": ["Eagle3Speculator"], "speculators_model_type": "eagle3",
             "norm_before_residual": true, "norm_output": normOutput, "eagle_aux_hidden_state_layer_ids": [0, 1, 2],
             "transformer_layer_config": [
@@ -32,12 +32,18 @@ final class NFKMLXEagle3TrainingTests: XCTestCase {
                 "initializer_range": 0.1,
             ] as [String: Any],
         ]
+        if let parallelToken {
+            config["architectures"] = ["PEagleSpeculator"]
+            config["speculators_model_type"] = "peagle"
+            config["mask_token_id"] = parallelToken
+        }
         return try JSONSerialization.data(withJSONObject: config)
     }
 
-    private func tinyDraft(target: NFKMLXLanguageNet, layers: Int = 1, normOutput: Bool = false) throws
-        -> NFKMLXEagle3Draft {
-        try NFKMLXEagle3Draft.network(configurationJSON: configurationJSON(layers: layers, normOutput: normOutput),
+    private func tinyDraft(target: NFKMLXLanguageNet, layers: Int = 1, normOutput: Bool = false,
+                           parallelToken: Int? = nil) throws -> NFKMLXEagle3Draft {
+        try NFKMLXEagle3Draft.network(configurationJSON: configurationJSON(layers: layers, normOutput: normOutput,
+                                                                           parallelToken: parallelToken),
                                       target: target, draftVocabulary: evenTokens)
     }
 
@@ -193,6 +199,80 @@ final class NFKMLXEagle3TrainingTests: XCTestCase {
         }
     }
 
+    // MARK: - P-EAGLE
+
+    func testTheParallelPassOfOneRolloutIsTheDraftsParallelProposal() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(17)
+        let target = NFKMLXLanguage.makeNet(.tiny)
+        let draft = try tinyDraft(target: target, layers: 2, parallelToken: 509)
+        let tokens = sequence(count: 10, stride: 13, offset: 5).reshaped([1, 10])
+        let states = MLXRandom.normal([1, 10, 3 * NFKMLXLanguageConfiguration.tiny.hiddenSize])
+        let (anchor, deeper) = (4, 3)
+        let anchors = Array(0 ..< 9) + [Int](repeating: anchor, count: deeper)
+        let depths = [Int](repeating: 0, count: 9) + Array(1 ... deeper)
+        let parallel = draft.parallelLogits(tokens: tokens, states: states, anchors: anchors, depths: depths)
+
+        let inputs = draft.parallelInputs(depths: deeper)
+        let proposalTokens = concatenated([tokens[0..., 1 ... (anchor + 1)], MLXArray(inputs.tokens.map(Int32.init))
+            .reshaped([1, deeper]).asType(tokens.dtype)], axis: 1)
+        let proposalStates = concatenated([states[0..., 0 ... anchor], inputs.states], axis: 1)
+        let proposal = draft(tokens: proposalTokens, states: proposalStates, cache: draft.makeCache(window: nil)).logits
+        XCTAssertLessThan(relativeDifference(parallel[0..., 9...], proposal[0..., (anchor + 1)...]), 1e-5)
+        XCTAssertLessThan(relativeDifference(parallel[0..., 0 ... anchor], proposal[0..., 0 ... anchor]), 1e-5)
+    }
+
+    func testTheParallelSampleShrinksEachDepth() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(18)
+        let objective = NFKMLXPEagleObjective(depths: 5)
+        let admitted = Array(4 ..< 40)
+        let rows = objective.sample(admitted: admitted, length: 40)
+        XCTAssertEqual(Array(rows.anchors.prefix(40)), Array(0 ..< 40))
+        for depth in 1 ..< 5 {
+            let anchors = zip(rows.anchors, rows.depths).filter { $0.1 == depth }.map(\.0)
+            let expected = Int(Float(admitted.count - depth) * Swift.max(Foundation.pow(0.7, Float(depth)), 0.2))
+            XCTAssertLessThanOrEqual(anchors.count, expected, "depth \(depth)")
+            XCTAssertGreaterThan(anchors.count, 0, "depth \(depth)")
+            XCTAssertEqual(anchors, anchors.sorted())
+            XCTAssertTrue(anchors.allSatisfy { admitted.contains($0 + depth) })
+        }
+        XCTAssertEqual(rows.depths, rows.depths.sorted())
+        XCTAssertEqual(rows.anchors.count, rows.depths.count)
+    }
+
+    func testAPEagleFineTuneTrainsItsStateAndSavesAsARelease() throws {
+        try requireMLXRuntime()
+        MLXRandom.seed(19)
+        let target = NFKMLXLanguage.makeNet(.tiny)
+        eval(target)
+        let draft = try tinyDraft(target: target, layers: 2, parallelToken: 509)
+        let maskHidden = copied(try XCTUnwrap(draft.maskHidden))
+        let head = copied(draft.lmHead.weight)
+        let sequence = sequence(count: 24, stride: 7, offset: 3)
+        let losses = try NFKMLXEagle3Draft.fineTune(draft, target: target, examples: { _ in (sequence, 4) }, steps: 16,
+                                                    parallelObjective: NFKMLXPEagleObjective(depths: 4),
+                                                    learningRate: 1e-2, seed: 4)
+        XCTAssertLessThan(losses.last!, 0.5 * losses.first!)
+        XCTAssertGreaterThan(abs(try XCTUnwrap(draft.maskHidden) - maskHidden).max().item(Float.self), 0)
+        XCTAssertEqual(abs(draft.lmHead.weight - head).max().item(Float.self), 0, "the output projection is frozen")
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("peagle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try draft.save(to: directory)
+        XCTAssertTrue(NFKMLXEagle3Draft.isRelease(at: directory))
+        let stored = try NFKMLXWeights.loadCheckpoint(url: directory.appendingPathComponent("model.safetensors")).arrays
+        XCTAssertNotNil(stored["mask_hidden"])
+        let loaded = try NFKMLXEagle3Draft.load(directoryURL: directory, precision: .float32, target: target)
+        XCTAssertEqual(loaded.configuration.parallelDraftToken, 509)
+        let tokens = sequence.reshaped([1, 24])
+        let states = MLXRandom.normal([1, 24, 3 * NFKMLXLanguageConfiguration.tiny.hiddenSize])
+        let rows = NFKMLXPEagleObjective(depths: 4).sample(admitted: Array(3 ..< 23), length: 23)
+        XCTAssertLessThan(relativeDifference(
+            loaded.parallelLogits(tokens: tokens, states: states, anchors: rows.anchors, depths: rows.depths),
+            draft.parallelLogits(tokens: tokens, states: states, anchors: rows.anchors, depths: rows.depths)), 1e-6)
+    }
+
     func testTheDraftVocabularyKeepsTheMostFrequentTokens() {
         let counts = [5: 3, 9: 3, 2: 1, 7: 10, 11: 0]
         XCTAssertEqual(NFKMLXEagle3Draft.draftVocabulary(tokenCounts: counts, size: 3), [5, 7, 9])
@@ -250,6 +330,55 @@ final class NFKMLXEagle3TrainingTests: XCTestCase {
             }
             let cosine = (gradient * expected).sum() / (MLX.sqrt(gradient.square().sum() * expected.square().sum()) + 1e-30)
             print("VALIDATION PARITY eagle3_loss gradient \(releaseKey): cosine \(cosine.item(Float.self)), "
+                  + "relative \(relativeDifference(gradient, expected))")
+            XCTAssertLessThan(relativeDifference(gradient, expected), 1e-4, releaseKey)
+            compared += 1
+        }
+        XCTAssertEqual(compared, record.keys.filter { $0.hasPrefix("g::") }.count, "every recorded gradient is compared")
+    }
+
+    func testTheParallelObjectiveMatchesSpeculators() throws {
+        try requireMLXRuntime()
+        guard let path = NFKMLXValidationConfig.environment["IK_PARITY_PEAGLE_LOSS"] else {
+            throw XCTSkip("set IK_PARITY_PEAGLE_LOSS (run_reference.py peagle_loss)")
+        }
+        let record = try NFKMLXWeights.loadCheckpoint(url: URL(fileURLWithPath: path)).arrays
+        let target = NFKMLXLanguage.makeNet(.tiny)
+        let vocabulary = record["draft_vocabulary"]!.asArray(Int32.self).map { Int($0) }
+        let layers = Int(record["draft_layers"]!.asArray(Int32.self)[0])
+        let maskToken = Int(record["mask_token"]!.asArray(Int32.self)[0])
+        let draft = try NFKMLXEagle3Draft.network(
+            configurationJSON: configurationJSON(layers: layers, parallelToken: maskToken), target: target,
+            draftVocabulary: vocabulary)
+        var weights = record.compactMap { key, value -> (String, MLXArray)? in
+            guard key.hasPrefix("w::") else { return nil }
+            return (NFKMLXEagle3Draft.moduleKey(ofReleaseKey: String(key.dropFirst(3))) ?? "", value)
+        }
+        weights.append(("sharedEmbedding.weight", record["embed_tokens"]!))
+        try NFKMLXWeights.apply(weights, to: draft, verifyShapes: true)
+        draft.freeze(for: .reference)
+
+        let tokens = record["tokens"]!.asType(.int32).reshaped([1, -1])
+        let states = record["states"]!.expandedDimensions(axis: 0)
+        let targetLogits = record["target_logits"]!.expandedDimensions(axis: 0)
+        let mask = record["loss_mask"]!.expandedDimensions(axis: 0)
+        let anchors = record["anchors"]!.asArray(Int32.self).map { Int($0) }
+        let depths = record["depths"]!.asArray(Int32.self).map { Int($0) }
+        let objective = NFKMLXPEagleObjective(depths: 4)
+        let (loss, gradients) = valueAndGrad(model: draft) { (draft: NFKMLXEagle3Draft, _: [MLXArray]) -> [MLXArray] in
+            [objective.loss(logits: draft.parallelLogits(tokens: tokens, states: states, anchors: anchors, depths: depths),
+                            targetLogits: targetLogits, lossMask: mask, anchors: anchors, depths: depths)]
+        }(draft, [])
+        let reference = record["output"]!.asArray(Float.self)[0]
+        print("VALIDATION PARITY peagle_loss: loss \(loss[0].item(Float.self)) vs \(reference) over \(anchors.count) rows")
+        XCTAssertEqual(loss[0].item(Float.self), reference, accuracy: 1e-5 * Swift.max(1, abs(reference)))
+        var compared = 0
+        for (key, gradient) in gradients.flattened() {
+            guard let releaseKey = draft.releaseKey(ofModuleKey: key), let expected = record["g::\(releaseKey)"] else {
+                continue
+            }
+            let cosine = (gradient * expected).sum() / (MLX.sqrt(gradient.square().sum() * expected.square().sum()) + 1e-30)
+            print("VALIDATION PARITY peagle_loss gradient \(releaseKey): cosine \(cosine.item(Float.self)), "
                   + "relative \(relativeDifference(gradient, expected))")
             XCTAssertLessThan(relativeDifference(gradient, expected), 1e-4, releaseKey)
             compared += 1

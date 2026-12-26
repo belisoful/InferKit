@@ -25,8 +25,9 @@ import MLXRandom
 ///
 /// Introduced in InferKit 0.4.0.
 public enum NFKMLXEagle3Trainable: Sendable {
-    /// The reference's: the state projection, every norm, and every decoder layer. The embedding and the
-    /// output projection, a copy of the target's rows for the draft vocabulary, stay frozen.
+    /// The reference's: the state projection, every norm, every decoder layer, and a P-EAGLE draft's
+    /// `mask_hidden`. The embedding and the output projection, a copy of the target's rows for the draft
+    /// vocabulary, stay frozen.
     case reference
     /// The decoder layers alone.
     case layers
@@ -192,6 +193,8 @@ public extension NFKMLXEagle3Draft {
     ///   - steps: the optimizer updates to run.
     ///   - trainable: the parameters that train, ``NFKMLXEagle3Trainable/reference`` by default.
     ///   - objective: the unrolled steps and their weights, speculators' defaults by default.
+    ///   - parallelObjective: a P-EAGLE draft's sampling (``NFKMLXPEagleObjective``), speculators' defaults by
+    ///     default. A P-EAGLE draft trains on it in place of `objective`.
     ///   - optimizer: nil for the reference's: `torch.optim.Muon` (``NFKMLXMuon``, momentum 0.95, weight decay
     ///     0.1, the rate matched to AdamW's) over the matrices and `torch.optim.AdamW` (weight decay 0.01) over
     ///     the norms, both at `learningRate`.
@@ -209,7 +212,7 @@ public extension NFKMLXEagle3Draft {
     /// - Returns: the loss from each completed step.
     ///
     /// @discussion Each step runs `target` over its sequence to read the states and the logits, then trains
-    /// the draft's unrolled pass on them. ``save(to:dtype:)`` writes the result as a release that
+    /// the draft's unrolled pass on them, or a P-EAGLE draft's parallel pass over rows sampled from them. ``save(to:dtype:)`` writes the result as a release that
     /// ``load(directoryURL:precision:target:)`` and the language backend's draft factories read. A run is
     /// minutes; call it off the render thread. Introduced in InferKit 0.4.0.
     @discardableResult
@@ -220,6 +223,7 @@ public extension NFKMLXEagle3Draft {
         steps: Int,
         trainable: NFKMLXEagle3Trainable = .reference,
         objective: NFKMLXEagle3Objective = NFKMLXEagle3Objective(),
+        parallelObjective: NFKMLXPEagleObjective = NFKMLXPEagleObjective(),
         optimizer: Optimizer? = nil,
         learningRate: Float = 1e-3,
         warmupSteps: Int? = nil,
@@ -249,13 +253,26 @@ public extension NFKMLXEagle3Draft {
                 precondition(count >= 2, "an EAGLE-3 training sequence needs at least two tokens")
                 let supervision = draft.supervision(of: tokens, target: target)
                 let mask = (MLXArray(Int32(1) ..< Int32(count)) .>= Int32(example.promptLength)).asType(.float32)
-                return [tokens.reshaped([1, count]), supervision.states, supervision.targetLogits,
-                        mask.reshaped([1, count - 1])]
+                var arrays = [tokens.reshaped([1, count]), supervision.states, supervision.targetLogits,
+                              mask.reshaped([1, count - 1])]
+                if draft.configuration.parallelDraftToken != nil {
+                    let admitted = (0 ..< count - 1).filter { $0 + 1 >= example.promptLength }
+                    let rows = parallelObjective.sample(admitted: admitted, length: count - 1)
+                    arrays += [MLXArray(rows.anchors.map(Int32.init)), MLXArray(rows.depths.map(Int32.init))]
+                }
+                return arrays
             },
             loss: { draft, arrays in
-                objective.loss(stepLogits: draft.unrolledLogits(tokens: arrays[0], states: arrays[1],
-                                                                steps: objective.steps),
-                               targetLogits: arrays[2], lossMask: arrays[3])
+                guard arrays.count == 6 else {
+                    return objective.loss(stepLogits: draft.unrolledLogits(tokens: arrays[0], states: arrays[1],
+                                                                           steps: objective.steps),
+                                          targetLogits: arrays[2], lossMask: arrays[3])
+                }
+                let anchors = arrays[4].asArray(Int32.self).map(Int.init)
+                let depths = arrays[5].asArray(Int32.self).map(Int.init)
+                return parallelObjective.loss(
+                    logits: draft.parallelLogits(tokens: arrays[0], states: arrays[1], anchors: anchors, depths: depths),
+                    targetLogits: arrays[2], lossMask: arrays[3], anchors: anchors, depths: depths)
             },
             clipGradientNorm: clipGradientNorm, accumulationSteps: accumulationSteps, precision: precision,
             learningRateSchedule: learningRateSchedule, checkpoint: checkpoint, seed: seed, observer: observer)
@@ -267,6 +284,9 @@ public extension NFKMLXEagle3Draft {
         freeze()
         switch trainable {
         case .reference:
+            if maskHidden != nil {
+                unfreeze(recursive: false, keys: ["mask_hidden"])
+            }
             fusion.unfreeze()
             fusionNorm?.unfreeze()
             fusedStateNorms?.forEach { $0.unfreeze() }
@@ -302,7 +322,8 @@ public extension NFKMLXEagle3Draft {
     }
 
     /// A new draft for `target` at the geometry of a speculators `config.json`, its decoder initialized as the
-    /// reference initializes it (normal with the configuration's `initializer_range`, 0.02 by default) and
+    /// reference initializes it (normal with the configuration's `initializer_range`, 0.02 by default, and a
+    /// P-EAGLE draft's `mask_hidden` standard normal) and
     /// its output projection copied from the target's rows for the draft vocabulary, which stays frozen. The
     /// draft reads the target's embedding. `draftVocabulary` lists the target ids the draft scores
     /// (``draftVocabulary(tokenCounts:size:)``), nil for the target's whole vocabulary.
@@ -326,6 +347,9 @@ public extension NFKMLXEagle3Draft {
             initialized.append((key, MLXRandom.normal(value.shape) * range))
         }
         initialized.append(("lm_head.weight", outputRows(of: target, ids: draft.vocabulary.targetIds)))
+        if let mask = draft.maskHidden {
+            initialized.append(("mask_hidden", MLXRandom.normal(mask.shape)))
+        }
         draft.update(parameters: ModuleParameters.unflattened(initialized))
         var written = json
         written["draft_vocab_size"] = targetIds.count

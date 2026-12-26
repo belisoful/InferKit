@@ -684,6 +684,36 @@ quarter of the floor.
   embedding alone is 4.7 GB at bf16; the release is planned against what the draft leaves. The streamed
   31B drafted by the E2B at 4 bits decodes its reference's 16 tokens in 6 passes, 10 of 23 proposals
   kept.
+  **EAGLE-3 drafts (2026-12-22)** (`NFKMLXGemma4Eagle3.swift`; RedHatAI/gemma-4-31B-it-speculator.eagle3,
+  Apache-2.0, the speculators layout with its own 262144-token `embed_tokens`, a 32000-token draft vocabulary,
+  states entering layers 2, 30, and 57 as `eagle_aux_hidden_state_layer_ids` names them):
+  - Reached through the same draft factory and its `@objc` peer, and through `NFKModelLoadOptionDraftModel`:
+    `NFKMLXEagle3Draft.isRelease(at:)` on the draft directory selects `eagleBackend`. The release is planned
+    against the draft's header bytes, the draft loads at its release's precision, and it is refused where the
+    decoder's vocabulary, hidden width, or layer count does not fit it, or where the release's decoder is the
+    unified one. `defaultDraftTokens` and `releaseDraftTokens` read the release's `speculative_tokens` (3).
+  - `NFKMLXGemmaNet.capturedPass(_:cache:capturing:lastPositionOnly:)` returns the logits and the residual
+    stream entering the named layers (trace entry k, entry 0 the scaled embeddings), keeping only those
+    entries alive through the pass. The prompt prefills in passes bounded as the cached generation bounds
+    them; each round verifies `[next] + proposals` in one pass through the cache and rolls the rejected
+    positions back over the storing layers. The rounds are the language family's `NFKEagle3Rounds`
+    (`mlx-models-language.md`, "EAGLE-3 drafts"), so a greedy run is the decoder's greedy run.
+  - The run takes the request's sampling as the release drafter's run does (`NFKMLXStepSampling.generationOptions`,
+    the repetition penalty included) and the backend's token observer, so stop sequences and a job's partial
+    replies hold on a drafted run. `testAPenalizedGemmaEagleReplyIsThePenalizedPlainOne` and
+    `testAGemmaEagleReplyStopsAndStreamsAsThePlainOne` hold both against the plain backend.
+  - A looped depth is refused, before the run by the loop-key check and in the rounds by the cache.
+  - The draft layer is speculators' Llama layer over Gemma's states. speculators applies no embedding scale
+    to the draft's own embedding.
+  - Measurement: `run_reference.py eagle3_draft_real` (the draft release alone at float64; token ids from
+    Gemma's tokenizer), record `IK_PARITY_EAGLE3_GEMMA4_31B`, release `IK_VAL_GEMMA4_31B_EAGLE3`.
+    `testEagle3DraftMatchesTheReferenceOnGemma4_31B`, float32: opening logits 0.999999999997, opening state
+    0.999999999995, chained logits 0.999999999976, chained state 0.999999999979, the chained token the reference's.
+    `testTheStreamedGemma4_31BDecodesItsReferenceContinuationWithAnEagle3Draft` (the 31B streamed beside the
+    held bf16 draft, 3 proposals): the drafted 16 tokens equal the reference's greedy continuation in 5 rounds,
+    12 of 15 proposals kept, 532 s with 51 layers streamed, peak 17.4 GB.
+  - Training: `NFKMLXEagle3Draft.fineTune` reads an `NFKMLXLanguageNet` target. A Gemma 4 target is out of its
+    reach because the Gemma 4 decoder has no public builder (the `NFKMLXGemmaLanguage` ledger row, offline).
   **Thinking (2026-12-08).** `NFKParameterReasoningEffort` is the release's thinking switch on both backends:
   - no key → the template's default, off. Light or `none` → `enable_thinking` false, as the language backend binds it. Any
     other level → true.

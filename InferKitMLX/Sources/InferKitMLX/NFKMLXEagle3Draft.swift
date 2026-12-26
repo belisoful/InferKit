@@ -40,6 +40,9 @@ public struct NFKMLXEagle3Configuration: Sendable {
     public var carriesNormalizedState: Bool
     /// The proposals a round makes that the release was trained and published with, or nil where it names none.
     public var proposalsPerRound: Int?
+    /// The token a P-EAGLE draft reads at each position it drafts in parallel (`ptd_token_id`, `mask_token_id`),
+    /// or nil for a draft that proposes one token a step.
+    public var parallelDraftToken: Int? = nil
 
     /// The target layers whose input states a draft over an `targetLayerCount`-layer target reads.
     public func auxiliaryLayers(targetLayerCount: Int) -> [Int] {
@@ -112,6 +115,10 @@ final class NFKEagle3VocabularyMap: @unchecked Sendable {
 /// output projection scores the draft vocabulary, and `targetToken(ofDraftLogits:)` maps its choice to the
 /// target's id. ``NFKMLXLanguageNet/generate(prompt:options:eagleDraft:promptCache:report:onToken:)`` runs it.
 ///
+/// A P-EAGLE draft (``NFKMLXEagle3Configuration/parallelDraftToken``) proposes a round's tokens in one pass:
+/// after the positions the target scored, each further position reads the parallel-drafting token beside the
+/// learned state `mask_hidden` in place of the target's states, and predicts one token further ahead.
+///
 /// Introduced in InferKit 0.4.0.
 public final class NFKMLXEagle3Draft: Module {
     @ModuleInfo(key: "embed_tokens") var embedTokens: Embedding?
@@ -122,6 +129,7 @@ public final class NFKMLXEagle3Draft: Module {
     @ModuleInfo(key: "layers") var layers: [NFKLMBlock]
     @ModuleInfo(key: "norm") var norm: RMSNorm
     @ModuleInfo(key: "lm_head") var lmHead: Linear
+    @ParameterInfo(key: "mask_hidden") var maskHidden: MLXArray?
 
     /// The geometry the draft was built at.
     public let configuration: NFKMLXEagle3Configuration
@@ -153,6 +161,7 @@ public final class NFKMLXEagle3Draft: Module {
         _layers.wrappedValue = (1 ..< max(c.layerCount, 1)).map { NFKLMBlock(c, layer: $0) }
         _norm.wrappedValue = NFKLMFloat32WeightRMSNorm.make(c)
         _lmHead.wrappedValue = NFKTrainingLinear(c.hiddenSize, configuration.draftVocabularySize, bias: false)
+        _maskHidden.wrappedValue = configuration.parallelDraftToken == nil ? nil : MLXArray.zeros([1, 1, fusedWidth])
         super.init()
     }
 
@@ -208,6 +217,15 @@ public final class NFKMLXEagle3Draft: Module {
         return (lmHead(normalized), configuration.carriesNormalizedState ? normalized : output)
     }
 
+    /// The tokens and target-wide states `[1, depths, 3 · targetHidden]` of `depths` positions a P-EAGLE draft
+    /// drafts in parallel after the positions the target scored.
+    func parallelInputs(depths: Int) -> (tokens: [Int], states: MLXArray) {
+        precondition(configuration.parallelDraftToken != nil && maskHidden != nil, "a P-EAGLE draft drafts in parallel")
+        let state = maskHidden!
+        return ([Int](repeating: configuration.parallelDraftToken!, count: depths),
+                MLX.broadcast(state, to: [1, depths, state.dim(-1)]))
+    }
+
     /// The target id of the draft's most likely token in one row of draft logits.
     func targetToken(ofDraftLogits logits: MLXArray) -> Int {
         vocabulary.targetIds[logits.argMax()].item(Int.self)
@@ -228,10 +246,14 @@ public extension NFKMLXEagle3Draft {
     static let architectures: Set<String> = ["Eagle3Speculator", "Eagle3DraftModel", "LlamaForCausalLMEagle3",
                                              "Eagle3LlamaForCausalLM"]
 
-    /// Whether the release at `directory` is an EAGLE-3 draft. Introduced in InferKit 0.4.0.
+    /// Whether the release at `directory` is an EAGLE-3 draft, a P-EAGLE draft included. Introduced in InferKit 0.4.0.
     static func isRelease(at directory: URL) -> Bool {
         guard let json = try? configurationJSON(at: directory) else { return false }
-        if (json["speculators_model_type"] as? String) == "eagle3" {
+        if ["eagle3", "peagle"].contains(json["speculators_model_type"] as? String) {
+            return true
+        }
+        // A P-EAGLE release in the EAGLE layout names a plain Llama architecture beside its drafting token.
+        if json["ptd_token_id"] != nil, json["draft_vocab_size"] != nil {
             return true
         }
         let names = (json["architectures"] as? [String]) ?? []
@@ -242,6 +264,7 @@ public extension NFKMLXEagle3Draft {
     static func configuration(fromJSON json: [String: Any]) throws -> NFKMLXEagle3Configuration {
         var layerJSON = (json["transformer_layer_config"] as? [String: Any]) ?? json
         layerJSON["architectures"] = nil
+        layerJSON["ptd_token_id"] = nil
         let layer = try NFKMLXLanguage.configuration(fromJSON: layerJSON)
         func flag(_ key: String) -> Bool { (json[key] as? NSNumber)?.boolValue ?? false }
         let eagleOptions = json["eagle_config"] as? [String: Any]
@@ -260,7 +283,8 @@ public extension NFKMLXEagle3Draft {
             normBeforeFusion: flag("norm_before_fc"),
             normsEachFusedState: flag("fc_norm"),
             carriesNormalizedState: flag("norm_output"),
-            proposalsPerRound: proposalsPerRound(json))
+            proposalsPerRound: proposalsPerRound(json),
+            parallelDraftToken: ((json["ptd_token_id"] ?? json["mask_token_id"]) as? NSNumber)?.intValue)
     }
 
     /// The first proposal method's `speculative_tokens` under `speculators_config`, or nil.
@@ -312,21 +336,26 @@ public extension NFKMLXEagle3Draft {
     /// different hidden width, or fewer layers than the states the draft reads. Introduced in InferKit 0.4.0.
     func verifyFits(_ target: NFKMLXLanguageNet) throws {
         let model = target.configuration
-        guard configuration.layer.vocabularySize == model.vocabularySize else {
+        try verifyFits(vocabularySize: model.vocabularySize, hiddenSize: model.hiddenSize, layerCount: model.layerCount)
+    }
+
+    /// Throws where a target of `vocabularySize` tokens, `hiddenSize` wide with `layerCount` layers, is not the
+    /// geometry the draft was trained for.
+    func verifyFits(vocabularySize: Int, hiddenSize: Int, layerCount: Int) throws {
+        guard configuration.layer.vocabularySize == vocabularySize else {
             throw NFKMLXError.unsupportedConfiguration(
                 "the EAGLE-3 draft embeds \(configuration.layer.vocabularySize) tokens where the model's "
-                + "vocabulary has \(model.vocabularySize); a draft must share the model's tokenizer")
+                + "vocabulary has \(vocabularySize); a draft must share the model's tokenizer")
         }
-        guard configuration.targetHiddenSize == model.hiddenSize else {
+        guard configuration.targetHiddenSize == hiddenSize else {
             throw NFKMLXError.unsupportedConfiguration(
                 "the EAGLE-3 draft reads states \(configuration.targetHiddenSize) wide where the model's are "
-                + "\(model.hiddenSize); it was trained for a different model")
+                + "\(hiddenSize); it was trained for a different model")
         }
-        let layers = configuration.auxiliaryLayers(targetLayerCount: model.layerCount)
-        guard layers.allSatisfy({ (0 ... model.layerCount).contains($0) }) else {
+        let layers = configuration.auxiliaryLayers(targetLayerCount: layerCount)
+        guard layers.allSatisfy({ (0 ... layerCount).contains($0) }) else {
             throw NFKMLXError.unsupportedConfiguration(
-                "the EAGLE-3 draft reads the states entering layers \(layers) of a model with "
-                + "\(model.layerCount) layers")
+                "the EAGLE-3 draft reads the states entering layers \(layers) of a model with \(layerCount) layers")
         }
     }
 

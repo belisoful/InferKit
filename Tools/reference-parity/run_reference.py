@@ -11096,7 +11096,8 @@ def run_eagle3_draft_real(image, checkpoint):
     target's as `id + d2t[id]`.
 
     `--checkpoint` is the draft release directory. Two passes share one key-value cache: an opening pass
-    over 8 positions with seeded normal target states (`states`, scaled by 4) and real Qwen3 token ids, then
+    over 8 positions with seeded normal target states (`states`, scaled by 4) and real token ids (Qwen3's or
+    Gemma 4's, by the vocabulary), then
     one chained step at position 8 that feeds the target id of the opening pass's last argmax and the
     opening pass's last output state. Records the inputs, both passes' logits and the state each hands
     on (`carried`, the residual stream before `norm`), and the chained token. `image` unused.
@@ -11116,8 +11117,12 @@ def run_eagle3_draft_real(image, checkpoint):
         weights.update(load_file(os.path.join(checkpoint, name)))
     # The embedding stays stored; only the rows the passes read widen, which keeps the peak near 8 GB.
     w = {k: (v.double() if v.is_floating_point() and k != "embed_tokens.weight" else v) for k, v in weights.items()}
+    del weights
     hidden, heads, kv_heads = layer["hidden_size"], layer["num_attention_heads"], layer["num_key_value_heads"]
-    head_dim, eps, theta = layer["head_dim"], layer["rms_norm_eps"], float(layer["rope_theta"])
+    rope = layer.get("rope_parameters") or {"rope_theta": layer["rope_theta"], "rope_type": "default"}
+    if (layer.get("rope_scaling") or {}).get("rope_type", "default") != "default" or rope.get("rope_type", "default") != "default":
+        raise SystemExit("this oracle covers the default rotary embedding")
+    head_dim, eps, theta = layer["head_dim"], layer["rms_norm_eps"], float(rope["rope_theta"])
 
     def rms(x, weight):
         return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * weight
@@ -11157,8 +11162,12 @@ def run_eagle3_draft_real(image, checkpoint):
         out = out + (gate * (mlp_in @ w["layers.0.mlp.up_proj.weight"].T)) @ w["layers.0.mlp.down_proj.weight"].T
         return rms(out, w["norm.weight"]) @ w["lm_head.weight"].T, out
 
+    # "The capital of France is Paris. The" in the target's tokenizer.
+    sentence = {151936: [785, 6722, 315, 9625, 374, 12095, 13, 576], 262144: [818, 5279, 529, 7001, 563, 9079, 236761, 669]}
+    if layer["vocab_size"] not in sentence:
+        raise SystemExit(f"no token ids for a {layer['vocab_size']}-token vocabulary")
     torch.manual_seed(0)
-    tokens = torch.tensor([785, 6722, 315, 9625, 374, 12095, 13, 576])
+    tokens = torch.tensor(sentence[layer["vocab_size"]])
     states = torch.randn(tokens.shape[0], 3 * hidden, dtype=torch.float64) * 4
     logits, carried = step(tokens, states, 0)
     draft_id = int(logits[-1].argmax())
@@ -11173,6 +11182,93 @@ def run_eagle3_draft_real(image, checkpoint):
         "chained_token": torch.tensor([chained_token], dtype=torch.int32),
         "chained_logits": chained_logits[0].float().contiguous(),
         "chained_carried": chained_carried[0].float().contiguous(),
+    }
+    return logits.float().contiguous()
+
+
+def run_peagle_draft_real(image, checkpoint):
+    """A P-EAGLE draft release (amazon/GPT-OSS-20B-P-EAGLE, the EAGLE layout with `mask_hidden` and
+    `ptd_token_id`) through speculators 0.10.0's own `PEagleDraftModel.forward` at float64, with eager
+    attention.
+
+    `--checkpoint` is the draft release directory. One pass drafts in parallel from the last of 8 positions:
+    the 8 positions carry real gpt-oss token ids and seeded normal target states (`states`, scaled by 4) at
+    depth 0, and 4 more positions at depths 1 through 4 of the last anchor carry the parallel-drafting token
+    with `mask_hidden`. The forward's group sampler is replaced by these fixed anchors and depths, which is
+    the arrangement an inference round runs: each depth attends to the anchor's context and to the depths
+    before it. The verifier head only scores the training loss, so zero stand-ins replace it. Records the
+    inputs and `output`, the draft logits at all 12 positions, read from `lm_head`. The embedding stays
+    stored and the rotary table is the model's own float32 one. Runs under the speculators oracle
+    interpreter. `image` unused."""
+    import json
+    import torch
+    from safetensors.torch import load_file
+    from transformers import LlamaConfig
+    from speculators.losses import resolve_loss_config
+    import speculators.models.peagle.core as peagle_core
+    from speculators.models.peagle import PEagleDraftModel, PEagleSpeculatorConfig
+
+    flat = json.load(open(os.path.join(checkpoint, "config.json")))
+    layer_config = LlamaConfig(**{k: v for k, v in flat.items()
+                                  if k not in ("architectures", "draft_vocab_size", "ptd_token_id", "dtype",
+                                               "transformers_version")})
+    layer_config._attn_implementation = "eager"
+    config = PEagleSpeculatorConfig(
+        transformer_layer_config=layer_config, draft_vocab_size=flat["draft_vocab_size"],
+        norm_before_residual=bool(flat.get("norm_before_residual", False)), mask_token_id=flat["ptd_token_id"],
+        target_hidden_size=layer_config.hidden_size)
+    with torch.device("meta"):
+        model = PEagleDraftModel(config)
+    state = load_file(os.path.join(checkpoint, "model.safetensors"))
+    d2t, t2d = state.pop("d2t"), state.pop("t2d")
+    renamed = {("layers.0." + k[len("midlayer."):] if k.startswith("midlayer.") else k):
+               (v if k == "embed_tokens.weight" else v.double()) for k, v in state.items()}
+    del state
+    missing, unexpected = model.load_state_dict(renamed, strict=False, assign=True)
+    del renamed
+    if unexpected or any(not k.startswith(("verifier_", "d2t", "t2d")) for k in missing):
+        raise SystemExit(f"the release does not fill the model: missing {missing}, unexpected {unexpected}")
+    model.rotary_emb = type(model.rotary_emb)(model.rotary_emb.config)
+    model.load_vocab_mappings(t2d, d2t)
+    vocabulary = flat["draft_vocab_size"]
+
+    class Zeros(torch.nn.Module):
+        def forward(self, x):
+            return x.new_zeros(*x.shape[:-1], vocabulary)
+
+    model.verifier_norm, model.verifier_lm_head = torch.nn.Identity(), Zeros()
+    meta = [n for n, t in list(model.named_parameters()) + list(model.named_buffers()) if t.is_meta]
+    if meta:
+        raise SystemExit(f"still on the meta device: {meta}")
+
+    # "The capital of France is Paris. The" in gpt-oss's o200k tokenizer.
+    tokens = torch.tensor([976, 9029, 328, 10128, 382, 12650, 13, 623])
+    length, depths, hidden = tokens.shape[0], 4, layer_config.hidden_size
+    torch.manual_seed(0)
+    states = torch.randn(length, 3 * hidden, dtype=torch.float64) * 4
+    anchors = torch.cat([torch.arange(length), torch.full((depths,), length - 1)])
+    depth = torch.cat([torch.zeros(length, dtype=torch.long), torch.arange(1, depths + 1)])
+    peagle_core.generate_cod_sample_indices = lambda **_: (anchors, depth)
+    # The forward indexes the sequence at anchor + depth, so it runs `depths` positions past the last anchor;
+    # those positions are read only where depth 0 would, which none is.
+    padded = length + depths
+    captured = {}
+    model.lm_head.register_forward_hook(lambda _m, _i, out: captured.__setitem__("logits", out.detach()))
+    model.eval()
+    with torch.no_grad():
+        model(hidden_states=torch.cat([states, torch.zeros(depths, 3 * hidden, dtype=torch.float64)]).unsqueeze(0),
+              input_ids=torch.cat([tokens, torch.zeros(depths, dtype=torch.long)]).unsqueeze(0),
+              document_ids=torch.zeros(1, padded, dtype=torch.long),
+              loss_mask=torch.ones(1, padded),
+              verifier_last_hidden_states=torch.zeros(1, padded, hidden, dtype=torch.float64),
+              loss_config=resolve_loss_config("kl_div", "eager"), num_depths=depths + 1)
+    logits = captured["logits"][0]
+    print(f"  proposals (target ids) {[int(i) + int(d2t[int(i)]) for i in logits[length - 1:].argmax(-1)]}")
+    globals()["_extra"] = {
+        "tokens": tokens.to(torch.int32).contiguous(),
+        "states": states.float().contiguous(),
+        "depths": torch.tensor([depths], dtype=torch.int32),
+        "mask_token": torch.tensor([flat["ptd_token_id"]], dtype=torch.int32),
     }
     return logits.float().contiguous()
 
@@ -39404,6 +39500,7 @@ CHECKPOINT_MODELS["gemma4_media_real"] = run_gemma4_media_real
 CHECKPOINT_MODELS["gemma4_video_real"] = run_gemma4_video_real
 CHECKPOINT_MODELS["gemma4_assistant_real"] = run_gemma4_assistant_real
 CHECKPOINT_MODELS["eagle3_draft_real"] = run_eagle3_draft_real
+CHECKPOINT_MODELS["peagle_draft_real"] = run_peagle_draft_real
 
 CHECKPOINT_MODELS["nemotron_h_conversation"] = run_nemotron_h_conversation
 
@@ -42358,6 +42455,96 @@ def run_eagle3_loss(image, checkpoint):
     return torch.tensor([float(normalized.detach())], dtype=torch.float32)
 
 
+def run_peagle_loss(image, checkpoint):
+    """The P-EAGLE draft's fine-tune objective from speculators' own `PEagleDraftModel` (0.10.0): a tiny
+    two-layer Llama draft over a 512-token target vocabulary scoring 256 of its tokens, with eager attention,
+    the eager `kl_div` loss, and conditional-on-distribution sampling over four depths at the reference's
+    ratios (0.7, floor 0.2).
+
+    The batch is shifted as speculators' `shift_batch` shifts it, as `eagle3_loss` records it. The sampler runs
+    seeded inside the model's forward and its draw is recorded as `anchors` and `depths`. `output` is the
+    model's summed loss divided by the T - 1 draft positions. `w::` holds the draft's weights under its own
+    keys and `g::` the gradient of that loss for every trained parameter, `mask_hidden` included. Runs under
+    the speculators oracle interpreter. `checkpoint` unused."""
+    import torch
+    from transformers import LlamaConfig
+    from speculators.losses import resolve_loss_config
+    from speculators.models.peagle import PEagleDraftModel
+    from speculators.models.peagle import core as peagle_core
+    from speculators.models.peagle.config import PEagleSpeculatorConfig
+
+    hidden, vocab, draft_vocab, layers, length, prompt_length, mask_token = 64, 512, 256, 2, 25, 4, 509
+    layer_config = LlamaConfig(
+        vocab_size=vocab, hidden_size=hidden, intermediate_size=128, num_hidden_layers=layers,
+        num_attention_heads=4, num_key_value_heads=2, head_dim=16, rms_norm_eps=1e-6,
+        rope_parameters={"rope_type": "default", "rope_theta": 10000.0}, max_position_embeddings=64)
+    layer_config._attn_implementation = "eager"
+    config = PEagleSpeculatorConfig(
+        transformer_layer_config=layer_config, draft_vocab_size=draft_vocab, norm_before_residual=True,
+        eagle_aux_hidden_state_layer_ids=[0, 1, 2], target_hidden_size=hidden, mask_token_id=mask_token)
+    torch.manual_seed(61)
+    model = PEagleDraftModel(config).float()
+    with torch.no_grad():
+        for _, parameter in sorted(model.named_parameters()):
+            if parameter.ndim == 1:
+                parameter.copy_(1 + 0.1 * torch.randn(parameter.shape))
+            else:
+                parameter.copy_(0.1 * torch.randn(parameter.shape))
+    draft_ids = torch.randperm(vocab)[:draft_vocab].sort().values
+    t2d = torch.zeros(vocab, dtype=torch.bool)
+    t2d[draft_ids] = True
+    model.load_vocab_mappings(t2d, draft_ids - torch.arange(draft_vocab))
+
+    tokens = torch.randint(0, vocab, (length,))
+    states = torch.randn(length, 3 * hidden)
+    last = torch.randn(length, hidden)
+    mask = (torch.arange(length) >= prompt_length).float()
+    shifted = length - 1
+    sampler = peagle_core.generate_cod_sample_indices
+    drawn = {}
+
+    def recorded(*args, **kwargs):
+        anchors, depths = sampler(*args, **kwargs)
+        drawn["anchors"], drawn["depths"] = anchors.clone(), depths.clone()
+        return anchors, depths
+
+    peagle_core.generate_cod_sample_indices = recorded
+    model.train()
+    _, loss, _ = model(
+        hidden_states=states[:-1].unsqueeze(0), input_ids=tokens[1:].unsqueeze(0),
+        document_ids=torch.zeros(1, shifted, dtype=torch.long), loss_mask=mask[1:].unsqueeze(0),
+        verifier_last_hidden_states=last[1:].unsqueeze(0), loss_config=resolve_loss_config("kl_div", "eager"),
+        num_depths=4, down_sample_ratio=0.7, down_sample_ratio_min=0.2)
+    peagle_core.generate_cod_sample_indices = sampler
+    normalized = loss / shifted
+    normalized.backward()
+    with torch.no_grad():
+        target_logits = model.verifier_lm_head(model.verifier_norm(last[1:]))
+    extra = {
+        "tokens": tokens.to(torch.int32).contiguous(),
+        "states": states.contiguous(),
+        "target_logits": target_logits.float().contiguous(),
+        "loss_mask": mask[1:].contiguous(),
+        "anchors": drawn["anchors"].to(torch.int32).contiguous(),
+        "depths": drawn["depths"].to(torch.int32).contiguous(),
+        "mask_token": torch.tensor([mask_token], dtype=torch.int32),
+        "draft_vocabulary": draft_ids.to(torch.int32).contiguous(),
+        "draft_layers": torch.tensor([layers], dtype=torch.int32),
+        "embed_tokens": model.embed_tokens.weight.detach().float().contiguous(),
+    }
+    for name, parameter in model.named_parameters():
+        if name.startswith(("embed_tokens", "verifier_")):
+            continue
+        extra[f"w::{name}"] = parameter.detach().float().clone().contiguous()
+        if parameter.requires_grad and parameter.grad is not None:
+            extra[f"g::{name}"] = parameter.grad.detach().float().clone().contiguous()
+    counts = torch.bincount(drawn["depths"]).tolist()
+    print("peagle_loss", float(normalized.detach()), "rows per depth", counts,
+          "gradients", sorted(k[3:] for k in extra if k.startswith("g::")))
+    globals()["_extra"] = extra
+    return torch.tensor([float(normalized.detach())], dtype=torch.float32)
+
+
 def run_muon_steps(image, checkpoint):
     """`torch.optim.Muon` (torch >= 2.9) over four steps of seeded gradients on a wide and a tall matrix,
     with momentum 0.95, Nesterov, weight decay 0.1, and learning rate 0.02, under each rate adjustment
@@ -42388,6 +42575,7 @@ def run_muon_steps(image, checkpoint):
 
 CHECKPOINT_MODELS["eagle3_loss"] = run_eagle3_loss
 CHECKPOINT_MODELS["muon_steps"] = run_muon_steps
+CHECKPOINT_MODELS["peagle_loss"] = run_peagle_loss
 
 
 GROUNDING_DINO_SCENE = "Cartoon-Style/00"

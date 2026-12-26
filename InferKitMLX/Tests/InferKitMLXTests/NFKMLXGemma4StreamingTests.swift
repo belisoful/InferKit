@@ -483,4 +483,29 @@ final class NFKMLXGemma4StreamingTests: XCTestCase {
         XCTAssertEqual(produced, continuation, "the drafted output is the reference's greedy continuation")
         XCTAssertLessThan(report.rounds, produced.count, "the draft saves passes")
     }
+
+    /// The streamed 31B decoding the reference's greedy continuation with its released EAGLE-3 draft held at bf16:
+    /// the drafted output is the 31B's own greedy output, in fewer passes of the release than tokens.
+    func testTheStreamedGemma4_31BDecodesItsReferenceContinuationWithAnEagle3Draft() throws {
+        try requireMLXRuntime()
+        let directory = try release("IK_VAL_GEMMA4_31B")
+        let draftDirectory = try release("IK_VAL_GEMMA4_31B_EAGLE3")
+        guard let path = NFKMLXValidationConfig.environment["IK_PARITY_GEMMA4_31B"] else {
+            throw XCTSkip("set IK_PARITY_GEMMA4_31B (run_reference.py dense_layerwise)")
+        }
+        let record = try NFKMLXWeights.loadCheckpoint(url: URL(fileURLWithPath: path)).arrays
+        let tokens = try XCTUnwrap(record["tokens"]).asArray(Int32.self).map(Int.init)
+        let continuation = try XCTUnwrap(record["continuation"]).asArray(Int32.self).map(Int.init)
+        let backend = try NFKMLXGemmaLanguage.backend(directoryURL: directory, draftDirectoryURL: draftDirectory,
+                                                      precision: .checkpoint, residency: .streamed)
+        XCTAssertTrue(backend.hasDraftModel)
+        XCTAssertEqual(backend.defaultDraftTokens, backend.releaseDraftTokens)
+        let produced = try backend.generate(tokens, sampling: NFKMLXStepSampling(release: nil), maxTokens: continuation.count,
+                                            seed: nil, stops: [], draftTokens: 3).tokens
+        let report = backend.lastSpeculativeReport
+        print("IK_VAL_GEMMA4_31B eagle3-drafted: \(produced.count) tokens in \(report.rounds) rounds, \(report.accepted)/"
+              + "\(report.proposed) proposals kept, \(backend.streamedLayerCount) layers streamed")
+        XCTAssertEqual(produced, continuation, "the drafted output is the reference's greedy continuation")
+        XCTAssertLessThan(report.rounds, produced.count, "the draft saves passes")
+    }
 }

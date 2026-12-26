@@ -914,6 +914,18 @@ Each of these ended the process, ran with a silently changed value, or failed la
 - `NFKMLXMuon` is torch's Muon: decoupled weight decay and the AdamW-matched rate.
 - A draft release that leaves out `embed_tokens` loads. The loader shared the target's embedding before
   applying the release's weights and refused the release as incomplete.
+- P-EAGLE drafts: `NFKMLXEagle3Draft` reads a P-EAGLE release (`ptd_token_id` or `mask_token_id`, and
+  `mask_hidden`), which proposes a round's tokens in one pass. amazon/GPT-OSS-20B-P-EAGLE drafts for
+  gpt-oss-20b through the same factories.
+- `NFKMLXEagle3Draft.fineTune` trains a P-EAGLE draft on `NFKMLXPEagleObjective`, speculators' parallel
+  objective over conditional-on-distribution samples, with `mask_hidden` trained.
+- The Gemma 4 text backend drafts with an EAGLE-3 release: `backend(directoryURL:draftDirectoryURL:)` and
+  `NFKModelLoadOptionDraftModel` detect it, and the 31B runs RedHatAI's draft. A greedy run is the decoder's
+  own greedy run.
+- RedHatAI's Qwen3-32B EAGLE-3 draft is measured beside Qwen3-32B at 3 bits, where it decodes at 1.48× the
+  plain rate on a 32 GB M1 Max.
+- A language decoder's few-row verification pass reads 3-bit weights through the rows quantized kernel, as
+  it does 4- and 8-bit ones. A 4-token pass on Qwen3-32B at 3 bits costs 1.59 one-token passes, 1.92 before.
 
 #### Qwen-Image 2.1 streams its transformer's blocks and its Qwen3-VL text encoder's layers, so it fits a 32 GB Mac
 

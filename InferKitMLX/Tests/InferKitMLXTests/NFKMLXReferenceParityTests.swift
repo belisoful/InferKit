@@ -9153,9 +9153,52 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     // release describes (`run_reference.py eagle3_draft_real`): an opening pass over eight positions with
     // seeded target states, then one chained step on the draft's own token and output state.
     func testEagle3DraftMatchesTheReferenceOnQwen3_14B() throws {
+        try checkEagle3DraftMatchesTheReference(record: "IK_PARITY_EAGLE3_QWEN3_14B", release: "IK_VAL_QWEN3_14B_EAGLE3",
+                                                label: "qwen3-14b")
+    }
+
+    // The released Qwen3-32B EAGLE-3 draft, measured as the 14B draft is.
+    func testEagle3DraftMatchesTheReferenceOnQwen3_32B() throws {
+        try checkEagle3DraftMatchesTheReference(record: "IK_PARITY_EAGLE3_QWEN3_32B", release: "IK_VAL_QWEN3_32B_EAGLE3",
+                                                label: "qwen3-32b")
+    }
+
+    func testEagle3DraftMatchesTheReferenceOnGemma4_31B() throws {
+        try checkEagle3DraftMatchesTheReference(record: "IK_PARITY_EAGLE3_GEMMA4_31B", release: "IK_VAL_GEMMA4_31B_EAGLE3",
+                                                label: "gemma4-31b")
+    }
+
+    // The released P-EAGLE draft for gpt-oss-20b at float32 against speculators' PEagleDraftModel at float64: one
+    // pass over 8 positions with the target's states and 4 parallel-drafting positions after the last.
+    func testPEagleDraftMatchesTheReferenceOnGptOss() throws {
         try requireMLXRuntime()
-        guard let path = config["IK_PARITY_EAGLE3_QWEN3_14B"], let directory = config["IK_VAL_QWEN3_14B_EAGLE3"] else {
-            throw XCTSkip("set IK_PARITY_EAGLE3_QWEN3_14B and IK_VAL_QWEN3_14B_EAGLE3")
+        guard let path = config["IK_PARITY_PEAGLE_GPT_OSS"], let directory = config["IK_VAL_GPT_OSS_PEAGLE"] else {
+            throw XCTSkip("set IK_PARITY_PEAGLE_GPT_OSS and IK_VAL_GPT_OSS_PEAGLE")
+        }
+        let arrays = try loadArrays(url: URL(fileURLWithPath: path))
+        let draft = try NFKMLXEagle3Draft.load(directoryURL: URL(fileURLWithPath: directory), precision: .float32)
+        XCTAssertEqual(draft.configuration.parallelDraftToken,
+                       Int(try XCTUnwrap(arrays["mask_token"]).asArray(Int32.self)[0]))
+        let depths = Int(try XCTUnwrap(arrays["depths"]).asArray(Int32.self)[0])
+        let tokens = try XCTUnwrap(arrays["tokens"]).asArray(Int32.self).map(Int.init)
+        let parallel = draft.parallelInputs(depths: depths)
+        let states = concatenated([try XCTUnwrap(arrays["states"]).expandedDimensions(axis: 0), parallel.states], axis: 1)
+        let logits = draft(tokens: MLXArray((tokens + parallel.tokens).map(Int32.init)).reshaped([1, -1]),
+                           states: states, cache: draft.makeCache(window: nil)).logits[0]
+        let reference = try XCTUnwrap(arrays["output"])
+        func doubles(_ x: MLXArray) -> [Double] { x.asType(.float32).reshaped([-1]).asArray(Float.self).map(Double.init) }
+        let similarity = cosine(doubles(logits), doubles(reference))
+        let proposals = cosine(doubles(logits[(tokens.count - 1)...]), doubles(reference[(tokens.count - 1)...]))
+        print("VALIDATION PARITY peagle gpt-oss-20b logits: cosine \(similarity), parallel rows \(proposals)")
+        XCTAssertGreaterThan(similarity, 0.99999)
+        XCTAssertGreaterThan(proposals, 0.99999)
+        XCTAssertEqual(logits.argMax(axis: -1).asArray(Int32.self), reference.argMax(axis: -1).asArray(Int32.self))
+    }
+
+    private func checkEagle3DraftMatchesTheReference(record: String, release: String, label: String) throws {
+        try requireMLXRuntime()
+        guard let path = config[record], let directory = config[release] else {
+            throw XCTSkip("set \(record) and \(release)")
         }
         let arrays = try loadArrays(url: URL(fileURLWithPath: path))
         let draft = try NFKMLXEagle3Draft.load(directoryURL: URL(fileURLWithPath: directory), precision: .float32)
@@ -9175,7 +9218,7 @@ final class NFKMLXReferenceParityTests: XCTestCase {
         ]
         for (name, mine, key) in seams {
             let similarity = cosine(doubles(mine), doubles(try XCTUnwrap(arrays[key])))
-            print("VALIDATION PARITY eagle3 qwen3-14b \(name): cosine \(similarity)")
+            print("VALIDATION PARITY eagle3 \(label) \(name): cosine \(similarity)")
             XCTAssertGreaterThan(similarity, 0.99999, name)
         }
         XCTAssertEqual(opening.logits[0].argMax(axis: -1).asArray(Int32.self),
@@ -9183,23 +9226,63 @@ final class NFKMLXReferenceParityTests: XCTestCase {
     }
 
     // The released Qwen3-14B, quantized to 8 bits at load, drafted by its released EAGLE-3 draft at bf16: the
-    // drafted run is the target's own greedy run, and the draft's acceptance is what its card reports for
-    // three proposals. Plain and drafted runs are timed after a warm-up, the better of two kept.
+    // drafted run is the target's own greedy run, and the draft keeps most of its three proposals a round.
+    // Plain and drafted runs are timed after a warm-up, the better of two kept.
     func testEagle3DraftingReproducesTheTargetsGreedyRunOnQwen3_14B() throws {
+        try checkEagle3DraftingReproducesTheTargetsGreedyRun(target: "IK_VAL_QWEN3_14B", draft: "IK_VAL_QWEN3_14B_EAGLE3",
+                                                             identifier: "qwen3-14b", bits: 8)
+    }
+
+    // The released Qwen3-32B, quantized to 3 bits at load, drafted by its released EAGLE-3 draft at bf16, measured
+    // as the 14B run is. At 4 bits the target (18.5 GB) and the bfloat16 draft (1.7 GB) exceed the GPU working set
+    // a 32 GB Mac recommends, and the run pages weights on every token.
+    func testEagle3DraftingReproducesTheTargetsGreedyRunOnQwen3_32B() throws {
+        // A coding request with thinking switched off, the chat template's `enable_thinking=False` form. The entry
+        // records the other prompt forms beside it.
+        try checkEagle3DraftingReproducesTheTargetsGreedyRun(
+            target: "IK_VAL_QWEN3_32B", draft: "IK_VAL_QWEN3_32B_EAGLE3", identifier: "qwen3-32b", bits: 3,
+            text: "<|im_start|>user\nWrite a Python function that returns the first n prime numbers.<|im_end|>\n"
+                + "<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    }
+
+    // The released gpt-oss-20b, its experts MXFP4 as stored, drafted by its released P-EAGLE draft at bf16, which
+    // proposes a round's tokens in one pass: the drafted run is the target's own greedy run.
+    func testPEagleDraftingReproducesTheTargetsGreedyRunOnGptOss() throws {
+        try checkEagle3DraftingReproducesTheTargetsGreedyRun(
+            target: "IK_VAL_GPT_OSS", draft: "IK_VAL_GPT_OSS_PEAGLE", identifier: "gpt-oss-20b", bits: nil,
+            // gpt-oss's chat template opens with its system message, the form the draft's training replies were
+            // generated in. The bar is the release card's lowest acceptance length at three proposals.
+            text: "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.\n"
+                + "Knowledge cutoff: 2024-06\nCurrent date: 2026-12-25\n\nReasoning: medium\n\n"
+                + "# Valid channels: analysis, commentary, final. Channel must be included for every message.<|end|>"
+                + "<|start|>user<|message|>Write a Python function that returns the first n prime numbers.<|end|>"
+                + "<|start|>assistant",
+            draftTokens: 4, tokensPerRound: 2.75)
+    }
+
+    private func checkEagle3DraftingReproducesTheTargetsGreedyRun(target targetKey: String, draft draftKey: String,
+                                                                  identifier: String, bits: Int?,
+                                                                  text: String = "<|im_start|>user\nExplain why the sky is "
+                                                                      + "blue in a short paragraph.<|im_end|>\n"
+                                                                      + "<|im_start|>assistant\n",
+                                                                  draftTokens: Int = 3,
+                                                                  tokensPerRound: Double = 2) throws {
         try requireMLXRuntime()
-        guard let targetDirectory = config["IK_VAL_QWEN3_14B"], let draftDirectory = config["IK_VAL_QWEN3_14B_EAGLE3"] else {
-            throw XCTSkip("set IK_VAL_QWEN3_14B and IK_VAL_QWEN3_14B_EAGLE3")
+        guard let targetDirectory = config[targetKey], let draftDirectory = config[draftKey] else {
+            throw XCTSkip("set \(targetKey) and \(draftKey)")
         }
         let (target, tokenizer) = try NFKMLXLanguage.loadedRelease(at: URL(fileURLWithPath: targetDirectory),
-                                                                   precision: .checkpoint, quantization: (8, 64))
+                                                                   precision: .checkpoint, quantization: bits.map { ($0, 64) })
         let draft = try NFKMLXLanguage.loadedEagleDraft(at: URL(fileURLWithPath: draftDirectory), precision: .checkpoint,
                                                         target: target)
-        let text = "<|im_start|>user\nExplain why the sky is blue in a short paragraph.<|im_end|>\n<|im_start|>assistant\n"
         let prompt = try XCTUnwrap(tokenizer).encode(text).map(\.intValue)
+        print(String(format: "VALIDATION eagle3 \(identifier): target and draft loaded, %.1f GB active",
+                     Double(NFKMLXGPU.activeMemory) / 1e9))
+        fflush(stdout)
         var options = NFKMLXGenerationOptions()
         options.temperature = 0
         options.maxTokens = 96
-        options.draftTokens = 3
+        options.draftTokens = draftTokens
 
         var warm = options
         warm.maxTokens = 4
@@ -9218,6 +9301,8 @@ final class NFKMLXReferenceParityTests: XCTestCase {
             let (p, plainSeconds) = timed { target.generate(prompt: prompt, options: options) }
             plain = p
             plainBest = Swift.min(plainBest, plainSeconds)
+            print(String(format: "VALIDATION eagle3 \(identifier): plain run %d tokens in %.2f s", plain.count, plainSeconds))
+            fflush(stdout)
             var round = NFKMLXSpeculativeReport()
             let (d, draftedSeconds) = timed { target.generate(prompt: prompt, options: options, eagleDraft: draft,
                                                               report: &round) }
@@ -9226,31 +9311,70 @@ final class NFKMLXReferenceParityTests: XCTestCase {
             report = round
         }
         let perRound = Double(report.accepted + report.rounds) / Double(Swift.max(report.rounds, 1))
-        print(String(format: "VALIDATION eagle3 qwen3-14B(8-bit)←draft(bf16): %d tokens, %d rounds, acceptance %.3f, "
+        let precision = bits.map { "\($0)-bit" } ?? "checkpoint"
+        print(String(format: "VALIDATION eagle3 \(identifier)(\(precision))←draft(bf16): %d tokens, %d rounds, acceptance %.3f, "
                      + "%.2f tokens a round, plain %.2f s (%.1f tok/s), drafted %.2f s (%.1f tok/s), ratio %.2fx",
                      plain.count, report.rounds, report.acceptanceRate, perRound, plainBest,
                      Double(plain.count) / plainBest, draftedBest, Double(drafted.count) / draftedBest,
                      plainBest / draftedBest))
 
-        // The batched verification pass and the single-token pass round differently, so the runs can part at
-        // a near-tie; where they part, the two tokens are the target's own top two by a small margin.
-        let shared = zip(drafted, plain).prefix { $0 == $1 }.count
-        if shared < Swift.min(drafted.count, plain.count) {
-            let prefix = (prompt + plain.prefix(shared)).map { Int32($0) }
-            let row = target(MLXArray(prefix).reshaped([1, prefix.count]))[0, -1].asType(.float32).asArray(Float.self)
-            let ranked = row.indices.sorted { row[$0] > row[$1] }
-            let margin = row[ranked[0]] - row[ranked[1]]
-            print("VALIDATION eagle3 divergence at token \(shared): plain \(plain[shared]) vs drafted \(drafted[shared]); "
-                  + "the target's top two there are \(ranked[0]) and \(ranked[1]) with margin \(margin)")
-            XCTAssertEqual(Set([plain[shared], drafted[shared]]), Set(ranked.prefix(2)))
-            XCTAssertLessThan(margin, 0.5, "a near-tie, not a wrong token")
-            XCTAssertGreaterThan(shared, 16)
-        } else {
-            XCTAssertEqual(drafted, plain)
+        // A round's parts, each the best of six single passes evaluated one at a time.
+        func bestMilliseconds(_ body: () -> MLXArray) -> Double {
+            var best = Double.infinity
+            for _ in 0 ..< 6 {
+                let started = Date()
+                MLX.eval(body())
+                best = Swift.min(best, Date().timeIntervalSince(started))
+            }
+            return best * 1000
         }
-        XCTAssertGreaterThan(perRound, 2, "a draft trained for this model keeps most of its proposals")
+        let filler = Int32(prompt[prompt.count - 1])
+        let targetCache = NFKMLXKeyValueCache(layerCount: target.configuration.layerCount, window: nil, quantization: nil)
+        _ = target.prefill(prompt, cache: targetCache, chunkSize: nil)
+        func targetPass(_ width: Int) -> MLXArray {
+            let tokens = MLXArray([Int32](repeating: filler, count: width)).reshaped([1, width])
+            return target.logits(fromHidden: target.hiddenStates(fromEmbeddings: target.embed(tokens), cache: targetCache))
+        }
+        let draftCache = draft.makeCache(window: nil)
+        let wide = 3 * draft.configuration.targetHiddenSize
+        let narrow = draft.configuration.layer.hiddenSize
+        func draftPass(_ rows: Int, width: Int) -> MLXArray {
+            let tokens = MLXArray([Int32](repeating: filler, count: rows)).reshaped([1, rows])
+            let states = MLXRandom.normal([1, rows, width]).asType(.bfloat16)
+            return draft(tokens: tokens, states: states, cache: draftCache).logits
+        }
+        MLX.eval(draftPass(prompt.count, width: wide))
+        let oneToken = bestMilliseconds { targetPass(1) }
+        let verify = bestMilliseconds { targetPass(draftTokens + 1) }
+        let opening = bestMilliseconds { draftPass(draftTokens, width: wide) }
+        let chained = bestMilliseconds { draftPass(1, width: narrow) }
+        print(String(format: "VALIDATION eagle3 \(identifier) round parts: target 1-token pass %.1f ms, %d-token verify pass "
+                     + "%.1f ms; draft pass over %d rows %.1f ms, chained step %.1f ms",
+                     oneToken, draftTokens + 1, verify, draftTokens, opening, chained))
+        fflush(stdout)
 
-        let backend = NFKMLXLanguageBackend(net: target, tokenizer: tokenizer, identifier: "qwen3-14b", eagleDraft: draft)
+        // The batched verification pass and the single-token pass round the logits to bfloat16 separately, so
+        // the drafted run is the target's greedy run up to one bfloat16 step at each token. One pass over the
+        // drafted reply scores every token, including those after the runs part.
+        let shared = zip(drafted, plain).prefix { $0 == $1 }.count
+        let sequence = (prompt + drafted.dropLast()).map { Int32($0) }
+        let scored = target(MLXArray(sequence).reshaped([1, sequence.count]))[0, (prompt.count - 1)...]
+        let width = scored.dim(-1)
+        let values = scored.asType(.float32).asArray(Float.self)
+        var worstSteps: Float = 0
+        for (position, token) in drafted.enumerated() {
+            let row = values[(position * width) ..< ((position + 1) * width)]
+            let highest = try XCTUnwrap(row.max())
+            let step = Float(pow(2, floor(log2(Double(abs(highest)))) - 7))
+            let shortfall = highest - row[row.startIndex + token]
+            worstSteps = Swift.max(worstSteps, shortfall / step)
+            XCTAssertLessThanOrEqual(shortfall, step, "drafted token \(position) lies within one bfloat16 step of the top")
+        }
+        print(String(format: "VALIDATION eagle3 \(identifier): plain and drafted agree for %d of %d tokens; every drafted "
+                     + "token within %.2f bfloat16 steps of its row's top", shared, drafted.count, worstSteps))
+        XCTAssertGreaterThan(perRound, tokensPerRound, "a draft trained for this model keeps most of its proposals")
+
+        let backend = NFKMLXLanguageBackend(net: target, tokenizer: tokenizer, identifier: identifier, eagleDraft: draft)
         XCTAssertTrue(backend.hasDraftModel)
         let result = try backend.runInference(for: NFKInferenceRequest(
             inputs: [NFKInputPrompt: text],

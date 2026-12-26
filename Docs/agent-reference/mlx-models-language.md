@@ -400,6 +400,90 @@ attention and feed-forward.
     `layers.0.input_layernorm`), every cosine 0.9999999 or above. `run_reference.py muon_steps` (torch
     2.15's `torch.optim.Muon`, four steps on a 24×40 and a 40×24 matrix, both rate rules), record
     `IK_PARITY_MUON_STEPS`: the accumulated change within relative 1.43e-6 of torch's at every step.
+  - The rounds live in `NFKEagle3Rounds` (2026-12-22), over three closures a target supplies: a prefill
+    returning the last logits row, the scored tokens, and their states; a pass over tokens after the cache
+    returning rows and states; and a cache rollback. `NFKMLXLanguageNet` and the Gemma 4 text decoder
+    (`mlx-models-gemma.md`, "EAGLE-3 drafts") run them.
+  - Qwen3-32B (2026-12-22): RedHatAI/Qwen3-32B-speculator.eagle3 needs no code of its own (states after
+    layers 2, 32, 61; 32000-token draft vocabulary). Record `IK_PARITY_EAGLE3_QWEN3_32B`, release
+    `IK_VAL_QWEN3_32B_EAGLE3`. `testEagle3DraftMatchesTheReferenceOnQwen3_32B`, float32:
+    opening logits 0.999999999997, opening state 0.999999999998, chained logits 0.999999999999, chained state 0.999999999999, the chained token the reference's.
+    `testEagle3DraftingReproducesTheTargetsGreedyRunOnQwen3_32B` loads the target at 3 bits: at 4 bits the
+    target (18.5 GB) and the bf16 draft (1.7 GB) peak at 22.5 GB, past the 21.3 GB GPU working set of a 32 GB
+    M1 Max, and the run pages weights on every token. Its prompt is a coding request with thinking switched
+    off (the chat template's `enable_thinking=False` form, an empty `<think>` block). With 3 proposals, 96
+    greedy tokens, best of two after a warm-up: 30 rounds, acceptance 0.722, 3.16 tokens a round; plain 7.9
+    tokens a second, drafted 11.8, 1.48×. One target pass over the drafted reply finds every drafted token at
+    its row's top (0.00 bfloat16 steps short). The runs part at token 30, where the plain run's one-token pass
+    picks a token other than that pass's top. A round's parts, single passes evaluated one at a time: the
+    target's one-token pass 141.4 ms and 4-token verification pass 224.2 ms, the draft's opening pass over 3
+    rows 15.6 ms and a chained step 7.3 ms. The opening, two chained steps, and the verification sum to 254 ms
+    against 270 ms a round measured. Before the kernel read 3-bit weights, on the sky request, the same run
+    kept 1.85 tokens a round and decoded at 0.67× plain; the gain comes from the prompt and the kernel
+    together. At the sky request's 1.85 tokens a round these parts come to about 1.0×.
+  - Acceptance by prompt form, 3 proposals, 96 greedy tokens, tokens a round for the sky request, the sky
+    request without thinking, the coding request, and the coding request without thinking: Qwen3-32B at 3
+    bits 1.85, 2.11, 2.50, 2.97. Qwen3-14B at 8 bits 2.13, 2.09, 2.31, 3.00; at 4 bits 2.04, 2.26, 2.64,
+    2.67; at 3 bits 1.96, 2.26, 2.57, 3.00. The prompt moves acceptance more than the target's bit width.
+  - A 4-token pass, timed as single passes evaluated one at a time: through `NFKMLXRowsQuantizedKernel` 1.29
+    one-token passes on the 14B at 8 bits and 1.31 at 4 bits; through MLX's own quantized product, before the
+    kernel read 3-bit weights, 1.55 on the 14B at 3 bits and 1.92 on the 32B at 3 bits. Through the kernel at
+    3 bits the 32B's 4-token pass costs 1.59 one-token passes (224.2 ms against 141.4 ms).
+  **P-EAGLE drafts** (`NFKMLXEagle3Draft.swift`, `NFKMLXEagle3Decoding.swift`, `NFKMLXPEagleTraining.swift`,
+  2026-12-22; amazon/GPT-OSS-20B-P-EAGLE, Apache-2.0, the EAGLE layout with a flat `LlamaForCausalLM`
+  config):
+  - A P-EAGLE draft is an EAGLE-3 draft (here a first layer and three Llama layers, the full 201088-token
+    vocabulary, llama3 rotary scaling) that proposes a round's tokens in one pass.
+    `parallelDraftToken` reads `ptd_token_id` or speculators' `mask_token_id`; `mask_hidden`
+    `[1, 1, 3 · targetHidden]` is a parameter. `isRelease(at:)` accepts `speculators_model_type` `peagle` and
+    a config carrying both `ptd_token_id` and `draft_vocab_size`.
+  - A round: the opening pass covers the positions the target scored, then K − 1 positions reading the
+    parallel token beside `mask_hidden` in place of the target's three states, causal. The last K rows give
+    the K proposals, and the draft's cache drops the K − 1 parallel positions, the count a chained round
+    drops. The reference's training mask lets depth d of anchor a attend to depth-0 positions at or before a
+    and the shallower depths of a, which for one anchor is this causal pass.
+  - Measurement: `run_reference.py peagle_draft_real` (speculators 0.10.0 `PEagleDraftModel.forward` at
+    float64, eager attention, its group sampler replaced by 8 depth-0 positions and depths 1 to 4 of the last
+    anchor; the verifier head is zeroed since only the loss reads it), record `IK_PARITY_PEAGLE_GPT_OSS`,
+    release `IK_VAL_GPT_OSS_PEAGLE`. `testPEagleDraftMatchesTheReferenceOnGptOss`, float32:
+    logits 0.999999999996 over all 12 rows and over the 5 proposal rows alone (the last position and the 4
+    parallel ones), every argmax the reference's. `testPEagleDraftingReproducesTheTargetsGreedyRunOnGptOss` (experts MXFP4 as
+    stored, 4 proposals, 96 greedy tokens, best of two after a warm-up): 26 rounds, acceptance 0.692, 3.76
+    tokens a round; plain 8.6 tokens a second, drafted 20.5, 2.37×. The drafted reply equals plain greedy for
+    40 of 96 tokens, and one target pass over it finds every drafted token at its row's top (0.00 bfloat16
+    steps short).
+    The prompt is gpt-oss's chat template around a coding request, the form the draft's training replies
+    take, and the bar is the card's lowest acceptance length at three proposals (2.75). Tokens a round at 1,
+    2, 3, 4 and 7 proposals: the coding request 1.96, 2.58, 3.22, 3.37, 4.10; a prose request ("Explain why
+    the sky is blue in a short paragraph.") in the template 1.79, 2.04, 2.02, 2.07, 2.17, and bare 1.58,
+    1.77, 1.76, 1.87, 1.79. A fresh draft pass at every round gives the loop's figures (2.087 against the
+    loop's 2.074 on the prose request, 3.310 against 3.368 on the coding one, 4 proposals).
+  - The drafted run parts from the plain greedy run where the target's top two logits lie within one
+    bfloat16 step, since the one-token pass and the batched verification pass round separately. On the
+    templated prose request, at the first token after `<|channel|>analysis<|message|>`, the one-token pass
+    scores 976 and 2167 both 26.125 and its argmax takes 976; the 3-token block pass and a full prefill score
+    976 at 26.0 and choose 2167. Across the three passes no watched logit moves more than one step (0.125 at
+    this size). The split comes at token 3. The drafting test scores the whole drafted reply in one target
+    pass and requires every drafted token's logit within one bfloat16 step of its row's top, at that
+    top's size, so the tokens after a split are judged too.
+  - Training: `parallelLogits(tokens:states:anchors:depths:)` runs the draft over rows sampled from one
+    scored sequence. Depth 0 is every draft position; depth d keeps `⌊(n − d) · max(0.7^d, 0.2)⌋` of the
+    positions depth d − 1 kept, each shifted one further (`NFKMLXPEagleObjective.sample`, speculators'
+    `generate_cod_sample_indices`). A row sits at sequence position anchor + depth; each depth block turns
+    through the attention's own rotary by spreading its rows to their positions, so llama3 scaling applies
+    unchanged. `NFKMLXPEagleObjective.loss` is the eager `kl_div` over the rows the loss mask admits at
+    their positions, divided by the draft positions. `fineTune` trains a P-EAGLE draft on it in place of
+    the unrolled objective, with `mask_hidden` among the `.reference` parameters (AdamW, as a non-matrix).
+    speculators also trains its copy of the embedding (`embed_requires_grad`); a draft that reads its
+    target's embedding keeps it frozen, and the released draft's own `embed_tokens` is the target's.
+    `network(configurationJSON:target:draftVocabulary:)` draws `mask_hidden` standard normal, and
+    `save(to:)` writes it.
+  - Training measurement: `run_reference.py peagle_loss` (tiny two-layer draft, four depths, the sampler's
+    seeded draw recorded), record `IK_PARITY_PEAGLE_LOSS`, `testTheParallelObjectiveMatchesSpeculators`:
+    loss 1.4653606 vs 1.4653603 over 53 rows (24, 14, 9 and 6 by depth); the 22 trained
+    gradients within relative 1.46e-6 (worst `layers.0.self_attn.k_proj`), `mask_hidden` within 7.17e-7, every
+    cosine 0.9999997 or above. `testTheParallelPassOfOneRolloutIsTheDraftsParallelProposal` pins one rollout of
+    the training pass to the inference pass (relative 1e-5).
   **The routed feed-forward** (`NFKLMMixtureFeedForward`: a router `gate`, experts stacked as one
   `[E, out, in]` tensor per projection in `NFKLMSwitchLinear`, dispatched through `gatherMM` /
   `gatherQuantizedMM`; `NFKLMQuantizedSwitchLinear` conforms to `Quantized` so `save` records it and
