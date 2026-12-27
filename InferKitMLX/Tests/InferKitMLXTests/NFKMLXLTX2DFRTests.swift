@@ -338,7 +338,9 @@ final class NFKMLXLTX2DFRTests: XCTestCase {
     // or its `transformer_full/` as the oracle reads it, every block streamed from the release) against diffusers with peft at the first call of DFR's stage 2
     // (`run_reference.py ltx2_real_dfr_lora`, `IK_PARITY_LTX2_REAL_DFR_LORA`): the predictions with the adapter at
     // 0.5 and with it off, and the adapter's own contribution, their difference, at float32 from the stored
-    // bfloat16 and at bfloat16; at float32 each block's streams too.
+    // bfloat16 and at bfloat16; at float32 each block's streams too. The float32 values are held to the network in
+    // float64 over the reference's float32 position tables (`ltx2_real_dfr_lora_spread`,
+    // `IK_PARITY_LTX2_REAL_DFR_LORA_SPREAD`), each no farther from it than the reference's own float32.
     func testDetailingLoRAOnTheReleasedTransformer() throws {
         guard let directory = config["IK_VAL_LTX2_5_TRANSFORMER"], FileManager.default.fileExists(atPath: directory) else {
             throw XCTSkip("set IK_VAL_LTX2_5_TRANSFORMER to the directory holding LTX-2.5's transformer/")
@@ -349,7 +351,11 @@ final class NFKMLXLTX2DFRTests: XCTestCase {
         guard let path = config["IK_PARITY_LTX2_REAL_DFR_LORA"], FileManager.default.fileExists(atPath: path) else {
             throw XCTSkip("set IK_PARITY_LTX2_REAL_DFR_LORA (run_reference.py ltx2_real_dfr_lora)")
         }
+        guard let spread = config["IK_PARITY_LTX2_REAL_DFR_LORA_SPREAD"], FileManager.default.fileExists(atPath: spread) else {
+            throw XCTSkip("set IK_PARITY_LTX2_REAL_DFR_LORA_SPREAD (run_reference.py ltx2_real_dfr_lora_spread)")
+        }
         let r = try MLX.loadArrays(url: URL(fileURLWithPath: path))
+        let exact = try MLX.loadArrays(url: URL(fileURLWithPath: spread))
         let release = URL(fileURLWithPath: directory)
         let folder = FileManager.default.fileExists(atPath: release.appendingPathComponent("transformer").path)
             ? release.appendingPathComponent("transformer") : release.appendingPathComponent("transformer_full")
@@ -406,10 +412,22 @@ final class NFKMLXLTX2DFRTests: XCTestCase {
             print("VALIDATION PARITY ltx2.5-real-dfr-lora-\(tag): video \(video), audio \(audioCosine), "
                   + "without the adapter \(baseVideo), the adapter's contribution \(contribution)")
             if tag == "f32" {
-                XCTAssertGreaterThan(video, 0.999999996)
-                XCTAssertGreaterThan(audioCosine, 0.9999999997)
-                XCTAssertGreaterThan(baseVideo, 0.999999998)
-                XCTAssertGreaterThan(contribution, 0.99999997)
+                let truth = (lora: try XCTUnwrap(exact["f64tables.lora.video"]),
+                             base: try XCTUnwrap(exact["f64tables.base.video"]),
+                             audio: try XCTUnwrap(exact["f64tables.lora.audio"]))
+                let referenceAudio = try XCTUnwrap(r["f32.lora.audio"])
+                let rows = [
+                    ("video", cosine(adapted.video, truth.lora), cosine(reference.lora, truth.lora)),
+                    ("audio", cosine(adapted.audio, truth.audio), cosine(referenceAudio, truth.audio)),
+                    ("without the adapter", cosine(base.video, truth.base), cosine(reference.base, truth.base)),
+                    ("the adapter's contribution", cosine(adapted.video - base.video, truth.lora - truth.base),
+                     cosine(reference.lora - reference.base, truth.lora - truth.base)),
+                ]
+                for (name, ours, theirs) in rows {
+                    print("VALIDATION PARITY ltx2.5-real-dfr-lora-f64: \(name), 1 - cosine: \(1 - ours), "
+                          + "the reference's own float32 \(1 - theirs)")
+                    XCTAssertLessThanOrEqual(1 - ours, 1 - theirs, name)
+                }
             } else {
                 // bfloat16 is held to the reference's own bfloat16-against-float32 floor: each gap stays inside it.
                 let f32 = (lora: try XCTUnwrap(r["f32.lora.video"]), base: try XCTUnwrap(r["f32.base.video"]))

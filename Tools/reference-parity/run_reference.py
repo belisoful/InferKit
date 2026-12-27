@@ -38243,6 +38243,192 @@ def run_ltx2_real_dfr_lora(image, checkpoint):
 CHECKPOINT_MODELS["ltx2_real_dfr_lora"] = run_ltx2_real_dfr_lora
 
 
+class _Float64Arithmetic(torch.overrides.TorchFunctionMode):
+    """Runs a model whose code names float32 in float64: `Tensor.float` becomes `Tensor.double`, every
+    `torch.float32` argument becomes `torch.float64`, and a float32 result raises, so no step stays narrow."""
+
+    def __torch_function__(self, function, types, args=(), kwargs=None):
+        def widened(value):
+            if value is torch.float32:
+                return torch.float64
+            return type(value)(widened(v) for v in value) if type(value) in (tuple, list) else value
+
+        if function is torch.Tensor.float:
+            function = torch.Tensor.double
+        result = function(*widened(tuple(args)), **{k: widened(v) for k, v in (kwargs or {}).items()})
+        if isinstance(result, torch.Tensor) and result.dtype == torch.float32:
+            raise ValueError(f"{function} stayed at float32")
+        return result
+
+
+def _ordered_affine_rms_norm(module, order):
+    """A `forward` for the RMS norm `module` (`torch.nn.RMSNorm` or diffusers' `RMSNorm`) at float32 with its mean
+    square summed in the moment order `order`; the squares are formed and summed in float64 for `float64`."""
+    def forward(x):
+        terms = x.double().square() if order == "float64" else x * x
+        variance = (_moment_sum(terms, order) / x.shape[-1]).to(x.dtype)[..., None]
+        scaled = x * torch.rsqrt(variance + module.eps)
+        return scaled if module.weight is None else scaled * module.weight
+    return forward
+
+
+def run_ltx2_real_dfr_lora_spread(image, checkpoint):
+    """The float32 half of `ltx2_real_dfr_lora` again from the record `IK_PARITY_LTX2_REAL_DFR_LORA` names, against
+    the same network in float64: how far the reference's own float32 stands from the exact result, and how far it
+    moves with the order of its sums.
+
+    `f64.<lora|base>.<video|audio>`: every step in float64 (`_Float64Arithmetic`) from the recorded float32 inputs.
+    `f64tables.<…>`: the same with the rotary and sinusoidal tables as the float32 run forms them.
+    `order.<name>.<…>`: the float32 run with its linear and attention products, or its RMS-norm, layer-norm, and
+    softmax sums, in another order of `_SUMMATION_RERUNS`. `IK_LTX_ORDERS` names the reruns; the default leaves
+    out the orders that walk every product term by term, which take hours at this width.
+    Prints `NOT REPRODUCED` for an output of the float32 run that differs from the record's in any bit.
+    `IK_LTX_BLOCKS=<n>` keeps the first `n` blocks and skips that comparison (a check of the code path only). Runs
+    under the `ltxtrain` oracle env. `image` unused.
+    """
+    import inspect
+    import time
+
+    from diffusers import LTX2DFRPipeline
+    from diffusers.models.embeddings import Timesteps
+    from diffusers.models.normalization import RMSNorm
+    from diffusers.models.transformers.transformer_ltx2 import LTX2AudioVideoRotaryPosEmbed
+    from safetensors.torch import load_file
+
+    merged = dict(os.environ)
+    with open(os.path.expanduser("~/.inferkit-validation.json")) as handle:
+        merged.update(json.load(handle))
+    folder = "transformer" if os.path.isdir(os.path.join(checkpoint, "transformer")) else "transformer_full"
+    directory, lora = os.path.join(checkpoint, folder), merged["IK_VAL_LTX2_5_IC_LORA"]
+    r = load_file(merged["IK_PARITY_LTX2_REAL_DFR_LORA"])
+    blocks = int(os.environ.get("IK_LTX_BLOCKS", "0"))
+    use_cross_timestep = inspect.signature(LTX2DFRPipeline.denoise).parameters["use_cross_timestep"].default
+    mask = torch.ones(1, r["text"].shape[1], dtype=torch.int64)
+
+    def predict(transformer, dtype, audio_coords):
+        """The adapted and the plain call's predictions, named as the record names its four float32 outputs."""
+        frames = r["audio"].shape[1]
+        audio_coords = audio_coords.to(dtype)
+        wide = {k: r[k].to(dtype) for k in ("video", "audio", "text", "audio_text", "timestep", "audio_timestep",
+                                            "sigma", "keyframes", "coords")}
+        outputs = {}
+        for tag in ("lora", "base"):
+            if tag == "lora":
+                transformer.enable_adapters()
+                transformer.set_adapters(["detailing"], weights=[0.5])
+            else:
+                transformer.disable_adapters()
+            with torch.no_grad():
+                video, audio = transformer(
+                    hidden_states=wide["video"], audio_hidden_states=wide["audio"],
+                    encoder_hidden_states=wide["text"], audio_encoder_hidden_states=wide["audio_text"],
+                    timestep=wide["timestep"], audio_timestep=wide["audio_timestep"], sigma=wide["sigma"],
+                    audio_sigma=wide["audio_timestep"], encoder_attention_mask=mask,
+                    audio_encoder_attention_mask=mask, fps=24.0, audio_num_frames=frames, audio_coords=audio_coords,
+                    use_cross_timestep=use_cross_timestep, video_keyframes_mask=wide["keyframes"],
+                    video_coords=wide["coords"], return_dict=False)
+            outputs[f"{tag}.video"], outputs[f"{tag}.audio"] = video, audio
+        return outputs
+
+    def audio_positions(transformer):
+        return transformer.audio_rope.prepare_audio_coords(1, r["audio"].shape[1], torch.device("cpu"))
+
+    def distance(a, b):
+        a, b = a.double().flatten(), b.double().flatten()
+        return float(1 - (a @ b) / (a.norm() * b.norm()))
+
+    def distances(a, b):
+        return ", ".join([f"video {distance(a['lora.video'], b['lora.video']):.4e}",
+                          f"audio {distance(a['lora.audio'], b['lora.audio']):.4e}",
+                          f"without the adapter {distance(a['base.video'], b['base.video']):.4e}",
+                          "contribution " + format(distance(a["lora.video"].double() - a["base.video"].double(),
+                                                            b["lora.video"].double() - b["base.video"].double()),
+                                                   ".4e")])
+
+    def opened(dtype):
+        transformer, close = _ltx2_layerwise_transformer(directory, dtype, lora)
+        if blocks:
+            transformer.transformer_blocks = transformer.transformer_blocks[:blocks]
+        return transformer, close
+
+    extra, exact = {}, {}
+    transformer, close = opened(torch.float64)
+    try:
+        narrow_positions = audio_positions(transformer)
+        for name in ("f64", "f64tables"):
+            started = time.time()
+            mode = _Float64Arithmetic()
+            if name == "f64tables":
+                for module in transformer.modules():
+                    if isinstance(module, (LTX2AudioVideoRotaryPosEmbed, Timesteps)):
+                        def forward(*args, own=type(module).forward, module=module, **kwargs):
+                            narrow = [a.float() if isinstance(a, torch.Tensor) and a.is_floating_point() else a
+                                      for a in args]
+                            named = {k: v.float() if isinstance(v, torch.Tensor) and v.is_floating_point() else v
+                                     for k, v in kwargs.items()}
+                            result = own(module, *narrow, **named)
+                            return (tuple(v.double() for v in result) if isinstance(result, tuple)
+                                    else result.double())
+
+                        # The float64 mode would widen the tables, so they are formed outside it.
+                        def outside(*args, forward=forward, **kwargs):
+                            with torch._C.DisableTorchFunction():
+                                torch.set_default_dtype(torch.float32)
+                                try:
+                                    return forward(*args, **kwargs)
+                                finally:
+                                    torch.set_default_dtype(torch.float64)
+                        module.forward = outside
+            torch.set_default_dtype(torch.float64)
+            try:
+                with mode:
+                    positions = audio_positions(transformer) if name == "f64" else narrow_positions
+                    exact[name] = predict(transformer, torch.float64, positions)
+            finally:
+                torch.set_default_dtype(torch.float32)
+            extra.update({f"{name}.{k}": v.float().contiguous() for k, v in exact[name].items()})
+            print(f"{name}: {time.time() - started:.0f} s", flush=True)
+    finally:
+        close()
+    del transformer
+    print("float32 tables alone, f64tables against f64:", distances(exact["f64tables"], exact["f64"]), flush=True)
+
+    transformer, close = opened(torch.float32)
+    try:
+        own = predict(transformer, torch.float32, audio_positions(transformer))
+        recorded = {k: r[f"f32.{k}"] for k in own}
+        if blocks:
+            recorded = own
+        for k, v in own.items():
+            if not torch.equal(v, recorded[k]):
+                print(f"NOT REPRODUCED: this run stands {distance(v, recorded[k]):.4e} from the record's {k}")
+        print("the float32 run against the record is done", flush=True)
+        for name in exact:
+            print(f"SPREAD the record against {name}:", distances(recorded, exact[name]), flush=True)
+        default = ("tile8,tile16,tile32,tile64,float64,two-pass,products.float64,moments.sequential,"
+                   "moments.pairwise,moments.float64")
+        wanted = os.environ.get("IK_LTX_ORDERS", default).split(",")
+        reruns = dict(_SUMMATION_RERUNS)
+        for name in wanted:
+            started, spec = time.time(), reruns[name]
+            _set_orders(transformer, spec)
+            for sub in transformer.modules():
+                if isinstance(sub, (torch.nn.RMSNorm, RMSNorm)) and spec[1] is not None:
+                    sub.forward = _ordered_affine_rms_norm(sub, spec[1])
+            with _ordered_attention(spec):
+                rerun = predict(transformer, torch.float32, audio_positions(transformer))
+            extra.update({f"order.{name}.{k}": v.contiguous() for k, v in rerun.items()})
+            print(f"SPREAD {name} ({time.time() - started:.0f} s) against the record:", distances(rerun, recorded))
+            print(f"SPREAD {name} against f64:", distances(rerun, exact["f64"]), flush=True)
+    finally:
+        close()
+    globals()["_extra"] = extra
+    return extra["f64.lora.video"][0].clone()
+
+
+CHECKPOINT_MODELS["ltx2_real_dfr_lora_spread"] = run_ltx2_real_dfr_lora_spread
+
+
 def _ltx2_dfr_lora(transformer, rank=4, seed=97):
     """A tiny LoRA over `transformer` in Lightricks' own key format (`diffusion_model.…lora_A.weight`), on every
     block's video self-attention, video text attention, and feed-forward, as an IC-LoRA stand-in."""

@@ -7048,9 +7048,10 @@
       ],
       "config": {
         "IK_VAL_LTX2_5_TRANSFORMER": "",
-        "IK_PARITY_LTX2_REAL_DFR_LORA": "records/ltx2_real_dfr_lora.safetensors"
+        "IK_PARITY_LTX2_REAL_DFR_LORA": "records/ltx2_real_dfr_lora.safetensors",
+        "IK_PARITY_LTX2_REAL_DFR_LORA_SPREAD": "records/ltx2-real-dfr-lora-spread.safetensors"
       },
-      "note": "LTX-2.5's distilled transformer (37.98 GB bf16, gated), the one DFR samples with; the folder also holds an 8-shard set its index does not name, which is not fetched. IK_VAL_LTX2_5_TRANSFORMER is the parent of transformer/. IK_PARITY_LTX2_REAL_DFR_LORA is `run_reference.py ltx2_real_dfr_lora --checkpoint <that parent>` (ltxtrain env, reads IK_VAL_LTX2_5_IC_LORA), held by NFKMLXLTX2DFRTests.testDetailingLoRAOnTheReleasedTransformer, which streams every block from the release (run under LMC)."
+      "note": "LTX-2.5's distilled transformer (37.98 GB bf16, gated), the one DFR samples with; the folder also holds an 8-shard set its index does not name, which is not fetched. IK_VAL_LTX2_5_TRANSFORMER is the parent of transformer/. IK_PARITY_LTX2_REAL_DFR_LORA is `run_reference.py ltx2_real_dfr_lora --checkpoint <that parent>` (ltxtrain env, reads IK_VAL_LTX2_5_IC_LORA), and IK_PARITY_LTX2_REAL_DFR_LORA_SPREAD is `run_reference.py ltx2_real_dfr_lora_spread` with the same arguments, which reads that record (47 min, peak 9.1 GB); both held by NFKMLXLTX2DFRTests.testDetailingLoRAOnTheReleasedTransformer, which streams every block from the release (run under LMC)."
     },
     {
       "key": "GROUNDING_DINO_TINY",
@@ -7757,6 +7758,7 @@
         "wan_lora",
         "ltx2_dfr",
         "ltx2_real_dfr_lora",
+        "ltx2_real_dfr_lora_spread",
         "ltxv_loss",
         "ltx23_upscalers",
         "ltx23_lora_fuse"

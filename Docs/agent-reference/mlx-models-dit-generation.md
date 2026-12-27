@@ -509,12 +509,26 @@ arithmetic as before.
     192 × 256 canvas (516 video tokens: the grid, one slot, the half-size reference) with the adapter at 0.5 and
     off, diffusers' transformer built on the meta device and read a block at a time, every block streamed on
     the port's side. The adapter moves the prediction to cosine 0.920 against the one without it. Float32 from
-    the stored bfloat16: prediction 0.9999999968550127, without the adapter 0.9999999984897476, the adapter's
-    contribution (their difference) 0.9999999721748168, audio 0.999999999765947, every block's video stream
-    0.999999999917006 or better and audio 0.999999999860586 or better. Bfloat16 against the reference's
+    the stored bfloat16: prediction 0.9999999961029445, without the adapter 0.9999999986185277, the adapter's
+    contribution (their difference) 0.9999999684787994, audio 0.9999999998024974, every block's video stream
+    0.999999999895361 or better and audio 0.999999999875085 or better. Bfloat16 against the reference's
     bfloat16: prediction 0.9947716900166145, without the adapter 0.994996937380083, contribution
     0.9318236471293128, inside the reference's own bfloat16-against-float32 floor (0.9850993612530495,
     0.9873454490433559, 0.8283196581302352), each gap at most 0.40 of the floor's.
+  - The float32 bar of that call is the reference's own distance from its float64 run (`run_reference.py
+    ltx2_real_dfr_lora_spread`, `IK_PARITY_LTX2_REAL_DFR_LORA_SPREAD`). As 1 - cosine, the port and then the
+    reference's float32: prediction 3.30e-9 and 3.51e-9, audio 3.37e-10 and 4.18e-10, without the adapter 1.21e-9
+    and 1.92e-9, the contribution 2.78e-8 and 3.17e-8.
+    - The float64 run keeps the rotary and sinusoidal tables at float32. With those in float64 too, the reference's
+      float32 stands 9.5e-4 from it on the contribution, and that distance hides the rest of the arithmetic.
+    - The order of the matrix products' sums makes nearly all of the reference's distance. Rerun with float64
+      products it stands 2.0e-10 from the float64 run, and with 8- to 64-wide float32 tiles 5.7e-10 to 1.7e-9.
+    - Against the reference's float32, four of its ten reruns in other orders move the contribution by more than the
+      port's 3.16e-8, up to 3.44e-8.
+    - mlx core 0.32.5 forms the exponential of `sigmoid` and `silu` with `metal::precise::exp` (mlx#4461). That is
+      the whole change from core 0.32.2 here: with the earlier formula in both, the output is identical to 0.32.2's.
+      Against the reference's float32 the contribution went from 2.79e-8 to 3.16e-8. Against the float64 run it
+      went from 2.80e-8 to 2.78e-8.
   - The adapters (`NFKMLXLTX2LoRA.apply`) take their shape from the file, checked against the layer or, for a
     streamed block's empty placeholder, the release's stored weight; they stay resident while the stream reads
     the block in its turn. Their halves are held at the transformer's compute type and a float layer's sum is
